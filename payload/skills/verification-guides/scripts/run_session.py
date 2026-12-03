@@ -106,7 +106,11 @@ supervisor's pid, and it never raises into the stop, since an exception raised f
 handler right after a lock was taken leaves that lock held for good. A `stop` typed while the stop
 is under way, whatever began it, changes nothing: `stop` appends a byte to the file `stop-asks`
 beside the receipt before every signal it sends, and the watch reads past any signal the marks
-account for (see watch_stop for the count, which has no window). And a
+account for (see watch_stop for the count, which has no window). Nor does a stop signal that comes
+while the project's stop command runs: it shares the supervisor's process group, may signal it
+(`kill 0`), and is started with the stop signals ignored, as it was before the stop had a watch,
+so a run whose stop command does that ends measured; its own time limit bounds it. ps and git keep
+the default action: a signal to the whole group while they run is a person's. And a
 supervisor whose caller is gone gives the
 stop stop_longest_s to finish (every wait in a stop at its limit, so a slow stop is not taken for a
 hung one), counted from when the lifeline ended and whether or not an earlier `stop` already
@@ -217,6 +221,28 @@ ENDING = threading.Lock()
 # What the project's stop command exited with, by receipt folder, once a stop in this process has
 # run it ("running" while it is), so that cutting the run off neither runs it twice nor skips it.
 STOP_COMMAND = {}
+# How project_stop tells the stop's watch that the project's stop command has begun and has been
+# collected, by receipt folder, while a supervisor's stop is watched (see limit_stop): a byte down
+# the same pipe the stop signals come by, so the watch reads every signal in the order it came
+# relative to the two. Neither value is a signal number, nor the main thread's "over" byte.
+WATCH_SAYS = {}
+COMMAND_BEGINS, COMMAND_ENDS = 0xFE, 0xFF
+
+
+def tell_watch(rdir, what):
+    """Say COMMAND_BEGINS or COMMAND_ENDS to the stop's watch, if one is watching. Never raises:
+    with no watch reading, as in a cut off the watch itself began, there is nobody to tell."""
+    say_to = WATCH_SAYS.get(rdir)
+    if say_to is not None:
+        try:
+            say_to(what)
+        except BrokenPipeError:
+            pass  # the watch has returned: nothing is reading
+        except OSError as e:
+            say("verification: the stop's watch could not be told the project's stop command %s (%s: %s)"
+                % ("began" if what == COMMAND_BEGINS else "was collected", type(e).__name__, e))
+
+
 # Held to signal the group a child of this process leads and to collect that child, so the two never
 # cross (see held). Held across no wait that can hang: signal_own holds it while it waits at most
 # COLLECTING_WAIT_S for a Popen something else is collecting, and collect holds it across one
@@ -836,10 +862,20 @@ def wait_gone(pgid, timeout_s):
     return not live_members(pgid)
 
 
-def run_project_command(cmd, cwd, timeout_s, env=None):
+# The project's stop command is born with the stop signals ignored, as it was while the stop ran
+# with them ignored, since a stop command may signal its own process group (`kill 0`), which is the
+# supervisor's. The outer shell only sets them ignored and execs `/bin/sh -c <cmd>`, the command
+# passed as an argument and never spliced into the text: an ignored signal stays ignored across
+# exec, and a shell cannot trap one that was ignored when it started. Same pid, so the same exit
+# code, output, working folder and time limit. Not preexec_fn, which is unsafe once there are threads.
+IGNORING_STOP_SIGNALS = 'trap "" TERM INT HUP; exec /bin/sh -c "$1"'
+
+
+def run_project_command(cmd, cwd, timeout_s, env=None, ignoring_stop_signals=False):
     """Run one of the project's commands; returns (exit code or a word, output tail)."""
+    argv = ["/bin/sh", "-c", IGNORING_STOP_SIGNALS, "sh", cmd] if ignoring_stop_signals else ["/bin/sh", "-c", cmd]
     try:
-        r = subprocess.run(["/bin/sh", "-c", cmd], cwd=cwd, capture_output=True, text=True,
+        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
                            timeout=timeout_s, env=env, errors="replace")
     except subprocess.TimeoutExpired:
         return "timeout", "did not finish within %ss" % timeout_s
@@ -924,8 +960,12 @@ def project_stop(rdir, rec, detail):
     stop_exit = None
     if doc and os.path.isdir(wt):
         STOP_COMMAND[rdir] = "running"
-        stop_exit, out = run_project_command(doc["commands"]["stop"], wt, stop_s)
-        STOP_COMMAND[rdir] = stop_exit
+        tell_watch(rdir, COMMAND_BEGINS)  # before it starts, so every signal it sends comes after
+        try:
+            stop_exit, out = run_project_command(doc["commands"]["stop"], wt, stop_s, ignoring_stop_signals=True)
+            STOP_COMMAND[rdir] = stop_exit
+        finally:
+            tell_watch(rdir, COMMAND_ENDS)  # once it is collected
         if stop_exit != 0:
             detail = (detail + "; " if detail else "") + "project stop exited %s: %s" % (stop_exit, out[-200:])
     return stop_exit, detail, stop_s
@@ -1270,8 +1310,17 @@ def watch_stop(rdir, reason, fd, over, gone, limit_s, holding, leave=None, clock
     be read within DISK_WAIT_S has its signal read past, and every signal before the stop is then
     owed, where the stop's limit still holds. A stop signal while `gone`
     is set is the lifeline's own wake, or comes after it, and is read past too: the lifeline gives
-    the stop it asked for a limit of its own. Owns `fd` and closes it when it returns."""
-    why, seen = None, 0
+    the stop it asked for a limit of its own.
+
+    So is a signal no mark accounts for that comes while the project's stop command runs: that
+    command shares the supervisor's process group and may signal it (`kill 0`), and it has a time
+    limit of its own, so a hang there is bounded without a kill. project_stop says COMMAND_BEGINS
+    down this pipe before the command starts and COMMAND_ENDS once it is collected (tell_watch),
+    and the pipe keeps order, so a signal that arrived while the command ran is read while
+    `commanding` holds, however late it is read, and one that arrives after it was collected is
+    read as any other. Such a signal is set aside in `owed`, so a `stop` typed later still reads
+    past. Owns `fd` and closes it when it returns."""
+    why, seen, commanding = None, 0, False
     try:
         deadline = clock() + limit_s
         read, asks = within(DISK_WAIT_S, count_stop_asks, rdir)
@@ -1295,6 +1344,9 @@ def watch_stop(rdir, reason, fd, over, gone, limit_s, holding, leave=None, clock
             for n in got:
                 if not n:
                     continue  # the main thread's word that its stop is over
+                if n in (COMMAND_BEGINS, COMMAND_ENDS):
+                    commanding = n == COMMAND_BEGINS
+                    continue
                 seen += 1
                 name = signal.Signals(n).name
                 if gone.is_set():
@@ -1307,6 +1359,11 @@ def watch_stop(rdir, reason, fd, over, gone, limit_s, holding, leave=None, clock
                 if asks + woken() + owed >= heard() + seen:
                     say_within("verification: %s from `run_session.py stop` was read past: the stop it asks for is"
                                " under way" % name)
+                    continue
+                if commanding:
+                    owed += 1  # from elsewhere, and set aside like a kill that began the stop
+                    say_within("verification: %s was read past: it came while the project's stop command, which"
+                               " may signal its own process group, was running" % name)
                     continue
                 why = "%s came while the stop was under way" % name
                 break
@@ -1343,6 +1400,7 @@ def limit_stop(rdir, reason, gone, limit_s, holding, heard=lambda: 0, woken=lamb
                          kwargs={"heard": heard, "woken": woken}).start()
         r = None  # the watch's now, closed when it returns
         before = signal.set_wakeup_fd(w)
+        WATCH_SAYS[rdir] = lambda what: os.write(w, bytes([what]))
     except Exception as e:
         for s in STOP_SIGNALS:
             signal.signal(s, signal.SIG_IGN)
@@ -1356,6 +1414,7 @@ def limit_stop(rdir, reason, gone, limit_s, holding, heard=lambda: 0, woken=lamb
         return lambda: None
 
     def done():
+        WATCH_SAYS.pop(rdir, None)
         for s in STOP_SIGNALS:
             signal.signal(s, signal.SIG_IGN)
         signal.set_wakeup_fd(before)

@@ -128,6 +128,9 @@ and `egress` reads `unmeasured`, never a verdict. A `stop` typed while the super
 stopping, whatever began that stop, is not such a signal and changes nothing: `stop` appends a byte
 to `stop-asks` beside the receipt before every signal it sends, and the supervisor reads past any
 signal those bytes account for. A `stop` that cannot write that byte sends no signal and says so.
+Nor is a stop signal that reaches the supervisor while the project's stop command runs: that
+command may signal its own process group (`kill 0`, `pkill -g 0`, `trap 'kill 0' EXIT`), it is
+started with the stop signals ignored, and the run ends measured, with the command's own time limit.
 `recovered`
 means `stop` found the supervisor gone with no ending recorded. `stop` then ends the run's process
 groups by the numbers in the receipt only if the supervisor was killed outright before it began to

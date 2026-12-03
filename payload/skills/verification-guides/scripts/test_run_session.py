@@ -735,6 +735,58 @@ class RunSessionTests(RunFixture):
         self.assert_not_cut_off(rec, "serve_exited")
         self.assertEqual(rec["serve_exit"], -signal.SIGKILL)
 
+    # A project's stop command may signal its own process group (`kill 0`, `pkill -g 0`, a
+    # `trap 'kill 0' EXIT`), which is the supervisor's, and a run whose stop command does must end
+    # measured, as it did while the stop ran with the stop signals ignored.
+
+    def stop_that_signals_its_group(self, signals):
+        stop = "; ".join("kill -%s 0" % s for s in signals) + '; : > "$FAKE_DIR/stop-ran"'
+        r = self.start(self.commit(stop=stop))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        said = self.run_cli("stop", rid)
+        self.assertEqual(said.returncode, 0, said.stdout + said.stderr)
+        rec = self.receipt(rid)
+        self.assert_not_cut_off(rec, "stop")
+        self.assertEqual(rec["stop_command_exit"], 0, rec)
+        self.assertIsNone(rec["stop_detail"], rec)  # as an ordinary stop leaves it, with the monitor's own verdict
+
+    def test_a_stop_command_that_runs_kill_0_ends_the_run_measured(self):
+        self.stop_that_signals_its_group(["TERM"])
+
+    def test_a_stop_command_that_sends_its_group_sigint_and_sighup_ends_the_run_measured(self):
+        self.stop_that_signals_its_group(["INT", "HUP"])
+
+    def test_a_kill_of_the_supervisor_after_its_stop_command_ended_still_cuts_a_hung_stop_off(self):
+        # The stop command signals its group and ends; the stop then hangs on the ps this test
+        # holds. Signals are read past only while the command runs, so a person's kill now cuts off.
+        self.stand_in("ps", HELD_FIRST % {"python": sys.executable, "name": "ps", "before": "pass",
+                                          "then": 'os.execv("/bin/ps", ["ps"] + sys.argv[1:])'})
+        self.hold()
+        self.extra_env = {"PATH": self.path_first()}
+        r = self.start(self.commit(stop='kill -TERM 0; : > "$FAKE_DIR/stop-ran"'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        rdir = os.path.join(self.home, "receipts", rid)
+        rec = self.receipt(rid)
+        run_session.request_stop(rdir, "stop")
+        held = wait_for_file(os.path.join(self.fake, "ps-held", "pid"), stop_limit(rdir))
+        self.assertTrue(held, "the supervisor's stop never reached the ps this test holds")
+        self.assertTrue(os.path.exists(os.path.join(self.fake, "stop-ran")), "the stop command had not ended")
+        self.assertTrue(run_session.supervisor_alive(rdir), "the stop command's own signal ended the supervisor")
+        self.assertIsNone(self.receipt(rid)["stopped_at"], "the stop command's own signal cut the stop off")
+        os.kill(rec["supervisor_pid"], signal.SIGTERM)
+        try:
+            run_session.wait_for_supervisor(rdir, timeout_s=stop_limit(rdir))
+        except v.VerificationError as e:
+            self.fail("a kill after the stop command ended did not end a stop that hung: %s" % e)
+        done = self.receipt(rid)
+        self.assertIn("SIGTERM came while the stop was under way", done["stop_detail"])
+        self.assertEqual(done["stop_command_exit"], 0, done)
+        self.assertEqual(done["egress"]["verdict"], "unmeasured", done["egress"])
+        self.assertEqual(wait_group_empty(rec["serve_pgid"]), [], "serve's group outlived the cut off")
+        self.assertEqual(wait_gone([rec["supervisor_pid"], int(held)]), [], "left behind by the cut off")
+
     def test_stop_recovers_when_the_supervisor_was_killed_outright(self):
         r = self.start(self.commit())
         self.assertEqual(r.returncode, 0, r.stderr)
