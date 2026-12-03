@@ -176,9 +176,8 @@ order_n5="$(near_zero_run 3 0 0 0 0 9)"
 # The check naming a wrong lead compares at the same resolution as the launch order, or it names a
 # correct lead as wrong whenever another suite read 1 against its 0. `q1` is the larger file, so it
 # leads its tie with `q2`; `q2` leaves no result line, so its figure stays the 1 its record holds,
-# while `q1` reads 0 seconds. Read 0 rather than left to the clock: when it read 1, a runner whose
-# warning compared raw seconds saw 1 against 1 and said nothing, so this row missed that fault in 2
-# of 160 reads (the review of pull request 3701).
+# while `q1` reads 0 seconds, set and never left to the clock: on a reading of 1, a runner whose
+# warning compared raw seconds would see 1 against 1, say nothing, and pass this row.
 FX6="$TMPROOT/near-zero-lead"
 ST6="$TMPROOT/near-zero-lead-store"
 mkdir -p "$ST6" "$FX6/suites"
@@ -220,7 +219,8 @@ esac
 # ---------------------------------------------------------------------------
 # More of the machine never makes a suite slower, so a time at four slots is also a floor for its
 # time at one. A reading of whole seconds can be one more than the time it reads (claude-config#4116),
-# so the floor is the reading less one second: 3 seconds at four slots raises a figure of 0 to 2.
+# so the floor is the reading less one second: 3 seconds at four slots raises a figure of 0 to 2
+# (the reading and the figure are both set here, not measured).
 FX3="$TMPROOT/slower"
 ST3="$TMPROOT/slower-store"
 mkdir -p "$ST3"
@@ -261,8 +261,8 @@ case "$(record "$ST4" only)" in
   *) check "#3388 a measurement at a smaller share replaces a figure from a larger one" "it reads '$(record "$ST4" only)', expected '0 1 4'" ;;
 esac
 # Within one second of the figure, the smaller share is kept and the seconds are not: 1 second at
-# eight slots read as 0 at four is the same time read off a whole second clock. A runner replacing
-# the figure writes '0 1 4'.
+# eight slots read as 0 at four is the same time read off a whole second clock (both set here, not
+# measured). A runner replacing the figure writes '0 1 4'.
 printf '1 1 8\n' > "$ST4/$(key only)"
 run_fixture "$FX4" "$ST4" 4 4 >/dev/null
 case "$(record "$ST4" only)" in

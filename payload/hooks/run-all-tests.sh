@@ -719,8 +719,8 @@ suite_record(){   # suite_record <suite path> -> sets _rec_sec, _rec_checks and 
 # asks (which suite becomes the tail of the run if it does NOT get lane 1). Except that a reading
 # within one second of the figure leaves the seconds alone, and only takes the smaller share: such a
 # reading is the same time read off a whole second clock, and replacing the figure with it moved a
-# suite of one to two seconds across the quick suites on about one run in two (19 and 20 of 39 pairs
-# of runs back to back, in two measurements for #4116). So a figure moves only on a reading two
+# suite of one to two seconds across the quick suites on about one run in two (20 and 19 of 39 pairs
+# of runs back to back, measured 2026-12-01 and 2026-12-03 for #4116). So a figure moves only on a reading two
 # seconds or more away from it.
 #
 # A measurement at a LARGER share cannot replace it, because it describes a suite given more of the

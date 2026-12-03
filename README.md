@@ -8531,9 +8531,9 @@ order its runs by numbers from hardware it does not have.
 
 Set for tests only: a directory holding a file per suite, named as that suite's record is, whose whole
 number of seconds the runner reads as the suite's time in place of the clock (#4116). A suite with no
-file there is timed by the clock. A fixture suite that does nothing reads 0 or 1 seconds by where a
-second boundary falls, and more on a loaded Mac, so a test of how readings become records sets them
-here. A folder that is not there, or a file that is not a whole number, is refused.
+file there is timed by the clock. A fixture suite that does nothing can read either of two whole
+seconds by where a second boundary falls (that follows from the clock, not measured), and more on a
+loaded Mac, so a test of how readings become records sets them here. A folder that is not there, or a file that is not a whole number, is refused.
 
 </td></tr>
 <tr><td><code>HOOK_TESTS_FLAKY_OUTPUT</code></td><td><code>~/.cache/claude-config/flaky-suite-output</code></td><td>
@@ -8667,9 +8667,10 @@ on the 18 core Mac, measured 2026-11-20 and 2026-11-21. Ranked by its last wall 
 lane 1 on the next run, was recorded as slow, and led again on the one after, alternating through
 nine runs in a row (#2589) at a cost of about 5 minutes of every other run at a budget of 12. So a
 time measured at a larger share than the recorded one does not replace it. It only keeps it within
-what it proves: more slots never make a suite slower, so the figure is at least the new time, and
-`s` slots cannot make it more than `s/r` times quicker than `r`, so the figure is at most the new
-time times that ratio. The floor catches a suite that got slower, and the ceiling lets one that got
+what it proves: more slots never make a suite slower, so the figure is at least the new time, read
+as one second less than its reading, and `s` slots cannot make it more than `s/r` times quicker than
+`r`, so the figure is at most the new time, read as one second more than its reading, times that
+ratio. The floor catches a suite that got slower, and the ceiling lets one that got
 quicker give lane 1 up rather than holding it on an old figure. The line naming a wrong lead
 compares the same figures, so a lead that finished early because it had lane 1 is not called wrong.
 
