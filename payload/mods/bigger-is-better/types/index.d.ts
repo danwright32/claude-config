@@ -23,6 +23,11 @@ export type BiggerIsBetterWatch = { held: string[]; seen: Record<string, string[
  * the next reading judges only what it did not list.
  */
 export type BiggerIsBetterListed = Record<string, string[]>
+/**
+ * The id of the session that was told its Claude Code is too old for the guard; null until one was.
+ * The line is said once to a session, and a session with another id is told again.
+ */
+export type BiggerIsBetterTooOldTold = string | null
 
 declare module 'claude-code' {
   interface PluginState {
@@ -32,6 +37,7 @@ declare module 'claude-code' {
       subjects: BiggerIsBetterSubjects
       watch: BiggerIsBetterWatch
       listed: BiggerIsBetterListed
+      tooOldTold: BiggerIsBetterTooOldTold
     }
   }
 }

@@ -8025,7 +8025,9 @@ milestone.
   record cannot be written, the tool cannot be registered, the rotation fails) the call goes
   ahead, the error is kept, and one line says what failed and what that means, through
   `$.ui.log`, every time it happens and never once a session (#4178: "the call goes ahead with a
-  visible line said every time (Dan, 2026-12-02)"). A picker whose check failed is asked as it
+  visible line said every time (Dan, 2026-12-02)"). One failure is said once a session instead:
+  a Claude Code too old for the guard's passes, described with the store's versioned calls
+  under passes and the watcher. A picker whose check failed is asked as it
   was sent and its answer is not recorded; the session is told so in the dialog's own result. A
   hook Claude Code cuts answers through mod-kit's `cutOwn` and `cutCall`.
 - **A cut picker hook.** The hook on AskUserQuestion hears every picker, so its catch is given
@@ -8179,10 +8181,25 @@ measured and set by #4186.
   condition in a list those types read as empty, and each answer is taken as unknown and checked,
   so the mod type checks against both and a Claude Code without the calls fails in the guard's
   own words. Refreshing the pinned files is a change for every mod and is left to one of its own.
-  The guard needs Claude Code 2.1.333 or newer for its passes: on an older one the store gives
-  no version, so every claim, cover and exemption is refused with the guard's own failure line
-  ("the store gave no version with what it holds") and the watcher says it could not judge a
-  call after every write.
+  The guard needs Claude Code 2.1.333 or newer for its passes, the release `STORE_VERSIONS_SINCE`
+  holds: on an older one the store gives no version and takes a write sent on a condition as a
+  plain write. So `versioned` asks `$.session.version()` ahead of every read of the store and
+  throws `TooOld` on an older release, before the store is asked. `failed` says that one failure
+  once a session: a line through `$.ui.log` saying this Claude Code is too old for the guard to
+  judge changes, the release it is and the release the guard needs, with one `errors.jsonl` line
+  and one `too-old` event. A claim, cover or exempt call that meets it first is refused with
+  that whole line. Each such call after the telling is refused in a few words that point back to
+  it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
+  is kept by its id in `$.state` (`tooOldTold`), written at the version read, so a new session
+  is told again; where that state cannot be read or written the line is said again. A release
+  that cannot be read is let through to the store, and a store that then gives no version is
+  the guard's own failure, said every time ("the store gave no version with what it holds").
+  These are Dan's decisions, each asked by picker on 2026-12-03. Told that on an older Claude
+  Code the guard said it could not judge a change after every write, he chose "Once per session
+  (Recommended)". For what a claim, cover or exempt call gets after the one telling he chose "A
+  short refusal each time (Recommended)", and for what is recorded he chose "One line per write,
+  silent to you (Recommended)". What each release answers is recorded under
+  [a Claude Code too old](#what-was-measured-on-a-claude-code-too-old-for-the-guard).
 - **What ends a pass.** A merge the mod sees: after a command that merges a pull request (`gh
   pr merge`, or the merge helper as mod-kit reads it), the watcher asks gh for that pull
   request's state, branch and closing issues, with each signed in account in turn. Merged: the
@@ -8228,7 +8245,8 @@ measured and set by #4186.
   sets out. A first change with no pass writes one
   `would-have-held` line a session for a subject, a reason and a tool. When the watcher cannot
   judge a call it writes `unjudged` and says the guard's own failure to Dan, every time, and
-  refuses nothing. Its catch is mod-kit's `watchesOnly`.
+  refuses nothing. On a Claude Code too old for the guard's passes each call still gets its
+  `unjudged` line and Dan is told once a session. Its catch is mod-kit's `watchesOnly`.
 - **What the watcher does not see**, each probe recorded under
   [what was measured](#what-was-measured-of-passes-and-the-watcher). As #4179 built it, the
   watcher saw neither a script handed no argument (`bash ../change.sh` appended to a tracked
@@ -8387,6 +8405,39 @@ change on, and #4182 adds the hold on a merge that grew past the version picked.
   `payload/mods/bigger-is-better/tests/live-run-4180.txt`. Not run in a real session: the
   clearing out of old records, which needs a clock `KEEP_DAYS` days on, and a dispatch another
   session recorded. Both are in `tests/agents.test.ts` only.
+
+### What was measured on a Claude Code too old for the guard
+
+Measured on Claude Code 2.1.328 and 2.1.335, each installed into a folder made for the run. The
+sessions were real headless ones on a scripted stand-in model, with a home folder and a
+repository made for the run and copies of the mods loaded from a folder.
+
+- **What each release answers.** A probe mod asked both. `$.session.version()` answered its
+  release on each. `$.store.get` asked for a version answered `{value, version}` on 2.1.335, and
+  on 2.1.328 the bare value, or nothing for a key not there. A `$.store.set` on a version the
+  key never had was refused on 2.1.335 (`isSet: false`) and written on 2.1.328, and a `delete`
+  on such a version was refused on 2.1.335 and carried out on 2.1.328. `$.state.get` and a
+  `$.state.set` on the version read answered alike on both, a second write at the version first
+  read answered `isSet: false` on both, and a new session read nothing, at version 0, on both.
+- **A session that only writes files, on 2.1.328.** Three Writes with a wait of six seconds or
+  more after each: the line was said once, after the first Write, with one `too-old` event and
+  one `errors.jsonl` line, and `events.jsonl` got three `unjudged` lines, one for each Write. A
+  second session of two Writes was told once again and got two `unjudged` lines. The waits, each
+  a Bash `sleep`, wrote no line.
+- **The same Writes with no wait between them, on 2.1.328.** A session of three and a session
+  of two each left `events.jsonl` with `loaded` alone and said nothing.
+- **A session whose first call is `exempt`, on 2.1.328.** The tool was refused with the whole
+  line and the same line was said once through `$.ui.log`. The Write after it wrote one
+  `unjudged` line and said nothing, and the second `exempt` was refused with "The bigger is
+  better guard recorded nothing: this Claude Code is too old for it, as its earlier line in
+  this session says."
+- **The sessions with waits, on 2.1.335.** No line was said, no `unjudged` and no `too-old`
+  line was written, and each session's first Write wrote one `would-have-held` line.
+- **The mod's tests on 2.1.328.** 224 of 314 pass. The 90 that fail are tests whose world says
+  it is 2.1.335 while the engine under it is 2.1.328, so a test that needs a pass kept cannot
+  have one. The 18 cases about a release too old, or one that cannot be read, pass there.
+- Not measured: 2.1.329 to 2.1.332 in a live session, whether what `$.state` holds outlasts a
+  resumed session, and whether a line `$.ui.log` writes reaches the model.
 
 ### How a later part is added
 

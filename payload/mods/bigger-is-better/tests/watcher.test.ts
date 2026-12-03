@@ -1,8 +1,8 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { SMALL_EDIT_TEST_BAR, tidy } from '../hooks/passes.ts'
+import { SMALL_EDIT_TEST_BAR, STORE_VERSIONS_SINCE, tidy } from '../hooks/passes.ts'
 import { MERGE_ASK_AGAIN_MS, behind, pathsOf } from '../hooks/watcher.ts'
-import { APP, KIT, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, OLD_RELEASE, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
@@ -606,4 +606,152 @@ test('a merge of a branch this session read no checkout on ends what the pull re
   expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#13`])
   expect(lines(w, 'branch-issues-unread')).toEqual([])
   expect(w.logs).toEqual([])
+})
+
+// ---- A Claude Code older than the store's versions ----
+
+const TOO_OLD =
+  'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.'
+const tooOld = (w: TW) => w.logs.filter(l => l.includes('too old for it'))
+const onRelease = async ($: T$, on: Parameters<typeof treeWorld>[1], release: string | null) => {
+  const w = await app($, on)
+  w.ctl.release = release
+  return w
+}
+
+test('on a Claude Code older than the store versions, the first watched change says once that the guard cannot judge changes and names the release it needs, and each change after it is logged as not judged and said to nobody', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  const asked = w.counts.storeGets
+  for (const n of [1, 2, 3]) {
+    expect(await edit(w, $, `${APP}/src/f${n}.ts`)).toEqual({ result: 'ran beneath' })
+    expect(w.logs).toEqual([TOO_OLD])
+    expect(lines(w, 'unjudged')).toHaveLength(n)
+  }
+  const command = 'echo x > src/a.ts'
+  w.tctl.writes[command] = { files: [{ word: 'src/a.ts', path: `${APP}/src/a.ts` }], changes: [], unnamed: [] }
+  await w.call($, 'Bash', { command })
+  await w.call($, 'Write', { file_path: `${APP}/src/new.ts`, content: 'a\n' })
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(TOO_OLD).toContain(`needs ${STORE_VERSIONS_SINCE} or newer`)
+  expect(lines(w, 'unjudged').map(l => l.tool)).toEqual(['Edit', 'Edit', 'Edit', 'Bash', 'Write'])
+  for (const l of lines(w, 'unjudged')) expect(String(l.error)).toContain(`this Claude Code is ${OLD_RELEASE}, older than the ${STORE_VERSIONS_SINCE} the guard needs`)
+  expect(lines(w, 'too-old')).toHaveLength(1)
+  expect(lines(w, 'too-old')[0]).toMatchObject({ running: OLD_RELEASE, needs: STORE_VERSIONS_SINCE })
+  expect(w.errors()).toHaveLength(1)
+  expect(w.errors()[0]).toMatchObject({ doing: 'judge changes on this Claude Code' })
+  expect(held(w)).toEqual([])
+  expect(w.counts.storeGets).toBe(asked)
+  expect(w.counts.atVersion).toBe(0)
+})
+
+test('a new session on the same old Claude Code is told once again, and the first session is not told again after it', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  await edit(w, $)
+  await edit(w, $)
+  expect(tooOld(w)).toHaveLength(1)
+  w.tctl.session = 's2'
+  await edit(w, $)
+  await edit(w, $)
+  expect(tooOld(w)).toHaveLength(2)
+  expect(lines(w, 'too-old').map(l => l.session)).toEqual(['s1', 's2'])
+  expect(w.errors()).toHaveLength(2)
+  expect(w.logs).toHaveLength(2)
+})
+
+for (const [release, isOld] of [
+  ['2.1.332', true],
+  ['2.1.99', true],
+  ['2.0.999', true],
+  ['1.9.999', true],
+  ['2.1.333', false],
+  ['2.1.1000', false],
+  ['2.2.0', false],
+  ['3.0.1', false],
+  ['2.1.333-beta.2', false],
+] as const)
+  test(`Claude Code ${release} is ${isOld ? 'too old for the guard, and is told so' : 'new enough, so its change is judged and nothing is said'}`, KIT, async ($, on) => {
+    const w = await onRelease($, on, release)
+    await edit(w, $)
+    expect(tooOld(w)).toHaveLength(isOld ? 1 : 0)
+    expect(lines(w, 'too-old')).toHaveLength(isOld ? 1 : 0)
+    expect(lines(w, 'unjudged')).toHaveLength(isOld ? 1 : 0)
+    expect(held(w)).toHaveLength(isOld ? 0 : 1)
+    expect(w.logs).toHaveLength(isOld ? 1 : 0)
+    if (isOld) expect(w.logs[0]).toContain(`this Claude Code is ${release}, too old for it`)
+  })
+
+for (const [name, release] of [
+  ['that has them', '2.1.335'],
+  ['that cannot say which release it is', null],
+  ['whose release does not read as one', 'next'],
+] as const)
+  test(`a store that gives no version on a Claude Code ${name} is the guard's own failure, said every time and never as a Claude Code too old`, KIT, async ($, on) => {
+    const w = await onRelease($, on, release)
+    w.tctl.noVersions = true
+    for (const n of [1, 2, 3]) {
+      await edit(w, $)
+      expect(w.logs.filter(l => l.startsWith(`${FAILED}judge an Edit call it watched`))).toHaveLength(n)
+      expect(lines(w, 'unjudged')).toHaveLength(n)
+      expect(w.errors()).toHaveLength(n)
+    }
+    expect(w.logs[0]).toContain('no version')
+    expect(tooOld(w)).toEqual([])
+    expect(lines(w, 'too-old')).toEqual([])
+  })
+
+test('on a Claude Code too old for the guard, a failure of another cause is still said every time, beside the one line about the release', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  await edit(w, $)
+  expect(w.logs).toEqual([TOO_OLD])
+  w.tctl.gitFails = true
+  for (const n of [1, 2]) {
+    await edit(w, $, `${APP}/src/g${n}.ts`)
+    expect(w.logs.filter(l => l.startsWith(`${FAILED}judge an Edit call it watched (git could not say whether`))).toHaveLength(n)
+    expect(lines(w, 'unjudged').filter(l => String(l.error).includes('git could not say whether'))).toHaveLength(n)
+  }
+  w.tctl.gitFails = false
+  await edit(w, $, `${APP}/src/h.ts`)
+  expect(w.logs).toHaveLength(3)
+  expect(tooOld(w)).toHaveLength(1)
+  expect(w.errors()).toHaveLength(3)
+})
+
+test('on a Claude Code too old for the guard, a merge the watcher sees says nothing more once the session was told', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  await edit(w, $)
+  expect(w.logs).toEqual([TOO_OLD])
+  w.tctl.prs['34'] = MERGED
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'merge-seen')).toHaveLength(1)
+  expect(lines(w, 'merge-seen')[0]).toMatchObject({ pr: 34, ended: 0 })
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+})
+
+test('two failures at the same moment on a Claude Code too old tell Dan one line between them', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  // The tool's read of whether this session was told is answered late, with what was kept when it asked.
+  let open = () => {}
+  w.ctl.stateLate = { key: 'tooOldTold', nth: 1, until: new Promise<void>(done => (open = done)) }
+  const exempting = own($, EXEMPT, SMALL)
+  await quiet(w)
+  const asked = w.ctl.stateLate === undefined
+  await edit(w, $)
+  expect(w.logs).toEqual([TOO_OLD])
+  open()
+  expect(asked).toBe(true)
+  expect((await exempting).deny).toBe(TOLD_BEFORE)
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(lines(w, 'too-old')).toHaveLength(1)
+})
+
+test('where the session cannot read whether it was told, a Claude Code too old is said again and never left unsaid', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  w.ctl.stateUnread = ['tooOldTold']
+  await edit(w, $)
+  await edit(w, $)
+  expect(tooOld(w)).toHaveLength(2)
+  expect(lines(w, 'unjudged')).toHaveLength(2)
 })

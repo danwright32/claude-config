@@ -18,7 +18,7 @@ import {
   uncovered,
 } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
-import { APP, T0, KIT, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, T0, KIT, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
@@ -639,4 +639,60 @@ test('every refusal of the exempt tool is logged under one kind, a path in no ch
   expect(r.deny).toContain('is in no git checkout')
   await tool($, EXEMPT, { ...SMALL, reason: 'urgent patch' })
   expect(w.events().map(l => l.kind).filter(k => String(k).endsWith('-refused'))).toEqual(['exempt-refused', 'exempt-refused'])
+})
+
+// ---- A Claude Code older than the store's versions ----
+
+const TOO_OLD =
+  'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.'
+const THREE_TOOLS = [
+  ['claim', CLAIM, { offer: 'o1', path: FILE }],
+  ['cover', COVER, { offer: 'o1', issues: [12, 13], path: APP }],
+  ['exemption', EXEMPT, SMALL],
+] as const
+/** The app on main with offer o1 answered, on a Claude Code older than the store's versions. */
+const onOld = async ($: T$, on: Parameters<typeof treeWorld>[1]) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  return w
+}
+
+for (const [what, name, input] of THREE_TOOLS)
+  test(`on a Claude Code too old for the guard, a first ${what} is refused in the one line Dan is shown, with no advice to send it again, and nothing is kept`, KIT, async ($, on) => {
+    const w = await onOld($, on)
+    const r = await tool($, name, input)
+    expect(r.deny).toBe(TOO_OLD)
+    expect(w.logs).toEqual([TOO_OLD])
+    expect(passesKept(w)).toEqual([])
+    expect(w.errors()).toHaveLength(1)
+    expect(w.events().filter(l => l.kind === 'too-old')).toHaveLength(1)
+    expect(w.counts.atVersion).toBe(0)
+  })
+
+test('on a Claude Code too old for the guard, every claim, cover and exemption after the one telling is refused in a few words that point back to it, and Dan is shown nothing more', KIT, async ($, on) => {
+  const w = await onOld($, on)
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBe(TOO_OLD)
+  for (const [, name, input] of [...THREE_TOOLS, ...THREE_TOOLS]) {
+    const r = await tool($, name, input)
+    expect(r.deny).toBe(TOLD_BEFORE)
+    expect(r.result).toBeUndefined()
+  }
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(w.events().filter(l => l.kind === 'too-old')).toHaveLength(1)
+  expect(passesKept(w)).toEqual([])
+})
+
+test('on a Claude Code too old for the guard, a session start with an offer in the store says the one line and no failure to clear the store, and the next start says nothing', KIT, async ($, on) => {
+  const w = await onOld($, on)
+  await start($, w)
+  expect(w.logs).toEqual([TOO_OLD])
+  await w.clock.advance(SWEEP_EVERY_MS + 1)
+  await start($, w)
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(Object.keys(w.store)).toContain('offer:o1')
+  expect(w.errors()).toHaveLength(1)
 })
