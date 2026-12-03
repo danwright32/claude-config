@@ -27,14 +27,14 @@ alone, so a run printed in two shapes is not counted twice. A figure a line does
 line) is "-". A file with no cost line is an error, never an empty table.
 
 The last column, "cache never filled", is yes for a cached case (suite-warm, own-suite-warm) whose
-record says the judgement that fills its cache ran out of the gate's seconds: the suite reports
+record says the judgment that fills its cache ran out of the gate's seconds: the suite reports
 that case as unmeasured there, never as a pass or a failure (Dan's decision of 2026-11-21, "Build
 it"), and this column is how often that happened, counted from saved logs.
 
 check reads a cost log the suite wrote (the lines without the "cost measured" prefix, or with it)
 and fails unless every record's verdict figures follow from its printed ones: each reading is its
 seconds over the yardstick it names, that yardstick is the least of the samples taken by then (5
-before the first judgement and 2 after each, 2 more where the seconds ran out), or, where the record
+before the first judgment and 2 after each, 2 more where the seconds ran out), or, where the record
 says "median of", the median of EVERY sample the case took (the cold case off macOS since
 2026-11-26, #3406, Dan's pick "3.71.1 Whole run median"), and the judged reading is the least
 reading. So a verdict taken from any figure printed beside it fails here, and a record mixing the
@@ -80,7 +80,7 @@ def body_fields(case, least, body):
         readings = body.split(", on the step clock")[0]  # the older note's entry: its readings alone
     rec["readings"] = nums(readings) if readings else None
     rec["step"] = "step clock" in body
-    # A cached case whose cache the earlier judgement never filled, which the suite reports as
+    # A cached case whose cache the earlier judgment never filled, which the suite reports as
     # unmeasured (#3170): the words cost.py writes into such a record.
     rec["unfilled"] = "the cache was never filled" in body
     secs = one(r"; seconds per reading (" + LIST + r"|" + NUM + r")")
@@ -183,7 +183,7 @@ def faults(r):
     median = kinds == {"median of"}
     if count != len(ys):
         out.append("%s: says %d yardstick samples and lists %d" % (name, count, len(ys)))
-    # The schedule cost.py keeps: 5 samples, then 2 after each judgement, and 2 more where the
+    # The schedule cost.py keeps: 5 samples, then 2 after each judgment, and 2 more where the
     # seconds ran out and the line was judged again on the step clock.
     if median:
         # The whole run's median (#3406, picker 3.71): every reading over the median of every sample
