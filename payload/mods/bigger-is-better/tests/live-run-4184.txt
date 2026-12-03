@@ -2,7 +2,7 @@ The record of four real sessions, for docs/mods-design.md, "Reviews and exempt p
 
 Claude Code 2.1.335, interactive, in a window of 80 columns by 24 rows, with a scratch home and a
 scripted stand in for the model that sends each tool call. Sessions 1 to 3 loaded only mod-kit and
-this mod, from a scratch copy of the tree at commit 7f92e8cbb. Session 4 used a second scratch home
+this mod, from a scratch copy of the tree at commit bb15a5cf6. Session 4 used a second scratch home
 and loaded no mod. The repository is a scratch one with no GitHub remote. Its project settings run
 the scratch copy's payload/hooks/feature-issue-review.sh as a Stop hook, so the end of turn review
 is the real one, run by Claude Code at a real turn's end. No records folder was named, so the mod,
@@ -11,11 +11,12 @@ exempt pairing was put into, and taken out of, the scratch copy's pairings.json 
 sessions, standing in for the pull request. The issue number 4999 is invented. <scratch> stands for
 the scratch folder, the session id is left out of each line, and an answered line's question is
 left out. In the dialogs the pointer is written as >. The end of turn review runs at most once in
-30 minutes for a project, so its stamp for the scratch project was removed before steps 4, 5 and 10.
+30 minutes for a project, so its stamp for the scratch project was removed before steps 1, 4, 5 and
+10.
 
 What each step sent, in order. Session 1, on the branch 15-tidy-imports, with no pairing exempt:
   1. The main session calls the pairing tool with a path, for upkeep, config and tooling.
-  2. It calls the pairing tool with ask "exempt", then asks the question the tool handed it.
+  2. It calls the pairing tool with asking "exempt", then asks the question the tool handed it.
      Exempt it is chosen.
   3. It writes app.txt with no pass.
   4. It records an exemption (small mechanical edit), then writes a file of 40 lines.
@@ -25,7 +26,8 @@ Between the sessions the entry {"kindOfWork":"upkeep","whatItIsFor":"config and 
 Session 2, on the branch 16-tidy-config:
   6. It calls the pairing tool with a path.
   7. It writes tools.txt.
-  8. It calls the pairing tool with ask "switch back", then asks the question the tool handed it.
+  8. It calls the pairing tool with asking "switch back", then asks the question the tool handed
+     it.
      Switch it back is chosen.
 Between the sessions the entry was taken out again. Session 3, on the same branch:
   9. It writes tools.txt.
@@ -77,7 +79,7 @@ What the session was told once Exempt it was chosen:
   day he answered (US Eastern time) and "issue" to the number of the issue that records this
   answer. File that issue first if there is none. The pairing is exempt on a Mac once that change
   is installed there, and not before: until then make the offer with
-  mcp__bigger-is-better__offer as usual. Recorded on toolu_c6c3393318424f00a16c.
+  mcp__bigger-is-better__offer as usual. Recorded on toolu_e69a874ad34e48568a75.
 
 Step 3 wrote a would have held line (no-pass), and no review ran inside the 30 minutes.
 
@@ -91,7 +93,7 @@ Step 4's turn ended with the review, and it carried the weekly line:
        past its bar. Ask this session to run the review and go through these with
        you: node --experimental-strip-types --no-warnings
        ~/.claude/hooks/lib/bigger-is-better-review.mjs
-The file weekly-line.stamp then held 1796296118000, which is 6:08:38 AM ET on 2026-12-03, in the
+The file weekly-line.stamp then held 1796297661000, which is 6:34:21 AM ET on 2026-12-03, in the
 default folder under the scratch home.
 
 Step 5's turn ended with the review again, and it named no bigger is better guard: the week had
@@ -134,7 +136,7 @@ What the session was told once Switch it back was chosen:
   config and tooling out of the "pairings" list in payload/mods/bigger-is-better/pairings.json.
   A job being built under the exemption stops passing on a Mac once that change is installed
   there, and gets an offer with mcp__bigger-is-better__offer. Recorded on
-  toolu_0b88f50598d74bd7971b.
+  toolu_3829a8af977e4268a877.
 
 Step 9, with the entry gone, wrote a would have held line whose why is pass-ended.
 
@@ -149,23 +151,23 @@ The stamp was then written in that home's default folder, which held no other fi
 
 The record files of sessions 1 to 3 once they had ended.
 -- decisions.jsonl
-{"v":1,"kind":"owed","at":"2026-12-03T11:07:16.300Z","headless":false,"owed":"toolu_c6c3393318424f00a16c","owedKind":"worded","about":"whether upkeep, config and tooling jobs stop getting an offer of two versions","subject":"pairing:upkeep/config and tooling","lasting":true}
-{"v":1,"kind":"owed-answered","at":"2026-12-03T11:07:57.034Z","headless":false,"owed":"toolu_c6c3393318424f00a16c","owedKind":"worded","chose":"exempt","label":"Exempt it","subject":"pairing:upkeep/config and tooling"}
-{"v":1,"kind":"exempt","at":"2026-12-03T11:08:38.268Z","headless":false,"reason":"small mechanical edit","why":"tidying the imports","kindOfWork":"upkeep","whatItIsFor":"config and tooling","subject":"<scratch>/repo8@15-tidy-imports","lasting":true}
-{"v":1,"kind":"paired","at":"2026-12-03T11:09:48.925Z","headless":false,"kindOfWork":"upkeep","whatItIsFor":"config and tooling","decided":"2026-12-03","issue":4999,"subject":"<scratch>/repo8@16-tidy-config","lasting":true}
-{"v":1,"kind":"owed","at":"2026-12-03T11:10:10.925Z","headless":false,"owed":"toolu_0b88f50598d74bd7971b","owedKind":"worded","about":"whether upkeep, config and tooling jobs get an offer of two versions again","subject":"pairing:upkeep/config and tooling","lasting":true}
-{"v":1,"kind":"owed-answered","at":"2026-12-03T11:10:45.894Z","headless":false,"owed":"toolu_0b88f50598d74bd7971b","owedKind":"worded","chose":"switch-back","label":"Switch it back","subject":"pairing:upkeep/config and tooling"}
+{"v":1,"kind":"owed","at":"2026-12-03T11:33:13.623Z","headless":false,"owed":"toolu_e69a874ad34e48568a75","owedKind":"worded","about":"whether upkeep, config and tooling jobs stop getting an offer of two versions","subject":"pairing:upkeep/config and tooling","lasting":true}
+{"v":1,"kind":"owed-answered","at":"2026-12-03T11:33:48.762Z","headless":false,"owed":"toolu_e69a874ad34e48568a75","owedKind":"worded","chose":"exempt","label":"Exempt it","subject":"pairing:upkeep/config and tooling"}
+{"v":1,"kind":"exempt","at":"2026-12-03T11:34:20.524Z","headless":false,"reason":"small mechanical edit","why":"tidying the imports","kindOfWork":"upkeep","whatItIsFor":"config and tooling","subject":"<scratch>/repo8@15-tidy-imports","lasting":true}
+{"v":1,"kind":"paired","at":"2026-12-03T11:35:34.993Z","headless":false,"kindOfWork":"upkeep","whatItIsFor":"config and tooling","decided":"2026-12-03","issue":4999,"subject":"<scratch>/repo8@16-tidy-config","lasting":true}
+{"v":1,"kind":"owed","at":"2026-12-03T11:36:00.631Z","headless":false,"owed":"toolu_3829a8af977e4268a877","owedKind":"worded","about":"whether upkeep, config and tooling jobs get an offer of two versions again","subject":"pairing:upkeep/config and tooling","lasting":true}
+{"v":1,"kind":"owed-answered","at":"2026-12-03T11:36:32.684Z","headless":false,"owed":"toolu_3829a8af977e4268a877","owedKind":"worded","chose":"switch-back","label":"Switch it back","subject":"pairing:upkeep/config and tooling"}
 -- events.jsonl
-{"v":1,"kind":"loaded","at":"2026-12-03T11:06:26.563Z","headless":false,"cwd":"<scratch>/repo8"}
-{"v":1,"kind":"pairing-refused","at":"2026-12-03T11:06:54.983Z","headless":false,"why":"not-exempt","kindOfWork":"upkeep","whatItIsFor":"config and tooling"}
-{"v":1,"kind":"pairing-asked","at":"2026-12-03T11:07:16.310Z","headless":false,"ask":"exempt","kindOfWork":"upkeep","whatItIsFor":"config and tooling","owed":"toolu_c6c3393318424f00a16c","picks":0,"jobs":0}
-{"v":1,"kind":"would-have-held","at":"2026-12-03T11:08:13.656Z","headless":false,"subject":"<scratch>/repo8@15-tidy-imports","tool":"Write","file":"app.txt","why":"no-pass","agent":null,"ms":30}
-{"v":1,"kind":"exemption-crossed","at":"2026-12-03T11:08:38.338Z","headless":false,"subject":"<scratch>/repo8@15-tidy-imports","reason":"small mechanical edit","files":1,"lines":40,"bar":{"files":3,"lines":30}}
-{"v":1,"kind":"loaded","at":"2026-12-03T11:09:27.155Z","headless":false,"cwd":"<scratch>/repo8"}
-{"v":1,"kind":"swept","at":"2026-12-03T11:09:27.175Z","headless":false,"offers":0,"passes":0,"unread":0,"idle":0,"kept":1,"bytes":551,"keepDays":14}
-{"v":1,"kind":"pairing-asked","at":"2026-12-03T11:10:10.934Z","headless":false,"ask":"switch back","kindOfWork":"upkeep","whatItIsFor":"config and tooling","owed":"toolu_0b88f50598d74bd7971b","picks":0,"jobs":1}
-{"v":1,"kind":"loaded","at":"2026-12-03T11:11:12.822Z","headless":false,"cwd":"<scratch>/repo8"}
-{"v":1,"kind":"would-have-held","at":"2026-12-03T11:11:34.644Z","headless":false,"subject":"<scratch>/repo8@16-tidy-config","tool":"Write","file":"tools.txt","why":"pass-ended","agent":null,"ms":33}
+{"v":1,"kind":"loaded","at":"2026-12-03T11:32:25.755Z","headless":false,"cwd":"<scratch>/repo8"}
+{"v":1,"kind":"pairing-refused","at":"2026-12-03T11:32:55.751Z","headless":false,"why":"not-exempt","kindOfWork":"upkeep","whatItIsFor":"config and tooling"}
+{"v":1,"kind":"pairing-asked","at":"2026-12-03T11:33:13.632Z","headless":false,"asking":"exempt","kindOfWork":"upkeep","whatItIsFor":"config and tooling","owed":"toolu_e69a874ad34e48568a75","picks":0,"jobs":0}
+{"v":1,"kind":"would-have-held","at":"2026-12-03T11:34:04.981Z","headless":false,"subject":"<scratch>/repo8@15-tidy-imports","tool":"Write","file":"app.txt","why":"no-pass","agent":null,"ms":29}
+{"v":1,"kind":"exemption-crossed","at":"2026-12-03T11:34:20.607Z","headless":false,"subject":"<scratch>/repo8@15-tidy-imports","reason":"small mechanical edit","files":1,"lines":40,"bar":{"files":3,"lines":30}}
+{"v":1,"kind":"loaded","at":"2026-12-03T11:35:06.747Z","headless":false,"cwd":"<scratch>/repo8"}
+{"v":1,"kind":"swept","at":"2026-12-03T11:35:06.768Z","headless":false,"offers":0,"passes":0,"unread":0,"idle":0,"kept":1,"bytes":551,"keepDays":14}
+{"v":1,"kind":"pairing-asked","at":"2026-12-03T11:36:00.642Z","headless":false,"asking":"switch back","kindOfWork":"upkeep","whatItIsFor":"config and tooling","owed":"toolu_3829a8af977e4268a877","picks":0,"jobs":1}
+{"v":1,"kind":"loaded","at":"2026-12-03T11:37:01.218Z","headless":false,"cwd":"<scratch>/repo8"}
+{"v":1,"kind":"would-have-held","at":"2026-12-03T11:37:26.065Z","headless":false,"subject":"<scratch>/repo8@16-tidy-config","tool":"Write","file":"tools.txt","why":"pass-ended","agent":null,"ms":36}
 -- errors.jsonl was never made
 
 The review of those files, run from the scratch copy of the tree once session 3 had ended, with
@@ -207,12 +209,12 @@ the scratch home as HOME (node --experimental-strip-types --no-warnings
     Changes seen only afterwards: 0 times, 0 files.
     Questions owed to Dan and unanswered: 0 (0 for over a day), and 0 not yet due.
     Merges of a bigger pick with no result: 0.
-    Judgement time: 2 timed calls, median 30 ms, 9 in 10 within 33 ms, longest 33 ms. A call is timed only where it wrote a would have held line or a change seen afterwards.
+    Judgement time: 2 timed calls, median 29 ms, 9 in 10 within 36 ms, longest 36 ms. A call is timed only where it wrote a would have held line or a change seen afterwards.
     Errors of the mod's own: 0.
 
 The same review run after step 8, while the entry was in the scratch copy's file, printed under
 "Exempt pairings":
-    upkeep, config and tooling, decided 2026-12-03 (issue #4999): 1 job let through. To have Dan asked whether to switch it back: mcp__bigger-is-better__pairing {"kindOfWork":"upkeep","whatItIsFor":"config and tooling","ask":"switch back"}
+    upkeep, config and tooling, decided 2026-12-03 (issue #4999): 1 job let through. To have Dan asked whether to switch it back: mcp__bigger-is-better__pairing {"kindOfWork":"upkeep","whatItIsFor":"config and tooling","asking":"switch back"}
 
 The review run with the second scratch home as HOME, after session 4, exited 0 and printed:
   Bigger is better review
@@ -221,12 +223,12 @@ The review run with the second scratch home as HOME, after session 4, exited 0 a
 How long the scan takes, from tests/test-bigger-is-better-review.sh, which writes an invented events
 file at the size the mod rotates at, runs the review and the weekly line over it as their own
 processes and prints the time of each. Five runs on this Mac, one after another, with the one
-minute load at 8.6 to 8.7:
-  an events file of 4194503 bytes and 19601 lines: the review took 87 ms and the weekly line 90 ms
-  an events file of 4194503 bytes and 19601 lines: the review took 87 ms and the weekly line 89 ms
-  an events file of 4194503 bytes and 19601 lines: the review took 85 ms and the weekly line 89 ms
+minute load at 9.9 before them and 10.8 after:
+  an events file of 4194503 bytes and 19601 lines: the review took 90 ms and the weekly line 95 ms
   an events file of 4194503 bytes and 19601 lines: the review took 86 ms and the weekly line 90 ms
-  an events file of 4194503 bytes and 19601 lines: the review took 89 ms and the weekly line 92 ms
+  an events file of 4194503 bytes and 19601 lines: the review took 91 ms and the weekly line 93 ms
+  an events file of 4194503 bytes and 19601 lines: the review took 90 ms and the weekly line 94 ms
+  an events file of 4194503 bytes and 19601 lines: the review took 86 ms and the weekly line 93 ms
 
 The review and the weekly line were also run once over this Mac's own records, from the worktree,
 with no folder named. The review exited 0 and read 36 events lines, with no decisions file and no

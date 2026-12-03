@@ -8706,8 +8706,8 @@ hook from a scratch copy of the tree. The whole record is
   started.
 - The review script, run over the records those sessions wrote, exited 0, and printed the
   exempt pairing with its one job while the entry was in the file.
-- The review of an events file at the size the mod rotates at (4 MiB, 19,601 lines) took 85 to
-  89 ms as its own process in five runs, and the weekly line 89 to 92 ms.
+- The review of an events file at the size the mod rotates at (4 MiB, 19,601 lines) took 86 to
+  91 ms as its own process in five runs, and the weekly line 90 to 95 ms.
 - Not run live: any pick, so every count by pairing, the not yet measured line and a pairing
   listed for exemption; a rotated file; a file that cannot be read; a line that could not be
   built; the review from a Mac's installed copy. Each ran only in the tests, on invented
