@@ -246,3 +246,33 @@ seconds. The offer it makes:
   "recommended": "bigger"
 }
 ```
+
+## Before the first change
+
+The guard keeps a pass for each branch a job changes. Until its refusal is turned on (#4185) it
+only records: a change made with no pass is written to its log, and nothing is held. Put the pass
+on record before the first change, from the main session. A dispatched agent calls none of these
+tools: it hands back to the session that dispatched it.
+
+- **Dan picked a version.** Call `mcp__bigger-is-better__claim` with `offer`, the id of the offer
+  he answered in this session, and `path`, the absolute path of a file or folder the job is about
+  to change. The guard shows him a line naming the offer and the version he chose. On a branch
+  that names an issue the claim lasts until the guard sees that branch's pull request merge. On any
+  other branch, and in a checkout on no branch, it lasts for this session.
+- **One pick covers a milestone's phases.** Call `mcp__bigger-is-better__cover` with `offer`,
+  `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch
+  that names one of those issues is then built under that offer, in any session, until its pull
+  request merges.
+- **The job is exempt.** Call `mcp__bigger-is-better__exempt` with `reason` first, then `why` in a
+  few words of your own, then `kindOfWork` and `whatItIsFor` from the lists an offer uses, and
+  `path`. The guard shows Dan a line with your reason. The reason is one of two:
+  - `small mechanical edit`: the guard counts the files and changed lines written under it, and
+    logs it as grown past 3 files or 30 changed lines. A job that grows gets an offer.
+  - `notes or docs only`: it covers files the guard reads as docs (md, mdx, markdown, txt, rst,
+    adoc) and no other file.
+
+A lookup, an answer and a draft message change no file, so there is nothing to record for them.
+
+A claim binds only an offer Dan picked a version on, in this session. An offer still waiting on
+him, one he closed with no pick, and one he answered in another session are refused: ask him here
+first. An exemption never replaces a claim, so under his pick carry on under the pick.

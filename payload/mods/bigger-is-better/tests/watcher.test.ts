@@ -1,0 +1,764 @@
+import { expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { SMALL_EDIT_TEST_BAR, STORE_VERSIONS_SINCE, tidy } from '../hooks/passes.ts'
+import { GIT_READS, MERGE_ASK_AGAIN_MS, behind, pathsOf, statusPaths } from '../hooks/watcher.ts'
+import { APP, KIT, OLD_RELEASE, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
+
+const CLAIM = 'mcp__bigger-is-better__claim'
+const COVER = 'mcp__bigger-is-better__cover'
+const EXEMPT = 'mcp__bigger-is-better__exempt'
+const FAILED = 'The bigger is better guard could not '
+const FILE = `${APP}/src/report.ts`
+const HOUR = 60 * 60 * 1000
+const SMALL = { reason: 'small mechanical edit', why: 'renaming one helper in two files', kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', path: FILE }
+const DOCS = { ...SMALL, reason: 'notes or docs only', why: 'two typos in the guide' }
+
+const app = async ($: T$, on: Parameters<typeof treeWorld>[1], branch = '12-faster-report', issues = [12]) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch(branch, issues)
+  await start($, w)
+  return w
+}
+const own = async ($: T$, name: string, input: object) => (await $.tool.call({ tool: name, tool_use_id: 't1', ...input } as never)) as R
+const claimed = async ($: T$, w: TW, id = 'o1') => {
+  await answered($, w, id)
+  expect((await own($, CLAIM, { offer: id, path: FILE })).deny).toBeUndefined()
+}
+const lines = (w: TW, kind: string) => w.events().filter(l => l.kind === kind)
+const held = (w: TW) => lines(w, 'would-have-held')
+const edit = (w: TW, $: T$, file = FILE, extra: object = {}) => w.call($, 'Edit', { file_path: file, old_string: 'a', new_string: 'b' }, extra)
+
+test('a first change with no pass logs one would have held line, and the call still runs', KIT, async ($, on) => {
+  const w = await app($, on)
+  const r = await edit(w, $)
+  expect(r).toEqual({ result: 'ran beneath' })
+  expect(held(w)).toHaveLength(1)
+  expect(held(w)[0]).toMatchObject({ subject: `${APP}@12-faster-report`, tool: 'Edit', file: 'src/report.ts', why: 'no-pass', agent: null })
+  expect(typeof held(w)[0]?.ms).toBe('number')
+  await edit(w, $, `${APP}/src/other.ts`)
+  expect(held(w)).toHaveLength(1)
+  expect(w.logs).toEqual([])
+})
+
+test('the line is written once the call has returned, never on its way', KIT, async ($, on) => {
+  const w = await app($, on)
+  const r = (await $.tool.call({ tool: 'Edit', tool_use_id: 'c1', file_path: FILE, old_string: 'a', new_string: 'b' } as never)) as R
+  expect(r).toEqual({ result: 'ran beneath' })
+  expect(held(w)).toHaveLength(0)
+  expect(w.counts.head).toBe(0)
+  await w.clock.settle()
+  expect(held(w)).toHaveLength(1)
+})
+
+test('no would have held line after a claim, and one again for a branch the claim is not for', KIT, async ($, on) => {
+  const w = await app($, on)
+  await claimed($, w)
+  await edit(w, $)
+  await w.call($, 'Write', { file_path: `${APP}/src/new.ts`, content: 'a\n' })
+  expect(held(w)).toEqual([])
+  w.trees[APP] = onBranch('13-export-retry', [13])
+  await edit(w, $)
+  expect(held(w).map(l => l.subject)).toEqual([`${APP}@13-export-retry`])
+})
+
+test('a subagent’s change is judged like any other, and its line names the agent'.replace('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await edit(w, $, FILE, { agentId: 'a1' })
+  expect(held(w)[0]).toMatchObject({ agent: 'a1', why: 'no-pass' })
+})
+
+test('a path that is not absolute is read against the folder the session is in', KIT, async ($, on) => {
+  const w = await app($, on)
+  await edit(w, $, 'src/report.ts')
+  expect(held(w)[0]).toMatchObject({ subject: `${APP}@12-faster-report`, file: 'src/report.ts' })
+})
+
+test('a path is read as the file it names, with each . and .. in it followed', KIT, async ($, on) => {
+  const w = await app($, on)
+  await edit(w, $, `${APP}/docs/./../src/report.ts`)
+  expect(held(w)[0]).toMatchObject({ subject: `${APP}@12-faster-report`, file: 'src/report.ts' })
+  expect(tidy('/a/b/../c/./d')).toBe('/a/c/d')
+  expect(tidy('/a/../../b')).toBe('/b')
+  expect(tidy('/a//b/')).toBe('/a/b')
+  expect(tidy('/')).toBe('/')
+})
+
+for (const [name, tool, input, extra] of [
+  ['a file outside any checkout', 'Edit', { file_path: '/tmp/notes.txt', old_string: 'a', new_string: 'b' }, {}],
+  ['a path that climbs out of its checkout', 'Write', { file_path: `${APP}/../notes.txt`, content: 'x' }, {}],
+  ['a file git ignores', 'Write', { file_path: `${APP}/ignored/out.txt`, content: 'x' }, {}],
+  ['a working file under .claude', 'Write', { file_path: `${APP}/.claude/notes/plan.md`, content: 'x' }, {}],
+  ['a file in the folder git keeps for itself', 'Write', { file_path: `${APP}/.git/info/exclude`, content: 'x' }, {}],
+  ['a tool that only reads', 'Read', { file_path: FILE }, {}],
+  ['a tool whose input names no file', 'WebSearch', { query: 'slow report page' }, {}],
+  ["the guard's own tool", EXEMPT, { ...SMALL, reason: 'nothing' }, {}],
+  ['a command that writes nothing its words name', 'Bash', { command: 'ls src' }, {}],
+] as const)
+  test(`${name} is not judged, and a tracked file beside it is`, KIT, async ($, on) => {
+    const w = await app($, on)
+    w.trees[APP] = onBranch('12-faster-report', [12], { ignored: ['/ignored/'] })
+    await w.call($, tool, input, extra)
+    expect(held(w)).toEqual([])
+    expect(lines(w, 'unjudged')).toEqual([])
+    expect(lines(w, 'unseen-change')).toEqual([])
+    await edit(w, $)
+    expect(held(w)).toHaveLength(1)
+  })
+
+test('a call another guard refused changed nothing, so it is not logged', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.denied = 'Blocked by another guard.'
+  const r = await edit(w, $)
+  expect(r.deny).toBe('Blocked by another guard.')
+  expect(held(w)).toEqual([])
+  expect(w.counts.head).toBe(0)
+  w.tctl.denied = undefined
+  await edit(w, $)
+  expect(held(w)).toHaveLength(1)
+})
+
+test('a linked worktree under .claude is a checkout of its own, judged under its own branch', KIT, async ($, on) => {
+  const w = await app($, on)
+  const tree = `${APP}/.claude/worktrees/14-labels`
+  w.trees[tree] = onBranch('14-labels', [14], { gitdir: `${APP}/.git/worktrees/14-labels` })
+  await edit(w, $, `${tree}/src/labels.ts`)
+  expect(held(w)[0]).toMatchObject({ subject: `${APP}@14-labels`, file: 'src/labels.ts' })
+})
+
+test('what a tool names as its files: a path, or a list of them, under a key ending in path', () => {
+  expect(pathsOf({ file_path: '/w/app/a.ts', content: 'x' })).toEqual(['/w/app/a.ts'])
+  expect(pathsOf({ notebook_path: '/w/app/n.ipynb', paths: ['/w/app/b.ts', '/w/app/c.ts'], count: 2 })).toEqual(['/w/app/n.ipynb', '/w/app/b.ts', '/w/app/c.ts'])
+  expect(pathsOf({ target: '/w/app/a.ts', pathology: 'x', nested: { path: '/w/app/d.ts' } })).toEqual([])
+})
+
+test('a command is judged by the files mod-kit reads its words as writing', KIT, async ($, on) => {
+  const w = await app($, on)
+  const command = 'cp a.ts src/a.ts && rm src/old.ts'
+  w.tctl.writes[command] = { files: [{ word: 'src/a.ts', path: `${APP}/src/a.ts` }], changes: [{ word: 'src/old.ts', path: `${APP}/src/old.ts`, does: 'remove' }], unnamed: [], byGit: [{ word: 'x', path: `${APP}/src/moved.ts`, does: 'write' }] }
+  await w.call($, 'Bash', { command })
+  expect(held(w)).toHaveLength(1)
+  expect(held(w)[0]).toMatchObject({ tool: 'Bash', file: 'src/a.ts', why: 'no-pass' })
+  expect(w.counts.status).toBe(0)
+})
+
+test('after a git command the tracked changes with no pass are logged from git status, once', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/a.ts\nR  src/old.ts -> src/new.ts\n' })
+  await w.call($, 'Bash', { command: 'git log --oneline' })
+  expect(w.counts.status).toBe(0)
+  await w.call($, 'Bash', { command: 'git checkout main -- src/a.ts' })
+  expect(w.counts.status).toBe(1)
+  expect(lines(w, 'unseen-change')).toHaveLength(1)
+  expect(lines(w, 'unseen-change')[0]).toMatchObject({ subject: `${APP}@12-faster-report`, tool: 'Bash', why: 'no-pass', count: 2, files: ['src/a.ts', 'src/new.ts'] })
+  await w.call($, 'Bash', { command: 'git checkout main -- src/a.ts' })
+  expect(w.counts.status).toBe(2)
+  expect(lines(w, 'unseen-change')).toHaveLength(1)
+  expect(held(w)).toEqual([])
+})
+
+test('a program mod-kit reads as run with an argument, and an inline one, is followed by the same reading of git status', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/generated.ts\n' })
+  w.tctl.writes['python3 gen.py src'] = { files: [], changes: [], unnamed: [], runs: [{ script: 'gen.py', args: [{ word: 'src' }] }] }
+  w.tctl.writes['python3 - <<EOF'] = { files: [], changes: [], unnamed: [{ what: 'an inline python3 script', words: [], inputs: [] }] }
+  await w.call($, 'Bash', { command: 'python3 gen.py src' })
+  expect(lines(w, 'unseen-change').map(l => l.files)).toEqual([['src/generated.ts']])
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/generated.ts\n M src/second.ts\n' })
+  await w.call($, 'Bash', { command: 'python3 - <<EOF' })
+  expect(lines(w, 'unseen-change').map(l => l.files)).toEqual([['src/generated.ts'], ['src/second.ts']])
+})
+
+test('a file already judged as a named write is not logged again from git status, and a claim leaves nothing to log', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/report.ts\n' })
+  await edit(w, $)
+  await w.call($, 'Bash', { command: 'git stash' })
+  expect(w.counts.status).toBe(1)
+  expect(lines(w, 'unseen-change')).toEqual([])
+  await claimed($, w)
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/report.ts\n M src/more.ts\n' })
+  await w.call($, 'Bash', { command: 'git stash pop' })
+  expect(w.counts.status).toBe(2)
+  expect(lines(w, 'unseen-change')).toEqual([])
+})
+
+test('how git status is read: the path a line names, a rename by where it went, and a quoted name unquoted', () => {
+  expect(statusPaths(' M src/a.ts\nR  src/old.ts -> src/new.ts\nA  "docs/a b.md"\n?? x\n')).toEqual(['src/a.ts', 'src/new.ts', 'docs/a b.md', 'x'])
+  expect(statusPaths('')).toEqual([])
+  for (const reads of ['status', 'log', 'diff', 'show']) expect(GIT_READS.has(reads)).toBe(true)
+  for (const changes of ['checkout', 'restore', 'merge', 'pull', 'stash', 'apply', 'reset']) expect(GIT_READS.has(changes)).toBe(false)
+})
+
+test('a small edit exemption counts the files written under it and logs the crossing of its bar once, and still passes', KIT, async ($, on) => {
+  const w = await app($, on)
+  expect((await own($, EXEMPT, SMALL)).deny).toBeUndefined()
+  for (let i = 1; i <= SMALL_EDIT_TEST_BAR.files; i++) await edit(w, $, `${APP}/src/f${i}.ts`)
+  await edit(w, $, `${APP}/src/f1.ts`)
+  expect(lines(w, 'exemption-crossed')).toEqual([])
+  expect(w.kept('pass:')[0]).toMatchObject({ exempt: { files: ['src/f1.ts', 'src/f2.ts', 'src/f3.ts'], lines: 4 } })
+  await edit(w, $, `${APP}/src/f4.ts`)
+  expect(lines(w, 'exemption-crossed')).toHaveLength(1)
+  expect(lines(w, 'exemption-crossed')[0]).toMatchObject({ subject: `${APP}@12-faster-report`, reason: 'small mechanical edit', files: 4, lines: 5, bar: { files: 3, lines: 30 } })
+  await edit(w, $, `${APP}/src/f5.ts`)
+  expect(lines(w, 'exemption-crossed')).toHaveLength(1)
+  expect(held(w)).toEqual([])
+  expect(w.logs).toHaveLength(1)
+})
+
+test('a small edit exemption counts changed lines too, and a write of more than its bar crosses it in one file', KIT, async ($, on) => {
+  const w = await app($, on)
+  await own($, EXEMPT, SMALL)
+  await w.call($, 'Write', { file_path: FILE, content: 'x\n'.repeat(SMALL_EDIT_TEST_BAR.lines) })
+  expect(lines(w, 'exemption-crossed')).toEqual([])
+  await w.call($, 'Write', { file_path: FILE, content: 'x\n' })
+  expect(lines(w, 'exemption-crossed')).toHaveLength(1)
+  expect(lines(w, 'exemption-crossed')[0]).toMatchObject({ files: 1, lines: SMALL_EDIT_TEST_BAR.lines + 1 })
+})
+
+test('a small edit exemption counts the tracked files a script changed, from git status', KIT, async ($, on) => {
+  const w = await app($, on)
+  await own($, EXEMPT, SMALL)
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/a.ts\n M src/b.ts\n M src/c.ts\n M src/d.ts\n' })
+  await w.call($, 'Bash', { command: 'git apply rename.patch' })
+  expect(lines(w, 'exemption-crossed')).toHaveLength(1)
+  expect(lines(w, 'unseen-change')).toEqual([])
+})
+
+test('a notes or docs exemption passes only files the guard reads as docs', KIT, async ($, on) => {
+  const w = await app($, on)
+  expect((await own($, EXEMPT, DOCS)).deny).toBeUndefined()
+  await edit(w, $, `${APP}/docs/guide.md`)
+  await edit(w, $, `${APP}/README.md`)
+  expect(held(w)).toEqual([])
+  await edit(w, $)
+  expect(held(w)).toHaveLength(1)
+  expect(held(w)[0]).toMatchObject({ file: 'src/report.ts', why: 'not-docs' })
+  expect(lines(w, 'exemption-crossed')).toEqual([])
+})
+
+test('a small edit exemption declared again for the same reason keeps its count, so declaring one again starts no new count', KIT, async ($, on) => {
+  const w = await app($, on)
+  await own($, EXEMPT, SMALL)
+  await edit(w, $, `${APP}/src/f1.ts`)
+  await edit(w, $, `${APP}/src/f2.ts`)
+  expect((await own($, EXEMPT, { ...SMALL, why: 'two more files of the same rename' })).deny).toBeUndefined()
+  await edit(w, $, `${APP}/src/f3.ts`)
+  expect(lines(w, 'exemption-crossed')).toEqual([])
+  await edit(w, $, `${APP}/src/f4.ts`)
+  expect(lines(w, 'exemption-crossed')).toHaveLength(1)
+  expect(lines(w, 'exemption-crossed')[0]).toMatchObject({ files: 4 })
+})
+
+test('a claim outranks an exemption: a change under both is built under the claim', KIT, async ($, on) => {
+  const w = await app($, on)
+  await own($, EXEMPT, DOCS)
+  await edit(w, $)
+  expect(held(w).map(l => l.why)).toEqual(['not-docs'])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12], path: FILE })).deny).toBeUndefined()
+  await w.call($, 'Write', { file_path: FILE, content: 'a\n' })
+  expect(held(w)).toHaveLength(1)
+})
+
+test('the tools of the guard itself are not judged as writes, though each names a path', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await w.call($, COVER, { offer: 'o1', issues: [13], path: FILE })).deny).toBeUndefined()
+  expect(held(w)).toEqual([])
+  expect(w.counts.ignore).toBe(0)
+  await edit(w, $)
+  expect(held(w)).toHaveLength(1)
+})
+
+const MERGED = { number: 34, state: 'MERGED', headRefName: '12-faster-report', closingIssuesReferences: [{ number: 12 }] }
+
+test('a merge ends the pass of each issue the pull request closes, and of each its branch names where this session read that branch', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12, 13, 14], path: APP })).deny).toBeUndefined()
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await edit(w, $)
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [{ number: 13 }] }
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'pass-ended').map(l => l.subject).sort()).toEqual([`issue:${APP}#12`, `issue:${APP}#13`])
+  expect(lines(w, 'merge-seen')[0]).toMatchObject({ pr: 34, branch: '12-faster-report', issues: [13, 12], ended: 2 })
+})
+
+test('a pass for issue 12 stops passing once its pull request is seen to merge', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+  w.tctl.prs['34'] = MERGED
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(w.counts.gh.filter(a => a[1] === 'pr')).toEqual([['gh', 'pr', 'view', '34', '--json', 'number,state,headRefName,closingIssuesReferences']])
+  expect(lines(w, 'pass-ended')).toHaveLength(1)
+  expect(lines(w, 'pass-ended')[0]).toMatchObject({ subject: `issue:${APP}#12`, why: 'merged', pr: 34 })
+  expect(w.kept('pass:').map(p => [p.subject, (p.ended as { why?: string } | undefined)?.why])).toEqual([[`issue:${APP}#12`, 'merged'], [`issue:${APP}#13`, undefined]])
+  await edit(w, $)
+  expect(held(w)).toHaveLength(1)
+  expect(held(w)[0]).toMatchObject({ subject: `${APP}@12-faster-report`, why: 'pass-ended' })
+})
+
+test('a merge ends the claim on the branch that merged, through the merge helper too', KIT, async ($, on) => {
+  const w = await app($, on)
+  await claimed($, w)
+  const command = 'bash merge-when-ready.sh 34 --squash'
+  w.tctl.helper[command] = { sub: 'pr', act: 'merge', flags: [], positionals: ['34'], unreadable: false }
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [] }
+  await w.call($, 'Bash', { command })
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`${APP}@12-faster-report`])
+  await edit(w, $)
+  expect(held(w)[0]).toMatchObject({ why: 'pass-ended' })
+})
+
+test('a pull request still open after its merge command is asked about again at a later command, and ends its pass once merged', KIT, async ($, on) => {
+  const w = await app($, on)
+  await claimed($, w)
+  w.tctl.prs['34'] = { ...MERGED, state: 'OPEN' }
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --auto --squash' })
+  expect(lines(w, 'pass-ended')).toEqual([])
+  expect(lines(w, 'merge-waiting')).toHaveLength(1)
+  await w.call($, 'Bash', { command: 'ls' })
+  expect(w.counts.gh.filter(a => a[2] === 'view')).toHaveLength(1)
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+  w.tctl.prs['34'] = MERGED
+  await w.clock.advance(MERGE_ASK_AGAIN_MS + 1)
+  await w.call($, 'Bash', { command: 'ls' })
+  expect(w.counts.gh.filter(a => a[2] === 'view')).toHaveLength(2)
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`${APP}@12-faster-report`])
+  await w.clock.advance(MERGE_ASK_AGAIN_MS + 1)
+  await w.call($, 'Bash', { command: 'ls' })
+  expect(w.counts.gh.filter(a => a[2] === 'view')).toHaveLength(2)
+})
+
+test('a merge in another repository, or one gh cannot answer for, ends no pass and says what was not read', KIT, async ($, on) => {
+  const w = await app($, on)
+  await claimed($, w)
+  w.tctl.prs['34'] = MERGED
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --repo other/thing --squash' })
+  expect(w.counts.gh.filter(a => a[2] === 'view')).toEqual([])
+  expect(lines(w, 'merge-unread')).toHaveLength(1)
+  expect(lines(w, 'merge-unread')[0]).toMatchObject({ why: 'another-repository' })
+  await w.call($, 'Bash', { command: 'gh pr merge 35 --squash' })
+  expect(lines(w, 'merge-unread')).toHaveLength(2)
+  expect(lines(w, 'merge-unread')[1]).toMatchObject({ why: 'gh-failed' })
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}read whether pull request 35 merged`))).toHaveLength(1)
+  expect(lines(w, 'pass-ended')).toEqual([])
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --repo sam/app --squash' })
+  expect(lines(w, 'pass-ended')).toHaveLength(1)
+})
+
+test('a pass on the default branch ends with its session: another session finds none', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await claimed($, w)
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+  w.tctl.session = 's2'
+  await edit(w, $)
+  expect(held(w)).toHaveLength(1)
+  expect(held(w)[0]).toMatchObject({ subject: `${APP}@main`, why: 'no-pass', session: 's2' })
+})
+
+test('a claim on a branch naming an issue is found by another session', KIT, async ($, on) => {
+  const w = await app($, on)
+  await claimed($, w)
+  w.tctl.session = 's2'
+  await edit(w, $)
+  expect(held(w)).toEqual([])
+  w.trees[APP] = onBranch('13-export-retry', [13])
+  await edit(w, $)
+  expect(held(w).map(l => [l.subject, l.session])).toEqual([[`${APP}@13-export-retry`, 's2']])
+})
+
+test('a pass in use is marked used again only once it was last marked hours ago', KIT, async ($, on) => {
+  const w = await app($, on)
+  await claimed($, w)
+  const at = w.kept('pass:')[0]?.used
+  await w.clock.advance(HOUR)
+  await edit(w, $)
+  expect(w.kept('pass:')[0]?.used).toBe(at)
+  await w.clock.advance(6 * HOUR)
+  await edit(w, $)
+  expect(w.kept('pass:')[0]?.used).not.toBe(at)
+})
+
+for (const [name, breakIt, words] of [
+  ['mod-kit cannot find the checkout', (w: TW) => void w.tctl.kitFails.push('workingTree'), 'mod-kit could not read it (workingTree)'],
+  ['git cannot say which branch', (w: TW) => void (w.tctl.unreadable.push(APP), (w.trees[APP] = onBranch('13-export-retry', [13]))), 'git could not say which branch'],
+  ['git cannot say whether the file is ignored', (w: TW) => void (w.tctl.gitFails = true), 'git could not say whether'],
+  ['git cannot say where the checkout keeps its HEAD', (w: TW) => void (w.tctl.headFails.push(`${APP}/.git/HEAD`), (w.tctl.gitFails = true)), 'git could not say where'],
+  ['the store cannot be read', (w: TW) => void (w.ctl.getFails = true), 'the store could not be read'],
+  ['the stored pass no longer reads as one', (w: TW) => void Object.keys(w.store).filter(k => k.startsWith('pass:')).forEach(k => (w.store[k] = { v: 7 })), 'no longer reads as one'],
+] as const)
+  test(`R13: when ${name}, the change is logged as not judged and Dan is told, every time, and the call still runs`, KIT, async ($, on) => {
+    const w = await app($, on)
+    await claimed($, w)
+    w.logs.length = 0
+    breakIt(w)
+    for (const n of [1, 2]) {
+      const r = await edit(w, $)
+      expect(r).toEqual({ result: 'ran beneath' })
+      expect(lines(w, 'unjudged')).toHaveLength(n)
+      expect(w.logs.filter(l => l.startsWith(`${FAILED}judge an Edit call it watched`))).toHaveLength(n)
+    }
+    expect(JSON.stringify(lines(w, 'unjudged')[0])).toContain(words)
+    expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Edit', agent: null })
+    expect(held(w)).toEqual([])
+  })
+
+test('R13: a command mod-kit cannot read is logged as not judged', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.kitFails.push('writes')
+  await w.call($, 'Bash', { command: 'echo x > src/a.ts' })
+  expect(lines(w, 'unjudged')).toHaveLength(1)
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}judge a Bash call it watched`))).toHaveLength(1)
+})
+
+// ---- Calls judged at the same moment ----
+
+type Sent = [tool: string, input: object]
+const EDIT = (file: string): Sent => ['Edit', { file_path: file, old_string: 'a', new_string: 'b' }]
+const BASH = (command: string): Sent => ['Bash', { command }]
+// One turn of everything that is ready to run, on the runtime's own timer, which the types a mod is checked against do not declare.
+const turn = () => new Promise<void>(done => void (globalThis as unknown as { setTimeout: (f: () => void, ms: number) => unknown }).setTimeout(done, 0))
+// Waits on the watcher itself and on no length of time: until git, gh and mod-kit have been asked nothing more, and no line was written, for a run of turns.
+const quiet = async (w: TW) => {
+  let was = ''
+  for (let still = 0, i = 0; still < 20 && i < 5000; i++) {
+    await turn()
+    const now = JSON.stringify([w.counts, w.events().length])
+    still = now === was ? still + 1 : 0
+    was = now
+  }
+}
+/**
+ * The calls of one message: each has returned before the first is judged. The first one's `nth`
+ * read of what the watcher keeps is answered late, with what was kept when it asked, after every
+ * call that could run beside it has had its turn.
+ */
+const together = (nth: number) => async (w: TW, $: T$, calls: Sent[]) => {
+  let open = () => {}
+  w.ctl.stateLate = { key: 'watch', nth, until: new Promise<void>(r => (open = r)) }
+  await Promise.all(calls.map(([tool, input], i) => $.tool.call({ tool, tool_use_id: `c${i}`, ...input } as never)))
+  const settled = w.clock.settle()
+  await quiet(w)
+  // The late read was asked for and is still waiting, or these calls were never judged side by side.
+  const asked = w.ctl.stateLate === undefined
+  open()
+  expect(asked).toBe(true)
+  await settled
+  await quiet(w)
+  await w.clock.settle()
+}
+/** The same calls, each judged before the next is sent. */
+const inTurn = async (w: TW, $: T$, calls: Sent[]) => {
+  for (const [tool, input] of calls) await w.call($, tool, input)
+}
+type Way = readonly [how: string, send: (w: TW, $: T$, calls: Sent[]) => Promise<void>]
+/** One after the other, and at the same moment with the first call late at each of these reads of what the watcher keeps. */
+const ways = (...lateAt: number[]): Way[] => [['one after the other', inTurn], ...lateAt.map((n): Way => [`at the same moment, the first late at read ${n}`, together(n)])]
+
+for (const [how, send] of ways(1, 2, 3))
+  test(`three changes to one branch judged ${how} leave one would have held line, and each file as seen`, KIT, async ($, on) => {
+    const w = await app($, on)
+    w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/a.ts\n M src/b.ts\n M src/c.ts\n' })
+    await send(w, $, [EDIT(`${APP}/src/a.ts`), EDIT(`${APP}/src/b.ts`), EDIT(`${APP}/src/c.ts`)])
+    expect(held(w).map(l => [l.subject, l.tool, l.file, l.why])).toEqual([[`${APP}@12-faster-report`, 'Edit', 'src/a.ts', 'no-pass']])
+    await w.call($, 'Bash', { command: 'git stash' })
+    expect(w.counts.status).toBe(1)
+    expect(lines(w, 'unseen-change')).toEqual([])
+    expect(lines(w, 'unjudged')).toEqual([])
+  })
+
+for (const [how, send] of ways(1, 2, 3))
+  test(`calls judged ${how} that change files of different checkouts, or with different tools, each log their own line`, KIT, async ($, on) => {
+    const w = await app($, on)
+    w.trees['/w/site'] = onBranch('13-export-retry', [13], { main: '/w/site' })
+    await send(w, $, [EDIT(FILE), EDIT('/w/site/index.html'), ['Write', { file_path: `${APP}/src/new.ts`, content: 'a\n' }]])
+    expect(held(w).map(l => [l.subject, l.tool, l.file])).toEqual([
+      [`${APP}@12-faster-report`, 'Edit', 'src/report.ts'],
+      ['/w/site@13-export-retry', 'Edit', 'index.html'],
+      [`${APP}@12-faster-report`, 'Write', 'src/new.ts'],
+    ])
+  })
+
+for (const [how, send] of ways(1))
+  test(`two pull requests found open after merge commands judged ${how} are both asked about again`, KIT, async ($, on) => {
+    const w = await app($, on)
+    w.tctl.prs['34'] = { ...MERGED, state: 'OPEN' }
+    w.tctl.prs['35'] = { ...MERGED, number: 35, state: 'OPEN', headRefName: '13-export-retry' }
+    await send(w, $, [BASH('gh pr merge 34 --auto --squash'), BASH('gh pr merge 35 --auto --squash')])
+    expect(lines(w, 'merge-waiting').map(l => l.pr)).toEqual(['34', '35'])
+    await w.clock.advance(MERGE_ASK_AGAIN_MS + 1)
+    await w.call($, 'Bash', { command: 'ls' })
+    expect(w.counts.gh.filter(a => a[2] === 'view').map(a => a[3])).toEqual(['34', '35', '34', '35'])
+    expect(lines(w, 'unjudged')).toEqual([])
+  })
+
+test('a link of the chain that rejects does not stop the one behind it, which runs once it has ended', async () => {
+  const ran: string[] = []
+  let open = () => {}
+  const gate = new Promise<void>(done => (open = done))
+  const first = behind(Promise.resolve(), async () => {
+    await gate
+    ran.push('first')
+    throw new Error('lost')
+  })
+  const second = behind(first, async () => void ran.push('second'))
+  await Promise.resolve()
+  expect(ran).toEqual([])
+  open()
+  await second
+  expect(ran).toEqual(['first', 'second'])
+})
+
+test('a call the watcher could not judge does not stop the calls behind it from being judged', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.kitFails.push('writes')
+  await Promise.all([BASH('echo x > src/a.ts'), EDIT(FILE)].map(([tool, input], i) => $.tool.call({ tool, tool_use_id: `c${i}`, ...input } as never)))
+  await w.clock.settle()
+  await quiet(w)
+  await w.clock.settle()
+  expect(lines(w, 'unjudged').map(l => l.tool)).toEqual(['Bash'])
+  expect(held(w).map(l => [l.tool, l.file])).toEqual([['Edit', 'src/report.ts']])
+})
+
+// ---- A merge read while the branches this session read cannot be ----
+
+test('a merge read while the branches this session read cannot be read ends the passes the pull request closes, and says the branch was not looked up', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await edit(w, $)
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [{ number: 13 }] }
+  w.logs.length = 0
+  w.ctl.stateUnread = ['subjects']
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#13`])
+  expect(lines(w, 'merge-seen')[0]).toMatchObject({ pr: 34, branch: '12-faster-report', issues: [13], ended: 1 })
+  expect(lines(w, 'branch-issues-unread')).toHaveLength(1)
+  expect(lines(w, 'branch-issues-unread')[0]).toMatchObject({ pr: 34, branch: '12-faster-report' })
+  expect(JSON.stringify(lines(w, 'branch-issues-unread')[0])).toContain('the state could not be read')
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}read which issues the branch of pull request 34 names (`))).toHaveLength(1)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
+  expect(lines(w, 'unjudged')).toEqual([])
+})
+
+test('a branch read while one of the guard\'s tools is reading another checkout is still known at its merge, so the pass of each issue it names ends', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  w.trees['/w/site'] = onBranch('main', [], { main: '/w/site' })
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  // The tool's read of what the session keeps is answered late, with what was kept when it asked.
+  let open = () => {}
+  w.ctl.stateLate = { key: 'subjects', nth: 1, until: new Promise<void>(done => (open = done)) }
+  const exempting = own($, EXEMPT, { ...SMALL, path: '/w/site/index.html' })
+  await quiet(w)
+  const asked = w.ctl.stateLate === undefined
+  await $.tool.call({ tool: 'Edit', tool_use_id: 'e1', file_path: FILE, old_string: 'a', new_string: 'b' } as never)
+  const settled = w.clock.settle()
+  await quiet(w)
+  open()
+  expect(asked).toBe(true)
+  expect((await exempting).deny).toBeUndefined()
+  await settled
+  await quiet(w)
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [{ number: 13 }] }
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'pass-ended').map(l => l.subject).sort()).toEqual([`issue:${APP}#12`, `issue:${APP}#13`])
+  expect(lines(w, 'unjudged')).toEqual([])
+})
+
+test('a branch whose subject could not be kept at the first try, because a tool kept another checkout\'s meanwhile, is kept at the next, and the other checkout is not asked of git again', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  w.trees['/w/site'] = onBranch('main', [], { main: '/w/site' })
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  // The read the branch's subject is kept from is answered late, with what was kept when it asked.
+  let open = () => {}
+  w.ctl.stateLate = { key: 'subjects', nth: 2, until: new Promise<void>(done => (open = done)) }
+  await $.tool.call({ tool: 'Edit', tool_use_id: 'e1', file_path: FILE, old_string: 'a', new_string: 'b' } as never)
+  const settled = w.clock.settle()
+  await quiet(w)
+  const asked = w.ctl.stateLate === undefined
+  const exempted = await own($, EXEMPT, { ...SMALL, path: '/w/site/index.html' })
+  open()
+  await settled
+  await quiet(w)
+  expect(asked).toBe(true)
+  expect(exempted.deny).toBeUndefined()
+  const branches = w.counts.branch
+  await w.call($, 'Edit', { file_path: '/w/site/index.html', old_string: 'a', new_string: 'b' })
+  expect(w.counts.branch - branches).toBe(0)
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [{ number: 13 }] }
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'pass-ended').map(l => l.subject).sort()).toEqual([`issue:${APP}#12`, `issue:${APP}#13`])
+  expect(lines(w, 'unjudged')).toEqual([])
+})
+
+test('a merge of a branch this session read no checkout on ends what the pull request closes, with no line about a branch not looked up', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [{ number: 13 }] }
+  w.logs.length = 0
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#13`])
+  expect(lines(w, 'branch-issues-unread')).toEqual([])
+  expect(w.logs).toEqual([])
+})
+
+// ---- A Claude Code older than the store's versions ----
+
+const TOO_OLD =
+  'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.'
+const tooOld = (w: TW) => w.logs.filter(l => l.includes('too old for it'))
+const onRelease = async ($: T$, on: Parameters<typeof treeWorld>[1], release: string | null) => {
+  const w = await app($, on)
+  w.ctl.release = release
+  return w
+}
+
+test('on a Claude Code older than the store versions, the first watched change says once that the guard cannot judge changes and names the release it needs, and each change after it is logged as not judged and said to nobody', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  const asked = w.counts.storeGets
+  for (const n of [1, 2, 3]) {
+    expect(await edit(w, $, `${APP}/src/f${n}.ts`)).toEqual({ result: 'ran beneath' })
+    expect(w.logs).toEqual([TOO_OLD])
+    expect(lines(w, 'unjudged')).toHaveLength(n)
+  }
+  const command = 'echo x > src/a.ts'
+  w.tctl.writes[command] = { files: [{ word: 'src/a.ts', path: `${APP}/src/a.ts` }], changes: [], unnamed: [] }
+  await w.call($, 'Bash', { command })
+  await w.call($, 'Write', { file_path: `${APP}/src/new.ts`, content: 'a\n' })
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(TOO_OLD).toContain(`needs ${STORE_VERSIONS_SINCE} or newer`)
+  expect(lines(w, 'unjudged').map(l => l.tool)).toEqual(['Edit', 'Edit', 'Edit', 'Bash', 'Write'])
+  for (const l of lines(w, 'unjudged')) expect(String(l.error)).toContain(`this Claude Code is ${OLD_RELEASE}, older than the ${STORE_VERSIONS_SINCE} the guard needs`)
+  expect(lines(w, 'too-old')).toHaveLength(1)
+  expect(lines(w, 'too-old')[0]).toMatchObject({ running: OLD_RELEASE, needs: STORE_VERSIONS_SINCE })
+  expect(w.errors()).toHaveLength(1)
+  expect(w.errors()[0]).toMatchObject({ doing: 'judge changes on this Claude Code' })
+  expect(held(w)).toEqual([])
+  expect(w.counts.storeGets).toBe(asked)
+  expect(w.counts.atVersion).toBe(0)
+})
+
+test('a new session on the same old Claude Code is told once again, and the first session is not told again after it', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  await edit(w, $)
+  await edit(w, $)
+  expect(tooOld(w)).toHaveLength(1)
+  w.tctl.session = 's2'
+  await edit(w, $)
+  await edit(w, $)
+  expect(tooOld(w)).toHaveLength(2)
+  expect(lines(w, 'too-old').map(l => l.session)).toEqual(['s1', 's2'])
+  expect(w.errors()).toHaveLength(2)
+  expect(w.logs).toHaveLength(2)
+})
+
+for (const [release, isOld] of [
+  ['2.1.332', true],
+  ['2.1.99', true],
+  ['2.0.999', true],
+  ['1.9.999', true],
+  ['2.1.333', false],
+  ['2.1.1000', false],
+  ['2.2.0', false],
+  ['3.0.1', false],
+  ['2.1.333-beta.2', false],
+] as const)
+  test(`Claude Code ${release} is ${isOld ? 'too old for the guard, and is told so' : 'new enough, so its change is judged and nothing is said'}`, KIT, async ($, on) => {
+    const w = await onRelease($, on, release)
+    await edit(w, $)
+    expect(tooOld(w)).toHaveLength(isOld ? 1 : 0)
+    expect(lines(w, 'too-old')).toHaveLength(isOld ? 1 : 0)
+    expect(lines(w, 'unjudged')).toHaveLength(isOld ? 1 : 0)
+    expect(held(w)).toHaveLength(isOld ? 0 : 1)
+    expect(w.logs).toHaveLength(isOld ? 1 : 0)
+    if (isOld) expect(w.logs[0]).toContain(`this Claude Code is ${release}, too old for it`)
+  })
+
+for (const [name, release] of [
+  ['that has them', '2.1.335'],
+  ['that cannot say which release it is', null],
+  ['whose release does not read as one', 'next'],
+] as const)
+  test(`a store that gives no version on a Claude Code ${name} is the guard's own failure, said every time and never as a Claude Code too old`, KIT, async ($, on) => {
+    const w = await onRelease($, on, release)
+    w.tctl.noVersions = true
+    for (const n of [1, 2, 3]) {
+      await edit(w, $)
+      expect(w.logs.filter(l => l.startsWith(`${FAILED}judge an Edit call it watched`))).toHaveLength(n)
+      expect(lines(w, 'unjudged')).toHaveLength(n)
+      expect(w.errors()).toHaveLength(n)
+    }
+    expect(w.logs[0]).toContain('no version')
+    expect(tooOld(w)).toEqual([])
+    expect(lines(w, 'too-old')).toEqual([])
+  })
+
+test('on a Claude Code too old for the guard, a failure of another cause is still said every time, beside the one line about the release', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  await edit(w, $)
+  expect(w.logs).toEqual([TOO_OLD])
+  w.tctl.gitFails = true
+  for (const n of [1, 2]) {
+    await edit(w, $, `${APP}/src/g${n}.ts`)
+    expect(w.logs.filter(l => l.startsWith(`${FAILED}judge an Edit call it watched (git could not say whether`))).toHaveLength(n)
+    expect(lines(w, 'unjudged').filter(l => String(l.error).includes('git could not say whether'))).toHaveLength(n)
+  }
+  w.tctl.gitFails = false
+  await edit(w, $, `${APP}/src/h.ts`)
+  expect(w.logs).toHaveLength(3)
+  expect(tooOld(w)).toHaveLength(1)
+  expect(w.errors()).toHaveLength(3)
+})
+
+test('on a Claude Code too old for the guard, a merge the watcher sees says nothing more once the session was told', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  await edit(w, $)
+  expect(w.logs).toEqual([TOO_OLD])
+  w.tctl.prs['34'] = MERGED
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'merge-seen')).toHaveLength(1)
+  expect(lines(w, 'merge-seen')[0]).toMatchObject({ pr: 34, ended: 0 })
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+})
+
+test('two failures at the same moment on a Claude Code too old tell Dan one line between them', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  // The tool's read of whether this session was told is answered late, with what was kept when it asked.
+  let open = () => {}
+  w.ctl.stateLate = { key: 'tooOldTold', nth: 1, until: new Promise<void>(done => (open = done)) }
+  const exempting = own($, EXEMPT, SMALL)
+  await quiet(w)
+  const asked = w.ctl.stateLate === undefined
+  await edit(w, $)
+  expect(w.logs).toEqual([TOO_OLD])
+  open()
+  expect(asked).toBe(true)
+  expect((await exempting).deny).toBe(TOLD_BEFORE)
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(lines(w, 'too-old')).toHaveLength(1)
+})
+
+test('where the session cannot read whether it was told, a Claude Code too old is said again and never left unsaid', KIT, async ($, on) => {
+  const w = await onRelease($, on, OLD_RELEASE)
+  w.ctl.stateUnread = ['tooOldTold']
+  await edit(w, $)
+  await edit(w, $)
+  expect(tooOld(w)).toHaveLength(2)
+  expect(lines(w, 'unjudged')).toHaveLength(2)
+})

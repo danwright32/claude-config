@@ -143,6 +143,7 @@ const READ_MS = 10_000
 const ROTATE_MS = 30_000
 // The engine lists what a module keeps from the words of its reference, so the plugin is spelled out here.
 const headlessRef = { plugin: 'bigger-is-better', key: 'headless' } as const
+const toldRef = { plugin: 'bigger-is-better', key: 'tooOldTold' } as const
 
 const msg = (err: unknown) => errorText(err, MOD)
 const firstLine = (s: string) => s.trim().split('\n')[0] ?? ''
@@ -225,12 +226,67 @@ async function keepError($: EngineInterface, doing: string, error: string): Prom
 }
 
 /**
+ * What a feature throws where this Claude Code is older than the first release that does what the
+ * feature asked of it. `running` is the release this session is on and `needs` the first that does.
+ */
+export class TooOld extends Error {
+  readonly running: string
+  readonly needs: string
+  constructor(running: string, needs: string) {
+    super(`this Claude Code is ${running}, older than the ${needs} the guard needs`)
+    this.name = 'TooOld'
+    this.running = running
+    this.needs = needs
+  }
+}
+
+/** The line a session is told, once, where its Claude Code is too old for the guard. `where` says where the error went. */
+export const tooOldLine = (running: string, needs: string, where: string): string =>
+  `${GUARD_SAID} cannot judge changes in this session: this Claude Code is ${running}, too old for it, and the guard needs ${needs} or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; ${where}.`
+
+/** What a call is answered once its session has been told that line. */
+export const TOLD_BEFORE = `${GUARD_SAID} recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.`
+
+// Whether this is the first telling in this session. The session told is kept by its id and
+// written at the version it was read at, so two failures at the same moment tell one line between
+// them. A session whose state cannot be read or written is told again: a line said twice costs
+// less than one never said.
+async function firstTelling($: EngineInterface): Promise<boolean> {
+  try {
+    const session = await $.session.id()
+    const held = await $.state.get(toldRef)
+    if (held.value === session) return false
+    return (await $.state.set(toldRef, session, { ifVersion: held.version })).isSet
+  } catch {
+    return true
+  }
+}
+
+// A Claude Code too old, said once a session: the release does not change under a session, so a
+// second telling says nothing the first did not. Never throws. It answers what the caller hands
+// on to whoever called it.
+async function tooOld($: EngineInterface, err: TooOld): Promise<string> {
+  if (!(await firstTelling($))) return TOLD_BEFORE
+  const where = await keepError($, 'judge changes on this Claude Code', err.message)
+  await event($, 'too-old', { running: err.running, needs: err.needs })
+  const said = tooOldLine(err.running, err.needs, where)
+  try {
+    await $.ui.log(said)
+  } catch {
+    // Nothing more can be said.
+  }
+  return said
+}
+
+/**
  * The mod's own failure: kept in the errors file and said to Dan, every time it happens and never
  * once a session, since a guard that broke on the second job is as broken as on the first. `doing`
  * completes "could not", and `so` says what that means. Each step is caught on its own, so nothing
- * here can reach the call. It answers the line it said.
+ * here can reach the call. It answers the line it said. One failure is said once a session
+ * instead, in a line of its own: a Claude Code too old for what was asked of it (`TooOld`).
  */
 export async function failed($: EngineInterface, doing: string, so: string, err: unknown): Promise<string> {
+  if (err instanceof TooOld) return tooOld($, err)
   let error = 'a failure that could not be read'
   try {
     error = msg(err)

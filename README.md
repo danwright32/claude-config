@@ -10620,6 +10620,10 @@ again, or on any press on the item, the list, its pin, its Settings button or th
 an alert Dan ended stays away until one of the first two happens; what is remembered is kept in
 `notices.json` with the other notices. Whether a notification stays on screen until dismissed is
 the person's choice, never the app's: System Settings, Notifications, AccountLimits, Persistent.
+The app asks macOS for permission to notify each time it starts, before any notification is due,
+and macOS lists it there only once it has asked (#4261). macOS puts the question to the person only
+the first time; a refusal, or a question that cannot be asked, is said on standard error, and the
+list and the menu bar item carry on as before.
 
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
@@ -14021,17 +14025,39 @@ When Claude Code cuts the picker's hook after he answered, the
 mod reads its store and says, to him and to the session, whether his answer is recorded: one
 that is not is asked again, and nothing is built on it. Picker manners writes this picker onto
 an issue it names only when the issue is in the repository the session is working in, and says
-which issues it left off; every other picker is written as before. An offer is never removed
-from the store in this part, and Claude Code refuses a write past 4 MiB of store, which is
-about 1,700 to 3,300 offers; once full, every new offer is refused with the failure line
-(`docs/mods-design.md`, "What this part does not do"). The records are kept in
+which issues it left off; every other picker is written as before.
+Since #4179 a change is made under a pass, one a subject: a branch of a repository, one issue of
+it, or a checkout on no branch, read from git once for a checkout and its HEAD. More tools
+write one, for the main session only. `mcp__bigger-is-better__claim` binds an offer Dan picked a
+version on, in this session, to the branch about to change. `mcp__bigger-is-better__cover` names
+the phase issues of a milestone built under one pick. `mcp__bigger-is-better__exempt` takes its
+reason before the kind of work: `small mechanical edit`, whose files and changed lines are
+counted, or `notes or docs only`, which covers files read as docs and no other. The mod draws
+the line Dan sees for each itself, naming the offer or the reason. A pass from his answer is
+never replaced by one a tool wrote, and every write of a pass is on the store's version. A pass
+ends when the mod sees its pull request merge (it asks gh after a merge command), with its
+session on the default branch or a branch naming no issue, and after days unused, which for now
+is only logged (#4186). A watcher runs once each call has returned and costs the call nothing:
+it writes `would-have-held` to `events.jsonl` for a first change with no pass, reads git status
+after a git command or a program whose writes no word names and logs tracked changes with no
+pass, and logs a small edit that grows past 3 files or 30 changed lines. It refuses nothing;
+#4185 turns the refusal on. It does not see a script handed no argument or a new file a script
+makes, which #4206 closes (`docs/mods-design.md`, "Passes and the watcher"). At a session start,
+where no sweep has finished in the last day, the
+mod removes ended passes, passes their session left behind and offers no pass names, each
+`KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code allows;
+`decisions.jsonl` keeps every offer whole. The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value
 that is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
-The mod holds and refuses no edit. When it fails itself (its store unreadable, a record that
-cannot be written) the call goes ahead and a line says so to Dan every time, never once a
+Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
+session that this Claude Code is too old for it to judge changes and which release it needs.
+After that line a claim, cover or exempt call is refused in a few words that point back to it,
+and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
+The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
+that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
 session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
 rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it
 from the top: the chip and up to six rows of the question (the line of labels, then the start
@@ -14042,7 +14068,7 @@ a real shell and checks where the writes land.
 
 </td><td>
 
-#4178
+#4178, #4179
 
 </td></tr>
 </tbody>
