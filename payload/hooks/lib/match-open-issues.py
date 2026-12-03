@@ -40,8 +40,27 @@ import re
 import subprocess
 import io
 import sys
+import time
 
 TIMEOUT = float(os.environ.get("CLAUDE_ISSUE_MATCH_TIMEOUT") or 20)
+# The review hook's deadline, as epoch seconds (#4357): that hook has a 15 second limit, and its calls
+# here each waiting up to TIMEOUT took it past the limit, so no review started at all. Review mode
+# only; item mode keeps its own ITEM_TIMEOUT.
+try:
+    DEADLINE = float(os.environ.get("CLAUDE_ISSUE_MATCH_DEADLINE") or 0)
+except ValueError:
+    DEADLINE = 0.0
+
+
+def budget():
+    """Seconds the next call may take: TIMEOUT, or what is left before DEADLINE when that is nearer.
+    0 once the deadline has passed."""
+    if not DEADLINE:
+        return TIMEOUT
+    return max(0.0, min(TIMEOUT, DEADLINE - time.time()))
+
+
+OUT_OF_TIME = "the review ran out of time before gh answered"
 
 # A path with an extension, which is what a finding names when it names anything. The one reader of
 # the paths a text names: the area check mod (mods/area-check) asks it through `--paths` for every
@@ -118,7 +137,7 @@ def checkout_dir(project):
         return project, ""
     try:
         out = subprocess.run(["bash", helper, "checkout-dir", project],
-                             capture_output=True, text=True, timeout=TIMEOUT, errors="replace")
+                             capture_output=True, text=True, timeout=budget(), errors="replace")
     except Exception:
         return project, ""
     resolved = (out.stdout or "").strip()
@@ -135,7 +154,7 @@ def checkout_dir(project):
     # remedy, and the remedy here is the reader's to apply (L11).
     try:
         listed = subprocess.run(["bash", helper, "checkout-candidates", project],
-                                capture_output=True, text=True, timeout=TIMEOUT, errors="replace")
+                                capture_output=True, text=True, timeout=budget(), errors="replace")
         found = [c for c in (listed.stdout or "").split("\n") if c.strip()]
     except Exception:
         found = []
@@ -175,9 +194,14 @@ def open_issues(project):
     where, unresolved = checkout_dir(project)
     if unresolved:
         return [], unresolved
+    left = budget()
+    if left <= 0:
+        return [], OUT_OF_TIME
     rows, _, err, wrong = gh_list(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                                   "--json", "number,title,body"], where, TIMEOUT)
+                                   "--json", "number,title,body"], where, left)
     if wrong.startswith("could not be run"):
+        if DEADLINE and budget() <= 0:
+            return [], OUT_OF_TIME
         return [], "gh " + wrong
     if wrong == "refused":
         return [], "gh refused: %s" % err

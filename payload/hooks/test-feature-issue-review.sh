@@ -954,6 +954,171 @@ else
   echo "FAIL: a missing transcript should produce no output, got: $out"
 fi
 
+# ---------------------------------------------------------------------------
+# A review that runs out of time says so at the next prompt, and its steps are timed (#4357).
+# ---------------------------------------------------------------------------
+# Claude Code stops waiting for this hook at its limit and shows nothing, so on one Mac 1,764 turn
+# ends in a week started no review and nothing said so. The hook keeps a file while it runs
+# (lib/review-timeout-marker.sh) and removes it when it ends inside its limit; one still there is a
+# run that was stopped, which sync-stuck-notice.sh says at the next prompt.
+. "$DIR/lib/hang-wait.sh"
+. "$DIR/lib/review-timeout-marker.sh"
+REAL_PY="$(command -v python3)"
+# A python3 that stalls when it is asked to run the script STALL_ON names: one process, which writes
+# its pid, sleeps STALL_SECONDS (bounded, so it ends by itself), then runs the real script.
+mkdir -p "$WORK/stall-bin"
+cat > "$WORK/stall.py" <<'PY'
+import os, runpy, sys, time
+target = os.environ.get("STALL_ON") or "\0"
+if len(sys.argv) > 1 and sys.argv[1].endswith(target):
+    with open(os.environ["STALL_PIDFILE"], "w") as fh:
+        fh.write(str(os.getpid()))
+    time.sleep(min(float(os.environ.get("STALL_SECONDS") or 1), 120))
+if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
+    os.execv(os.environ["REAL_PY"], [os.environ["REAL_PY"]] + sys.argv[1:])
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+printf '#!/usr/bin/env bash\nexec "$REAL_PY" "%s" "$@"\n' "$WORK/stall.py" > "$WORK/stall-bin/python3"
+chmod +x "$WORK/stall-bin/python3"
+export REAL_PY
+timed_review() { # timed_review <project dir> <session id>: a review whose payload names its session
+  printf '%s\n' "$1" >> "$REVIEWED"
+  printf '{"session_id":"%s","transcript_path":"%s","stop_hook_active":false}' "$2" "$TRANSCRIPT" | \
+    CLAUDE_PROJECT_DIR="$1" bash "$HOOK"
+}
+TIMING_LOG="${TMPDIR%/}/claude-issue-review-timing.log"
+
+# A run that finishes inside its limit leaves no file for the next prompt, and logs its steps.
+T_PROJ="$(mktemp -d "$WORK/timing.XXXXXX")"
+rtm_path "s4357done"
+rm -f "$TIMING_LOG"
+timed_review "$T_PROJ" s4357done >/dev/null 2>&1
+[ ! -e "$RTM_FILE" ] \
+  && check "#4357 a review that finishes in time leaves nothing for the next prompt" ok \
+  || check "#4357 a review that finishes in time leaves nothing for the next prompt" "left $(tr '\n' ' ' < "$RTM_FILE")"
+t_line="$(grep 'session=s4357done' "$TIMING_LOG" 2>/dev/null | tail -n 1)"
+for t_step in payload turn_worked spool_keys pending has_findings muted reason; do
+  holds "$t_line" " $t_step=" \
+    && check "#4357 the timing line names the $t_step step" ok \
+    || check "#4357 the timing line names the $t_step step" "line=[$t_line]"
+done
+holds "$t_line" " end=blocked" \
+  && check "#4357 the timing line says the review spoke" ok \
+  || check "#4357 the timing line says the review spoke" "line=[$t_line]"
+
+# A run stopped by SIGKILL in a step that stalls leaves the file, naming the step.
+T_PIDFILE="$WORK/stall.pid"
+t_stalled() { # t_stalled <session> <signal>: start a stalled review, stop it with <signal> in the stall
+  local bg hook_pid
+  rm -f "$T_PIDFILE"
+  rtm_path "$1"
+  rm -f "$RTM_FILE"
+  PATH="$WORK/stall-bin:$PATH" STALL_ON=turn-worked.py STALL_SECONDS=60 STALL_PIDFILE="$T_PIDFILE" \
+    timed_review "$T_PROJ" "$1" >/dev/null 2>&1 &
+  bg=$!
+  hang_wait '[ -s "$T_PIDFILE" ]'
+  # The hook's own pid, as it wrote it into the file it keeps: $! is the subshell running the pipe.
+  hook_pid="$(sed -n 's/^pid=//p' "$RTM_FILE" 2>/dev/null)"
+  [ -n "$hook_pid" ] && kill "-$2" "$hook_pid" 2>/dev/null
+  # bash defers a trap until the step it is waiting on ends, so the stall is ended too, by its pid.
+  kill -KILL "$(cat "$T_PIDFILE" 2>/dev/null)" 2>/dev/null
+  wait "$bg" 2>/dev/null
+}
+t_stalled s4357kill KILL
+rtm_path s4357kill
+t_left="$(cat "$RTM_FILE" 2>/dev/null)"
+has_line "$t_left" "step=turn_worked" \
+  && check "#4357 a review killed at its limit leaves a file naming the step it was in" ok \
+  || check "#4357 a review killed at its limit leaves a file naming the step it was in" "file=[$t_left]"
+rtm_take s4357kill "$(( $(date +%s) + 60 ))"
+holds "$RTM_SAID" "still in its turn_worked step" \
+  && check "#4357 and the next prompt's sentence names that step" ok \
+  || check "#4357 and the next prompt's sentence names that step" "said=[$RTM_SAID]"
+[ ! -e "$RTM_FILE" ] \
+  && check "#4357 and taking it removes it, so it is said once" ok \
+  || check "#4357 and taking it removes it, so it is said once" "still there"
+
+t_stalled s4357term TERM
+rtm_path s4357term
+t_left="$(cat "$RTM_FILE" 2>/dev/null)"
+has_line "$t_left" "state=killed" && has_line "$t_left" "step=turn_worked" \
+  && check "#4357 a review stopped by SIGTERM leaves a file saying it was stopped, and where" ok \
+  || check "#4357 a review stopped by SIGTERM leaves a file saying it was stopped, and where" "file=[$t_left]"
+
+# A run that ends, but after its limit, also leaves it: its answer came too late to be used.
+rtm_path s4357late
+rm -f "$RTM_FILE"
+PATH="$WORK/stall-bin:$PATH" STALL_ON=turn-worked.py STALL_SECONDS=2 STALL_PIDFILE="$WORK/stall.late.pid" \
+  CLAUDE_ISSUE_REVIEW_LIMIT=1 timed_review "$T_PROJ" s4357late >/dev/null 2>&1
+t_left="$(cat "$RTM_FILE" 2>/dev/null)"
+has_line "$t_left" "state=late" \
+  && check "#4357 a review that ends past its limit leaves a file saying so" ok \
+  || check "#4357 a review that ends past its limit leaves a file saying so" "file=[$t_left]"
+rm -f "$RTM_FILE"
+
+# The limit the marker judges by is the one Claude Code is given.
+t_reg="$(python3 - "$DIR/../settings.hooks.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for group in d.get("hooks", {}).get("Stop", []):
+    for h in group.get("hooks", []):
+        if h.get("command", "").endswith("/feature-issue-review.sh"):
+            print(h.get("timeout"))
+PY
+)"
+( unset CLAUDE_ISSUE_REVIEW_LIMIT; . "$DIR/lib/review-timeout-marker.sh"; [ "$t_reg" = "$RTM_LIMIT_SECONDS" ] ) \
+  && check "#4357 the marker's limit is the limit settings.hooks.json registers" ok \
+  || check "#4357 the marker's limit is the limit settings.hooks.json registers" "registered [$t_reg], marker judges by [$RTM_LIMIT_SECONDS]"
+
+# The spool's keys are worked out once a run, not once for each of the reads that need them. Each
+# record's folder is keyed through git, so the cost grew with every folder records came from, three
+# times over (pending, has-findings, the held back count).
+K_PROJ="$(mktemp -d "$WORK/keysonce.XXXXXX")"
+mkdir -p "$WORK/git-count-bin"
+REAL_GIT="$(command -v git)"
+export REAL_GIT GIT_COUNT="$WORK/git-count.log"
+printf '#!/usr/bin/env bash\nprintf "x\\n" >> "$GIT_COUNT"\nexec "$REAL_GIT" "$@"\n' > "$WORK/git-count-bin/git"
+chmod +x "$WORK/git-count-bin/git"
+k_n=10
+for k_i in 1 2 3 4 5 6 7 8 9 10; do
+  k_dir="$(mktemp -d "$WORK/elsewhere.XXXXXX")"
+  printf '{"status":"found","findings":["a finding from folder %s"],"cwd":"%s","ts":"2026-12-03T00:00:00Z","agent":"x"}\n' "$k_i" "$k_dir" \
+    >> "$CLAUDE_ISSUE_SPOOL_DIR/0000000000aa.jsonl"
+done
+: > "$GIT_COUNT"
+PATH="$WORK/git-count-bin:$PATH" timed_review "$K_PROJ" s4357keys >/dev/null 2>&1
+k_calls="$(grep -c . "$GIT_COUNT" 2>/dev/null || true)"
+[ "${k_calls:-0}" -ge "$k_n" ] && [ "${k_calls:-0}" -lt $(( 2 * k_n )) ] \
+  && check "#4357 a review keys each record's folder once, not once per read" ok \
+  || check "#4357 a review keys each record's folder once, not once per read" "git ran ${k_calls:-0} times for $k_n folders"
+rm -f "$CLAUDE_ISSUE_SPOOL_DIR/0000000000aa.jsonl"
+
+# The open issue lookup never takes more than the time the review has left. Measured against the
+# same review with a gh that answers at once, so the load on the Mac cancels out.
+D_PROJ="$(mktemp -d "$WORK/deadline.XXXXXX")"
+bash "$DIR/lib/issue-spool.sh" note "$D_PROJ" "widget/cache.py keeps a stale entry after a rename" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
+mkdir -p "$WORK/slow-gh-bin"
+printf '#!/usr/bin/env bash\nexec sleep 60\n' > "$WORK/slow-gh-bin/gh"
+chmod +x "$WORK/slow-gh-bin/gh"
+d_t0=$SECONDS
+d_fast="$(PATH="$WORK/bin:$PATH" CLAUDE_ISSUE_REVIEW_LIMIT=5 timed_review "$D_PROJ" s4357fast 2>/dev/null)"
+d_fast_s=$(( SECONDS - d_t0 ))
+rm -f "${TMPDIR%/}"/claude-feature-issue-review-*.stamp
+d_t0=$SECONDS
+d_slow="$(PATH="$WORK/slow-gh-bin:$PATH" CLAUDE_ISSUE_REVIEW_LIMIT=5 timed_review "$D_PROJ" s4357slow 2>/dev/null)"
+d_slow_s=$(( SECONDS - d_t0 ))
+[ $(( d_slow_s - d_fast_s )) -le 8 ] \
+  && check "#4357 a gh that does not answer costs the review no more than its time left" ok \
+  || check "#4357 a gh that does not answer costs the review no more than its time left" "slow run ${d_slow_s}s, fast run ${d_fast_s}s"
+holds "$(reason_of "$d_slow")" "END OF TURN ISSUE REVIEW" \
+  && check "#4357 and the review still starts" ok \
+  || check "#4357 and the review still starts" "out=${d_slow:0:300}"
+d_file="$(named_in "$(reason_of "$d_slow")")"
+grep -q "OPEN ISSUES NOT READ" "$d_file" 2>/dev/null \
+  && check "#4357 and its findings say the open issues were not read" ok \
+  || check "#4357 and its findings say the open issues were not read" "file=[$d_file]"
+
 # --- the hook is syntactically valid shell ---
 if bash -n "$HOOK" 2>/dev/null; then
   pass=$((pass + 1))
