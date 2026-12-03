@@ -330,10 +330,10 @@ struct Broken: CustomTestStringConvertible, Sendable {
         #expect(picture.colorAt(x: 430, y: 899)?.alphaComponent == 0, "\(id) draws something under the frame")
       }
     }
-    // Every list frame, the Settings window's two frames and the frame of the menu bar alone, in
-    // the design's order.
-    #expect(built == design.frameIDs.filter { id in ["f19", "f27", "f28"].contains(id) || listFrames.contains { $0.id == id } })
-    #expect(built.count == listFrames.count + 3)
+    // Every list frame, the Settings window's two frames, the frame of the menu bar alone and the
+    // frame of the marked item, in the design's order.
+    #expect(built == design.frameIDs.filter { id in ["f19", "f27", "f28", "f29"].contains(id) || listFrames.contains { $0.id == id } })
+    #expect(built.count == listFrames.count + 4)
   }
 
   // The frame of the Settings window just after a press that could not be saved, as the score draws
@@ -462,7 +462,7 @@ struct Broken: CustomTestStringConvertible, Sendable {
   }
 
   @Test func everyFrameOfTheDesignIsInTheTable() {
-    #expect(design.frameIDs.count == 28)
+    #expect(design.frameIDs.count == 29)
     #expect(Set(design.frameIDs) == Set(designFrameBuilds.keys))
   }
 

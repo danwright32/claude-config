@@ -315,7 +315,7 @@ let readerDidNotStart = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), b
             #expect(!atFirstLaunch.contains(key), "seed \(seed) step \(step)")
             #expect(toldNotLive.insert(key).inserted, "seed \(seed) step \(step)")
           case .signIn: signIns += 1
-          case .reader, .lookupsStopped: Issue.record("seed \(seed) step \(step): \(notice.problem) was sent with no such fact")
+          case .reader, .lookupsStopped, .usable: Issue.record("seed \(seed) step \(step): \(notice.problem) was sent with no such fact")
           }
         }
       }

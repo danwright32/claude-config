@@ -23,13 +23,19 @@ public struct LimitColumn: Equatable, Sendable {
   public let window: String
   public let label: String
   public let spoken: String
+  /// The limit as a sentence names it, before the word "limit".
+  public let named: String
 }
+
+/// The window whose full figure fills the others: a used up week stops the account.
+public let weekWindow = "week"
+public let fableWindow = "fable"
 
 /// The limits a row shows, in order.
 public let limitColumns: [LimitColumn] = [
-  LimitColumn(window: "five", label: "5 hr", spoken: "5 hour"),
-  LimitColumn(window: "week", label: "Week", spoken: "week"),
-  LimitColumn(window: "fable", label: "Fable", spoken: "Fable"),
+  LimitColumn(window: "five", label: "5 hr", spoken: "5 hour", named: "5 hour"),
+  LimitColumn(window: weekWindow, label: "Week", spoken: "week", named: "weekly"),
+  LimitColumn(window: fableWindow, label: "Fable", spoken: "Fable", named: "Fable"),
 ]
 
 public func gauge(used: Double?) -> Gauge {
