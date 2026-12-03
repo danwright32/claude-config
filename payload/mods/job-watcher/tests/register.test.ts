@@ -634,7 +634,7 @@ test('a job piped through tail whose process ps cannot read is judged by its out
 })
 
 // Lessons review of PR 1705: while its group ran, the held output return skipped the output
-// bookkeeping, so once ps could not read the group the output judgement dated its silence from the
+// bookkeeping, so once ps could not read the group the output judgment dated its silence from the
 // job's start, and a head-piped job that printed at minute 5 was called silent for 15 minutes at 15.
 test('a held output job whose ps stops answering is judged from its last real output, never its start (#1583)', withDeps, async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
@@ -2724,7 +2724,7 @@ test('an untraced job whose output file stat is refused for another reason is ke
 
 // #2016: a look, and a leftover's judging with its logs and claim, read every size and time through
 // $.fs.stat: not one stat process is started.
-test('no look or leftover judgement ever starts a stat process (#2016)', withDeps, async ($, on) => {
+test('no look or leftover judgment ever starts a stat process (#2016)', withDeps, async ($, on) => {
   const clock = mock.clock(on, { now: 60 * MIN })
   const w = world(on, { tail: '', size: 0, mtime: 0 }, {
     sessions: { closed: [closedRec('old', [leftover(1, LOGGED, { logs: [MLOG] })])] },
