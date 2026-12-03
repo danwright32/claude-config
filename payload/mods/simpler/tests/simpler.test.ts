@@ -92,7 +92,7 @@ describe('the kind of answer', () => {
     expect(kindOf('Here is how sync carries a file between the two Macs.')).toBe('explanation')
   })
 
-  test('the judgement carries the kind and the word count', () => {
+  test('the judgment carries the kind and the word count', () => {
     const j = judge(`There are two options and a trade-off. ${prose(LONG_WORDS)}`)
     expect(j).toMatchObject({ reason: 'long', kind: 'design' })
     expect(j?.words).toBeGreaterThan(LONG_WORDS)
