@@ -11568,9 +11568,13 @@ memory folder, a `MEMORY.md`, a `CLAUDE.md` and an `AGENTS.md` unasked, by Write
 the memory section no longer tells a session to send a save and then ask about it. Still asked
 about, as before: a write that names a `LESSONS.md` (a new or changed entry in
 `~/.claude/LESSONS.md` only in the durable lesson check's picker), a removal of lasting memory, and
-a command the write reader could not read whose words name lasting memory, since the question about
-it is the only thing that stops a removal inside it. A subagent's write of lasting memory is still
-refused and handed to the main session, which now saves it unasked. The code that asked is left in
+two calls where the question is the only thing that stops a removal inside them: a command the
+write reader could not read whose words name lasting memory, and a program whose own code names a
+memory file where the reader cannot say what the code does to it (Dan, 2026-12-03: "Keep asking on
+program code (Recommended)"; `python3 -c "import os; os.remove('CLAUDE.md')"` is asked about, and
+a program read as only writing the files it names is not). A subagent's write of lasting memory
+is still refused and handed to the main session, which now saves it unasked. The code that asked
+is left in
 place, by his choice, behind one switch (rules.ts `askedAbout`). So the rest of this row
 describes the question as that code asks it where it is still reached, and as it would ask
 everywhere if Claude Code's environment set `ASK_BEFORE_SAVING_EVERYWHERE` to `1`, which nothing

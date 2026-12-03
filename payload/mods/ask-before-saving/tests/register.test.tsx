@@ -5876,3 +5876,64 @@ test("#4336: a subagent's save to one of the four places is still refused, in wo
   expect(gone).toContain(`${NOT_DELETED}: this deletes lasting memory (~/Apps/slate/CLAUDE.md), so Dan decides first.`)
   expect(w.ran).toEqual([])
 })
+
+// A program's own code that names one of the four places, where the reader cannot say what the code
+// does to the file, is the one save still asked about (Dan, 2026-12-03: "Keep asking on program code
+// (Recommended)"): the question is the only stop on a script that deletes the file.
+const PROGRAM_ASKED = (shown: string) => `Not saved yet: this may write lasting memory (${shown}): its words do not name the file it writes, and they mention ${shown}, so Dan decides first.`
+const shownAs = (path: string) => path.replace(HOME, '~')
+for (const [place, path] of FOUR_PLACES)
+  test(`#4336: a program whose own code deletes ${place} is asked about again, by python given inline or on standard input and by node`, withKit, async ($, on) => {
+    const w = world($, on, { files: { [path]: '# Rules\n' } })
+    const programs = [`python3 -c "import os; os.remove('${path}')"`, `python3 - <<'EOF'\nimport os\nos.remove('${path}')\nEOF`, `node -e "require('fs').unlinkSync('${path}')"`]
+    for (const command of programs) {
+      const why = refusalOf(await call($, { tool: 'Bash', command }))
+      expect(`${command}: ${why}`).toContain(`${command}: ${PROGRAM_ASKED(shownAs(path))}`)
+      expect(why).toContain(ASKS)
+    }
+    expect(w.ran).toEqual([])
+  })
+
+test('#4336: a program is asked about wherever the reader cannot say what its code does to the file: a rename, a truncate, a write node makes, a deletion beside a write it can read', withKit, async ($, on) => {
+  const w = world($, on, { files: { [`${CWD}/CLAUDE.md`]: 'a\n', [`${CWD}/AGENTS.md`]: 'a\n' } })
+  const rows: [string, string][] = [
+    [`python3 -c "import os; os.rename('CLAUDE.md', '/tmp/x.md')"`, '~/Apps/slate/CLAUDE.md'],
+    [`python3 -c "import os; os.truncate('CLAUDE.md', 0)"`, '~/Apps/slate/CLAUDE.md'],
+    [`node -e "require('fs').writeFileSync('CLAUDE.md','x')"`, '~/Apps/slate/CLAUDE.md'],
+    [`ruby -e "File.delete('AGENTS.md')"`, '~/Apps/slate/AGENTS.md'],
+    [`python3 -c "import os; open('CLAUDE.md','w').write('x'); os.remove('AGENTS.md')"`, '~/Apps/slate/CLAUDE.md, ~/Apps/slate/AGENTS.md'],
+    [`printf 'x\\n' >> CLAUDE.md; python3 -c "import os; os.remove('CLAUDE.md')"`, '~/Apps/slate/CLAUDE.md'],
+  ]
+  for (const [command, shown] of rows) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    expect(`${command}: ${why}`).toContain(`${command}: Not saved yet: this `)
+    expect(why).toContain(shown)
+    expect(why).toContain(ASKS)
+  }
+  expect(w.ran).toEqual([])
+  // Dan's For good lets that one command through once, as it did before the question was switched off.
+  const [command] = rows[0]!
+  const refused = refusalOf(await call($, { tool: 'Bash', command }))
+  await askDan($, w, refused, 'For good', '~/Apps/slate/CLAUDE.md')
+  expect(refusalOf(await call($, { tool: 'Bash', command }))).toBe('')
+  expect(w.ran.map(r => r.tool)).toEqual(['Bash'])
+})
+
+test('#4336: beside it, a Write, an Edit, a plain shell write, a program the reader reads as only writing the file and one that only reads it all stay unasked', withKit, async ($, on) => {
+  const path = `${CWD}/CLAUDE.md`
+  const w = world($, on, { files: { [path]: '# Rules\n' } })
+  const unasked = [
+    { tool: 'Write', file_path: path, content: '# Rules\n- Ask before merging.\n' },
+    { tool: 'Edit', file_path: path, old_string: '# Rules', new_string: '# Rules\n- Ask before merging.' },
+    { tool: 'Bash', command: `printf '%s\\n' '- Ask before merging.' >> CLAUDE.md` },
+    { tool: 'Bash', command: `python3 -c "open('CLAUDE.md','a').write('- Ask before merging.')"` },
+    { tool: 'Bash', command: `python3 -c "print(open('CLAUDE.md').read())"` },
+  ]
+  for (const save of unasked) {
+    const r = await call($, save)
+    expect(`${save.command ?? save.tool}: ${refusalOf(r)}`).toBe(`${save.command ?? save.tool}: `)
+    expect(contextOf(r)).toBe('')
+  }
+  expect(w.ran.map(r => r.tool)).toEqual(['Write', 'Edit', 'Bash', 'Bash', 'Bash'])
+  expect(w.asked).toEqual([])
+})

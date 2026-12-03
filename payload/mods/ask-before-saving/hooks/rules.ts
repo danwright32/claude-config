@@ -72,13 +72,19 @@ export const lastingMemory = async (abs: string, home: string, inCheckout: InChe
 // save to any other place is left where it was, by his choice, and is no longer reached, unless
 // Claude Code's environment sets ASK_EVERYWHERE to 1 (`everywhere` below). Nothing on either Mac
 // sets it: it is how the tests of that code still run it, and the one line that asks again.
-// One call that names another place is still asked about: a command the write reader could not
-// read (`unread`). Nothing says it is a save, and the question about it is the only thing that
-// stops a removal of lasting memory inside it, which the removal's own question never sees.
+// Two calls that name another place are still asked about, since nothing says either is a save and
+// the question is the only thing that stops a removal of lasting memory inside it, which the
+// removal's own question never sees: a command the write reader could not read (`unread`), and a
+// program whose own code names the file where the reader cannot say what the code does to it
+// (`program`: an inline python or node program that deletes, renames or empties it reads the same
+// as one that writes it). A program the reader reads as only writing the files it names is a save
+// like any other and is not asked about.
 export const ASK_EVERYWHERE = 'ASK_BEFORE_SAVING_EVERYWHERE'
 /** Whether a call naming these files as lasting memory, each as a refusal names it, is asked about at all. */
-export const askedAbout = ({ files, unread = false }: { files: readonly string[]; unread?: boolean }, everywhere: boolean): boolean =>
-  files.length > 0 && (everywhere || unread || files.some(f => f.split('/').pop() === 'LESSONS.md'))
+export const askedAbout = (
+  { files, unread = false, program = false }: { files: readonly string[]; unread?: boolean; program?: boolean },
+  everywhere: boolean,
+): boolean => files.length > 0 && (everywhere || unread || program || files.some(f => f.split('/').pop() === 'LESSONS.md'))
 
 /** A path as a tool would reach it: home spelled out, relative to cwd, dot segments gone. */
 export const resolvePath = (p: string, cwd: string, home: string): string => {

@@ -3880,8 +3880,9 @@ rather than delete it. So everything below is how the question behaves where it 
 and how that code would behave everywhere again. What was decided at build:
 
 - **One switch, in one place.** rules.ts `askedAbout` says whether a call that names lasting memory
-  is asked about at all: only where it names a `LESSONS.md`, or where the write reader could not
-  read the command. `register.ts` puts the answer on what it read of the call (`Targets.asked`),
+  is asked about at all: only where it names a `LESSONS.md`, where the write reader could not
+  read the command, or where a program's own code names the file and cannot be read as only
+  writing it. `register.ts` puts the answer on what it read of the call (`Targets.asked`),
   and the save question, the run question (#3811), the note under Dan's permanent words, the
   refusal while he sleeps and the refusal of an early question (#3293) all read that one answer.
 - **A command the reader could not read is still asked about.** Nothing says it is a save, and the
@@ -3899,8 +3900,21 @@ and how that code would behave everywhere again. What was decided at build:
   written with `test` runs the mod as it ships. Nothing on either Mac sets the variable.
 - **The memory section says only where a lesson is approved.** The sentence added for #3293, telling
   every session to send a save and then ask, is not added any more (rules.ts `memoryNote`).
-- **Known and left:** a program that deletes one of the four places by its own code (python's
-  `os.remove`, say) was only ever caught as a save, so it now runs unasked.
+- **A program's own code is still asked about** (Dan, 2026-12-03, in a picker: "Keep asking on
+  program code (Recommended)"). A deletion a program does in its own code (`python3 -c "import os;
+  os.remove('CLAUDE.md')"`) was only ever caught as a save, so with the question off it ran
+  unasked. Where a program the reader read (inline or on standard input, any interpreter it knows)
+  names one of the four places and the reader cannot name every file it writes, the question is
+  asked as before. Where the reader does name every file it writes (`targets`, #830:
+  `open('CLAUDE.md','a').write(...)`), the program is a save it can read and is not asked about:
+  mod-kit gives `targets` only when every write in the text is named, and a program that also
+  removes, renames or truncates a file is given none (measured: a write beside an `os.remove` is
+  read as a guess and asked about). A program that only reads the file is no write at all.
+- **Known and left:** a removal by a route that is neither a removal the reader reads nor a
+  program's own code was only ever caught as a save, and now runs unasked: a patch that deletes
+  the file (`git apply`), a name handed over by `xargs` (`echo CLAUDE.md | xargs rm`), and a
+  script file handed the file (`python3 tidy.py CLAUDE.md`). Each was measured asked about before
+  and unasked now.
 
 **Asked in Claude Code's own dialog, in plain words, and never for a subagent** (#777, Dan,
 2026-10-05: "I thought standing rule questions were going to be claude pickers, not the mod

@@ -1,7 +1,7 @@
 {
   "name": "ask-before-saving",
   "version": "0.1.0",
-  "description": "Has Claude ask Dan, in Claude Code's own dialog, before lasting memory (the memory folder, MEMORY.md, CLAUDE.md, AGENTS.md, LESSONS.md) is removed and before a lessons file is written, where a new lesson is approved only in the durable lesson check's picker, and refuses a subagent's write of lasting memory. The question it asked before every other save (for good, just this session, or not at all) is switched off (#4336): the main session saves to the memory folder, MEMORY.md, CLAUDE.md and AGENTS.md unasked.",
+  "description": "Has Claude ask Dan, in Claude Code's own dialog, before lasting memory (the memory folder, MEMORY.md, CLAUDE.md, AGENTS.md, LESSONS.md) is removed and before a lessons file is written, where a new lesson is approved only in the durable lesson check's picker, and refuses a subagent's write of lasting memory. The question it asked before every other save (for good, just this session, or not at all) is switched off (#4336): the main session saves to the memory folder, MEMORY.md, CLAUDE.md and AGENTS.md unasked, but for a program whose own code names one of them and cannot be read as only writing it.",
   "author": { "name": "Dan Wright" },
   "types": "./types/index.d.ts",
   "dependencies": ["mod-kit"]
