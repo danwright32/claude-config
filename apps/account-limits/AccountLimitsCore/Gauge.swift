@@ -29,6 +29,7 @@ public struct LimitColumn: Equatable, Sendable {
 
 /// The window whose full figure fills the others: a used up week stops the account.
 public let weekWindow = "week"
+/// The window of the Fable limit, which fills no other.
 public let fableWindow = "fable"
 
 /// The limits a row shows, in order.

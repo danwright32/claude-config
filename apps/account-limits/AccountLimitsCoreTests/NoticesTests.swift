@@ -43,8 +43,9 @@ let readerDidNotStart = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), b
     NoticeFacts(now: now, awakeMs: awake, reader: reader, accounts: accounts, lookups: lookups, hidden: [])
   }
 
-  /// One of the four notifications the design settled, by words of its `when`. A fifth in the design
-  /// is one the app does not send, and fails every test that reads the four.
+  /// One of the four notifications the design's fixture holds, by words of its `when`. The fifth,
+  /// the usable alert's, is settled in the design's own text, which UsableAlertTests reads; a fifth
+  /// in the fixture fails every test that reads the four.
   func settledNotice(_ words: String) throws -> DesignFixture.SettledNotice {
     #expect(design.scenarios["notices"]?.notices?.count == 4)
     return try design.notice(words)
