@@ -8395,7 +8395,8 @@ leaves a question the guard owes him. The question is the guard's: it words it, 
 due, and records only his own choice.
 
 - **The question is stored first.** A record under `owed:<id>` (`Owed`, format 1, read field by
-  field by `readOwed`) is written over an empty key and read back before any pass is written.
+  field by `readOwed`, by the reader of the format it names) is written over an empty key and
+  read back before any pass is written.
   Where it cannot be kept the tool refuses and no pass is made. Where the pass then cannot be
   kept, or a pass from Dan's own answer stands for the subject, the question is taken back. The
   `owed` line goes into `decisions.jsonl` before the pass's own line.
@@ -8414,6 +8415,28 @@ due, and records only his own choice.
   time; a start that asked counts toward the ten minutes. A patch on no branch, or one whose
   branch never gets a pull request, never comes due by itself: it is listed as waiting at every
   start, and the session can still ask its question so Dan can settle it.
+- **A checkout with no GitHub remote is said once.** A failure to ask gh is placed before it is
+  said. It is permanent where gh's own first words say the checkout has no remote it can ask
+  about ("no git remotes found", or "none of the git remotes configured for this repository
+  point to a known GitHub host"), or where git lists no remote for the checkout. Dan is then
+  shown one line for that question, and the question is rewritten under format 3, which is
+  format 1's urgent question with `remoteless`: when the line was shown and which of the two
+  causes it named. An `owed-remoteless` event follows. The line is shown before the question is
+  rewritten, so no question is marked for a line that was not shown; a rewrite the store does
+  not keep is the guard's own failure, said, and the line is said again the next time. From
+  then on the same failure says nothing for that question, in any session, and each start
+  lists the patch on a line of its own as one that will never come due by itself, with how to
+  settle it. gh is still asked on the same schedule: once it answers, the question goes back
+  to format 1 and waits on a merge like any other (`owed-remote-found`). Every other failure
+  is said as the guard's own failure each time it happens: a time out, a rate limit, words of
+  gh's the guard does not know, remotes git could not list, and gh not signed in where the
+  checkout has a remote. gh not signed in is not counted as permanent. gh answers it with exit
+  4 and the same words whatever the checkout's remotes are, so it says nothing about the
+  checkout, and one login ends it; where git lists no remote, the missing remote is the cause
+  whether gh is signed in or not. What gh and git answer in each case is recorded in
+  `payload/mods/bigger-is-better/tests/measured-4181-remotes.txt`. Format 2 is left unused
+  here: #4182 stores another kind of question under it. Dan's choice, 2026-12-03: "Keep all
+  but (e): say it once (Recommended)", quoted in the pull request for #4181.
 - **`mcp__bigger-is-better__release`** takes `offer` and `path`. It passes only where nobody can
   answer, and reads that itself, in this order: the session start's interactive flag as
   `hooks/records.ts` kept it (headless), then `scopeModes.isAsleep()`, then
@@ -8430,7 +8453,8 @@ due, and records only his own choice.
   read (`absent`, `read`), so a release made under a mode a session set would be on record.
 - **The list at a session start.** `listed` runs under the sweep. It removes an answered question
   `KEEP_DAYS` days after its answer and never an unanswered one. In an interactive session, awake
-  and home, it says to Dan what is due in this repository and what is still waiting on a merge.
+  and home, it says to Dan what is due in this repository, what is still waiting on a merge,
+  and what has no GitHub remote.
   Asleep, each due question goes to the morning report once (`scopeModes.sleepNote`). Away or
   headless it says nothing and the next start says it. A record that does not read is the
   guard's own failure, said, with the others still listed.

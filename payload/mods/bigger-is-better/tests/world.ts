@@ -414,6 +414,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     lost?: string
     // What gh lists as the pull requests of a branch, by the branch.
     lists: Record<string, Record<string, unknown>[] | string>
+    // The exit code gh fails a list of pull requests with, where it is not 1: 4 is gh not signed in.
+    listExit?: number
+    // git failing to list a checkout's remotes.
+    remotesFail?: boolean
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
   const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0 }
   // The world beneath, whose store and failures these answers read. Set once it is built, below.
@@ -555,6 +559,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         return answer(ok(t.status))
       }
       if (argv.includes('get-url')) return t.remote === null ? answer({ exitCode: 2, stdout: '', stderr: "error: No such remote 'origin'" }) : answer(ok(`${t.remote}\n`))
+      if (argv[argv.length - 1] === 'remote') return tctl.remotesFail ? answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the config file' }) : answer(ok(t.remote === null ? '' : 'origin\n'))
       throw new Error(`unexpected git: ${argv.join(' ')}`)
     }
     if (argv[0] === '__scope') {
@@ -575,7 +580,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'list') {
       counts.gh.push(argv)
       const listed = tctl.lists[argv[argv.indexOf('--head') + 1] as string] ?? []
-      return typeof listed === 'string' ? answer({ exitCode: 1, stdout: '', stderr: listed }) : answer(ok(JSON.stringify(listed)))
+      return typeof listed === 'string' ? answer({ exitCode: tctl.listExit ?? 1, stdout: '', stderr: listed }) : answer(ok(JSON.stringify(listed)))
     }
     if (argv[0] === 'gh') {
       counts.gh.push(argv)
