@@ -7,6 +7,8 @@ description: Use when Dan asks this session to act as an orchestrator, hands ove
 
 Dan hands over a list and wants each item worked by its own subagent while this session coordinates. This session plans, briefs, queues, reviews and merges. It never works an item itself, and agents never merge their own pull requests.
 
+That split was measured once, on 2026-11-26 and 2026-11-27: five items, each worked twice by an agent sent by an orchestrator and twice by a fresh session itself (claude-config#3391; the results are in `docs/experiments/3391-agent-or-session.md` in the claude-config repository). No difference was established. Tokens and wall clock could not be told from noise, and first time review passes leaned toward the agent, 5 of 8 against 2 of 8 over the four items that count, without reaching a finding: that lean rests on 16 graded runs. No rule in this skill changed on it (Dan, 2026-12-03).
+
 ## 1. Intake
 
 Number every item and say it back in one line, in Dan's words. Settle what you can check cheaply before planning: which repo and checkout each item lives in, whether an alert is still firing. Ask Dan only about an item you cannot place, one picker per question.
