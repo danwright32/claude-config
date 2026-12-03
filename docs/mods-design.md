@@ -8621,6 +8621,66 @@ other (Dan, 2026-12-02).
   written onto" each issue it names, which for the guard's picker naming another repository's
   issue is no longer what would have happened.
 
+### The Artifact shape log (#4195)
+
+The offer page is built on three things about an Artifact call that a session without a claude.ai
+login cannot show, so the mod first records them from real use. `hooks/artifact-shapes.ts` hooks
+Artifact alone, at `tool.check` and at `tool.call`, and writes an `artifact-shape` line to
+`events.jsonl` at each of three points: the call as it arrives (`event` `tool.call`), the permission
+check (`tool.check`), and what the call came back with (`result`). A line holds the event, the tool,
+the action when it is one of the tool's own words (`other` for any other value, null for none), and
+each key with the type of its value (string, number, boolean, list, object, null), sorted, each name
+cut at 40 characters and the list at 48 keys, with the number left off in `inputCut` or
+`resultCut`. A result line adds `link` and `version`, whether a claude.ai artifact link and a
+version id are anywhere in the result, and `linkAt` and `versionAt`, the keys they were found
+under. No value is written, nor any part of one; in `linkAt` and `versionAt` a key that does not
+read as a name (a file's path, say) is written `?`. Each line is written off the call's path, so
+the call never waits on it. The hook refuses nothing and changes nothing; a write that fails, and
+a hook Claude Code cuts, are the mod's own failure, said to Dan and kept in `errors.jsonl`
+("finish its hooks on an Artifact call"), and the cut call goes on as if the hook were absent.
+
+How each answer is read, over the current file and every rotated one
+(`CLAUDE_BIGGER_IS_BETTER_DIR` in place of the folder where it is set):
+
+    cat ~/.claude-bigger-is-better/rotated/*.events.jsonl ~/.claude-bigger-is-better/events.jsonl 2>/dev/null > /tmp/shapes.jsonl
+
+1. Which events fire on an Artifact call, by action:
+
+       jq -r 'select(.kind=="artifact-shape") | "\(.event) \(.action)"' /tmp/shapes.jsonl | sort | uniq -c
+
+   Each call that reached the mod has a `tool.call` line. A `tool.check` count as large as the
+   `tool.call` count, action by action, says the permission check fires on that action; a smaller
+   one says it fires on some calls only, and none says it never does. A `result` count as large
+   as the `tool.call` count says every call came back through the hook. No `artifact-shape` line
+   at all, with `loaded` lines in the same sessions, says neither hook fired on Artifact.
+
+2. The keys a hook is handed, and the type of each:
+
+       jq -c 'select(.kind=="artifact-shape" and .event!="result") | [.event, .action, (.input | map("\(.key):\(.type)")), .inputCut]' /tmp/shapes.jsonl | sort | uniq -c
+
+   One row for each set of keys seen, for example `["tool.call","publish",["description:string",
+   "file_path:string","icon:string"],0]`. A key at `tool.call` that is missing at `tool.check`, or
+   the other way round, is a difference between what the two events are handed.
+
+3. What the result carries:
+
+       jq -c 'select(.kind=="artifact-shape" and .event=="result") | [.action, .link, .linkAt, .version, .versionAt, (.result | map(.key))]' /tmp/shapes.jsonl | sort | uniq -c
+
+   For example
+   `["publish",true,["result.url","text"],true,["result.version","text"],["result","text"]]`
+   says a publish hands the hook a link under `result.url` and in `text`, and a version id under
+   `result.version` and in `text`. `false` with an empty list says the result carried neither.
+   A version id counts where a key named `version`, `versionId` or `version_id` holds a value, or
+   where text names a "version id"; a link counts where it is `https://claude.ai/artifact/` or
+   `https://claude.ai/code/artifact/` followed by an id. The walk goes four keys deep.
+
+What it does not do. It holds no file between a check and a publish, and checks no page against an
+offer: R15, R13 and R5 of #4195 are kept by the page this log is for, not by the log. The lines of
+one call carry its session and their times, never the call's own id, so two Artifact calls running
+at once in one session are not told apart. The order of the three lines in the file is the order
+the writes finished in; in the tests' engine the permission check runs inside the call's hand on, so
+a call's lines are `tool.call`, `tool.check`, `result` (`tests/artifact-shapes.test.ts`).
+
 ## Not design decisions
 
 The rounds were HTML pages standing in for a terminal. The browser window, the font and the exact
