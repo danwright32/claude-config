@@ -72,6 +72,17 @@ run_fixture() { # run_fixture <root> <store> [budget] [jobs]
     HOOK_TESTS_FLAKY_OUTPUT= HOOK_TESTS_SLOT=0 HOOK_TESTS_BUDGET="${3:-8}" HOOK_TESTS_JOBS="${4:-4}" \
     bash "$RUNNER" "$1/suites" 2>&1
 }
+# record_after <root> <store> <name> [budget] [jobs]: runs the fixture once, then prints <name>'s
+# record, or says the run printed no launch order naming it. Several rows expect the record they
+# seeded, which a runner that refused or crashed before writing anything also leaves (L98).
+record_after() {
+  local out code
+  out="$(run_fixture "$1" "$2" "${4:-8}" "${5:-4}")"; code=$?
+  case " $(order_of "$out") " in
+    *" test-$3.sh "*) record "$2" "$3" ;;
+    *) printf 'the run printed no launch order naming test-%s.sh (exit %s)' "$3" "$code" ;;
+  esac
+}
 
 # ---------------------------------------------------------------------------
 # The order holds still across runs (the issue's own done line).
@@ -129,7 +140,9 @@ esac
 # every run that got the order right (L11, L36).
 case "$out_a$out_b" in
   *"launched first is not the one"*) check "#3388 a lead that finished quickly in lane 1 is not reported as the wrong lead" "out=$out_a $out_b" ;;
-  *) check "#3388 a lead that finished quickly in lane 1 is not reported as the wrong lead" ok ;;
+  *) [ -n "$order_a" ] && [ -n "$order_b" ] \
+       && check "#3388 a lead that finished quickly in lane 1 is not reported as the wrong lead" ok \
+       || check "#3388 a lead that finished quickly in lane 1 is not reported as the wrong lead" "a run printed no launch order, so nothing was said about it: first '$order_a', second '$order_b'" ;;
 esac
 
 # ---------------------------------------------------------------------------
@@ -206,12 +219,12 @@ for n in lead runnerup q1 q2; do mk_suite "$FX2/suites" "$n"; done
 printf '50 1 1\n' > "$ST2/$(key lead)"
 printf '3 1 1\n' > "$ST2/$(key runnerup)"
 reads "$FX2" lead 0
-run_fixture "$FX2" "$ST2" >/dev/null
+r="$(record_after "$FX2" "$ST2" lead)"
 # 4 from a reading of 0 seconds at four slots: far below 50, which is what a runner without the
 # ceiling keeps.
-case "$(record "$ST2" lead)" in
+case "$r" in
   '4 1 1') check "#3388 a figure four slots prove too high is brought down to what they allow" ok ;;
-  *) check "#3388 a figure four slots prove too high is brought down to what they allow" "it reads '$(record "$ST2" lead)', expected '4 1 1'" ;;
+  *) check "#3388 a figure four slots prove too high is brought down to what they allow" "it reads '$r', expected '4 1 1'" ;;
 esac
 
 # ---------------------------------------------------------------------------
@@ -227,20 +240,20 @@ mkdir -p "$ST3"
 mk_suite "$FX3/suites" only
 printf '0 1 1\n' > "$ST3/$(key only)"
 reads "$FX3" only 3
-run_fixture "$FX3" "$ST3" 4 4 >/dev/null
-case "$(record "$ST3" only)" in
+r="$(record_after "$FX3" "$ST3" only 4 4)"
+case "$r" in
   '2 1 1') check "#3388 a suite slower at four slots than its one slot figure raises that figure" ok ;;
-  *) check "#3388 a suite slower at four slots than its one slot figure raises that figure" "it reads '$(record "$ST3" only)', expected '2 1 1'" ;;
+  *) check "#3388 a suite slower at four slots than its one slot figure raises that figure" "it reads '$r', expected '2 1 1'" ;;
 esac
 # And a reading one second above the figure at the larger share raises nothing: it is what a suite
 # taking between one and two seconds reads on one run in two, with no change in the suite at all.
 # A runner whose floor is the reading itself writes '2 1 1'.
 printf '1 1 1\n' > "$ST3/$(key only)"
 reads "$FX3" only 2
-run_fixture "$FX3" "$ST3" 4 4 >/dev/null
-case "$(record "$ST3" only)" in
+r="$(record_after "$FX3" "$ST3" only 4 4)"
+case "$r" in
   '1 1 1') check "#4116 a reading one second above the figure at a larger share does not raise it" ok ;;
-  *) check "#4116 a reading one second above the figure at a larger share does not raise it" "it reads '$(record "$ST3" only)', expected '1 1 1'" ;;
+  *) check "#4116 a reading one second above the figure at a larger share does not raise it" "it reads '$r', expected '1 1 1'" ;;
 esac
 
 # ---------------------------------------------------------------------------
@@ -254,30 +267,30 @@ mkdir -p "$ST4"
 mk_suite "$FX4/suites" only
 printf '50 1 8\n' > "$ST4/$(key only)"
 reads "$FX4" only 0
-run_fixture "$FX4" "$ST4" 4 4 >/dev/null
+r="$(record_after "$FX4" "$ST4" only 4 4)"
 # Its own reading, 0 seconds, at share 4: never the 50 seeded above, which is not measured.
-case "$(record "$ST4" only)" in
+case "$r" in
   '0 1 4') check "#3388 a measurement at a smaller share replaces a figure from a larger one" ok ;;
-  *) check "#3388 a measurement at a smaller share replaces a figure from a larger one" "it reads '$(record "$ST4" only)', expected '0 1 4'" ;;
+  *) check "#3388 a measurement at a smaller share replaces a figure from a larger one" "it reads '$r', expected '0 1 4'" ;;
 esac
 # Within one second of the figure, the smaller share is kept and the seconds are not: 1 second at
 # eight slots read as 0 at four is the same time read off a whole second clock (both set here, not
 # measured). A runner replacing the figure writes '0 1 4'.
 printf '1 1 8\n' > "$ST4/$(key only)"
-run_fixture "$FX4" "$ST4" 4 4 >/dev/null
-case "$(record "$ST4" only)" in
+r="$(record_after "$FX4" "$ST4" only 4 4)"
+case "$r" in
   '1 1 4') check "#4116 a reading within one second at a smaller share keeps the figure and takes the share" ok ;;
-  *) check "#4116 a reading within one second at a smaller share keeps the figure and takes the share" "it reads '$(record "$ST4" only)', expected '1 1 4'" ;;
+  *) check "#4116 a reading within one second at a smaller share keeps the figure and takes the share" "it reads '$r', expected '1 1 4'" ;;
 esac
 
 # A record written before the share was kept has no third field, so nothing says what share its
 # seconds were measured at. It is replaced by the next measurement, the way every record was before
 # (L255): a reader refusing it would make the first run after this ships a cold start.
 printf '50 1\n' > "$ST4/$(key only)"
-run_fixture "$FX4" "$ST4" 4 4 >/dev/null
-case "$(record "$ST4" only)" in
+r="$(record_after "$FX4" "$ST4" only 4 4)"
+case "$r" in
   '0 1 4') check "#3388 a record with no share is replaced by the next measurement and its share" ok ;;
-  *) check "#3388 a record with no share is replaced by the next measurement and its share" "it reads '$(record "$ST4" only)', expected '0 1 4'" ;;
+  *) check "#3388 a record with no share is replaced by the next measurement and its share" "it reads '$r', expected '0 1 4'" ;;
 esac
 
 # ---------------------------------------------------------------------------
@@ -294,8 +307,7 @@ mk_suite "$FX7/suites" only
 hold_run() { # hold_run <stored seconds> <reading> -> the record afterwards
   printf '%s 1 4\n' "$1" > "$ST7/$(key only)"
   reads "$FX7" only "$2"
-  run_fixture "$FX7" "$ST7" 4 4 >/dev/null
-  record "$ST7" only
+  record_after "$FX7" "$ST7" only 4 4
 }
 h_up="$(hold_run 1 2)"; h_down="$(hold_run 2 1)"
 [ "$h_up" = '1 1 4' ] && [ "$h_down" = '2 1 4' ] \
@@ -317,16 +329,23 @@ FX8="$TMPROOT/one-to-two"
 ST8="$TMPROOT/one-to-two-store"
 mk_suite "$FX8/suites" q
 mk_suite "$FX8/suites" s
-same_order_after_first() { # same_order_after_first <q,s reading>... -> empty when runs 2 on agree
-  local pair first="" o n=0 seen=""
+# Every run, the first included, must print an order naming both suites: runs that all print nothing
+# agree with each other, and a row comparing only them passes on a runner that never launched a thing.
+same_order_after_first() { # same_order_after_first <q,s reading>... -> empty when every run names both and runs 2 on agree
+  local pair first="" out code o n=0 seen=""
   rm -rf "$ST8"; mkdir -p "$ST8"
   for pair in "$@"; do
     reads "$FX8" q "${pair%,*}" s "${pair#*,}"
-    o="$(order_of "$(run_fixture "$FX8" "$ST8")")"
+    out="$(run_fixture "$FX8" "$ST8")"; code=$?
+    o="$(order_of "$out")"
     n=$((n + 1)); seen="$seen [$o]"
+    [ -n "$o" ] || { printf 'run %s printed no launch order (exit %s)' "$n" "$code"; return 0; }
+    case " $o " in *" test-q.sh "*) ;; *) o="" ;; esac
+    case " $o " in *" test-s.sh "*) ;; *) o="" ;; esac
+    [ -n "$o" ] || { printf 'run %s printed a launch order that does not name both test-q.sh and test-s.sh:%s' "$n" "$seen"; return 0; }
     [ "$n" -ge 2 ] || continue
     [ -n "$first" ] || first="$o"
-    [ "$o" = "$first" ] || { printf 'orders:%s' "$seen"; return 0; }
+    [ "$o" = "$first" ] || { printf 'the order changed between runs:%s' "$seen"; return 0; }
   done
 }
 o_from2="$(same_order_after_first 1,2 0,1 1,2 0,1 1,2 0,1 1,1 0,2)"
