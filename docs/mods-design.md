@@ -8466,6 +8466,126 @@ due, and records only his own choice.
   #4181 holds the run. The store's versioned calls are phase three's, reached through
   `storeRead`, `storeWrite` and `storeRemove` in `hooks/passes.ts`.
 
+### Results and the merge hold (#4182), built 2026-12-03
+
+`hooks/results.ts` and `tests/results.test.ts`. A job built under Dan's pick of a bigger version
+puts what it came to on record beside what that version promised, and a merge the session runs
+for such a job is held until it has. What ran in real sessions is under
+[what was measured](#what-was-measured-of-results-and-the-merge-hold).
+
+- **`mcp__bigger-is-better__result`** takes `offer`, `path`, `label` (measured, estimated or
+  after-ship), `basis`, and `measured` with an optional `number`, or with after-ship the `date`
+  it can be measured and no measurement. Only the main session calls it, and only for an offer a
+  pass was claimed under as a bigger pick in the repository `path` is in. The promise is read
+  from the stored offer, never from the call. Where the promise and the result both carry a
+  number the mod works out the verdict, `met` or `short`, by the promise's direction; otherwise
+  the verdict is `unjudged`, and with after-ship `pending`. Dan is shown one line for every
+  result. The `result` line in `decisions.jsonl` carries the two labels (R11).
+- **A result is stored under `result:<offer>`**, one an offer, as format 1 (`Result`), and read
+  back field by field by the reader of the format it names. It holds its own copy of the
+  promise, so it reads after the stored offer is swept. A new result for the same offer replaces
+  the old one over the version it was read at, and takes back the old one's open question.
+- **A short result and one not judged are questions the guard owes Dan.** They are kept, listed,
+  held for at the turn's end, asked and answered by `hooks/owed.ts`, through `owe`: the feature
+  hands over the lines and the answers, and the question is stored as format 2 of an owed record
+  (`worded`), due from the moment it is made. Format 1's reader takes none of it, so a session
+  still running the earlier code says it cannot read such a record and lists the others. Before
+  the job ships the answers are ship as is, keep going and fall back; once it has shipped they
+  are keep it, keep going and roll it back. A result not judged offers "It met the promise"
+  first. What Dan chose is copied from the question onto the result, which outlasts it.
+- **Whether a job has shipped** is the guard's own reading: its pass ended as merged, a session
+  start wrote it down as merged with no result, an earlier result for it was already marked
+  shipped, or it was due after shipping and its day has come.
+- **The merge hold is a hook on Bash, and it holds from the day it ships.** A command with no
+  "merge" in it is passed on at once. For any other the guard reads its own store first: with no
+  live pass that names an offer, nothing more is read. Then each command mod-kit reads as
+  merging a pull request (`mergeOf` in `hooks/watcher.ts`, the mod's one reader of that) is
+  judged in the folder it runs in. GitHub is asked only where that folder's repository has a
+  live pass under a bigger pick: one `gh pr view` for the state, the branch, the issues it
+  closes, the three counts and the files, bounded at 7 seconds for every account gh is asked as
+  together, inside the 10 seconds a hook on a call has. The merge is held where the pull request
+  is open, is the work of that job (its branch, an issue it closes, or an issue its branch names
+  where this session read that branch), and one of these stands: no result is recorded; the
+  result is short or not judged and Dan has not answered; he chose Keep going and no new result
+  is recorded; the pull request deletes a file the picked version did not name and he has not
+  answered, or chose to keep the files. A result due after shipping, a met one, and one he
+  answered with ship as is, fall back or "It met the promise" hold nothing.
+- **A held merge** is refused before it runs, with every reason and, where a question waits,
+  the exact call that asks it. mod-kit's blocked card is drawn under the held call's id, with
+  the first reason in Dan's words.
+- **The removal check.** A deleted file is one gh lists with `changeType` DELETED; a renamed
+  file is not one. It counts as listed where an entry of the picked version's `removes` holds
+  its path or its own file name, in any case. That is loose for a short name: a file named
+  `a.ts` is listed by any entry holding those four characters. Every other deleted file is
+  asked about in one question (allow the deletion, or keep the files), kept on the result with
+  the pull request and the files it asked about. Allowed files are kept on the result and not
+  asked about again; a different set of files is a new question. The check runs once a result
+  is on record, since the question is kept on the result. gh lists at most the first 100 files
+  of a pull request, so one with more is said to be read short and nothing is held for the
+  rest. Where the stored offer cannot be read, the deletions are not checked and Dan is told.
+- **Size is logged and never held.** Once a merge has returned unrefused, the pull request's
+  files and its added plus deleted lines are written to `events.jsonl` (`merge-size`) beside the
+  size the picked version stated: the bigger version's for a bigger pick, and the version asked
+  for's for a job picked as asked, one with no bigger version, and a released one, whose offer
+  is read from the question its release left. One past `GREW_TEST_BAR`, more than three times
+  the stated lines or the stated files, is a `grew` line in `decisions.jsonl`, written once for
+  a pull request and an offer in a session. The bar is a named test bar. Phase 10 (#4186) sets
+  the measured one from the `merge-size` lines and turns the hold on. A job with no bigger pick
+  is looked up only here, after its merge returned, and a job with no offer on record never.
+- **The guard's own failure passes the merge and says so** (Dan, 2026-12-02, of the guard's own
+  failure: the call goes through with a visible line). A lookup gh fails or does not answer in
+  time, a merge command whose words or folder cannot be read, a pass or a store that does not
+  read, and any other fault in the judging each write a `merge-hold-unread` event and the
+  failure line, and the merge runs. Where the engine cuts the hook before the call was passed
+  on, the call is refused in mod-kit's own words for a cut hook and asked to be sent again.
+- **Merges the session does not run are found afterwards.** `resultsWaiting` runs at each
+  session start and hands its lines to the start's one list (`listed` in `hooks/owed.ts`), so
+  they are said under the same rule as the questions: to Dan at the prompt, home and awake, in
+  that repository. It lists each result due after shipping from the day after its date, and
+  each bigger pick whose pull request merged with no result, until a result is recorded. A pick
+  is written down as merged with no result (`unrecorded`, event `result-missing`) from a pass
+  that ended as merged, or, for a branch whose pass still stands, from gh listing a pull request
+  of the branch as merged since the pass began. That asks gh about at most three branches a
+  start, the ones used last first, and ends no pass. A pass kept only for an issue has no
+  branch to ask about and is found once its pass ends.
+- **What a result is removed by.** A settled result (met, or answered) is removed at a session
+  start once it is `KEEP_DAYS` old and no stored pass names its offer. One still waiting on a
+  measurement or an answer is never removed, and nothing is removed while a pass cannot be read.
+- **Two lookups a held job's merge.** The hold's read ahead of the merge and the watcher's read
+  after it are separate calls, since the watcher's is changing on another branch (#4206). A
+  merge run from inside a script mod-kit reads as running nothing is seen by neither.
+- **Engine calls the pinned types do not know**: none that an earlier part did not already
+  reach. The merge hook reads the held call's `tool_use_id` through the cast the mod's tools
+  read theirs through, and the store's versioned calls through `storeRead`, `storeWrite` and
+  `storeRemove`. The `folder` of a command in mod-kit's `pipeline` and `$.modkit.blocked` are
+  typed in mod-kit's own type file, and both ran in
+  [what was measured](#what-was-measured-of-results-and-the-merge-hold).
+
+### What was measured of results and the merge hold
+
+Measured on Claude Code 2.1.335. The sessions were real ones on a scripted stand-in model, in a
+scratch home and a scratch repository with no GitHub remote, so everything gh said came from a
+stand in for gh that wrote down each call it was asked. The whole record is
+`payload/mods/bigger-is-better/tests/live-run-4182.txt`.
+
+- A merge of the job's pull request was held before it ran four times, each with mod-kit's
+  blocked card: with no result recorded, with a short result Dan had not answered, after he
+  chose Keep going, and for a deleted file the picked version did not list.
+- The three questions (the shortfall before shipping, the deleted file, the shortfall after
+  shipping) each drew whole in a window 24 rows tall.
+- Once a result met the promise and the deletion was allowed, the merge ran, and the
+  `merge-size` event and the `grew` line were written.
+- A merge of a branch with no job ran with no call to gh ahead of it.
+- A second session's start listed a bigger pick whose pull request the stand in listed as
+  merged, and a short result recorded then asked keep it, keep going or roll it back.
+- Not run: a result due after shipping coming due, a lookup that fails, a merge command that
+  cannot be read, a merge in another folder, a released job or one picked as asked that grew,
+  and anything against a real GitHub remote. Each ran only in the tests, against stand ins.
+- What gh lists of a pull request's files was read with gh 2.88.1 against this repository's
+  last 40 merged pull requests: every entry carried `path`, `additions`, `deletions` and
+  `changeType` (ADDED, MODIFIED, DELETED or RENAMED), and `files` held as many entries as
+  `changedFiles` said in all 40, the largest being 56.
+
 ### How a later part is added
 
 The later phases are built several at once (Dan, 2026-12-02), so each adds a file of its own and

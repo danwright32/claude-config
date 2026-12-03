@@ -37,8 +37,11 @@ export const kit: { name: string; register: Register } = {
         mergeHelper: async input => (await ask('mergeHelper', input)) ?? undefined,
         repo: async input => ask('repo', input),
         linkRepo: async input => ask('linkRepo', input),
+        blocked: async input => {
+          await ask('blocked', input)
+        },
         // The kit's other members each refuse by name, so a test fails loudly should the mod ask one.
-        blocked: nope('blocked'), card: nope('card'), commands: nope('commands'),
+        card: nope('card'), commands: nope('commands'),
         goal: nope('goal'), ghRepo: nope('ghRepo'), pythonText: nope('pythonText'), login: nope('login'), account: nope('account'),
         bandRow: nope('bandRow'), clearBandRow: nope('clearBandRow'), pane: nope('pane'), clearPane: nope('clearPane'),
         press: nope('press'), clickable: nope('clickable'), isDans: nope('isDans'), hold: nope('hold'), release: nope('release'),
@@ -413,6 +416,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // What gh lists as the pull requests of a branch, by the branch.
     lists: Record<string, Record<string, unknown>[] | string>
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
+  // Each blocked card the mod asked mod-kit to draw, as it was asked.
+  const drawn: Record<string, unknown>[] = []
+  // The tool of each call that got past every hook of the mod, in order.
+  const reached: string[] = []
   const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0 }
   // The world beneath, whose store and failures these answers read. Set once it is built, below.
   let store: Record<string, unknown> = {}
@@ -526,6 +533,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const rest = words.slice(3).filter((w, i) => !w.startsWith('-') && i + 3 !== repoAt + 1)
         return answer(ok(JSON.stringify({ sub: words[1], act: words[2], flags: [], positionals: rest, ...(repoAt === -1 ? {} : { named: words[repoAt + 1] }), unreadable: false })))
       }
+      if (what === 'blocked') {
+        drawn.push(input as Record<string, unknown>)
+        return answer(ok('null'))
+      }
       if (what === 'mergeHelper') return answer(ok(JSON.stringify(tctl.helper[((input as { words?: string[] }).words ?? []).join(' ')] ?? null)))
       if (what === 'repo') return answer(ok(JSON.stringify({ github: /github\.com[:/](.+?)(\.git)?$/.exec(input.remote ?? '')?.[1] ?? null, name: 'app' })))
       if (what === 'linkRepo') {
@@ -587,7 +598,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   }
   const w = world($, on, init, {
     session: () => tctl.session,
-    call: e => (tctl.denied !== undefined && e.tool !== 'AskUserQuestion' ? { deny: tctl.denied } : undefined),
+    call: e => {
+      reached.push(e.tool)
+      return tctl.denied !== undefined && e.tool !== 'AskUserQuestion' ? { deny: tctl.denied } : undefined
+    },
     storeGet,
     storeSet,
     storeDelete,
@@ -603,6 +617,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   }
   /** What the store holds under the keys beginning `prefix`. */
   const kept = (prefix: string) => Object.entries(w.store).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v as Record<string, unknown>)
-  return { ...w, trees, tctl, counts, versions, call, kept }
+  return { ...w, trees, tctl, counts, versions, call, kept, drawn, reached }
 }
 export type TW = ReturnType<typeof treeWorld>

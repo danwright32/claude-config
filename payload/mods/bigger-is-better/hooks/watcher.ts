@@ -190,10 +190,20 @@ async function judgedStatus($: EngineInterface, call: Call, dir: string): Promis
 
 // ---- A pull request's merge ----
 
-type MergeCommand = { positionals: string[]; named?: string | null; unreadable: boolean }
+export type MergeCommand = { positionals: string[]; named?: string | null; unreadable: boolean }
 
-// The repository a checkout's origin is, as owner/name in lower case; null where it has none.
-async function originOf($: EngineInterface, root: string): Promise<string | null> {
+/**
+ * The guard's one reader of whether a command merges a pull request: one command `pipeline` gave,
+ * read as the merge it runs, through the merge helper or as gh itself, or undefined for any other.
+ * The folder the merge runs in is that command's own `folder`.
+ */
+export async function mergeOf($: EngineInterface, c: Parameters<EngineInterface['modkit']['mergeHelper']>[0]): Promise<MergeCommand | undefined> {
+  const gh = (await $.modkit.mergeHelper(c)) ?? (await $.modkit.gh({ words: c.words }))
+  return gh !== undefined && gh.sub === 'pr' && gh.act === 'merge' ? gh : undefined
+}
+
+/** The repository a checkout's origin is, as owner/name in lower case; null where it has none. */
+export async function originOf($: EngineInterface, root: string): Promise<string | null> {
   const r = await $.process.run(['git', '--no-optional-locks', '-C', root, 'remote', 'get-url', 'origin'], { timeoutMs: GIT_MS })
   if (r.exitCode !== 0) return null
   return (await $.modkit.repo({ root, remote: r.stdout.trim() })).github?.toLowerCase() ?? null
@@ -270,15 +280,16 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
   const named = [...w.files, ...w.changes, ...(w.byGit ?? [])].flatMap(f => (f.path !== undefined ? [f.path] : []))
   await judgedPaths($, call, named, null)
   const dirs = new Set<string>(w.unnamed.length > 0 || (w.runs ?? []).length > 0 ? [cwd] : [])
-  const merges: MergeCommand[] = []
+  const merges: { gh: MergeCommand; folder: string }[] = []
   for (const c of await $.modkit.pipeline({ command, cwd, home })) {
     const git = await $.modkit.git({ words: c.words, ...(c.env !== undefined ? { env: c.env } : {}) })
     if (git !== undefined && git.sub !== undefined && !GIT_READS.has(git.sub)) dirs.add(git.dir === undefined ? cwd : git.dir.startsWith('/') ? git.dir : `${cwd}/${git.dir}`)
-    const gh = (await $.modkit.mergeHelper(c)) ?? (await $.modkit.gh({ words: c.words }))
-    if (gh !== undefined && gh.sub === 'pr' && gh.act === 'merge') merges.push(gh)
+    const gh = await mergeOf($, c)
+    // A merge is read in the folder its own command runs in, which a cd ahead of it can move.
+    if (gh !== undefined) merges.push({ gh, folder: c.folder ?? cwd })
   }
   for (const dir of dirs) await judgedStatus($, call, dir)
-  for (const gh of merges) await mergeSeen($, cwd, gh)
+  for (const m of merges) await mergeSeen($, m.folder, m.gh)
   await waitingRead($)
 }
 

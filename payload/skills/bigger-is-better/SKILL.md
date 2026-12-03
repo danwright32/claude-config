@@ -358,3 +358,57 @@ picker, and the job still goes ahead as it was asked for.
 4. On his return the guard lists the question at the next session start in that repository, and
    stops that session's turn end with the question to ask, in its own words: keep what was built,
    or build the bigger one next. Building the bigger one next is a new job with an offer of its own.
+
+## The result
+
+A bigger version made a promise. A job built under Dan's pick of one puts what it came to on
+record beside that promise before it merges, and the guard holds the merge until it has.
+
+1. Measure what the bigger version promised, the way its offer said it would be measured. Then call
+   `mcp__bigger-is-better__result` with `offer`, the id of the offer the job was claimed under,
+   `path`, the absolute path of a file or folder in the job's repository, `label`, `measured`, one
+   sentence Dan reads beside the promise, `number` where the promise has a number, in the promise's
+   unit, and `basis`, how it was measured. Only the main session calls it. `label` is one of:
+   - `measured`: you measured it.
+   - `estimated`: it is an estimate, and `basis` says what it rests on.
+   - `after-ship`: it can only be measured once the job is live. Leave `measured` and `number`
+     out, say in `basis` what will be measured and where, and give `date`, the day it can be
+     measured, as YYYY-MM-DD.
+2. The guard reads the promise from the stored offer, never from your call, and shows Dan one line
+   with the two side by side. Where both carry a number it works out whether the promise was met.
+3. A result short of the promise, and one the guard cannot compare, is Dan's to answer. The tool
+   hands you the question in the guard's own words: call AskUserQuestion with exactly that input
+   and nothing beside it. Before the job ships he chooses between shipping it as it is, keeping
+   going, and falling back to the version he asked for. Keeping going means building toward the
+   promise and recording a new result with the same tool.
+4. The guard holds a merge this session runs for the job while no result is recorded, while a short
+   or uncompared result waits on his answer, and after he chose to keep going. It also holds a
+   merge whose pull request deletes a file the picked version did not name under `removes`, and
+   hands you that question: allow the deletion, or keep the files. So when you make an offer, name
+   every file its bigger version deletes, by path, under `removes`. A held merge is no failure: do
+   what the refusal says, then send the same merge again.
+5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
+   its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it
+   then and record it with the same tool. A shortfall found after shipping is his to answer too:
+   keep it, keep going, or roll it back. Keeping going is then a new job with an offer of its own.
+
+The guard also writes down the size of each merged pull request beside the size the version Dan
+picked stated, for a job picked as asked or built while he was away too. It holds nothing for size
+until its bar is set (#4186).
+
+## A better idea found mid-build
+
+Partway through a build you find something better than the version Dan picked: another approach, a
+wider scope, a second thing worth fixing. It is his to pick, never yours to take up.
+
+1. Keep building the version he picked, and none of the idea beyond what that version holds.
+2. Tell him the idea at the next stop, in a sentence or two: what it is and what it would get him.
+3. If he wants it, it is a new job. Find its ceiling, make its offer with
+   `mcp__bigger-is-better__offer` and ask him, before its first change. His pick of the job in
+   hand does not cover it.
+4. Where the idea would replace what is being built, stop and ask before going further, so nothing
+   is finished that he may not want.
+
+The guard cannot see an idea. It sees the size of what merged beside the size the picked version
+stated, so a job that grew is written into its log for his review, and one that changed direction
+at the same size is seen by nobody. That is why this rule is yours to keep.

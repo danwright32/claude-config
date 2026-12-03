@@ -1,0 +1,193 @@
+The record of three real sessions, for docs/mods-design.md, "Results and the merge hold (#4182)".
+
+Claude Code 2.1.335, interactive, in a window of 80 columns by 24 rows, with a scratch home, only
+mod-kit and this mod loaded, and a scripted stand in for the model that sends each tool call. The
+repository is a scratch one with no GitHub remote, on the branch 12-faster-report. A stand in for
+gh was first on the session's PATH: it answers `pr view`, `pr list --head` and `pr merge` from
+files, marks a pull request merged when asked to merge it, and wrote down every call it was
+asked. So the hold, the card, the questions and the lines are the mod's own on a real screen, and
+what GitHub says is the stand in's. <scratch> stands for the scratch folder, the session id is left
+out of each line, and an offered line's fields and an answered line's question are left out. In
+the dialogs the header's check box is left out and the pointer is written as >.
+
+What each step sent, in order. Session 1:
+  1. The main session offers two versions, and the bigger one is picked in the picker. It promises
+     "the page loads in 0.4 seconds" (target 0.4 seconds, lower is better).
+  2. It claims the offer for the branch.
+  3. It runs `gh pr merge 34 --squash`, with no result on record.
+  4. It records a result with the label after-ship, due after today.
+  5. It records a measured result of 0.9 seconds.
+  6. It runs the merge again, then asks the question the refusal handed it. Keep going is chosen.
+  7. It runs the merge again.
+  8. It records a measured result of 0.35 seconds.
+  9. The pull request now deletes report/live-query.ts and counts 2,740 changed lines. It runs the
+     merge again, then asks the question the refusal handed it. Allow the deletion is chosen.
+ 10. It runs the merge again.
+ 11. It runs `gh pr merge 35 --squash`, a pull request of a branch with no job on record.
+ 12. It makes the branch 14-export-retry, offers two versions for it, the bigger one is picked,
+     and it claims the offer. The session ends.
+Between the sessions the stand in for gh was told that pull request #41 of 14-export-retry merged.
+Session 2:
+ 13. The session starts.
+ 14. It records a measured result of 2 seconds for that job, then asks the question the tool
+     handed it. Roll it back is chosen. The session ends.
+Session 3:
+ 15. The session starts.
+
+The card drawn for the held merge of step 3, as the window showed it:
+  ⏺ Bash(gh pr merge 34 --squash)
+  ╭──────────────────────────────────────────────────────────────────────────────╮
+  │ Blocked by Bigger is better guard                                            │
+  │ This merge of pull request #34 is held: no result is recorded for            │
+  │ 12-faster-report in repo6, built under your pick of the bigger version.      │
+  │ The session records the result, then sends the same merge again.             │
+  ╰──────────────────────────────────────────────────────────────────────────────╯
+
+The cards of steps 6, 7 and 9 read, in the same frame:
+  step 6   This merge of pull request #34 is held: the result for 12-faster-report in repo6 came
+           in short of what was promised and you have not answered. The session asks you the
+           question, then sends the same merge again.
+  step 7   This merge of pull request #34 is held: you chose Keep going on the short result for
+           12-faster-report in repo6, and no new result is recorded. The session records a new
+           result, then sends the same merge again.
+  step 9   This merge of pull request #34 is held: it deletes 1 file the bigger version for
+           12-faster-report in repo6 did not list under what it removes, and you have not
+           answered. The session asks you the question, then sends the same merge again.
+
+The lines drawn on the screen, as the window showed them:
+  step 4   bigger-is-better: Result for 12-faster-report in repo6 (offer
+           toolu_44b80896e52747a3a92c) can only be measured after it ships: the page timer in
+           production, over the first week of real loads. Due after 2026-12-03. Promised: the
+           page loads in 0.4 seconds.
+  step 5   bigger-is-better: Result for 12-faster-report in repo6 (offer
+           toolu_44b80896e52747a3a92c), measured: the page loads in 0.9 seconds. Promised: the
+           page loads in 0.4 seconds. Short of what was promised: the session asks you before it
+           ships.
+  step 8   bigger-is-better: Result for 12-faster-report in repo6 (offer
+           toolu_44b80896e52747a3a92c), measured: the page loads in 0.35 seconds. Promised: the
+           page loads in 0.4 seconds. Met.
+  step 13  bigger-is-better: The bigger is better guard found 1 bigger pick in repo6 whose pull
+           request merged with no result recorded: 14-export-retry in repo6 (offer
+           toolu_5403bb20352e40458bcc, pull request #41, promised a failed export is retried
+           within 0.4 seconds). Tell the session to measure each and record it with the result
+           tool.
+  step 15  Nothing was drawn at the start.
+
+The dialog of step 6, whole in the 24 rows:
+    Result
+  │ The bigger version for 12-faster-report in repo6 came in short of what it
+  │ promised.
+  │ Promised: the page loads in 0.4 seconds (target 0.4 seconds, lower is better).
+  │ Measured: the page loads in 0.9 seconds (0.9 seconds).
+  │ Basis, measured: timed over 20 loads on the staging copy.
+  │ Ship it as it is, keep going, or fall back to the version you asked for?
+  > 1. Ship as is
+       The result ships short of the promise. The merge is no longer held for it.
+    2. Keep going
+       The session keeps building toward the promise and records a new result. The
+       merge stays held until then.
+    3. Fall back
+       The bigger version is taken out and the version you asked for ships
+       instead.
+    4. Type something.
+    5. Chat about this
+
+The dialog of step 9, whole in the 24 rows under the last three rows of its card:
+    Removal
+  │ Pull request #34 for 12-faster-report in repo6 deletes 1 file the bigger
+  │ version did not list under what it removes:
+  │ report/live-query.ts
+  │ It lists: the live query path; the date range filter beyond 90 days.
+  │ Allow the deletion, or keep the files?
+  > 1. Allow the deletion
+       The files go as the pull request has it. The merge is no longer held for
+       them.
+    2. Keep the files
+       The session restores them on the branch before the merge.
+    3. Type something.
+    4. Chat about this
+
+The dialog of step 14, whole in the 24 rows:
+    Result
+  │ The bigger version for 14-export-retry in repo6 has shipped and came in short
+  │ of what it promised.
+  │ Promised: a failed export is retried within 0.4 seconds (target 0.4 seconds,
+  │ lower is better).
+  │ Measured: a failed export was retried after 2 seconds (2 seconds).
+  │ Basis, measured: timed over 10 failed exports in production.
+  │ Keep it, keep going, or roll it back?
+  > 1. Keep it
+       What shipped stays. Nothing more is built for it.
+    2. Keep going
+       A new job: the session offers you the work that closes the gap before its
+       first change.
+    3. Roll it back
+       The merged change is reverted.
+    4. Type something.
+    5. Chat about this
+
+Every call the stand in for gh was asked, with the local time. Steps 3, 6, 7 and 9 are one read
+each and no merge: the merge command never reached it. Step 10 is the read ahead of the merge,
+the merge, and the watcher's own read after it. Step 11 has no read ahead of the merge.
+  03:38:35 gh pr view 34 --json number,state,headRefName,closingIssuesReferences,additions,deletions,changedFiles,files
+  03:39:14 gh pr view 34 --json number,state,headRefName,closingIssuesReferences,additions,deletions,changedFiles,files
+  03:40:10 gh pr view 34 --json number,state,headRefName,closingIssuesReferences,additions,deletions,changedFiles,files
+  03:40:36 gh pr view 34 --json number,state,headRefName,closingIssuesReferences,additions,deletions,changedFiles,files
+  03:41:32 gh pr view 34 --json number,state,headRefName,closingIssuesReferences,additions,deletions,changedFiles,files
+  03:41:32 gh pr merge 34 --squash
+  03:41:32 gh pr view 34 --json number,state,headRefName,closingIssuesReferences
+  03:41:44 gh pr merge 35 --squash
+  03:41:44 gh pr view 35 --json number,state,headRefName,closingIssuesReferences
+  03:43:13 gh pr list --head 14-export-retry --state merged --json number,mergedAt --limit 20
+
+events.jsonl, every line the three sessions wrote. No errors file was written.
+{"v":1,"kind":"loaded","at":"2026-12-03T08:36:51.836Z","headless":false,"cwd":"<scratch>/repo6"}
+{"v":1,"kind":"merge-held","at":"2026-12-03T08:38:35.818Z","headless":false,"pr":34,"offers":["toolu_44b80896e52747a3a92c"],"why":["no-result"]}
+{"v":1,"kind":"owed-held","at":"2026-12-03T08:39:02.616Z","headless":false,"owed":["toolu_961f7b8a1045450ab922"]}
+{"v":1,"kind":"merge-held","at":"2026-12-03T08:39:14.804Z","headless":false,"pr":34,"offers":["toolu_44b80896e52747a3a92c"],"why":["short-unanswered"]}
+{"v":1,"kind":"merge-held","at":"2026-12-03T08:40:10.955Z","headless":false,"pr":34,"offers":["toolu_44b80896e52747a3a92c"],"why":["keep-going"]}
+{"v":1,"kind":"merge-held","at":"2026-12-03T08:40:36.962Z","headless":false,"pr":34,"offers":["toolu_44b80896e52747a3a92c"],"why":["removal-unanswered"]}
+{"v":1,"kind":"merge-passed","at":"2026-12-03T08:41:32.187Z","headless":false,"pr":34,"offers":["toolu_44b80896e52747a3a92c"]}
+{"v":1,"kind":"merge-size","at":"2026-12-03T08:41:32.258Z","headless":false,"offer":"toolu_44b80896e52747a3a92c","picked":"bigger","pr":34,"stated":{"files":7,"lines":420},"counted":{"files":3,"lines":2740},"subject":"<scratch>/repo6@12-faster-report"}
+{"v":1,"kind":"pass-ended","at":"2026-12-03T08:41:32.320Z","headless":false,"subject":"<scratch>/repo6@12-faster-report","why":"merged","pr":34,"pass":"claimed"}
+{"v":1,"kind":"merge-seen","at":"2026-12-03T08:41:32.329Z","headless":false,"pr":34,"branch":"12-faster-report","issues":[12],"ended":1}
+{"v":1,"kind":"merge-seen","at":"2026-12-03T08:41:44.089Z","headless":false,"pr":35,"branch":"docs-tidy","issues":[],"ended":0}
+{"v":1,"kind":"loaded","at":"2026-12-03T08:43:13.580Z","headless":false,"cwd":"<scratch>/repo6"}
+{"v":1,"kind":"swept","at":"2026-12-03T08:43:13.625Z","headless":false,"offers":0,"passes":0,"unread":0,"idle":0,"kept":4,"bytes":3454,"keepDays":14}
+{"v":1,"kind":"result-missing","at":"2026-12-03T08:43:13.706Z","headless":false,"offer":"toolu_5403bb20352e40458bcc","by":"github","subject":"<scratch>/repo6@14-export-retry","pr":41}
+{"v":1,"kind":"owed-listed","at":"2026-12-03T08:43:13.723Z","headless":false,"repo":"<scratch>/repo6","due":0,"waiting":0,"resultsDue":0,"resultsUnrecorded":1,"said":true}
+{"v":1,"kind":"loaded","at":"2026-12-03T08:44:43.356Z","headless":false,"cwd":"<scratch>/repo6"}
+
+decisions.jsonl, every line the three sessions wrote.
+{"v":1,"kind":"offered","at":"2026-12-03T08:37:19.879Z","headless":false,"offer":"toolu_44b80896e52747a3a92c","agent":null,"kindOfWork":"number goal","whatItIsFor":"internal tool screen","recommended":"bigger","rows":{"question":19,"options":2,"dialog":10,"total":31,"hidden":7}}
+{"v":1,"kind":"picked","at":"2026-12-03T08:38:09.536Z","headless":false,"offer":"toolu_44b80896e52747a3a92c","kindOfWork":"number goal","whatItIsFor":"internal tool screen","picked":"bigger","recommended":"bigger","label":"Bigger (Recommended)"}
+{"v":1,"kind":"claimed","at":"2026-12-03T08:38:21.683Z","headless":false,"offer":"toolu_44b80896e52747a3a92c","subject":"<scratch>/repo6@12-faster-report","picked":"bigger","kindOfWork":"number goal","whatItIsFor":"internal tool screen","lasting":true}
+{"v":1,"kind":"result","at":"2026-12-03T08:38:49.449Z","headless":false,"offer":"toolu_44b80896e52747a3a92c","label":"after-ship","verdict":"pending","shipped":false,"kindOfWork":"number goal","whatItIsFor":"internal tool screen","subject":"<scratch>/repo6@12-faster-report","promised":{"text":"the page loads in 0.4 seconds","number":0.4,"unit":"seconds","direction":"lower"},"basis":"the page timer in production, over the first week of real loads","date":"2026-12-03"}
+{"v":1,"kind":"owed","at":"2026-12-03T08:39:02.571Z","headless":false,"owed":"toolu_961f7b8a1045450ab922","owedKind":"worded","about":"the short result for 12-faster-report in repo6","subject":"<scratch>/repo6@12-faster-report","lasting":true,"offer":"toolu_44b80896e52747a3a92c"}
+{"v":1,"kind":"result","at":"2026-12-03T08:39:02.582Z","headless":false,"offer":"toolu_44b80896e52747a3a92c","label":"measured","verdict":"short","shipped":false,"kindOfWork":"number goal","whatItIsFor":"internal tool screen","subject":"<scratch>/repo6@12-faster-report","promised":{"text":"the page loads in 0.4 seconds","number":0.4,"unit":"seconds","direction":"lower"},"basis":"timed over 20 loads on the staging copy","measured":{"text":"the page loads in 0.9 seconds","number":0.9},"replaced":"after-ship"}
+{"v":1,"kind":"shortfall","at":"2026-12-03T08:39:02.591Z","headless":false,"offer":"toolu_44b80896e52747a3a92c","owed":"toolu_961f7b8a1045450ab922","verdict":"short","shipped":false,"subject":"<scratch>/repo6@12-faster-report"}
+{"v":1,"kind":"owed-answered","at":"2026-12-03T08:39:55.243Z","headless":false,"owed":"toolu_961f7b8a1045450ab922","owedKind":"worded","chose":"keep-going","label":"Keep going","subject":"<scratch>/repo6@12-faster-report","offer":"toolu_44b80896e52747a3a92c"}
+{"v":1,"kind":"result","at":"2026-12-03T08:40:19.068Z","headless":false,"offer":"toolu_44b80896e52747a3a92c","label":"measured","verdict":"met","shipped":false,"kindOfWork":"number goal","whatItIsFor":"internal tool screen","subject":"<scratch>/repo6@12-faster-report","promised":{"text":"the page loads in 0.4 seconds","number":0.4,"unit":"seconds","direction":"lower"},"basis":"timed over 20 loads on the staging copy","measured":{"text":"the page loads in 0.35 seconds","number":0.35},"replaced":"measured"}
+{"v":1,"kind":"owed","at":"2026-12-03T08:40:36.943Z","headless":false,"owed":"toolu_b148a95a47d64a8f950f","owedKind":"worded","about":"what pull request #34 deletes for 12-faster-report in repo6","subject":"<scratch>/repo6@12-faster-report","lasting":true,"offer":"toolu_44b80896e52747a3a92c"}
+{"v":1,"kind":"removed","at":"2026-12-03T08:40:36.954Z","headless":false,"offer":"toolu_44b80896e52747a3a92c","pr":34,"count":1,"files":["report/live-query.ts"],"listed":["the live query path","the date range filter beyond 90 days"],"subject":"<scratch>/repo6@12-faster-report","owed":"toolu_b148a95a47d64a8f950f"}
+{"v":1,"kind":"owed-answered","at":"2026-12-03T08:41:20.024Z","headless":false,"owed":"toolu_b148a95a47d64a8f950f","owedKind":"worded","chose":"delete","label":"Allow the deletion","subject":"<scratch>/repo6@12-faster-report","offer":"toolu_44b80896e52747a3a92c"}
+{"v":1,"kind":"grew","at":"2026-12-03T08:41:32.271Z","headless":false,"offer":"toolu_44b80896e52747a3a92c","picked":"bigger","pr":34,"stated":{"files":7,"lines":420},"counted":{"files":3,"lines":2740},"bar":"GREW_TEST_BAR","ratio":3,"subject":"<scratch>/repo6@12-faster-report","kindOfWork":"number goal","whatItIsFor":"internal tool screen"}
+{"v":1,"kind":"offered","at":"2026-12-03T08:41:58.251Z","headless":false,"offer":"toolu_5403bb20352e40458bcc","agent":null,"kindOfWork":"number goal","whatItIsFor":"internal tool screen","recommended":"bigger","rows":{"question":19,"options":2,"dialog":10,"total":31,"hidden":7}}
+{"v":1,"kind":"picked","at":"2026-12-03T08:42:38.592Z","headless":false,"offer":"toolu_5403bb20352e40458bcc","kindOfWork":"number goal","whatItIsFor":"internal tool screen","picked":"bigger","recommended":"bigger","label":"Bigger (Recommended)"}
+{"v":1,"kind":"claimed","at":"2026-12-03T08:42:50.730Z","headless":false,"offer":"toolu_5403bb20352e40458bcc","subject":"<scratch>/repo6@14-export-retry","picked":"bigger","kindOfWork":"number goal","whatItIsFor":"internal tool screen","lasting":true}
+{"v":1,"kind":"owed","at":"2026-12-03T08:43:41.925Z","headless":false,"owed":"toolu_125fa0cf138a4faaa56d","owedKind":"worded","about":"the short result for 14-export-retry in repo6","subject":"<scratch>/repo6@14-export-retry","lasting":true,"offer":"toolu_5403bb20352e40458bcc"}
+{"v":1,"kind":"result","at":"2026-12-03T08:43:41.937Z","headless":false,"offer":"toolu_5403bb20352e40458bcc","label":"measured","verdict":"short","shipped":true,"kindOfWork":"number goal","whatItIsFor":"internal tool screen","subject":"<scratch>/repo6@14-export-retry","promised":{"text":"a failed export is retried within 0.4 seconds","number":0.4,"unit":"seconds","direction":"lower"},"basis":"timed over 10 failed exports in production","measured":{"text":"a failed export was retried after 2 seconds","number":2},"replaced":"unrecorded"}
+{"v":1,"kind":"shortfall","at":"2026-12-03T08:43:41.947Z","headless":false,"offer":"toolu_5403bb20352e40458bcc","owed":"toolu_125fa0cf138a4faaa56d","verdict":"short","shipped":true,"subject":"<scratch>/repo6@14-export-retry"}
+{"v":1,"kind":"owed-answered","at":"2026-12-03T08:44:23.928Z","headless":false,"owed":"toolu_125fa0cf138a4faaa56d","owedKind":"worded","chose":"roll-back","label":"Roll it back","subject":"<scratch>/repo6@14-export-retry","offer":"toolu_5403bb20352e40458bcc"}
+
+Not run live: a result due after shipping coming due (a day has to pass), a lookup that fails, a
+merge command that cannot be read, a merge run in another folder than the session's, a released
+job or one picked as asked that grew, and anything with a real GitHub remote. Each ran in the
+tests against their stand ins.
+
+What gh says of a merged pull request, measured on this Mac with gh 2.88.1 against this repository
+itself (`gh pr list --state merged --limit 40 --json number,additions,deletions,changedFiles,files`):
+every entry of `files` carries `path`, `additions`, `deletions` and `changeType`, one of ADDED,
+MODIFIED, DELETED and RENAMED. In all 40, `files` held as many entries as `changedFiles` said, the
+largest being 56. 1 of the 40 deleted a file. Additions plus deletions ran from 80 to 6,455 lines,
+and files from 2 to 56.
