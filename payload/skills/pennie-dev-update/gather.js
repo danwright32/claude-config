@@ -988,7 +988,7 @@ function cmdPosted(args) {
 // the channel, no thread, the wording exactly), and this file decides the two things around it,
 // neither worked out here: whether the wording may be drafted at all, which is the hooks' one check
 // that it is the wording the pull request merged on (claimedNow in hooks/lib/announce-compare.js),
-// and whether the call left a draft, which is the hooks' one judgement of Slack's answer (judgeDraft
+// and whether the call left a draft, which is the hooks' one judgment of Slack's answer (judgeDraft
 // in the same file: a draft counts only when the answer holds a draft_id).
 //
 // The files of one announcement's draft, in the folder --drafts names: its wording as gathered,
