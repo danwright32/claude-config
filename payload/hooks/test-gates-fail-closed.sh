@@ -43,6 +43,14 @@
 #      stand in is optional only when it is one this suite names as examined; any other library is
 #      needed again and taken away in 1. Each gate is then run with each examined one gone, on its
 #      judged call whole and cut short, and must decide as it does with the library in place.
+#
+# And one in a wrapper's own text (claude-config#4048):
+#
+#   7. A pattern that does not compile read as a pattern that did not match. slack-drafts-only-gate.sh
+#      starts its rule only for a call one of three patterns names, and bash's =~ answers 2 for a
+#      pattern it cannot compile, which read as a miss, so an edit leaving one invalid switched the
+#      gate off for every call only that pattern names. The wrapper is run with each pattern broken
+#      and must refuse, naming it, and its text is scanned for a match read any other way.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -1186,6 +1194,102 @@ case "$out" in
   *"gate-b.sh is still found by the scan $BLOCKING_SCAN"*) ok ;;
   *) bad "#3414 a gate no longer registered with onFailure block should fail by name; it said: ${out:-nothing}" ;;
 esac
+
+# ---------------------------------------------------------------------------
+echo "the Slack drafts gate's wrapper refuses, naming the pattern, when a pattern it starts its rule by does not compile (claude-config#4048)"
+
+SDG=slack-drafts-only-gate.sh
+# The rule behind the wrapper, stood in for: it refuses whatever it is started for, in words of its
+# own, so a run that carries those words is one the wrapper started its rule for, and these rows
+# hold the wrapper alone, whatever the rule itself decides about a call.
+SDG_STARTED="stand in rule 4048 was started for this call"
+# pattern_copy <folder> <pattern's name> <text added to the pattern>: the wrapper with that text
+# added to the end of the pattern, on a line of its own after the last line that sets or adds to
+# it (added any earlier, a bracket left open is closed by the pattern's own later text), beside the
+# stand in rule and the libraries of the hooks under test. Prints how many lines the copy gained:
+# one, or the pattern was never touched and the copy is the wrapper as it is.
+pattern_copy(){
+  mkdir -p "$1" || return 1
+  awk -v n="$2" -v add="$3" '
+    NR == FNR { if (index($0, n "=") == 1 || index($0, n "+=") == 1) last = FNR; next }
+    { print }
+    FNR == last { print n "+=\047" add "\047" }' "$DIR/$SDG" "$DIR/$SDG" > "$1/$SDG"
+  ln -s "$DIR/lib" "$1/lib"
+  printf '%s\n' 'import sys' 'sys.stdin.buffer.read()' "print('refuse\\n$SDG_STARTED')" > "$1/slack_drafts_only_gate.py"
+  diff "$DIR/$SDG" "$1/$SDG" | grep -c '^>'
+}
+# The call each pattern is the one to name, as its tool and input: a send tool by MARKERS, a file
+# with a script's ending handed to a program by SCRIPTS, a shell handed a file by RUNS.
+pattern_call(){
+  case "$1" in
+    MARKERS) printf '%s\t%s\n' mcp__claude_ai_Slack__slack_send_message '{"channel_id": "C0000000001", "message": "hi"}' ;;
+    SCRIPTS) printf '%s\t%s\n' Bash '{"command": "mytool notes.py"}' ;;
+    RUNS)    printf '%s\t%s\n' Bash '{"command": "bash post"}' ;;
+  esac
+}
+# pattern_run <run folder> <copy's folder> <tool> <input>: the copy asked about that call.
+pattern_run(){
+  mkdir -p "$1"
+  judged_payload "$3" "$4" '{}' '' "$1/repo" whole > "$1/in.json"
+  run_judged "$1" "$SDG" "$1/in.json" "$2"
+}
+for p in MARKERS SCRIPTS RUNS; do
+  P="$WORK/pat/$p"
+  IFS=$'\t' read -r tool inp <<< "$(pattern_call "$p")"
+  # The control: the same kind of edit, leaving the pattern valid. The rule is started for the call
+  # the pattern names and for no other, as it is by the wrapper nobody edited.
+  gained="$(pattern_copy "$P/sound" "$p" '|(zz4048zz)')"
+  [ "$gained" = 1 ] && ok || bad "#4048 the copy of $SDG with a valid addition to $p should differ from it by the one added line, and differs by ${gained:-none}"
+  pattern_run "$P/sound-named" "$P/sound" "$tool" "$inp"
+  case "$(cat "$P/sound-named/decision") $(cat "$P/sound-named/said")" in
+    "exit 2,"*"$SDG_STARTED"*) ok ;;
+    *) bad "#4048 with $p valid, $SDG should start its rule for the call $p names ($tool $inp); it answered: $(cat "$P/sound-named/decision") $(cat "$P/sound-named/said")" ;;
+  esac
+  pattern_run "$P/sound-other" "$P/sound" Bash '{"command": "ls -la"}'
+  [ "$(cat "$P/sound-other/decision")" = "exit 0, decision none, said nothing" ] && ok \
+    || bad "#4048 with $p valid, $SDG should pass a call no pattern names without starting its rule; it answered: $(cat "$P/sound-other/decision") $(cat "$P/sound-other/said")"
+  # The pattern broken two ways no regular expression library compiles: a group and a bracket
+  # that never close.
+  n=0
+  for broken in '(' '[a'; do
+    n=$((n + 1))
+    gained="$(pattern_copy "$P/broken$n" "$p" "$broken")"
+    [ "$gained" = 1 ] && ok || bad "#4048 the copy of $SDG with $broken added to $p should differ from it by the one added line, and differs by ${gained:-none}"
+    pattern_run "$P/broken$n-named" "$P/broken$n" "$tool" "$inp"
+    said="$(cat "$P/broken$n-named/said")"
+    case "$(cat "$P/broken$n-named/decision") $said" in
+      *"$SDG_STARTED"*) bad "#4048 with $p not a valid pattern ($broken added), $SDG should refuse by its own fault and not by its rule's answer; it answered: $(cat "$P/broken$n-named/decision") $said" ;;
+      "exit 2,"*"BLOCKED: $SDG could not judge this call (its own pattern $p does not compile as a regular expression"*"the lines that build $p in $P/broken$n/$SDG are repaired"*) ok ;;
+      *) bad "#4048 with $p not a valid pattern ($broken added), $SDG should refuse the call $p names ($tool $inp), naming $p as the pattern that does not compile and the file to repair; it answered: $(cat "$P/broken$n-named/decision") ${said:-and said nothing}" ;;
+    esac
+  done
+done
+
+# Every match the wrapper makes is read through the one function that tells a pattern that did not
+# compile from one that did not match, so a match added later cannot read the first as the second.
+# Read from the wrapper's text: outside payload_match no line holds =~, and outside payload_names
+# no line calls payload_match.
+sdg_loose(){ # sdg_loose <wrapper>: each line that matches on its own, numbered
+  awk '
+    /^payload_match\(\) \{/ { inside = "match" }
+    /^payload_names\(\) \{/ { inside = "names" }
+    /^\}/ { inside = ""; next }
+    /^[[:space:]]*#/ { next }
+    /=~/ && inside != "match" { print FNR ": " $0 }
+    /payload_match / && inside != "names" && !/^payload_match\(\) \{/ { print FNR ": " $0 }
+  ' "$1"
+}
+loose="$(sdg_loose "$DIR/$SDG")"
+[ -z "$loose" ] && ok || bad "#4048 $SDG matches outside the one reader that tells a pattern that does not compile from a miss, so on these lines a broken pattern reads as no match:
+$loose"
+[ "$(grep -c '^payload_match() {$' "$DIR/$SDG")" = 1 ] && [ "$(grep -c '^payload_names() {$' "$DIR/$SDG")" = 1 ] \
+  && [ "$(grep -c -E 'payload_names (MARKERS|SCRIPTS|RUNS)' "$DIR/$SDG")" -ge 2 ] && ok \
+  || bad "#4048 $SDG should define payload_match and payload_names once each, each opening on a line of its own, and ask payload_names about its patterns, or the scan above has nothing to read"
+# The scan seen to find a loose match, on a copy holding one of each kind.
+mkdir -p "$WORK/pat/loose"
+{ cat "$DIR/$SDG"; printf '%s\n' '[[ $payload =~ $RUNS ]] || exit 0' 'payload_match "$payload" "$RUNS" || exit 0'; } > "$WORK/pat/loose/$SDG"
+[ "$(sdg_loose "$WORK/pat/loose/$SDG" | wc -l | tr -d ' ')" = "$(( $(printf '%s' "$loose" | grep -c .) + 2 ))" ] && ok \
+  || bad "#4048 the scan for a match outside the one reader should find both kinds added to a copy of $SDG, and found: $(sdg_loose "$WORK/pat/loose/$SDG")"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
