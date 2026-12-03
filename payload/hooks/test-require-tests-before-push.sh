@@ -347,13 +347,28 @@ want_allowed_notice() {   # want_allowed_notice <desc> [ERE, default the gate's 
   else fail=$((fail+1)); echo "FAIL: #1912 $1: expected exit 0 with the notice as a systemMessage, got exit $CODE. $why"; fi
 }
 want_stderr() {
-  if printf '%s' "$ERR" | grep -Eiq "$1"; then pass=$((pass+1));
+  if grep -Eiq "$1" <<< "$ERR"; then pass=$((pass+1));
   else fail=$((fail+1)); echo "FAIL: $2: stderr did not match /$1/. Got: [$ERR]"; fi
 }
 want_silent() {
   if [ -z "$ERR" ]; then pass=$((pass+1));
   else fail=$((fail+1)); echo "FAIL: $1: expected NO stderr, got: [$ERR]"; fi
 }
+# want_stderr finds text on the first line of a message bigger than a pipe holds (claude-config#3935).
+# A reader that leaves at its first match while a writer is still sending fails the pair under
+# pipefail, whatever was matched, so the helper has to hand the text over with no writer to cut off.
+# The helper's own FAIL line would print the whole message, so a short one is printed in its place.
+ERR="$(awk 'BEGIN { print "first-line-3935 is on the first line"; for (i = 0; i < 20000; i++) print "a filler line, fifty characters long, to fill it." }')"
+fail_before=$fail
+want_stderr "first-line-3935" "#3935 text on the first line of a long message" > /dev/null 2>&1
+[ "$fail" = "$fail_before" ] || echo "FAIL: #3935 want_stderr did not find text that is on the first line of a ${#ERR} character message, although it is there"
+# And it still fails on text that is not there: the failure it counts is taken back and one pass
+# counted in its place, so the helper is seen to tell the two apart.
+fail_before=$fail
+want_stderr "nowhere-3935" "#3935 text that is not in the message" > /dev/null 2>&1
+if [ "$fail" = "$((fail_before + 1))" ]; then fail=$fail_before; pass=$((pass + 1))
+else fail=$((fail_before + 1)); pass=$((pass - 1)); echo "FAIL: #3935 want_stderr found text that is nowhere in a ${#ERR} character message"; fi
+ERR=""
 
 # Stage a source change plus a real test file, committed against the upstream.
 seed_source_and_test() {

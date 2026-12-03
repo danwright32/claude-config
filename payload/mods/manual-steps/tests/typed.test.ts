@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { apartFromTyped, onCard, typedCommands } from '../hooks/typed.ts'
+import { apartFromTyped, goesOnAt, IMPERATIVE, imperatives, onCard, typedCommands, withoutAsides } from '../hooks/typed.ts'
 import { waitingPhrase } from '../hooks/waiting.ts'
 import type { StepsCard } from '../types/index.d.ts'
 import * as before from './typed-main.ts'
@@ -474,6 +474,33 @@ describe('typedCommands, the cost of a long reply', () => {
     expect(against(said)).toBeLessThan(3)
   })
 
+  // #3891: each shape counted at 500 characters and at four times that. A reading that grows in step
+  // with the reply's length counts about four times as much (plain words: 3.99), one that grows as
+  // the square about sixteen (the check before #3891: 12.6 to 15.8 on these shapes). The limit sits
+  // between the two.
+  const GROWS_IN_STEP = 8
+  const growth = (make: (n: number) => string): number => {
+    const whole = (n: number): number =>
+      workOf(() => {
+        const text = make(n)
+        apartFromTyped(text, typedCommands(text))
+      })
+    return whole(2000) / whole(500)
+  }
+  const shapes: [string, (n: number) => string][] = [
+    ['", so then" repeated, the words that may lead an imperative run on from every comma', n => of(', so then').slice(0, n)],
+    ['"is yours:" and one command repeated in one sentence', n => of('is yours: `/compact` ').slice(0, n)],
+    ['"is yours:" and two commands repeated in one sentence', n => of('is yours: `/compact` `/reload-plugins` ').slice(0, n)],
+    ['"For the morning: type" and a command repeated in one sentence', n => of('For the morning: type `/compact` ').slice(0, n)],
+    ['a run of open brackets after a hand over', n => `Type \`/reload-plugins\` ${'('.repeat(n)}`],
+    ['a run of spaces after a hand over', n => `Type \`/reload-plugins\` ${' '.repeat(n)}`],
+  ]
+  for (const [name, make] of shapes) {
+    test(`${name}: four times the length costs under eight times the work`, () => {
+      expect(growth(make)).toBeLessThan(GROWS_IN_STEP)
+    })
+  }
+
   // A count sees only the steps the patterns take, and the hook is stopped about six seconds in
   // whatever the time went on, so the whole check is also timed: a loop or a scan in its own code is
   // in no count. Timed against the check as it was on the same replies, turn about in the same run,
@@ -502,6 +529,56 @@ describe('typedCommands, the cost of a long reply', () => {
       now += partNow
     }
     expect(now / was).toBeLessThan(SLOWER_THAN_BEFORE)
+  })
+})
+
+// #3891 made three readings faster by reading a run once, each written to answer exactly as the
+// pattern it stands for. Each is held to that pattern over replies built from the pieces it reads:
+// the same seed every run, so a failure names a reply that fails again.
+describe('typedCommands, the readers written for speed answer as the patterns they stand for', () => {
+  let seed = 3891
+  const next = (n: number): number => {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return seed % n
+  }
+  const pick = (pieces: readonly string[]): string => pieces[next(pieces.length)] ?? ''
+  const generated = (pieces: readonly string[], count: number, longest: number): string[] => {
+    seed = 3891
+    return Array.from({ length: count }, () => Array.from({ length: 1 + next(longest) }, () => pick(pieces)).join(''))
+  }
+  const LEADING = ['please', 'so', 'and', 'now', 'next', 'then', 'first', 'finally', 'also', 'just', 'when convenient', 'when you can', 'when you get a moment', "when you're ready", 'when you are back', "when you're done", 'after that', 'after this', 'after those two', 'after these steps', 'after both step', 'after that three', 'once that is done', 'once both are done', 'go ahead and', 'Then', 'SO', 'Also', 'alsoso', 'nowhere', 'thenso', 'when you', 'after', 'once']
+  const VERB = ['type', 'run', 'start', 'paste', 'invoke', 'launch', 'kick off', 'Type', 'RUN', 'use', 'restart', 'typed', 'running', 'kick']
+  const OBJECT = [' `/compact`', ' **`/reload-plugins`**', ' "/plan-lite"', ' /sync-config', ' the command `/goal clear`', ' the `/db-apply` skill', ' `/Applications`', ' `/x/y`', ' `/a:b`', ' /tmp/build.log', ' it', ' the', ' command', '`/compact`']
+  const BETWEEN = [' ', '  ', ', ', ',  ', ' ,', ',', '\n', '\n\n', '\t', ' \n ', '. ', '.', ': ', ':** ', '; ', '! ', '? ', '") ', '1. ', '- ', '**', '> ', '"', 'x']
+  test('imperatives() gives every match matchAll gives on IMPERATIVE, with the same place, words and command', () => {
+    // Each reply is a few stretches of a start, words that may lead, a verb and an object, so many match.
+    const AFTER_WORD = [' ', ' ', ', ', '  ', '\n', ' ,', ',', '']
+    seed = 3891
+    const stretch = (): string => pick(BETWEEN) + Array.from({ length: next(9) }, () => pick(LEADING) + pick(AFTER_WORD)).join('') + pick(VERB) + pick(OBJECT)
+    const replies = Array.from({ length: 6000 }, () => Array.from({ length: 1 + next(4) }, stretch).join(''))
+    const differ = replies.filter(text => JSON.stringify(imperatives(text)) !== JSON.stringify([...text.matchAll(IMPERATIVE)].map(m => ({ index: m.index, 0: m[0], 1: m[1] }))))
+    const matched = replies.filter(text => imperatives(text).length > 0).length
+    // Enough of them match, at a start after a run of words that may lead, for the comparison to say something.
+    expect([replies.length, differ.slice(0, 3), matched > 1000]).toEqual([6000, [], true])
+  })
+  test('imperatives() matches after a long run of words that may lead, and at every kind of start, as the pattern does', () => {
+    const replies: string[] = []
+    for (const start of ['', 'Done. ', 'Done, ', 'Done; ', 'Here: ', '**Yours:** ', '1. ', '- ', '\n', 'x ', 'Done, then, ']) {
+      for (const run of ['', 'so then, '.repeat(40), 'so\n'.repeat(40), 'then, so '.repeat(40), 'after those two, '.repeat(5)]) {
+        for (const end of ['type `/compact`', 'type the file', 'so.', '']) replies.push(start + run + end, `${start + run + end} and ${start}${run}run \`/sync-config\``)
+      }
+    }
+    const differ = replies.filter(text => JSON.stringify(imperatives(text)) !== JSON.stringify([...text.matchAll(IMPERATIVE)].map(m => ({ index: m.index, 0: m[0], 1: m[1] }))))
+    expect([replies.length, differ.slice(0, 3)]).toEqual([440, []])
+  })
+  const WORDS = ['(', ')', '(a)', '(\n', '\n', ';', ',', ', ', ' then', ' and then', 'then', ' athen', ' thenx', '  ', '\t', ' ', 'word', ',then', ', and  then', '.']
+  test('withoutAsides() gives what replacing every aside in brackets with a space gives', () => {
+    const replies = generated(WORDS, 6000, 40)
+    expect([replies.length, replies.filter(w => withoutAsides(w) !== w.replace(/\([^)\n]*\)/g, ' ')).slice(0, 3)]).toEqual([6000, []])
+  })
+  test('goesOnAt() gives where a semicolon or "then" after white space is first found', () => {
+    const replies = generated(WORDS, 6000, 40)
+    expect([replies.length, replies.filter(w => goesOnAt(w) !== w.search(/;|,?\s+(?:and\s+)?then\b/)).slice(0, 3)]).toEqual([6000, []])
   })
 })
 
