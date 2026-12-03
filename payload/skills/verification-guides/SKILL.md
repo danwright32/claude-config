@@ -122,10 +122,13 @@ failed copy), `start_interrupted` an interrupt. `stop_detail` carries the error 
 cleanup step that also failed, which `start` reports too, as `start-cleanup-failed`. A stop that
 could not finish is cut off (a killed serve that could not be collected, a stop still going after
 the longest a working stop can take, whether or not its caller is still there, or a stop signal sent
-to the supervisor while its stop is under way, which is how a person ends a stop that hung):
-`stop_detail` then says the run was cut off and why, the supervisor ends, and `egress` reads
-`unmeasured`, never a verdict. A `stop` typed while the supervisor is already stopping is such a
-signal. `recovered`
+to the supervisor while its stop is under way, which is how a person ends a stop that hung: `kill`
+on the supervisor's pid): `stop_detail` then says the run was cut off and why, the supervisor ends,
+and `egress` reads `unmeasured`, never a verdict. A `stop` typed while the supervisor is already
+stopping, whatever began that stop, is not such a signal and changes nothing: `stop` appends a byte
+to `stop-asks` beside the receipt before every signal it sends, and the supervisor reads past any
+signal those bytes account for. A `stop` that cannot write that byte sends no signal and says so.
+`recovered`
 means `stop` found the supervisor gone with no ending recorded. `stop` then ends the run's process
 groups by the numbers in the receipt only if the supervisor was killed outright before it began to
 end them itself, which the file `recover-by-receipt` beside the receipt says for as long as it is
