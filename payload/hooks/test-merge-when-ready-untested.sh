@@ -751,6 +751,21 @@ check_eq "#3312 its records fetched from that run" "1" "$(count gh-calls 'run do
 check_eq "#3312 and the suite the change touches run here" "1" "$(count runner-calls 'part ')"
 check "#3312 the merge log names what the reused run did not test" "Check suite of workflow run 800, which the checks at ${UT_HEAD:0:7} reused, Not tested by the checks: 3 parts in 3 suites were not tested on the runner" "$out"
 check "#3312 each part of it, the ones not run here too" "    test-a.sh: no Chrome" "$out"
+# The number of parts a run deals into is worked out on each run now, up to the workflow's cap
+# (claude-config#4355). A reused run at the cap holds a job per part and up to three artifacts per
+# part, its green-tree record listed last, and GitHub answers one page of per_page items, as the
+# harness does: the record is still found and the run still followed.
+UT_CAP="$(sed 's/[[:space:]]#.*$//' "$DIR/../../.github/workflows/tests.yml" 2>/dev/null | awk '{ l = $0; sub(/^[[:space:]]+/, "", l) } index(l, "HOOK_TESTS_DEAL_MAX_PARTS:") == 1 { v = l; sub(/^[^:]*:[[:space:]]*/, "", v); print v; exit }')"
+case "$UT_CAP" in ''|*[!0-9]*) check_eq "#4355 the workflow's cap on parts is read" "a whole number" "'$UT_CAP'"; UT_CAP=4 ;; esac
+ut_reused "$UT_TREE"
+jq -nc --arg t "green-tree-$UT_TREE" --argjson n "$UT_CAP" '[range(1; $n + 1) as $i | ("part-unmeasured-\($i)", "part-timings-\($i)", "part-cold-cost-\($i)")] + [$t]
+  | {total_count: length, artifacts: map({name: .})}' > "$ST/artifactsjson-800"
+jq -nc --argjson n "$UT_CAP" '[{id: 600, name: "deal"}] + [range(1; $n + 1) as $i | {id: (700 + $i), name: "suites part \($i)"}] + [{id: 602, name: "suite"}]
+  | {total_count: length, jobs: .}' > "$ST/jobsjson-800"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4355 a reused run at the cap of $UT_CAP parts is followed, and the merge goes on" "0" "$rc"
+check "#4355 its green record found past every part's artifacts" "The checks at ${UT_HEAD:0:7} reused workflow run 800, which tested the same tree" "$out"
+check_eq "#4355 and what each of its jobs said it did not test read once" "$((UT_CAP + 2))" "$(count gh-calls 'check-runs/[0-9]*/annotations' | tr -d ' ')"
 # A reused run's notice belongs to the head whose checks reused it. Here the head moves, once the
 # suites have run, to one whose checks carry a notice of their own. Each sleep takes one line of
 # on-sleep, so the move is written for several and made once, after the suites.

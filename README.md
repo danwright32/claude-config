@@ -8848,13 +8848,34 @@ Every push and pull request also runs the suite on a Linux runner
 well as the code, and checks every tracked file for Python bytecode, so filtering by where the code
 lives would skip precisely the change that breaks it.
 
-CI runs the suites as four jobs side by side (claude-config#2463). A `deal` job splits the suites
-into parts of about equal measured time with `HOOK_TESTS_DEAL=4 bash payload/hooks/run-all-tests.sh`,
+CI runs the suites as several jobs side by side (claude-config#2463). A `deal` job splits the suites
+into parts of about equal measured time with `HOOK_TESTS_DEAL=auto bash payload/hooks/run-all-tests.sh`,
 each `parts` job runs one part (`HOOK_TESTS_DEALT`, `HOOK_TESTS_PART`, `HOOK_TESTS_PARTS`), and the
 `suite` job is the one check to wait on: green only when the deal and every part were, and it merges
 each part's timings into the cache the next deal reads. A part refuses outright when the deal does
 not cover exactly the suites the tree holds, so a new suite can never be run by no job.
 `gh workflow run tests.yml --ref <branch>` runs a branch with no pull request open.
+
+How many parts is worked out on each run (claude-config#4355): as many as keep the largest part
+within `HOOK_TESTS_DEAL_PART_SECONDS` of measured suite time, never more than
+`HOOK_TESTS_DEAL_MAX_PARTS`, both set on the deal step with the measurements behind them. The deal's
+line, in its log and on the run's summary page, ends by saying which held: every part within the
+target, `AT THE CAP`, or the floor, a suite that alone takes longer than the target. `HOOK_TESTS_DEAL=<n>`
+still deals into exactly n parts. The fan in says on the summary page how long each job waited for a
+runner (`tools/ci-queue-wait.sh`), and warns by name of any job that waited more than a minute; it
+reports and never fails the run. A run whose tree already passed starts one part job, which says
+which run it stood on.
+
+Both settings rest on figures read from GitHub's records of green full runs, and are re-measured from
+them rather than edited to fit one run. Read only, for one run:
+
+    gh api "repos/danwright32/claude-config/actions/runs/<run>/jobs?per_page=100" \
+      --jq '.jobs[] | [.name, .created_at, .started_at, .completed_at] | @tsv'
+
+and the deal's line, `run-all-tests: dealt ...`, from the `deal` job's log
+(`gh api repos/danwright32/claude-config/actions/jobs/<deal job id>/logs`). The target is the time a
+run is aimed at, less the deal job, a part's steps around its suites and the fan in, times the dealt
+seconds the slowest part of each run carried per second of its suites step.
 
 Each part also fails when a suite it ran took more than half the 1,200 second wall limit every suite
 is stopped at (claude-config#3575), naming the suite, its seconds and the ceiling, so the next suite

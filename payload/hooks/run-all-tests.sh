@@ -1119,9 +1119,30 @@ _part_seconds(){ # _part_seconds <suite path> -> sets _sec to its measured secon
   case "$_v" in ''|*[!0-9]*) return 0 ;; esac
   _sec="$_v"
 }
+# HOW MANY PARTS, worked out on each run (claude-config#4355). A fixed number was eaten by the
+# suites' growth: four parts measured about 10 minutes at 284 suites on 2026-11-09 and 24 minutes at
+# 474 on 2026-12-03. HOOK_TESTS_DEAL=auto deals into as many parts as keep the largest within
+# HOOK_TESTS_DEAL_PART_SECONDS of measured cost, the same unit the deal is made in (L296), and never
+# into more than HOOK_TESTS_DEAL_MAX_PARTS. It starts from the total over the target, and takes one
+# more part while the largest is still over the target and holds more than one suite. It stops short
+# of the target in two ways, and the line it prints names which: at the cap, or at a suite that alone
+# costs more than the target, which no number of parts brings under it (the floor). A number still
+# deals into exactly that many parts.
+_deal_target=0; _deal_cap=0
+if [ "${HOOK_TESTS_DEAL:-}" = auto ]; then
+  if ! _deal_target="$(whole_above_zero "${HOOK_TESTS_DEAL_PART_SECONDS:-}")"; then
+    echo "run-all-tests: HOOK_TESTS_DEAL=auto needs HOOK_TESTS_DEAL_PART_SECONDS, the measured seconds one part may carry, as a positive whole number (got '${HOOK_TESTS_DEAL_PART_SECONDS:-}'). Refusing rather than guessing how many jobs the suites go to." >&2
+    exit 1
+  fi
+  if ! _deal_cap="$(whole_above_zero "${HOOK_TESTS_DEAL_MAX_PARTS:-}")"; then
+    echo "run-all-tests: HOOK_TESTS_DEAL=auto needs HOOK_TESTS_DEAL_MAX_PARTS, the most parts a run may use, as a positive whole number (got '${HOOK_TESTS_DEAL_MAX_PARTS:-}'). Refusing rather than guessing how many jobs the suites go to." >&2
+    exit 1
+  fi
+  HOOK_TESTS_DEAL=1
+fi
 if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
   if _wn_got="$(whole_above_zero "$HOOK_TESTS_DEAL")"; then HOOK_TESTS_DEAL="$_wn_got"; else
-    echo "run-all-tests: HOOK_TESTS_DEAL='$HOOK_TESTS_DEAL' is not a positive whole number of parts. Refusing rather than guessing how many jobs the suites go to." >&2
+    echo "run-all-tests: HOOK_TESTS_DEAL='$HOOK_TESTS_DEAL' is neither auto nor a positive whole number of parts. Refusing rather than guessing how many jobs the suites go to." >&2
     exit 1
   fi
   if [ "${#suites[@]}" -lt "$HOOK_TESTS_DEAL" ]; then
@@ -1131,7 +1152,20 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
   for s in "${suites[@]}"; do
     _part_rel "$s"; _part_seconds "$s"
     printf '%s\t%s\n' "$_rel" "$_sec"
-  done | awk -F'\t' -v n="$HOOK_TESTS_DEAL" '
+  done | awk -F'\t' -v n="$HOOK_TESTS_DEAL" -v target="$_deal_target" -v cap="$_deal_cap" '
+    # Longest first into the part with the least so far; ties by part number. Sets load[], where[]
+    # and count[], and returns the largest part.
+    function deal(parts,   i, p, s, best, top) {
+      for (p = 1; p <= parts; p++) { load[p] = 0; count[p] = 0 }
+      for (i = 1; i <= NR; i++) {
+        s = ord[i]; best = 1
+        for (p = 2; p <= parts; p++) if (load[p] < load[best]) best = p
+        load[best] += cost[s]; count[best]++; where[s] = best
+      }
+      top = 1
+      for (p = 2; p <= parts; p++) if (load[p] > load[top]) top = p
+      return top
+    }
     { path[NR] = $1; sec[NR] = $2; if ($2 != "") { m[++k] = $2 + 0 } }
     END {
       # The median of what was measured, the stand in for a suite with no record (one second when
@@ -1147,17 +1181,30 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
         a = ord[i]; b = ord[j]
         if (cost[b] > cost[a] || (cost[b] == cost[a] && path[b] < path[a])) { ord[i] = b; ord[j] = a }
       }
-      for (p = 1; p <= n; p++) load[p] = 0
+      held = ""
+      if (target > 0) {
+        total = 0
+        for (i = 1; i <= NR; i++) total += cost[i]
+        n = int((total + target - 1) / target)
+        if (n > cap) n = cap
+        if (n > NR) n = NR
+        if (n < 1) n = 1
+        top = deal(n)
+        while (load[top] > target && count[top] > 1 && n < cap && n < NR) top = deal(++n)
+        if (load[top] <= target) held = sprintf(" The largest part is %ds, within the %ds target per part.", load[top], target)
+        else if (count[top] == 1) {
+          for (i = 1; i <= NR; i++) if (where[i] == top) alone = path[i]
+          held = sprintf(" The floor: %s alone takes %ds, over the %ds target per part, so no number of parts brings it under.", alone, load[top], target)
+        } else held = sprintf(" AT THE CAP of %d parts: the largest part is %ds, over the %ds target per part.", cap, load[top], target)
+      } else deal(n)
       for (i = 1; i <= NR; i++) {
-        s = ord[i]; best = 1
-        for (p = 2; p <= n; p++) if (load[p] < load[best]) best = p
-        load[best] += cost[s]
-        printf "%d\t%s\t%d\t%s\n", best, path[s], cost[s], how[s]
+        s = ord[i]
+        printf "%d\t%s\t%d\t%s\n", where[s], path[s], cost[s], how[s]
         if (how[s] == "measured") measured++
       }
       line = ""
       for (p = 1; p <= n; p++) line = line sprintf(" part %d %ds;", p, load[p])
-      printf "run-all-tests: dealt %d suite(s) into %d part(s) by measured wall clock for %d of them, the median %ds for the rest:%s\n", NR, n, measured + 0, med, line > "/dev/stderr"
+      printf "run-all-tests: dealt %d suite(s) into %d part(s) by measured wall clock for %d of them, the median %ds for the rest:%s%s\n", NR, n, measured + 0, med, line, held > "/dev/stderr"
     }'
   exit $?
 fi
