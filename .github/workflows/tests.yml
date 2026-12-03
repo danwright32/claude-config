@@ -281,6 +281,36 @@ jobs:
           echo "parts=[$(seq -s, 1 "$HOOK_TESTS_DEAL")]" >> "$GITHUB_OUTPUT"
           { echo "dealt<<DEALT_EOF"; cat "$RUNNER_TEMP/deal.tsv"; echo "DEALT_EOF"; } >> "$GITHUB_OUTPUT"
 
+      # NO COMMIT CREDITS CLAUDE, WHEREVER IT WAS MADE (claude-config#4173). On the Macs one setting
+      # keeps that credit off commits and no hook checks it, and a session running anywhere else (a
+      # cloud thread loads none of the Mac's setup) writes it, which a squash then copies onto main.
+      # tools/ci-commit-credit.sh says what counts as credit and names each commit and line.
+      #
+      # In this job because it is the one job that runs in full on every pull request run: the parts
+      # and the fan in skip their work when the tree already passed (#2690), and a tree says nothing
+      # about what its commits' messages hold. So the event is this step's only condition, and it
+      # fails the job. tests/test-ci-workflow.sh refuses any other condition.
+      #
+      # Last in the job, so the history it fetches is in nobody else's way. The checkout is GitHub's
+      # merge of the pull request into its base, one commit deep, so the two parents are read from
+      # the commit itself and their history is fetched without any file: the first parent is the
+      # base and the second the head, and what lies between them is exactly what the pull request
+      # adds. Priced on 2026-12-03: one fetch of commits alone (about 4 MB) and one pass over them,
+      # in a job every pull request run already waits on.
+      - name: No commit of this pull request credits Claude as an author
+        if: github.event_name == 'pull_request'
+        run: |
+          # The header only, which ends at the first empty line: the message below it is free text.
+          parents="$(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p' | tr '\n' ' ')"
+          # shellcheck disable=SC2086
+          set -- $parents
+          if [ "$#" -ne 2 ]; then
+            echo "The commit checked out has $# parent(s), where GitHub's merge of a pull request has two, so the pull request's own commits could not be named and nothing was checked."
+            exit 1
+          fi
+          git fetch --no-tags --quiet --filter=tree:0 origin "$1" "$2"
+          bash tools/ci-commit-credit.sh "$1" "$2"
+
   parts:
     needs: deal
     name: suites part ${{ matrix.part }}
