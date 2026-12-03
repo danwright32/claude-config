@@ -18,7 +18,7 @@
 export const GOAL_MARK = '"type":"goal_status"'
 
 /**
- * The judgement that cleared the newest goal as met (#1563): its condition, the judge's own reason,
+ * The judgment that cleared the newest goal as met (#1563): its condition, the judge's own reason,
  * and the record's id (its uuid, else its time), which tells one met goal from the next.
  */
 export type GoalMet = { condition: string; reason: string; id: string }
@@ -30,8 +30,8 @@ export type GoalReading = { state: 'set'; condition: string } | { state: 'none';
  */
 export const goalIn = (lines: string): GoalReading => {
   let last: { met: boolean; condition: string } | null = null
-  // #1563: the judgement that cleared the newest goal as met, kept past an ended record after it (a
-  // /goal clear typed once it was met) and forgotten when a goal is set again. Only a judgement
+  // #1563: the judgment that cleared the newest goal as met, kept past an ended record after it (a
+  // /goal clear typed once it was met) and forgotten when a goal is set again. Only a judgment
   // carries no sentinel; measured on 2.1.310 (2026-10-24), it lands after the Stop hooks have run
   // and before the turn ends, and nothing but a new goal is recorded after it.
   let met: GoalMet | undefined
