@@ -26,7 +26,7 @@ which is NOT loaded into the session.
 - L25. Pin everything.
 - L26. Twin implementations in two languages consume one shared committed fixture
 - L127. An identifier you SUPPLY to an external system is a request, never a fact, so read back the one it assigned before storing it as a key.
-- L157. An atomic operation guarantees only its own span, so acting on a judgement formed BEFORE it reintroduces the race the atomicity appears to close.
+- L157. An atomic operation guarantees only its own span, so acting on a judgment formed BEFORE it reintroduces the race the atomicity appears to close.
 - L159. A test asserting something did NOT happen is satisfied by a fixture where it COULD not, so prove the positive fires in the SAME fixture first.
 - L181. Inferring a person DID something must key on the provider's own committed state marker, never an attribute a merely started attempt also has.
 - L237. Addressing something by its POSITION measures whatever currently occupies that position, so prove the thing you named is there, and refuse if not.

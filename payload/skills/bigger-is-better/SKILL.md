@@ -1,0 +1,248 @@
+---
+name: bigger-is-better
+description: Use before any job that changes files (a number goal, a new feature or screen, a bug fix, a visual design, upkeep), after any interview and before the plan or the first change. Finds the ceiling of what was asked for and offers two versions, the one asked for and a bigger one, as a picker of their own. Not for a lookup, an answer, a draft message or a small mechanical edit.
+---
+
+# Bigger is better
+
+Dan's request, in his words (2026-12-02): "anytime we build something, I want you to upgrade it to
+a delusionally good version of it. Like if I ask you to help me increase speed by 10%, your job is
+going to be to change it to 100% without me needing to say that. If I ask you for x you should 10x
+it, essentially."
+
+So before a job that changes files starts, work out the best that thing could realistically be (its
+ceiling) and show Dan two versions: the one he asked for and a bigger one. He picks, and the work is
+built, or planned, for the version he picked. Where an interview runs first (`feature-discovery`,
+`/plan-lite`, `/plan-council`), the two versions come after the interview and before the draft, so
+the plan is written for the pick and not rewritten after it.
+
+## Classify the job
+
+First decide whether the job is exempt. These are exempt by nature, and get no picker:
+
+- a lookup (where is it, what does it say, what happened);
+- an answer (an explanation, an opinion, a recommendation with nothing built);
+- a draft message (a reply, a post, an email, an issue comment);
+- a small mechanical edit, one whose whole content follows from the ask with no choice left to
+  make: a typo, a rename, a version bump, a line moved where Dan said.
+
+When unsure whether an edit is small and mechanical, it is not: offer the two versions.
+
+Otherwise name the kind of work, one of five, by what was asked for. The kind decides what "bigger"
+means:
+
+- **Number goal** (faster, cheaper, fewer, more): a far higher target on the SAME goal, the same
+  measure in the same direction. A different goal is not a bigger version of this one.
+- **New feature**, a new screen included: a bigger idea, what the feature would be at its best for
+  the people using it, not more settings on the small one.
+- **Bug fix**: the deeper fix that improves the system around the bug, so the class of fault cannot
+  recur, not only the patch for this instance.
+- **Visual design**: the design taken to the bar of the best comparable product, usually across the
+  whole flow the screen sits in rather than the one element asked about.
+- **Upkeep** (an upgrade, a cleanup, a migration, a config change): the version that removes the
+  reason the upkeep keeps coming back, not one more round of it.
+
+Then name what the thing is for, one of six: customer screen; internal tool screen; alert or
+automated message; background job; config and tooling; integration or data. What it is for
+sets where the ceiling sits and what the risk is: a customer screen's risk is what customers see, an
+alert's ceiling is that it speaks only when Dan has something to look into, a background job's is
+that it never needs a person.
+
+A job that spans kinds takes the kind of the main thing asked for. State both labels in the picker,
+so a wrong classification is visible to Dan before anything is built.
+
+## When the picker cannot come first
+
+Dan decided these three cases on 2026-12-02.
+
+- **Urgent**, something live is harming people now ("Patch first, deeper fix right after"): ship the
+  patch first. Once it is live, offer the two versions for the deeper fix.
+- **Nobody at the prompt**, the session is in away or asleep mode or the run is headless ("Build as
+  asked, save the offer"): build the version asked for, and write the bigger version, with its
+  ceiling and every field from "Write the two versions", into the report Dan reads on his return,
+  so he can pick it then. Never wait on a picker nobody can answer.
+- **Agents** ("Agents propose, you pick"): a dispatched agent never shows a picker. It builds the
+  version its brief names and puts any bigger idea in its report for the session that dispatched
+  it, which offers it to Dan. An agent makes an offer with the tool only when its brief asks for
+  one. It then starts work on neither version, and hands the offer's id back in its report with
+  both versions: the tool says the same, and only the main session asks Dan.
+
+## Find the ceiling
+
+The ceiling is the best this thing could realistically be, set by the constraints that are really
+there (the platform's limits, the data, the work that cannot be skipped), never by the size of the
+ask. The bigger version aims at the ceiling. It never comes from a fixed multiplier: "10x" is the
+spirit of the request, and a target picked by multiplying is a guess with no basis.
+
+- **Where a measurement exists, measure before building.** For a number goal that is the number
+  itself: time the thing, count the calls, read the bill, and find where the total goes. Take
+  several readings, never one, and record what else was running on the machine. The floor is what
+  remains once everything avoidable is gone; that floor is the ceiling, and it is labeled measured.
+- **Where no measurement exists, research.** Read the code and its history, the platform's
+  documented limits, and how the best comparable products do it. Label the result estimated, and say
+  what it rests on in one line, so Dan can tell a measured ceiling from a reasoned one.
+- **Name what sets the ceiling.** One sentence naming the constraint that stops it going further
+  (the network round trip, the vendor's rate limit, the data that does not exist yet). A ceiling with
+  no named constraint has not been found.
+- **Scale the digging to the job.** A one file fix earns a few minutes of reading. A new feature
+  earns a look at how others solve it. A number goal earns a real measurement. A milestone earns all
+  three. Stop when more digging stops moving the ceiling.
+
+When the version asked for is already at the ceiling, say so and give the basis. Never invent a
+bigger version to fill the second option: the picker then offers the version asked for, and a second
+option to look again for a ceiling, with the basis for why there is none in the question.
+
+## Write the two versions
+
+Each version states, in this order:
+
+- **What it is**, in a sentence Dan could repeat.
+- **Size**: roughly how many files and lines in all, the two numbers the offer tool takes. One too
+  large for a single reviewable change gives the same two numbers for the whole of it, and says
+  how many phases in its What sentence.
+- **Risk**: what could break and who would see it.
+- **What it removes**: a list, or "nothing" said outright. Removing something people use is its own
+  entry in that list, never folded into another entry or into the rest. The picker shows a
+  version's entries together on its one Removes line, with a semicolon between them.
+- **New recurring cost**: money, minutes, calls to a paid service, or "none".
+- **Safety controls**: each security, permission, compliance or data safety control it touches, or
+  "none touched".
+
+The bigger version also states its ceiling, labeled measured or estimated with its basis, and what it
+promises: a number with its unit and direction where there is one, otherwise a sentence.
+
+Then mark the one you honestly believe is right, with one line of why. That is often the bigger one
+and sometimes not: a risk out of proportion to the gain, or a cost Dan never asked to carry, is a
+reason to recommend the version asked for, and saying so is the job.
+
+Hard limits on a bigger version:
+
+- No recurring cost Dan did not ask for, unless the bigger version's New recurring cost line names
+  it and the version asked for carries none, so a free route sits beside it.
+- No loosened security, permission, compliance or data safety control. A bigger version that needs
+  one is not offered.
+- One too large for a single reviewable change is offered as a milestone, one phase per reviewable
+  change, never as one change.
+
+The two versions reach Dan as one picker of their own, never folded into another question, and the
+guard words it: you make the offer with its tool and send the call the tool hands back, as "Making
+an offer" below says. Never write this picker yourself. Make the offer even when Dan's message
+already said how far to go: what he asked for is one of the two versions, and the picker is how he
+sees the other. Only a pick of one of the two settles which version is built. Name the version
+picked in the plan and in the pull request description.
+
+## Making an offer
+
+Call the offer tool, `mcp__bigger-is-better__offer`, once for the job. Write its fields in the order
+the tool lists them. The order is the point: the evidence comes first and the recommendation last,
+so what you recommend is written after what it rests on.
+
+1. **The two labels**, each from its fixed list.
+   - `kindOfWork`, one of:
+     - number goal
+     - new feature
+     - bug fix
+     - visual design
+     - upkeep
+   - `whatItIsFor`, one of:
+     - customer screen
+     - internal tool screen
+     - alert or automated message
+     - background job
+     - config and tooling
+     - integration or data
+2. **`asked`**, the version Dan asked for, as he asked for it and never made weaker so the bigger
+   one looks better: `what` (one sentence), `size` (`files` and `lines`, whole numbers),
+   `risk`, `removes` (a list, one entry for each thing people use that it takes away, empty when it
+   takes nothing), `recurringCost` ("none" when there is none) and `safetyControls` ("none touched"
+   when it touches none).
+3. **`bigger`**, the best this job could realistically be: the same six fields, then
+   `ceilingBasis` (what you measured, read or counted to know this is the ceiling), then
+   `ceilingLabel` (`measured` or `estimated`), then `promises` (`text`, and where the promise is a
+   number, `number`, `unit` and `direction`, which is `higher` or `lower`).
+4. **`reason`**, why the version you recommend is the one to build, in a sentence that says more
+   than its name.
+5. **`recommended`**, `asked` or `bigger`. Decide it last. It is your honest recommendation, and
+   recommending the version asked for is a fine answer.
+
+Where the version asked for is already at its ceiling, send `noBigger` with its `basis` (what you
+measured, read or counted) in place of `bigger`, and leave out `reason` and `recommended`.
+
+Each fact is one line of the picker, and a line is 76 columns wide with its label on it. Put no
+line break in any field. A line longer than that wraps onto a second row, and rows are what the
+guard counts. Two versions are 16 lines and every picker is held to 20 rows, so four of the lines
+may wrap once. This picker may take at most 2 rows more, one each for the two facts Dan weighs
+most (his answer of 2026-12-02): the second row of `ceilingBasis`, or of `basis` where there is
+no bigger version, and the second row of `reason` are not counted against the 20. Neither row can
+go to any other line. So write the basis and the reason in full, up to two rows each, which is
+about 120 characters, and keep every other field to about 50 characters, which is one row. The
+guard refuses an offer whose picker would run past those rows, or past 1,500 characters, and
+names the fields that run past their rows.
+
+### What gets refused
+
+The guard refuses an offer and stores nothing when a field is missing, a label is outside its list,
+a size is not whole numbers, a field the tool has no place for is sent, a field holds something Dan
+could not read as written, or a basis or reason holds no word, is one word or only repeats its
+label ("estimated", "the bigger one"). The refusal names
+every problem at once. Put each right and send the whole offer again.
+
+### Asking
+
+An accepted offer is stored, and the tool's answer ends with the exact `AskUserQuestion` call to
+make. Send that call as it is. The guard words the question and the answers from the stored offer:
+the question holds both labels and every field, one fact to a line, and each answer is a label
+with no description. It refuses the call when the text under its source differs by a character,
+when answers are already filled in, or when a subagent sends it. Only the main session asks.
+
+What Dan does next decides what is recorded:
+
+- He chooses a version: that is the pick, written with which version you recommended.
+- He chooses "Look for a bigger version" on an offer with no bigger one: nothing is picked, the
+  offer is closed and nothing is built on it. Look again and make a new offer.
+- He types an answer: nothing is recorded. Answer what he typed, then make the same call again.
+- The dialog closes by itself or comes back empty: nothing is recorded. Ask again when he is back.
+
+A two version picker is taller than a 24 row window, so the first rows of the question scroll off
+the top and Dan reaches them with Page Up. That is expected, and the row limits above are the only
+ones to write to. Never drop a fact, or cut a field shorter than those limits ask, to make the
+picker fit the window: a fact left out is worse than a fact one key press away.
+
+When the guard itself fails it says so in a line Dan can see, every time, and the call goes ahead.
+Tell Dan what that line said. A picker that went ahead unchecked records no pick, so make the offer
+again once the fault is cleared.
+
+### An example (invented)
+
+Asked to make a report page a tenth faster, the session timed the page five times: 4.1 seconds on
+average, 3.7 of it waiting on 38 queries run one after another that one joined query returns in
+0.2 seconds, and the other 0.4 rendering the page. The slowest of the 38 queries takes 0.4
+seconds. The offer it makes:
+
+```json
+{
+  "kindOfWork": "number goal",
+  "whatItIsFor": "internal tool screen",
+  "asked": {
+    "what": "Cache the slowest query, saving its 0.4 seconds",
+    "size": { "files": 1, "lines": 30 },
+    "risk": "A stale figure for up to a minute",
+    "removes": [],
+    "recurringCost": "none",
+    "safetyControls": "none touched"
+  },
+  "bigger": {
+    "what": "Replace the 38 queries with one joined query",
+    "size": { "files": 4, "lines": 200 },
+    "risk": "New query: totals are checked against the old page first",
+    "removes": ["The per query loader"],
+    "recurringCost": "none",
+    "safetyControls": "none touched",
+    "ceilingBasis": "Timed 5 times: the one query 0.2 s, the render 0.4 s",
+    "ceilingLabel": "measured",
+    "promises": { "text": "Loads in 0.6 seconds", "number": 0.6, "unit": "seconds", "direction": "lower" }
+  },
+  "reason": "It reaches the measured floor for no recurring cost",
+  "recommended": "bigger"
+}
+```

@@ -59,18 +59,24 @@ answered(){ printf '{"questions":[{"question":"%s","header":"H","multiSelect":fa
   picker u3 "$(q "$long" 'none')" "$(answered "$long")"
   # Written onto an issue by picker manners: a first question naming one.
   picker u4 "$(q 'For o/r#7, keep the flag?' 'none')" "$(answered 'For o/r#7, keep the flag?')"
+  # 22 rows naming an issue, the two past 20 being the second row of the lines the bigger is better
+  # guard begins this way (#4178): asked under its source it is as picker manners asks it, and
+  # under any other it is refused.
+  tall="For o/r#7, which version?$(printf '\\n  Risk: line %s' $(seq 1 17))\\n  Ceiling, measured: $(printf 'x%.0s' $(seq 1 60))\\nRecommended: Bigger. $(printf 'x%.0s' $(seq 1 60))"
+  picker u5 "$(q "$tall" 'bigger-is-better:o1')" "$(answered "$tall")"
+  picker u6 "$(q "$tall" 'none')" "$(answered "$tall")"
 } > "$W/projects/two/s2.jsonl"
 printf 'not a session record\n' > "$W/projects/two/notes.txt"
 
 out="$(node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "the count runs and exits 0" ok || check "the count runs and exits 0" "exit=$code out=$out"
-has "it says how many records it read, how many pickers reached the dialog and how many no guard reads" "$out" "2 session records read in $W/projects; 9 pickers of the main conversation reached the dialog, 1 of them read by no guard below."
+has "it says how many records it read, how many pickers reached the dialog and how many no guard reads" "$out" "2 session records read in $W/projects; 11 pickers of the main conversation reached the dialog, 1 of them read by no guard below."
 has "the design round guard's pickers are judged as the dialog got them, the guard's own wording, not as Claude sent them" "$out" "design round guard: 2 reached the dialog, 2 answered; refused 1, of the answered 1 (by rule, of all refused: 1 markup a surface hides)."
 has "a picker that closed while he was away reached the dialog and is not answered; a subagent's, an error and an unanswered call are not counted" "$out" "lesson picker (ask before saving): 2 reached the dialog, 1 answered; refused 1, of the answered 0 (by rule, of all refused: 1 a character he cannot see)."
 has "the database apply picker is counted by its source" "$out" "database apply approval (hook): 1 reached the dialog, 1 answered; refused 0, of the answered 0."
 has "the database test project picker is counted by its source" "$out" "database test project approval (hook): 1 reached the dialog, 1 answered; refused 0, of the answered 0."
 has "a morning picker too long for the dialog is refused by length" "$out" "sleep mode morning pickers: 1 reached the dialog, 1 answered; refused 1, of the answered 1 (by rule, of all refused: 1 longer than the dialog shows whole)."
-has "a question naming an issue is counted for picker manners" "$out" "picker manners (answer written to an issue): 1 reached the dialog, 1 answered; refused 0, of the answered 0."
+has "a question naming an issue is counted for picker manners, and the bigger is better guard's picker is given its two rows there as the hook gives them" "$out" "picker manners (answer written to an issue): 3 reached the dialog, 3 answered; refused 1, of the answered 1 (by rule, of all refused: 1 more rows than the limit)."
 has "a guard with no picker on record says so as a zero, never by its absence" "$out" "area check restructure question: 0 reached the dialog, 0 answered; refused 0, of the answered 0."
 case "$out" in *page*|*'plain words'*|*migration*) check "no word of a picker's text is printed" "$out" ;; *) check "no word of a picker's text is printed" ok ;; esac
 

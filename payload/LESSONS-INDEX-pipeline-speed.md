@@ -30,7 +30,7 @@ which is NOT loaded into the session.
 - L315. Anything divided into fixed-size pieces under a fixed deadline needs the largest piece held to a fraction of it, and pieces dealt by measured cost.
 - L316. A recorded decision carries a premise that can expire, so record the premise in a form that can be re-measured, not as a dated sentence.
 - L538. A build left red for a known unrelated reason stops being a signal for everything else, so fix or quarantine it rather than working alongside it.
-- L671. A concurrency rule cancelling a superseded run saves a read only job and crashes a writing one, so decide per workflow by what it WRITES.
+- L671. A concurrency rule canceling a superseded run saves a read only job and crashes a writing one, so decide per workflow by what it WRITES.
 - L380. Two build invocations sharing an output directory share no work unless every setting keying that output matches, so measure what actually recompiles.
 - L571. A gate performing a network call BEFORE the check it is named for can fail without running that check, and merging then depends on a third party.
 - L573. Before running a pure check once per item, count the DISTINCT inputs it will see, and cache on the WHOLE input, never a coarser key.

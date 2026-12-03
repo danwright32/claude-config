@@ -33,6 +33,13 @@ declare module 'claude-code' {
       requestAt: number
       /** The value of `prompts` when the session was last asked whether its work was finished (#2523). */
       askedDone: number
+      /**
+       * #3864: the time (`at`) of manual steps' newest record of a steps card worked through that
+       * has been dealt with: the session was asked about the box for it, or it was passed over for
+       * good, for one of the reasons askAfterCard and the turn end's wiring give in
+       * hooks/register.ts.
+       */
+      cardAsked: number
       /** Every box shown in this session, oldest first. */
       shown: GoalBoxShown[]
       /** The met goals the session has already been told to show the box for, by judgement id. */
@@ -48,6 +55,10 @@ declare module 'claude-code' {
       closeAnswer: { seq: number; text: unknown }
       /** #3770: the request (Dan's request count, `prompts` above) the close card was last pinned for, and whether it still shows. */
       closed: { prompts: number; pinned: boolean }
+      /** #3817: the value of `prompts` when the session was last asked to check the steps carried from an earlier session. */
+      askedCarried: number
+      /** #3817: a close step added to a held steps card that could not be taken back, so the next turn start tries again. */
+      closeStray: boolean
       /** #3770: what a command this session ran did that may leave a process behind; once set, for the session. */
       leftBehind: string
       /**

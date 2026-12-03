@@ -129,7 +129,7 @@ end them itself, which the file `recover-by-receipt` beside the receipt says for
 there. Once the supervisor has removed that file, `stop` signals nothing, because those numbers may
 by then be another program's: `stop_detail` names the groups it did not signal, and anything left
 of the run under them may still be running. Where one of those groups was serve's, `stop` exits 8
-with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signalled
+with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signaled
 or not read, and for an ordinary stop whose `ps` failed or could not be started, which kills
 serve's group without listing it and records `egress` as `unmeasured` where the monitor would have
 said clean: nothing has checked that the app is gone or its port free, so look before the next run.
@@ -335,7 +335,9 @@ cannot change what judges it: a new file needs an owner merged first, and a guid
 edits counts only once it has merged. A merge passes when every changed file lands in exactly one
 bucket and each touched area's newest record at the head (or at an earlier commit since which the
 pull request's own patch leaves the area alone; a file the base branch alone changed, merged into
-the branch since, does not count, claude-config#3574) passes every check and done when
+the branch since, does not count, claude-config#3574, and a file the pull request changed at the
+run and no longer changes makes the record stale whichever area owns it, claude-config#3838)
+passes every check and done when
 item, with its receipt on the merging machine showing serve stopped, a clean egress verdict, a
 build stamp equal to the record's commit, and a successful drive call for the area, and the record
 exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`). The
@@ -349,7 +351,10 @@ the repository to `block`. The override is `ALLOW_UNVERIFIED_MERGE=1 <the same c
 The same check judges the pictures (claude-config#2516), under `screenshots.mode` rather than
 `mode`. For a UI pull request it names, by area, screen, side, width and theme, every picture the
 body's `## Screenshots` block lacks, and refuses a block that is missing, malformed, edited after
-render, stale (taken before a later change to a pictured area), linking a file the branch does not
+render, stale (taken before a later change of the pull request's own to a pictured area, taking
+back a change the pictures show included; whose change a file of a pictured area was is told by
+the rules a run record is held to, so a merge of the base branch alone does not make them stale,
+claude-config#3838), linking a file the branch does not
 hold, or showing pictures of a seed not declared synthetic in a public repository. In `warn` the
 merge is allowed and the verdict reaches the session even when the run records pass in `block`;
 the screenshot kinds are added to the warn tally. The block switch is present and off: a project

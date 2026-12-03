@@ -7,6 +7,7 @@ import * as before from './typed-main.ts'
 import { HELD, PASSED, REPLIES, type Reply } from './typed-replies.ts'
 import { REPLIES_2, type Reply2 } from './typed-replies-2.ts'
 import { REPLIES_3 } from './typed-replies-3.ts'
+import { workOf } from './regex-work.ts'
 
 // #3652: a slash command Dan has to type himself, handed over in a reply, is a manual step like any
 // other, and the card is what keeps it in front of him. Only a command HANDED to him counts: one
@@ -421,71 +422,86 @@ describe('typedCommands, the misreads of #3865', () => {
   })
 })
 
-// A hook that never yields is stopped after about six seconds and the turn ends unheld, so the time
-// the check takes is part of what it holds. Each run is judged against plain words of the same
-// length timed in the same run, never against a fixed time, which would measure the Mac's load.
+// A hook that never yields is stopped after about six seconds and the turn ends unheld, so the work
+// the check does is part of what it holds. It is counted in the steps its patterns take
+// (tests/regex-work.ts), never timed: a time measures the Mac's load as much as the check, and a
+// count is the same however busy the Mac is. Each count is judged against plain words of the same
+// length, or against the check as it was, never against a fixed number.
 describe('typedCommands, the cost of a long reply', () => {
-  const fastest = (text: string): number => {
-    let best = Number.POSITIVE_INFINITY
-    for (let i = 0; i < 3; i++) {
-      const t0 = performance.now()
-      typedCommands(text)
-      best = Math.min(best, performance.now() - t0)
-    }
-    return best
-  }
-  const of = (unit: string): string => unit.repeat(Math.ceil(40_000 / unit.length))
+  const work = (text: string): number => workOf(() => typedCommands(text))
+  // Long enough that every slowdown the limits below guard against shows, each limit set between
+  // what the check as it is counts and what the least of those slowdowns counts.
+  const of = (unit: string): string => unit.repeat(Math.ceil(10_000 / unit.length))
+  let plainWords = 0
+  const plain = (): number => (plainWords ||= work(of('word ')))
   // After ", then" the words that may lead an imperative run on: read again from every comma, they
   // cost the square of the reply's length (second review of pull request 3889).
   // A wording added by #3865 is judged from the start of its sentence, so one sentence holding
   // hundreds of them cost the square of its length too, until a sentence that long was left unread.
   const added = ['; then run `/sync-config` on the work MacBook tomorrow', ", so you'll have to run `/reload-plugins`", ', go ahead and run `/compact`', ' your next step is to use `/plan-lite`,']
   for (const unit of ['and ', 'so ', 'but ', 'then ', ', so ', ', then ', ', then so', ', and then so', ', then now', '; then go ahead and', ...added, 'and you must run ', 'you should ', 'or ', 'it can wait ', 'tomorrow ', 'is yours: ']) {
-    test(`40,000 characters of "${unit}" cost no more than twenty times plain words of that length`, () => {
-      const plain = fastest(of('word '))
-      expect(fastest(of(unit)) / plain).toBeLessThan(20)
+    test(`10,000 characters of "${unit}" cost no more than five times plain words of that length`, () => {
+      expect(work(of(unit)) / plain()).toBeLessThan(5)
     })
   }
 
   // What #3865 adds may not add to what a reply cost before it (third review of pull request 3889):
   // where the check as it was takes seconds, a part more is a hold lost to the six second stop. Each
-  // reply is timed on the check as it was (tests/typed-main.ts) and on the check as it is, turn about
-  // in the same run, and the least of five kept for each, so the Mac's load falls on both alike.
-  const against = (text: string): number => {
-    let was = Number.POSITIVE_INFINITY
-    let now = Number.POSITIVE_INFINITY
-    for (let i = 0; i < 5; i++) {
-      let t0 = performance.now()
-      before.typedCommands(text)
-      was = Math.min(was, performance.now() - t0)
-      t0 = performance.now()
-      typedCommands(text)
-      now = Math.min(now, performance.now() - t0)
-    }
-    return now / was
-  }
-  test('a run of spaces costs what it cost before #3865, and not a quarter more', () => {
+  // reply is counted on the check as it was (tests/typed-main.ts) and on the check as it is, and each
+  // limit is set between what the check as it is counts and what the slowdown it guards against counts.
+  const against = (text: string): number => work(text) / workOf(() => before.typedCommands(text))
+  test('a run of spaces costs what it cost before #3865, and not a tenth more', () => {
     // The check as it was looks behind over the white space before every position (#3891). A wording
     // added by #3865 that does the same from every space of a run adds its own square to that one,
     // after a full stop and after a comma.
-    expect(against(`Type \`/reload-plugins\` in this tab.${' '.repeat(1500)}The band will change.`)).toBeLessThan(1.25)
-    expect(against(`Close the tab,${' '.repeat(1500)}`)).toBeLessThan(1.25)
+    expect(against(`Type \`/reload-plugins\` in this tab.${' '.repeat(375)}The band will change.`)).toBeLessThan(1.1)
+    expect(against(`Close the tab,${' '.repeat(375)}`)).toBeLessThan(1.1)
   })
   test('a run of open brackets is not read a second time by the added judge', () => {
     // An aside in brackets is looked for from every open bracket of a run, to the end of the line.
-    expect(against(`I need this. Type \`/reload-plugins\` if ${'('.repeat(8000)}`)).toBeLessThan(1.5)
-    // After a code block never closed the check as it was reads no sentence, and takes no time.
-    expect(against(`\`\`\`\nType \`/reload-plugins\` ${'('.repeat(40_000)}`)).toBeLessThan(5)
+    expect(against(`I need this. Type \`/reload-plugins\` if ${'('.repeat(2000)}`)).toBeLessThan(1.5)
+    // After a code block never closed the check as it was reads no sentence, and does little work.
+    expect(against(`\`\`\`\nType \`/reload-plugins\` ${'('.repeat(10_000)}`)).toBeLessThan(5)
   })
   test('a run of asides in brackets, which leaves a run of spaces, is not read a second time by the added judge', () => {
-    expect(against(`I need this. Type \`/reload-plugins\` if ${'(a) '.repeat(3000)}`)).toBeLessThan(1.5)
+    expect(against(`I need this. Type \`/reload-plugins\` if ${'(a) '.repeat(750)}`)).toBeLessThan(1.5)
   })
-  test('the added judge reads a sentence once for a command it hands over 1,300 times', () => {
+  test('the added judge reads a sentence once for a command it hands over 400 times', () => {
     // After a code block never closed the check as it was stops at "inside a block", and the added
     // judge reads the whole sentence: asked of every wording in it, that is the square of the sentence.
-    const said = `\`\`\`\n${'you must run `/reload-plugins` '.repeat(1300)}`
+    const said = `\`\`\`\n${'you must run `/reload-plugins` '.repeat(400)}`
     expect(typedCommands(said)).toEqual(['/reload-plugins'])
     expect(against(said)).toBeLessThan(3)
+  })
+
+  // A count sees only the steps the patterns take, and the hook is stopped about six seconds in
+  // whatever the time went on, so the whole check is also timed: a loop or a scan in its own code is
+  // in no count. Timed against the check as it was on the same replies, turn about in the same run,
+  // so the Mac's load falls on both alike: fifty replies at a time, the least of five runs of each
+  // kept for every fifty, so a burst of load lands on a few milliseconds of one side, not on all of
+  // it. The limit is wide so that a busy Mac never reaches it and only a gross slowdown does.
+  const SLOWER_THAN_BEFORE = 25
+  test('every reply of the three reviews takes the whole check under twenty-five times what the check as it was took', () => {
+    const texts = [...REPLIES.map(r => r[4]), ...REPLIES_2.map(r => r[3]), ...REPLIES_3.map(r => r[3])]
+    const timed = (check: { typedCommands: (text: string) => string[]; apartFromTyped: (text: string, commands: readonly string[]) => string }, part: readonly string[]): number => {
+      const t0 = performance.now()
+      for (const text of part) check.apartFromTyped(text, check.typedCommands(text))
+      return performance.now() - t0
+    }
+    let was = 0
+    let now = 0
+    for (let at = 0; at < texts.length; at += 50) {
+      const part = texts.slice(at, at + 50)
+      let partWas = Number.POSITIVE_INFINITY
+      let partNow = Number.POSITIVE_INFINITY
+      for (let i = 0; i < 5; i++) {
+        partWas = Math.min(partWas, timed(before, part))
+        partNow = Math.min(partNow, timed({ typedCommands, apartFromTyped }, part))
+      }
+      was += partWas
+      now += partNow
+    }
+    expect(now / was).toBeLessThan(SLOWER_THAN_BEFORE)
   })
 })
 

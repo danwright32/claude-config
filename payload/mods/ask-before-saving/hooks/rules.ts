@@ -527,6 +527,99 @@ export const dialogOptions = (files: string[]) => [
   { label: NOT_AT_ALL, description: 'Nothing is saved' },
 ]
 
+/**
+ * Whether a shell command only hands lasting memory to a script or a program (#3811): every file it
+ * was found to reach is one it hands over (lastingFiles' `handed`), and none is one its own words
+ * write or mention beside a write. Such a run is asked about under its own question, since nothing
+ * the mod read says anything would be saved; a command that also writes a file itself is a save.
+ */
+export const onlyHands = (files: readonly string[], handed: readonly string[]): boolean => files.length > 0 && files.every(f => handed.includes(f))
+
+/** The two answers to a run's question, as Dan reads them in Claude Code's dialog (#3811). */
+export const RUN_IT = 'Run it'
+export const DO_NOT_RUN = 'Do not run it'
+
+/** The header chip over a run's question (at most 12 characters). */
+export const RUN_HEADER = 'Run command'
+
+/** The answers a run's question offers. The mod sets them on Claude's call itself, as a save's are set. */
+export const runOptions = () => [
+  { label: RUN_IT, description: 'The command runs once' },
+  { label: DO_NOT_RUN, description: 'Nothing runs' },
+]
+
+// The files of a run by what each is handed to: the programs the write reader does not know, each
+// with its files and the reader's why, and the files left over, which go to a script file.
+const runTakers = (files: readonly string[], unknown: readonly HandedUnknown[]) => {
+  const by = unknown.filter(u => files.includes(u.file))
+  return {
+    scripts: files.filter(f => !by.some(u => u.file === f)),
+    programs: [...new Set(by.map(u => u.program))].map(program => by.filter(u => u.program === program)),
+  }
+}
+
+/** A run as every notice names it (#3811): "the command that hands <file> to a script". */
+export const runNamed = (files: readonly string[], unknown: readonly HandedUnknown[] = []): string => {
+  const { scripts, programs } = runTakers(files, unknown)
+  const hands = [...(scripts.length ? [`${scripts.join(', ')} to a script`] : []), ...programs.map(of => `${of.map(u => u.file).join(', ')} to ${of[0]?.program}`)]
+  return `the command that hands ${hands.join(', and ')}`
+}
+
+/**
+ * What the mod measured of a run, said to Dan after Claude's own sentence in the question (#3811):
+ * which file goes to what, and that it may be changed, with why that cannot be told. It claims no
+ * more: nothing read says the file is written, and nothing says it is not.
+ */
+export const runSaid = (files: readonly string[], unknown: readonly HandedUnknown[] = []): string => {
+  const { scripts, programs } = runTakers(files, unknown)
+  const it = (n: number) => (n === 1 ? 'it' : 'them')
+  return [
+    ...(scripts.length ? [`A script is handed ${scripts.join(', ')} and may change ${it(scripts.length)}: what a script does with a file cannot be read before it runs.`] : []),
+    ...programs.map(of => `${of[0]?.program} is handed ${of.map(u => u.file).join(', ')} and may change ${it(of.length)}: ${of[0]?.why}.`),
+  ].join(' ')
+}
+
+/** A run that did not go, as the first words of every refusal of one (#3811). */
+export const NOT_RUN = 'Not run'
+
+/**
+ * What a run does, as every refusal of one says it (#3811): "this hands lasting memory (<file>) to a
+ * script, which may write it", or to the program by name with the reader's why. One clause for the
+ * refusal that asks Dan and for those that ask him nothing.
+ */
+export const runWhat = (files: string[], unknown: readonly HandedUnknown[] = []): string => writesWhat(files, [], files, unknown)
+
+/**
+ * What a subagent is told when its command is a run (#3811): refused and never asked about, as its
+ * save is (#777), and what to carry back so the main session can ask Dan.
+ */
+export const runAgentRefusal = (files: string[], unknown: readonly HandedUnknown[] = []): string =>
+  `${NOT_RUN}: ${runWhat(files, unknown)}. ${unknownRemedy(files, unknown)}Only the main session may run it, after asking Dan; a subagent never asks him. ` +
+  `Put the command and ${files.join(', ')} in your final report, and the main session will ask him.`
+
+/** What the main session is told of a run a background loop of Claude Code's tried (#3811): `command` is the command as sent. */
+export const runLoopNote = (files: readonly string[], unknown: readonly HandedUnknown[], command: string): string =>
+  `A background loop of Claude Code's (the memory writer, or another agent no list names) tried to run ${runNamed(files, unknown)} and was refused, so nothing ran. ` +
+  `The command: ${command}. If it is worth running, run it yourself, and you will be told how to ask Dan first.`
+
+/** What Claude is told when it asks under the id of a run's question that no longer waits (#3811). */
+export const runGone = (id: string): string => `No run is waiting under ${id}: it was answered already, or the session ended. Send the command again, and you will be told how to ask.`
+
+/**
+ * What Claude is told when a run that only hands lasting memory to a script is refused (#3811): ask
+ * Dan the run's own question, and on Run it send the same call again. No word of it is a save's.
+ */
+export const runInstruction = (id: string, files: string[], unknown: readonly HandedUnknown[] = []): string => {
+  const where = files.join(', ')
+  return (
+    `${NOT_RUN} yet: ${runWhat(files, unknown)}, so Dan decides first. ` +
+    unknownRemedy(files, unknown) +
+    `Ask him now with AskUserQuestion: one question, with metadata {"source": "${sourceOf(id)}"}, that names ${where} and says in one plain sentence what the command does and why, never the command or the raw text, ` +
+    `such as "Run <what the command does> on ${files[0]}: <why>?", with the options ${RUN_IT} and ${DO_NOT_RUN}. ` +
+    `If he answers ${RUN_IT}, send this same call again unchanged and it runs once. Until he answers, do not run it any other way.`
+  )
+}
+
 /** The AskUserQuestion `metadata.source` that ties a question to the save it is about. */
 export const sourceOf = (id: string) => `${MOD}:${id}`
 export const saveIdOf = (source: unknown): string | undefined => {
@@ -591,15 +684,27 @@ export const lessonsFile = (home: string): string => `${home.replace(/\/$/, '')}
 
 /**
  * The answer Dan gave that made an approval, as he pressed it: For good, the lesson picker's add, or
- * for a removal (#3402) Delete, Move or Empty.
+ * for a removal (#3402) Delete, Move or Empty, or for a run (#3811) Run it.
  */
-export const pressed = (x: AskBeforeSavingApproval): string => (x.removes?.length ? removalWords(x.removes).label : x.lesson !== undefined ? LESSON_ADD : FOR_GOOD)
+export const pressed = (x: AskBeforeSavingApproval): string =>
+  x.removes?.length ? removalWords(x.removes).label : x.run !== undefined ? RUN_IT : x.lesson !== undefined ? LESSON_ADD : FOR_GOOD
 
 /**
  * What an approval was given for, as the words after "for" or "on" (#3402): saving to its files, or
- * deleting, moving or emptying what it removes, so a removal's lapse is never said as a save's.
+ * deleting, moving or emptying what it removes, so a removal's lapse is never said as a save's. Nor
+ * is a run's (#3811): running the command that hands its files to a script.
  */
-export const approvedFor = (x: AskBeforeSavingApproval): string => (x.removes?.length ? `${removalWords(x.removes).doing} ${removedNames(x.removes)}` : `saving to ${x.files.join(', ')}`)
+export const approvedFor = (x: AskBeforeSavingApproval): string =>
+  x.removes?.length ? `${removalWords(x.removes).doing} ${removedNames(x.removes)}` : x.run !== undefined ? `running ${runNamed(x.files, x.run.unknown)}` : `saving to ${x.files.join(', ')}`
+
+/**
+ * Whether an approval is for a command as a whole, a removal's (#3402) or a run's (#3811), so what
+ * is said of it speaks of the command that ran or did not, never of a save.
+ */
+export const forCommand = (x: AskBeforeSavingApproval): boolean => Boolean(x.removes?.length) || x.run !== undefined
+
+/** What did not happen when such a command did not run: nothing was deleted, moved or emptied, or nothing ran. */
+export const nothingDone = (x: AskBeforeSavingApproval): string => (x.removes?.length ? removalWords(x.removes).nothing : 'nothing ran')
 
 /**
  * What Dan reads when an approval's lapse cannot be timed, naming the answer he pressed (lessons

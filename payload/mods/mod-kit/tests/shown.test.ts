@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
-import { MAX_QUESTION, MAX_QUESTION_ROWS, QUESTION_COLUMNS, askFault, rowsAt, shownFault, unindented, unseenIn } from '../hooks/shown.ts'
+import { MAX_QUESTION, MAX_QUESTION_ROWS, MAX_SPARE_ROWS, QUESTION_COLUMNS, askFault, rowsAt, shownFault, unindented, unseenIn } from '../hooks/shown.ts'
 
 // Text a person approves in a picker (#3321): the one check every guard that records a picker's
 // answer runs its call through, moved here from the lesson picker (#3295), whose own suite still
@@ -95,6 +95,31 @@ test('the rows above the answers are counted together, so a field beside the que
   // The answers are the dialog's own rows and are not counted with those above them.
   const options = Array.from({ length: 4 }, (_, k) => ({ label: `Answer ${k + 1}`, description: twelve.slice(0, 40) }))
   expect(askFault(call({}, { question: twelve, options }))).toBeUndefined()
+})
+
+test('a caller may give one question a row or two past the limit, never more, and every other text is held as before', () => {
+  expect(MAX_SPARE_ROWS).toBe(2)
+  const tall = (rows: number) => Array.from({ length: rows }, (_, k) => `Line ${k + 1}.`).join('\n')
+  const refusedAt = (limit: number, rows: number) => ({ what: 'The question', fault: `it takes ${rows} rows in a window ${QUESTION_COLUMNS} columns wide, and text is asked only up to ${limit} rows, so that no part of it is far above the answers` })
+  // With nothing given, and with nothing a caller can count, the limit is the one every picker is held to.
+  for (const none of [undefined, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '2' as unknown as number]) {
+    expect(askFault(call({}, { question: tall(MAX_QUESTION_ROWS) }), [], none)).toBeUndefined()
+    expect(askFault(call({}, { question: tall(MAX_QUESTION_ROWS + 1) }), [], none)).toEqual(refusedAt(MAX_QUESTION_ROWS, MAX_QUESTION_ROWS + 1))
+  }
+  expect(askFault(call({}, { question: tall(21) }), [], 1)).toBeUndefined()
+  expect(askFault(call({}, { question: tall(22) }), [], 1)).toEqual(refusedAt(21, 22))
+  expect(askFault(call({}, { question: tall(22) }), [], 2)).toBeUndefined()
+  expect(askFault(call({}, { question: tall(23) }), [], 2)).toEqual(refusedAt(22, 23))
+  // More than the two is given as the two.
+  expect(askFault(call({}, { question: tall(23) }), [], 3)).toEqual(refusedAt(22, 23))
+  expect(askFault(call({}, { question: tall(23) }), [], 40)).toEqual(refusedAt(22, 23))
+  // The rows are still counted together, and a field beside the question gets none of its own.
+  expect(askFault(call({}, { question: tall(12), description: tall(10) }), [], 2)).toBeUndefined()
+  expect(askFault(call({}, { question: tall(12), description: tall(11) }), [], 2)?.fault).toContain('it takes 23 rows')
+  expect(askFault(call({}, { question: 'Short.', description: tall(21) }), [], 2)).toEqual({ what: 'Field "description" of the question', fault: refusedAt(MAX_QUESTION_ROWS, 21).fault })
+  expect(shownFault(tall(21))).toBe(refusedAt(MAX_QUESTION_ROWS, 21).fault)
+  expect(shownFault(tall(22), 2)).toBeUndefined()
+  expect(shownFault(tall(23), 2)).toBe(refusedAt(22, 23).fault)
 })
 
 test('a call with no question to read is judged as holding none, never thrown on', () => {

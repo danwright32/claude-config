@@ -46,7 +46,7 @@ which is NOT loaded into the session.
 - L439. A variable one test EXPORTS is inherited by every later test's subprocesses, silently changing what the code under test believes, far from any cause.
 - L2. Tests must be structurally unable to touch live data, production services, or paid APIs.
 - L196. A component that CONSTRUCTS its own dependency rather than receiving one is beyond every refusal that dependency could offer
-- L322. Isolation set through an ENVIRONMENT VARIABLE is only real if the tool honours it, so measure where the writes LAND rather than trusting the variable.
+- L322. Isolation set through an ENVIRONMENT VARIABLE is only real if the tool honors it, so measure where the writes LAND rather than trusting the variable.
 - L323. A duration compared against its own history measures the system only while the workload is constant, so divide it by a measure of the input first.
 - L3. Built is not wired, and wired is not proven.
 - L4. A merged fix is not a deployed fix.
@@ -57,7 +57,7 @@ which is NOT loaded into the session.
 - L103. A guard asserting a value's exact rendering rather than the rule behind it breaks on the first refinement, and over file text a comment ABOUT it passes.
 - L48. A test fixture that claims to come from real data must be measured from it, never shaped so the rule under test fires.
 - L52. A test whose only outside dependency is a stub you wrote can only confirm your own assumption about the real interface.
-- L420. Two artefacts describing ONE run must be paired by that run's own identifier, never by each being the newest of its kind in its own directory.
+- L420. Two artifacts describing ONE run must be paired by that run's own identifier, never by each being the newest of its kind in its own directory.
 - L472. A rig that wraps the subject in something the product never uses measures the wrapper, worst where that wrapper defeats the mechanism under test.
 - L58. Two systems that must agree cannot be verified against records one of them wrote into the other.
 - L56. Calibrate a new validator against a sample fetched through the same path it will guard, and watch one real cycle before letting it block.
@@ -83,14 +83,14 @@ which is NOT loaded into the session.
 - L179. A status query about work in flight must be scoped to the exact revision it asks about, or a superseded run answers for it in both directions.
 - L119. A detection that ACCUSES on an empty answer from a derived index must confirm against the primary record, because a missing entry looks like a breach.
 - L849. Check who is actually in a fallback channel, inbox or queue on production: one set up for testing accepts every message and reaches nobody.
-- L173. A fallback added because a lookup failed must be reachable on EVERY way that lookup can fail, not only the flavour named in the incident report.
+- L173. A fallback added because a lookup failed must be reachable on EVERY way that lookup can fail, not only the flavor named in the incident report.
 - L214. A fallback written for an ABSENT source must not be reached when it is PRESENT but EMPTY, or the work retargets and reports about the wrong thing.
 - L120. A fan out matching recipients against a subscription list reports SUCCESS on ZERO matches, so a new event reaches nobody while the path looks healthy.
 - L100. An operation that finds its target by matching text reports SUCCESS when it matches NOTHING, so the next step acts on a state nobody created.
 - L143. A test double selecting what it intercepts by PATTERN becomes NO double at all when the pattern misses, and the test then talks to the real dependency.
 - L133. A detector for records written BEFORE a fix must key on a recorded stamp, never a property the store normalizes away when it re-encodes on save.
 - L223. A check keyed on a marker cannot see records written before that marker shipped, which is the population it exists to find, so use dates the store has.
-- L101. A path that switches behaviour on input SIZE always takes the small branch under test, so the mode that ships is the one never exercised.
+- L101. A path that switches behavior on input SIZE always takes the small branch under test, so the mode that ships is the one never exercised.
 - L102. A cost measured while the expensive path is switched off measures the short circuit, not the work, and reassures about exactly the case nobody tested.
 - L331. A measurement a store later DECIDES from must record whether its run did the work, or a run that refused or died early looks just like a fast one.
 - L289. A fast path that falls back to doing the work when it cannot read its own record fails SILENTLY: tests stay green while the saving stops happening.
@@ -100,7 +100,7 @@ which is NOT loaded into the session.
 - L156. A success check looking for a substring of the thing being talked to also matches the ERROR about it, so match the shape of the SUCCESS output instead.
 - L183. Under pipefail a short circuiting consumer like grep -q kills the producer, so a correct check reports a failure that never happened.
 - L115. A harness measuring whether content is VISIBLE must be checked against its renderer's placeholders: a placeholder is a mark and measures as presence.
-- L141. A visibility check measuring ink over a whole surface is answered by what the surface paints for itself, so words can be drawn in the background colour.
+- L141. A visibility check measuring ink over a whole surface is answered by what the surface paints for itself, so words can be drawn in the background color.
 - L535. Code behind a flag that shipped OFF has never run, so turning it on ships untested code, and its error paths are the least exercised part of it.
 - L147. A guard seen to fail on a fixture you chose works only on the shape you had in mind, so measure how often it fires on the REAL values it will meet.
 - L117. A per-item ceiling judged against a POOLED total cannot see one item running away: it is paid for out of the cheap ones' headroom.
@@ -125,7 +125,7 @@ which is NOT loaded into the session.
 - L518. A check reading a FIXED NUMBER OF LINES from an anchor stops containing the code it checks the moment a comment is added, then fails on the comment.
 - L239. Sampling a TRANSIENT surface cannot tell never appeared from already dismissed, so judge by the durable record the action would have written.
 - L250. A list like a gitignore is read by every other tool as a different instruction, so a guard built on it inherits an exclusion nobody chose for it.
-- L252. A test asserting a decision since REVERSED becomes the guard defending the rejected behaviour, so a reversal must DELETE such tests, not adjust them.
+- L252. A test asserting a decision since REVERSED becomes the guard defending the rejected behavior, so a reversal must DELETE such tests, not adjust them.
 - L430. Before deleting a test the code has outgrown, find the decision it defended and confirm it was reversed; accident and intent produce the same red.
 - L253. A detector keyed on a small TIME GAP between two stored instants is answered by one write stamping both, so it measures the write, not the events.
 - L254. A control whose press only RECORDS a request must not be timed from the press against a window sized for the work it does not govern.
@@ -138,7 +138,7 @@ which is NOT loaded into the session.
 - L528. A detector reading production counters also reads your own canary, so check whether the canary ALONE can satisfy its floor before trusting any verdict.
 - L347. A test that asserts a message does not use a forbidden WORD does not assert that it does not make the forbidden CLAIM
 - L348. A build or compile check aimed at ONE target of a multi target project says nothing about the others
-- L350. An optimisation that lets work be SKIPPED shrinks the sample every rate over it is computed from, so a calibrated threshold becomes noise as it works.
+- L350. An optimization that lets work be SKIPPED shrinks the sample every rate over it is computed from, so a calibrated threshold becomes noise as it works.
 - L352. A validator comparing a step's output against the previous step's sees only that step's damage; earlier damage becomes the baseline guards defend.
 - L353. A comment estimating work is small enough to run somewhere costly is a measurement nobody took; name what the cost scales with and what bounds it.
 - L354. A fixture sized from real data measured once under-represents production as that data grows, and it fails GREEN, so the guard protects a smaller world.
@@ -170,7 +170,7 @@ which is NOT loaded into the session.
 - L412. A guard deriving its search terms from live data inherits placeholders like TBD or Unknown, which are ordinary words and match plain text everywhere.
 - L413. A runner discovering suites by glob invokes each ONE way, so a suite taking a parameter only ever runs in its default mode while still reporting green.
 - L414. A build product's mtime records when it was WRITTEN, not built, so a freshness check against source mtimes is red on a healthy tree in both directions.
-- L621. A behaviour each call site must OPT INTO cannot be enforced by a scan, so own it in a shared component that makes omission impossible.
+- L621. A behavior each call site must OPT INTO cannot be enforced by a scan, so own it in a shared component that makes omission impossible.
 - L614. Derive a freshness window from the worst-case gap between the producing and consuming schedules, and test it at the consumer's scheduled instant.
 - L416. A provenance record naming the COMMIT describes what was committed, never what was compiled, so a build from a dirty checkout records a truthful lie.
 - L417. Turning on a platform security control imposes requirements on parts of the build you never touched, and refuses only when the artifact RUNS.
@@ -194,7 +194,7 @@ which is NOT loaded into the session.
 - L463. An isolation mechanism isolates only what it was built to: enumerate what it does NOT cover, because those stay shared and the isolation hides them.
 - L464. Reproduce a red from a run you NARROWED on the unchanged base at the same scope before blaming your change: a scope dependent test misleads as a pair.
 - L694. A subject in a monitor's registry but never instrumented reads as a FAILING one, so it is accused for ever with a remedy aimed at the wrong thing.
-- L475. A test that discards a middle step's result reports that step failing as the final behaviour failing; assert each outcome the last line relies on.
+- L475. A test that discards a middle step's result reports that step failing as the final behavior failing; assert each outcome the last line relies on.
 - L699. A residual of outer minus inner span lies on BOTH sides of it, so measure each side from its own boundary before naming a cause.
 - L701. A baseline every machine measures differently is rewritten in full by whoever records it, so the one value a change moved is invisible in review.
 - L708. When a checker REFUSES something, keep the fix WITHIN its reach: relocating what it objected to turns the complaint green while removing the coverage.
@@ -209,7 +209,7 @@ which is NOT loaded into the session.
 - L491. A short pattern occurs by chance in binary content, so a scanner reading build output refuses healthy runs at random as that output is regenerated.
 - L718. A view given its state as a prop is proved by tests that supply it, never by a caller doing so, so assert the production call site can reach each state.
 - L721. A monitor built to catch a gate deciding wrongly must not use that gate's own predicate, or the predicate's blind spot is invisible to both.
-- L724. Somebody redoing an action right after its SUCCESS screen means the screen failed them: ask that first, and pull the clicked text before theorising.
+- L724. Somebody redoing an action right after its SUCCESS screen means the screen failed them: ask that first, and pull the clicked text before theorizing.
 - L730. jsdom cannot see the server/client boundary: a server component calling a use client module's function passes tests, so scan or render the route.
 - L760. Judge completion against the EXPECTED set, never only what has reported: an empty-set guard passes once one fast result arrives first.
 - L790. A maintenance command lacking privilege (ANALYZE) warns and carries on, so prove its effect by reading it back under the role that runs it.
