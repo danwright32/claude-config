@@ -37,7 +37,8 @@ public actor Notifier {
   private(set) var memory: NoticeMemory
   /// The record as the file holds it, or nil when the file is another version's and is never written.
   private var written: NoticeRecord?
-  /// Why nothing more is shown in this run of the app, once a notice could not be shown.
+  /// Why nothing more is shown in this run of the app, once notifications were refused, could not be
+  /// asked about, or a notice could not be shown.
   private var silenced: String?
   private var lastWriteProblem: String?
   /// The question asked when the notifier started, and nil until it starts.
