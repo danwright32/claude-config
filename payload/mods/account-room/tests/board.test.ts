@@ -13,16 +13,21 @@ import {
   WRITE_RETRY_MAX_MS,
   board,
   hasRoom,
+  isShown,
   notices,
   overflow,
   roomOf,
+  shownOn,
+  tile,
   timeline,
   usedOf,
 } from '../hooks/board.ts'
 import type { BoardInput, Found, Notice, ProblemKind, Row, Sent, WindowKey } from '../hooks/board.ts'
 import { card, triggered, verdict } from '../hooks/room.ts'
 import type { Account, Limit, Reading } from '../hooks/room.ts'
+import { parseHidden } from '../hooks/store.ts'
 import type { NickEntry } from '../hooks/store.ts'
+import committedShownCases from './shown-cases.ts'
 
 // Every account here is invented (example.com, made up organizations), as the repository is public.
 
@@ -97,6 +102,222 @@ test('a figure of 99.5 is at a limit, because it shows as 100%, and 99.4 is not'
   const under = board(input([account('a', 'Work', reading(NOW, limit(99.4, NOW + HOUR), limit(10, NOW + 3 * DAY)))]), NOW)
   expect(rowOf(at.rows, 'a').atLimit).toBe(true)
   expect(rowOf(under.rows, 'a').atLimit).toBe(false)
+})
+
+// A full week fills the 5 hour and Fable limits (#4045). Written from the rules' words: the 5 hour
+// and Fable limits show 100 while the same account's week shows 100, carrying the week's reset and
+// read time, and the reading itself is left as it was.
+
+const used = (row: Row) => row.cells.map(c => `${c.window}=${c.used}`).join(' ')
+/** When a row is back: the latest reset among its full cells, none when one of them has no reset (the app's RowWords). */
+const backAtOf = (row: Row): number | null => {
+  const full = row.cells.filter(c => c.used !== null && c.used >= 100)
+  if (!full.length || full.some(c => c.resetsAt === null)) return null
+  return Math.max(...full.map(c => c.resetsAt as number))
+}
+
+test('while the week shows 100 the 5 hour and Fable limits show 100 too, with the week reset and read time, and the reading is left as it was (R14, R25, R38)', () => {
+  const rd = reading(NOW - 5 * MIN, limit(30, NOW + 3 * HOUR, NOW - 2 * HOUR), limit(100, NOW + HOUR), limit(40, NOW + 5 * DAY))
+  const before = JSON.stringify(rd)
+  const row = rowOf(board(input([account('a', 'Work', rd)]), NOW).rows, 'a')
+  expect(used(row)).toBe('five=100 week=100 fable=100')
+  expect(cellOf(row, 'five')).toEqual({ window: 'five', used: 100, resetsAt: NOW + HOUR, readAt: null })
+  expect(cellOf(row, 'fable')).toEqual({ window: 'fable', used: 100, resetsAt: NOW + HOUR, readAt: null })
+  expect(JSON.stringify(rd)).toBe(before)
+})
+
+test('a week of 99.5 shows 100 and fills the other two, and a week of 99.4 shows 99 and fills nothing (R14)', () => {
+  const at = (week: number) => rowOf(board(input([account('a', 'Work', reading(NOW, limit(30, NOW + HOUR), limit(week, NOW + DAY), limit(40, NOW + 5 * DAY)))]), NOW).rows, 'a')
+  expect(used(at(99.5))).toBe('five=100 week=100 fable=100')
+  expect(used(at(99.4))).toBe('five=30 week=99 fable=40')
+})
+
+test('once the week reset has passed the 5 hour and Fable limits show their own figures and resets again (R14)', () => {
+  const rd = reading(NOW - 5 * MIN, limit(30, NOW + 3 * HOUR), limit(100, NOW - 1), limit(40, NOW + 5 * DAY))
+  const row = rowOf(board(input([account('a', 'Work', rd)]), NOW).rows, 'a')
+  expect(used(row)).toBe('five=30 week=0 fable=40')
+  expect(cellOf(row, 'five').resetsAt).toBe(NOW + 3 * HOUR)
+  expect(cellOf(row, 'fable').resetsAt).toBe(NOW + 5 * DAY)
+})
+
+test('a limit never read stays without a figure while the week is full (R14)', () => {
+  const noFive = rowOf(board(input([account('a', 'Work', reading(NOW, undefined, limit(100, NOW + DAY), limit(40, NOW + 5 * DAY)))]), NOW).rows, 'a')
+  expect(used(noFive)).toBe('five=null week=100 fable=100')
+  expect(cellOf(noFive, 'five')).toEqual({ window: 'five', used: null, resetsAt: null, readAt: null })
+  const noFable = rowOf(board(input([account('a', 'Work', reading(NOW, limit(30, NOW + HOUR), limit(100, NOW + DAY), null))]), NOW).rows, 'a')
+  expect(used(noFable)).toBe('five=100 week=100 fable=null')
+  const notANumber = rowOf(board(input([account('a', 'Work', reading(NOW, limit(Number.NaN, NOW + HOUR), limit(100, NOW + DAY)))]), NOW).rows, 'a')
+  expect(cellOf(notANumber, 'five').used).toBeNull()
+})
+
+test('a full week adds no time of its own to when the account is back: the week reset, or a later reset of a limit that itself reads full (R36)', () => {
+  const back = (five: Limit, fable: Limit) => backAtOf(rowOf(board(input([account('a', 'Work', reading(NOW, five, limit(100, NOW + HOUR), fable))]), NOW).rows, 'a'))
+  expect(back(limit(30, NOW + 3 * HOUR), limit(40, NOW + 5 * DAY))).toBe(NOW + HOUR)
+  expect(back(limit(100, NOW + 3 * HOUR), limit(40, NOW + 5 * DAY))).toBe(NOW + 3 * HOUR)
+  expect(back(limit(30, NOW + 3 * HOUR), limit(100, NOW + 5 * DAY))).toBe(NOW + 5 * DAY)
+  expect(back(limit(100, NOW + 30 * MIN), limit(40, NOW + 5 * DAY))).toBe(NOW + HOUR)
+  const real = rowOf(board(input([account('a', 'Work', reading(NOW, limit(100, NOW + 3 * HOUR, NOW - 2 * HOUR), limit(100, NOW + HOUR), limit(40, NOW + 5 * DAY)))]), NOW).rows, 'a')
+  expect(cellOf(real, 'five')).toEqual({ window: 'five', used: 100, resetsAt: NOW + 3 * HOUR, readAt: NOW - 2 * HOUR })
+})
+
+test('a full Fable limit with the week at 60 fills nothing else (R14)', () => {
+  const row = rowOf(board(input([account('a', 'Work', reading(NOW, limit(30, NOW + HOUR), limit(60, NOW + DAY), limit(100, NOW + 5 * DAY)))]), NOW).rows, 'a')
+  expect(used(row)).toBe('five=30 week=60 fable=100')
+  expect(backAtOf(row)).toBe(NOW + 5 * DAY)
+})
+
+test('of two accounts only the one whose week is full shows its other limits full, and no account moves or changes whether it is at its limit (R25, R37)', () => {
+  const full = account('full', 'Alpha', reading(NOW, limit(30, NOW + 3 * HOUR), limit(100, NOW + HOUR), limit(40, NOW + 5 * DAY)))
+  const roomy = account('roomy', 'Zed', reading(NOW, limit(20, NOW + 3 * HOUR), limit(40, NOW + 2 * DAY), limit(10, NOW + 5 * DAY)))
+  const five = account('five', 'Beta', reading(NOW, limit(100, NOW + 3 * HOUR), limit(60, NOW + 2 * DAY), limit(10, NOW + 5 * DAY)))
+  const rows = board(input([full, roomy, five]), NOW).rows
+  expect(keys(rows)).toEqual(['roomy', 'full', 'five'])
+  expect(used(rowOf(rows, 'roomy'))).toBe('five=20 week=40 fable=10')
+  expect(used(rowOf(rows, 'five'))).toBe('five=100 week=60 fable=10')
+  expect(used(rowOf(rows, 'full'))).toBe('five=100 week=100 fable=100')
+  expect(rows.map(r => [r.key, r.atLimit, r.room])).toEqual([['roomy', false, 60], ['full', true, 0], ['five', true, 0]])
+})
+
+// The one reset time a surface may show (#4051, whose rules are R50 to R57): for the account at a
+// limit that can be used again soonest, under the bar of the limit holding it back.
+
+const resetOrder = (accounts: Account[], inUse: string | null = null, now = NOW) => board(input(accounts, inUse), now).resetOrder
+/** The one time a surface shows while the board is current: the first of the order. */
+const soonest = (accounts: Account[], inUse: string | null = null, now = NOW) => resetOrder(accounts, inUse, now)[0] ?? null
+/** An account whose 5 hour limit is full and resets at `resetsAt`, with room on its week. */
+const fullFive = (id: string, name: string, resetsAt: number | null) => account(id, name, reading(NOW - 5 * MIN, limit(100, resetsAt), limit(40, NOW + 4 * DAY)))
+const withRoom = (id: string, name: string, five = 20) => account(id, name, reading(NOW - 5 * MIN, limit(five, NOW + HOUR), limit(40, NOW + 4 * DAY)))
+
+test('with one account at a limit its reset is the one time, under its full limit (R50)', () => {
+  expect(soonest([fullFive('a', 'Client', NOW + 3 * HOUR), withRoom('b', 'Side')])).toEqual({ key: 'a', window: 'five', at: NOW + 3 * HOUR })
+})
+
+test('with no account at a limit there is no reset time (R50)', () => {
+  expect(soonest([withRoom('a', 'Work'), withRoom('b', 'Side')])).toBeNull()
+  expect(soonest([])).toBeNull()
+})
+
+test('of three accounts at a limit only the one back soonest has the time, whichever is in use (R50)', () => {
+  const three = [fullFive('a', 'Work', NOW + 3 * HOUR), fullFive('b', 'Client', NOW + 58 * MIN), fullFive('c', 'Lab', NOW + 2 * DAY)]
+  const client = { key: 'b', window: 'five', at: NOW + 58 * MIN }
+  expect(soonest(three)).toEqual(client)
+  // The account in use is the top row and is back later, so it has no time.
+  expect(soonest(three, 'a')).toEqual(client)
+  // The account in use takes part like any other.
+  expect(soonest(three, 'b')).toEqual(client)
+})
+
+test('an account with two full limits is back when the later one resets, and the time is under that limit (R50)', () => {
+  const both = account('a', 'Work', reading(NOW, limit(100, NOW + HOUR), limit(100, NOW + 2 * DAY)))
+  expect(soonest([both])).toEqual({ key: 'a', window: 'week', at: NOW + 2 * DAY })
+  // Its 5 hour limit resets before any other limit here, and the account still cannot be used then.
+  expect(soonest([both, fullFive('b', 'Client', NOW + 3 * HOUR)])).toEqual({ key: 'b', window: 'five', at: NOW + 3 * HOUR })
+})
+
+test('two accounts back at the same moment: the higher row has the time; two limits of one account resetting together: the first of them in the row', () => {
+  const at = NOW + 3 * HOUR
+  const pair = [fullFive('lab', 'Lab', at), fullFive('client', 'Client', at)]
+  const rows = board(input(pair), NOW).rows
+  expect(keys(rows)).toEqual(['client', 'lab'])
+  expect(soonest(pair)).toEqual({ key: 'client', window: 'five', at })
+  const together = account('a', 'Work', reading(NOW, limit(100, at), limit(100, at), limit(100, at)))
+  expect(soonest([together])).toEqual({ key: 'a', window: 'five', at })
+  const weekAndFable = account('a', 'Work', reading(NOW, limit(20, at), limit(100, at), limit(100, at)))
+  expect(soonest([weekAndFable])).toEqual({ key: 'a', window: 'week', at })
+})
+
+test('while the week is full the time is the week reset under the Week bar, and under a limit that itself read full only when that resets later (R50, R14)', () => {
+  const week = NOW + HOUR
+  const one = (five: Limit, fable: Limit) => soonest([account('a', 'Work', reading(NOW, five, limit(100, week), fable))])
+  // The week fills the 5 hour and Fable gauges, which then reset with it: the week holds the account back.
+  expect(one(limit(30, NOW + 3 * HOUR), limit(40, NOW + 5 * DAY))).toEqual({ key: 'a', window: 'week', at: week })
+  expect(one(limit(100, NOW + 3 * HOUR), limit(40, NOW + 5 * DAY))).toEqual({ key: 'a', window: 'five', at: NOW + 3 * HOUR })
+  expect(one(limit(100, NOW + 30 * MIN), limit(40, NOW + 5 * DAY))).toEqual({ key: 'a', window: 'week', at: week })
+  expect(one(limit(30, NOW + 3 * HOUR), limit(100, NOW + 5 * DAY))).toEqual({ key: 'a', window: 'fable', at: NOW + 5 * DAY })
+})
+
+test('a reset that has passed holds nothing back: a minute before it the time is still shown, and at it the next soonest account has the time (R56)', () => {
+  const two = [fullFive('a', 'Client', NOW + 10 * MIN), fullFive('b', 'Lab', NOW + 3 * HOUR)]
+  const first = { key: 'a', window: 'five', at: NOW + 10 * MIN }
+  const next = { key: 'b', window: 'five', at: NOW + 3 * HOUR }
+  expect(soonest(two, null, NOW + 9 * MIN)).toEqual(first)
+  expect(soonest(two, null, NOW + 10 * MIN)).toEqual(next)
+  expect(soonest(two, null, NOW + 3 * HOUR)).toBeNull()
+  // The board changes by time alone at that instant, so the timeline holds an entry for it.
+  const t = timeline(input(two), NOW)
+  expect(t[0]?.resetOrder).toEqual([first, next])
+  expect(t.find(e => e.at === NOW + 10 * MIN)?.resetOrder).toEqual([next])
+  for (const e of t) for (const held of e.resetOrder) expect(held.at > e.at).toBe(true)
+})
+
+test('the board carries every account at a limit with a known reset, the soonest back first and the higher row first of two back together, so a reader past the first time has the next', () => {
+  const at = NOW + 3 * HOUR
+  const accounts = [
+    fullFive('work', 'Work', NOW + 2 * DAY),
+    fullFive('lab', 'Lab', at),
+    fullFive('client', 'Client', at),
+    fullFive('side', 'Side', NOW + 58 * MIN),
+    fullFive('unknown', 'Archive', null),
+    withRoom('roomy', 'Spare'),
+    account('both', 'Both', reading(NOW, limit(100, NOW + HOUR), limit(100, NOW + DAY))),
+  ]
+  const order = [
+    { key: 'side', window: 'five', at: NOW + 58 * MIN },
+    { key: 'client', window: 'five', at },
+    { key: 'lab', window: 'five', at },
+    { key: 'both', window: 'week', at: NOW + DAY },
+    { key: 'work', window: 'five', at: NOW + 2 * DAY },
+  ]
+  expect(resetOrder(accounts)).toEqual(order)
+  // In use, Lab is the top row, so of the two back together it is now the higher.
+  expect(resetOrder(accounts, 'lab').map(e => e.key)).toEqual(['side', 'lab', 'client', 'both', 'work'])
+  // With no new reading, the entries still ahead at a later time are the order a board built then carries.
+  for (const later of [NOW + 58 * MIN, at - 1, at, NOW + DAY - 1, NOW + DAY, NOW + 2 * DAY]) {
+    expect(resetOrder(accounts, null, later)).toEqual(order.filter(e => e.at > later))
+  }
+  expect(resetOrder([withRoom('roomy', 'Spare')])).toEqual([])
+})
+
+test('a full account whose reset is not known has no time, and does not stop another from having it (R57)', () => {
+  const known = fullFive('b', 'Lab', NOW + 3 * HOUR)
+  const lab = { key: 'b', window: 'five', at: NOW + 3 * HOUR }
+  expect(soonest([fullFive('a', 'Client', null)])).toBeNull()
+  expect(soonest([fullFive('a', 'Client', null), known])).toEqual(lab)
+  // One of its two full limits has no reset time, so no time would be true of the account.
+  const half = account('a', 'Client', reading(NOW, limit(100, NOW + HOUR), limit(100, null)))
+  expect(soonest([half])).toBeNull()
+  expect(soonest([half, known])).toEqual(lab)
+})
+
+test('an account not read for more than 8 days is stale, so it never has the time and another full account does', () => {
+  const old = account('a', 'Archive', reading(NOW - 9 * DAY, limit(100, NOW + HOUR, NOW - 9 * DAY), limit(40, NOW + DAY, NOW - 9 * DAY), null))
+  expect(rowOf(board(input([old]), NOW).rows, 'a').stale).toBe(true)
+  expect(soonest([old])).toBeNull()
+  expect(soonest([old, fullFive('b', 'Lab', NOW + 3 * HOUR)])).toEqual({ key: 'b', window: 'five', at: NOW + 3 * HOUR })
+})
+
+test('a tile shows the reset time only when its account is already one of its rows, and its rows and count are the same either way (R53)', () => {
+  const roomy = [1, 2, 3, 4, 5].map(i => withRoom(`r${i}`, `Room ${i}`, 10 * i))
+  const b = board(input([...roomy, fullFive('z', 'Client', NOW + HOUR)]), NOW)
+  expect(b.resetOrder).toEqual([{ key: 'z', window: 'five', at: NOW + HOUR }])
+  const medium = tile(b, 4)
+  expect(keys(medium.shown)).toEqual(keys(b.rows.slice(0, 3)))
+  expect(medium.soonestReset).toBeNull()
+  expect({ shown: medium.shown, more: medium.more, moreAtLimit: medium.moreAtLimit }).toEqual(overflow(b.rows, 4))
+  expect(medium.moreAtLimit).toBe(1)
+  const large = tile(b, 10)
+  expect(keys(large.shown)).toEqual(keys(b.rows))
+  expect(large.soonestReset).toEqual({ key: 'z', window: 'five', at: NOW + HOUR })
+  // In use, the same account is the top row, which every tile shows.
+  const used = board(input([...roomy, fullFive('z', 'Client', NOW + HOUR)], 'z'), NOW)
+  expect(tile(used, 4).soonestReset).toEqual({ key: 'z', window: 'five', at: NOW + HOUR })
+  expect(tile({ rows: [], resetOrder: [] }, 4)).toEqual({ shown: [], more: 0, moreAtLimit: 0, soonestReset: null })
+  // The soonest account is off the tile and a later one is on it: the tile still shows no time,
+  // since the one time is the soonest account's and no other row may carry one.
+  const later = board(input([fullFive('y', 'Aardvark', NOW + 3 * HOUR), ...roomy, fullFive('z', 'Client', NOW + HOUR)], 'y'), NOW)
+  expect(later.resetOrder.map(e => e.key)).toEqual(['z', 'y'])
+  expect(keys(tile(later, 4).shown)).toContain('y')
+  expect(tile(later, 4).soonestReset).toBeNull()
 })
 
 // roomOf
@@ -667,6 +888,11 @@ const isStale = (a: Account, now: number) => {
   return t !== undefined && now - t > R19_DAYS * DAY
 }
 const shown = (a: Account, w: WindowKey, now: number) => usedOf(a.reading?.[w], now)
+/** The window whose figure a cell shows (R14): a 5 hour or Fable limit with a figure under 100 shows the week's while the week shows 100. */
+const sourceOf = (a: Account, w: WindowKey, now: number): WindowKey => {
+  const own = shown(a, w, now)
+  return w !== 'week' && own !== undefined && own < 100 && (shown(a, 'week', now) ?? -1) >= 100 ? 'week' : w
+}
 const isAtLimit = (a: Account, now: number) => WINDOWS.some(w => (shown(a, w, now) ?? -1) >= 100)
 const hasUnread = (a: Account, now: number) => WINDOWS.some(w => shown(a, w, now) === undefined)
 const roomOnAll = (a: Account, now: number) => !isStale(a, now) && !hasUnread(a, now) && !isAtLimit(a, now)
@@ -677,7 +903,7 @@ const accountOf = (w: World, key: string): Account => {
 }
 const belowTop = (w: World, rows: readonly Row[]) => rows.filter(r => r.key !== w.input.inUse)
 
-test('R1 property: a figure past 90 minutes always shows the time it was read, and never a later one', () => {
+test('R1 property: a figure past 90 minutes always shows the time it was read, and never a later one, a figure filled by a full week being the week (R38)', () => {
   property('R1', r => {
     const w = world(r)
     for (const row of board(w.input, w.now).rows) {
@@ -689,7 +915,7 @@ test('R1 property: a figure past 90 minutes always shows the time it was read, a
           check(c.readAt === null, `${row.key} ${c.window} has no figure but a read time`)
           continue
         }
-        const t = timeOf(rd, c.window)
+        const t = timeOf(rd, sourceOf(a, c.window, w.now))
         if (w.now - t > R1_MINUTES * MIN) check(c.readAt === t, `${row.key} ${c.window} read at ${t}, ${w.now - t} ms ago, shows ${c.readAt}`)
         if (w.now - t <= FRESH_MS) check(c.readAt === null, `${row.key} ${c.window} read ${w.now - t} ms ago shows a read time`)
         check(c.readAt === null || c.readAt === t, `${row.key} ${c.window} shows read at ${c.readAt}, but it was read at ${t}`)
@@ -698,13 +924,13 @@ test('R1 property: a figure past 90 minutes always shows the time it was read, a
   })
 })
 
-test('R3 property: a limit whose reset has passed counts as 0% used', () => {
+test('R3 property: a limit whose reset has passed counts as 0% used, unless a full week fills it (R14)', () => {
   property('R3', r => {
     const w = world(r)
     for (const row of board(w.input, w.now).rows) {
       const a = accountOf(w, row.key)
       for (const c of row.cells) {
-        const l = a.reading?.[c.window]
+        const l = a.reading?.[sourceOf(a, c.window, w.now)]
         if (l && Number.isFinite(l.used) && l.resetsAt !== null && l.resetsAt <= w.now) {
           check(c.used === 0, `${row.key} ${c.window} reset at ${l.resetsAt} shows ${c.used}`)
           check(c.resetsAt === null, `${row.key} ${c.window} shows a reset already passed`)
@@ -713,6 +939,34 @@ test('R3 property: a limit whose reset has passed counts as 0% used', () => {
       }
     }
   })
+})
+
+test('R14, R36 and R37 property: while the week shows 100 every 5 hour and Fable figure shows 100, back at adds no time of its own, and no judgment moves', () => {
+  let filled = 0
+  property('R14', r => {
+    const w = world(r)
+    for (const row of board(w.input, w.now).rows) {
+      const a = accountOf(w, row.key)
+      const weekFull = (shown(a, 'week', w.now) ?? -1) >= 100
+      for (const c of row.cells) {
+        const own = shown(a, c.window, w.now)
+        const filledHere = sourceOf(a, c.window, w.now) !== c.window
+        if (filledHere) filled++
+        check(c.used === (own === undefined ? null : filledHere ? 100 : own), `${row.key} ${c.window} own ${own}, week full ${weekFull}, shows ${c.used}`)
+      }
+      check(row.atLimit === isAtLimit(a, w.now), `${row.key} at its limit ${row.atLimit}, by its own figures ${isAtLimit(a, w.now)}`)
+      const rooms = WINDOWS.map(x => shown(a, x, w.now)).filter((x): x is number => x !== undefined).map(x => 100 - x)
+      check(row.room === (rooms.length ? Math.min(...rooms) : null), `${row.key} room ${row.room}, by its own figures ${rooms}`)
+      if (weekFull) {
+        const lim = (x: WindowKey) => a.reading?.[x]
+        const resets = WINDOWS.filter(x => x === 'week' || (shown(a, x, w.now) ?? -1) >= 100).map(x => lim(x)?.resetsAt ?? null)
+        const expected = resets.some(t => t === null) ? null : Math.max(...(resets as number[]))
+        check(backAtOf(row) === expected, `${row.key} back at ${backAtOf(row)}, by the rule ${expected}`)
+      }
+    }
+  })
+  // The property must have met the case it is about, or it holds nothing.
+  check(filled > 50, `only ${filled} figures were filled by a full week across ${CASES} cases`)
 })
 
 test('R5 property: the account this Mac is signed into is always the top row', () => {
@@ -817,6 +1071,87 @@ test('R8 property: no account is left off the tile without the last line countin
     else check(o.shown.length === fits - 1 && o.more >= 2, `${rows.length} rows in ${fits} lines showed ${o.shown.length}`)
     check(o.moreAtLimit === rows.slice(o.shown.length).filter(x => x.atLimit).length, 'the count at a limit is wrong')
   })
+})
+
+/**
+ * The one reset time by the rules' own words, from each account's figures as read: an account is
+ * held back until the last of its full limits resets, the account back soonest has the time, and
+ * the higher row has it when two are back together. An account with a full limit whose reset is not
+ * known, and one whose figures are too old to show, has none.
+ */
+const soonestByTheRules = (w: World, rows: readonly Row[], now: number) => {
+  let best: { key: string; window: WindowKey; at: number } | null = null
+  const all: { key: string; window: WindowKey; at: number }[] = []
+  let passedOver = 0
+  let held = 0
+  for (const row of rows) {
+    const a = accountOf(w, row.key)
+    if (isStale(a, now)) continue
+    const full = WINDOWS.filter(x => (shown(a, x, now) ?? -1) >= 100)
+    if (!full.length) continue
+    const resets = full.map(x => a.reading?.[x]?.resetsAt ?? null)
+    if (resets.some(t => t === null)) {
+      passedOver++
+      continue
+    }
+    held++
+    const at = Math.max(...(resets as number[]))
+    const one = { key: row.key, window: full[resets.indexOf(at)] as WindowKey, at }
+    all.push(one)
+    if (best === null || at < best.at) best = one
+  }
+  // Soonest first; of two back together the higher row, which a stable sort of the rows in order keeps.
+  const order = all.map((e, i) => ({ e, i })).sort((a, b) => a.e.at - b.e.at || a.i - b.i).map(x => x.e)
+  return { best, order, passedOver, held }
+}
+
+test('R50, R56 and R57 property: whatever the mix of full accounts, the one reset time is the soonest any of them is back, under the limit holding that account back, never a time that has passed and never an account whose reset is not known', () => {
+  let timed = 0
+  let amongSeveral = 0
+  let pastAnUnknown = 0
+  let underALaterLimit = 0
+  property('R50', r => {
+    const w = world(r)
+    for (const b of timeline(w.input, w.now)) {
+      const { best, order, passedOver, held } = soonestByTheRules(w, b.rows, b.at)
+      const got = b.resetOrder[0] ?? null
+      check(JSON.stringify(got) === JSON.stringify(best), `at ${b.at} the board gives ${JSON.stringify(got)}, and the rules ${JSON.stringify(best)}`)
+      check(JSON.stringify(b.resetOrder) === JSON.stringify(order), `at ${b.at} the board's order is ${JSON.stringify(b.resetOrder)}, and the rules give ${JSON.stringify(order)}`)
+      if (!got) continue
+      timed++
+      if (held > 1) amongSeveral++
+      if (passedOver > 0) pastAnUnknown++
+      if (got.window !== 'five') underALaterLimit++
+      check(got.at > b.at, `the time ${got.at} is not ahead of ${b.at}`)
+      const row = rowOf(b.rows, got.key)
+      const under = cellOf(row, got.window)
+      check(under.used !== null && under.used >= 100, `the time is under ${got.window} of ${got.key}, which shows ${under.used}`)
+      check(under.resetsAt === got.at, `the time ${got.at} is not the reset ${under.resetsAt} of the bar it is under`)
+      check(!row.stale, `${got.key} is stale (not read for more than STALE_MS) and has the time`)
+      // Nothing the account shows full resets later than the time it is given.
+      for (const c of row.cells) check(c.used === null || c.used < 100 || (c.resetsAt !== null && c.resetsAt <= got.at), `${got.key} ${c.window} is full until ${c.resetsAt}, after the time ${got.at}`)
+    }
+  })
+  // The property is only as strong as the cases that reached it.
+  check(timed > 200 && amongSeveral > 40 && pastAnUnknown > 20 && underALaterLimit > 40, `${timed} boards had a time, ${amongSeveral} among several full accounts, ${pastAnUnknown} past an account with no reset time, ${underALaterLimit} under a limit other than the first`)
+})
+
+test('R53 and R54 property: a tile shows the rows and the count it shows without the time, and the board\'s one reset time only when its account is one of those rows', () => {
+  let shownOnTile = 0
+  let leftOff = 0
+  property('R53', r => {
+    const w = world(r)
+    const b = board(w.input, w.now)
+    const fits = int(r, 1, 12)
+    const t = tile(b, fits)
+    const o = overflow(b.rows, fits)
+    check(JSON.stringify({ shown: t.shown, more: t.more, moreAtLimit: t.moreAtLimit }) === JSON.stringify(o), 'the tile\'s rows or count differ from the rows that fit')
+    const first = b.resetOrder[0] ?? null
+    const onTile = first !== null && keys(t.shown).includes(first.key)
+    check(JSON.stringify(t.soonestReset) === JSON.stringify(onTile ? first : null), `the tile gives ${JSON.stringify(t.soonestReset)}, the board ${JSON.stringify(first)}, and its account ${onTile ? 'is' : 'is not'} a row of the tile`)
+    if (first) onTile ? shownOnTile++ : leftOff++
+  })
+  check(shownOnTile > 20 && leftOff > 20, `the time was on the tile in ${shownOnTile} cases and left off it in ${leftOff}`)
 })
 
 test('R19 property: an account not read for more than 8 days is never ranked as having room and says since when', () => {
@@ -940,6 +1275,40 @@ test('timeline property: the board between two entries is the board of the entry
   })
 })
 
+test('timeline property: the one reset time between two entries is the one the entry before them carries (R56)', () => {
+  let moved = 0
+  property('timeline reset', r => {
+    const w = world(r)
+    const t = timeline(w.input, w.now)
+    const probes = [w.now + int(r, 0, R18_MINUTES * MIN - 1), ...t.slice(1).map(e => e.at - 1), ...t.map(e => e.at)].filter(x => x >= w.now && x < w.now + R18_MINUTES * MIN)
+    for (const at of probes) {
+      const before = [...t].reverse().find(e => e.at <= at)
+      check(JSON.stringify(board(w.input, at).resetOrder) === JSON.stringify(before?.resetOrder), `the reset order at ${at} is ${JSON.stringify(board(w.input, at).resetOrder)}, and the entry at ${before?.at} carries ${JSON.stringify(before?.resetOrder)}`)
+    }
+    for (let i = 1; i < t.length; i++) if (JSON.stringify(t[i]?.resetOrder[0]) !== JSON.stringify(t[i - 1]?.resetOrder[0])) moved++
+  })
+  check(moved > 20, `the reset time changed between entries in only ${moved} places`)
+})
+
+test('R56 property: with no new reading, the entries of a reset order still ahead at any later time are the order a board built then carries, so a reader that passes over the times behind it shows the next soonest account', () => {
+  let passedSome = 0
+  property('reset order later', r => {
+    const w = world(r)
+    const b = board(w.input, w.now)
+    for (const e of b.resetOrder) {
+      for (const at of [e.at - 1, e.at, e.at + int(r, 1, 3 * DAY)]) {
+        const then = board(w.input, at)
+        // A row that has since gone stale is passed over: a surface draws no bar for it.
+        const staleNow = new Set(then.rows.filter(x => x.stale).map(x => x.key))
+        const ahead = b.resetOrder.filter(x => x.at > at && !staleNow.has(x.key))
+        check(JSON.stringify(then.resetOrder) === JSON.stringify(ahead), `at ${at} a board carries ${JSON.stringify(then.resetOrder)}, and the order from ${w.now} still ahead is ${JSON.stringify(ahead)}`)
+        if (ahead.length > 0 && ahead.length < b.resetOrder.length) passedSome++
+      }
+    }
+  })
+  check(passedSome > 40, `only ${passedSome} later boards had a time left after one had passed`)
+})
+
 // R12: sequences of runs, with retries, sleep, first launch, accounts arriving and lookups moving.
 
 type Run = { found: Found; at: number }
@@ -1033,4 +1402,130 @@ test('R12 property: a problem is notified once until it clears, only where it ca
       for (const key of foundKeys) check(open.has(key), `${key} was found on run ${i} and has never been notified`)
     })
   })
+})
+
+// Accounts hidden on this Mac (#4052). `shownOn` is the one function every surface asks.
+
+// One of every kind of row, so a mix of hidden and shown accounts crosses every group of the order:
+// three at a limit back at three times, two with room, one to use first, one stale, one never read.
+const MIXED: Account[] = [
+  fullFive('work', 'Work', NOW + 2 * DAY),
+  fullFive('lab', 'Lab', NOW + 3 * HOUR),
+  fullFive('side', 'Side', NOW + 58 * MIN),
+  withRoom('spare', 'Spare', 10),
+  withRoom('personal', 'Personal', 35),
+  account('first', 'First', reading(NOW - 5 * MIN, limit(5, NOW + HOUR), limit(35, NOW + 6 * HOUR))),
+  account('archive', 'Archive', reading(NOW - 9 * DAY, limit(60, NOW + HOUR, NOW - 9 * DAY), limit(40, NOW + DAY, NOW - 9 * DAY), null)),
+  account('fresh', 'Fresh'),
+]
+const subsetsOf = (ids: readonly string[]): string[][] => ids.reduce<string[][]>((sets, id) => [...sets, ...sets.map(s => [...s, id])], [[]])
+/** Every mix of hidden and shown accounts, with each account in turn in use and with none. */
+const everyMix = (accounts: readonly Account[], check: (hidden: Set<string>, inUse: string | null) => void) => {
+  const ids = accounts.map(a => a.id)
+  for (const inUse of [null, ...ids]) for (const hidden of subsetsOf(ids)) check(new Set(hidden), inUse)
+}
+/** What the rule says is shown, written out apart from the code: not hidden, or the account in use. */
+const shownByTheRule = (accounts: readonly Account[], hidden: Set<string>, inUse: string | null) => accounts.filter(a => !hidden.has(a.id) || a.id === inUse)
+
+test('R60, R62 property: for every mix of hidden accounts, a surface has a row for each account that is not hidden and for the account in use, and for no other', () => {
+  let mixes = 0
+  let hiddenAndInUse = 0
+  everyMix(MIXED, (hidden, inUse) => {
+    mixes++
+    const all = board(input(MIXED, inUse), NOW)
+    const shown = shownOn(all, hidden)
+    expect(keys(shown.rows).sort()).toEqual(shownByTheRule(MIXED, hidden, inUse).map(a => a.id).sort())
+    // The rows are the board's own, in the board's order, so a row shown again has its figures as read.
+    expect(shown.rows).toEqual(all.rows.filter(r => keys(shown.rows).includes(r.key)))
+    if (inUse !== null && hidden.has(inUse)) {
+      hiddenAndInUse++
+      expect(rowOf(shown.rows, inUse).inUse).toBe(true)
+      // In use moves to another account: the hidden one is out of sight again.
+      const other = MIXED.find(a => a.id !== inUse && !hidden.has(a.id))
+      if (other) expect(keys(shownOn(board(input(MIXED, other.id), NOW), hidden).rows)).not.toContain(inUse)
+    }
+  })
+  expect(mixes).toBe(9 * 256)
+  expect(hiddenAndInUse).toBe(8 * 128)
+})
+
+test('R68, R67 property: the one reset time, a tile and its count are what they would be if the accounts out of sight did not exist', () => {
+  let timesMoved = 0
+  everyMix(MIXED, (hidden, inUse) => {
+    const shown = shownOn(board(input(MIXED, inUse), NOW), hidden)
+    const without = board(input(shownByTheRule(MIXED, hidden, inUse), inUse), NOW)
+    expect(shown.rows).toEqual(without.rows)
+    expect(shown.resetOrder).toEqual(without.resetOrder)
+    for (const fits of [1, 2, 4, 6, 10]) expect(tile(shown, fits)).toEqual(tile(without, fits))
+    if (shown.resetOrder[0]?.key !== board(input(MIXED, inUse), NOW).resetOrder[0]?.key) timesMoved++
+  })
+  // The property is not passing on boards where hiding never moves the time.
+  expect(timesMoved).toBeGreaterThan(0)
+})
+
+test('a hidden account never carries the one reset time and never keeps a shown account from carrying it; shown, the soonest has it (R68)', () => {
+  const all = board(input(MIXED), NOW)
+  expect(all.resetOrder[0]).toEqual({ key: 'side', window: 'five', at: NOW + 58 * MIN })
+  expect(shownOn(all, new Set(['side'])).resetOrder[0]).toEqual({ key: 'lab', window: 'five', at: NOW + 3 * HOUR })
+  expect(shownOn(all, new Set(['side', 'lab', 'work'])).resetOrder).toEqual([])
+  // Hiding an account that is back later moves nothing.
+  expect(shownOn(all, new Set(['work'])).resetOrder[0]).toEqual(all.resetOrder[0])
+  // In use, the hidden account is shown, and being the soonest it has the time again.
+  expect(shownOn(board(input(MIXED, 'side'), NOW), new Set(['side'])).resetOrder[0]?.key).toBe('side')
+})
+
+test("a tile's count leaves hidden accounts out, and still counts the shown accounts that do not fit (R67)", () => {
+  const all = board(input(MIXED), NOW)
+  expect(tile(all, 4)).toMatchObject({ more: 5, moreAtLimit: 3 })
+  expect(tile(shownOn(all, new Set(['work'])), 4)).toMatchObject({ more: 4, moreAtLimit: 2 })
+  expect(tile(shownOn(all, new Set(['work', 'lab', 'side', 'archive'])), 4)).toMatchObject({ more: 0, moreAtLimit: 0 })
+  expect(keys(tile(shownOn(all, new Set(['work', 'lab', 'side', 'archive'])), 4).shown).sort()).toEqual(['first', 'fresh', 'personal', 'spare'])
+})
+
+test('with nothing hidden a surface shows the whole board, a key no account has hides nothing, and every account hidden with none in use leaves no row (R69)', () => {
+  const all = board(input(MIXED), NOW)
+  expect(shownOn(all, new Set())).toEqual(all)
+  expect(shownOn(all, new Set(['nobody']))).toEqual(all)
+  const none = shownOn(all, new Set(MIXED.map(a => a.id)))
+  expect(none).toEqual({ ...all, rows: [], resetOrder: [] })
+  // The board itself still holds every account, which is what the Settings window lists (R66).
+  expect(all.rows.length).toBe(MIXED.length)
+  expect(isShown('work', false, new Set(['work']))).toBe(false)
+  expect(isShown('work', true, new Set(['work']))).toBe(true)
+  expect(isShown('work', false, new Set())).toBe(true)
+})
+
+// The cases the account limits app's own judgment of which accounts are shown is held to (its
+// HiddenAccountsTests read this same file). tools/account-limits-board.ts writes it.
+type ShownCases = {
+  boards: Record<string, { rows: { key: string; inUse: boolean; atLimit: boolean }[]; resetOrder: { key: string; window: string; at: number }[] }>
+  cases: { board: string; hidden: string[]; rows: string[]; resetOrder: string[] }[]
+  files: { hidden: string[]; text: string }[]
+  unreadable: string[]
+}
+const shownCases = committedShownCases as unknown as ShownCases
+
+test('every committed shown case is what shownOn and isShown answer, so the helper and the app are held to one set of cases', () => {
+  const { boards, cases } = shownCases
+  expect(cases.length).toBeGreaterThan(100)
+  let hiddenAndInUse = 0
+  for (const c of cases) {
+    const b = boards[c.board]
+    if (!b) throw new Error(`the case names the board "${c.board}", which the file does not hold`)
+    const hidden = new Set(c.hidden)
+    const said = `${c.board}, hidden ${c.hidden.join(' ') || 'none'}`
+    const shown = shownOn(b as unknown as Parameters<typeof shownOn>[0], hidden)
+    expect(`${said}: ${shown.rows.map(r => r.key).join(' ')}`).toBe(`${said}: ${c.rows.join(' ')}`)
+    expect(`${said}: ${shown.resetOrder.map(t => t.key).join(' ')}`).toBe(`${said}: ${c.resetOrder.join(' ')}`)
+    for (const r of b.rows) expect(`${said}: ${r.key} ${isShown(r.key, r.inUse, hidden)}`).toBe(`${said}: ${r.key} ${c.rows.includes(r.key)}`)
+    if (b.rows.some(r => r.inUse && hidden.has(r.key))) hiddenAndInUse++
+  }
+  expect(hiddenAndInUse).toBeGreaterThan(20)
+})
+
+test('every committed hidden accounts file reads as the accounts it was written for, and every text the cases call unreadable is refused', () => {
+  expect(shownCases.files.length).toBeGreaterThan(2)
+  for (const f of shownCases.files) expect(parseHidden(f.text)).toEqual(new Set(f.hidden))
+  expect(shownCases.unreadable.length).toBeGreaterThan(5)
+  for (const text of shownCases.unreadable) expect(`${text}: ${typeof parseHidden(text)}`).toBe(`${text}: string`)
 })

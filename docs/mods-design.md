@@ -222,12 +222,128 @@ and settles its own surfaces in rounds of its own before it is built.
      flight on the lost worker fails with it (mod-kit's `session.start` was skipped in 3 of the 3
      style check runs).
    - **The same cut reaches hooks this rule does not cover.** A `classic.Stop` hook that blocks,
-     cut at 10 s with no catch, let the turn end unblocked 3 of 3. Three `classic.Stop` hooks (is it
-     live, manual steps, scope modes), the job watcher's `classic.SubagentStop` and two
-     `classic.PermissionRequest` hooks (job watcher, scope modes) can refuse and have no catch.
-     None lets a tool call run unjudged, a refusing catch at a stop can turn one slow hook into a
-     loop of blocked stops, and one at a permission prompt would refuse a prompt Dan would have
-     answered, so each is a decision of its own and is left to #3655.
+     cut at 10 s with no catch, let the turn end unblocked 3 of 3. None of these lets a tool call
+     run unjudged, a refusing catch at a stop can turn one slow hook into a loop of blocked stops,
+     and one at a permission prompt would refuse a prompt Dan would have answered, so each is a
+     decision of its own (#3655). `tools/check-mod-guard-catch.sh` holds them: a hook at
+     `classic.Stop`, `classic.SubagentStop`, `classic.PermissionRequest` or
+     `classic.PermissionDenied` whose own lines can refuse (a block, a decision, a retry, as a
+     key) must end in a catch of the mod's own answered through `neverThrows`, or in the declared
+     pass, and fails with neither. A hook there that only watches needs no catch and passes with
+     none; a catch it keeps all the same must still be one of those two or `watchesOnly`. Some
+     hooks are still owed a catch, because pull requests open when the rule was written were
+     rewriting their files. They are listed inside the check (`CATCH_OWED` in
+     `tools/lib/ts_source.py`, each with its mod, event and issue), every run of the check prints
+     the ones it excused, and `python3 -I tools/lib/ts_source.py owed-list` prints them all. The
+     list is an exemption Dan signs off, and it can only shrink: an entry excuses one hook, an
+     entry whose hook ends in a catch, or that names no hook left to excuse, fails the check, and
+     `tests/test-mod-guard-catch.sh` holds the list to the entries it was written with, each
+     naming a mod that is in the mods folder. Nothing there reads a sign off: a new entry fails
+     until its name is added to the suite's own list (`OWED_WRITTEN`), and that added name is the
+     change Dan signs off. An entry taken off leaves that list as it is, and the suite's fixture
+     of the owed hooks loses the same hook in the same change.
+     What the check cannot see at these events, each of which reads to it as a hook that never
+     refuses or as no hook at all: a hook that refuses through a function it calls, a refusal
+     under a computed key (`{ ['block']: ... }`), one assigned to a property (`r.block = ...`), a
+     hook registered through `on` under another name, and a hook at any other classic event. Nor
+     can it see whether a mod's own catch refuses: a catch through `neverThrows` that answers
+     nothing is a pass with no reason given, and that mod's tests are what pin it.
+     The job watcher's `classic.SubagentStop` hook has its catch (`stopCut`): a stop the hook had
+     not answered is refused once ("Blocked: the job watcher could not check what background work
+     you still hold (it ran out of time), so this stop was refused, once. This is not a finding
+     that you hold any. ..."). The same agent's next stop is judged as any stop is where the hook
+     can judge it, and where it cannot judge that one either the stop goes ahead, said to the main
+     conversation, so a check that keeps failing never holds an agent for good. Once is kept in
+     `$.state` (`cutStops`, by agent id), never in the module, since a replaced hooks worker starts
+     the module afresh and a lost mark would refuse every stop. What is kept is a count that only
+     grows: the catch adds one each time it answers a stop (it refuses at an even count and lets
+     the stop go at an odd one), and a stop the hook judges adds one to an odd count, which ends
+     the run. A count that cannot be written lets the stop go ahead. Nothing prunes the counts:
+     the session's state keeps one small number for each agent whose stop was ever cut, and the
+     module one small record for each agent that ever stopped. An agent that never stops again
+     after its one unchecked refusal (it was killed, or the session ended) leaves its count odd,
+     so if that agent id is resumed and its first stop is cut, that stop goes ahead at once and
+     is said as the second of two. It is not keyed on
+     `stop_hook_active`, which is true after any hook's block. A stop already passed on when the
+     hook failed is replayed, never refused. Each such block costs the subagent one more model
+     turn. That notice carries the watcher's wake mark, as its notice of a background agent gone
+     quiet does: the main conversation reads it with its next tool result, and where it is idle
+     the notice starts a turn of its own, since the agent is gone with nobody having checked what
+     it left and a next tool call may never come.
+     **A cut hook's own lines run on, and they must not undo its catch.** Claude Code does not
+     stop a hook it cuts, so the lines of the hook at a subagent's end still reach their end,
+     after the catch has answered. With a flag for a mark they took the catch's mark off again
+     where they found work held, and the agent read the "refused, once" refusal three times
+     running (seen live, below). So the hook reads the count as it starts, and compares it again
+     in the same change of the stored value that would write it: once the catch has written, the
+     count has moved, and the lines write nothing. A count rather than a flag, because a flag set,
+     cleared and set again reads to a hook that hung through all three as never touched. The count
+     cannot help a hook starved of its first read, which then shows it the catch's own mark as one
+     that was there when the stop began, so the catch also tells the hook's run directly, in the
+     module (`stopRuns`): an agent's stops come one at a time and a catch is asked only after its
+     hook has started, so the agent's latest run when the catch starts is the one it answers for.
+     That is module memory by design: it carries nothing past the run it belongs to, and a catch
+     run by another copy of the module leaves the count to do the work. Lines that find their stop
+     answered before they decide refuse nothing, count no refusal against the agent and pass
+     nothing down; where the catch says it let the stop go ahead unchecked they tell the main
+     conversation what the agent held, or that it held nothing, which is the check the first
+     notice said was missing (with the count alone to go by they know the stop was answered, never
+     how, and say nothing). Left as it is: a hook that finishes
+     judging and takes the mark off in the instant before the cut, with its refusal for held work
+     not yet delivered, is followed by a catch that finds no mark and refuses, so that one agent
+     can read the unchecked refusal at two stops running. The stop is refused there as the hook
+     had decided, in the catch's words. Nothing in `$.state` can tell the catch which stop a write
+     belonged to, and the refusal count the hook keeps beside the mark is a second stored value,
+     so a cut that lands between the hook's last read of the mark and that write can still count
+     one refusal the agent never read.
+     Seen live on 2026-12-01 on Claude Code 2.1.333, in headless sessions on scratch copies of the
+     job watcher with one line added to make that hook sleep 11 s, loaded into a scratch HOME (load
+     average 24 to 113 on 12 cores): the hook was cut at 10.0 s and its catch answered, the subagent
+     read the refusal saying "it ran out of time", and its second stop, cut the same way, went
+     ahead (3 of 3). The main conversation read the notice in the 1 of those runs where it made a
+     tool call afterwards. The same slowed copy of the code before this change let the subagent
+     stop with nothing said (1 of 1), and the copy that was not slowed answered in 70 ms and
+     refused nothing (1 of 1). At the second stop the engine's log still says the hook was
+     skipped, since a catch that answers nothing reads as the hook absent. The catch at a
+     permission prompt has not been cut live: it is read only in the test engine, with a hook
+     that throws.
+     The late lines, seen live the same day on 2.1.333 the same way. Before the count, with the
+     hook made to sleep 11 s and then find work held, the subagent read the "refused, once"
+     refusal at three stops running, its fourth stop went ahead, and the main conversation was
+     told "two stops running" (1 of 1, load 29). With the count and the catch telling the run
+     (load 9 to 13): the subagent read that refusal once and its second stop, cut again, went
+     ahead, the main conversation read the "two stops running" notice and then "finished checking
+     agent ... after its stop had gone ahead unchecked: it ended still holding background work it
+     started: probe-held (a probe)", and each late run logged "answered before its check
+     finished" one second after its cut (4 of 4: 3 with the sleep before the hook's first read,
+     which only the catch telling the run can hold, and 1 with it after). With the sleep at the
+     agent's first stop only, that stop was refused once by the catch and the next two by the
+     hook for the work it held, in the hook's words, and the fourth went ahead at the hook's own
+     bound of two, said as "ended still holding ... after its stop was refused 2 times" (1 of 1).
+     The job watcher's `classic.PermissionRequest` hook has its catch too (`promptCut`). It reads
+     the prompt with the hook's own reader (`promptOf`), so the two judge the same prompts: a
+     subagent's Bash command naming standard input's device path is denied ("the job watcher could
+     not check agent a1's command (it ran out of time). It names standard input's device path, and
+     a subagent's git command that reads that path is left waiting on a prompt nobody can answer,
+     so this prompt was denied unjudged rather than left waiting. For a git commit, write the
+     message to a file and pass -F <file>, or use -F - (claude-config#1765). Any other command
+     naming that path can be sent again as it is."; the catch cannot tell a commit from another
+     command that names the path, which the hook would have passed on), and every other prompt,
+     the main conversation's included, gets no answer from the catch, so it is shown as it would
+     have been. Denying every prompt of a subagent on a cut would refuse prompts the hook never
+     judges and Dan could have answered. Nothing is allowed there. On the path that passes a
+     prompt on, the hook's one engine call is a line to the debug log, and the test engine drops a
+     log line that fails rather than throwing it into the hook, so no test can make the hook fail
+     there: what the catch answers for those prompts is asked of `promptCut` directly (the job
+     watcher's `tests/cut.test.ts`), as `stopCut` is.
+     Is it live's `classic.Stop` hook passes when it is cut, by decision: it holds a turn only for
+     a card or a draft it read as owed, and a block on a guess costs a model turn and could hold a
+     sleeping worker. That is declared on the registration with the fifth catch, the declared pass
+     of mod-kit's `hooks/cutpass.ts`, `.catch(() => cutPasses('why'))`. It answers nothing, which
+     the engine reads as the hook absent, so the turn ends as the hooks beneath decided, asked once
+     (mod-kit's `tests/cutpass.test.ts` and is it live's `tests/cut.test.ts`, with a hook that
+     throws). Each mod that declares a pass keeps `cutpass.ts` byte for byte, as it keeps
+     `hold.ts`.
 
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does
@@ -1198,8 +1314,8 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   and he chose both times to leave a partner repository's PR for its reviewer, and winding down
   still refused every turn end. The one way a PR stays open is Dan's own answer to the mod's
   `leave_pr_open` tool, never a reading of anything else: it reads the PR's head commit first, asks
-  "Leave PR #N in owner/name open (why)? Winding down stops waiting on it until it is pushed to
-  again." with Leave it open or Merge it, and records only his Leave it open, as `leftOpen` (the
+  "Leave PR #N in owner/name open, or merge it?" (the question as #3966 below draws it) with Leave
+  it open or Merge it, and records only his Leave it open, as `leftOpen` (the
   repository, number, that head and why). The finish check matches each PR it reads against that
   record by repository and number and compares its head: the same head is settled, said apart as
   "Left open by Dan's choice" in the turn end refusal and the finish toast; a new head is
@@ -1269,17 +1385,18 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   sat on is read as the default branch is: no PR is looked up for it, its branch and worktree are
   not asked to go, its uncommitted work still counts, and the check follows the session onto a
   branch it moves to. Dan's answer to the `leave_branch` tool ("Leave the branch X in owner/name as
-  it is (why)?", Leave it as it is or Clean it up) is recorded by repository and branch, one per
+  it is, or clean it up?", Leave it as it is or Clean it up) is recorded by repository and branch, one per
   branch, and settles the branch here and a worktree on it, and the uncommitted files the question
-  named when the session's checkout is on it; a change to any other file asks again, as a push asks
-  again about a PR left open. The branch on GitHub is not covered, since it holds no checkout. The
+  showed when the session's checkout is on it; it covers no other file, as an answer about a PR left
+  open covers no later push. The branch on GitHub is not covered, since it holds no checkout. The
   turn end refusal and the finish toast list it as left as it is by his choice.
 - A branch for cleanup that finishing needs (#1051). On 2026-10-09 the claude-config checkout held
   one line a monthly job had appended to a committed record; winding down counted it as unfinished
   and refused the branch to commit it on, so it could finish only with Dan turning it off ("we
   should probably have a bypass for situations like this"). Uncommitted work is now named by its
   files, the refusal naming both ways out. The `open_cleanup_branch` tool asks Dan "Open the branch
-  X to commit <every file git status names> (why)?" with Open it or Do not, only while winding down
+  X to commit N files this session wrote, or not?", naming every one of those files below it, with
+  Open it or Do not, only while winding down
   and only when something is uncommitted, and records only Open it, with the checkout and the files.
   That branch may then start once, by `git switch -c` or `git checkout -b` (which carry the changes
   onto it; `git branch` and a new worktree leave them behind, so stay refused), while nothing
@@ -1287,6 +1404,178 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   is used up, and the start toasted, only once the checkout is on that branch after the call ran, so
   a call refused beneath this mod or a switch that failed keeps it. Any other branch is refused as
   before, and one he agreed to with other files changed since is refused naming them.
+- The three questions carry a recommendation and say what each answer does (#3966). On 2026-11-30
+  `leave_branch` asked Dan about a branch that was committed and pushed, with no pull request. The
+  question had no place for a recommendation (its one free text was worded as the reason for
+  leaving), did not say what state the branch was in and did not say what either answer does, so it
+  took him three rounds, two of them answered in his own words ("you should give me a
+  recommendation", "can you commit it without merging to main?"). `leave_pr_open`, `leave_branch`
+  and `open_cleanup_branch` now ask through one module, `hooks/branchasked.ts`. A call passes
+  `recommend`, one of the question's own answers, and `reason` (at most 160 characters); a call
+  without them is refused in words that say what to pass, the stricter of the issue's two choices,
+  so a question never reaches him without one. The tool reads the state itself when it asks (git
+  for the branch on this Mac, its worktree, its uncommitted files and the commits GitHub lacks,
+  asked of GitHub and never of the last fetch; GitHub for the pull request, since a squash merge
+  leaves a merged branch no ancestor of main), and a fact it could not read is said as not read,
+  never as nothing. Each answer's line is worded from that state by the rules the finish check
+  applies, so it names what is deleted and where. The dialog draws a mod's answers with no
+  description under them, so those lines are in the question, and the recommended answer is drawn
+  first with "(Recommended)" in its label. An answer in his own words is a choice of neither
+  answer: it still withdraws an earlier answer (the stricter side for the finish check), and the
+  session is told he has not answered, with his words, where it was once told he "did not choose",
+  which read as a no. Each question hands back, with its text, what its answer records (the files
+  "Leave it as it is" covers, the commit "Leave it open" stands at, the files "Open it" carries),
+  and the tool records that and keeps no list of its own, so a record holds nothing the question
+  did not show. The branch and pull request questions name every uncommitted file while the names
+  fit the dialog's limits. The branch question names them in the state line and again in the leave
+  answer; where that does not fit and every file named is one the answer covers, it names them in
+  the state line alone and the answer says "those N files"; where no naming fits, both it and the
+  pull request question say how many files there are and name none, and a leave answer then
+  records that number and no name, so up to that many of the session's files may stay uncommitted.
+  The cleanup question always names every file, or is not asked: its answer lets a branch carry
+  those files. It is also not asked about a name a branch on this Mac already has, which git
+  cannot make a new branch under. Any question that still does not fit is not asked. No answer
+  that leaves something says a wait ends or goes on, and "Leave it as it is" says Claude "may"
+  still delete a merged branch on GitHub: what winding down waits on depends on whether the
+  branch or pull request is the session's own, which the state the question reads does not hold
+  (it waits on nothing of another session's branch, and reads no uncommitted file beside a pull
+  request of the session's). So those answers say that winding down does not wait, and what the
+  answer does not cover (another file, a later push, the pull request reopened). Beside a pull
+  request that is open, or closed without merging, "Leave it as it is" says what stays on this Mac
+  and that it settles nothing about the pull request, whose merge may still delete the branch on
+  GitHub: it never says nothing is deleted there, which holds only of a branch that is not the
+  session's. A branch and GitHub's copy of it that differ are told apart four ways: only this Mac
+  ahead, only GitHub ahead, both, and not known. Where GitHub's commit is on this Mac each side is
+  counted; where it is not, nothing is counted, and the question says GitHub's copy has "at least
+  one commit" this Mac lacks, never a number it did not read. What deleting the branch on
+  GitHub loses, where no pull request is merged first, is said once, in the state's "Not pushed"
+  line beside the commits it is about, and an answer that deletes the branch there, or says Claude
+  may still delete it, says "with the loss said above" and only where that line says it. Where
+  the two copies were compared the line says "deleting that copy loses what only it holds", never
+  every commit counted: the commits GitHub's copy has that the branch here lacks can be another
+  branch's too (GitHub's "Update branch" merges main into the copy), and those stay where they
+  are. Where the branch is not on this Mac, or the comparison could not be read, it says "every
+  commit that is only there", or beside a merged pull request any commit only there that it did
+  not merge. With an open or closed pull request the pull request is merged first, which carries
+  GitHub's commits, so none is said to be lost. A closed pull request whose branch is read as gone
+  from GitHub is not said to be simply reopened: GitHub reopens none whose branch is gone, so the
+  answers say the branch is pushed there again first. Beside an open pull request, a branch read
+  as not on GitHub (a pull request opened from a fork has its branch in the fork) is not said to
+  be deleted there: "Clean it up" says the pull request is merged first and that nothing is left
+  on GitHub to delete, as the pull request question does. A branch GitHub was not asked for (one
+  that is not on this Mac, or is in another repository) is said to stay or be deleted there "if
+  it is there", in every answer of both questions, an open pull request's included. That a branch
+  is not on GitHub is said of the branch ("Its branch, which is not on GitHub, stays as it is on
+  this Mac, with the main folder on it"), ahead of any folder named, so it cannot read as the
+  folder's. Whether a branch is on this Mac, and where
+  this session's checkout stands, each have one reader that the questions and the finish check
+  share (`branchHere`, `sessionCheckout`), so a read of the branch that fails says the same in
+  both: the first line of git's words cut at 80 characters, or "exit N" where git said nothing.
+  The cleanup question takes the branch its folder is on
+  from mod-kit's `$.modkit.branch`, and shows a detached head, a folder in no repository and a
+  read that failed each as not read, with the reason. The longer sentences cost rows, so a
+  question that does not fit the dialog whole is tried in two shorter forms before any file goes
+  unnamed, since neither changes what an answer covers or records. First the folder's path is
+  cut to its end behind "..." (`shortPath`: 60 characters at most, the mark counted, cut at a
+  slash where that leaves a name whole; where that would leave the folder's own name alone, as
+  under a parent whose name is longer than the cut, the end of the parent's name stays with it).
+  Then, with that, each failed read's reason is cut to
+  its start (35 characters and "...", 38 in all), while the fact that the read failed stays whole. A
+  failed read's reason is written out once in either form: a fact under it that failed the same
+  way points at it. The branch name and the pull request number are never cut, the main folder's
+  path is in the state alone and the answers say "the main folder". A question shows one folder,
+  so each path is cut by its own length: two folders that differ only before the cut are shown
+  as the same text, each in its own question, which also names the repository and the branch.
+  How long a reason a question then takes
+  depends on the lengths of the branch name, the repository name and the folder, so no number is
+  stated here: the rows under "the questions fit the dialog at the lengths of real names, and are
+  still drawn past them" (`tests/branchasked.test.ts`) measure it in every state of the three
+  questions, at short names, at the lengths of real ones and past them. A question that does not
+  fit with the reason passed is not asked, and the refusal says how many characters of that
+  reason fit, or that none does (`fitted`, by trying shorter starts of the reason passed), so a
+  session need not try lengths. How rows wrap depends on the words, so another reason of that
+  length may not fit: the refusal also says the length at which any reason fits, whatever its
+  words, a character outside ASCII counted as two (`anyRoom`, from the least width a line of so
+  many rows can have: with one row left for the reason that is the row's own room, and with two
+  it is 75 characters, where a sentence of ordinary words fits to about 115).
+  Where the names of the uncommitted files fit in none of those forms, the branch question and
+  the pull request question count them: the state line says how many files are not committed and
+  that the question does not show their names (true whether they are too long or hold a
+  character the dialog does not show), and the branch question's "Leave it as it is" says in one sentence
+  that winding down does not wait on this session's files, not named there, while so many or
+  fewer are uncommitted: the number of them this session wrote, which is smaller than the state
+  line's where another session's files are uncommitted there too. It names what winding down does not wait on, since beside an open
+  pull request it follows "This answer settles nothing about pull request #N", which winding
+  down does still wait on. (With the longer "does not wait on this session's uncommitted files,
+  not named here, while they stay at N or fewer", 2 of the branch question's 70 states in the
+  main folder took a reason of 36 where they take 80.) That sentence takes two rows at most and is shorter than the one that
+  points at files named above it, so how many files are uncommitted does not decide whether
+  those two questions are asked: the grid holds states of 5 and of 40 files named at the lengths real files are (9 to 56
+  characters), in a worktree and in the main folder, and at the lengths of real names each is
+  drawn with a reason of 80 characters. The cleanup question names every file and counts none,
+  since its answer lets a branch carry those files, so its room does depend on them. Measured at
+  the lengths of real names, in lines: a reason of 80 characters up to 9 such files in the main
+  folder and 8 in a worktree, where both its folder's branch and the new branch were read; up to
+  8 and 7 where the folder's branch was not; up to 5 and 4 where neither was; and with one file
+  more in each, a reason of 46 or 47. From the next file on its lines take no reason at all.
+  Before these questions were drawn in lines the tool asked one sentence naming every file, at any
+  size, and that was the one way to get such files committed while winding down. So from there
+  the question is asked in that sentence (`cleanupSentence`): "Open the branch B to commit
+  <every file> (Claude recommends "Open it": <reason>)? Winding down lets it start for these
+  files only, and finishes it like any other PR." A paragraph is held to the dialog's cut at
+  2,000 characters alone, never to rows, which is what the tool asked before; the 20 rows stand
+  for text of several lines. The sentence keeps the recommendation and its reason (R1) and says
+  what opening does; it says nothing of "Do not" (R2 in part), and it shows the files the tool
+  read and none of the state lines, neither the folder, its branch nor whether the new branch
+  could be read (R3 in part). Where the words naming the recommended answer would put the
+  sentence past the cut, the reason stands alone in the parenthesis, as it did before, and the
+  answer recommended is shown by its mark among the answers only: with a reason of 80 characters
+  that is 38 files of these names. A reason for "Do not" then stands unlabeled in a question
+  about opening, and reads as a reason to open until that mark is seen. The sentence is asked
+  only where Dan would read every
+  character of it (`lineFault`: the dialog's own check of characters and markup, a word at a
+  time, so that its limits of size hold each word and not the sentence: one word of more than
+  1,500 characters is refused, longer than any path macOS takes). The lines are judged as one text (`askFault`), in which a line
+  break is ordinary. A file's name is never why either form is refused (Dan, 2026-12-01: "Ask
+  main's sentence for odd names too"). A name `lineFault` would refuse where it stands in the
+  list (a line break, a character not seen, any space but the plain one, U+202F in the name
+  macOS gives a screenshot among them, or markup that hides text: a tag, a link, a character
+  code, between backticks or not) is shown by `shownName` in double quotes, quoted as git
+  quotes a name (`gitQuoted`, the writer beside the reader of `git status`, which reads the
+  quoted form back as the real name): a quote, a backslash and each such character behind a
+  backslash, as git's letter or the octal of its UTF-8 bytes, with `<`, `]` and `&` among
+  them, since every markup the check refuses is written with one of those three. So
+  `"notes\ndraft.md"`, `"docs/\074b>.md"` and
+  `"Screenshot 2026-12-01 at 10.48.18\342\200\257AM.png"`. Two more kinds of name are quoted,
+  as `git status` quotes them. One holds a double quote or a backslash, the two characters the
+  quoted form is written with: left as it is, a file named `"notes\ndraft.md"`, its quotes part
+  of the name, would be shown exactly as the file with a line break is, and it reads
+  `"\"notes\\ndraft.md\""`. The other has a plain space at its start or its end, or is nothing
+  else, and nobody could see where it starts or ends in a list (`"trail.md "`). The escape was chosen over a plain
+  space with a mark on the name: two files whose names differ only in the kind of space would
+  read as one, and his answer is recorded against real names. Both forms show such a name the
+  same way and say once what a name in double quotes is (in a second wording, `SPACED_NOTE`,
+  where a file's name has a space at an end, which no backslash is written for), and both are judged by the same
+  checks as before, on the text with the name quoted. A name he reads as written is shown as
+  it is. `opens` holds the real names. The quoted form is longer, and the sentence about it is
+  128 characters (183 in its second wording): with one such name among ordinary ones the lines take a reason of 80 up to 7
+  or 8 files in the main folder, and the sentence holds 35 or 36 files, where ordinary names
+  give 9 and 38. At those few counts main's raw sentence is within the cut and this one is
+  past it, and the rule of length is the one for any name: a shorter reason, then the
+  refusal. `leave_branch` and the pull request question are as they were: a file whose name
+  they cannot show is counted, and a line break in a name stands as it is. Past the cut with the reason alone (with the repository's own names: not asked from 40 files,
+  and at 39 only with a shorter reason) it is not asked, since the dialog would cut it and the record would hold
+  names he was not shown; the refusal then names `leave_branch` for the branch the folder is on,
+  where his "Leave it as it is" leaves the files uncommitted and ends the wait on them. `leave_branch` covers a
+  folder's files only by the branch the folder is on, so on a detached head, or where that
+  branch could not be read, no tool covers them: the refusal says that and that Dan can turn
+  winding down off. Nothing more is built for that case. A shorter reason that the
+  lines take is the session's to pass, so the lines, which show the state, are asked wherever
+  they can be.
+  Not built: the question reading whose branch it is, so that it could say exactly what winding
+  down then does (#4018, which also holds the pull request Dan already chose to leave closed,
+  which the question does not read before saying it is reopened and merged first); and an answer
+  that deletes a branch on this Mac and keeps it on GitHub when it has no pull request.
 - Whose uncommitted files they are (#1108). #1074 settled whose branch it is, yet every uncommitted
   file in the checkout still counted as the session's own, so in a shared primary checkout another
   session's untracked files blocked every stop until Dan answered `leave_branch`. Now the mod notes,
@@ -2300,12 +2589,27 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   it), at the end of the card pinned now under its heading, or as a card of its own; a step already
   on the card unfinished, by its title, is not added twice. It is shown as a new card is and never
   held while Dan is away, since the caller decides when to add; on a card carried from an earlier
-  session it is kept and stays held with the rest. A later pin through the steps tool, which
-  replaces the card, keeps such a step at its end while it is unfinished, unless the new card names
-  it, since it is not Claude's to drop. `$.manualSteps.finish({ title })` finishes that
-  step as checked, whichever step is open. Both are answered by this mod's own hooks on the noun's
+  session, or one already held because he is away, it is kept and stays held with the rest, and
+  the caller is answered not shown with a value saying which hold it is (`held`, #3817):
+  `unchecked` for carried steps nobody has checked in this session, `away` for a card this session
+  pinned while he was away or asleep, each with a reason in words of its own. The second is a mark
+  on the card in the session's state (`isPinnedAway`), set by the steps tool's call alone when
+  scope modes holds the card (which it does while he is away and while he is asleep), and dropped
+  whenever the card is kept in the store or read from it, so it is the one record that this
+  session has checked and pinned the steps it holds and no later session inherits it. The kept
+  steps are one store entry for the folder, written by every session started there, and a session
+  holds only the copy it read at its start; so a change to the card writes the store only when it
+  alters what is kept (`keptOf` and `keepsSame` in `hooks/card.ts`), and a step for this session
+  alone, added or taken back, writes nothing. A pin through the steps tool is always written,
+  since it is what the session has just found left to do. A later pin through the steps tool,
+  which replaces the card, keeps such a step at its end while it is unfinished, unless the new card
+  names it, since it is not Claude's to drop. `$.manualSteps.finish({ title })` finishes that
+  step as checked, whichever step is open, and `$.manualSteps.withdraw({ title })` (#3770) takes it
+  off as withdrawn, never as done. All three are answered by this mod's own hooks on the noun's
   events, which have the whole engine and so reach mod-kit wherever the folders sort; the noun's own
-  methods throw only when those hooks failed. Sleep mode's morning reminder is the one caller.
+  methods throw only when those hooks failed. There are two callers: sleep mode's morning reminder,
+  which adds and finishes, and since #3770 the goal box's close this session card, which adds and
+  withdraws (and since #3817 withdraws the step it added to a held card).
 - **A step left in prose** (#863). On 2026-10-06 a session ended a turn with "The one thing still
   waiting on you is the migration command from my earlier message"; the command had only ever been
   prose in an earlier reply, and Dan never saw it. So at the turn's end (`classic.Stop`) the mod
@@ -2454,14 +2758,41 @@ not settled by either and are waiting on Dan; until he decides, the build does t
     clipboard), and list items, numbered or bulleted, HTML or Markdown, that begin with something
     a person does at a screen (open, click, press, tap, paste, type, go to, select, choose, sign in, turn on and the
     like; never add, update or run, which lead Claude's own plans). A page is steps with two such
-    actions, or any two kinds of sign together; one sign alone is not, since a design mock has a
-    checkbox and a report may have a Copy beside a command. Measured with `signsOf` itself on
+    actions, or any two kinds of sign together; one of these signs alone is not, since a design
+    mock has a checkbox and a report may have a Copy beside a command. (One further sign is enough
+    alone since #1824, a numbered item that opens with a command: the next point.) Measured with `signsOf` itself on
     2026-10-27 over the 16 HTML pages this Mac's transcripts wrote (5 of them published) and a Regal
     edits page built from that skill's own fixture: both pages of steps for Dan (the mods live
     checks page, 14 ticks, 8 Copy signs, 6 actions; the Regal page, 2 ticks, 10 Copy signs) are
     steps, and every other page (overnight reports, an audit, an issue run, design mocks) read no
     sign at all. The sample is small, so the refusal is made cheap to answer rather than the rule
     made wider.
+  - **A numbered item that opens with a command is steps too** (#1824). A month of publishes on
+    both MacBooks was read against that rule (the counts, their scripts and every per page line are
+    on the issue). On the work MacBook it caught 8 of 33 pages of steps and none of 50 reports.
+    Most missed pages were plain numbered lists whose items open with words outside the action
+    list ("Send", "Check", "Switch"). So `signsOf` also counts the items of a numbered list whose
+    first word past any numbering is an action word or one of a wider list of commands
+    (`numberedCommands`, the list `COMMANDS` in `hooks/page.ts`), and a page with one such item is
+    steps. On the posted counts that catches 19 of the 33, none of the 50 reports and none of the
+    21 borderline pages on the work MacBook. Run over the personal MacBook's pages themselves it
+    catches the 1 page of steps, none of 36 reports and none of 3 borderline pages.
+    `tests/page-counts.ts` holds the counts and `tests/page.test.ts` holds the rule to them.
+    - **Why each part.** A numbered list alone, the rule first chosen, called 5 of the personal
+      MacBook's 36 reports steps: five versions of one requirements document with 43 numbered
+      items each. A command word alone is worse: 23 of the work MacBook's 50 reports hold a
+      bulleted item that opens with one ("Deploy", "Insert"). No report there holds a numbered
+      list, so the numbered list is what tells a report from steps, and the command word is what
+      lets a numbered list of facts through. The command has to open an item of the numbered list
+      itself: a command anywhere on the page called a comparison page steps whose numbered list
+      was its sources and whose command sat in a separate bulleted list.
+    - **Known limits.** A word is read alone, so a numbered fact whose first word is also a command
+      ("Run time was 4 hours") counts as one, and so does a numbered plan of Claude's own work
+      ("Add", "Update", "Run"). None of the 86 reports counted was caught that way. The wider list
+      judges pages only: a reply's numbered steps (`hooks/waiting.ts`) still read the action list.
+      14 of the 33 pages of steps stay missed: bulleted lists, and pages holding Copy signs and no
+      list, whose signs look like a report's. The 11 pages newly caught are versions of about four
+      documents, so the sample is still small and the refusal stays cheap to answer.
   - **What answers it**: the steps tool called in the turn without being refused (one that finds
     every step already done counts, since Claude checked), or Claude saying in any message of the
     turn "None of these steps are yours to do now." or a plain variant ("none of them", "none of
@@ -3978,8 +4309,63 @@ and the band question is removed rather than kept beside it (L29). Three defects
   Dan and recorded, so its lapse never calls it unused (#764). A For good approval is spent the same
   way, only once its write lands (#1691): an Edit or Write that errors, or that a guard beneath
   refuses, gives it back for the same call sent again; a shell command that ran and failed spends
-  it, since it may have written part of what it does. Project memory instead and Skip
+  it, since it may have written part of what it does. A shell command another guard stopped at the
+  permission check, after this mod's check had passed it on Dan's answer, never ran, yet reaches the
+  tool.call hook as an errored result with no deny, exactly as a command that ran and failed does
+  (#3811, where the area check's hold on an approved command cost Dan the same picker twice). It is
+  read as stopped, and the approval given back, only on a guard's word: this mod's own check heard
+  the check beneath refuse, or the card mod-kit keeps for the call carries `blockedBy`, which only
+  `$.modkit.blocked` sets and `$.modkit.card` refuses. Rejected: reading the refusal's words, which a
+  command's own output can print; and the card's title, which any mod's card can carry. A guard above
+  this mod that refuses without the blocked card, and a refusal that is no mod's (the permission
+  prompt, auto mode's check), still spend the answer. The same holds for a removal's answer and for
+  the index line's cover. Project memory instead and Skip
   approve nothing, and a subagent's picker records nothing.
+- **A run that only hands a memory file to a script has a question of its own** (#3811, built
+  2026-12-02). Since #1592 a lasting memory file handed to a script as its argument, and since #3323
+  one handed to a program the write reader does not know, is asked about, because what the script
+  does with it cannot be read before it runs. It was asked about as a save: "Save to X for good",
+  with For good, Just this session and Not at all, and a result saying "Saved to X", though nothing
+  the mod read said anything was saved (seen on 2026-11-26 on a ranking script handed
+  `payload/LESSONS.md` that wrote only to the scratchpad). Dan decided by picker on 2026-12-02 at
+  12:54 PM ET, to "How should the guard ask about a run that only hands a memory file to a script?":
+  "Its own question (Recommended)". Such a run gets a question of its own with the answers Run it
+  and Do not run it; after the run the result says Ran, never Saved; and the guard still stops and
+  asks every time.
+  - What counts as such a run is what the mod could already tell: a Bash call whose every lasting
+    memory file was found only as an argument of a script or of an unknown program (rules.ts
+    `lastingFiles` puts those in `handed`; `onlyHands`). A command that also writes a memory file by
+    its own words, or mentions one beside a write its words do not name, is a save and keeps the
+    save question unchanged. Which runs are asked about did not change at all.
+  - Run it covers that exact command once, for the ten minutes an answer already lasts. There is no
+    For good and no Just this session for a run. Do not run it, a typed answer, an answer of the
+    save's question, no answer and a dialog that closed by itself let nothing through.
+  - The two answers never stand in for each other. The approval carries `run`, a run takes only an
+    approval that carries it and a save only one that does not (`takeApproval`), so a For good given
+    while a command wrote a memory file does not let it through once it only hands one to a script,
+    nor the other way round. A Run it gives no cover for an index line, and `isApproved` answers
+    false for it.
+  - The answer is kept or spent by the code a For good's is (the #3811 rule above): given back when
+    a guard stopped the command before it ran, spent by a command that ran, failed or not.
+  - The picker is the mod's own: the header "Run command", the two answers, and after Claude's
+    sentence what the mod measured ("A script is handed X and may change it: what a script does with
+    a file cannot be read before it runs."). Every notice names the thing one way, "the command that
+    hands X to a script" (or to the program, by name), and none calls it a save.
+  - Rejected: not holding such a run at all, which was never offered to him, since it would let any
+    script that is handed a lasting memory file write it unasked. Rejected in the build: letting a
+    For good already given for the same command stand for Run it, and giving Run it the index line
+    cover a For good on a memory file gives, since Dan answered about one run and no save.
+  - The refusals that ask Dan nothing say a run too. Dan decided by picker on 2026-12-02 at about
+    4:58 PM ET, to "How far should this pull request go?": "1.1 Two refusals here, report next
+    (Recommended)". A subagent's run and a run while he is asleep are refused exactly as before and
+    open "Not run"; the main session is told of a background loop's run as a command that did not
+    run; and asking under the id of a run's question that no longer waits is answered "No run is
+    waiting". One predicate (`isRun` in register.ts) says which calls these are, and the words live
+    with the run's others in rules.ts. The note handed to scope modes for the morning report keeps
+    its kind, `save`: how the report words such a command is that mod's, and has its own issue
+    (#4201).
+  - Left as it was: Dan's own words that make a rule permanent still let such a run through unasked,
+    now said as "Ran".
 - **For good on a memory file covers its one index line** (#1794, built 2026-10-26; Dan, the same
   day, asked again about the line linking a file he had just approved: "didn't I already give
   permission to save this? how is this different than the last one?"). L330 again: the index line
@@ -5050,6 +5436,60 @@ past the collision guard, because each read `files`, `changes`, `unnamed` and `b
   now asked about, and one that only reads LESSONS.md is refused overnight. No documented routine in
   the config hands one to a script, measured by a search of the skills, commands and agents.
 
+### What #3606 changed, 2026-11-30
+
+A word a script is handed is not always a file. `bash signs-copy.sh check` run from a folder was
+noted by the collision guard as an edit of `<folder>/check`, though no file of that name was ever
+on the disk, and every other session in that folder that ran a script with the same word was then
+stopped. In a shared checkout that made four stops in one day.
+
+- **What changed is only what is noted, never what is judged.** A word a script file, a module
+  (`python3 -m`) or a tool (`npx`, a test runner) is handed, which no write of the call's own names
+  (`collide.ts` `handedOnly`), is looked for on the disk when the call is judged and again once it
+  has run. Not there both times, nothing wrote it, and it is not noted as the session's edit. The
+  word is still put to the judge before the call when another session's record lists it.
+- **Still noted.** A file that was on the disk before the call, whether the script changed it, only
+  read it or removed it; a file that is there after the call; and every word of a call that leaves
+  its command running, since that command may write after the guard has looked: a call asked to
+  run in the background, a command a lone `&` ends (mod-kit's `background`), and a call Claude
+  Code moved to the background while it ran (`collide.ts` `mayStillRun`, read loosely from the
+  answer).
+- **Still noted whatever the disk says: a path one of the call's own judged writes names in the
+  same words.** Those writes are the ones `judgedWrites` kept before this change: a file content
+  goes into (a redirect, `tee`, `sed -i`, the target a `cp` or `mv` is given), a removal, a
+  `touch` or `truncate`, and what git itself changes (a checkout of a path, `git restore`,
+  `git rm`, `git mv`). No other git command is one: `git add check; bash x.sh check` leaves
+  `check` a word the script was only handed. Nor is the file a `cp` or `mv` lands at inside a
+  folder that is already there: in `cp a.txt dir; bash x.sh dir/a.txt` the words name `dir`, the
+  guard works out `dir/a.txt` only afterwards, and `dir/a.txt` is taken as handed only.
+- **It fails toward noting.** Only one answer of the disk counts as not there: Claude Code's
+  `$.fs.stat` rejecting with ENOENT (`register.ts` `gone`, as the job watcher's `isGone` reads it,
+  #2016). A link that leads nowhere is answered as a link, and a path in a folder Claude Code may
+  not look into rejects with another code, so both stay noted, and so does a word for which the
+  disk gives any other failure or no answer, before the call or after it. `$.fs.exists` is not
+  asked, because it says "not there" for a link that leads nowhere and for a closed folder alike.
+  A pipeline reader that does not answer leaves the word noted too, and none of these failures
+  refuses the call. Running out of time is not one of them. Claude Code 2.1.333 gives a hook
+  10,000 ms of its own time (`HookBudget` in the pinned types), which its `$` calls do not count
+  against, and gives those calls together 1,200,000 ms at `tool.check` and `tool.call` (`opHoldMs`
+  in its own code); a call to mod-kit's pipeline reader is cut on its own at 10 seconds and leaves
+  the word noted. A `tool.check` hook cut as a whole is refused by its catch as not checked, as it
+  was before this change, and a `tool.call` hook cut after the call ran notes nothing more for that
+  call. In the test kit, with the test disk answering, the added looks cost a median of about 1 ms
+  a call for 1 word and about 5 ms for 50, at a load near 200; on a live session it was not
+  measured. What stat answers for a link and for a closed folder is read from Claude Code 2.1.333's
+  own code, and the test world answers the same way; it was not measured on a live session.
+- **Not built: never noting a script's arguments at all.** That would also drop a real write such
+  as `--out=result.txt` whenever the reading of the disk is wrong, and needs Dan's word.
+- **Known limits.** A folder or file a script was handed and only read is still noted, because it
+  was on the disk. A file a script makes and removes again within the same call is not noted, and
+  that includes the file a `cp` or `mv` of the same call lands inside a folder when the script
+  then removes it. A script that returns while a child it started is still running, with no `&`
+  in the call's own words, is taken as finished, so a word that child writes later is not noted.
+  The two looks at the disk are all the guard knows of it: a path stat says is not there both
+  times is taken as never written, whatever happened between them. A record that already lists
+  such a word keeps stopping other sessions until its session ends.
+
 ### What #1576 changed, 2026-10-23
 
 Building #1483, an Edit to scope modes' `nobuild.ts` was refused as a look change, and the builder
@@ -5886,6 +6326,657 @@ reader and the repository's name.
   mod, so these may be the same event under another guard's name. Nothing measured connects them.
 - **Not known.** How often the second ask answers, which leaves no trace in a session record.
 
+### What #3990 changed: a move written behind something that runs it, 2026-12-01
+
+The guard looked for a git move only in the commands mod-kit's reader names as git. A merge behind
+a word or a program that runs it was named by that word, so it ran with nothing asked whatever it
+brought in. Each was measured letting a branch's file land with real git 2.51.1 under zsh 5.9.
+
+- **Read in the guard alone.** `rereadCommands` (register.ts) takes the commands mod-kit gave and,
+  for each one that only runs other text (rules.ts `runsBehind`), reads that text through
+  `$.modkit.pipeline` again, in the folder the command runs in and with the settings written in
+  front of it, and puts the commands it holds in the command's place, again for what those run, six
+  deep at most and held past that. The move it finds is judged by everything that judges the move
+  written alone: the folder, what runs before it on the line, what git says it brings in. Only
+  `movedTargets` reads this way. mod-kit's reader is not changed, because looking past zsh's words
+  there turns `noglob cat FILE` from a program the mods do not know into a plain read for every
+  mod, which a row of mod-kit's pins against and #3496 holds open as a question for Dan.
+- **Text that names git nowhere is not read again**, so `noglob ls` costs no second read.
+- **`noglob`, `nocorrect`, `-` and `builtin`.** The words after them are read again, each as the
+  one word it was (quoted whole), so a commit named through a value the shell fills in is still a
+  name the guard cannot hand to git, and is held as it is on the merge alone. bash runs none of
+  the zsh words; the merge is asked about all the same. A `--` after `builtin` is read past:
+  `builtin -- command git merge x` merged in bash 3.2 (zsh has no such builtin).
+- **`coproc`.** Read past the same way, with the brace a group opens with: mod-kit gives
+  `coproc { git merge x; }` as `coproc { git merge x` and `}`, and a group's later commands as
+  commands of their own, which were already read. `coproc NAME { ...; }` is a parse error in zsh
+  5.9 and bash 3.2 (measured) and a named coprocess in a newer bash, so the name is read past too
+  and the merge judged. `coproc ( ... )` was already read as a merge with a command before it.
+  zsh takes `coproc {git merge x}` as a group with no space after the brace (it merged in zsh
+  5.9); mod-kit gives the brace as part of the first word, and the guard reads past it there and
+  at the end of the last word.
+- **`rtk err`, `rtk test` and `rtk summary`.** Measured with rtk 0.31.0: each joins its words with
+  spaces and hands the text to `sh -c` (`rtk err 'touch a; touch b'` made two files), where
+  `rtk proxy` runs its words as they are. mod-kit looks past `rtk` and `rtk proxy` and names `err`,
+  `test` and `summary` as the program. The guard reads the joined text, past a leading `--`, so
+  `rtk err 'git status; git merge x'` is a status and then a merge.
+- **`eval` is held, never judged.** mod-kit already marks eval as run as text it cannot read, and
+  the guard's move reading never looked at that mark. The shell reads eval's text a second time
+  after filling in every value, so the words mod-kit gives are not surely the words that run. The
+  guard reads the joined text, past one leading `--` (eval takes it as the end of its options:
+  `eval -- git merge x` merged in zsh 5.9 and bash 3.2), only to learn whether it holds a git
+  move (read or not, behind any of the words above, inside a further eval): if so the call is held as a move it could not read, with
+  the way on (run the git command itself, with no eval in front) and nothing asked of Dan or of
+  git. Text holding no git move and no git word the guard does not know runs as before, so
+  `eval "$(ssh-agent -s)"` and `eval "git status"` are not newly asked. A git word the guard does
+  not know holds the eval too, since inside eval it is never asked about: `eval "git lg"` and
+  `eval "git lfs pull"` are held, told that the guard does not know the word, not that it is a
+  move. The eval stays in the line as the command it was, so a move after it is
+  still told to run alone. Not read: text that names git nowhere in the call (`eval "$CMD"`).
+- **Text behind a word the shell works out is held as unread.** `eval $'git merge x'`,
+  `eval 'git'$' merge x'` and `rtk err $'git merge x'` each merged in zsh 5.9 and bash 3.2:
+  mod-kit hands a `$'...'` word on with its `$` and without its quotes, so a second reading of
+  the words alone sees a program named `$git` (bash reads a `$"..."` word into its text the same
+  way). Where the text eval or rtk hands to a shell names git
+  and a command in it has a first word holding a `$` (`workedOutWord`), the call is held as text
+  the guard could not read, with the way on (write the command plainly) and nothing asked of
+  Dan or of git. No text shows whether such a word is a `$'...'` word: the shell the call
+  is typed in takes backslashes and outer quotes away before eval or rtk reads its words
+  (`eval \$\'git\' merge x`, `eval "\$""'git' merge x"`, `rtk err \$\'git\' merge x`), and it
+  can put the dollar or the quote in from a value (`d=\$; eval "$d'git' merge x"`,
+  `eval "${D:-\$}'git' merge x"`); each merged in zsh 5.9 and bash 3.2. So any `$` in the first
+  word holds, a plain value among them (`eval 'g=git; $g merge x'`, `eval "git${empty} merge x"`,
+  `eval "$HOME/bin/deploy.sh --from git"`), and the refusal says of the word only that it holds a
+  `$` the guard cannot tell a `$'...'` word from a value the shell fills in by. The words behind
+  `noglob` and its kin in that text are read again whatever they name alone, since `$d'git'` is
+  handed on as `$dgit`. `eval $'echo hi'` and `eval "$CMD"` name no git and run. The same hold
+  takes a
+  command in that text whose first word holds a command substitution or backquotes anywhere in
+  it: `eval "$(echo git merge x)"`, ``eval `echo git merge x` ``,
+  `rtk err "$(echo git merge x)"` and, with the substitution after the first character,
+  `eval "c$(echo ommand) git merge x"` and `eval "git$(echo) merge x"` merged in both shells, the
+  guard having read only the command
+  that prints the text. So does a command in that text that begins with a redirect and goes on
+  to name git or a word the shell fills in (`redirectFirst`): mod-kit names the redirect as the
+  program, and `eval ">out git merge x"` and `eval ">/dev/null $(echo git merge x)"` merged in
+  both shells. It is held as text the guard does not read past; the same redirect on the plain
+  command waits for pull request 3737. Each holds where the text names git, so
+  `eval "$(ssh-agent -s)"`,
+  `eval "$(direnv hook zsh)"` and `eval "git log --since=$(date +%F)"` (a git command that is no
+  move, with one word filled in) run as before. Still not read, since the text names git
+  nowhere: `eval "$(cat cmd.txt)"`, `eval "$(<cmd.txt)"` and `eval "$CMD"`.
+  The shell that takes the text works out every word of it, so the hold reaches a first word
+  found behind a further word that runs its command, at any depth inside eval's or rtk's text
+  (`rereadCommands` hands down who handed the text over): `eval "noglob $(echo git merge x)"`,
+  the same behind `nocorrect`, `-` and `coproc`, with backquotes, and
+  `eval "noglob $'git' merge x"` each merged in zsh 5.9 with the first word of eval's text read
+  as `noglob` and the word behind it as a program nobody holds, and
+  `rtk summary builtin command "$(echo git merge x)"` merged in both shells. rtk's shell has no
+  `noglob`, `nocorrect`, `-` or `coproc`, so `rtk err noglob "$(echo git merge x)"` merged in
+  neither shell; it is held all the same, as `rtk err noglob git merge x` is judged. The eval or
+  rtk command that hands the text over is the one held and quoted. This newly holds a worked out
+  program behind such a word where the text names git and holds no move
+  (`eval "noglob $(which git) status"`), told to write the command plainly. The same word
+  with no eval or rtk around it is read as before: `noglob "$(echo git merge x)"` is one word to
+  zsh, which finds no program of that name.
+- **git straight after a `$` name names git.** The guard reads a call, and the text eval or rtk
+  hands on, only where it names git, and it looked for the word with a word boundary. A digit or
+  a letter before `g` is none. `eval "$1git merge x"`, `eval '$1git merge x'`,
+  `rtk err '$1git' merge x` and `builtin eval -- "$1git merge x"` merged in zsh 5.9 and bash 3.2:
+  `$1` is empty in a call that sets no positional parameter, so the shell runs git. And
+  `d=\$; eval eval "$d'git' merge x"`, `d=\$; eval "eval $d'git' merge x"`,
+  `d=\$; rtk err eval "$d'git' merge x"` and `d=\$; rtk err rtk err "$d'git'" merge x` merged in
+  both: mod-kit hands `$d'git'` on to the inner eval or rtk as `$dgit`, text that showed no word
+  git and was not read again. Two tests now (`namesGit`, `wordsNameGit`). A call's own text, and
+  a shell alias's, names git where the word stands alone or straight after a positional
+  parameter (`$1git`, `$10git`); the call still shows its quotes, so a name alone is not taken
+  there (the next item says what else is) and `eval "$digit"` runs. Text put together from words mod-kit read names git where the word
+  stands straight after any `$` name, at whatever depth of eval or rtk, since those words show
+  no quote any more; its first word then holds a `$` and is held as a word the shell works out.
+  `eval "$1"`, `eval "$@"`, `rtk err "$1"`, `eval 'eval $CMD; git status'` and
+  `eval "rtk err $TEST_CMD && git status"` run as before. Newly held and no move:
+  `eval "$1git status"`, and an eval or rtk whose text begins with a `$` name ending in those
+  three letters, in a call that names git somewhere else (`eval "$digit" && git status`,
+  `eval "eval $digit; git status"`): the words mod-kit hands on do not show whether a quote
+  stood before the letters, so the guard cannot tell `$digit` from `$di'git'` there.
+- **zsh's flags, subscripts and modifiers on a parameter are part of it.** zsh reads a
+  parameter written without braces together with a flag before its name (`$=1`, `$~1`, `$^1`,
+  doubled or together), a subscript after it (`$x[1]`) and modifiers after that (`$1:l`,
+  `$x:t:r`, `$1:s/a/b/`), so with the value empty the text that follows is the word. zsh 5.9
+  prints `true` for `"$=1true"`, `"$1:ltrue"`, `"$x[1]:ltrue"`, `"$*:ltrue"`,
+  `"$1:s/a/b c/:ltrue"`, `"$1:sxaxbxtrue"` and `"$?:s/0//:ltrue"`; bash 3.2 keeps each as text.
+  `eval "$1:lgit merge x"`, `eval "$=1git merge x"`, `rtk err "$1:lgit merge x"` and
+  `d=\$; eval eval "$d:l'git' merge x"` ran, as on main (not run with real git; zsh is the
+  shell a Bash call runs). Both tests now take git after `$`, any of the flags `=`, `~` and `^`,
+  then a positional parameter, a parameter the shell sets (`$*`, `$@`, `$#`, `$?`, `$$`, `$!`,
+  `$-`) or a name of ASCII letters, digits and underscores, then some of zsh's subscripts and
+  modifiers, not all of them: a subscript that holds no `]` (`[1]`, `[1,2]`, `[(r)a]`), and
+  modifiers that are each a colon and letters, digits or `&` (`:l`, `:h2`, `:t:r`, `:F:2:l`) or
+  a swap of text (`:s`, `:gs`) whose halves one character parts, any but one outside the Basic
+  Multilingual Plane, with no backslash before that character, and which holds no line break,
+  carriage return or Unicode line or paragraph separator (the pattern's `.`) and may hold a
+  blank. The sixth
+  review found four kinds zsh also takes as part of the parameter that the two tests do not, 27
+  of its 86 forms, each of which runs at main too and is left to issue #4041: a swap that quotes
+  its delimiter with a backslash (`$1:s/a\/b/c/:lgit`), a subscript that holds brackets
+  (`$x[(r)[ab]]:lgit`, `$x[y[1]]:lgit`, `$x[\]]:lgit`), `:F` or `:W` with a delimiter other
+  than a colon or with more than letters and digits between its colons (`$1:F(2)lgit`,
+  `$1:W,x,lgit`, `$1:F:1+1:lgit`), and `f` or `w` straight before a swap (`$1:fs/a/b/:lgit`).
+  The seventh review found a fifth, also left to issue #4041 and also run at main: a swap with
+  a line break in either half or as its delimiter (`eval "$1:s/a/b<line break>c/:lgit merge
+  x"`), which the pattern's `.` does not take. The seventh review printed one example of each
+  of the five with zsh 5.9, glued to the word `true`, and zsh printed `true` alone each time;
+  for the rest of the 27 it is zsh's manual and source, not a print. The eighth review found
+  more, also left to issue #4041 and also run at main: a `g` doubled before a swap
+  (`$1:ggs/a/b/:lgit`), a name with a letter outside ASCII (`$é:lgit`; JavaScript's `\w` is
+  ASCII, zsh's names are not), a swap parted by a character outside the Basic Multilingual
+  Plane, as most emoji are (the pattern's `(.)` takes one UTF-16 unit; a delimiter inside the
+  plane, U+2705 among them, is read), and a swap that holds a carriage return or a Unicode line
+  or paragraph separator, none of which is a line break to zsh. zsh 5.9 printed `true` alone
+  for an example of each, the paragraph separator in fix round 8. These are kinds found so far,
+  not a full list. Each runs where a letter or a digit of a modifier stands straight before the word
+  (`:lgit`); with the word straight after a bracket or a delimiter instead, the text names git
+  as written and the command is held, for the `$` in its first word. In a
+  call's own text a name counts only with a subscript or a modifier after it, so `$digit`
+  stays a name. `${...}git` needed nothing: the word follows a brace, which is a word boundary,
+  whatever the braces hold (`${=1}`, `${(z)1}`, `${1:l}`). Not taken: the flags that count
+  (`$#1git`, `$+1git`), after which zsh prints a digit before the word; and a modifier outside
+  braces that follow a name (`${x}:lgit`), which zsh keeps as text. Newly held and no move:
+  `eval "$1:lgit status"`, and an eval or rtk whose text begins with a `$` name, a colon and a
+  word ending in those three letters (`eval "$x:legit"`, whose refusal says the text names git,
+  which it does not: zsh runs `egit` there); `eval "$HOME/bin/legit"`,
+  `eval "$PATH:/opt/legit/bin/tool"` and `eval "$TOOL --count=$digit"` run.
+- **A git alias is read from git, then judged like the command it stands for.** mod-kit reads
+  `git mg feat` rightly as git with the first word `mg`; only git's settings say `mg` is merge.
+  For a first word the guard does not know as a command git ships (`mayBeAlias`: git runs its own
+  command before an alias of the same name, measured with `git -c alias.status=version status`;
+  the list holds every command git 2.51.1 ships, `git --list-cmds=main,nohelpers`, 167 names, but
+  `symbolic-ref`, a word the check that no mod keeps its own branch reader forbids in a mod's
+  code and that is not gone around; a row pins both sides against the measured list, and a
+  refusal says of a word only that the guard does not know it), `aliasRead` asks
+  `git -C <checkout> config --get alias.<word>`: exit 0 with the value, exit 1 and no message for no
+  alias, anything else held. It asks at the top of the checkout the command runs in, where the
+  move is judged, since one checkout has one set of settings and the folder as written may name
+  none on disk (`git -C "$PWD" mg feat` was asked about in `<folder>/$PWD`, and held only because
+  real git fails there). The value is split as git splits it (`splitAlias`, git's own
+  split_cmdline rules), put in the word's place and read by `$.modkit.git` again, five names deep
+  at most. A move is then judged by the same code as the move written alone, and quoted as the
+  session wrote it. One more read of git for each such word; a word in the list of git's own
+  commands costs none, and a name missing from that list costs one question, never a wrong answer.
+- **Where the alias cannot be known, the word is held**, with the way on (run the command under
+  git's own name) and nothing asked of Dan: `-c`, `--config-env`, a `GIT_CONFIG` variable,
+  `HOME` or `XDG_CONFIG_HOME` on the command, which each ran a merge through an alias when
+  measured or change which settings git reads (the two folders are where git looks for the
+  person's settings; a `-c` or `--config-env=` setting holds only where it names an alias, a
+  settings file to read in, git's help, a program for git to run, or is not written out in full:
+  `-c color.ui=never` can make no alias, so the word is asked about as it is without it); a
+  repository named apart; a
+  folder that cannot be followed; a command before it on the line that is not `cd`, a read or a
+  restore of named paths, since
+  `git config alias.zz merge; git zz feat` ran the merge; git failing to answer; a value git
+  cannot split. A shell alias (`!`) whose text holds a git move is held too, because the shell
+  reads that text for itself; one whose text holds none runs. This newly holds a word that is no
+  alias in those same places (`npm test && git lfs pull`), told to run on its own. So is the one
+  command of git's own outside the list (`git fetch origin && git symbolic-ref
+  refs/remotes/origin/HEAD`) and any command a later git adds. After a command that is no read
+  the refusal says the guard does not know the word and could not ask git about it there, never
+  that the earlier command "may change what git takes the word to mean", which is false of a
+  command git ships, whose meaning nothing can change; a row drives every one of the 167 names
+  through `npm test && git <name>` and fails on that sentence.
+- **A write through a redirect before an alias word holds it.** `printf '[alias]\n\tzz =
+  merge\n' >> .git/config && git zz feat` and `cat alt.cfg >> .git/config; git xm feat` merged in
+  zsh 5.9 and bash 3.2: printf and cat count as reads, and git asked about the word before the
+  line runs answers before the line has made the alias. For a word that may be an alias, a command
+  before it that writes a file through a redirect (`writesThroughRedirect`: `>`, `>>`, `>|`,
+  `&>`, `&>>`, `>&`, `>>&`, `<>` naming a file, and each with the `!` or `|` zsh takes after
+  it; with real git `echo '[alias] zz = merge' >>& .git/config; git zz feat` makes the alias and
+  merges in zsh 5.9) counts as a command after which git cannot be asked; a
+  descriptor copied onto another (`2>&1`, `>&2`) and a write to `/dev/null`, `/dev/stdout`,
+  `/dev/stderr` or `/dev/tty` do not. A move, and a command of git's own, after such a write are
+  judged as before. Measured over 82 ordinary commands and twenty more with a redirect in them:
+  none of the 82 and seven of the twenty are newly held, each an alias or a word outside the
+  list right after a file is written (`echo done > log.txt && git lg`,
+  `git log --oneline > /tmp/log.txt; git st`, `echo done > log.txt && git lfs pull`), each told
+  to run on its own.
+- **More than one `-C` before an alias word holds it.** git reads each `-C` from the one before
+  it, so `git -C sub -C .. mg feat` runs in the checkout and merged through the alias (git
+  2.51.1), where a reading of the last folder alone finds no checkout to ask in. An alias word
+  behind two or more `-C` is held, told to write one `-C` with the folder written out.
+- **A setting that names a program for git to run holds the command, whatever its word.** git
+  runs the value of some settings as a program or a shell line (`core.fsmonitor` on any read of
+  the index, `core.pager`, `core.editor`, `core.hooksPath`, `core.sshCommand`,
+  `credential.helper`, `diff.external` and the rest of `PROGRAM_SETTINGS`, with the `pager` and
+  `sendemail` sections whole), from commands that are no move, and hands a setting given with
+  `-c` or `--config-env` on to every git that program starts. So
+  `git -c core.fsmonitor='git merge x' status` lands a merge, and the merge's own git starts the
+  program again without end. The list is read from `git help config` and from the manuals of the
+  tools that run as git commands, which keep their settings in the same place: `svn.authorsProg`
+  (git svn runs the file), `git-p4.port` (p4 takes a port written `rsh:<command>` as a command
+  to run), `instaweb.modulePath` (a folder Apache loads code from), `help.browser`,
+  `mergetool.<tool>.layout` (git's vimdiff tool builds a line from it that a shell evaluates,
+  which is what the refusal says of it, since a layout names no program),
+  and, with no manual on this Mac to read them from, git lfs's `lfs.customtransfer.<name>.path`
+  and `lfs.extension.<name>.clean` and `.smudge`, and `hook.<name>.command`, which a later git
+  runs as a hook. Two rules (`plain` in `givesGitSettings`, and `givesGitProgram`).
+  Before a word the guard does not know, such a setting holds the command whatever the program
+  is. Before any word, git's own included, it holds where what it names holds git in any capitals,
+  holds a value a shell fills in or works out, or names a variable the command does not set
+  (`--config-env=core.pager=PAGER`), and so does a setting whose own name cannot be read
+  (`-c "$SETTING"`); the same in the text eval runs and in a shell alias. It reads none of this
+  where the first point of "Seen and left" says nothing is read. A program written out
+  that names no git runs before a word of git's own, as it does from git's files:
+  `git -c core.pager=cat log`, `git -c core.editor=true commit --amend`. This newly holds, against
+  main, each told to run without the setting: a helper, hooks folder, filter or key file whose
+  name holds the word git (`git -c credential.helper='!gh auth git-credential' fetch`,
+  `git -c core.hooksPath=.git/hooks commit`,
+  `git -c credential.helper=/usr/local/share/gcm-core/git-credential-manager fetch`,
+  `git -c filter.lfs.smudge="git-lfs smudge --skip -- %f" fetch`,
+  `git -c core.sshCommand="ssh -i ~/.ssh/git" fetch`); a pager whose pattern holds `--git`
+  (`git -c core.pager="less -p '^(commit|diff --git)'" log -p`); a value a shell fills in
+  (`git -c core.sshCommand="ssh -i $HOME/.ssh/id_ed25519" fetch`,
+  `git -c core.hooksPath="$PWD/hooks" commit`, `git -c core.editor="$EDITOR" commit`, a helper
+  that holds `$TOKEN` or `$@`). A setting's own name is not searched for the word: git runs no
+  part of a name, so `git -c filter.git-crypt.smudge=cat status`,
+  `git -c diff.git-crypt.textconv=cat diff` and
+  `git -c credential.https://git.example.com.helper=store fetch` run, and
+  `git -c filter.git-crypt.smudge='git-crypt smudge' status` is held for its value.
+- **A setting that holds an address is judged by the address.** `remote.<name>.url`,
+  `remote.<name>.pushurl`, `submodule.<name>.url`, and `url.<address>.insteadOf` and
+  `.pushInsteadOf`, which carry the address in their middle part (`ADDRESS_SETTINGS`), name no
+  program by themselves, and nearly every GitHub address holds the word git, so alone they are
+  not searched for it. One is held where the address holds `::`, which is how an address names a
+  program for git to run (`ext::<command>`, and any `<transport>::<address>`, which runs
+  `git remote-<transport>`), where it holds a value a shell fills in, or sits in a variable the
+  command does not set, and the refusal says it names an address, with a way on that speaks of
+  no command the setting was to run. The `::` of an IPv6 address
+  in square brackets is not counted (`https://[2001:db8::1]/repo.git`, `ssh://[::1]/x`): git
+  reads a transport's name only before a `::` at the start of the whole address, so as written
+  such an address names none. A zone is a network interface's name and may hold a dash or a dot
+  (`[fe80::1%br-lan]`, `[fe80::1%eth0.100]`). The brackets can still hide a `::` from this rule
+  where a `url.` setting whose base is `ext` puts the transport's name in front of them
+  (`-c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] <command>'`): by git's manual and
+  source (git-remote-ext(1), `builtin/remote-ext.c`) the ext helper drops a first piece that
+  begins `%G` or `%V`, so its command is what follows the bracket (the sixth review's reading,
+  not run with real git). That base is therefore one of the things an address that holds git is
+  held beside (the next point). A
+  `::` anywhere else stays held, since a `url.` setting can put the transport's name in front
+  of it (`-c url.ext.insteadOf=q/ -c remote.o.url='q/::<command>'`); that still holds a `::`
+  in a path (`https://host/ns::name.git`), which names no program.
+  `git -c url."https://github.com/".insteadOf="git@github.com:" fetch`,
+  `git -c remote.origin.url=https://github.com/o/r.git fetch origin`, an `ssh://`, a
+  `git@host:` and a file path address run, as on main. A `url.` setting with a value filled in
+  (`url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf`) is held as an address the
+  guard could not read all of. Before a word the guard does not know each is held as a setting
+  not written out in full, as before.
+- **An address that holds git is held beside what has git run a program for an address.** Alone,
+  git takes an address with no transport in front as a path or a host
+  (`git -c remote.o.url='marker merge x' fetch o` is "does not appear to be a git repository",
+  git 2.51.1). It runs the same address as a command where the remote's helper is ext and the
+  ext transport is allowed:
+  `git -c protocol.ext.allow=always -c remote.o.vcs=ext -c remote.o.url='<program> <words>' fetch o`,
+  the same with `pushurl` on a push, and
+  `git -c protocol.ext.allow=always -c url.ext:.insteadOf=e -c remote.o.url='e:<program> <words>' fetch o`
+  (measured with a program that writes one line and calls no git; never with a value that calls
+  git). So an address setting whose address holds the word git, in any capitals, is held where
+  the same command also gives one of four things, and the refusal names which:
+  `remote.<name>.vcs`; the ext transport allowed by a setting, which is `protocol.ext.allow` or
+  `protocol.allow` (the setting for every transport with none of its own) set to `always` or
+  `user`, or to a value the guard could not read; the ext transport allowed by
+  `GIT_ALLOW_PROTOCOL=` written in front of the command (with the limits the first point of
+  "Seen and left" names), where its list, parted by colons, holds
+  `ext` in any capitals or is a value the guard could not read (git(1): the listed transports
+  are allowed "overriding any existing configuration"; counted since fix round 6, and read
+  only where no setting on the command already counts, so it holds more and lets nothing run);
+  or a `url.<base>.insteadOf` or
+  `.pushInsteadOf` whose base is `ext` alone or begins `ext:`, in any capitals (`ext` alone
+  since fix round 6: the address can supply the `::` from inside square brackets, as the point
+  above says, so `GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c
+  remote.o.url='x[::%Gr.git] git merge x' fetch o` is held, with the transport allowed on the
+  command, through the environment or not at all; a base that only holds those letters,
+  `url.extra.insteadOf`, counts for nothing). `remote.<name>.vcs` itself is held whatever its
+  value: git runs `git-remote-<value>` and hands it the remote's address. Only the ext
+  transport runs an address as a command, so nothing else counts: the rule first counted any
+  `protocol.<name>.allow` and any setting holding `ext:` or `fd:`, which held ordinary lines
+  and told them git might run their address as a command
+  (`git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update`,
+  `git -c protocol.ssh.allow=always -c remote.origin.url=ssh://git@github.com/o/r.git fetch
+  origin`, `git -c protocol.http.allow=never -c remote.origin.url=https://example.com/r.git
+  ls-remote origin`). Those run now, as do the file, ssh, http and https transports allowed or
+  not, the ext transport set to `never`, and an `ext:` or `fd:` in a setting that puts no ext
+  address in front of another (`-c core.sshCommand=ext:`, `-c http.proxy=fd:3`,
+  `-c url.fd:.insteadOf=e`, `-c url.e.insteadOf=ext:`, each beside an address that holds git;
+  the fd transport takes file descriptors and runs no program). An ordinary address beside the
+  ext transport allowed is still held (`git -c protocol.ext.allow=always -c
+  submodule.lib.url=/srv/git/lib.git submodule update`, and the same behind
+  `GIT_ALLOW_PROTOCOL=ext`), told to run without the setting. A `GIT_ALLOW_PROTOCOL` that lists
+  no ext (`file:https`), and one that lists ext beside an address with no git or beside no
+  address setting (`GIT_ALLOW_PROTOCOL=ext git fetch origin`), hold nothing. With
+  none of the four on the command, `git -c remote.origin.url='git merge x' status` and the
+  same in `pushurl`, `url.x.insteadOf` and `url.x.pushInsteadOf` run: git reads the value as a
+  path there, unless git's own files or the environment already name the ext helper for that
+  remote and allow the transport, which no reading here sees.
+- **A command the guard did not read into is not called a move.** A command found in a shell
+  alias's text, or in eval's, that is wrapped deeper than the guard reads, or whose text eval
+  or rtk hands to a shell behind a word it cannot read, was told it "holds a git command that
+  may move committed work" (`eval eval eval eval eval eval eval "git status"`, and an alias
+  `!eval "$(git rev-parse --show-toplevel)/run.sh"`). The guard established neither. The
+  refusal now says the command names git inside more commands that each run the next than the
+  guard reads, or gives the words the same text gets typed with no alias (`textUnread`), and
+  that the guard could not read which command it is. A move the guard did read is still called
+  one.
+- **What the rule for a program setting does not read.** A form of this
+  kind is never tried with real git and a value that runs git: the program is a script that
+  writes one line and calls nothing. Not read: what the program does
+  (`-c core.fsmonitor=./merge.sh`, a hooks folder whose hook merges, a word that spells git with
+  quotes inside it), a transport the setting only allows
+  (`git -c protocol.ext.allow=always fetch "ext::git merge x"`), a settings file read in with
+  `-c include.path=` before a word of git's own, a program setting of a tool the list does not
+  know (before `lfs`, `annex` or any third party word, `lfs.standalonetransferagent` runs), and
+  the same settings by another door: in git's files, written there earlier on the line
+  (`git config core.fsmonitor 'git merge x'; git status`), or given through the environment
+  (`GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_CONFIG_COUNT=1` with `GIT_CONFIG_KEY_0` and
+  `GIT_CONFIG_VALUE_0`, `GIT_CONFIG_PARAMETERS`). Each of those runs on main too. Before a word
+  the guard does not know, a `GIT_CONFIG` variable holds the command.
+- **`help.autocorrect`** was measured running none of `merg`, `statu` and `rebas`, and is not read.
+- **Seen and left.** Each of these runs with nothing asked at this head and also on main for the
+  plain command, so it belongs to the reading the mods share and not to the second reading built
+  here. Where nothing else is said, it landed a merge when measured with git 2.51.1 under zsh 5.9
+  or bash 3.2:
+  - spellings that leave the rest of a command unread, found so far and not a full list, here
+    and on main. mod-kit's reader reads nothing a git command holds after `--config-env` or
+    `--attr-source` written with its value as a second word, for the values the points on those
+    two options below name as leaving the rest unread (#4120). A value that begins with a dash
+    the reader reads past, as one more option (`git --attr-source -x merge x` and
+    `git --config-env -x merge x` are held); the points on those two options name the forms
+    where the command runs all the same, and the `--config-env` point names more values that
+    hold the command. "A two word `--config-env` or `--attr-source`" in this record means
+    one with a value those points name as leaving the rest unread. It takes a word in front
+    of a command for a setting only where it is a name, an ASCII letter or underscore and then
+    ASCII letters, digits or underscores, followed by `=`; zsh takes more, and the reader takes
+    such a word for the command and reads nothing behind it: `NAME+=value` (#4149),
+    `NAME[1]=value`, a name with a letter outside ASCII (`é=1`) and a positional name (`1=x`),
+    in front of the command or in the text eval or rtk hands over. More kinds ran with nothing
+    asked here and on main in the test engine (the tenth and eleventh reviews, fix rounds 10
+    and 11). Each is named by the forms measured, and nothing beyond those forms was measured:
+    a setting word whose value holds a blank, in the forms the setting words point below lists
+    (`FOO=(a b) git merge x`, `FOO=${X:-a b} git merge x`); behind `env` or `sudo`, a setting
+    word the reader's pattern does not take (`env a.b=1`, `env a-b=1`, `sudo a.b=1`,
+    `sudo a-b=1`, `sudo FOO+=x`, and `sudo a.b=1` after `-u root` or after `-E A=1`, each
+    before `git merge x`; `env A=1`, `sudo A=1` and a plain `sudo` were held); zsh's short
+    loops and `if` (`if [[ -n 1 ]] git merge x`, `if [[ -n 1 ]] then git merge x; fi`,
+    `while [[ -z $done ]] { git merge x; done=1 }`,
+    `while [[ -z $done ]] do git merge x; done=1; done`,
+    `until [[ -n $done ]] { git merge x; done=1 }` and
+    `until [[ -n $done ]] do git merge x; done=1; done`, and `if [[ -n 1 ]] { git merge x }`
+    followed by `; true`, a line break, a comment (`# c`), `else { true }` or
+    `elif [[ -n 1 ]] { true } else { true }`; with `;` before `then` or `do`, and
+    `if (( 1 )) git merge x`, they were held); one of these in front of git: `xcrun`,
+    `lockf /tmp/l`, `sandbox-exec -n no-network`, `taskpolicy -b`, `direnv exec .`,
+    `mise exec --`, `op run --`, `watch -n1`, `npx` and `ssh localhost`
+    (`lockf /tmp/l git merge x`); and zsh's `=git` as the plain command word (`=git merge x`).
+    Behind `until ... {`, `while ... do`, `if [[ -n 1 ]] { ... }; true`, `sudo a.b=1` and each
+    of those ten programs, `git -c core.fsmonitor='git merge x' status` ran too, which this
+    branch holds alone.
+    A form this record calls held can run written after one of these, so "held" in it means
+    held with none of them before it. zsh 5.9 ran a command behind `NAME+=value` (the seventh
+    review) and, in the locale a Bash call runs in, behind a name outside ASCII and a
+    positional name (the ninth review); it ran a harmless command behind one example of each
+    of the four kinds fix round 10 named, and behind `until ... {`, `while ... do`, `lockf` and
+    `sandbox-exec` (the eleventh review). None of these words was tried with git, and `sudo`,
+    `taskpolicy`, `direnv`, `mise`, `op`, `watch`, `npx` and `ssh` were not run in a shell.
+    `if [[ -n 1 ]] { git merge x }` runs in the test engine with nothing after the closing
+    brace too. zsh 5.9 refused it as a parse error where nothing follows that brace, and where
+    `&& true`, `| cat` or `2>&1` follows it; with `; true`, a line break, a comment or an else
+    part after the brace it ran a harmless `echo` inside (the twelfth review, fix round 12).
+    `if true { git merge x }` runs in the test engine too, and zsh 5.9 refused it as a parse
+    error in every form tried, with or without something after the brace.
+  - quoting inside the word git: `g''it merge x`, `g\it merge x` and `"g"it merge x`, and with
+    them `rtk err 'g''it' merge x`, `eval 'g\it merge x'`, `eval "g'i't merge x"` and a shell
+    alias `!g\it merge x`. The guard looks for a move only in a call whose text holds the word
+    git, and such a call does not. An escape that spells git inside a `$'...'` word is the same
+    case and was not measured.
+  - a program named `git-<word>` on the PATH: `git ext x` with a `git-ext` that merges costs one
+    question to git (it is no alias) and runs. No reading here follows what a program does.
+  - a `$'...'` word in the plain command (`$'git' merge x`, `git $'merge' x`, zsh's
+    `noglob $'git' merge x`), and zsh's `{git merge x}` with no space after the brace.
+  - two `-C` on the move itself (`git -C sub -C .. merge x`): the guard places a move by the
+    last `-C` alone. mod-kit gives the folder the chain leads to (#3398) and the guard has not
+    been moved to it.
+  - zsh's `repeat 1 git merge x`, and `script -q /dev/null git merge x`.
+  - git's own low level commands that move work (`git merge-octopus x`, `git merge-recursive`,
+    `git subtree pull`, `git read-tree -m -u`, `git checkout-index`) are not read as moves, here
+    or on main. They run after a command that is no read as they do alone. What each brings in
+    was not measured.
+  - `--config-env` and its value written as two words (`git --config-env alias.zz=ZZ zz x`):
+    git takes the alias (measured with `ZZ=version`, which printed git's version; the merge
+    itself was not run), and mod-kit's git reader takes the value for the
+    command's first word, so neither the alias nor a plain move behind it is read. The reach is
+    wider than an alias (the seventh review): no setting written after that spelling is read,
+    so `git --config-env x.y=Z -c remote.o.url='ext::git merge x' fetch o` and the same before
+    `-c remote.o.vcs=ext` run, where the one word `--config-env=x.y=Z` holds them, and so does
+    `GIT_ALLOW_PROTOCOL=ext X='x[' git --config-env url.ext.insteadOf=X -c
+    remote.o.url='x[::%Gr.git] git merge x' fetch o`. The first two word setting itself is
+    read where no two word `--attr-source` stands before it, with or without a setting after it
+    (with the address setting before it, that form is held); a second one is not. A plain
+    move written after it runs too (`git --config-env x.y=Z merge x`), where the one word `--config-env=x.y=Z` holds it. Main
+    runs each too. Issue #4120 holds it. The values measured leaving the rest unread, each
+    with `merge x` after it, here and on main (fix round 11): `x.y=Z`, `X.Y=Z`, `1.y=Z`,
+    `x.y=$Z`, `'x.y=Z'`, `x.y\=Z` and an empty word. Held at this head, each with `merge x`
+    straight after it: a value that begins with a dash (`-x`, `-X`, `-`, `-x.y=Z`, `--`, `-c`,
+    `-C`, `'-x'`), which the reader reads past; one that begins with `$` or a backquote, quoted
+    or not (`$X`, `"$X"`, `$'-x'`, `$'x.y=Z'`, `$(echo x.y=Z)`, `$(echo a b)`, `${X:-x.y=Z}`,
+    `` `echo x.y=Z` ``, `$((1 + 2))`), whose setting the guard cannot read; and a plain word
+    (`xy`, `HEAD`, `merge`). Main holds `-x`, `-X`, `-`, `-x.y=Z`, `--`, `'-x'` and `merge`
+    there, and runs the others. Run here and on main: `stash` as the value
+    (`git --config-env stash merge x`), and three forms where a later word stands before the
+    move: `git --config-env -x --config-env x.y=Z merge x` (past `-x` the reader meets a second
+    two word `--config-env`), `git --config-env -x HEAD~1 merge x` and
+    `git --config-env -x stash merge x`; `git --config-env -x HEAD merge x` is held here and
+    runs on main. Each value and form in these last four sentences answered the same written
+    alone, after `npm test &&` and behind `HOME=` (fix round 12). Nothing beyond these forms
+    was measured.
+  - `--attr-source` and its value written as two words (`git --attr-source HEAD merge x`),
+    found by the eighth review: mod-kit's git reader lacks it as it lacks `--config-env`. What
+    the guard does turns on the value. This is what the test engine answered at this head and
+    on main (the eleventh review, fix round 11), and nothing beyond these forms was measured.
+    - A value that begins with no dash the reader takes for git's own word, so nothing after it
+      in that git command is read as git's own options, neither a setting nor the move itself
+      (`git --attr-source HEAD -c core.fsmonitor='git merge x' status` runs). Plain words that
+      are not one of git's own commands on the guard's list (measured: `HEAD`, `main`, `a`,
+      `v1`, `feature-x`, `main-`, `FETCH-HEAD`, `symbolic-ref`, the mixed case `Merge`,
+      `Stash` and `STATUS`, and `HEAD` in quotes or with a backslash) the guard took for a git
+      word it does not know: in `git --attr-source <value> merge x` it asked git once for an
+      alias of that name and ran where there was none (and held where the alias is a move:
+      `git --attr-source mg x` with `mg` an alias of merge), and it held the command where it
+      could not ask, as behind a setting before it that it does not read in full
+      (`git -c alias.zz=merge --attr-source HEAD zz x`), after `npm test &&` or behind `HOME=`.
+      Main runs each of these. A value that
+      is one of git's own commands on that list is asked about nowhere, and the guard reads the
+      words after it as that command's words: of the 166 names, each tried as the value in two
+      forms by the eleventh review and written alone by fix round 12, 160 run in all three,
+      alone, behind a setting it does not read in full and after another command
+      (`git --attr-source stash merge x`, `git -c alias.zz=merge --attr-source stash zz x`,
+      `npm test && git --attr-source stash merge x`), and six are held in all three, here and on
+      main: `merge`, `rebase`, `pull`, `switch`, `cherry-pick` and `revert`. The other values
+      tried that begin with no dash were asked about nowhere, and each form tried with them
+      runs, here and on main: `HEAD~1`, `origin/main`, `v1.0`, `HEAD^`, `HEAD:`, `@`, `+x`,
+      `:/fix`, `refs/stash`, `stash@{0}`, a digit first (`1abc`, `2`, `1-x`), an underscore
+      (`feature_x`, `FETCH_HEAD`, `ORIG_HEAD`), an empty word (`''`, `""`), a letter outside
+      ASCII, `HEAD~1` in quotes or with a backslash, and a value the shell fills in (`$X`,
+      `"$X"`, `$(echo HEAD)`, `$(echo a b)`, `` `echo a b` ``, `$((1 + 2))`, `${X:-HEAD}`, and
+      `$(echo merge)`, which is the substitution in git's own word named below)
+      (`git -c alias.zz=merge --attr-source HEAD~1 zz x`,
+      `git --attr-source HEAD~1 -c core.fsmonitor='git merge x' status`).
+    - A value that begins with a dash the reader reads past, as one more option, so what
+      follows is read. Held at this head with `merge x` straight after it, each written alone,
+      after `npm test &&` and behind `HOME=` (fix round 12): `-x`, `-X`, `-1`, `-`, `--`,
+      `-HEAD`, `--no-pager`, `--git-dir=.git`, `--git-dir`, `--work-tree`, `-c`, and `-x` in
+      single or double quotes, after a backslash or `""`, twice, and before `-C .` or
+      `--attr-source=HEAD`; also `-x` in eval's or rtk err's text
+      (`eval "git --attr-source -x merge x"`); and with a setting before or after it
+      (`git -c alias.zz=merge --attr-source -x zz x`,
+      `git --attr-source -x -c core.fsmonitor='git merge x' status`,
+      `git --attr-source -x -c remote.o.url='ext::git merge x' fetch o`). Main holds those
+      with `-x` (also quoted, after a backslash or `""`), `-X`, `-1`, `-`, `--`, `-HEAD`,
+      `--no-pager` or `--git-dir=.git` straight before the move (and `-x -x`, `-x -C .`,
+      `-x --attr-source=HEAD`), alone, after `npm test &&` or behind `HOME=`, and runs every
+      other form here. With `-C` or `--namespace` as the value the reader takes `merge` for
+      that option's own value and `x` for git's own word: `git --attr-source -C merge x` and
+      `git --attr-source --namespace merge x` run at this head (asked once, as `x` is no alias)
+      and on main; after `npm test &&` or behind `HOME=`, where the guard cannot ask, they are
+      held here and run on main. `$'-x'` as the value (`git --attr-source $'-x' merge x`), a
+      `$'...'` word, runs here and on main, alone, after `npm test &&` and behind `HOME=`.
+      Run at this head and on main, each the same alone, after `npm test &&` and behind
+      `HOME=`: `git --attr-source -x status`, `git --attr-source -x stash`, and these, where
+      the move comes after a later word the reader takes for git's own: `-x HEAD~1 merge x`,
+      `-x $(echo merge) x` and `-x --config-env x.y=Z merge x`. Run at this head written alone
+      (asked once here) and on main, and held here after `npm test &&` or behind `HOME=`:
+      `git --attr-source -x zz x` with no alias, `git --attr-source -x HEAD merge x`, and the
+      option twice with a second value that begins with no dash
+      (`git --attr-source -x --attr-source HEAD merge x`). Real git 2.51.1 refuses such a
+      value: `git --attr-source -x check-attr -a
+      README.md` answered "bad --attr-source or GIT_ATTR_SOURCE" (the eleventh review).
+    The one word `--attr-source=HEAD` holds a move, and so do `--attr-source=-x` and every
+    other value tried in that form. A comment on issue #4120 holds it.
+  - a value the shell fills in where the text names no git: `eval "$CMD"`,
+    `eval "$(cat cmd.txt)"`, `zsh -c "$CMD"`. Where the text does name git, a `$` in a command's
+    first word is held (`eval 'g=git; $g merge x'`, `eval '${GIT:-git} merge x'`).
+  - a substitution or a value in git's own word, where the command word is git:
+    `git $(echo merge) x`, `git "$(echo merge)" x`, `git m$(echo erge) x`, the same after `-C .`,
+    in backquotes and behind `noglob`, `sub=merge; git $sub x`, `git $AL x`, `eval git "$SUB" x`,
+    `eval "git $(echo merge) x"`, `eval "git m$(echo erge) x"` and
+    `rtk err git '$(echo merge)' x`. The hold on a worked out word is for a command's first
+    word, and the guard does not know git's word here, so it finds no move. Main runs each too.
+  - a command word that does not spell git: `eval "g$(echo it) merge x"` (the text names git
+    nowhere), bash's `{git,merge,x}` with eval or without, zsh's `eval "=git merge x"`,
+    `eval "/usr/bin/gi[t] merge x # git"`, and `GIT merge x` and `Git merge x` on a disk that
+    takes capitals and small letters as one. Main runs each too.
+  - an alias made on the same line by a read's own option, with no redirect:
+    `uniq alt.cfg .git/config && git xm x`, `sort -r -o .git/config alt.cfg && git xm x`,
+    `git log -1 --format='[alias]%n%x09zz = merge' --output=.git/config && git zz x` and the same
+    with `git show -s`. Each of uniq, sort and git log counts as a read. Main runs each too.
+  - `HOME` assigned as a command of its own: `HOME=$PWD/h; git xm x`, the same with `&&`, and
+    before `git -C . xm x`. The shell has HOME exported already, so git reads the new home.
+    `export HOME=...; git xm x` and `HOME=... git xm x` are held. Main runs each too.
+  - git's help correcting a near name from git's settings: `git mrege x` where
+    `help.autocorrect` is `immediate` in git's files. The guard asks for an alias of that name,
+    finds none, and the command runs. Given with `-c` the setting holds the command
+    (`git -c help.autocorrect=immediate mrege x` merged in both shells). Main runs it too.
+  - a shell alias (`!`) whose text begins with or holds a substitution:
+    `shz = !$(echo git merge x)` and `shw = !c$(echo ommand) git merge x`. The hold on a worked
+    out word is for the text eval or rtk hands over inside such an alias
+    (`!eval "$(echo git merge x)"` is held). Main runs both too.
+  - a command substitution standing for the command with no eval or rtk around it:
+    `noglob $(echo git merge x)` with no quotes, which zsh 5.9 splits into words and merged
+    (measured with real git). The hold on a worked out word is for text eval or rtk hands to a
+    shell.
+  - a redirect before the command word of the plain command (`>out git merge x`,
+    `noglob 2>&1 git merge x`), which waits for pull request 3737. In the text eval or rtk hands
+    to a shell it is held.
+  - a value that is no command word and makes one in the text eval or rtk runs:
+    `s=\;; eval "true $s git merge x"`, `eval "true ${nope:-;} git merge x"`,
+    `eval "true $(echo \;) git merge x"`, `s='&&'; eval "true $s git merge x"`,
+    `s=\;; rtk err "true $s git merge x"`, `s=\;; rtk err true $s git merge x` and
+    `o=\(; eval "echo \$$o git merge x)"` (14 such forms landed in both shells when the fourth
+    review measured them). The guard reads `true $s git merge x` as one command whose word is
+    `true`, and the hold on a worked out word is for a command's first word. Main runs each too.
+  - a process substitution the text sources: `eval "source <(echo git merge x)"`. The guard
+    reads the words inside as echo's. Main runs it too.
+  - a helper reached by an address that is no setting's value, or by the address's own scheme:
+    `git -c protocol.ext.allow=always -c url.ext:.insteadOf=e fetch 'e:git merge x'`, where the
+    address is fetch's own word (not run with real git), and `git -c remote.o.url=foo://x fetch
+    o`, which runs a program named `git-remote-foo` from the PATH. Main runs each too.
+  - the ext transport allowed and named through the environment or a file read in, beside an
+    address with git on the command, where no `GIT_ALLOW_PROTOCOL` stands in front of the
+    command itself: `export GIT_ALLOW_PROTOCOL=ext;` earlier on the line, or
+    `GIT_CONFIG_COUNT=2` with `GIT_CONFIG_KEY_0=remote.o.vcs`, `GIT_CONFIG_VALUE_0=ext`,
+    `GIT_CONFIG_KEY_1=protocol.ext.allow` and `GIT_CONFIG_VALUE_1=always`, before
+    `git -c remote.o.url='git merge x' fetch o`; the same with `url.ext:.insteadOf` in the
+    variable or with `GIT_CONFIG_PARAMETERS`, `-c include.path=<file>` and
+    `GIT_CONFIG_GLOBAL=<file>`. The address rule reads the command's own `-c` and
+    `--config-env` settings and, since fix round 6, a `GIT_ALLOW_PROTOCOL=` written in front of
+    the command, so each of these is held where that variable lists ext there (with the limits
+    the first point of this list names); the other variables and a file read in are the doors
+    named above for a program setting. From git's manuals, not run with real git. Main runs
+    each too.
+  - the setting words of the first point, by example: `FOO+=x git merge x`,
+    `GIT_ALLOW_PROTOCOL+=ext git -c remote.o.url='git merge x' fetch o`,
+    `GIT_ALLOW_PROTOCOL=ext FOO+=x git -c remote.o.url='git merge x' fetch o`,
+    `eval "FOO+=x git merge x"`, `é=1 git merge x` and `1=x git merge x`. zsh and bash run the
+    command with an appended value (printed for a variable of a neutral name in zsh 5.9 and
+    bash 3.2). A command after such a word on the line is read (`FOO+=x; git merge x` is held).
+    The seventh review found the two `GIT_ALLOW_PROTOCOL+=` forms and read them as the variable
+    going unread; the eighth found the command goes unread, and the ninth the names outside
+    ASCII and the positional ones. Main runs each too. A value that holds a blank, each before
+    `git merge x`, in the test engine here and on main (the tenth and eleventh reviews, fix
+    rounds 10 and 11): ran with `FOO=(a b)`, `FOO+=(a b)`, `FOO=( )`, `FOO=(-a b)`,
+    `FOO=(1 2)`, `Foo=(a b)`, `FOO=(a $(echo b c))`, ``FOO=(`echo a` b)``, `FOO=${X:-a b}`,
+    `FOO=${X:+a b}`, `FOO=$[1 + 2]`, `FOO=<(echo a b)`, `FOO=a{b, c}`, `FOO=(a b)` with a tab
+    or a line break for the blank, `FOO=(a b) BAR=(c d)`, and `FOO=(a b)` in eval's text; held
+    with `FOO='a b'`, `FOO="a b"`, `FOO=$'a b'`, `FOO=a\ b`, `FOO=$(echo a b)`,
+    ``FOO=`echo a b` ``, `FOO=$((1 + 2))`, `FOO=()`, `FOO=("a b")`, `FOO=(a\ b)`,
+    `FOO=($(echo a b))`, `FOO=${X:-"a b"}`, `FOO=${X:-a\ b}`, `FOO=${X:-$(echo a b)}` and
+    `FOO=${X:-$((1 + 2))}`, and with `FOO=(a b);` as a command of its own before the move.
+    Outside eval, every form that ran holds a blank, tab or line break in the setting word's
+    value that is not inside quotes, `$(...)`, backquotes or `$((...))` and not after a
+    backslash, and no form held holds one but the last; nothing beyond these forms was
+    measured.
+  - a setting given through clone's own option: `git clone -c core.sshCommand='git merge x'
+    ssh://h/r d`, `git clone --config core.fsmonitor=...` and
+    `git clone -c remote.origin.vcs=ext ...`. The guard reads the settings before git's word,
+    and clone's `-c` comes after it (git-clone(1): the setting takes effect once the new
+    repository is made, before it fetches). Not run with real git. Main runs each too.
+  - an ext address in a setting the list of address settings lacks: `branch.<name>.remote`,
+    `branch.<name>.pushRemote` and `remote.pushDefault` holding `ext::<command>`. That git
+    takes an address there is from its manual and its source, not from a run. Main runs each
+    too.
+  - the word after a positional parameter typed plainly or in text handed to a shell by name:
+    `$1git merge x` as the command itself, `sh -c '$1git merge x'`, `bash <<< '$1git merge x'`
+    and `source /dev/stdin <<< '$1git merge x'`, and the same with zsh's flags and modifiers
+    (`$1:lgit merge x`). The reading of git after a parameter is for the text eval or rtk hands
+    over. `sh -c 'git merge x'` is held. Main runs each too.
+  - letters of the word parted by a parameter: `eval "g$1it merge x"`, `eval "gi${x}t merge x"`,
+    `eval "$1g$1i$1t merge x"`. The text holds the word git nowhere, as with quotes inside the
+    word. Not run with real git; zsh 5.9 fills an unset parameter in as nothing. Main runs each
+    too.
+  - git after a parameter written in a way the guard does not read, in the text eval or rtk
+    hands over (the kinds named under "zsh's flags, subscripts and modifiers" above, found so
+    far and not a full list): `eval "$1:s/a\/b/c/:lgit merge x"`,
+    `eval "$x[(r)[ab]]:lgit merge x"`, `eval "$1:F(2)lgit merge x"`,
+    `eval "$1:fs/a/b/:lgit merge x"`, a swap with a line break in it
+    (`eval "$1:s/a/b<line break>c/:lgit merge x"`), `eval "$1:ggs/a/b/:lgit merge x"`, a name
+    with a letter outside ASCII (`eval "$é:lgit merge x"`), and a swap parted by an emoji
+    outside the Basic Multilingual Plane or holding a carriage return or a Unicode line or
+    paragraph separator. Each runs where a letter or a digit of a modifier stands straight
+    before the word; with the word straight after a bracket or a delimiter the command is held, for the
+    `$` in its first word. zsh takes each as part of the parameter (zsh's manual and source,
+    and an example of each kind printed with zsh 5.9 by the seventh and eighth reviews and fix
+    round 8), so with the value empty the word is git; none ran in a shell with git. Main runs
+    each too.
+    Issue #4041 holds the list.
+  - a bracket that hides a `::` behind a `url.` setting git reads from somewhere other than
+    the command: `git -c remote.o.url='x[::%Gr.git] git merge x' fetch o` where git's own
+    files, or variables set before the command's own line, hold `url.ext.insteadOf=x[` and
+    allow the ext transport (with `GIT_ALLOW_PROTOCOL=ext` in front of the command it is held). By
+    git's manual and source the ext helper drops a first piece that begins `%G` or `%V` and
+    runs what follows the bracket as its command; with no such piece (`x[::] git merge x`) it
+    would ask for a program named `]`, and no such program exists on a Mac. With the
+    `url.ext` setting on the command itself, such a form is held since fix round 6 where the
+    address holds the word git and the guard reads both settings. It reads neither setting
+    where the first point of this list says nothing is read. Kinds of this form that run, as on
+    main, found so far and not a full list: the address setting written after a two word
+    `--config-env` or `--attr-source`; the `url.ext` setting written after one, where nothing
+    else the guard reads on the command allows the ext transport (`git -c
+    remote.o.url='x[::%Gr.git] git merge x' --config-env x.y=Z -c url.ext.insteadOf='x[' fetch
+    o`); and an address that spells the word with quotes inside it (`x[::%Gr.x] sh -c g"i"t%
+    merge% x`), which is a program holding no git as the rule reads it. The `--attr-source`
+    point above says where the guard holds such a form all the same. Main runs every form of
+    this item that runs here. On this branch before fix round 6 such a form ran
+    too: since the IPv6 rule with a zone of letters, and since fix round 5 with a zone that
+    holds a dash or a dot. Not run with real git.
+  The list of git's own commands is git 2.51.1's, so on an older git a name it lacks could be an
+  alias there and would not be asked about.
+
 ## Picker manners (#615), built 2026-10-04
 
 **Claude Code's own question dialog asks every question, for good** (decided with Dan on
@@ -6244,6 +7335,39 @@ Where this differs from the entries above, this wins.
   shape and never the value. The write itself (`writeWhole`) refuses any text that still carries
   one, so nothing is written and the last board stands. What the helper prints goes through the
   same check a line at a time, since the app keeps that output in a log.
+
+### Accounts hidden on one Mac (#4052), built 2026-12-01
+
+Dan: "I just don't want to see it in the window/menu bar". An account can be hidden on one Mac. It
+goes on being recorded exactly as before, and the other Mac is not told.
+
+- **One file, each Mac's own.** `~/.claude/state/account-room/hidden-accounts.json`
+  (`hiddenPath` in `hooks/store.ts`), `{"v":1,"hidden":[<account key>, ...]}`. It is in the state
+  folder because claude-sync carries no part of that folder: the mods tree, where the nicknames
+  are, is mirrored to the other Mac, and the readings repository is read by both. The keys are the
+  hashes the nicknames use, so the file holds no email. The account limits app writes it; this mod
+  only reads it (`parseHidden`), and nothing reads or writes it when a reading is recorded.
+- **One judgment of what a surface shows.** `isShown` in `hooks/board.ts`: every account but a
+  hidden one, and a hidden one all the same while it is the account in use. `shownOn(board,
+  hidden)` gives a board as a surface draws it, the board without the rows and the reset times of
+  the accounts out of sight, so the one reset time and a tile's rows and count (`tile`) are what
+  they would be if those accounts did not exist. board.json is unchanged and still holds every
+  account, which is what the Settings window lists.
+- **Two places, held together.** Dan chose, by picker on 2026-12-01, that the app applies the
+  hidden accounts itself so its list follows a switch at once, over the helper writing an already
+  filtered board with a lag. So the rule lives twice: here, and in Swift in the app's
+  `AccountLimitsCore/HiddenAccounts.swift`. `tests/shown-cases.ts` holds the two to each other. It
+  is written by `node tools/account-limits-board.ts shown-cases` from the helper's own boards
+  (every set of hidden accounts over a board of three accounts at a limit and one with room, with
+  each account in use in turn and none) and holds the hidden accounts file as it is written and
+  read. The mod's board test and the app's `HiddenAccountsTests` both read it, and
+  `tests/test-account-limits-board.sh` fails when the committed copy is not what `shownOn` answers
+  now. It is a module, one line of code and then JSON, because the mod's test runner loads code
+  only.
+- **The card.** The accounts the card could suggest go through `isShown` first, so a hidden
+  account is never named on it: not as the account with room, not as the soonest reset, not as
+  unread. A hidden accounts file that cannot be read is said once in the transcript and no account
+  is left off the card.
 
 ## Area check (#1506), phase 1 built 2026-10-22 (#1508)
 
@@ -6636,6 +7760,88 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
 - **Once.** A box is recorded in the session's state by a read and a versioned write, so two calls
   at once show one; a goal's box by its met record's id, a request's by how many messages Dan had
   typed (mod-kit's one reader of his own words), and a second box needs a new one.
+- **The close card over a held steps card (#3817), decided 2026-11-27.** The close this session
+  card (#3770, README "goal-box") is added to the steps card through manual steps' noun, and manual
+  steps holds a card carried from an earlier session, with any step added to it, until the session
+  has checked the steps and pinned them again (#1107), which nothing but a standing note asked
+  for. So in a folder with kept undone steps the card could not show until the session had done
+  that by itself; Dan's first real test of it ran in one where it had not, with five such steps.
+  (A count of the personal MacBook's session records for the 30 days to 2026-11-27 found 38
+  sessions told about carried steps, 12 of which checked and pinned them unasked. The work
+  MacBook, where most of his sessions run, was not counted.) Two ways out were put to him on the
+  issue: draw the close step alone over the held card, or tell the session first. His answer by
+  picker on 2026-11-27, as the issue records it: "Ask the session to check first", with no design
+  round and the way manual steps holds a carried card left as it is. So when the pin comes back
+  held, the goal box takes back the close step it just added, sends the session one prompt of its
+  own per request of Dan's (`CHECK_CARRIED` in `hooks/close.ts`) asking it to check the carried
+  steps and pin them again, and writes one reason naming the carried card. A session that does
+  not pin them gets no card for that request, which he accepted with the option. The goal box
+  knows why a card is held by the value in manual steps' answer (`held`), never by the words of
+  its reason. The two values and the two reasons are said again in `hooks/close.ts` because a mod
+  cannot read another mod's files, and `tests/test-close-card-carried-reason.sh` fails when the
+  two mods differ, when the two values or the two reasons become one, or when the goal box
+  compares the words.
+  - *What is expected, and what it rests on.* The session pins the steps, the old steps card
+    comes back with its notification, and the close card is added below it at the next quiet turn
+    end. No real session had been sent the prompt when this was written, so nobody has seen it
+    happen yet. By the code it needs three things. The session pins each step under
+    the title and link or place it had: manual steps knows a pinned step as the earlier session's
+    by those (`pinnedBy` in its `hooks/card.ts`), and one pinned under other words becomes this
+    session's own step, which keeps the close card back until Dan has done it, with no further
+    prompt. So the prompt says to keep them, and the same suite fails when manual steps matches by
+    anything else or the prompt stops saying so. Dan is at home (below). And the reply does not
+    end on a question, which the prompt asks for. When every carried step is found done, the close
+    card stands alone.
+  - *A prompt that could not be sent* is tried again by the check itself while the session stays
+    idle, since an idle session has no next turn end: up to three more times (`CARRIED_RETRIES`),
+    one quiet period apart, each try taking every reading afresh, and any turn or message between
+    ends it. After those it is tried again only at a quiet turn end after the session's next turn,
+    and the reason written says which of the two it is. Bounded, so a send that can never enter is
+    not tried every few minutes for good.
+  - *While an end of turn review stands unanswered* the prompt is not sent. Every prompt of the
+    mod leaves through `leave` (#3843), which holds each one while a review found handed
+    over is not on record as answered, and the scan that keeps the mod to one send
+    (`tests/test-goal-box-one-way-out.sh`) has no second way out to offer this one. The rule was
+    made for prompts whose call would show the box behind the review; this prompt asks for no
+    box, and is held all the same, which is the side that sends less. It is held, not spent: the
+    close step is taken back, the reason says the session was not asked and why, and the session
+    can be asked once that review is on record as answered, but only before another turn begins.
+    Once another turn has begun the review is one of an earlier turn, which nothing on record can
+    answer: the session can then be asked only after Dan's next message, once that request has
+    its own box. The reason has words for each of the two (`review` and `review earlier` in
+    `carriedReason`), chosen by which one `leave` says held the prompt. Dan is not told the box is waiting, since it has been shown, and a prompt sent over
+    a record that could not be read is said to him as one about carried steps. This case came
+    with the merge of #3869 and was not put to Dan before it was built.
+  - *Not pulled here:* a second way out for a prompt that asks for no box, so that an unanswered
+    review would not hold it. That changes what the scan allows, which is his to decide.
+  - *While Dan is away, decided 2026-11-27.* Manual steps holds every card pinned while he is away
+    (#621), so a card whose carried steps the session has already checked and pinned is held too,
+    and the close card cannot follow until he is home and the steps are pinned once more. Three
+    ways to behave were put to him: ask at every request that gets a box, never ask while he is
+    away, or ask only for steps nobody has checked. His answer by picker on 2026-11-27: "Ask only
+    if unchecked (Recommended)". So manual steps answers a step added to a held card with one of two values,
+    and the goal box asks the session to check only for `unchecked`. For `away` it takes its close
+    step back, sends nothing, and writes that the session has pinned the steps already and the
+    card can follow once they are showing. Carried steps nobody has checked are still asked about
+    while he is away, once, so they are ready to show when he is home; the prompt promises no
+    card, since the steps then pinned stay held. An answer with any other value, or none, is read
+    as neither and written as any other pin that was not shown. Never asking while away was not
+    taken because unchecked steps would then wait for the session's next turn after he is home.
+    The mark is not cleared when he comes home: the card stays held, and answers `away`, until the
+    steps are pinned again, which only his press of the held row or the session acting on its
+    standing note asks for. Whether the goal box should ask for that pin once he is home was put
+    to him next. His answer, as issue #3817 records it (answered 2026-11-28): "One message when I
+    am home (Recommended)". It is not built here and is issue #3902.
+  - *The add and the take back write nothing to the store.* Each change to the card used to save
+    the session's copy of the carried steps as the folder's kept steps, and the goal box adds its
+    step to a held card and takes it back at every quiet turn end with a box. A session whose copy
+    was old would have put back a step another session had since marked done, and dropped one it
+    had added. Manual steps now writes the store only when what is kept changes, and the close
+    step is never kept, so neither call writes; the step taken back leaves the held card outright
+    and does not pile up on it.
+  - *Not pulled:* reading manual steps' card from its state before the pin and never adding the
+    step, which would save the add and the take back but rest on a second fact about another mod's
+    state, and would leave every other caller of the noun writing the store as before.
 - **What does not hold the box** (#3864). The finish is the session's judgement, and a session
   that counts what it cannot do as its own unfinished work never shows the box. So the tool's
   description names what does not hold it: a step only Dan can take (a draft he sends, a command he
@@ -6703,6 +7909,327 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
   keeps the close this session card, taken off at every turn start, from asking. What this
   leaves: a card that still holds another mod's step when the session records its own last step
   does not empty then, and asks nothing when that mod later takes its step off.
+
+## Bigger is better guard (#4178), offers built 2026-12-02
+
+Before a job that changes files starts, the session works out the best that job could
+realistically be (its ceiling) and shows Dan two versions: the one he asked for and a bigger one.
+This is the first built part, `payload/mods/bigger-is-better/`: the tool an offer is made through,
+the picker Dan chooses in, and the records. It holds and refuses no edit. The guard at the first
+change, claims, exemptions, results and reviews are later phases of the same milestone.
+
+- **One tool, `mcp__bigger-is-better__offer`, fields in the order they are to be thought.** The
+  two labels; the version asked for (what, size as files and lines, risk, removes as a list,
+  recurring cost, safety controls); the bigger version (the same, then what its ceiling rests on,
+  then whether that was measured or estimated, then what it promises, with a number, its unit and
+  its direction where there is one); then the reason, and last which version is recommended. The
+  recommendation is written after what it rests on. A third shape, `noBigger`, carries why the
+  version asked for is already at its ceiling, and no recommendation, since there is nothing to
+  choose between. The schema marks only the three fields every offer carries as required, on
+  purpose: the mod refuses every other missing field itself, in words that name the field, and
+  writes a `refused` line the reviews can count. Seen on Claude Code 2.1.334: an offer with no
+  `bigger.ceilingBasis` reached the hook and was refused in the mod's words.
+- **What is refused, every fault named at once.** A field missing or holding only spaces; a label
+  outside its list, in another case or with a space after it; a size that is not two whole
+  numbers written as numbers; a reason, a ceiling basis or a no bigger version basis that holds
+  no word, is one word, or says nothing but its own label and filler (one may begin with a
+  quote, a dollar sign or a backtick: what it begins with is not judged); a promised
+  number without its unit and direction; a field the offer has no place for, so nothing a
+  session sent is dropped quietly; a line break in a field, since each fact is one line of the
+  picker; any character Dan could not see and any markup a surface would hide (mod-kit's
+  `shownFault`, per field, so the refusal names the field); and an offer whose picker mod-kit's
+  `askFault` would refuse, naming the fields that run past their rows (two for the ceiling's
+  basis and the reason, one for every other). All of it is refused before anything is stored.
+- **The picker may be 22 rows, two more than any other (Dan, 2026-12-02).** Every picker is
+  held to 20 question rows in a window 80 columns wide. For this one the second row of the line
+  saying what the ceiling rests on, and the second row of the line giving the reason, are not
+  counted against the 20, so a fuller basis and a fuller reason do not have to be paid for by
+  shortening the other facts. Nothing else is given: a third row of either line counts, and so
+  does every row of every other line. mod-kit's `askFault` takes the rows as a third argument,
+  `spare`, clamps it to a whole number from 0 to 2, and gives it to the question alone; every
+  other text of the call is held as before. The count is `biggerSpareRows` in mod-kit's new
+  `hooks/biggerisbetter.ts`, which reads the source and the question: 0 for any source that is
+  not `bigger-is-better:<id>`, else one for the first line beginning "  Ceiling, " or "Already at
+  its ceiling: " when it takes more than one row, and one for the first line beginning
+  "Recommended: " when it does. The same file holds those three beginnings and the source's
+  reader, and `hooks/offer.ts` words its lines and reads its source from them, so the two
+  cannot drift. Picker manners, which judges every picker that names an issue, gives the same
+  rows through the same function ("What another mod now treats differently" below).
+- **The two labels are fixed lists**, kind of work (number goal, new feature, bug fix, visual
+  design, upkeep) and what it is for (customer screen, internal tool screen, alert or automated
+  message, background job, config and tooling, integration or data). They are constants in
+  `hooks/offer.ts`, the schema's enums are built from them, and every decisions line carries
+  both, so picks can be counted per pairing.
+- **The store holds the offer; the picker is worded from it when Dan is asked.** An accepted offer
+  is kept as `offer:<id>`, pending, under its own call's id, and read back before the tool
+  answers. The answer hands the session the exact AskUserQuestion input, under `metadata.source`
+  `bigger-is-better:<id>`. At the ask the hook reads the stored offer again, words the picker from
+  it, and refuses a call whose questions are not that picker to the character (another wording,
+  a description on an answer, a preview, a second question) or that sends any field beside the
+  questions and the metadata; a refusal hands back the right call. The hook then sends its own
+  picker object on, never the session's. After the answer it checks that the dialog answered for
+  the words it sent, that the offer is still pending and that its fields did not change while
+  the dialog was open, and only then writes the pick and reads it back. So the words Dan read
+  are the fields on record, or no pick is recorded and a line says why.
+- **A stored offer is believed only when it is whole.** `storedOffer`, the one reader, throws
+  unless the record carries the id it is kept under, a state an offer has, the fields of an
+  offer, a pick that offer has where it is marked picked, and a record of the refusal where it
+  is marked declined, which only an offer of no bigger version can be. A record that fails any
+  of these is the mod's own failure: the picker goes ahead unchecked with the failure line and
+  nothing is recorded. A missing pick is never read as "As asked". It is a `function`
+  declaration because it takes `$` and is called from the tool's hook, the picker's hook and
+  the catch.
+- **A stored offer is read by the format that wrote it.** Every stored offer names its format in
+  `v` (`STORED_FORMAT` in `hooks/offer.ts`), and `storedOffer` hands it to that format's reader
+  and to no other. A record naming a format this version has no reader for, or naming none, is
+  the mod's own failure in words of its own, and none of its fields is judged. A format's rules
+  are a module of their own, `hooks/offer-format-1.ts` for format 1: what each field may hold,
+  the two fixed lists of labels, and how an offer lies in the store with its answer. The module
+  imports nothing, and the reader `storedOffer` uses for format 1 is that module's own function
+  with nothing put around it, so no change made anywhere else can change how a format 1 offer is
+  read. What a new offer must satisfy is the current format's checks, reached through that same
+  module, so the rules have one copy. The one check that is no rule of a format is whether a
+  text would reach Dan as written (mod-kit's `shownFault`): the offer tool asks it of a new
+  offer, a stored offer is read without it, and the picker hook judges every picker again
+  before he is asked. Two things hold the format still. `tests/stored-format-1.ts` holds offers
+  as format 1 wrote them, written out by hand and read back under test, so a change that would
+  unread them fails there. `tests/test-bigger-is-better-format-frozen.sh`, at the repository's
+  root, holds the module to the text it shipped with and fails on any edit to it, saying that a
+  rule change is a new format. "How a later part is added" below says how one is added.
+- **Only his choice in the dialog is a pick.** Answers already filled in and a subagent's picker
+  are refused before he is asked. A dialog that closed by itself and an empty answer record
+  nothing. Words he typed record nothing and are kept in no file of the mod's: mod-kit's
+  `typedAnswer` says so to him, the session answers what he said, and asks the same picker again.
+  An offer already answered is never asked again, and the refusal is worded by how it was
+  answered: build what he chose for a pick, and for a declined offer that it is closed with no
+  pick, nothing is built on it and a bigger version is offered anew. A pick is `asked`,
+  `bigger` or `none-bigger-confirmed`, written with which version was recommended. On an offer
+  of no bigger version the second answer, "Look for a bigger version", is his refusal of the
+  claim: the offer is closed as `declined`, a state of its own and never a pick, so no later
+  phase can read it as permission to build.
+- **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`) is
+  never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`, `unanswered`) is renamed
+  whole into `rotated/<time>-<session>.events.jsonl` at a session start once it is over 4 MiB;
+  nothing is copied or deleted. `errors.jsonl` is written by a call of its own, so a decisions
+  line that cannot be written still leaves its error on record. Every line carries `v`, `kind`,
+  `at`, `session` and `headless`, which is null where no session start has said, a different
+  fact from false. `CLAUDE_BIGGER_IS_BETTER_DIR` moves all three; a value that is not an absolute
+  path is refused, never resolved against the engine's folder and never replaced by the real
+  one. A feature reads a file back with `readRecords`, which hands over every line as it was
+  written, counts a line that is not one JSON object, and throws when the file cannot be read or
+  comes back cut short. `tests/test-bigger-is-better-records.sh` runs every shell call against a
+  real `/bin/sh` and measures where the lines land, with the variable set, unset and wrong.
+- **Its own failure.** When the mod fails (the store cannot be read or does not keep a write, a
+  record cannot be written, the tool cannot be registered, the rotation fails) the call goes
+  ahead, the error is kept, and one line says what failed and what that means, through
+  `$.ui.log`, every time it happens and never once a session (#4178: "the call goes ahead with a
+  visible line said every time (Dan, 2026-12-02)"). A picker whose check failed is asked as it
+  was sent and its answer is not recorded; the session is told so in the dialog's own result. A
+  hook Claude Code cuts answers through mod-kit's `cutOwn` and `cutCall`.
+- **A cut picker hook.** The hook on AskUserQuestion hears every picker, so its catch is given
+  `mine`, true only under the guard's source: cut ahead of anybody else's picker it refuses
+  nothing and says nothing. Cut ahead of the guard's own, before the dialog, it refuses the
+  call. Cut after Dan answered, a bare replay of the dialog's result would hand the session an
+  answer no record stands behind, so the catch is given `after`, which reads the store and
+  adds a line to the result, said to Dan too. An offer still pending, or gone: his answer is
+  not recorded, an `unanswered` line is written with `why: hook-cut`, and the session is told
+  to start on neither version and to ask again with the same call. An answer in the store
+  other than the one this dialog gave: both are named and the session builds what he then
+  says. The same answer in the store: it stands, and its decisions line is written if it was
+  missing. A store that cannot be read: whether the answer is recorded is not known, and the
+  session is told to send the same call again. Nothing is recorded from the dialog's result at
+  this point. The tests call the registered catch directly with a stand in engine; no test
+  makes Claude Code cut a hook.
+
+### What a 24 row window shows of the picker
+
+Measured on Claude Code 2.1.334, in a real interactive session on a scripted stand-in model, in a
+terminal of 80 columns by 24 rows (what Apple Terminal's Basic profile opens at), on 2026-12-02.
+
+- The dialog's own rows are 10: a blank row, a rule, the chip, a blank row, then under the
+  question a blank row, "Type something.", a rule, "Chat about this", a blank row (or the count
+  of lines above) and the row of keys. That leaves 14 rows for the question and the answers.
+- Each question row is drawn behind a bar, wrapped at 76 columns, and a wrapped row loses its
+  indent. mod-kit's `rowsAt` counted the rows of the fixture's question as the dialog drew them.
+- An answer's description cannot carry the facts: a line break in a description is drawn as a
+  replacement mark and the lines run together. An answer's `preview` draws a side box 42 columns
+  wide that a 24 row window clips ("3 lines hidden"), and it replaces "Type something." with
+  notes. So the facts stand in the question, one to a line, and the answers have no description.
+- Two versions are at least 16 lines, so the picker is 28 rows at the least and 34 at the most
+  (22 question rows, the shared cap of 20 and this picker's two). It never fits 24 rows. The
+  window cuts it from the top and nothing goes to the scrollback: the first 4 rows of the
+  dialog and the first 0 to 6 rows of the question are above the top edge. Page Up brings the
+  top into view, and the answers then leave the bottom edge. Only a picker of up to 20 question
+  rows was drawn in a real window: the two more rows are counted by the same `rowsAt`, and
+  were not drawn.
+- What is hidden first is the line holding the two labels, then the start of the version Dan
+  asked for, which is the part he knows already. The bigger version, the recommendation and the
+  answers stay in view. The mod records the count on every `offered` line (`rows`, with
+  `hidden` for a 24 row window).
+
+The fixture's picker is 31 rows (19 of question, 2 answers, 10 of the dialog), so 7 are hidden:
+the 4 above the question and its first 3 lines. The dialog's own count read 5, two fewer than the
+rows above the edge. As drawn, the 24 rows of the window, with the bar before each question row
+and the rule on row 21 left out here:
+
+```
+ 1   Risk: a stale figure for up to ten minutes
+ 2   Removes: nothing
+ 3   New recurring cost: none
+ 4   Safety controls: none touched
+ 5 Bigger: Precompute the report nightly and serve it from a table.
+ 6   Size: 7 files, about 420 lines
+ 7   Risk: a failed nightly run leaves yesterday's figures
+ 8   Removes: the live query path; the date range filter beyond 90 days
+ 9   New recurring cost: one scheduled job a night
+10   Safety controls: none touched
+11   Ceiling, measured: the page spends 3.1 of its 3.4 seconds in the query,
+12 timed over 20 loads
+13   Promises: the page loads in 0.4 seconds (target 0.4 seconds, lower is
+14 better)
+15 Recommended: Bigger. The cache only hides the slow query, and the nightly
+16 table removes it.
+17
+18 > 1. As asked
+19   2. Bigger (Recommended)
+20   3. Type something.
+21 (a rule)
+22   4. Chat about this
+23  (up arrow) 5 more lines
+24 Enter to select, up and down to navigate, Esc to cancel
+```
+
+In the same session the 13 question lines in view matched the stored fields character for
+character, choosing the second answer wrote one `picked` line with both labels, and every file
+landed in the folder the variable named, with none made under the session's home.
+
+### How a later part is added
+
+The later phases are built several at once (Dan, 2026-12-02), so each adds a file of its own and
+edits as little as it can of anybody else's.
+
+- **One module and one test file a feature.** The offer is `hooks/offer.ts` and
+  `tests/offer.test.ts`. A feature's module exports one function that takes `on` and `tool`. It
+  registers the feature's own hooks on `on`, and hands `tool` each tool it offers.
+- **`hooks/register.ts` is the list.** A new feature adds its import and one line,
+  `<feature>(on, tool)`, and nothing else. The same file holds the mod's one session start hook,
+  which registers every tool handed over, at a headless start too, and says so to Dan when one
+  cannot be registered. A feature with work of its own at a session start adds one call there,
+  under the record files' call, as a function that never throws.
+- **`hooks/records.ts` is the only way to the three files.** `event` writes an events line,
+  `logged` a line of another file, `readRecords` reads one back, and `failed` keeps and says the
+  mod's own failure. A new kind of line needs no change there. A new file or a change to what
+  every line carries does, and so does a new format version.
+- **`hooks/feature.ts`** holds the names the mod is said by and what a feature's function is
+  handed. **`types/index.d.ts`** holds the state the mod keeps, one key to a line.
+- **The test helpers take new cases by adding.** `tests/world.ts` gets a new stand in or a new
+  switch on `ctl`; `tests/fixtures.ts` gets a new fixture. Neither has an existing one changed.
+- **A rule about what an offer may hold changes by adding a format, never by editing one.** A
+  phase that tightens a rule, adds a field or changes either list of labels leaves
+  `hooks/offer-format-1.ts` as it is and makes every change below, in the change that ships the
+  new format. Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of step 3
+  where the new format's offer differs in type, for the type arguments of step 5 once its entry
+  is there, and for step 6. The frozen suite asks for step 7, and then for the entry of step 5.
+  Nothing asks for the rest of step 3.
+  1. It adds `hooks/offer-format-2.ts`, a module that imports nothing and carries the whole of
+     the new format's rules, its own lists of labels included, with its own `readOffer2`,
+     `readStored2` and `Stored2`, whose `v` is 2.
+  2. It moves `STORED_FORMAT` in `hooks/offer.ts` to 2, and points what a new offer is checked
+     with (`read`) at `readOffer2`.
+  3. It imports from the new module, in place of format 1's, everything in `hooks/offer.ts` that
+     describes the format a new offer is taken under: the lists of labels the tool's schema
+     offers and the module exports, `ASKED` and `BIGGER`, `OFFER_ID`, `isFields`, and the types
+     `Offer`, `Version`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Only `readStored1`
+     and `Stored1` are still taken from format 1. Where the new format only adds a label, the mod
+     type checks with the lists still taken from format 1, and the tool's schema goes on offering
+     format 1's labels, so nothing but this step moves them.
+  4. It makes `Stored` the union of every format's stored offer (`Stored1 | Stored2`), since
+     `storedOffer` hands back an offer of any format. Pointed at `Stored2` alone, `Stored` fails
+     where `storedOffer` returns format 1's offer, and left at `Stored1`, the new offer's
+     `v: STORED_FORMAT` fails. `StoredReader` is written against `Stored`, so the union reaches
+     the result it allows a reader.
+  5. It adds `[2, readStored2]` to `STORED_READERS`, beside format 1's, and gives that `Map` its
+     type arguments (`new Map<number, StoredReader>`): inferred from format 1's entry alone, the
+     map refuses format 2's reader.
+  6. Where the new format narrows what a field may hold, an offer stored under format 1 is no
+     longer the current `Offer`, and the compiler names each place a stored offer reaches a
+     function taking the current one (`pickerOf`, `pickedBy`, `recommendedOf`). Each is widened
+     to the offer of every format the store can hold.
+  7. It adds the new module to the list in `tests/test-bigger-is-better-format-frozen.sh` with
+     the digest of its text, with a file of offers as the new format wrote them beside
+     `tests/stored-format-1.ts`. That suite fails when a format module on disk is missing from
+     its list, when one imports anything, and when `hooks/offer.ts` reads a listed format through
+     anything but the module's own reader.
+
+Four rules of the engine shaped this, each a load that failed when it was tried on Claude Code
+2.1.334, with the engine naming the rule:
+
+- `on` is called where it stands or passed to a function of the mod's own, and what that
+  function gives back cannot be kept. So a feature cannot be an object in a list whose hooks a
+  loop registers, and the list is a list of calls.
+- The mod has one hook without a matcher for an event ("registered twice without a matcher").
+  So the session start is register.ts's alone, and two features that each need another event
+  with no matcher (the prompt, the turn's end) share one hook for it. Two hooks on the same tool
+  with a matcher loaded and ran.
+- Past an import, `$` is followed only into a function declaration. So everything in
+  records.ts that takes `$` is written `function`, never a const, and `$` cannot be handed to a
+  function taken from a list, which is why a feature's start is a call written out by name.
+- A reference handed to `$.state` or `$.store` spells its plugin and key as string literals in
+  the file that uses it.
+
+### What this part does not do
+
+- It refuses no write to the mod's store file by a session; that refusal holds an edit, and comes
+  with the guard at the first change.
+- It does not judge whether the version asked for was written fairly, whether a ceiling labeled
+  measured was measured well, or whether a safety control is loosened: the picker shows the
+  safety controls line and Dan reads it.
+- An old offer is never removed from the store, a pending one a session abandoned included. How
+  long one lives is decided with the claims that read it, and that phase has a limit to decide
+  inside: Claude Code refuses a write that takes a mod's store past 4 MiB of JSON text in all
+  (the pinned types, `.claude-plugin/types/claude-code/index.d.ts`, on `$.store.set`: "Rejects
+  a function, a cycle, or a store over 4 MiB of JSON text in all"). A stored offer measured
+  1,261 bytes for the tests' two version fixture, answered, with its key, and is about 2.5 KB
+  at the most the picker's own limits let through, so the store holds between about 1,700 and
+  3,300 offers. At 20 offers a day that is 12 weeks to 5 months, and at 40 a day 6 to 12 weeks.
+  No rate is written in the plan; tens a day is the review's reading of it. Once the store is
+  full every new offer is refused with the mod's failure line ("store the offer", "nothing was
+  stored") and an `errors.jsonl` line, each time, and offers already answered go on being read.
+  It fails loud and it stops every offer, so removal has to ship before then.
+
+### What another mod now treats differently
+
+Two changes outside this mod, both for a picker under a `bigger-is-better:<id>` source and for no
+other (Dan, 2026-12-02).
+
+- **Picker manners gives the same two rows.** It refuses any picker that names an issue and
+  that Dan could not read whole, with mod-kit's `askFault`. That call now passes
+  `biggerSpareRows(source, question)`, so the guard's picker is asked at 21 and 22 question
+  rows and refused at 23, and every other picker is refused at 21 as before (its tests: "an
+  ordinary picker naming an issue is still refused at 21 rows", and mod-kit's "a caller may
+  give one question a row or two past the limit, never more, and every other text is held as
+  before"). `tools/picker-check-count.ts` counts past pickers with the same rows.
+- **What it cannot tell.** Picker manners reads the source and the question, never the bigger
+  is better guard's store. When that mod is loaded, its own hook lets only its own words through
+  under that source. When it is not loaded, any picker a session sends under a
+  `bigger-is-better:` source whose lines begin as the guard's two do gets up to two more
+  question rows from picker manners, 22 in place of 20. Closing it would mean picker manners
+  asking whether another mod is loaded, or an entry in a list of what a mod may do. Dan allowed
+  it as it is (2026-12-02, by picker, "Yes, allow it"; the option read "Picker manners gives
+  two extra rows to any picker marked as a bigger version offer. The worst case is a question
+  two lines longer than usual.").
+- **Picker manners writes the guard's picker only onto an issue in the session's own
+  repository.** A question that names an issue is written onto that issue's Open questions
+  with Dan's answer. For the guard's picker, `ownRepoIssues` keeps only the issues in the
+  repository the session is working in, named as `owner/name#N` in any case or as "issue #N",
+  and with that repository not known it keeps none: it fails toward not writing. Each issue
+  left off is said to Dan in a line and to the session in the dialog's result, with the
+  repository or why it is not known. A picker naming no issue asks nothing of the repository.
+  Every other picker is written as before, one naming another repository's issue included.
+  Two things are as they were for every picker: a bare "#N" without the word "issue" names no
+  issue to this reader, and the refusal of an unreadable picker still says its answer "is
+  written onto" each issue it names, which for the guard's picker naming another repository's
+  issue is no longer what would have happened.
 
 ## Not design decisions
 

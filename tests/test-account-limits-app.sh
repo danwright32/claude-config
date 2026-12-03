@@ -18,7 +18,10 @@ suite_deadline_arm || exit $?
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT="$ROOT/apps/account-limits/AccountLimits.xcodeproj"
 # The fewest tests a whole run can hold; fewer means tests were lost, not passed (L288).
-MIN_TESTS=50
+MIN_TESTS=392
+# The snapshot test among them draws the full list's design frames to PNG files, offscreen. They go to
+# the temporary directory unless TEST_RUNNER_ACCOUNT_LIMITS_SNAPSHOT_DIR names a folder, which
+# xcodebuild hands to the tests as ACCOUNT_LIMITS_SNAPSHOT_DIR.
 
 pass=0; fail=0
 same(){ if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected: ${2:0:1500}"; echo "  actual:   ${3:0:1500}"; fi; }
@@ -29,6 +32,11 @@ PBX="$PROJECT/project.pbxproj"
 SCHEME="$PROJECT/xcshareddata/xcschemes/AccountLimits.xcscheme"
 same "no target is hosted by the app, so running the tests never starts it" "0" "$(grep -c 'TEST_HOST' "$PBX")"
 same "the shared scheme tests the core's test target" "1" "$(grep -c 'BuildableName = "AccountLimitsCoreTests.xctest"' "$SCHEME")"
+# The real login item service can add the app to Login Items, so only the app target may reach it:
+# the core and its tests see it only through LoginItemService, and a test never adds a login item.
+APPDIR="$ROOT/apps/account-limits"
+same "nothing in the core or its tests imports ServiceManagement" "" "$(grep -rl -E '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+ServiceManagement' "$APPDIR/AccountLimitsCore" "$APPDIR/AccountLimitsCoreTests")"
+same "the app target imports ServiceManagement, where the real service lives" "1" "$(grep -l -E '^import ServiceManagement' "$APPDIR/AccountLimits/"*.swift | wc -l | tr -d ' ')"
 
 if [ "$(uname -s)" != Darwin ]; then
   echo "SUITE-PART-UNMEASURED the app's Swift tests and its build settings need macOS and Xcode, and this is $(uname -s)"
@@ -68,9 +76,7 @@ passed="$(printf '%s' "$summary" | sed -n 's/.*"passedTests":\([0-9][0-9]*\),"re
 failed="$(printf '%s' "$summary" | sed -n 's/.*"failedTests":\([0-9][0-9]*\),"finishTime".*/\1/p')"
 if [ -z "$passed" ] || [ -z "$failed" ]; then
   fail=$((fail + 1))
-  echo "FAIL: the result bundle gave no test counts (xcodebuild exit $rc); the build's errors:"
-  grep -E 'error:' "$log" | sort -u | sed -n 1,20p
-  tail -20 "$log"
+  echo "FAIL: the result bundle gave no test counts (xcodebuild exit $rc)"
 else
   same "xcodebuild test exits 0" "0" "$rc"
   same "no Swift test failed" "0" "$failed"
@@ -78,6 +84,14 @@ else
     || { fail=$((fail + 1)); echo "FAIL: only $((passed + failed)) Swift tests ran, fewer than $MIN_TESTS"; }
   echo "Swift tests: $passed passed, $failed failed"
   if [ "$failed" != 0 ]; then grep -E 'Test .* recorded an issue' "$log" | sed -n 1,40p; fi
+fi
+# A test bundle that never compiled still leaves counts, of zero, so the reason is printed on the exit
+# code and not on the counts.
+if [ "$rc" -ne 0 ] || [ -z "$passed" ] || [ -z "$failed" ]; then
+  echo "xcodebuild test exited $rc. The log's distinct error lines, first 20:"
+  grep -E 'error:' "$log" | sort -u | sed -n 1,20p
+  echo "The log's last 20 lines:"
+  tail -20 "$log"
 fi
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"

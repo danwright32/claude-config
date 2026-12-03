@@ -12,18 +12,24 @@ public enum Content: Equatable, Sendable {
 }
 
 public enum AppEvent: Equatable, Sendable {
+  /// The app started, at this time.
+  case started(at: Int64)
   case boardRead(BoardRead)
   case readerFinished(RunRecord)
   case codeChecked(CodeCheck)
 }
 
 public struct AppState: Equatable, Sendable {
+  /// When the app started, from which the starting up line counts.
+  public fileprivate(set) var startedAt: Int64?
   /// The last board read whole. A board that cannot be used never replaces it.
   public fileprivate(set) var board: BoardFile?
   /// Why the last board.json could not be used, while the board above is still shown.
   public fileprivate(set) var boardProblem: String?
   /// Why the reader could not start, until a run writes a board again.
   public fileprivate(set) var couldNotStart: String?
+  /// When the first of the runs that could not start began.
+  public fileprivate(set) var couldNotStartSince: Int64?
   public fileprivate(set) var lastRun: RunRecord?
   public fileprivate(set) var code: CodeCheck?
 
@@ -32,15 +38,6 @@ public struct AppState: Equatable, Sendable {
   public var content: Content {
     guard let board else { return .loading }
     return board.entries.allSatisfy { $0.rows.isEmpty } ? .noAccounts : .board(board)
-  }
-
-  public var readerSentence: String? {
-    couldNotStart.map { "could not start the reader: \($0)" }
-  }
-
-  /// Said only when git showed a newer commit; an unknown answer says nothing rather than "current".
-  public var behindSentence: String? {
-    code == .behind ? "the app is behind its code" : nil
   }
 }
 
@@ -54,6 +51,8 @@ public let helperWroteCodes: Set<Int32> = [0, 3]
 public func reduce(_ state: AppState, _ event: AppEvent) -> AppState {
   var s = state
   switch event {
+  case .started(let at):
+    s.startedAt = at
   case .boardRead(.board(let file)):
     s.board = file
     s.boardProblem = nil
@@ -68,10 +67,13 @@ public func reduce(_ state: AppState, _ event: AppEvent) -> AppState {
     switch record.outcome {
     case .couldNotStart(let why):
       s.couldNotStart = why
+      s.couldNotStartSince = state.couldNotStartSince ?? record.startedAt
     case .exited(let code, _, let stderr) where helperRefusalCodes.contains(code):
       s.couldNotStart = refusalReason(code: code, stderr: stderr)
+      s.couldNotStartSince = state.couldNotStartSince ?? record.startedAt
     case .exited(let code, _, _) where helperWroteCodes.contains(code):
       s.couldNotStart = nil
+      s.couldNotStartSince = nil
     case .exited, .timedOut:
       break
     }
@@ -82,9 +84,8 @@ public func reduce(_ state: AppState, _ event: AppEvent) -> AppState {
 }
 
 private func refusalReason(code: Int32, stderr: String) -> String {
-  let prefix = "board helper: "
-  let line = stderr.split(whereSeparator: \.isNewline).last.map(String.init)?
-    .trimmingCharacters(in: .whitespaces) ?? ""
-  let reason = line.hasPrefix(prefix) ? String(line.dropFirst(prefix.count)) : line
-  return reason.isEmpty ? "it refused to run, with exit code \(code) and no message" : reason
+  let kept = KeptErrorOutput(stderr)
+  if let reason = kept.lastHelperMessage, !reason.isEmpty { return reason }
+  let silent = "it refused to run, with exit code \(code) and no message"
+  return kept.notKeptSentence.map { "\(silent) (\($0))" } ?? silent
 }

@@ -1091,6 +1091,12 @@ depends on the newer copy and on what else is happening:
   `NOT watching`, records the stretch in `.watch-stale` (reported by `stuck`, status and the session
   notice as `watcher-looping`), and posts one desktop notification. It checks the file on disk every
   minute and hands over, as above, once a different `claude-sync` is there.
+- **A start refused beside another watcher, again and again** (#3601): a refused start is counted
+  apart from starts that ran, and the fourth inside five minutes stays up instead of ending, so
+  launchd stops starting it again every ten seconds. It sends nothing, logs `NOT watching` with the
+  refusal, and starts by itself once no other watcher is running. While it waits it leaves a mark
+  beside the watcher's pid file, and status lists it as a start waiting beside another watcher,
+  which watches nothing, not as a second watcher left running.
 
 Until #1569 it only refused, and recovery waited for the daily timer or a pull by hand: on
 2026-10-22 to 23 the personal MacBook refused 84 times over 16 hours and sent and received nothing.
@@ -1396,6 +1402,101 @@ bash ~/claude-config-sync/tools/install-lessons-core-rerank-schedule.sh
 It runs at 11:07 local time (a run missed while asleep happens on wake) and logs to
 `~/.claude-lessons-core-rerank.log`. `--remove` takes it out.
 
+## Memory status checked against GitHub (built, not wired in)
+
+`hooks/check-memory-status.sh` reads one memory folder, its `MEMORY.md` and every other `.md` file
+directly beside it, for lines that pair a pull request or issue with a status word (open, still
+open, pending, awaiting, not merged), asks GitHub for the real state, and prints each line where a
+status word does not fit that state (claude-config#3552). It only prints: it writes no file and
+changes no memory file, and its output goes to the terminal that ran it. Run it by hand with the
+folder as its one argument:
+
+```bash
+bash ~/.claude/hooks/check-memory-status.sh ~/.claude/projects/<project>/memory
+```
+
+A printed line is a lead for a person to read, not a verdict. It states only what was measured, for
+example `MEMORY.md line 3 names owner/repo#12 and holds "open"; GitHub reports it closed.`, and when
+the line names more than one reference it says how many. It never says the line claims that state,
+because the check cannot tell which reference a word is about, or whether the line denies it ("no
+longer open"), puts it in the past ("was open"), quotes it, uses "open" as a verb or inside
+"open-source", or means something else on the line (a vendor's check still pending).
+
+A line counts only when it names its repository (`owner/repo#N`, or a github.com pull or issues
+link). A short reference starts the line or follows a character that cannot be part of a path
+(anything but a letter, digit, underscore, dot, slash or hyphen: a space, bracket, quote,
+parenthesis, comma or colon all count), so the tail of a longer path (`payload/hooks/x#5`,
+`notes.d/x#5`) is not one. Its number ends the line or is followed by anything but a letter, digit,
+underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. Outside a link,
+a status line whose only number is such a path tail or anchor is still counted as skipped (exit
+4), since what is left of it is a bare `#N`. What an inline link or an image points at (a file, a
+page, an anchor), with its title, is never a reference (`[text](target "title")`), unless it is a
+github.com pull or issues link, which is a reference wherever it stands. An inline link's text is
+read like the rest of the line. Anything else shaped like `owner/repo#N` is taken for a reference,
+printed, and looked up. A bare `#N`, `PR N` or `repo#N` is never looked up in a guessed repository:
+those lines are skipped and listed by number. Status words are read with names taken out of the
+line: each reference, any other link, what an inline link points at together with its title, and
+a link's text that is the `repo#N` of a reference on the line. A word anywhere else, an inline
+link's own text included, is read as a status.
+
+Every line is cleaned before anything reads it: a byte order mark at the very start of a file's
+first line is dropped, and so is a carriage return at either end of any line. So a file saved with
+Windows line endings reads exactly as one without, and nothing invisible before the file's first
+line changes how it is read. A byte order mark anywhere else is kept, as Markdown keeps it. A line
+holding a byte that is not valid UTF-8 is read byte by byte, so it is read or counted like any
+other line rather than passed over.
+
+A line whose first thing, after up to three spaces, is `[label]:` is not read, whatever follows the
+colon. It may be a reference definition (`[label]: target "title"`), which GitHub does not show,
+or prose that only starts that way (`[p]: owner/repo#1 still open`), which it shows as text, and
+telling the two apart takes Markdown's whole grammar for targets and titles, which a print only
+check has no need to carry. So nothing on such a line is sent to GitHub or printed as a
+lead. It is not passed over in silence either: each one that holds a reference or a bare number
+and a status word, the lines that would have been checked or skipped had they been read, is counted
+and listed by file and line number for a person to read. The closing line gives that count, zero
+included, whenever it prints its counts; a run that read every file and found no line pairing a
+number with a status word, read or not, prints only that there was nothing to check. A footnote
+(`[^1]:`) is shown as text and is read. A definition inside a list item or a block quote
+(`- [p]:`, `> [p]:`) does not start its line with the label, so it is read as prose too, a known
+limit below. Inside a label a backslash and the character after it belong to the label, so the
+label ends at the first bracket not escaped that way (`[a\]b]:` is one label), and that bracket
+must be followed by the colon; a line whose opening bracket never closes before a colon is prose.
+Known limits, not built, each measured by a row of the suite. The check reads one line at a time.
+Markdown shows a line indented four or more spaces or by a tab, or a line inside a fenced code
+block, as code; the check keeps no fence state, so today the indented line is read as prose (looked
+up, and printed when it does not fit) and a fenced line starting like a definition is counted as
+not read, while any other fenced line is read as prose. A definition can also be spread over two
+lines: a label running onto the next line, `[x]:` with its target on the next line, or a title on
+the next line. Only a line that itself starts like a definition is left unread, so in all three the
+second line is read as prose today, looked up, and printed when it does not fit. A definition
+inside a list item or a block quote is read as prose, which errs toward reading. Only a newline
+ends a line, so a file whose lines end in a carriage return alone is read as one line: every
+reference on it is printed under line 1, unless the file starts like a definition (`[label]:`),
+when that one line is not read, so nothing in the file is sent and the line is counted and listed
+as not read. A carriage return alone inside a line is not a space, so `still<CR>open` holds "open"
+rather than "still open". A byte that is not valid UTF-8 inside a number ends the number as any
+character but a digit would, so `owner/repo#30<FF>3` asks GitHub about `owner/repo#30`.
+
+What it sends to GitHub is the owner, repository and number of each reference it finds, one call
+each, under the account `gh` is signed in as, and no other text of the line. A path written in the
+shape `owner/repo#N` is taken for a reference, so its two parts are sent as an owner and a
+repository. Each distinct
+reference is asked about once, each call bounded by `MEMORY_STATUS_CALL_SECONDS` (15) and all of
+them by `MEMORY_STATUS_TOTAL_SECONDS` (120). The exit code says what happened: 0 every named
+reference agrees (or no line pairs one with a status word, which it says), 1 at least one line was
+printed as a lead, 2 nothing could be read (or a time limit is not a number above zero), 3
+something could not be checked (gh missing, not signed in, no network, a repository this account
+cannot see, an organization requiring single sign on, a rate limit, a timeout), 4 everything
+checked agrees but some lines were skipped or, starting like a definition, not read. A reference
+that could not be checked is never counted as agreeing.
+
+Its output names repositories and memory file names, which for a work memory folder are private.
+Never paste output from a work memory folder into this public repository, an issue or a pull
+request.
+
+Nothing runs it yet. Whether it belongs in the session start notice, in `claude-sync status` or in
+both is still open on #3552.
+
 ## When a merge cannot be done
 
 The other Mac's version is applied and yours is kept beside it as `<file>.conflict-<host>`, with one
@@ -1522,20 +1623,34 @@ been stopped, never by the runner, and it is a file in the clone, so it survives
   gone, or is now some other program after a restart, is taken over. Who holds it has three
   answers, held, none, or could not be read (#3584): what the process is comes from `ps`, and a
   `ps` that fails, is missing or says nothing about a running process used to read as nobody
-  holding it, so the claim was taken from a run that still held it. Now a claim held by a process
-  the shell can signal is left alone, the suite is not run, and the closing line says that it could
-  not be read, naming the `ps` command that failed and how it ended, that this is not the same as
-  no run holding it, and what settles it: that command run where `ps` answers, and
-  `claude-sync recheck` if the process is something else. `claude-sync status` says the same on its
-  hook suite line. A claim held by a process the shell may not signal is still taken over, because
-  `hooks/lib/pid-lock.sh` reads that process as gone before `ps` is asked.
+  holding it, so the claim was taken from a run that still held it. Now the claim is left alone,
+  the suite is not run, and the closing line says that it could not be read, naming the `ps`
+  command that failed and how it ended, that this is not the same as no run holding it, and what
+  settles it: that command run where `ps` answers, and `claude-sync recheck` if the process is
+  something else. `claude-sync status` says the same on its hook suite line. That holds for a
+  claim held by a process the shell may not signal as well: `hooks/lib/pid-lock.sh` no longer
+  reads such a process as gone (#3601).
 - **Who is told.** Nobody, for the first stopped run: a rerun usually clears it. A rerun that
   passes replaces the record with the pass; one that FAILS is notified like any failed run. A
   second run stopped at the deadline, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP`
   (default `172800` seconds, two days, a product choice so the daily timer has had a try), gives up:
   ONE desktop notification, `gave_up` stamped on the record, and nothing runs it again by itself.
   `claude-sync recheck` then runs it and replaces the record. A hook landing later starts a new
-  chain, owed again, since the config it checks is not what was given up on.
+  chain, owed again, since the config it checks is not what was given up on. A record still owed
+  after `SYNC_HOOK_RERUN_GIVE_UP` while its claim could not be read gives up the same way, with
+  `gave_up_why=unread`, and the claim is left as it was, since its holder may still be running the
+  suite (#3601). That give up is decided without the claim, so it is made under a lock every write
+  of the record takes (`.hook-tests-rerun-record.lock`): two receives reaching it at once notify
+  once, and a record the claim's holder settled meanwhile is not given up on. A give up is notified
+  only once it is on the record. A lock naming a process that has gone, or a running process that
+  is no claude-sync, is taken over. If the lock stays held, by a running claude-sync or by a
+  process that could not be read, the receive says the give up could not be recorded and names the
+  lock, its holder and the step (remove the lock once `ps -ww -o command= -p` prints a command
+  line that names no claude-sync; an error or an empty answer from ps means it could not look, so
+  the lock stays), `claude-sync status` says the same, and one notification points there. A second
+  stopped run's give up needs no such lock: it is written with that run's verdict, which is
+  written whatever the lock says, so a lock that stays held never makes a receive run the suite
+  again.
 - **What status says.** `claude-sync status` says the run is owed and why it has not run (the load
   the last try found), that it is being run again now by a named pid, or that it was given up on and
   what to run.
@@ -2059,6 +2174,11 @@ hooks unless every command only reads. It lets through a function's name handed 
 only reads or prints it (`grep -n ar_readkeys_issue file`, echo, cat; not git, rg or sort, whose
 options can run a command), a grep of a pipe for any of
 the names, and a quoted heredoc fed to cat, tee or python that starts no process (an edit script).
+Since #3472 it reads the command twice, the second time as the shared reader gives it to a caller
+that asks which lines it is unsure of ("Gates that ask the reader which lines it is unsure of"):
+a function called on the rest of a line after a `#` the shell reads inside a word used to pass as a
+command that cannot write, and is refused, and a command naming a record that holds a line the
+reader names is refused as one it could not tell about.
 `test-pr-review.sh` reads every function of `lib/ai-review-common.sh` that reaches the secret or a
 read keys file and fails on one the gate does not refuse when called, and
 `test-pr-review-gate-records.sh` holds the two real commands refused on 2026-11-01 and every write
@@ -2726,22 +2846,58 @@ moved to another section. Text above the first section, blank lines and the orde
 sections are no entry's change and are never asked about. The refusal names one picker (metadata
 `source` `lesson-merge`, the repository, the number and a sha256 of the change) and the lines its
 question must hold: a line saying how many entries are added, changed, removed and moved, with
-their numbers, then each added or changed entry's rule and SHORT line word for word. A change too
-large for those to fit in the dialog is a sweep: the question holds the count line and a line
-starting "The change: " in the session's words. His "Merge these lessons" is read from the
-session's transcript as his Apply is for a database push (`lib/db-apply-approval.py`), and kept in
-`~/.claude/state/lesson-merges/answers.jsonl` on that Mac with the question he read, because
-`merge-when-ready.sh` asks the gate with no transcript. An answer counts only while the change,
-read again from GitHub, gives the sha256 it named and the question held every line it had to, so
-an answer for another pull request, or one given before a push changed an entry, covers nothing.
-Asleep he is not asked: the refusal says the merge waits. An entry whose rule a picker would draw
-as less than its text names no picker until the entry is reworded. The sync's own send is a push,
-never a pull request, so it never meets the gate. A file list naming the file while GitHub returns
-it at neither commit, and a shortened pin that does not start the head, are refused rather than
-read as untouched. There is no override. What it cannot see: a
-merge made on GitHub's own page or app or in a terminal Dan types in, a push straight to main, a
-head pushed after `gh pr merge --auto` was typed, and a line written into the record by an Edit or
-a script (a shell command naming the record's folder is refused). The rule is
+their numbers, then each added or changed entry's rule and SHORT line word for word, whenever the
+question those lines make reaches him as written (claude-config#3583). Whether it does is the
+shared picker check's answer (`lib/picker-check.mjs`, mod-kit's own row count and limits, asked
+with a closing line of the session's own counted in), and no row of the dialog is counted in the
+gate. The count and summary question (the count line and a line starting "The change: " in the
+session's words) is asked only for a sweep whose full question is past the dialog's size, a sweep
+being what #3343 counted as one: more than 15 rows of 72 characters of count line, rules and SHORT
+lines. A question past the dialog's size for fewer lines than that, one entry in letters two
+columns wide, say, names no picker, and an answer to a count and a summary for it covers nothing
+(Dan, 2026-11-29, by picker: "Refuse, as main does"): he never approves text he did not read, so
+the entry is reworded until it can be shown. So a count is asked only where #3343's gate asked one
+too. A change that gate asked about as a count and that fits one question, two entries with long
+rules, say, is asked in full, and his answer to the full question merges it where that gate refused
+the same answer for lacking the line about the change. This gate allows where that one refused only
+on an answer to a question that showed every line, and that is the point of the change (Dan,
+2026-11-29, by picker: "Accept, it is the point").
+Still asked as a count, as #3343 built it: a sweep past the dialog's size, many entries or one
+entry long enough to be a sweep by itself, whose text he is not shown. Where that check cannot be
+run the form is unknown, so no picker is named. His "Merge these lessons" is read from the session's transcript as his Apply is for a
+database push (`lib/db-apply-approval.py`), and kept in
+`~/.claude/state/lesson-merges/answers.jsonl` on that Mac with the question he read and the
+transcript and session it was read in, because `merge-when-ready.sh` asks the gate with no
+transcript. A line on that record is a pointer, never the answer (claude-config#3583): it counts
+only when the transcript it names, read again, holds the picker he answered with that repository,
+number, sha256 and question, so a line put there by a Write, a script, an interpreter, a moved
+file or a linked folder covers nothing, and the refusal says a line was found and why it did not
+count. His answer on the record therefore lasts as long as that transcript does. The gate also
+refuses, in words that say why, an Edit, Write, MultiEdit or NotebookEdit of a file in the
+record's folder (by where the path lands on disk, so another case, a `..`, a linked folder and a
+linked file are the record too) and a shell command naming the folder in any case. An answer
+counts only while the change, read again from GitHub, gives the sha256 it named and the question
+held every line it had to, so an answer for another pull request, or one given before a push
+changed an entry, covers nothing. Asleep he is not asked: the refusal says the merge waits. An
+entry whose rule a picker would draw as less than its text names no picker until the entry is
+reworded. The sync's own send is a push, never a pull request, so it never meets the gate. A file
+list naming the file while GitHub returns it at neither commit, and a shortened pin that does not
+start the head, are refused rather than read as untouched. So is a file list naming the lessons
+file under another spelling (`payload/lessons.md`, another case in either name, a `./`, a doubled
+slash, a `..`) or naming its folder as a file: GitHub keeps such a file apart and a Mac's file
+system does not, so no picker covers it. The file list ends the search in one case only: a whole
+list (no more files changed than it lists, no rename or copy, about the commit judged) that names
+no spelling of the file, which leaves after the one read. On every other merge, one whose list
+names the lessons file included, every file GitHub holds is read at both commits, two reads, and
+another spelling added, changed or removed between them is refused the same way. A list that
+names the file says nothing about a spelling past its first page or one renamed away, so the name
+is never taken as the answer: that would let such a spelling merge beside it unseen. Files that
+cannot be read, and a tree GitHub itself cuts short, are refused as unknown, in words that say
+what was not read. There is no
+override. What it cannot see: a merge made on GitHub's own page or app or in a terminal Dan types
+in, a push straight to main, a head pushed after `gh pr merge --auto` was typed, and a picker and
+answer written into a transcript file by hand, which is believed here as it is by a typed merge
+and by the database apply. The rule is
 `lib/lesson-merge.py`; the cases are `test-lessons-merge-gate.sh`.
 
 gh takes a subcommand's flags written in front of it, `gh -R owner/name pr merge 7` and `gh pr -R
@@ -4076,6 +4232,11 @@ One more gate holds a rule the briefs give every agent, for everyone:
   a worktree of a repository that is itself in a temp folder. It judges the main session too. A path
   in any other variable or a substitution, a relative path after `cd -`, or a payload it cannot read
   is refused when it names a worktree add or move. For one command: `ALLOW_TEMP_WORKTREE=1`.
+  Since #3472 it reads the command twice, the second time as the shared reader gives it to a caller
+  that asks which lines it is unsure of ("Gates that ask the reader which lines it is unsure of",
+  below), so a worktree placed on the rest of a line after a `#` the shell reads inside a word is
+  judged, and a command naming a worktree add or move that holds a line the reader names is refused
+  as one whose path could not be read.
 
 And one holds the rule CLAUDE.md gives every worktree session about a stale base:
 
@@ -4138,6 +4299,78 @@ Reading an old checkout is the other half, and that one is said rather than refu
   with no file and 0.05 over three outside one, at a load average near 40.
   It is wired to SessionStart only, never to a prompt.
   Tests: `hooks/test-repo-visibility-notice.sh`.
+
+### Gates that ask the reader which lines it is unsure of
+
+Every gate reads a Bash command through one reader, `lib/shell-words.py`. It took a `#` for a
+comment by a rule the shell does not follow, so in 18 measured shapes (a `#` after an escaped
+character, after a `$( )`, on a line joined to the one before, and the like) the shell runs a
+command on the rest of that line that the reader left out, and a gate never judged it (#3464). The
+reader now reads on where every shell does, and names the lines it cannot vouch for, but only for a
+caller that asks: a `#` it cannot tell from a comment, a `#` it read on past and then could not
+read to the end, a heredoc it cannot find the end of (#3492, #3566), and an operator that a
+backslash and a line break split (#3504). A gate that does not ask is given the reading it always
+was (#3472).
+
+The gates that ask, and refuse a command holding a line the reader names as one they could not
+check: `slack-drafts-only-gate.sh` (#3464), `db-write-ask.sh` with `read-only-query-allow.sh`
+(#3472, the first group), and since the second group `check-zsh-builtins.sh`,
+`check-screenshot-window.sh`, `temp-worktree-gate.sh` and the check `pr-review-gate.sh` makes of a
+command naming the lessons review's read records (`lib/review-record-writes.py`). The rest of the
+callers do not ask yet, and #3472 lists them.
+
+Each of the four in the second group reads the command twice. First as it always did, and what
+that reading finds is refused in the words it always was. Then through `lib/unsure-reading.py`,
+the door to the reading that asks: where every shell reads the `#` inside a word the rest of the
+line is judged like any other command, and a line the reader names is refused, saying which line,
+which kind of line it is, and how to write the command so that it can be read. Refusing by either
+reading is what keeps a gate from refusing less than it did: where a `#` read as text opens a
+heredoc that holds a command as its text, only the first reading finds that command as a command.
+By the second reading alone the zsh check, the screenshot check and the temp worktree gate would
+pass it, and the review's check would refuse it in other words (a name in a heredoc the shell
+expands).
+
+The refusal for a named line is for any command that reaches the gate's judge, whatever stands on
+the line, since nothing can say what the shell runs there. What reaches each judge is decided on
+the whole tool call, its description included, and is wider than the gates' names suggest. The zsh
+check: `log`, `path`, `cdpath`, `fpath`, `manpath` or `module_path` as a word. The screenshot
+check: `screencapture`, or `./`, or a name ending `.sh`, `.bash`, `.zsh`, `.ksh` or `.command`, or
+`bash`, `sh`, `zsh`, `dash`, `ksh` or `source` followed by a space. The review's check: a command
+naming a record. The temp worktree gate: a command naming a worktree add or move. So a commit
+message that quotes ``./setup.sh # once`` between backquotes inside double quotes, and holds the
+word path, is refused by the zsh check and by the screenshot check, though it names neither `log`
+nor `screencapture`.
+
+The rule has one home. `lib/db-write-calls.py` decides whether a reading is sure
+(`asked_reading()`) and holds the sentence for each kind of line (`UNSURE`); `lib/unsure-reading.py`
+calls it and copies none of it, and adds the words for two kinds. One that library has no sentence
+for, a split operator, which the reader's own `split_operator()` tells from the other kinds. And
+one its sentences are untrue of, a `#` between backquotes that close on its line (backquotes
+written as text in a double quoted message, the commonest named line): that library says a
+backslash or a closing parenthesis stands before the `#` and to write it inside quotes, where it
+stands after a space and already is. The door tells that kind by three things, a backquote before
+the `#`, another after it on its line, and the reader's own `word_starts()` answering that a word
+starts there when asked as the reader asks it of text inside backquotes (`layered`), and says to
+write a backslash before each backquote or to use single quotes. The reader has no function that
+says why it named a line, so this rests on how it reads today: a `#` that `word_starts()` answers
+True for when asked that way is named only between such backquotes. A `#` inside backquotes that
+the reader names for a backslash before it (two backslashes and a space, or a backslash and a line
+break) keeps that library's sentence. Two rewritings do not clear the line, and are named again in
+the same words: single quotes put inside the double quotes, which quote nothing there, and a
+comment moved to a line of its own that itself holds a backquote. The sentences that library holds
+for the other kinds are shown as they are. Beside a library folder with
+no door, no `lib/db-write-calls.py`, or a reader that cannot be asked, each gate still refuses what
+it always did, and a command it can then read only once goes to what the gate already does with a
+command it cannot read: the crude reading for the zsh and screenshot checks, and a refusal for the
+other two. Suite: `hooks/test-unsure-reading-gates.sh`, which holds each gate's command behind
+every shape, each with the same command in plain sight and a harmless twin.
+
+What the second reading costs, on a command the judge reads (one that leaves at a gate's first
+match costs what it did): 30 runs a side taken turn about on 2026-11-27, on the personal MacBook at
+a load average of 23 to 27, gave medians of 59.0 ms before and 69.4 after for the zsh check, 54.8
+and 65.8 for the screenshot check, 76.6 and 89.1 for the temp worktree gate, and 70.4 and 80.9 for
+`pr-review-gate.sh` on a grep naming a record. Most of it is loading `lib/db-write-calls.py`, where
+the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
@@ -4395,7 +4628,11 @@ subagent's `git push --force`, refused
 2026-11-09: 0.034 to 0.038 seconds on `git push -u origin feat/x` from the main checkout, which
 names no worktree and leaves before anything loads; 0.040 to 0.043 seconds on the same push from a
 folder under `.claude/worktrees/`, whose name makes it read the command; 0.098 to 0.102 seconds on
-`git worktree add /tmp/wt-x`, refused. Five readings of each at load average 33 to 59
+`git worktree add /tmp/wt-x`, refused. Five readings of each at load average 33 to 59. Since #3472
+a command naming a worktree is read a second time, asking the reader which lines it is unsure of:
+on a `git worktree add` into `.claude/worktrees/`, which passes, 30 runs a side taken turn about on
+2026-11-27 at a load average of 23 to 27 gave a median of 76.6 ms before and 89.1 after, least 73.7
+and 84.5
 
 </td></tr>
 <tr><td>
@@ -4549,7 +4786,16 @@ seconds on `git push -u origin fix/3343-guard-the-merge-lessons`, whose branch n
 and so loads the shared reader to find no merge. On a merge, through the real gh: about 1 second for
 claude-config #3367, which leaves the lessons file alone (one read, the pull request's file list);
 about 3 seconds for #1598, which changes 51 entries (four reads: the file list, the merge base and
-the file at both commits)
+the file at both commits). Since #3583 a merge that goes past the file list makes six reads, not
+four: the two more are every file GitHub holds, at the merge base and at the head. 2026-11-26, on
+the personal MacBook, five reads of that answer for claude-config's main through the real gh, timed
+from outside at a load average of 21: 0.52 to 0.69 seconds each (median 0.60), for 2,107 entries in
+541,095 bytes, not cut short. Since #3583 it also runs before every Edit, Write, MultiEdit and
+NotebookEdit, to follow where the file lands on disk (one jq and one python start, nothing
+loaded). 2026-11-26, on the personal MacBook, seven readings each, timed from outside at a load
+average of 240: 0.064 to 0.112 seconds (median 0.076) on a Write of a file elsewhere, beside 0.013
+to 0.035 (median 0.027) on `git status` in the same minute, so both readings are that load's and
+neither is the hook's cost on a quiet Mac
 
 </td></tr>
 <tr><td>
@@ -4602,7 +4848,10 @@ find no rtk init; both with the full suite running beside it (load average 234)
 2026-11-04: 0.027 to 0.046 seconds on `ls -la`, five readings at load average 13 to 27, timed from
 outside, since a command not naming log as a word leaves before python starts; 0.055 to 0.070
 seconds on `git log -1`, which the judge reads. Over 129,500 past Bash commands on the personal
-MacBook, 7,604 (5.9%) reach the judge and 31 are refused
+MacBook, 7,604 (5.9%) reach the judge and 31 are refused. Since #3472 the judge reads the command
+a second time, asking the reader which lines it is unsure of: on `git log -1`, 30 runs a side taken
+turn about on 2026-11-27 at a load average of 23 to 27 gave a median of 59.0 ms before and 69.4
+after, least 53.2 and 65.6. A command that leaves before python starts costs what it did
 
 </td></tr>
 <tr><td>
@@ -4614,7 +4863,10 @@ MacBook, 7,604 (5.9%) reach the judge and 31 are refused
 2026-11-13: 0.004 to 0.010 seconds on `git push -u origin feat/2908-screenshot-window`, five
 readings at load average 22 to 43, timed from outside, since a command naming neither screencapture
 nor a shell script leaves before python starts; 0.055 to 0.090 seconds on a capture or a script run,
-which the judge reads
+which the judge reads. Since #3472 the judge reads the command a second time, asking the reader
+which lines it is unsure of: on `screencapture -l 4242 shot.png`, 30 runs a side taken turn about on
+2026-11-27 at a load average of 23 to 27 gave a median of 54.8 ms before and 65.8 after, least 52.5
+and 63.1
 
 </td></tr>
 <tr><td>
@@ -5122,6 +5374,52 @@ slipped into a merge, is still judged; a file that conflicted is always judged, 
 resolved. When no default branch is known (no `origin/HEAD`, `origin/main` or `origin/master`) or
 git cannot work out the merge (it needs 2.38 or later), the whole push is judged as before, never
 none of it, and a refusal says main's changes were in it and why.
+
+A commit can also reach main under another commit id, and then no merge brings it: a branch cut
+from another branch that main took as one squash commit still holds that branch's commits, and so
+does a branch that copied one of main's commits (#3901). The diff was already right, because it is
+read against the main commit the push stands on, which holds those changes. The list of commit
+subjects was not: on 2026-11-27 a push was refused for a change named only by the nine subjects of
+a base branch main had squash merged that evening, after the same push had passed three minutes
+earlier. Every subject the gates listed before is still listed. Right under the list both gates now
+print a note, kept in `lib/push-changes.sh` (`PC_MESSAGES_NOTE`), and under the note a list of every
+path git reports as changed in the range the gate judges, from where the range starts to the tree
+the gate works out the push will deliver, a path that tree lacks marked deleted (`pc_paths`). The
+list is of what the gate read of the command before it ran, as the code shown is: a file the
+command writes and then adds is in neither, and `git commit <path>` or a `git revert` in the
+command is read as it was before there was a note. The range is the checked out branch's whatever
+the command pushes, so a push that deletes another branch changes none of the listed paths. So the
+list is named "PATHS CHANGED IN THE RANGE THIS GATE JUDGES", and neither its name nor its heading
+says that the push changes each path. The note tells the judge how to read the
+subjects: they are context only, work a subject describes that is in none of the listed paths is
+treated as context and asked nothing, and every change in a listed path must be judged whatever a
+subject says. The note rests on that list and not on the code shown, because the code is cut at a
+size limit and the gates' other lists name only test and source files: a script or a deleted file
+past the cut is in the list of paths. The test gate's judge is told that such a path changed in
+the range and that its changes are not shown, and nothing about how to count it. The intent is
+that it judges what it is shown, as it did before there was a note. That is not measured: no real
+judge has read the wording, a stand in that reads it to the letter refuses two honest long pushes
+that pass with no note, and one that ignores every title allows five that the strictest reading
+with no note refuses (a fourth review, 2026-11-29; DESIGN.md has both). No note and no list are
+printed where the list cannot be built whole and true: git failed a listing, the list is over
+20,000 bytes (`PC_PATHS_MAX`), the tree the push delivers could not be worked out, the check of
+the list against the code read could not run, the command's `git add` could not be read (the
+whole working tree is then counted, so a listed path could be one the commit does not take), a
+path's own name ends in the words of one of the list's marks, or in those words and then only
+blanks or the closing quote git puts round a name it prints in quotes (its line would read as
+another path carrying that mark), the
+push holds a copy the test gate counted as tested (#2258, never named to the judge), or the gates
+read the push as other paths than it delivers (a file a commit adds and the command's own commit
+removes again, or a working tree change that commit does not take). The
+judge then reads exactly what it read before there was a note, and the gate says so under a
+refusal, on its record's line, and in a visible line on a pass when the cause is a fault. A gate
+beside a library older than itself is such a fault too, though its record cannot say so. This
+change takes nothing out of what the judge was shown before it. What
+a local merge driver already kept out of the code shown, it still keeps out, and out of the list of
+paths (#3908). Leaving such subjects out was built first and taken out: whether main holds a commit
+can only be asked of the pusher's own repository, where a merge driver or a history built by hand
+answered for git and an own commit lost its subject. The note rests on the judge following it,
+which no test here can show, since the judge in the suites is a stand in.
 
 The style, deferral and grep quiet invert gates (`check-style-guide.sh`, `check-deferrals.sh`,
 `check-grep-quiet-invert.sh`) set a merge of main
@@ -6817,10 +7115,89 @@ names is read as an import, and where the table's answer is not Python's the com
 again so the table reads it as Python does, from its words as written, and judged so. The
 table's own reading still follows, so a command refused before is refused still. A spelling the
 gate cannot build is refused as unread where typed, and left as it was in a script on disk.
-Not covered by that reading, each measured on 2026-11-24 as allowed where the file posts:
-`python3 -i quiet.py < posts.py`, which runs the lines on its input after the script;
-`PYTHONWARNINGS`, which names a module as `-W` does; and a shell handed `--` and a script whose
-name starts with a dash (`bash -- -post.sh`), the shells' options being read by the table still.
+Three more routes of that family are read since claude-config#3600, each measured on main on
+2026-11-25 as allowed where the file posts, against what `python3` 3.14.4 and 3.9.6, node
+22.22.2, perl 5.34.1, ruby 2.6.10, bash 3.2.57, zsh 5.9, dash and ksh ran with stand in scripts
+that only wrote a marker (one run of each shape). `python3 -i quiet.py < posts.py` runs the lines
+on its input once the script ends, as it does after code given by `-c` or a module given by
+`-m`: with `-i` among Python's own option letters, what the command is fed (a file, a pipe, a
+here string, a heredoc) is now read as the gate reads the input of a `python3` given no script,
+and input it cannot read is refused as unread. Where nothing feeds the command, the line is not
+taken for its input, so an endpoint the line only mentions (in a comment, in an `echo` beside
+it) refuses nothing. That holds only where nothing around the command hands it a pipe or a file,
+it is not a line of a script on disk, and the line holds none of `<`, `|`, `>(`, `coproc`, a copy
+of another descriptor onto the input (`0>&3`), zsh's `sysopen`, or the name of a program found to
+type into the terminal of a program it started (`zpty`, `screen`): the list is `SH_MAY_FEED`,
+and it holds what was found so far. `python3 -i` ran a line typed by zsh's `zpty` (measured
+2026-12-01) and by `screen -p 0 -X stuff` (screen 4.00.03, measured 2026-12-02). A listed name
+counts as the shell reads the word, with the quotes and backslashes inside it taken out
+(`SH_WORD_QUOTING`): zsh 5.9 ran `z''pty` as `zpty` (measured 2026-12-02). The list's two
+operators, `0>&` and `>(`, are not made by taking quotes out, since a quote keeps its character
+out of the operator: `echo "exit 0">&2` beside the command copies nothing onto the input and
+refuses nothing. They are read with the quoting taken out in two places only: across a backslash
+and line break, which bash 3.2 joined into a real copy, and on a line that holds a word found to
+make the shell read text a second time (`SH_READS_AGAIN`: `eval`, `alias` and zsh's alias
+tables, `trap`, `source`, the dot command, zsh's `functions` table and `emulate`), where
+`eval exec 0\>\&3` copied descriptor 3 onto the input and `python3 -i` ran what it held (zsh 5.9
+and bash 3.2, measured 2026-12-02). Any other word that makes the shell read text again is not
+read, and on a line that holds a listed one the harmless `echo "exit 0">&2` stays refused. A
+name built from a variable (`m=zpt; ${m}y`), a substitution or an escape is not read. Neither is
+one written with a brace range (zsh 5.9 and bash 3.2 expand `z{p..p}ty` to `zpty`) or in another
+letter case (`SCREEN` resolves to `/usr/bin/SCREEN` on this Mac's file system, which does not
+tell case apart; both measured 2026-12-02), and neither is any other program that types into a terminal (tmux, kitty, wezterm, zellij and dtach were not
+installed to measure; claude-config#4049). `node -i -e CODE` and `perl -d -e CODE` run
+their input the same way and are read the same way (`input_after_code` in
+`lib/code-loaders.py`); ruby has no such option. `PYTHONWARNINGS` names a module as `-W` does,
+one for each filter of its comma separated list, and `PYTHONSTARTUP` names a file `python3 -i`
+runs first: both are read wherever a command sets one or adds to one with `+=`, whatever
+program it runs (`py_env_loads`, beside the reading of `NODE_OPTIONS`; the wrapper starts the
+gate for either name), and a value the gate cannot work out is refused as unread where typed.
+Not read, as the same spellings in front of `NODE_OPTIONS` are not: one set through
+`builtin export` or behind an array assignment (`arr[0]=1 PYTHONWARNINGS=...`), and a module
+found only through a `PYTHONPATH` set by `declare -x`, `typeset -x` or `readonly`.
+A `PYTHONPATH+=` in front of a command is read as added to the session's value, and a
+`PYTHONWARNINGS` module is looked for through the value the line gave the variable before it
+with the addition as well (`export PYTHONPATH=on; PYTHONPATH+=path ...` hands the program
+`onpath`): one more reading, which refuses a module it finds to post and allows nothing.
+A refusal claims a post only where the gate saw the command run what posts: a `PYTHONSTARTUP`
+file anywhere but in front of a `python3` given `-i` and nothing to run (a dash alone, its
+input, is nothing to run), a `PYTHONWARNINGS` module that stands only in the folder the
+command runs in, which no entry of `PYTHONPATH` names (an empty entry names it), one in
+front of a program the gate did not see start a `python3` (`git status`, `make`, `pip3`; a
+command that names a python where a program stands, a script on disk that runs one, or a
+`python3` started later on the line is seen to; `echo python3` is not), either one in front
+of a `python3` given `-E` or `-I`, which ignores both variables, and a later match of a
+pattern handed to `source`, which runs the first match and hands it the rest, are refused
+as a check that could not be made. And a file whose name starts with a dash is read where the
+program reads no more options of its own (`dash_named` in `lib/program-runs.py`): after `--`,
+after a lone `-`, after the script as its argument, or fed with `<`, so `bash -- -post.sh`,
+`bash - -post.sh`, `ruby -- -post.rb` and a script that runs the file it is handed, handed
+`-post.sh`, are each judged by that file; `source -- post.sh`, where the word `--` was read
+for the file, is judged spelled without it. A word starting with a dash where the program
+still reads its options stays an option. A file named `--` or `-` is read in the same places
+(`bash -- --`, `bash < --`, `ruby -- --`), a dash alone in the script's place for a shell only:
+`bash -- -` ran the file named `-`, where ruby, perl, node and `python3` read their input
+(measured 2026-12-01). A dash named file given by a pattern the shell fills in
+(`bash -- -pos*.sh`, with `?`, `[ ]` or `{ }` as well) is read as the same pattern is with no
+dash in front, and a file `source` is handed by a pattern (`source pos*.sh`,
+`source -- -pos*.sh`, and `source -pos*.sh`, which zsh runs since its `source` reads no
+option) is read too, which no pattern there was before. A pattern after `<` is
+read for every file it matches, since zsh feeds the program each one in turn (`bash < -?.sh`
+ran both files the pattern names; bash stops at more than one match). A pattern glued to the
+`<` (`bash <pos*.sh`, `bash 0<-?.sh`) is read as one written apart from it is (`pattern_bare`),
+with or without a dash: only after a `<` or `0<` of the input, and never a pattern in quotes,
+which the shell hands on as written. A pattern glued to the `<` straight after another
+redirection (`bash 2>&1<pos*.sh`) is not read, on main either: bash 3.2 ran the one match
+(measured 2026-12-01) and zsh stops with a parse error. Not covered, each measured on
+2026-11-25 as run and as allowed where the file posts: `sitecustomize.py` and
+`usercustomize.py` in a folder `PYTHONPATH` names, `RUBYOPT` (`-r`), `PERL5OPT` (`-M`),
+`BASH_ENV`, `ENV` for a shell given `-i`, and `.zshenv` in the folder `ZDOTDIR` names
+(claude-config#3675); and a `PYTHONWARNINGS` or `PYTHONSTARTUP` the session's own environment
+holds. `node -- -post.js` is judged by the
+file of that name in the folder the command runs in, as it is for the other interpreters, and
+is refused where that file posts, although node 22 did not run that file in the measurement:
+it looked for the name under `node_modules`. A file of that name under `node_modules` is not
+read, and whether node runs one there was not measured.
 Not covered, each measured on 2026-11-22 as allowed where the file posts:
 a Python file on disk that runs a file it names
 (`python3 runner.py`, `import runner`); code the shell fills in whole
@@ -6951,8 +7328,9 @@ personal MacBook, ten readings each taken in turn at a load of 37 to 103: 5.61 s
 before, 5.33 s and 53.7 after (the middle readings, a unit 0.100 s). No limit was changed with it.
 The limits were set again on 2026-11-23, to 67 units on macOS and 91 off it (Dan's choice, the
 highest reading on each platform plus 15 percent; the comment above them in the gate's suite
-holds the readings). Since 2026-11-26 the Linux limit is 83.2 units of the median yardstick sample
-rather than 91 of the least (#3406, below); macOS keeps 67 of the least.
+holds the readings). From 2026-11-26 the Linux limit was 83.2 units of the median yardstick sample
+rather than 91 of the least (#3406, below), and since #3863 it follows the runner's speed, by the
+same median (below); macOS keeps 67 of the least.
 Suite: `test-slack-drafts-held-once.sh`, which holds each reading by a count and saw each count
 fail on the gate as it was.
 
@@ -7044,6 +7422,61 @@ through that run, and that run's `part-unmeasured-<n>` records, whose retention 
 parts, is skipped and never read as measured; fewer than 5 readable trees in main's newest 20 is a
 warning that the streak was not measured, never a pass. Suite: `tools/test-ci-cold-cost-streak.sh`.
 
+The same tool, on the same walk, asks a second question of those trees (#3863): has the case run
+slow across them. One run is held to a limit that follows its runner's speed (below), with room for
+one run's scatter, so a steady rise smaller than that room passes on every run. Each part that ran
+the drafts suite keeps the line its log printed for the case and hands it on as
+`part-cold-cost-<part>`, kept 7 days. The tool takes each run's first reading as a share of the
+limit that run printed, over main's newest 9 trees that have one (`DRIFT_RUNS`), and turns `suite`
+red when the middle share is past 0.930 (`DRIFT_LIMIT`). The limit a run printed is the suite's own
+figure for that runner, so the rule lives in one place. A run the suite called unmeasured printed
+its step clock readings and is counted by them: it is read as the slow run it may be, never as a
+pass. A tree with no reading is passed over and named, and at the fourth such tree the tool stops
+looking. A tree whose note the reader (`tools/gate-cost-rows.py`) fails on is not called a tree
+with no reading: it is named apart, with the reader's exit status and what it printed, and counts
+toward the same four. With fewer than 9 readings the answer is unmeasured, and on that push main's
+`suite` check stays green with a warning on the run's page. The same suite holds it, on notes
+written as a part's log holds them.
+
+Unmeasured cannot last (#3863, Dan's decision of 2026-11-29). After every walk the deal job runs
+the tool's `settle` mode, which counts the pushes to main in a row on which the second check gave
+no green or red answer. Up to 19 of them each stay green with the warning, which now gives the
+count; on the 20th (`DRIFT_UNANSWERED`) the answer is red and `suite` turns red, saying the count,
+what that push found and what to read. A green or red answer puts the count back to nothing. Each
+way the readings can stop is counted alike:
+
+- A part whose keep step finds no line, or whose upload fails. The newest trees then have no
+  reading; the fourth such tree at main's head makes the answer unmeasured, so main is red 23
+  pushes after the readings stop. The red names the trees and the two steps to read.
+- A reader that fails on the notes of new runs: the same 23, naming what the reader said (one
+  that fails on every note, old ones too, is red on the 20th push).
+- A runner with no python3, or main's history not being readable: red on the 20th push.
+- A walk that exits non zero or runs past the time limit the workflow's step sets for it.
+  `settle` is handed the walk's exit status and words it, so this too is red on the 20th push.
+- Fewer than nine pushes in the seven days the readings are kept: red on the 20th of them.
+
+The count is one file, carried from push to push in the Actions cache under
+`claude-config-cold-drift-main-<run>-<attempt>`: the newest is fetched before the walk and the new
+one saved straight after `settle`. It is a cache and not a record uploaded beside the readings, so
+an upload that fails takes the readings and leaves the count. `settle` asks GitHub nothing and runs
+outside the walk's time limit. Where the cache hands nothing back (the first push after the check
+arrives, or no push to main in the seven days an unread cache entry lasts) the count starts at one
+and the answer says so. If `settle` itself exits non zero that push was not counted, and the step
+answers red at once.
+
+The same count is the check that the first verdict arrives. After the check merges its answer is
+honestly unmeasured until nine of main's trees have a reading, and if it has still given no green
+or red answer on the 20th push, main turns red. Twenty was measured on 2026-12-01 over the 109
+pushes to main whose records GitHub still held: with the check arriving at each of them in turn,
+the first answer came after 8 unmeasured pushes from 92 starts, after 9 from 7 and after 10 from 2
+(the other 8 starts are too near the record's end to reach one). Eight is every push reusing a pull
+request's run; each more is a push that ran the suites itself, whose reading arrived some 23
+minutes later (10 of the 109). Twenty is twice the longest fill measured, the room being for what
+that record does not hold: a red push leaves no reading, and none of the 109 was red. At main's 13
+to 42 pushes a day over that week, 20 pushes is half a day to a day and a half. One thing it does
+not hold: if the cache step fails on every push while the check is also unanswered, each push
+counts as the first and main stays green. The warning says each time that nothing was kept.
+
 On Linux the cold check divides every reading by the MEDIAN of all the yardstick samples the case
 took, not the least, and its limit is 83.2 units (#3406, Dan's choices of 2026-11-26 from pickers,
 "3.65.1 Median, limit 83.2, Linux only (Recommended)" and "3.71.1 Whole run median
@@ -7066,6 +7499,94 @@ took. The suite replays CI's own records of that day through `cost.py`
 pass, greens stay green, and a made up record 20 percent dearer than the median passing reading
 fails. Each is replayed by the least sample and 91 too, and must give CI's own verdict. The
 unmeasured rule above and the streak are unchanged.
+
+Since #3863 the Linux limit is no longer one number: it follows the runner's speed (Dan's choice of
+2026-11-27 from a picker, "Limit follows machine speed (Recommended)"). On the same gate work the
+reading moves with the processor GitHub gives the job. The first readings of 34 pull request run
+attempts of 2026-11-27 had a middle of 80.5 units on fast runners (a yardstick unit under 0.100 s),
+73.3 on middle ones and 66.2 on slow ones (0.140 s and over), so 83.2 sat 3 percent over a fast
+runner's ordinary reading and 26 percent over a slow one's. Both failures of that day were fast
+runners, on a pull request that touched nothing the gate reads (run 46080507399, 83.8 and 84.1
+units). The judgement's seconds follow a straight line against the runner's unit, 2.25 s plus 53.5
+units, and each reading is now held to 1.178 times that line, the headroom 83.2 had over the median
+reading, at the whole run's median unit as before. In units the limit is 63.0 plus 2.65 s over the
+unit: 95.3 at 0.0822 s a unit, 83.2 at 0.1314 s, where the line reads the 70.6 that 83.2 was set
+from, and 79.9 at 0.1574 s. So a runner faster than 0.1314 s a unit has a higher limit than it had
+and a slower one a lower limit. A runner faster than the fastest the line was fitted on (0.0768 s a
+unit) is held to that runner's 97.5 units, because the line was not measured past it and would only
+rise there. A yardstick that reads no time at all, or a time below zero, fails the check in words:
+it is never a pass and never unmeasured. The limit is written in `cost_limit` as
+`line:1.178:2.25:53.5:0.0768` (headroom, seconds, units, fastest unit) and `cost.py` reads it,
+refusing a line with a number missing, at or below zero, or read as inf or nan; each record prints
+the limit its runner got as `ceiling`, and the line after its yardstick figures.
+
+Replayed over the 173 recorded run attempts (those 34 and the 139 above), the line gives 173 green,
+where 83.2 gives 169 green, 2 red and 2 that cannot be told. No run that passed 83.2 fails, and the
+two that now pass are the fast runners above. No recorded run holds a real cost rise, so the suite
+shows the limit failing on planted readings: a judgement 20 percent over the line fails on a fast,
+an ordinary and a slow runner, 18.5 percent fails and 17 passes, and 83.3 units still fails at
+0.1314 s a unit and on every slower runner. The suite's CI records, with run 46080507399's two
+attempts added, are replayed three ways, by the line, by the median and 83.2, and by the least
+sample and 91, and each must give the verdict and the readings of its own rule.
+
+What the line gives up. About half the recorded runs get a looser limit than 83.2: 83 of the 173,
+every runner faster than 0.1314 s a unit, 31 of them by over 10 percent and the fastest by 17.2
+(97.5 units). From 0.100 to 0.1314 s a unit the limit is 7.6 percent over 83.2 down to nothing over
+it. A rise under about 18 percent on a fast runner now passes, where 83.2 sat 3 to 5 percent over a
+fast runner's ordinary reading and failed unchanged work with it.
+
+With every run recorded from 2026-11-25 to 2026-11-27 made dearer by one share, and a run counted
+as caught when no reading it recorded is inside the limit, the line catches 11 of the 173 at 10
+percent where 83.2 catches 42 (32 of them fast runners), 34 against 64 at 15 percent, 84 against 90
+at 20, 118 against 106 at 25 and 139 against 128 at 30. The larger counts at 25 and 30 percent are
+not more slowdowns caught.
+They come from slow runners alone (0.140 s a unit and over: 50 against 24 at 25 percent, 60 against
+44 at 30), and on a slow runner a reading past the limit is a judgement that does not finish inside
+the gate's 11 seconds. No judgement recorded as finishing took more than 11.67 s of processor time,
+and the line allows more than that from a unit of 0.1432 s up, which is 79 of the 173 runs (83.2
+allowed more than that from 0.1403 s up, so this is older than the line). Where every judgement of
+the case runs out and the least is past the limit, the case answers unmeasured (above), which
+counts as no failure and leaves the run green. The planted readings of 20 percent over the line on
+a slow runner fail in the suite only because they are written as judgements that finished. On the
+other 94 runs, where the check can fail, the line catches fewer at every size of rise: 6 against 41
+at 10 percent, 23 against 58 at 15, 58 against 80 at 20, 69 against 83 at 25 and 82 against 85 at
+30. So a large rise on a slow runner is not caught on its pull request. It is caught on main, by
+`tools/ci-cold-cost-streak.sh` above, once the case has been unmeasured on five trees in a row. A
+rise of 10 to 15 percent passes on most runs at every speed (139 of the 173 stay green at 15
+percent), each run judged alone. The streak reads only whether the case was unmeasured, so what
+notices such a rise is the check over main's last nine runs, above.
+
+That check's limit was measured on 2026-11-28 from the same 173 run attempts (2026-11-25 to
+2026-11-27), in the order they ran. One run's first reading took 0.606 to 1.124 of its limit, and
+the middle one of nine runs in a row 0.762 to 0.903. 0.930 is the mean of the middles of the 19
+windows of nine that share no run (0.838) plus 3.29 of their standard deviations (0.028), the point
+a normal curve passes once in 2,000, the rate the streak's five in a row was set at. Started at
+another run the same rule gives 0.908 to 0.941, so the third place is not measured. With no rise,
+none of the 165 windows is past it (the two attempts of run 46080507399 sit in windows of 0.841 to
+0.878), and one run made three times as dear moves no window past it.
+
+With every run made dearer by one share, the windows past 0.930 are 11 of the 165 at 5 percent, 54
+at 10, 141 at 15, 161 at 20 and all 165 at 25. Counting a run when no reading it recorded is inside
+its own limit, or the nine runs ending at it are past the limit, the two checks together count 60
+of the 173 at 10 percent (the line alone 11, 83.2 alone 42), 145 at 15 (34 and 64) and 166 at 20
+(84 and 90). Those counts include slow runs whose reading past the limit stays green as unmeasured
+(above), so the line alone's figures there are not failures. On the 94 runs where the per run check
+can fail the two checks catch 42, 81 and 93 (the line alone 6, 23 and 58; 83.2 caught 41, 58 and
+80). A rise that starts at one run and stays turns it red within 9 runs
+from 59 of the 157 runs it could start at for 10 percent, 140 for 15 and 153 for 20.
+
+What the second check does not do. It runs on pushes to main, so it names a slowdown after it has
+merged, never on the pull request that brought it. A rise under about 11 percent passes more
+windows than it fails. It answers nothing until 9 trees on main have handed a reading back. The
+recorded runs are pull request attempts in the order they ran, standing in for main's trees, which
+it has never yet read. After a fix it stays red until five of the newest nine trees are healthy.
+
+The line is two numbers measured on one day (on the two days before, the middle run
+sits within 1 percent of it). When the gate's work for this command or GitHub's processors change
+a lot, fit it again from the notes a passing run prints. macOS keeps 67 by the least sample. Of
+those 173 records the fixtures file above held 15 on 2026-11-28. The per run samples of the rest
+were read from GitHub's logs and are not in the repository, and issue #3406 holds their totals
+only, so the replay cannot be redone from the repository alone.
 
 Some CI runners still read a few cost cases over their limits with the gate unchanged (#3170: 4 of
 127 runs from 2026-11-20 to 2026-11-21), and the logs could not say why: they held each case's
@@ -9877,7 +10398,10 @@ files: its own prompt carries the lessons core and the builder's share of the gl
 
 - **The prompt is rendered, never kept by hand.** `skills/orchestrate/render-builder-type.py` writes
   the agent definition from `CLAUDE.md`, every file it imports (the lessons core arrives that way),
-  `builder-type-head.md` (the frontmatter and opening words) and `builder-type-rules.tsv`:
+  `builder-type-head.md` (the frontmatter and opening words), `builder-type-rules.tsv`, and the
+  one section of `agent-rules.md` the type carries, "Git settings that name a program" (#4036). That
+  rule's home is `agent-rules.md` because every brief, a reviewer's included, sends its agent there;
+  the type carries it too so a builder has it even from a brief that does not:
 
       python3 -I payload/skills/orchestrate/render-builder-type.py --out <folder>/builder.md
       python3 -I payload/skills/orchestrate/render-builder-type.py --check <folder>/builder.md
@@ -9885,7 +10409,8 @@ files: its own prompt carries the lessons core and the builder's share of the gl
 
   `--check` exits 1 and names the first line that differs when a written copy is stale. `--decisions`
   prints, for each section of `CLAUDE.md`, whether a builder carries it, how much, and why.
-  `--rules <folder>` reads another copy of the rules, `~/.claude` for the ones a Mac has installed.
+  `--rules <folder>` reads another copy of the rules, `~/.claude` for the ones a Mac has installed,
+  and `--agent-rules <file>` another copy of the agent rules.
 - **No rendered copy is in the repository: each Mac writes its own.** The sources changed in 103
   commits in the 30 days to 2026-11-25, 76 of them made by the sync with no pull request, so a
   committed copy would be stale within hours and two Macs would collide over it (L554). Dan chose
@@ -10067,7 +10592,11 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
 - **What a subagent starts with, by type** (claude-config#3389). `python3 -I tools/builder-load.py
   --since type` gives each agent type's starting load (the first request's input, cache read and
   cache write) as medians, whether the load grows back during a run, and how runs ended, counts
-  only; `--before-days N` measures the days before the builder type was written instead. It needs
+  only, from the first builder run on record; `--before-days N` measures the days before that run
+  instead. It never reads the builder type file's time, which moves whenever the sync rewrites the
+  file (#4017). When a run that could be an earlier builder run is on record, or no run of another
+  type comes before the first builder run, it prints START NOT KNOWN, measures nothing and exits 1,
+  naming the `--since` to pass to measure the runs on record anyway. It needs
   Python 3.11 or newer, and on an older one says so and exits 3 rather than report an empty window.
 - Tests: `hooks/test-context-size-notice.sh`, `tools/test-cache-usage.sh`,
   `tools/test-transcript-shares.sh`, `tools/test-builder-load.sh`.
@@ -10199,6 +10728,78 @@ whole number of seconds is said in status and nothing is compared.
 Measured on Daniels-MacBook-Pro-2 on 2026-10-22, with 370 installed mod files of which 30 were
 behind, one reading each and so only an order of size: status took 12.5 seconds with the comparison
 and 10.8 without it. A first version that hashed one file per process took 28.5.
+
+### status says when the account limits app is older than its code (#3981)
+
+The account limits app carries the commit it was built from (`AccountLimitsCommit` in its
+Info.plist), and the install record `tools/build-account-limits.sh` writes beside its other files
+names the checkout it was built from. `status` asks git, in that checkout, for commits to
+`apps/account-limits` after the one the app carries, which is the same rule the app's own list
+uses (`CodeCheck.check`), so the two never disagree. When there is one, status says, in the list's
+own words, `The account limits app is older than its code. Ask a Claude Code session to rebuild
+it.`, then which app, which commit and how many commits came after it. A current app says nothing,
+and so does a Mac with no app installed. When it cannot tell (the app carries no commit, there is no
+install record or one the app would refuse, or git fails or runs past the app's own time limit), it says
+`Whether the account limits app is older than its code could not be checked, because` and the
+reason, and never reads that as current.
+
+It reads `/Applications/AccountLimits.app` and `~/Library/Application Support/<the app's bundle
+id>/install.json` only for this user's own config, and the app only when `HOME` is also this
+account's own home, since `/Applications` is not under `HOME` and a suite that fakes `HOME` is still
+on the real Mac. A suite points it elsewhere with `SYNC_ACCOUNT_LIMITS_APP` and `SYNC_APP_SUPPORT`;
+a fixture home that names neither reads no app.
+
+Status says nothing about whether the app starts at login. The installed copy adds itself to macOS
+Login Items once, the first time it runs, and never again by its own choice (`settleLoginItem` in
+`AccountLimitsCore`), so it comes back after every restart. To stop that, switch it off in System
+Settings, General, Login Items: the app has recorded that it added itself
+(`login-item-added.json` in its Application Support folder) and leaves the switch alone on every
+later launch and reinstall. A Debug build, a copy run from anywhere but `/Applications`, and the tests
+never add it. Each launch writes one line to `login-item.log` beside it, and
+`tools/build-account-limits.sh` ends by saying, from that line, whether the app is set to start at
+login and why not when it is not; a switch Dan turned off never fails the install. Nothing in this
+repository removes the app, so nothing removes its login item either.
+
+The app's list is a window that stays open (#4033). Only a press on the menu bar item opens or
+closes it; a press elsewhere or a key does not, and it never takes the keyboard. The pin at the end
+of its heading line keeps it above other apps' windows on every Space, and switched off leaves it an
+ordinary window others can cover. Whether the list is open, whether its pin is on and where it was
+last put for each arrangement of screens are kept in `list-window.json` in the same Application
+Support folder, so they are each Mac's own and the sync never carries them. With no such file the
+list starts open with its pin on, and a file the app cannot use starts it the same way and says
+why on standard error. The app never replaces the only copy of such a file: one that is damaged or
+written by another version is first kept beside it as `list-window.unusable.json`, and one that
+could not be read at all, or could not be kept, is left as it is until the app starts again. The
+rules live in `AccountLimitsCore/FloatingList.swift`.
+
+An account can be hidden on one Mac (#4052). The Settings button at the list's foot opens the
+Settings window, which lists every account that Mac knows with a Show in list switch. An account
+whose switch is off has no row in the list and is not on the menu bar item, except while it is the
+account in use, when it is shown marked current with its switch still off. It goes on being
+recorded as before, raises no notification on that Mac, and the account room card there never
+suggests it. The hidden accounts are kept in `~/.claude/state/account-room/hidden-accounts.json`,
+which is each Mac's own: the sync carries no part of that folder. The app writes the file and the
+account room mod only reads it. A file the app cannot use hides nothing and is said on standard
+error, and the app never replaces the only copy of it, as with `list-window.json` above. A switch
+whose change could not be saved stays where it was, and the window says so under that account's
+row until a switch next saves or the window closes; the reason goes to standard error.
+
+Which accounts are shown is judged in two places, because the list has to follow a switch at once:
+`isShown` and `shownOn` in the mod's `hooks/board.ts` (the card asks `isShown` of each account, and
+the helper's shown cases are written from `shownOn`), and their twins in the app's
+`AccountLimitsCore/HiddenAccounts.swift`. One committed file of cases,
+`payload/mods/account-room/tests/shown-cases.ts`, holds the two to each other: the mod's tests and
+the app's tests both read it, and `tests/test-account-limits-board.sh` fails when it is not what
+the helper answers now. After changing either, write it again with
+`node tools/account-limits-board.ts shown-cases payload/mods/account-room/tests/shown-cases.ts`.
+
+While the account in use on a Mac has a limit at 100% and another account shown in the list can be
+used, the menu bar item carries a green dot in its top right corner and the app sends one
+notification naming that account (#4191). It ends when the account in use changes or has room
+again, or on any press on the item, the list, its pin, its Settings button or the notification, and
+an alert Dan ended stays away until one of the first two happens; what is remembered is kept in
+`notices.json` with the other notices. Whether a notification stays on screen until dismissed is
+the person's choice, never the app's: System Settings, Notifications, AccountLimits, Persistent.
 
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
@@ -10618,7 +11219,12 @@ some characters and markup as nothing, so the whole call, every field beside the
 included, is judged before he is asked: a character he cannot see, more than 1,500 UTF-16 code
 units, more than 20 rows as a window 76 columns wide wraps, a run of blank lines, a tag, a link, a
 link definition, a character reference or a link to a file. There is one set of limits for every
-picker, and a picker too long for one is asked in parts. The lesson and memory save pickers, the
+picker, and a picker too long for one is asked in parts. One picker has two rows more, by Dan's
+answer of 2026-12-02: the bigger is better guard's, under a `bigger-is-better:<id>` source, where
+the second row of the line saying what the ceiling rests on and of the line giving the reason are
+not counted against the 20. `askFault` takes those rows from its caller as `spare`, never more
+than two and for the question alone, and `biggerSpareRows` in `hooks/biggerisbetter.ts` is the
+one place that counts them, 0 for every other source. The lesson and memory save pickers, the
 design round guard's two questions, the area check's restructure question, sleep mode's recorded
 morning pickers (`hooks/unread.ts` in scope modes) and picker manners, for a picker whose answer it
 would write onto an issue, refuse a picker that fails (picker manners since #3321, Dan, 2026-11-21:
@@ -10718,7 +11324,11 @@ that names the file, read by mod-kit's one write reader since #712: a redirect, 
 a folder holding it, inside a subshell or a shell's heredoc too, and since #1136 what git itself
 changes (a checkout of a path, `git restore`, `git rm`, `git mv`); a script's writes are not seen,
 docs/mods-design.md, but since #1592 a file handed to a script file as its argument, `python3
-tool.py notes.txt`, is judged and noted as an edit of it), or a checkout wide git command (checkout,
+tool.py notes.txt`, is judged and noted as an edit of it; since #3606 such a word is not noted when
+the disk says it was not there before the call and is not there after it, as the `check` of `bash
+x.sh check` is not, unless a judged write of the same call names it in the same words or the call
+leaves its command running, and docs/mods-design.md "What #3606 changed" says exactly which are
+kept), or a checkout wide git command (checkout,
 switch, `branch -D`, `reset --hard`, `stash pop`, `add -A` or `.`) in a checkout another open
 session works in (since #3398 every checkout the command acts on as git reads it: where a `cd`
 before it and each `-C` lead, and the repository and working folder it names by `--git-dir`,
@@ -11141,9 +11751,13 @@ changes, #1883), an inline python program whose text names every file it writes 
 files alone, never by paths its text only quotes (#830), any other program the reader read judged by
 what its own text and arguments name, a bare name placed in the folder it runs in, never by another
 command's heredoc data in the same call (#1155), a file handed to a script file as its argument
-(`python3 tool.py <a memory file>`) asked about as an Edit of it, the refusal saying it is handed to
-a script (#1592), and a target the words cannot name, such as a variable or a command's output, when
-the command mentions lasting memory anywhere; one in a command that mentions none goes through;
+(`python3 tool.py <a memory file>`) asked about, the refusal saying it is handed to a script (#1592;
+since #3811 a command that does nothing else with lasting memory is asked about as a run and never
+as a save: a question of its own with the answers Run it and Do not run it, Run it letting that one
+command through once within the same 10 minutes, with no For good and no Just this session for it,
+and a result that says Ran, not Saved), and a target the words cannot name, such as a variable or a
+command's output, when the command mentions lasting memory anywhere; one in a command that mentions
+none goes through;
 since #1241 a write through a variable the command opens by setting to one plain absolute folder (or
 one under home by an unquoted `~/`), names nowhere else and never runs text as shell code beside (no
 eval, source or `.`), is judged by where it lands, read by the guard itself and matched against
@@ -11484,6 +12098,84 @@ a stash are asked as before whatever commit they name, and so is a merge where t
 no default branch, never fetched it, stands on a detached head, or git cannot answer (a merge held
 on a detached head is told to run on a throwaway named branch, `git switch -c <name>`, where the
 guard can tell what the default branch holds, #3932);
+since #3990 a move written behind a word that only runs the command after it (zsh's `noglob`,
+`nocorrect` and `-`, `builtin`, and `coproc`) is judged as that move written alone: the guard
+reads what follows the word a second time for itself, where it looks for a move and nowhere else,
+since mod-kit's reader names the word as the program on purpose (#3496), and no other mod's
+verdict moves; so is one handed to `rtk err`, `rtk test` or `rtk summary`, which join their words
+and hand the text to a new shell, read as that text; a git move in the text `eval` runs, read
+past a `--` before it, is held without asking git, told to run the git command itself with no
+eval in front, since the shell reads that text again after filling in its values, and eval of
+text holding no git move and no git word the guard does not know runs (`eval "git lg"` is held,
+told the guard does not know lg); text that `eval`, `rtk err`, `rtk test` or `rtk summary` runs
+and that names git behind a `$'...'` word, bash's `$"..."` word, a command substitution or
+backquotes is held as text the guard could not read, told to
+write the command plainly, whether the dollar and its quote sit side by side in the call or come
+together once the shell has taken backslashes away (`eval \$\'git\' merge x`) or filled a value
+in (`d=\$; eval "$d'git' merge x"`), so a command word of that text that holds any `$` is held
+(`eval 'g=git; $g merge x'`, `eval "$HOME/bin/deploy.sh --from git"`), git straight after a
+parameter that may be empty counting as the word (`eval "$1git merge x"`, where `$1` is empty,
+and in zsh a parameter whose name is ASCII letters, digits and underscores, with a flag before
+its name, or with a subscript that holds no `]`, modifiers written as a colon and letters, or a
+swap of text (`:s`, `:gs`) after it, where one character from Unicode's Basic Multilingual Plane
+parts the swap with no backslash before it and the swap holds no line break, carriage return or
+Unicode line or paragraph separator: `eval "$=1git merge x"`, `eval "$1:lgit merge x"`,
+`eval "$x[1]:lgit merge x"`; the
+other spellings zsh takes as part of the parameter are not read, issue #4041), in an
+eval or rtk inside that text too, however deep (`d=\$; eval eval "$d'git' merge x"`), whether the
+substitution begins the word or sits inside it (`eval "c$(echo ommand) git merge x"`), and
+whether that word starts a command of the text or stands behind a
+further word that runs it (`eval "noglob $(echo git merge x)"`), and so is text that names git
+in a command begun with a redirect (`eval ">out git merge x"`), while `eval "$(ssh-agent -s)"`
+and every substitution that names no git run; a git word
+the guard does not know as git's own may be an alias, so it asks git for it in the checkout the
+command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
+stands for, through a second alias too, as that command written alone, while a word that is no
+alias, or stands for a command that moves nothing, runs unasked; held instead, told to run the git
+command under git's own name, are a shell alias (`!`) whose text holds a move, and such a word
+wherever the guard cannot tell what git would take it to mean: a setting given on the command
+(`-c` or `--config-env=` naming an alias, a settings file, git's help or a program for git to
+run, or not written out in
+full, a `GIT_CONFIG` variable, `HOME`, `XDG_CONFIG_HOME`), a repository named apart, a folder it
+cannot follow, more than one `-C`, a command before it on
+the line after which git cannot be asked about the word (anything but `cd`, a read and a restore
+of named paths, and also a read that writes a file through a redirect, which may be a file git
+reads its settings from), or git unable to answer; a `-c` or `--config-env` setting that names a
+program for git to run (`core.fsmonitor`, `core.pager`, `core.editor`, a hooks folder, a helper)
+holds the command whatever its word, git's own included, where what it names holds git, holds a
+value a shell fills in, or cannot be read, told to run without it
+(`git -c core.fsmonitor='git merge x' status` lands a merge), while a program written out that
+names no git runs before a word of git's own (`git -c core.pager=cat log`), whatever the
+setting's own name holds, no part of which git runs (`git -c filter.git-crypt.smudge=cat
+status`); a setting that holds
+an address (`remote.<name>.url`, `url.<address>.insteadOf`) is held where the address holds
+`::` outside an IPv6 address in square brackets, which is how one names a program for git to run
+(`ext::`), where it cannot be read, or where it holds git beside a setting on the same command
+that has git run a program for an address (`remote.<name>.vcs`, which is held itself,
+`protocol.ext.allow` or `protocol.allow` set to `always` or `user`, a `url.` setting whose
+address is `ext` alone or begins `ext:`, which puts the ext transport in front of another address
+even where that address hides its `::` in square brackets), or beside `GIT_ALLOW_PROTOCOL=`
+written in front of the command where it lists ext or cannot be read, since git then may run the
+address as a command, and an ordinary one
+runs alone and beside a transport that runs no address (`protocol.file.allow`, ssh, http) or
+one set to `never`
+(`git -c remote.origin.url=https://github.com/o/r.git fetch`); a form held here can run, as on
+main, behind spellings found so far that leave the rest of a command unread, each named in
+docs/mods-design.md by the forms measured, and nothing beyond those forms was measured: anything
+a git command holds after `--config-env` or `--attr-source` written with its value as a second
+word, for the values the design record names (#4120; a value that begins with a dash is read
+past); the whole command behind a word in front of it that zsh takes as a setting and mod-kit's
+reader takes for the command (`FOO+=x git merge x`, #4149; `é=1 git merge x`;
+`1=x git merge x`; in the plain command and in text eval or rtk runs), and behind
+`FOO=(a b)`, `FOO=${X:-a b}`, `env a.b=1` and `sudo a.b=1`; zsh's short loops and `if`
+(`if [[ -n 1 ]] git merge x`, `until [[ -n $done ]] { git merge x; done=1 }`); `xcrun`,
+`lockf`, `sandbox-exec`, `taskpolicy`, `direnv exec`, `mise exec` or `op run` in front of git;
+and zsh's `=git`; a command in a shell alias's
+or eval's text that the guard did not read into is told so, never called a move; the guard knows
+every command git 2.51.1
+ships but `symbolic-ref`, which is asked about and held the same way, told only that the guard
+does not know the word; one wrapped more than six deep is held, told to run the git command on
+its own;
 `--abort`, `--continue`, `--skip`, `--quit`, a branch made with no start point, a reset that leaves
 the working tree alone and `git stash` putting work away bring nothing in and are not read; a move
 the guard cannot read before it runs is held with how to run it so it can, asking nothing of Dan:
@@ -11947,11 +12639,12 @@ the merged PR's stated next step, else the issue's last comment; the note, the `
 and the refusal tell Claude to do it and never to ask Dan whether to turn winding down off or close
 the issue unfinished, since only new work is refused (#1812, after a session held by #1765 offered
 Dan exactly those two ways out). A PR stays open only on Dan's own answer to the `leave_pr_open`
-tool (#917): it reads the PR's head commit, asks him "Leave PR #N in owner/name open (why)?" with
-Leave it open or Merge it, and records only his Leave it open, against the repository, number and
-that head; winding down then lists the PR as left open by his choice (in the turn end refusal and
-the finish toast) rather than as outstanding, and a push after his answer makes it outstanding again
-until he is asked again. A PR closed without merging (#1033) is outstanding until it is merged or
+tool (#917): it reads the PR's head commit, asks him "Leave PR #N in owner/name open, or merge it?"
+with Leave it open or Merge it, and records only his Leave it open, against the repository, number
+and that head; winding down then lists the PR as left open by his choice (in the turn end refusal
+and the finish toast) rather than as outstanding, and a push after his answer makes it outstanding
+again until he is asked again.
+A PR closed without merging (#1033) is outstanding until it is merged or
 Dan chooses to leave it closed, and since Dan would rather merge it (#1767: "I'd always prefer to
 merge it unless we're never going to merge it"), the refusal tells Claude to reopen it (`gh pr
 reopen`) and finish it. He is asked only on a recorded reason it will never merge: its closing
@@ -11966,9 +12659,10 @@ shared polling budget (#1482) and is asked once a session; one that fails is ask
 minute's check or a turn end only after a minute, then the polling library's doubled wait up to ten
 minutes while it keeps failing, while `leave_pr_open` asks it again at once (#1777). Only then does
 the same tool ask "Leave PR #N in owner/name closed without merging, as its closing comment names
-PR #M ("the comment")?" with Leave it closed or Reopen it, and with no recorded reason it asks
-nothing and says to reopen and finish the PR. It records only his Leave it closed, by repository and
-number with no head (a closed PR merges nothing until reopened), with that reason; winding down then
+PR #M ("the comment"), or reopen it?" with Leave it closed or Reopen it, and with no recorded reason
+it asks nothing and says to reopen and finish the PR.
+It records only his Leave it closed, by repository and number with no head (a closed PR merges
+nothing until reopened), with that reason; winding down then
 lists it as left closed by his choice, and once reopened it is an open PR again, outstanding until
 merged. One answer is kept per PR, so a later one replaces it, and none settles another PR. A closed
 PR whose work merged in another PR is never settled without his answer, since GitHub records no link
@@ -12008,19 +12702,97 @@ branch is the session's own only once it or one of its agents created
 it, committed to it or pushed it (#1074); a branch the checkout merely sat on (a shared primary
 checkout, say) has no PR or cleanup of the session's to finish, and only its uncommitted work
 counts, as on the default branch. The `leave_branch` tool asks Dan "Leave the branch X in owner/name
-as it is (why)?" with Leave it as it is or Clean it up, and records only the first, by repository
-and branch: winding down then stops waiting for that branch to be deleted here or a worktree on it
-to go, and for the uncommitted files his question named, while a change to any other file asks again
-and the branch on GitHub is still deleted. On the session's own branch with no PR, his answer
-settles the question of its PR too (#2533). So does the branch being gone both here and from
+as it is, or clean it up?" with Leave it as it is or Clean it up, and records only the first, by
+repository and branch: winding down then stops waiting for that branch to be deleted here or a
+worktree on it to go, and does not wait for the uncommitted files his question showed (each by name
+while the names fit the question, and by their number alone where they do not), while his answer
+covers no other file and the branch on GitHub is still deleted.
+On the session's own branch with no PR, his answer settles the question of its PR too (#2533).
+So does the branch being gone both here and from
 GitHub, which leaves nothing to put in a PR, and a branch the session pushed into another by
 refspec (`git push origin HEAD:fix-pr` from `fix-local`, recorded as `pushedInto` in its state) is
 finished by that other branch's PR when it has none of its own, while `fix-local` still existing
 here holds as any merged PR's branch does. Uncommitted work is named by its files, and a branch to
-commit it starts only on Dan's answer to `open_cleanup_branch` (#1051), which names the files git
-status lists and records only his Open it: that branch may then start once, by `git switch -c` or
-`git checkout -b`, while nothing beyond those files is uncommitted, and any other branch is still
-refused. GitHub is asked only about what can still change (#1037): a turn end reads afresh, the
+commit it starts only on Dan's answer to `open_cleanup_branch` (#1051), which names every file git
+status lists that this session wrote (or is not asked), is not asked about a name a branch on this
+Mac already has, and records only his Open it: that branch may then start once, by `git switch -c`
+or `git checkout -b`, while nothing beyond those files is uncommitted, and any other branch is still
+refused. Each of these three questions (`leave_pr_open`, `leave_branch`, `open_cleanup_branch`) is
+asked only with the session's recommendation (#3966, after one of them took Dan three rounds on
+2026-11-30, two answered in his own words): the call passes `recommend`, one of the question's own
+answers, and `reason`, at most 160 characters, and a call without them is refused in words that
+say what to pass, so cleaning up or merging is recommended as readily as leaving. The question
+shows the state the tool read itself from git and GitHub when it was asked, never the call's account
+of it (whether the branch is on this Mac and where it is checked out, the files not committed, the
+commits not pushed, the commits GitHub's copy of the branch has that the branch here lacks, the
+pull request and its state, and a fact that could not be read said as not read, never as nothing,
+with the reason: where git or gh failed, the first line of its words cut at 80 characters, or
+"exit N" where it said nothing), then the recommended
+answer with its reason, then one line per answer saying what it does to the branch on this Mac,
+its worktree and the branch on GitHub, and what deleting the branch in either place loses. What
+deleting it on GitHub loses is said once, in the state, as "what only it holds" (never every
+commit counted, since some can be on another branch too), and the answers say "with the loss said
+above". GitHub's
+commits are counted only where they are on this Mac; where they are not, the question says "at
+least one commit" of them. A branch GitHub was not asked for is said to stay or be deleted there
+"if it is there". Beside a pull request that is open, or closed without
+merging, "Leave it as it is" says what stays on this Mac and that the pull request's merge may
+still delete the branch on GitHub. The
+recommended answer is drawn first and marked "(Recommended)". An answer in Dan's own words is a
+choice of neither answer: nothing is recorded, an earlier answer about that branch or PR is
+withdrawn, and the session is told he has not answered, with his words, so it answers him and asks
+again. A question that does not fit the dialog whole is tried with its folder's path cut to its
+end behind "..." (60 characters at most), then with each failed read's reason cut to its start as
+well (35 characters and "...", 38 in all), before any file goes unnamed; the branch name and the
+pull request number are never cut, and neither cut changes what an answer covers or records. Files
+whose names fit in
+none of those forms are counted, not named, in the branch question and the pull request question:
+the state line says how many files are uncommitted, and "Leave it as it is" gives the number of
+them this session wrote, which is smaller where another session's files are uncommitted there
+too: winding down does not wait on this session's files, not named there, while that many or
+fewer are uncommitted (a sentence of two rows at most, so the number of files does not decide
+whether those two questions are asked). The
+cleanup question names every file and counts none. In lines, with the state it read, it takes a
+reason of 80 characters up to 9 files of ordinary names in the main folder and 8 in a worktree
+(5 and 4 where neither its folder's branch nor the new branch could be read), and a shorter
+reason with one file more. Past that it is asked in one sentence, as it was before these
+questions were drawn in lines: the branch, every file, the recommendation and its reason in a
+parenthesis, and that winding down lets the branch start for these files only and finishes it
+like any other PR. That sentence shows none of the state lines and says nothing of "Do not". It
+is held to the 2,000 characters the dialog cuts a question at, about 38 files of ordinary names;
+where naming the recommended answer beside the reason would pass that, the reason stands alone
+and the answer is marked among the answers only: a reason for "Do not" then stands unlabeled
+in a question about opening, and reads as a reason to open until that mark is seen. Past the
+cut with any reason the question is
+not asked. A file's name is never why: one that holds a line break, markup that hides text (a
+tag, a link, a character code such as `&amp;`, between backticks or not) or a character the
+dialog does not show as written (one that cannot be seen, or any space but the plain one, which
+macOS writes (U+202F) before AM or PM in the name it gives a screenshot) is asked about like
+any other, in lines and in the sentence. It is shown in double quotes, quoted the way git
+quotes a name, each such character behind a backslash as a letter or the octal of its bytes:
+that screenshot reads `"Screenshot 2026-12-01 at 10.48.18\342\200\257AM.png"`, and a name with
+a line break `"notes\ndraft.md"`. A name that holds a double quote or a backslash is quoted
+the same way, so a file whose own name is spelled like the quoted form of another is never
+shown as that other file. So is a name that starts or ends with a plain space, or is nothing
+else, so that the quotes show where it starts and ends (`"trail.md "`). `git status` prints
+both of those kinds in double quotes too. The question then says once that a name in double
+quotes holds a character that might not show as written, or starts or ends with a space where
+one does, and what is recorded is the file's real name. The backslashes and that sentence
+take room: with one such name among ordinary ones the lines take a reason of 80 up to 7 or 8
+files in the main folder (6 or 7 in a worktree), and
+the sentence holds 35 or 36 files where it holds 38 of ordinary names. The
+refusal names `leave_branch` for the branch the folder is on: Dan's "Leave it as it is" there
+leaves the files uncommitted and ends the wait on them. On a detached head, or where the
+folder's branch could not be read, `leave_branch` covers no file, and the refusal says so: Dan
+turning winding down off is what is left. A question the dialog
+would still not show whole is not asked, and the session is told why, how many characters of its
+reason fit and the length at which any reason fits whatever its words, or that none does (how long
+a reason fits depends on the names' lengths, measured
+by the rows under "the questions fit the dialog at the lengths of real names" in
+`tests/branchasked.test.ts`); while
+he is asleep the question is noted in one line with the recommendation. The turn end refusal names
+each tool with "with the answer you recommend and why". The rules are in `hooks/branchasked.ts`.
+GitHub is asked only about what can still change (#1037): a turn end reads afresh, the
 minute's check asks again about a PR once a wait has passed that starts at a minute and doubles to
 ten while its answer has not moved (the doubling is the one polling policy's,
 `hooks/lib/gh-poll.sh`, within winding down's own ten minutes, and each read takes a look from the
@@ -12414,7 +13186,16 @@ marked "an earlier session" by the session that carries it in. Another mod adds
 a step through `$.manualSteps.add`, takes it off as done with `finish` and as withdrawn with
 `withdraw` (#3770: drawn "taken off, not done", the card going when nothing is left); a step it adds
 with `sessionOnly` is never kept for the next session, and one with `noDone` is drawn with no Done
-and leaves the heading without "waiting on you" (the goal box's close this session card). When
+and leaves the heading without "waiting on you" (the goal box's close this session card). A step
+added to a held card stays held with it, and the answer says which hold it is by a value, `held`
+(#3817): `unchecked` for steps carried from an earlier session that nobody has checked in this
+one, `away` for a card this session pinned while Dan was away or asleep, each with a reason in
+words of its own. The card records the second as a mark set by the steps tool's call alone and
+never kept in the store, so the next session starts with the steps unchecked. The kept steps are
+one store entry for the folder, which every session started there writes, so a change writes it
+only when it alters what is kept (#3817): a step for this session alone added or taken back
+writes nothing, and a pin through the steps tool always writes. Such a step taken back from a
+held card leaves it outright. When
 Claude's `steps_done` verdict finishes the last open step of a card, the mod keeps in its state
 (`emptied`, #3864) when that was and how many of the card's steps were done in this session and
 were this session's own: checked or taken on Dan's word, never one taken off undone, found done
@@ -12474,7 +13255,10 @@ A page
 published with the Artifact tool is judged as it is published, read from the file it came from
 (#1811, `hooks/page.ts`): two list items, numbered or bulleted, that each begin with a thing to do
 at a screen, or any two of ticks, Copy buttons and such a thing to do, make it a page of steps for
-Dan, while a report of numbered facts is not. A turn that published one does not end until the
+Dan. So does a numbered list with an item that opens with a thing to do at a screen or with a
+command word such as "Set", "Check" or "Send" (#1824, measured on a month of both MacBooks'
+pages). A report of numbered facts is not one, and neither is a report whose bulleted items open
+with a command word. A turn that published one does not end until the
 `steps` tool was called in it, refused once per chain of turn ends with the page's file name, unless
 a card pinned for that page still shows unfinished steps (a page republished to fix a typo asks
 nothing). Claude saying "None of these steps are yours to do now." (or "none of them", "nothing here
@@ -12484,8 +13268,8 @@ not judged. Behaviour in `docs/mods-design.md`, "Manual steps behaviour".
 
 </td><td>
 
-#614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1955, #3652, #3842,
-#3860
+#614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1824, #1955, #3652,
+#3842, #3860
 
 </td></tr>
 <tr><td>
@@ -12521,7 +13305,13 @@ written to the issue only once the guard says it recorded Dan's answer (`$.desig
 and then checked off with that answer; an answer the guard records nothing for on the issue (Run
 design rounds, Not yet, Not a look change, a typed answer, a dialog closed while Dan was
 away) writes nothing, and a question in the
-guard's words asked any other way is never written as settled (#2253, #2261). Picker manners also
+guard's words asked any other way is never written as settled (#2253, #2261). The bigger is better
+guard's picker (a `bigger-is-better:<id>` source) is written only onto an issue in the session's own
+repository, named as `owner/name#N` or as `issue #N`; an issue in any other repository is left
+off, and so is every issue when the session's repository cannot be told. Dan is told in a line
+which were left off and the session in the dialog's result (Dan, 2026-12-02, #4178). Every other
+picker is written as before. That picker also gets up to two more question rows from the check
+of whether Dan could read it, the same two its own mod gives it. Picker manners also
 gives `$.designRound` a do nothing default, since a hook on a noun no loaded mod gives stops the mod
 loading.
 
@@ -12608,7 +13398,22 @@ read, with the statuses that end a task, through mod-kit's one list of what is i
 whose work is whose comes from the calls the watcher saw each agent make. A stop is refused at most
 twice in a row; the third goes ahead and this conversation is told what the agent left. A list that
 is missing or not a list falls back to the watcher's own record of the agent's Bash jobs and is said
-once. This conversation's own turn end is never refused. The hook runs only while the managed
+once. This conversation's own turn end is never refused. A stop the hook could not judge, because
+Claude Code cut it for time or it threw, is refused once, in words saying the watcher could not
+check and that this is no finding the agent holds anything. The agent's next stop is judged as any
+stop is where the hook can judge it; where it cannot judge that one either, the stop goes ahead and
+this conversation is told it went unchecked, so a check that keeps failing never holds an agent for
+good. That notice wakes this conversation where it is idle, as a quiet background agent's does,
+rather than waiting for a next tool call that may never come. Claude Code does not stop a hook it
+cuts, so the hook's own lines run on after that refusal:
+they find the stop already answered, and refuse nothing, count nothing against the agent and leave
+the record of the refusal alone. Where the stop had gone ahead unchecked, they tell this
+conversation what the agent held when the late check finished, or that it held nothing. The
+session's state keeps, by agent id, a count of those answers that only grows, odd while the agent's
+last stop was refused unchecked, and a stop the hook does judge ends the run. Nothing prunes those
+counts, one small number for each agent whose stop was ever cut; an agent that never stops again
+after its one unchecked refusal leaves its count odd, so if it is resumed and its first stop is cut,
+that stop goes ahead at once (#3655). The hook runs only while the managed
 settings file is in place (`tools/sec-default-bypassed-hooks.tsv`) (#1326). A dispatched agent's
 command that would wait on a prompt nobody can answer is answered at Claude Code's permission prompt
 (`classic.PermissionRequest`), which comes before every PreToolUse hook: a subagent's Bash request
@@ -12620,7 +13425,11 @@ main session's prompts included, is passed on unchanged, and nothing is ever all
 it sees is written to the debug log with its tool and whether an agent id came with it, never the
 command, which is what the next live check reads to learn whether the event fires for a subagent's
 prompt and carries its id; that hook too runs only while the managed settings file is in place
-(#1765).
+(#1765). When Claude Code cuts that hook for time, or it throws, before it has answered, a
+subagent's prompt for a command naming that path is denied, saying the watcher could not check the
+command, that such a prompt would be left waiting, how to write a git commit so it does not, and
+that any other command naming the path can be sent again; every other prompt, this conversation's
+included, is left as it was, and nothing is allowed (#3655).
 
 </td><td>
 
@@ -13270,14 +14079,130 @@ the cut still counts), which is also said in the debug log. Each reason is writt
 replacing the one before, with the notes and `attached`, the look's count of carriers still
 attached (null when it gave none): in a session with connected servers a 0 there is a look that
 saw no environment at all, and nothing is decided from it. The next turn start takes the card
-down as withdrawn; it comes back only after the next box. Invisible to both readings: a
+down as withdrawn; it comes back only after the next box. A steps card carried from an earlier
+session and still unchecked (#3817; Dan, 2026-11-27: "Ask the session to check first"): manual
+steps holds such a card, and any step added to it, until the session has checked the steps and
+pinned them again, so the pin comes back not shown, with a value saying why the card is held
+(`held`, here `unchecked`). The goal box decides by that value alone (`heldKind` in
+`hooks/close.ts`), never by the words of the reason; it says manual steps' two values and two
+reasons again in that file, and `tests/test-close-card-carried-reason.sh` fails when the two mods
+differ, when the two values or reasons become one, or when the goal box compares the words. The
+goal box then takes back the close step it just
+added (left there it would come along onto the card when the session pins, while it is still
+working; one that could not be taken back is taken back at the next turn start), sends the
+session one prompt of its own, once per request of Dan's, asking it to check the carried steps
+and pin them again under the titles and links or places they had (`CHECK_CARRIED`, holding back
+a reload of the mod while it waits, #2132), and writes one reason naming the carried card and
+saying the session was asked, was already asked for this request, or could not be asked and why.
+A prompt that could not be sent is tried again while the session stays idle, up to three more
+times one quiet period apart, and after that only at a quiet turn end after the session's next
+turn; each failed try is said in the log as well. The prompt leaves through the mod's one way
+out (`leave`, #3843) like every other, so while an end of turn review stands unanswered it is
+not sent and not spent: the close step is taken back, the reason says the session was not asked
+and why, and the line about a waiting box is not said (the box has been shown). The session can
+then be asked once that review is on record as answered, but only before another turn begins.
+After another turn has begun nothing on record ends the hold: the session can be asked only
+after Dan's next message, once that request has its own box. The reason written says which of
+the two it is. A pin
+that threw may still have left its step
+on the steps card, so the next turn start takes it back, unless manual steps is not loaded.
+What is expected then, and has not yet been seen in a real session: the session pins the
+steps, the old steps card comes back with its notification, and the close card is added below it
+at the next quiet turn end. By the code that needs three things. Each step is pinned under the
+title and link or place it had, which is how manual steps knows it as the earlier session's (the
+same suite holds the prompt to that rule); a step pinned under other words becomes this
+session's own and keeps the close card back until Dan has done it. Dan is at home: manual steps
+holds every card pinned while he is away, so the steps a session pins then stay held, and the
+close card waits until he is home and they are pinned once more. And the session's reply does
+not end on a question. When every carried step is found done the close card stands alone.
+While Dan is away (Dan, 2026-11-27, by picker: "Ask only if unchecked"): a card this session
+pinned while he was away or asleep is answered with the other value, `away`, for as long as it
+stays held, which is until the steps are pinned again once he is home and awake. Nothing but his
+press of the held row, or the session acting on its standing note, asks for that pin (one
+message from the goal box once he is home is decided and not built: #3902). For it the
+goal box takes its
+close step back, sends no prompt, and writes one reason saying the session has pinned the steps
+already and the card can follow once they are showing. So a session is asked while he is away
+only for carried steps it has not checked, and not again once it has pinned them, at that
+request or a later one. An answer with any other value, or with none, is neither: it is written
+as any other pin that was not shown, with nothing asked and nothing taken back. A session that
+does not pin its carried steps gets no card for that request, and a turn that began while the
+pin was out is not asked. Which cards manual steps holds, and for how long, is unchanged, and a
+step this session pinned that is still undone keeps the card back as before.
+Invisible to both readings: a
 program that detaches itself without the
 command saying so, and an Apple signed program (a shell, sleep) left behind, whose environment
 the kernel does not show.
 
 </td><td>
 
-#1563, #1749, #1818, #3770, #3843
+#1563, #1749, #1818, #3770, #3817, #3843
+
+</td></tr>
+<tr><td>
+
+`bigger-is-better`
+
+</td><td>
+
+Takes an offer of two versions of a job before it starts, through its own tool
+`mcp__bigger-is-better__offer`: the version Dan asked for and a bigger one, the best the job could
+realistically be. The fields are written evidence first: the kind of work (number goal, new
+feature, bug fix, visual design, upkeep) and what it is for (customer screen, internal tool screen,
+alert or automated message, background job, config and tooling, integration or data), each from
+its fixed list; each version's size as files and lines, its risk, what it removes, any new
+recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
+whether that was measured or estimated, and what it promises; then the reason, and last which
+version is recommended. A third shape, no bigger version, carries why the version asked for is
+already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
+missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that
+is one word, holds no word or only repeats its label, a field the offer has no place
+for, a field holding a line break or anything Dan could not see, and an offer whose picker would
+be taller than it may be (mod-kit's `askFault`). This one picker may be 22 question rows where
+every other is held to 20: the second row of the line saying what the ceiling rests on, and of
+the line giving the reason, are not counted, and no other row is given (Dan, 2026-12-02).
+Nothing of a refused offer is stored.
+An accepted offer is stored pending in the mod's store under its own call's id, and the answer
+hands the session the exact AskUserQuestion call to make, under `metadata.source`
+`bigger-is-better:<id>`. The mod words that picker itself from the stored offer, one fact to a line
+with what a version removes and its new recurring cost each on a line of their own, and under its
+source refuses any other wording, a description on an answer, a second question, a field sent
+beside the questions, answers already filled in, a subagent's picker, and an offer already
+answered; each refusal hands back the call to make. Only Dan choosing an answer in the dialog
+records a pick: it is written onto the offer with which version was recommended, read back from
+the store, and one `picked` line goes to `decisions.jsonl` with both labels, the label he chose
+and the question he read. An answer he types is said to him through mod-kit and answered by the
+session, which then asks the same picker again; a dialog that closed by itself or was answered
+with nothing records nothing. On an offer of no bigger version, "Look for a bigger version"
+closes the offer with no pick, and each later refusal of that offer says nothing is built on it.
+A stored offer names the format that wrote it and is read by that format's reader alone; one
+naming a format this version cannot read is the mod's own failure, and none of it is judged.
+When Claude Code cuts the picker's hook after he answered, the
+mod reads its store and says, to him and to the session, whether his answer is recorded: one
+that is not is asked again, and nothing is built on it. Picker manners writes this picker onto
+an issue it names only when the issue is in the repository the session is working in, and says
+which issues it left off; every other picker is written as before. An offer is never removed
+from the store in this part, and Claude Code refuses a write past 4 MiB of store, which is
+about 1,700 to 3,300 offers; once full, every new offer is refused with the failure line
+(`docs/mods-design.md`, "What this part does not do"). The records are kept in
+`~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value
+that is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
+`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
+whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
+a call of its own. Every line carries a format version and whether the session was headless.
+The mod holds and refuses no edit. When it fails itself (its store unreadable, a record that
+cannot be written) the call goes ahead and a line says so to Dan every time, never once a
+session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
+rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it
+from the top: the chip and up to six rows of the question (the line of labels, then the start
+of the version asked for) are above the top edge, the dialog says how many lines are above, and
+the bigger version, the recommendation and the answers stay in view.
+`tests/test-bigger-is-better-records.sh` runs the three shell calls (append, read, rotate) against
+a real shell and checks where the writes land.
+
+</td><td>
+
+#4178
 
 </td></tr>
 </tbody>
@@ -13657,9 +14582,22 @@ catch of its own, a kit name it does not import from `./mod-kit/hold.ts`, a copy
 is not mod-kit's, or `watchesOnly` on a hook whose own lines refuse), and whatever it cannot read is
 a failure, never a pass. `tests/test-mod-guard-catch.sh` runs it in every full suite run on a
 fixture for each of those, on `payload/mods`, on the real style check with its catch taken off, and
-against Claude Code's own list of each mod's tool hooks where Claude Code is installed. Six hooks
-at other events can refuse and still have no catch (three at a turn's end, one at a subagent's, two
-at a permission prompt): none lets a tool call run unjudged, and they are left to #3655. The whole
+against Claude Code's own list of each mod's tool hooks where Claude Code is installed. Hooks at
+other events can refuse too, and none of them lets a tool call run unjudged. The job watcher's two
+have a catch of their own: cut at a subagent's end, it refuses the stop once and lets the next go
+ahead; cut at a permission prompt, it denies a subagent's prompt for a command it judges and leaves
+every other prompt alone. Is it live's hook at a turn's end passes when it is cut, by decision: a
+hold it could not read would cost a model turn on a guess. Its catch says so, the declared pass
+`cutPasses('why')` from mod-kit's `hooks/cutpass.ts`, which answers nothing and so changes nothing
+the hook did before. `tools/check-mod-guard-catch.sh` now holds these events too: a hook at a
+turn's end, a subagent's end, a permission prompt or a refused permission whose own lines can
+refuse fails unless it ends in a catch of the mod's own through `neverThrows` or in the declared
+pass. Some hooks are still owed one, because open pull requests were rewriting their files when the
+rule was written. They are listed inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`), an
+exemption Dan signs off: every run prints the ones it excused, and
+`python3 -I tools/lib/ts_source.py owed-list` prints them all. An entry whose hook gets a catch
+fails the check until it is taken off, and the check's suite holds the list to the entries it was
+written with, so the list can only shrink (#3655). The whole
 rule, with what a hook that never yields does to its mod and to the mods beside it, is standing
 rule 7 in `docs/mods-design.md`.
 

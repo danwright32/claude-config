@@ -2,11 +2,12 @@ import type { EngineCreateResult, EngineInterface, Register } from 'claude-code'
 import { cutCall } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
-import { asksQuiet, issuesNamedIn, refusal, unreadRefusal, writtenOnIssue } from './pickers.ts'
+import { asksQuiet, issuesNamedIn, leftOffIssues, ownRepoIssues, refusal, unreadRefusal, writtenOnIssue } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
 import { askFault } from './mod-kit/shown.ts'
+import { biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { isOwnDialog } from './mod-kit/asked.ts'
 
 // Picker manners (#615), agreed with Dan on 2026-10-03 (docs/mods-design.md, "Picker manners (#615)").
@@ -19,6 +20,10 @@ import { isOwnDialog } from './mod-kit/asked.ts'
 // - A picker whose answer would be written onto an issue is refused when Dan could not read it as
 //   written (mod-kit's askFault; #3321, Dan, 2026-11-21: "Refuse outright"), unless it is a mod's
 //   own dialog, which is asked and written onto no issue (ownDialog).
+// - The bigger is better guard's picker, told by its source, may take a second row for what its
+//   ceiling rests on and one for its reason past the rows that check holds every other picker to,
+//   and is written only onto an issue in the session's own repository: onto none where that
+//   repository cannot be told (#4178).
 // - "no next issue" or "just give me the list" turns next issue pickers off for the session;
 //   /pickers on brings them back.
 
@@ -69,7 +74,10 @@ const recordOnIssues = async ($: EngineInterface, question: string, answer: stri
   const bare = bareIssuesIn(question)
   const here = bare.length ? await sessionRepo($) : null
   if (here && 'why' in here) for (const n of bare) $.ui.log(`Picker manners could not add this question to issue #${n}'s Open questions (${here.why}), so /sleep will not see it there.`)
-  const refs = issueRefsIn(question, here && 'repo' in here ? here.repo : null)
+  await recordOnRefs($, issueRefsIn(question, here && 'repo' in here ? here.repo : null), question, answer, choices)
+}
+// The same for issues already chosen: each one's Open questions read and written whole through gh.
+const recordOnRefs = async ($: EngineInterface, refs: readonly { repo: string; issue: number }[], question: string, answer: string | null, choices: readonly string[]) => {
   const words = questionWords(question)
   for (const ref of refs) {
     const said = (why: string) => $.ui.log(`Picker manners could not add this question to ${ref.repo}#${ref.issue}'s Open questions (${why}), so /sleep will not see it there.`)
@@ -199,8 +207,11 @@ export const register: Register = on => {
     // whether the mods' own questions are held too. A mod's dialog is told apart by the asking
     // mod's own word and nothing a session can set: see ownDialog.
     let ownUnread = false
-    if (writtenOnIssue(question, (e.metadata as { source?: unknown } | undefined)?.source)) {
-      const unread = askFault(e as unknown as Record<string, unknown>)
+    const source = (e.metadata as { source?: unknown } | undefined)?.source
+    if (writtenOnIssue(question, source)) {
+      // The bigger is better guard's picker alone may take a second row for what its ceiling rests on
+      // and one for its reason past the rows every other picker is held to (#4178).
+      const unread = askFault(e as unknown as Record<string, unknown>, [], biggerSpareRows(source, question))
       if (unread !== undefined) {
         if (!(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unreadRefusal(unread, question) }
         ownUnread = true
@@ -240,6 +251,18 @@ export const register: Register = on => {
       const where = `${issuesNamedIn(question).map(x => `${x}'s`).join(', ')} Open questions`
       $.ui.log(`Picker manners: a mod's own question was not added to ${where}, since it would not have reached you as written.`)
       return r
+    }
+    // The bigger is better guard's picker goes onto an issue only in the session's own repository
+    // (#4178), so with that repository not known it goes onto none. The repository is read here,
+    // on the dialog's path, so the session is told in this answer which issues were left off.
+    if (biggerOffer(source) !== undefined && issuesNamedIn(question).length > 0) {
+      const here = await sessionRepo($)
+      const { write, left } = ownRepoIssues(question, 'repo' in here ? here.repo : null)
+      if (write.length) offTheDialog($, () => recordOnRefs($, write, question, answer, choices))
+      if (!left.length) return r
+      const said = leftOffIssues(left, here)
+      $.ui.log(said)
+      return r.deny !== undefined ? r : { ...r, context: [...(r.context ?? []), `${said} His answer is as the dialog gave it; only the note on that issue is left out.`] }
     }
     offTheDialog($, () => recordOnIssues($, question, answer, choices))
     return r

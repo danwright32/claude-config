@@ -46,8 +46,8 @@ public struct RunRecord: Equatable, Sendable {
       error = "could not start: \(why)"
     case .exited(let c, _, let stderr):
       code = Int(c)
-      let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmed.isEmpty { error = trimmed }
+      let kept = KeptErrorOutput(stderr).text
+      if !kept.isEmpty { error = kept }
     case .timedOut:
       error = "timed out, and its process group was killed"
     }
@@ -84,6 +84,20 @@ public struct AppPaths: Equatable, Sendable {
   public let install: String
   public let runs: String
   public let running: String
+  /// What the notifications remember: those sent and not yet cleared, and the accounts already seen.
+  /// Nothing from a sign in is ever written here.
+  public let notices: String
+  /// Whether the list is open, whether its pin is on and where it was put. This Mac's own: the
+  /// folder is outside everything the two Macs share.
+  public let listWindow: String
+  /// A list window file the app could not use, kept as it was before the app wrote a new one.
+  public let listWindowUnusable: String
+  /// The accounts hidden on this Mac. It is in Claude Code's own state folder on this Mac, which is
+  /// never carried to the other Mac, because the account room mod reads it there
+  /// (`hiddenPath` in its hooks/store.ts).
+  public let hiddenAccounts: String
+  /// A hidden accounts file the app could not use, kept as it was before the app wrote a new one.
+  public let hiddenAccountsUnusable: String
 
   public init(home: String, bundleID: String) {
     self.home = home
@@ -92,6 +106,11 @@ public struct AppPaths: Equatable, Sendable {
     install = folder + "/install.json"
     runs = folder + "/runs.log"
     running = folder + "/running.json"
+    notices = folder + "/notices.json"
+    listWindow = folder + "/list-window.json"
+    listWindowUnusable = folder + "/list-window.unusable.json"
+    hiddenAccounts = home + "/.claude/state/account-room/hidden-accounts.json"
+    hiddenAccountsUnusable = home + "/.claude/state/account-room/hidden-accounts.unusable.json"
   }
 }
 

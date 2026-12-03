@@ -366,6 +366,12 @@ export const whoseFiles = (dirty: readonly string[], root: string, written: read
 }
 
 /**
+ * What git is asked for the uncommitted files of a checkout, by every reader of them: each file by
+ * its own name, the files of a new folder included, so a name one reader holds is the name another reads.
+ */
+export const STATUS_ARGS = ['status', '--porcelain', '--untracked-files=all'] as const
+
+/**
  * The files `git status --porcelain` names, one per line: a rename's new name, and a name git
  * quoted for a space or an unusual byte without its quotes.
  */
@@ -405,6 +411,18 @@ const unquoted = (q: string): string => {
   }
   return new TextDecoder().decode(new Uint8Array(bytes))
 }
+const C_LETTERS = new Map(Object.entries(C_ESCAPES).map(([letter, code]) => [code, letter]))
+/**
+ * A name as git quotes one, without the quotes around it, so that `unquoted` reads it back as the
+ * same name: a quote, a backslash and each control git has a letter for by that letter, every
+ * other character `hidden` answers for by the octal of its UTF-8 bytes, and the rest as it is.
+ */
+export const gitQuoted = (name: string, hidden: (c: string) => boolean): string =>
+  Array.from(name, c => {
+    const letter = C_LETTERS.get(c.codePointAt(0) ?? -1)
+    if (letter !== undefined) return `\\${letter}`
+    return hidden(c) ? Array.from(new TextEncoder().encode(c), byte => `\\${byte.toString(8).padStart(3, '0')}`).join('') : c
+  }).join('')
 
 // Files named in a sentence: at most five, then how many more.
 const MAX_NAMED = 5
@@ -414,8 +432,10 @@ export const filesSaid = (files: readonly string[]) =>
 /** The tools that answer for uncommitted work while winding down, as the finish check and refusal name them. */
 export const CLEANUP_TOOL = 'mcp__scope-modes__open_cleanup_branch'
 export const LEAVE_BRANCH_TOOL = 'mcp__scope-modes__leave_branch'
+/** How each of the questions about a branch or a PR is asked: said wherever a refusal names one of their tools. */
+export const WITH_RECOMMENDATION = 'with the answer you recommend and why'
 const uncommitted = (files: readonly string[]) =>
-  `there are uncommitted changes (${filesSaid(files)}): commit them on a branch Dan agrees to (${CLEANUP_TOOL}), or ask him whether to leave them (${LEAVE_BRANCH_TOOL})`
+  `there are uncommitted changes (${filesSaid(files)}): commit them on a branch Dan agrees to (${CLEANUP_TOOL}), or ask him whether to leave them (${LEAVE_BRANCH_TOOL}), each asked ${WITH_RECOMMENDATION}`
 
 /** A card's state, as is it live keeps it (its contract's IsItLiveCard['state']). */
 export type DeployState = 'live' | 'deploying' | 'unconfirmed' | 'no-deploy'
@@ -451,9 +471,10 @@ export const outstanding = (r: Reading): string[] => {
     else {
       // Dan's answer to leave the branch as it is settles the files he was asked about, never one
       // changed since (#1074), as his answer about a PR never covers commits he was not asked about.
+      // Files the question could only count are settled by that count, the one thing he was shown.
       const asked = r.branchLeft?.files ?? []
       const left = r.dirty.filter(f => !asked.includes(f))
-      if (left.length) out.push(uncommitted(left))
+      if (left.length > (r.branchLeft?.unnamed ?? 0)) out.push(uncommitted(left))
     }
     return out
   }
@@ -465,7 +486,7 @@ export const outstanding = (r: Reading): string[] => {
     if (settledByDan(r)) return []
     if (!r.pr.head) return [`PR #${r.pr.number}'s latest commit could not be read, so Dan's choice to leave it open cannot be matched to it`]
     // His answer was about the commits he was asked about, never ones pushed since.
-    return [`PR #${r.pr.number} has new commits since Dan chose to leave it open: merge it, or ask him again (mcp__scope-modes__leave_pr_open)`]
+    return [`PR #${r.pr.number} has new commits since Dan chose to leave it open: merge it, or ask him again (mcp__scope-modes__leave_pr_open, ${WITH_RECOMMENDATION})`]
   }
   if (r.pr.state === 'CLOSED') {
     if (settledByDan(r)) return []
@@ -482,9 +503,9 @@ export const outstanding = (r: Reading): string[] => {
     // His answer to leave it open was about an open PR, so it settles nothing once closed. Dan would
     // rather merge it (#1767), so he is asked only on a recorded reason it will never merge.
     const n = r.pr.neverMerge
-    if (n) return [`PR #${r.pr.number} was closed without merging, and ${neverMergeSaid(n)}: ask Dan whether to leave it closed (mcp__scope-modes__leave_pr_open)${notKept}`]
+    if (n) return [`PR #${r.pr.number} was closed without merging, and ${neverMergeSaid(n)}: ask Dan whether to leave it closed (mcp__scope-modes__leave_pr_open, ${WITH_RECOMMENDATION})${notKept}`]
     return [
-      `PR #${r.pr.number} was closed without merging: reopen it (gh pr reopen ${r.pr.number}) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open) only when he said earlier that another PR superseded it, passing his words as dan_said${notKept}`,
+      `PR #${r.pr.number} was closed without merging: reopen it (gh pr reopen ${r.pr.number}) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open, ${WITH_RECOMMENDATION}) only when he said earlier that another PR superseded it, passing his words as dan_said${notKept}`,
     ]
   }
   const d = r.deploy

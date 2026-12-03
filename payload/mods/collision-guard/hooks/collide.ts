@@ -243,8 +243,8 @@ export const latestRequest = (tail: string): string | undefined => {
 // files this cannot see, and those are neither judged nor noted; nor is a folder made or a mode
 // changed, which touches no other session's work. Since #1592 a file handed to a script file as its
 // argument (mod-kit's `runs`, #1586) is judged and noted as an edit of it, as an Edit of that file is:
-// what the script does with it cannot be read before it runs. What a script writes that no argument
-// names is still not seen.
+// what the script does with it cannot be read before it runs (noted unless nothing wrote it, #3606,
+// handedOnly below). What a script writes that no argument names is still not seen.
 // Since #3323 (Dan, 2026-11-21: "Turn it round, with the list (Recommended)") a file handed to a
 // program mod-kit's reader does not know (a run marked `unknown`) is judged the same way, and is
 // marked `unknown` with the program and what the reader calls it, so the question names it and the
@@ -274,11 +274,16 @@ export const foldWrite = (had: ShellWrite, extra: Omit<ShellWrite, 'path'>): voi
   Object.assign(had, extra.removes ? { removes: true } : {}, extra.tree ? { tree: true } : {})
   if (!extra.unknown) delete had.unknown
 }
-export const judgedWrites = (w: Written): ShellWrite[] => {
+// One pass over a reading gives both answers below, so the two can never part on which words of a
+// call are a write: `writes` as judgedWrites gives them, and `handed` as handedOnly does.
+const readWritten = (w: Written): { writes: ShellWrite[]; handed: string[] } => {
   const out: ShellWrite[] = []
+  // The paths a write the words themselves name reaches: every reading but a word a run is handed.
+  const named = new Set<string>()
   // A path named twice is kept once, and a removal of it keeps its flags whichever came first, so
   // `echo > d; rm -r d` is still judged as taking the folder away (lessons review of #691).
-  const add = (path: string, extra: Omit<ShellWrite, 'path'>) => {
+  const add = (path: string, extra: Omit<ShellWrite, 'path'>, handed = false) => {
+    if (!handed) named.add(path)
     const had = out.find(x => x.path === path)
     if (!had) out.push({ path, ...extra })
     else foldWrite(had, extra)
@@ -296,7 +301,32 @@ export const judgedWrites = (w: Written): ShellWrite[] => {
   }
   for (const r of w.runs ?? []) {
     const unknown = r.unknown ? { unknown: { program: r.script ?? 'a program', what: r.what ?? 'a program the write reader does not know' } } : {}
-    for (const a of r.args) if (a.path) add(a.path, unknown)
+    for (const a of r.args) if (a.path) add(a.path, unknown, true)
   }
-  return out
+  return { writes: out, handed: out.filter(x => !x.unknown && !named.has(x.path)).map(x => x.path) }
 }
+export const judgedWrites = (w: Written): ShellWrite[] => readWritten(w).writes
+
+// #3606: the paths among judgedWrites that are only a word a script file, a module or a tool was
+// handed (a run the reader knows), which no write the words themselves name also reaches. Such a
+// word may be no file at all: the `check` of `bash signs-copy.sh check` spells <folder>/check, and
+// noted as an edit it stops every other session in that folder that runs a script with the same
+// word. Each is judged before the call like any other write. Only what is noted afterwards turns
+// on it: the hook leaves out one that was not on the disk before the call and is not there after
+// it, which nothing wrote. A path another write kept above names in the same words is not one of
+// these: content going into a file, a removal, a touch or a truncate, and git's own checkout of a
+// path, restore, rm or mv. A git command that changes no file (git add) names nothing here, and
+// the file a cp or mv lands at inside a folder is worked out later by the hook, so that path stays
+// one. A word handed only to a program the reader does not know is not one either: it is never
+// noted.
+export const handedOnly = (w: Written): string[] => readWritten(w).handed
+
+// #3606: whether a Bash call that has answered may have left its command running, read from what
+// Claude Code answered: the task it says it started, or the word background anywhere in its
+// answer. Claude Code moves a running call to the background in several ways, each in words of its
+// own (the job watcher's jobs.ts reads them exactly), and a command still running can write a file
+// after the guard has looked at the disk. Read loosely on purpose: taking a call that finished for
+// one still running only notes a word that is no file, where the other mistake would lose a real
+// edit, so a script whose own output says background is taken as one too.
+export const mayStillRun = (answered: { text?: unknown; result?: unknown }): boolean =>
+  typeof (answered.result as { backgroundTaskId?: unknown } | null | undefined)?.backgroundTaskId === 'string' || /background/i.test(String(answered.text ?? ''))

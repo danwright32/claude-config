@@ -254,6 +254,405 @@ pcd_case "a new file's own diff" "$GF_NEWFILE" "git add a.js new.js && git commi
 if [ "$(head -1 "$TMPROOT/rc")" = "0 0" ] && [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q '^+z' "$TMPROOT/diff-real"; then ok
 else no "(control) a real empty diff should be 0 and empty, and the real diff should show new.js, got [$(tr '\n' ' ' < "$TMPROOT/rc")]"; fi
 
+# ---- pc_messages: every subject is listed, and a note says how to read them (claude-config#3901) ----
+# test-require-tests-before-push.sh drives every shape through the gate. These rows hold the library's
+# part: pc_messages lists the subject of a commit the default branch already holds like any other,
+# nothing in the library chooses subjects to leave out, and the note the gates print is whole.
+# The repository: feature is cut from base (two commits), main takes base as one squash commit,
+# feature merges main and adds a commit. It has no upstream, so its range starts on main.
+H="$(mk_repo)"
+(
+  cd "$H" || exit 1
+  main="$(git symbolic-ref --short HEAD)"; git remote set-head origin "$main"
+  put() { printf '%s\n' "$2" > "$1.js"; git add "$1.js"; git commit -qm "$3"; }
+  git checkout -qb base; put base one "BASE_ONE_SUBJECT"; put base two "BASE_TWO_SUBJECT"
+  git checkout -qb feature; put own five "OWN_ONE_SUBJECT"
+  git checkout -q "$main"; git merge -q --squash base; git commit -qm "MAIN_SQUASH_SUBJECT"; git push -q origin "$main"
+  git checkout -q feature; git merge -q --no-edit "origin/$main"; put owntwo six "OWN_TWO_SUBJECT"
+) >/dev/null 2>&1
+# Every subject of the range is listed, the base's two included, exactly as git lists them.
+( cd "$H" && pc_resolve "git push -u origin feature" >/dev/null 2>&1
+  pc_messages ) > "$TMPROOT/held-msgs" 2>/dev/null
+git -C "$H" log --no-merges --format='- %s' refs/remotes/origin/HEAD..HEAD > "$TMPROOT/held-want" 2>/dev/null
+if [ "$(grep -c 'BASE_ONE_SUBJECT\|BASE_TWO_SUBJECT\|OWN_ONE_SUBJECT\|OWN_TWO_SUBJECT' "$TMPROOT/held-msgs")" = 4 ] \
+   && [ "$(cat "$TMPROOT/held-msgs")" = "$(cat "$TMPROOT/held-want")" ]; then ok
+else no "#3901 every subject of the range should be listed, those of a base main took as one squash commit included, got [$(tr '\n' ' ' < "$TMPROOT/held-msgs")]"; fi
+# A merge driver in the repository's own settings changes nothing in the list.
+( cd "$H" && git config merge.keepours.driver true && git config merge.default keepours
+  pc_resolve "git push -u origin feature" >/dev/null 2>&1
+  pc_messages ) > "$TMPROOT/held-driver" 2>/dev/null
+if [ -s "$TMPROOT/held-want" ] && [ "$(cat "$TMPROOT/held-driver")" = "$(cat "$TMPROOT/held-want")" ]; then ok
+else no "#3901 a local merge driver should change no subject listed, got [$(tr '\n' ' ' < "$TMPROOT/held-driver")]"; fi
+# Nothing in the library chooses subjects to leave out for what the default branch holds.
+if declare -F pc__held_commits >/dev/null || [ -n "${PC_HELD_MAX:-}" ]; then
+  no "#3901 the library should hold no rule that leaves a subject out for what the default branch holds"
+else ok; fi
+# The note the gates print under the subjects, compared whole, so a sentence turned round is seen:
+# the wording is the instruction, and a row matching pieces of it passes with its meaning reversed.
+NOTE_WANT='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS CHANGED IN THE RANGE THIS GATE JUDGES below names every path git reports as changed in that range, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
+NOTE_TESTS_WANT='A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in the range this gate judges.'
+NOTE_SIMPLIFY_WANT='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below still changed in the range this gate judges: raise no finding about code you are not shown.'
+if [ "${PC_MESSAGES_NOTE:-}" = "$NOTE_WANT" ]; then ok
+else no "#3901 the note on the commit subjects is not the wording agreed, got [${PC_MESSAGES_NOTE:-}]"; fi
+if [ "${PC_NOTE_TESTS:-}" = "$NOTE_TESTS_WANT" ] && [ "${PC_NOTE_SIMPLIFY:-}" = "$NOTE_SIMPLIFY_WANT" ]; then ok
+else no "#3901 a gate's own sentences of the note are not the wording agreed, got [${PC_NOTE_TESTS:-}] and [${PC_NOTE_SIMPLIFY:-}]"; fi
+# The note rests on the list, never on the code shown, which is cut at a size limit.
+case "${PC_MESSAGES_NOTE:-} ${PC_NOTE_TESTS:-} ${PC_NOTE_SIMPLIFY:-}" in
+  *"and nothing else"*|*"the code shown below, and"*|*"is not a change in this push: do not"*) no "#3901 the note should claim nothing about the push that rests on the code shown" ;;
+  *) ok ;;
+esac
+# A path whose changes the judge is not shown is stated as a fact. The note never tells the judge
+# how to count it, as tested or as untested: it judges what it is shown, as it did with no note.
+case "${PC_NOTE_TESTS:-}" in
+  *"count it"*|*"no test seen"*|*"is not judged"*|*"Judge it by"*) no "#3901 the test gate's sentences should not say how to count a path whose changes are not shown, got [${PC_NOTE_TESTS:-}]" ;;
+  *) ok ;;
+esac
+
+# ---- pc_paths: every path changed in the range the gate judges, which the note rests on (claude-config#3901) ----
+# A push that changes a source file, a script no file list names, a lock file and a path with a
+# space, and removes a file. The list holds each, in byte order, marked as it must be.
+L="$(mk_repo)"
+( cd "$L" && mkdir -p lib zz "a dir" && printf 'x\n' > lib/a.js && printf 'rm -rf "$1"\n' > zz/tool.sh \
+    && printf 'lock\n' > yarn.lock && printf 'w\n' > "a dir/b c.md" && printf 'k\n' > lib/kit.ts \
+    && git add -A && git rm -q README.md && git commit -qm "PATHS_SUBJECT" ) >/dev/null 2>&1
+LIST_WANT='  - README.md (deleted)
+  - a dir/b c.md
+  - lib/a.js
+  - lib/kit.ts
+  - yarn.lock (never shown: a generated, lock or image file)
+  - zz/tool.sh'
+( cd "$L" && pc_resolve "git push" >/dev/null 2>&1
+  pc_paths; echo "rc=$?" ) > "$TMPROOT/paths-out" 2>/dev/null
+if [ "$(cat "$TMPROOT/paths-out")" = "$LIST_WANT
+rc=0" ]; then ok
+else no "#3901 pc_paths should list every path the push changes with its mark, got [$(cat "$TMPROOT/paths-out")]"; fi
+# A path the gate counted as tested and does not show the judge is never named to it. A list that
+# left it out would not be every path, so there is no list at all, and so no note: status 10, nothing
+# printed, and a reason that is no fault.
+( cd "$L" && pc_resolve "git push" >/dev/null 2>&1; PC_GATE=tests
+  pc_paths "lib/kit.ts" > "$TMPROOT/paths-counted"; echo "$?" > "$TMPROOT/paths-counted-rc"
+  pc_subjects_note_set "lib/kit.ts"; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-counted-set" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/paths-counted-rc")" = 10 ] && [ ! -s "$TMPROOT/paths-counted" ] \
+   && [ "$(cat "$TMPROOT/note-counted-set")" = "|this push holds a copy the gate counted as tested and does not show the judge|0" ]; then ok
+else no "#3901 a push holding a copy counted as tested should get no list and no note, got rc [$(cat "$TMPROOT/paths-counted-rc")] list [$(cat "$TMPROOT/paths-counted")] set [$(cat "$TMPROOT/note-counted-set")]"; fi
+# A renamed file is its old path deleted and its new path, so neither name is lost.
+( cd "$L" && git push -q origin HEAD && git mv zz/tool.sh zz/moved.sh && git commit -qm "RENAME_SUBJECT" ) >/dev/null 2>&1
+( cd "$L" && pc_resolve "git push" >/dev/null 2>&1; pc_paths ) > "$TMPROOT/paths-rename" 2>/dev/null
+if [ "$(cat "$TMPROOT/paths-rename")" = "  - zz/moved.sh
+  - zz/tool.sh (deleted)" ]; then ok
+else no "#3901 a renamed file should be listed as its old path deleted and its new path, got [$(cat "$TMPROOT/paths-rename")]"; fi
+# A command that commits first: the file the commit takes is listed though no commit holds it yet,
+# and a tracked file the working tree removes is listed as deleted.
+( cd "$L" && printf 'n\n' > lib/new.js && rm lib/a.js
+  pc_resolve "git add -A && git commit -m pending && git push" >/dev/null 2>&1; pc_paths ) > "$TMPROOT/paths-pending" 2>/dev/null
+if grep -qx '  - lib/new.js' "$TMPROOT/paths-pending" && grep -qx '  - lib/a.js (deleted)' "$TMPROOT/paths-pending" \
+   && grep -qx '  - zz/moved.sh' "$TMPROOT/paths-pending"; then ok
+else no "#3901 a command that commits first should list what the commit takes beside the committed range, got [$(cat "$TMPROOT/paths-pending")]"; fi
+# The bound is on the list as printed, to the byte: a list of exactly PC_PATHS_MAX bytes is given,
+# one byte more is status 7 with nothing printed. Two files of 15 bytes are a list of 40, and the
+# second renamed to 16 bytes makes it 41.
+if [ "${PC_PATHS_MAX:-}" = 20000 ]; then ok; else no "#3901 the longest list a judge is handed should be 20000 bytes, got [${PC_PATHS_MAX:-}]"; fi
+B="$(mk_repo)"
+( cd "$B" && printf 'a\n' > aaaaaaaaaaaaaaa && printf 'b\n' > bbbbbbbbbbbbbbb && git add -A && git commit -qm "two" ) >/dev/null 2>&1
+( cd "$B" && pc_resolve "git push" >/dev/null 2>&1; PC_PATHS_MAX=40
+  pc_paths > "$TMPROOT/bound-at"; echo "$?" > "$TMPROOT/bound-at-rc" ) 2>/dev/null
+( cd "$B" && git mv bbbbbbbbbbbbbbb bbbbbbbbbbbbbbbb && git commit -qm "longer" ) >/dev/null 2>&1
+( cd "$B" && pc_resolve "git push" >/dev/null 2>&1; PC_PATHS_MAX=40
+  pc_paths > "$TMPROOT/bound-over"; echo "$?" > "$TMPROOT/bound-over-rc" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/bound-at-rc")" = 0 ] && [ "$(wc -c < "$TMPROOT/bound-at" | tr -d ' ')" = 40 ] \
+   && [ "$(cat "$TMPROOT/bound-over-rc")" = 7 ] && [ ! -s "$TMPROOT/bound-over" ]; then ok
+else no "#3901 a list of exactly the bound should be given and one byte more refused with nothing printed, got rc [$(cat "$TMPROOT/bound-at-rc") $(cat "$TMPROOT/bound-over-rc")] sizes [$(wc -c < "$TMPROOT/bound-at") $(wc -c < "$TMPROOT/bound-over")]"; fi
+# A listing git failed is no list at all: status 3, nothing printed, and the block is not built.
+FAKE_GIT_PATHS="$TMPROOT/fake-git-paths"; mkdir -p "$FAKE_GIT_PATHS"
+printf '#!/usr/bin/env bash\ncase " $* " in *" --name-status "*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$FAKE_GIT_PATHS/git"; chmod +x "$FAKE_GIT_PATHS/git"
+( cd "$L" && pc_resolve "git push" >/dev/null 2>&1
+  PATH="$FAKE_GIT_PATHS:$PATH"; PC_GATE=tests
+  pc_paths > "$TMPROOT/paths-failed"; echo "$?" > "$TMPROOT/paths-failed-rc"
+  pc_subjects_note > "$TMPROOT/note-failed"; echo "$?" > "$TMPROOT/note-failed-rc"
+  pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-failed-set" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/paths-failed-rc")" = 3 ] && [ ! -s "$TMPROOT/paths-failed" ] \
+   && [ "$(cat "$TMPROOT/note-failed-rc")" = 3 ] && [ ! -s "$TMPROOT/note-failed" ] \
+   && grep -q '^|git failed listing the paths the commits since .* change|1$' "$TMPROOT/note-failed-set"; then ok
+else no "#3901 a listing git failed should give no list, no note and a reason that is a fault, got rc [$(cat "$TMPROOT/paths-failed-rc") $(cat "$TMPROOT/note-failed-rc")] set [$(cat "$TMPROOT/note-failed-set")]"; fi
+# The block a gate prints: the note with that gate's own sentences on one line, the heading, the list.
+( cd "$L" && pc_resolve "git push" >/dev/null 2>&1
+  PC_GATE=tests; pc_subjects_note > "$TMPROOT/note-tests"
+  PC_GATE=simplify; pc_subjects_note > "$TMPROOT/note-simplify"
+  PC_GATE=other; pc_subjects_note > "$TMPROOT/note-other"; echo "$?" > "$TMPROOT/note-other-rc"
+  PC_GATE=tests; PC_PATHS_MAX=10; pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-long-set" ) 2>/dev/null
+BLOCK_TAIL='PATHS CHANGED IN THE RANGE THIS GATE JUDGES (as git reports them; a path that range removes is marked deleted):
+  - zz/moved.sh
+  - zz/tool.sh (deleted)'
+if [ "$(cat "$TMPROOT/note-tests")" = "$NOTE_WANT $NOTE_TESTS_WANT
+$BLOCK_TAIL" ] && [ "$(cat "$TMPROOT/note-simplify")" = "$NOTE_WANT $NOTE_SIMPLIFY_WANT
+$BLOCK_TAIL" ]; then ok
+else no "#3901 the block should be the note with the gate's own sentences, the heading and the list, got [$(cat "$TMPROOT/note-tests")] and [$(cat "$TMPROOT/note-simplify")]"; fi
+if [ "$(cat "$TMPROOT/note-other-rc")" = 9 ] && [ ! -s "$TMPROOT/note-other" ]; then ok
+else no "#3901 a gate the note has no wording for should get no note, got rc [$(cat "$TMPROOT/note-other-rc")]"; fi
+# A list over the bound is no block, with a reason that is not a fault.
+if [ "$(cat "$TMPROOT/note-long-set")" = "|the list of the paths changed in the range this gate judges is longer than 10 bytes|0" ]; then ok
+else no "#3901 a list over the bound should leave no block and a reason that is no fault, got [$(cat "$TMPROOT/note-long-set")]"; fi
+# The reasons a person reads name the list for the range the gate judges, as its heading does: a
+# push that deletes another branch changes none of the listed paths, so a reason naming the list
+# for the push would be untrue there.
+if [ "$(pc_paths_failure 8)" = "the list of the paths changed in the range this gate judges came back empty" ] \
+   && [ "$(pc_paths_failure 99)" = "the list of the paths changed in the range this gate judges could not be built (status 99)" ]; then ok
+else no "#3901 the reasons for an empty list and for a status with no wording should name the list for the range, got [$(pc_paths_failure 8)] and [$(pc_paths_failure 99)]"; fi
+named_for_push=""
+for st in 3 4 7 8 9 10 11 12 13 14 15 99; do
+  case "$(pc_paths_failure "$st")" in
+    *"path this push changes"*|*"path the push changes"*|*"paths this push changes"*|*"paths the push changes"*) named_for_push="$named_for_push $st" ;;
+  esac
+done
+if [ -z "$named_for_push" ]; then ok
+else no "#3901 no reason should name the list as what the push changes, got that for status:$named_for_push"; fi
+
+# ---- the list says the NET state of each path, over the whole push (claude-config#3901) -----------
+# The list is read from where the range starts to the tree the push delivers, the command's own
+# commit included, so a path's line is what the whole push does to it and never what one part did.
+# mk_net: a repo whose remote holds lib/shared.js, then $1 run in it.
+mk_net() {   # $1 = shell text run in the repo after the base is pushed
+  local w; w="$(mk_repo)"
+  ( cd "$w" && mkdir -p lib && printf 'export const s = 1;\n' > lib/shared.js && git add lib/shared.js \
+      && git commit -qm "net base" && git push -q origin HEAD && eval "$1" ) >/dev/null 2>&1
+  printf '%s' "$w"
+}
+net_paths() {   # $1 = repo  $2 = command  ->  the list, then rc=<status>
+  ( cd "$1" && pc_resolve "$2" >/dev/null 2>&1; pc_paths; echo "rc=$?" ) 2>/dev/null
+}
+net_is() {   # $1 = what net_paths gave  $2 = what it should give  $3 = label
+  if [ "$1" = "$2" ]; then ok; else no "#3901 $3, got [$1]"; fi
+}
+OWN_ONLY='  - lib/own.js
+rc=0'
+# An earlier commit of the push removes a file and the command adds a new file back at its path:
+# the push ends with the file there, so it is not marked deleted.
+N="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git rm -q lib/shared.js && git commit -qm "remove shared" && printf "export const back = 1;\n" > lib/shared.js')"
+net_is "$(net_paths "$N" "git add lib/shared.js && git commit -m readd && git push")" '  - lib/own.js
+  - lib/shared.js
+rc=0' "a file an earlier commit removed and the command adds back should be listed and not marked deleted"
+# Added back with the bytes the base has: the push does not change the path, yet the code is read
+# as a removal and a new file. The two do not agree, so there is no list (status 11).
+N="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git rm -q lib/shared.js && git commit -qm "remove shared" && printf "export const s = 1;\n" > lib/shared.js')"
+net_is "$(net_paths "$N" "git add lib/shared.js && git commit -m readd && git push")" 'rc=11' \
+  "a file removed and added back unchanged should give no list, since the code read shows a change the push does not make"
+# Added by one commit and removed by a later one: the push does nothing to the path and the code
+# read shows nothing of it, so it is not listed.
+N="$(mk_net 'printf "t\n" > lib/tmp.js && printf "x\n" > lib/own.js && git add lib && git commit -qm "add tmp" && git rm -q lib/tmp.js && git commit -qm "drop tmp"')"
+net_is "$(net_paths "$N" "git push")" "$OWN_ONLY" "a file one commit adds and a later commit removes should not be listed"
+# Added by a commit and removed by the command's own commit: the code read shows it added and then
+# removed while the push does nothing to it, so there is no list.
+N="$(mk_net 'printf "t\n" > lib/tmp.js && printf "x\n" > lib/own.js && git add lib && git commit -qm "add tmp" && git rm -q lib/tmp.js')"
+net_is "$(net_paths "$N" "git commit -m drop && git push")" 'rc=11' "a file a commit adds and the command removes should give no list"
+# Renamed and renamed back, by two commits: neither path is listed. By a commit and the command: no list.
+N="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git mv lib/shared.js lib/moved.js && git commit -qm "move" && git mv lib/moved.js lib/shared.js && git commit -qm "move back"')"
+net_is "$(net_paths "$N" "git push")" "$OWN_ONLY" "a file renamed and renamed back by two commits should not be listed under either name"
+N="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git mv lib/shared.js lib/moved.js && git commit -qm "move" && git mv lib/moved.js lib/shared.js')"
+net_is "$(net_paths "$N" "git commit -m back && git push")" 'rc=11' "a file a commit renames and the command renames back should give no list"
+# Changed and changed back to the base's bytes, by two commits: not listed. By a commit and the command: no list.
+N="$(mk_net 'printf "x\n" > lib/own.js && printf "export const s = 2;\n" > lib/shared.js && git add lib && git commit -qm "change" && printf "export const s = 1;\n" > lib/shared.js && git commit -qam "change back"')"
+net_is "$(net_paths "$N" "git push")" "$OWN_ONLY" "a file changed and changed back by two commits should not be listed"
+N="$(mk_net 'printf "x\n" > lib/own.js && printf "export const s = 2;\n" > lib/shared.js && git add lib && git commit -qm "change" && printf "export const s = 1;\n" > lib/shared.js')"
+net_is "$(net_paths "$N" "git add lib/shared.js && git commit -m back && git push")" 'rc=11' "a file a commit changes and the command changes back should give no list"
+# The command's commit leaves out a tracked file the working tree changed: the code is read from the
+# whole working tree, so it shows a change the push does not carry, and there is no list.
+N="$(mk_net 'printf "p\n" > lib/pend.js && printf "export const s = 3;\n" > lib/shared.js')"
+net_is "$(net_paths "$N" "git add lib/pend.js && git commit -m pend && git push")" 'rc=11' \
+  "a working tree change the command's commit does not take should give no list"
+# A file the range changed is gone from the working tree, and the commit does not take its removal:
+# the push still delivers the file while the code read shows it removed, so there is no list.
+N="$(mk_net 'printf "export const s = 4;\n" > lib/shared.js && git commit -qam "change" && rm lib/shared.js && printf "p\n" > lib/pend.js')"
+net_is "$(net_paths "$N" "git add lib/pend.js && git commit -m pend && git push")" 'rc=11' \
+  "a file the push delivers but the working tree lacks should give no list"
+# The control for the three above: a command whose commit takes everything the working tree changed
+# is listed, each path once, with what the whole push does to it.
+N="$(mk_net 'printf "export const s = 4;\n" > lib/shared.js && git commit -qam "change" && rm lib/shared.js && printf "p\n" > lib/pend.js')"
+net_is "$(net_paths "$N" "git add -A && git commit -m all && git push")" '  - lib/pend.js
+  - lib/shared.js (deleted)
+rc=0' "(control) a command that commits the whole working tree should be listed"
+# A path the listing marks deleted that is still on disk: the command replaces a file with a folder
+# of its name, so the listing has the file removed and the folder's file added while the file's
+# path is still there, as the folder. The listing and the disk disagree, so there is no list.
+N="$(mk_net 'printf "x\n" > lib/own.js && rm lib/shared.js && mkdir lib/shared.js && printf "p\n" > lib/shared.js/part.txt')"
+net_is "$(net_paths "$N" "git add -A && git commit -m folder && git push")" 'rc=11' \
+  "a path marked deleted that is still on disk should give no list"
+# A plain push with changes in the working folder that are not committed: the push carries its
+# commits only and the list is read to the last commit, so a tracked file edited since and a new
+# file staged are not listed.
+N="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git commit -qm "own" && printf "export const s = 9;\n" > lib/shared.js && printf "n\n" > lib/loose.js && git add lib/loose.js')"
+net_is "$(net_paths "$N" "git push")" "$OWN_ONLY" \
+  "a plain push with uncommitted changes in the working folder should list what its commits change and nothing more"
+# Put back the repository the rows below read.
+N="$(mk_net 'printf "export const s = 4;\n" > lib/shared.js && git commit -qam "change" && rm lib/shared.js && printf "p\n" > lib/pend.js')"
+# The tree the push delivers cannot be worked out (no folder for the copy of the index): status 12.
+net_is "$( cd "$N" && pc_resolve "git add -A && git commit -m all && git push" >/dev/null 2>&1; TMPDIR="$TMPROOT/no-such-folder" pc_paths 2>/dev/null; echo "rc=$?" )" 'rc=12' \
+  "a push whose tree cannot be worked out should give no list"
+# A command whose git add the gates could not read (PC_WIDENED): the whole working tree was counted
+# in its place, so the list would name a new file the commit does not take. The gate cannot tell
+# which files those are, so there is no list and no note (status 13), and the reason is no fault.
+NW="$(mk_net 'printf "x\n" > lib/own.js && printf "t\n" > lib/own.test.js && printf "echo stray\n" > stray.sh')"
+WIDE_CMD='git add $(echo lib/own.js lib/own.test.js) && git commit -m w && git push'
+( cd "$NW" && pc_resolve "$WIDE_CMD" >/dev/null 2>&1; PC_GATE=tests
+  printf '%s\n' "$PC_WIDENED" > "$TMPROOT/wide-flag"
+  pc_paths > "$TMPROOT/paths-wide"; echo "$?" > "$TMPROOT/paths-wide-rc"
+  pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-wide-set" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/wide-flag")" = 1 ]; then ok
+else no "#3901 (control) the command's git add should be one the gates cannot read, got flag [$(cat "$TMPROOT/wide-flag")]"; fi
+if [ "$(cat "$TMPROOT/paths-wide-rc")" = 13 ] && [ ! -s "$TMPROOT/paths-wide" ] \
+   && [ "$(cat "$TMPROOT/note-wide-set")" = "|the git add in this command could not be read, so the paths its commit takes are not known|0" ]; then ok
+else no "#3901 a command whose git add could not be read should get no list and no note, got rc [$(cat "$TMPROOT/paths-wide-rc")] list [$(cat "$TMPROOT/paths-wide")] set [$(cat "$TMPROOT/note-wide-set")]"; fi
+# The control: the same working tree with an add the gates can read is listed, without the new file
+# the commit does not take.
+net_is "$(net_paths "$NW" "git add lib/own.js lib/own.test.js && git commit -m w && git push")" '  - lib/own.js
+  - lib/own.test.js
+rc=0' "(control) the same push with a git add the gates can read should be listed"
+# The list is of what the gates read of the command, which is not always what the command does, and
+# the gates do not try to tell those commands apart. So the heading and every sentence of the note
+# must hold there too: none says of a listed path that this push changes it, removes it or carries
+# it, only that git reports it as changed in the range the gate judges. Two such commands:
+HEADING_WANT='PATHS CHANGED IN THE RANGE THIS GATE JUDGES (as git reports them; a path that range removes is marked deleted):'
+block_is() {   # $1 = repo  $2 = command  $3 = the list wanted  $4 = label
+  local got gate sentences
+  for gate in tests simplify; do
+    case "$gate" in tests) sentences="$NOTE_TESTS_WANT" ;; *) sentences="$NOTE_SIMPLIFY_WANT" ;; esac
+    got="$( cd "$1" && pc_resolve "$2" >/dev/null 2>&1; PC_GATE="$gate"; pc_subjects_note 2>/dev/null )"
+    if [ "$got" = "$NOTE_WANT $sentences
+$HEADING_WANT
+$3" ]; then ok; else no "#3901 $4 ($gate gate), got [$got]"; fi
+    case "$got" in
+      *"(every one"*|*"this push removes"*|*"changed in this push"*|*"part of this push"*) no "#3901 $4 ($gate gate): the block says of a listed path what holds only when the gates read the command rightly" ;;
+      *) ok ;;
+    esac
+    # Nor is the list named for the push, in its heading or where the note names it.
+    case "$got" in
+      *"THIS PUSH CHANGES"*) no "#3901 $4 ($gate gate): the block names the list as what this push changes, which is untrue wherever the push changes none of the listed paths" ;;
+      *) ok ;;
+    esac
+  done
+}
+# A push that deletes another branch, and a push of another branch only, while the checked out
+# branch holds a commit not pushed: the gates judge the checked out branch's range, and the push
+# changes none of the paths in it. The list's name has to hold there, so it names the range.
+N01="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git commit -qm "own" && git branch other HEAD~1 && git push -q origin other')"
+block_is "$N01" "git push origin --delete other" '  - lib/own.js' "a push that deletes another branch should name the list for the range the gate judges"
+block_is "$N01" "git push origin other" '  - lib/own.js' "a push of another branch only should name the list for the range the gate judges"
+# git commit <path> with two other files staged: the gates read that commit as taking the index
+# too, so both staged files are listed and shown, and the push delivers neither.
+N39="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git commit -qm "own" && printf "y\n" > lib/two.js && printf "t\n" > lib/two.test.js && git add lib/two.js lib/two.test.js && printf "later\n" >> lib/own.js')"
+block_is "$N39" "git commit lib/own.js -m only && git push" '  - lib/own.js
+  - lib/two.js
+  - lib/two.test.js' "a commit of one named path beside staged files should be headed as what the gate read"
+# The command undoes the last commit before it pushes: the gates do not read the revert, so the file
+# that commit added is listed and shown, and the push does nothing to it.
+N40="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git commit -qm "own" && printf "echo x\n" > exp.sh && git add exp.sh && git commit -qm "an experiment"')"
+block_is "$N40" "git revert --no-edit HEAD && git push" '  - exp.sh
+  - lib/own.js' "a command that reverts a commit before it pushes should be headed as what the gate read"
+# awk itself failing where the list is checked against the code read is not the paths disagreeing.
+# The gates' file list goes to awk through the environment, and one longer than the system allows
+# stops awk from starting at all. That is a fault with its own status (14), so a pass says so, and
+# it is never recorded as status 11, which is silent. Both paths named are in the listing, so the
+# check would have agreed had awk run.
+( cd "$N40" && pc_resolve "git push" >/dev/null 2>&1; PC_GATE=tests
+  pc_paths > "$TMPROOT/paths-awk-ok"; echo "$?" > "$TMPROOT/paths-awk-ok-rc"
+  PC_FILES="$(awk 'BEGIN { for (i = 0; i < 150000; i++) print "exp.sh\nlib/own.js" }')"
+  pc_paths > "$TMPROOT/paths-awk"; echo "$?" > "$TMPROOT/paths-awk-rc"
+  pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-awk-set" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/paths-awk-ok-rc")" = 0 ] && [ -s "$TMPROOT/paths-awk-ok" ]; then ok
+else no "#3901 (control) the same push with a file list awk can be handed should be listed, got rc [$(cat "$TMPROOT/paths-awk-ok-rc")]"; fi
+if [ "$(cat "$TMPROOT/paths-awk-rc")" = 14 ] && [ ! -s "$TMPROOT/paths-awk" ] \
+   && [ "$(cat "$TMPROOT/note-awk-set")" = "|the list of paths could not be checked against the code this gate reads|1" ]; then ok
+else no "#3901 awk failing to start in the check of the list should give no list, its own status and a reason that is a fault, got rc [$(cat "$TMPROOT/paths-awk-rc")] set [$(cat "$TMPROOT/note-awk-set")]"; fi
+# The same for an awk that starts and fails with a status that is not 1.
+FAKE_AWK="$TMPROOT/fake-awk"; mkdir -p "$FAKE_AWK"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *"need[p] = 1"*) exit 2 ;; esac; done\nexec "%s" "$@"\n' "$(command -v awk)" > "$FAKE_AWK/awk"; chmod +x "$FAKE_AWK/awk"
+( cd "$N40" && pc_resolve "git push" >/dev/null 2>&1; PC_GATE=tests
+  PATH="$FAKE_AWK:$PATH"
+  pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-awk2-set" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/note-awk2-set")" = "|the list of paths could not be checked against the code this gate reads|1" ]; then ok
+else no "#3901 awk failing with a status that is not 1 should leave no block and a reason that is a fault, got [$(cat "$TMPROOT/note-awk2-set")]"; fi
+# A path whose own name ends in the words of one of the list's marks: its line could not be told
+# from a marked path, so a new file named "lib/zed.js (deleted)" would read as lib/zed.js removed.
+# There is no list and no note (status 15), and the reason is no fault.
+mark_name_case() {   # $1 = repo  $2 = command  $3 = label
+  ( cd "$1" && pc_resolve "$2" >/dev/null 2>&1; PC_GATE=tests
+    pc_paths > "$TMPROOT/paths-mark"; echo "$?" > "$TMPROOT/paths-mark-rc"
+    pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-mark-set" ) 2>/dev/null
+  if [ "$(cat "$TMPROOT/paths-mark-rc")" = 15 ] && [ ! -s "$TMPROOT/paths-mark" ] \
+     && [ "$(cat "$TMPROOT/note-mark-set")" = "|a path in this range is named like one of the marks of the list|0" ]; then ok
+  else no "#3901 $3 should get no list and no note, got rc [$(cat "$TMPROOT/paths-mark-rc")] list [$(cat "$TMPROOT/paths-mark")] set [$(cat "$TMPROOT/note-mark-set")]"; fi
+}
+NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "lib/zed.js (deleted)" && git add lib && git commit -qm "an odd name"')"
+mark_name_case "$NM" "git push" "a new file whose name ends in the deleted mark"
+NM="$(mk_net 'printf "x\n" > lib/own.js && mkdir -p zz && printf "echo run\n" > "zz/run.sh (never shown: a generated, lock or image file)" && git add lib zz && git commit -qm "an odd name"')"
+mark_name_case "$NM" "git push" "a new file whose name ends in the never shown mark"
+# The same where the command's own commit takes the file.
+NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "lib/zed.js (deleted)"')"
+mark_name_case "$NM" "git add -A && git commit -m odd && git push" "a file named like the deleted mark that the command's commit takes"
+# A mark's words and then only what a reader of the line cannot tell from its end: blanks, which
+# are not seen, and the closing quote git puts round a name it prints in quotes. Each line would
+# still read as a marked path, so each gets no list and no note.
+NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "lib/zed.js (deleted) " && git add lib && git commit -qm "an odd name"')"
+mark_name_case "$NM" "git push" "a new file whose name is the deleted mark and a space"
+NM="$(mk_net 'printf "x\n" > lib/own.js && mkdir -p zz && printf "echo run\n" > "zz/run.sh (never shown: a generated, lock or image file) " && git add lib zz && git commit -qm "an odd name"')"
+mark_name_case "$NM" "git push" "a new file whose name is the never shown mark and a space"
+NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "$(printf "lib/z\303\251d.js (deleted)")" && git add lib && git commit -qm "an odd name"')"
+mark_name_case "$NM" "git push" "a new file named like the deleted mark that git prints in quotes"
+NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "$(printf "lib/z\303\251d.js (deleted) ")" && git add lib && git commit -qm "an odd name"')"
+mark_name_case "$NM" "git push" "a new file whose name is the deleted mark and a space, which git prints in quotes"
+NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "lib/zed.js (deleted) "')"
+mark_name_case "$NM" "git add -A && git commit -m odd && git push" "a file whose name is the deleted mark and a space that the command's commit takes"
+# A path the range REMOVES whose own name ends in a mark: its line would carry the mark twice and
+# read as another path removed. No list and no note there either, on a plain push and where the
+# command's own commit removes it.
+NM="$(mk_net 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted)" && git add zz && git commit -qm "an odd name" && git push -q origin HEAD && git rm -q "zz/old.sh (deleted)" && printf "x\n" > lib/own.js && git add lib && git commit -qm "remove the odd name"')"
+mark_name_case "$NM" "git push" "a removed path whose name ends in the deleted mark"
+NM="$(mk_net 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted)" && git add zz && git commit -qm "an odd name" && git push -q origin HEAD && printf "x\n" > lib/own.js && git add lib && git commit -qm "own" && git rm -q "zz/old.sh (deleted)"')"
+mark_name_case "$NM" "git commit -m rm && git push" "a path named like the deleted mark that the command's commit removes"
+# Every blank after a mark's words is taken off before the name is compared, however many there are.
+NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "lib/zed.js (deleted)  " && git add lib && git commit -qm "an odd name"')"
+mark_name_case "$NM" "git push" "a new file whose name is the deleted mark and two spaces"
+# The closing quote is taken off for the never shown mark as it is for the deleted one.
+NM="$(mk_net 'printf "x\n" > lib/own.js && mkdir -p zz && printf "echo run\n" > "$(printf "zz/caf\303\251.sh (never shown: a generated, lock or image file)")" && git add lib zz && git commit -qm "an odd name"')"
+mark_name_case "$NM" "git push" "a new file named like the never shown mark that git prints in quotes"
+# The blanks are taken off the name of a path the range REMOVES too: its line would end in the mark,
+# a blank and the mark again.
+NM="$(mk_net 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted) " && git add zz && git commit -qm "an odd name" && git push -q origin HEAD && git rm -q "zz/old.sh (deleted) " && printf "x\n" > lib/own.js && git add lib && git commit -qm "remove the odd name"')"
+mark_name_case "$NM" "git push" "a removed path whose name is the deleted mark and a space"
+NM="$(mk_net 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted) " && git add zz && git commit -qm "an odd name" && git push -q origin HEAD && printf "x\n" > lib/own.js && git add lib && git commit -qm "own" && git rm -q "zz/old.sh (deleted) "')"
+mark_name_case "$NM" "git commit -m rm && git push" "a path whose name is the deleted mark and a space that the command's commit removes"
+# The control for the quotes: a path git prints in quotes that the range removes carries its mark
+# after the closing quote, and is listed.
+NM="$(mk_net 'mkdir -p zz && printf "echo run\n" > "$(printf "zz/caf\303\251.sh")" && git add zz && git commit -qm "a script" && git push -q origin HEAD && git rm -q "$(printf "zz/caf\303\251.sh")" && printf "x\n" > lib/own.js && git add lib && git commit -qm "remove the script"')"
+net_is "$(net_paths "$NM" "git push")" '  - "zz/caf\303\251.sh" (deleted)
+  - lib/own.js
+rc=0' "(control) a removed path git prints in quotes should be listed with its mark after the quotes"
+# The control: a name that holds a mark's words anywhere but at its end is listed as git reports
+# it, and a file removed for real beside it still carries the mark.
+NM="$(mk_net 'printf "z\n" > "lib/zed (deleted).js" && git rm -q lib/shared.js && git add lib && git commit -qm "a name with brackets"')"
+net_is "$(net_paths "$NM" "git push")" '  - lib/shared.js (deleted)
+  - lib/zed (deleted).js
+rc=0' "(control) a name holding a mark's words that does not end in them should be listed, beside a path removed for real"
+# The control for the blank each mark opens with: a name that ends in a mark's bracket with no blank
+# before it cannot be read as a marked path, so it is listed as git reports it, under the note.
+NM="$(mk_net 'printf "z\n" > "lib/zed.js(deleted)" && mkdir -p zz && printf "echo run\n" > "zz/run.sh(never shown: a generated, lock or image file)" && git add lib zz && git commit -qm "names with brackets"')"
+block_is "$NM" "git push" '  - lib/zed.js(deleted)
+  - zz/run.sh(never shown: a generated, lock or image file)' "(control) a name ending in a mark's bracket with no blank before it should be listed under the note"
+# Each reason is worded, and only a fault is marked as one.
+( cd "$N" && pc_resolve "git add lib/pend.js && git commit -m pend && git push" >/dev/null 2>&1; PC_GATE=tests
+  pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-net-set"
+  TMPDIR="$TMPROOT/no-such-folder" pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-tree-set" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/note-net-set")" = "|the code this gate reads and the tree this push delivers do not change the same paths|0" ] \
+   && [ "$(cat "$TMPROOT/note-tree-set")" = "|the tree this push delivers could not be worked out|1" ]; then ok
+else no "#3901 a net state that cannot be worked out should leave no block and say why, got [$(cat "$TMPROOT/note-net-set")] and [$(cat "$TMPROOT/note-tree-set")]"; fi
+
+# An ordinary branch lists its subject as before.
+P="$(mk_repo)"
+( cd "$P" && printf 'x\n' > a.js && git add a.js && git commit -qm "PLAIN_SUBJECT" ) >/dev/null 2>&1
+( cd "$P" && pc_resolve "git push" >/dev/null 2>&1
+  pc_messages ) > "$TMPROOT/plain-msgs" 2>/dev/null
+if [ "$(cat "$TMPROOT/plain-msgs")" = "- PLAIN_SUBJECT" ]; then ok
+else no "#3901 an ordinary branch should list its one subject, got [$(tr '\n' ' ' < "$TMPROOT/plain-msgs")]"; fi
+
 # ---- pc_judge: every way the call can fail is named, and none reads as a verdict ------------------
 STUB="$TMPROOT/stub"; mkdir -p "$STUB"
 cat > "$STUB/claude" <<'S'
