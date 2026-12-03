@@ -484,7 +484,7 @@ hooks_heard(){   # stdin = events_of's lines  $1 = the every call list  $2 = the
 }
 # Every event a mod's own hook files register, one per line: on('<event>' in command position, in
 # hooks/ outside its tests, with whole comment lines taken out first so a comment naming one is not
-# one. The event is a name or a pattern: '*', one holding a star, or either after a leading '!'. Only a line that IS a comment is taken out: a // later in a line may be inside a string (a
+# one. Only a line that IS a comment is taken out: a // later in a line may be inside a string (a
 # URL), and cutting there would hide a hook after it (lessons review of #879). A trailing comment
 # naming an event is read as a hook, which fails loudly rather than passing a dead one.
 # Each line: the event, a tab, and the hook's matcher where it is an object literal written before
