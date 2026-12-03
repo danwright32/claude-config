@@ -6,19 +6,21 @@
 // input names a path, and a command, by the files mod-kit reads its words as writing. A file is
 // judged when it is in a git checkout, git does not ignore it, and it is neither a working file
 // under the checkout's own .claude folder nor in the folder git keeps that checkout's HEAD in.
-// After a git command that can change the working tree, or a command mod-kit reads as running a
-// program whose writes no word names (an inline program, or a script or tool handed an argument),
-// git status is read and the tracked changes not already judged are judged from it. A script
-// handed no argument is read by mod-kit as running nothing, so what it changes is not seen here,
-// and neither is a new file a script makes (#4206).
+// After a command that may have changed a file no word of it names (unseen.ts says which: a git
+// command that can change the working tree, and any command mod-kit's write reader does not read
+// as only reading), git status is read in the checkout it ran in, new files included, and what
+// it lists that no named write and no earlier reading accounted for is judged from it. What the
+// first reading of a checkout lists is judged whole, whichever command left it there.
 //
 // The lines it writes: `would-have-held` (a change with no pass, a pass that ended, or a file a
 // docs exemption does not cover), once a session for a subject, a reason and a tool;
-// `unseen-change` (tracked changes with no pass, found by git status); `exemption-crossed`;
+// `unseen-change` (changed and new files with no pass, found by git status); `exemption-crossed`;
 // `pass-ended` and the `merge-` lines for a pull request's merge; `branch-issues-unread` for a
 // merge read while the branches this session read could not be; `not-judged` for a change on a
 // reviewer's throwaway branch, once a session for each such branch; and `unjudged` for a call it
-// could not judge, which is the guard's own failure and is also said to Dan, every time.
+// could not judge, which is the guard's own failure and is also said to Dan, every time. On a
+// Claude Code too old for the guard each call still gets its `unjudged` line, and Dan is told
+// once a session, with one `too-old` line beside that telling.
 //
 // Calls are judged one at a time, in the order they returned, so calls sent in one message leave
 // what the same calls sent one after another would.
@@ -34,6 +36,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { isFields } from './offer-format-1.ts'
 import { GIT_MS, changedLines, counted, endPasses, isDocs, passFor, stamped, subjectAt, subjectsRead, tidy, type Subject } from './passes.ts'
 import { event, failed } from './records.ts'
+import { LISTED_MAX, keepListed, listedOf, readsAfter, statusFiles, statusRun } from './unseen.ts'
 
 // ---- What a call names ----
 
@@ -45,20 +48,6 @@ const OWN_TOOLS = `mcp__${MOD}__`
 export const pathsOf = (input: Record<string, unknown>): string[] =>
   Object.entries(input).flatMap(([k, v]) => (!/paths?$/i.test(k) ? [] : typeof v === 'string' && v ? [v] : Array.isArray(v) ? v.filter((p): p is string => typeof p === 'string' && p.length > 0) : []))
 
-/** The git subcommands that leave the working tree as it was, after which git status is not read. */
-export const GIT_READS: ReadonlySet<string> = new Set([
-  'status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'ls-files', 'ls-tree', 'ls-remote', 'cat-file', 'blame', 'grep', 'fetch', 'remote', 'describe', 'for-each-ref', 'check-ignore', 'config', 'shortlog', 'reflog', 'add', 'commit', 'push', 'tag',
-])
-
-/** The file each line of `git status --porcelain` names, a rename by where it went. */
-export const statusPaths = (porcelain: string): string[] =>
-  porcelain
-    .split('\n')
-    .filter(l => l.length > 3)
-    .map(l => l.slice(3))
-    .map(p => (p.includes(' -> ') ? (p.split(' -> ').pop() ?? p) : p))
-    .map(p => (p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1) : p))
-
 /** A pull request the guard was told is merging and found still open is asked about again no sooner than this. */
 export const MERGE_ASK_AGAIN_MS = 60_000
 const MERGE_WAIT_MS = 24 * 60 * 60 * 1000
@@ -67,6 +56,7 @@ const HELD_MAX = 500
 const SEEN_MAX = 200
 const WAITING_MAX = 10
 const FILES_LOGGED = 5
+const GIT_SAID_MAX = 160
 
 // ---- What the watcher keeps for its session ----
 
@@ -144,20 +134,23 @@ async function ignored($: EngineInterface, root: string, path: string): Promise<
 }
 
 // The files of one checkout, judged against the pass they are written under. `lines` is what the
-// call's own input says it changes, and null where it does not say.
-async function judged($: EngineInterface, call: Call, subject: Subject, files: readonly string[], lines: number | null, fromStatus: boolean): Promise<void> {
+// call's own input says it changes, and null where it does not say. `status` is set where git
+// status found the files: how many of them are new, and whether it is the subject's first reading.
+async function judged($: EngineInterface, call: Call, subject: Subject, files: readonly string[], lines: number | null, status: { made: number; first: boolean } | null): Promise<void> {
   if (!files.length) return
   if (isReviewerBranch(subject.branch)) return reviewerSeen($, call, subject, files[0] as string)
   const found = await passFor($, subject)
   if ('none' in found) {
-    if (fromStatus) await event($, 'unseen-change', { subject: subject.key, tool: call.tool, why: found.none, count: files.length, files: files.slice(0, FILES_LOGGED), agent: call.agent })
+    if (status !== null)
+      await event($, 'unseen-change', { subject: subject.key, tool: call.tool, why: found.none, count: files.length, made: status.made, first: status.first, files: files.slice(0, FILES_LOGGED), agent: call.agent, ms: (await $.clock.now()) - call.began })
     else await wouldHold($, call, subject, files[0] as string, found.none)
   } else {
     if (found.pass.exempt?.reason === 'notes or docs only') {
       const other = files.find(f => !isDocs(f))
       if (other !== undefined) await wouldHold($, call, subject, other, 'not-docs')
     }
-    for (const f of files) await counted($, found, f, lines)
+    // An exemption that has been crossed counts no further file.
+    for (const f of files) if (await counted($, found, f, lines)) break
     await stamped($, found)
   }
   await sawFiles($, subject.key, files)
@@ -175,17 +168,23 @@ async function judgedPaths($: EngineInterface, call: Call, paths: readonly strin
     group.files.push(rel)
     by.set(subject.key, group)
   }
-  for (const g of by.values()) await judged($, call, g.subject, g.files, lines, false)
+  for (const g of by.values()) await judged($, call, g.subject, g.files, lines, null)
 }
 
-// The tracked changes of the checkout `dir` is in that no named write accounted for.
-async function judgedStatus($: EngineInterface, call: Call, dir: string): Promise<void> {
-  const subject = await subjectAt($, dir)
-  if (subject === null) return
-  const r = await $.process.run(['git', '--no-optional-locks', '-C', subject.root, 'status', '--porcelain', '--untracked-files=no'], { timeoutMs: GIT_MS })
-  if (r.exitCode !== 0) throw new Error(`git could not read the status of ${subject.root}: ${r.stderr.trim().split('\n')[0] || `exit ${r.exitCode}`}`)
-  const seen = new Set((await watchOf($)).seen[subject.key] ?? [])
-  await judged($, call, subject, statusPaths(r.stdout).filter(f => !working(f) && !seen.has(f)), null, true)
+// What git status lists in a checkout that neither a named write nor the reading before it
+// accounted for. A listing that is not whole is never kept: taken as what the checkout holds, it
+// would let the files it left out read as new at the next reading, or as seen.
+async function judgedStatus($: EngineInterface, call: Call, subject: Subject): Promise<void> {
+  const r = await statusRun($, subject.root, GIT_MS)
+  if (r.exitCode !== 0) throw new Error(`git could not read the status of ${subject.root}: ${r.stderr.trim().split('\n')[0]?.slice(0, GIT_SAID_MAX) || `exit ${r.exitCode}`}`)
+  if (r.isStdoutTruncated) throw new Error(`git's list of changed and new files in ${subject.root} was more than could be read whole, so none of them was taken as seen: have git ignore what is generated there`)
+  const now = statusFiles(r.stdout).filter(f => !working(f.path))
+  if (now.length > LISTED_MAX) throw new Error(`git lists ${now.length} files as changed or new in ${subject.root}, more than the ${LISTED_MAX} the guard follows, so none of them was taken as seen: have git ignore what is generated there`)
+  const before = await listedOf($, subject.key)
+  const known = new Set([...((await watchOf($)).seen[subject.key] ?? []), ...(before ?? [])])
+  const fresh = now.filter(f => !known.has(f.path))
+  await judged($, call, subject, fresh.map(f => f.path), null, { made: fresh.filter(f => f.isNew).length, first: before === null })
+  await keepListed($, subject.key, now.map(f => f.path))
 }
 
 // ---- A pull request's merge ----
@@ -269,15 +268,19 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
   const w = await $.modkit.writes({ command, cwd, home })
   const named = [...w.files, ...w.changes, ...(w.byGit ?? [])].flatMap(f => (f.path !== undefined ? [f.path] : []))
   await judgedPaths($, call, named, null)
-  const dirs = new Set<string>(w.unnamed.length > 0 || (w.runs ?? []).length > 0 ? [cwd] : [])
+  const commands = await $.modkit.pipeline({ command, cwd, home })
+  // One reading a checkout, however many of the call's commands ran in it.
+  const read = new Map<string, Subject>()
+  for (const dir of await readsAfter($, w, commands, cwd, home)) {
+    const subject = await subjectAt($, dir)
+    if (subject !== null) read.set(subject.root, subject)
+  }
   const merges: MergeCommand[] = []
-  for (const c of await $.modkit.pipeline({ command, cwd, home })) {
-    const git = await $.modkit.git({ words: c.words, ...(c.env !== undefined ? { env: c.env } : {}) })
-    if (git !== undefined && git.sub !== undefined && !GIT_READS.has(git.sub)) dirs.add(git.dir === undefined ? cwd : git.dir.startsWith('/') ? git.dir : `${cwd}/${git.dir}`)
+  for (const c of commands) {
     const gh = (await $.modkit.mergeHelper(c)) ?? (await $.modkit.gh({ words: c.words }))
     if (gh !== undefined && gh.sub === 'pr' && gh.act === 'merge') merges.push(gh)
   }
-  for (const dir of dirs) await judgedStatus($, call, dir)
+  for (const subject of read.values()) await judgedStatus($, call, subject)
   for (const gh of merges) await mergeSeen($, cwd, gh)
   await waitingRead($)
 }

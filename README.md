@@ -10411,7 +10411,11 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
 - **What a subagent starts with, by type** (claude-config#3389). `python3 -I tools/builder-load.py
   --since type` gives each agent type's starting load (the first request's input, cache read and
   cache write) as medians, whether the load grows back during a run, and how runs ended, counts
-  only; `--before-days N` measures the days before the builder type was written instead. It needs
+  only, from the first builder run on record; `--before-days N` measures the days before that run
+  instead. It never reads the builder type file's time, which moves whenever the sync rewrites the
+  file (#4017). When a run that could be an earlier builder run is on record, or no run of another
+  type comes before the first builder run, it prints START NOT KNOWN, measures nothing and exits 1,
+  naming the `--since` to pass to measure the runs on record anyway. It needs
   Python 3.11 or newer, and on an older one says so and exits 3 rather than report an empty window.
 - Tests: `hooks/test-context-size-notice.sh`, `tools/test-cache-usage.sh`,
   `tools/test-transcript-shares.sh`, `tools/test-builder-load.sh`.
@@ -14010,10 +14014,11 @@ ends when the mod sees its pull request merge (it asks gh after a merge command)
 session on the default branch or a branch naming no issue, and after days unused, which for now
 is only logged (#4186). A watcher runs once each call has returned and costs the call nothing:
 it writes `would-have-held` to `events.jsonl` for a first change with no pass, reads git status
-after a git command or a program whose writes no word names and logs tracked changes with no
-pass, and logs a small edit that grows past 3 files or 30 changed lines. It refuses nothing;
-#4185 turns the refusal on. It does not see a script handed no argument or a new file a script
-makes, which #4206 closes (`docs/mods-design.md`, "Passes and the watcher"). At a session start,
+after every command mod-kit's reader cannot call read only (a script, a tool, a git command
+that changes files) and logs each changed or new file with no pass once, as `unseen-change`,
+and logs a small edit that grows past 3 files or 30 changed lines. It refuses nothing; #4185
+turns the refusal on. What it still does not see is in `docs/mods-design.md`, "The watcher
+reads what a command changed (#4206)". At a session start,
 where no sweep has finished in the last day, the
 mod removes ended passes, passes their session left behind and offers no pass names, each
 `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code allows;
@@ -14023,7 +14028,6 @@ that is not an absolute path is refused, never resolved): `decisions.jsonl`, nev
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
-Its passes need Claude Code 2.1.333 or newer: on an older one none is kept and it says so each time.
 Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
 `mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, the offer Dan
 picked a version on, or an exemption, and the mod draws the line he sees. The builder, whose
@@ -14033,8 +14037,12 @@ is told to stop and hand back both versions to the main session, and a subagent 
 on record no other way. A reviewer's throwaway branch is not judged, and is logged `not-judged`
 once a session: its shape is one constant in `hooks/agents.ts`, which the orchestrate skill's
 suite reads its brief against. Dispatch records `KEEP_DAYS` days old go at a session start.
-The mod holds and refuses no edit. When it fails itself (its store unreadable, a record that
-cannot be written) the call goes ahead and a line says so to Dan every time, never once a
+Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
+session that this Claude Code is too old for it to judge changes and which release it needs.
+After that line a claim, cover or exempt call is refused in a few words that point back to it,
+and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
+The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
+that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
 session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
 rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it
 from the top: the chip and up to six rows of the question (the line of labels, then the start
