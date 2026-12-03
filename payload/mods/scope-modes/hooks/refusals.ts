@@ -9,7 +9,7 @@ import { GIT_LOCAL_READS } from './overnight.ts'
 // refusals the check gave no verdict on into one counted line and lists on its own each one it cannot
 // show was done: one that did more than read, and that no later identical call ran. So each refusal
 // note says whether the check gave a verdict, which call it was (its toolUseId, matched to a later
-// identical call by callKey), what it was, and whether it only read. Every judgement here leans one
+// identical call by callKey), what it was, and whether it only read. Every judgment here leans one
 // way: what is not certainly a read is not one, so a refusal that needs Dan stays listed.
 
 const canonical = (v: unknown): unknown =>
