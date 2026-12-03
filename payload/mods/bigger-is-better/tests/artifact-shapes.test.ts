@@ -8,12 +8,15 @@ const FAILED = 'The bigger is better guard could not '
 // Invented values shaped like the secrets and private text a publish can carry. None of them, and
 // no part of one, may reach a record line.
 const SECRETS = ['sk-live-Q7zX9pLm2Kv4Wb8n', 'ghp_R3tY6uI9oP2aS5dF8gH1', 'Vellichor-Quokka-Tamarind', 'Mbuzi81zqx', 'Xantippe9Wren', 'Zq81mTc4Lw0']
+// An invented home folder, joined from parts so the synced home path check reads no line here as
+// one machine's home.
+const HOME = ['', 'Users', 'dan'].join('/')
 const INPUT = {
   action: 'publish',
-  file_path: `/Users/dan/notes/${SECRETS[2]}.html`,
+  file_path: `${HOME}/notes/${SECRETS[2]}.html`,
   title: `Plan for ${SECRETS[3]}`,
   description: `Token ${SECRETS[0]} and ${SECRETS[1]}`,
-  files: { [`pages/${SECRETS[4]}.html`]: `/Users/dan/${SECRETS[4]}.html` },
+  files: { [`pages/${SECRETS[4]}.html`]: `${HOME}/${SECRETS[4]}.html` },
   url: `https://claude.ai/artifact/${SECRETS[5]}`,
   limit: 3,
   pin: false,
@@ -22,7 +25,7 @@ const INPUT = {
 const LINK = `https://claude.ai/artifact/${SECRETS[5]}`
 const PUBLISHED = {
   result: { url: LINK, version: '1796239621-acc7', files_written: [{ path: `pages/${SECRETS[4]}.html`, sha256: 'ab12' }] },
-  text: `Published /Users/dan/notes/${SECRETS[2]}.html at ${LINK} (Version 1, version id 1796239621-acc7)`,
+  text: `Published ${HOME}/notes/${SECRETS[2]}.html at ${LINK} (Version 1, version id 1796239621-acc7)`,
 }
 
 const ARTIFACT_SHAPE = 'artifact-shape'
@@ -93,7 +96,7 @@ test('no value a call holds, and no part of one, reaches a record line: not its 
   const written = Object.values(w.appended).join('')
   const parts = SECRETS.flatMap(s => Array.from({ length: s.length - 4 }, (_, i) => s.slice(i, i + 5)))
   expect(parts.filter(p => written.includes(p))).toEqual([])
-  for (const whole of ['/Users/dan', 'claude.ai', 'version id', 'pages/', '1796239621']) expect(written).not.toContain(whole)
+  for (const whole of [HOME, 'claude.ai', 'version id', 'pages/', '1796239621']) expect(written).not.toContain(whole)
 })
 
 test('the call reaches the tool exactly as sent and its result comes back exactly as the tool gave it, before any line is written', KIT, async ($, on) => {

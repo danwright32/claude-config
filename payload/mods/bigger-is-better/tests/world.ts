@@ -53,6 +53,10 @@ export const HOME = `${'/Users'}/dan`
 export const DIR = `${HOME}/.claude-bigger-is-better`
 export const T0 = Date.UTC(2026, 11, 2, 15, 0, 0)
 export const OFFER_TOOL = 'mcp__bigger-is-better__offer'
+/** The Claude Code a world says it is unless a test says another: one whose store answers with versions. */
+export const RELEASE = '2.1.335'
+/** A Claude Code whose store answers a versioned read with no version. */
+export const OLD_RELEASE = '2.1.328'
 /** What the offer tool's answer says before the call it hands the session. */
 export const HANDED = 'exactly this input: '
 
@@ -116,11 +120,15 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     // One read of the mod's state answered late: the nth read of `key` from now (1 is the next) gets
     // what the state held when it was asked, and gets it only once `until` resolves.
     stateLate?: { key: string; nth: number; until: Promise<void> }
+    // The Claude Code this world says it is: left unset, one whose store answers with versions;
+    // null, one that cannot say which it is.
+    release?: string | null
   } = { appendFails: [], rotated: {} }
   const clock = mock.clock(on, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : undefined }) as never)
   on('session.id', () => ({ value: ahead.session?.() ?? 's1' }) as never)
   on('session.cwd', () => ({ value: '/w/app' }) as never)
+  on('session.version', () => (ctl.release === null ? { deny: 'the release could not be read' } : { value: { version: ctl.release ?? RELEASE } }) as never)
   on('store.get', ($, e) => {
     if (ctl.getFails) return { deny: 'the store could not be read' } as never
     return (ahead.storeGet?.(e) ?? { value: store[e.key] === undefined ? undefined : JSON.parse(JSON.stringify(store[e.key])) }) as never
@@ -367,7 +375,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     designs?: Record<string, Run>
     designRan?: string[][]
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [] }
-  const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0 }
+  // `atVersion` counts the store's versioned reads and its writes and deletes sent on a condition.
+  const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0, atVersion: 0 }
   // The world beneath, whose store and failures these answers read. Set once it is built, below.
   let store: Record<string, unknown> = {}
   let ctl: W['ctl'] | undefined
@@ -392,6 +401,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const storeGet = (e: { key: string; isVersioned?: true }) => {
     counts.storeGets += 1
     if (!e.isVersioned) return undefined
+    counts.atVersion += 1
     if (tctl.readFailsAt !== undefined) {
       tctl.readFailsAt -= 1
       if (tctl.readFailsAt === 0) {
@@ -411,6 +421,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       if (store[e.key] !== undefined) versions[e.key] = ver(e.key) + 1
       return undefined
     }
+    counts.atVersion += 1
     if (tctl.writeFailsAt !== undefined) {
       tctl.writeFailsAt -= 1
       if (tctl.writeFailsAt === 0) {
@@ -441,6 +452,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   }
   const storeDelete = (e: { key: string; ifVersion?: number }) => {
     if (e.ifVersion === undefined) return undefined
+    counts.atVersion += 1
     if (tctl.deleteFails) return { deny: 'the store could not remove the entry' }
     if (ver(e.key) !== e.ifVersion) return { value: { isDeleted: false, version: ver(e.key) } }
     delete store[e.key]
