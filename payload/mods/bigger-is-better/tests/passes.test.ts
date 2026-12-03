@@ -110,7 +110,18 @@ test('the subject is read once for a checkout and its HEAD, and again once HEAD 
   expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`, `${APP}@13-export-retry`])
 })
 
-test('a linked worktree is read through the git folder its .git file names', KIT, async ($, on) => {
+test('git is asked where a checkout keeps its HEAD once, and the file is read from there after', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await tool($, CLAIM, { offer: 'o1', path: FILE })
+  await tool($, CLAIM, { offer: 'o1', path: `${APP}/README.md` })
+  w.trees[APP] = onBranch('13-export-retry', [13])
+  await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(w.counts.headPlace).toBe(1)
+  expect(passesKept(w).map(p => p.subject)).toEqual([`${APP}@12-faster-report`, `${APP}@13-export-retry`])
+})
+
+test('a linked worktree is read through the folder git says its HEAD is kept in', KIT, async ($, on) => {
   const w = await app($, on)
   const tree = `${APP}/.claude/worktrees/14-labels`
   w.trees[tree] = onBranch('14-labels', [14], { gitdir: `${APP}/.git/worktrees/14-labels` })

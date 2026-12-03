@@ -8116,9 +8116,11 @@ are measured and set by #4186.
 - **The subject of a change** is a branch of a repository (`<main working tree>@<branch>`), one
   issue of it (`issue:<main working tree>#<number>`), or a checkout on no branch
   (`tree:<its root>`). `subjectAt` asks mod-kit's `workingTree` for the checkout, reads the
-  checkout's HEAD file (through the `gitdir:` line of a linked worktree's `.git` file), and asks
-  mod-kit's `branch` only when that root and HEAD are not the pair the session's state holds (key
-  `subjects`, the newest 50 checkouts). So git is asked once for a checkout and its HEAD. A
+  checkout's HEAD file, and asks mod-kit's `branch` only when that root and HEAD are not the pair
+  the session's state holds (key `subjects`, the newest 50 checkouts). Where the HEAD file is
+  kept is asked of git once for a checkout (`git rev-parse --git-path HEAD`, which answers for a
+  linked worktree too) and the file is read from there after: the mod walks no git folder
+  itself, which is mod-kit's part to keep. So git is asked once for a checkout and its HEAD. A
   detached head never asks for a branch and is keyed on its root. A path is placed by the file
   it names, each `.` and `..` followed first (`tidy`): the live run found a path that climbs out
   of its checkout being placed inside it.
@@ -8188,8 +8190,10 @@ are measured and set by #4186.
   the call waits on nothing of the watcher's (measured in the live run: the line is written 24 to
   93 ms after the answer). A call refused beneath it, one of the guard's own tools, a known
   reader, and a tool whose input names no key ending in `path` are not judged. A file is judged
-  when it is in a git checkout, `git check-ignore` does not ignore it, and it is not under the
-  checkout's `.claude` or `.git`. A command is judged by the files mod-kit's `writes` names;
+  when it is in a git checkout, `git check-ignore` does not ignore it, and it is neither under
+  the checkout's `.claude` nor in the folder git keeps that checkout's HEAD in. The one file of
+  git's own this leaves judged is the `.git` file at the root of a linked worktree, which no job
+  has cause to write. A command is judged by the files mod-kit's `writes` names;
   after a git command that can change the working tree, an inline program, or a script or tool
   handed an argument, `git status --porcelain --untracked-files=no` is read and tracked changes
   not already judged are logged as `unseen-change`. A first change with no pass writes one

@@ -89,6 +89,7 @@ for (const [name, tool, input, extra] of [
   ['a path that climbs out of its checkout', 'Write', { file_path: `${APP}/../notes.txt`, content: 'x' }, {}],
   ['a file git ignores', 'Write', { file_path: `${APP}/ignored/out.txt`, content: 'x' }, {}],
   ['a working file under .claude', 'Write', { file_path: `${APP}/.claude/notes/plan.md`, content: 'x' }, {}],
+  ['a file in the folder git keeps for itself', 'Write', { file_path: `${APP}/.git/info/exclude`, content: 'x' }, {}],
   ['a tool that only reads', 'Read', { file_path: FILE }, {}],
   ['a tool whose input names no file', 'WebSearch', { query: 'slow report page' }, {}],
   ["the guard's own tool", EXEMPT, { ...SMALL, reason: 'nothing' }, {}],
@@ -390,6 +391,7 @@ for (const [name, breakIt, words] of [
   ['mod-kit cannot find the checkout', (w: TW) => void w.tctl.kitFails.push('workingTree'), 'mod-kit could not read it (workingTree)'],
   ['git cannot say which branch', (w: TW) => void (w.tctl.unreadable.push(APP), (w.trees[APP] = onBranch('13-export-retry', [13]))), 'git could not say which branch'],
   ['git cannot say whether the file is ignored', (w: TW) => void (w.tctl.gitFails = true), 'git could not say whether'],
+  ['git cannot say where the checkout keeps its HEAD', (w: TW) => void (w.tctl.headFails.push(`${APP}/.git/HEAD`), (w.tctl.gitFails = true)), 'git could not say where'],
   ['the store cannot be read', (w: TW) => void (w.ctl.getFails = true), 'the store could not be read'],
   ['the stored pass no longer reads as one', (w: TW) => void Object.keys(w.store).filter(k => k.startsWith('pass:')).forEach(k => (w.store[k] = { v: 7 })), 'no longer reads as one'],
 ] as const)

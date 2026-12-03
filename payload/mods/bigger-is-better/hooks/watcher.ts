@@ -25,7 +25,7 @@ import { watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { isFields } from './offer-format-1.ts'
-import { changedLines, counted, endPasses, isDocs, passFor, stamped, subjectAt, subjectsRead, tidy, type Subject } from './passes.ts'
+import { GIT_MS, changedLines, counted, endPasses, isDocs, passFor, stamped, subjectAt, subjectsRead, tidy, type Subject } from './passes.ts'
 import { event, failed } from './records.ts'
 
 // ---- What a call names ----
@@ -55,7 +55,6 @@ export const statusPaths = (porcelain: string): string[] =>
 /** A pull request the guard was told is merging and found still open is asked about again no sooner than this. */
 export const MERGE_ASK_AGAIN_MS = 60_000
 const MERGE_WAIT_MS = 24 * 60 * 60 * 1000
-const GIT_MS = 10_000
 const GH_MS = 20_000
 const HELD_MAX = 500
 const SEEN_MAX = 200
@@ -98,8 +97,10 @@ type Call = { tool: string; agent: string | null; began: number }
 
 const msg = (err: unknown) => errorText(err, MOD)
 const within = (root: string, path: string) => (path === root ? '' : path.slice(root.length + 1))
-// A checkout's own working files, and git's.
-const working = (rel: string) => rel === '' || rel === '.claude' || rel.startsWith('.claude/') || rel === '.git' || rel.startsWith('.git/')
+// A checkout's own working files.
+const working = (rel: string) => rel === '' || rel === '.claude' || rel.startsWith('.claude/')
+// A file in the folder git keeps for itself, which is no file of the work.
+const gits = (subject: Subject, path: string) => path === subject.git || path.startsWith(`${subject.git}/`)
 
 // One would have held line, once a session for a subject, a reason and a tool.
 async function wouldHold($: EngineInterface, call: Call, subject: Subject, file: string, why: 'no-pass' | 'pass-ended' | 'not-docs'): Promise<void> {
@@ -143,7 +144,7 @@ async function judgedPaths($: EngineInterface, call: Call, paths: readonly strin
     const subject = await subjectAt($, path)
     if (subject === null) continue
     const rel = within(subject.root, path)
-    if (working(rel) || (await ignored($, subject.root, path))) continue
+    if (working(rel) || gits(subject, path) || (await ignored($, subject.root, path))) continue
     const group = by.get(subject.key) ?? { subject, files: [] }
     group.files.push(rel)
     by.set(subject.key, group)

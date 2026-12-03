@@ -53,7 +53,11 @@ const FAULTS_MAX = 5
 
 // ---- The subject of a change ----
 
-export type Subject = { key: string; root: string; main: string; branch: string | null; issues: number[]; lasting: boolean; shown: string }
+/** `git` is the folder git keeps the checkout's HEAD in, which is git's own and holds no file of the work. */
+export type Subject = { key: string; root: string; main: string; branch: string | null; issues: number[]; lasting: boolean; shown: string; git: string }
+
+/** The longest the guard waits on one git command. */
+export const GIT_MS = 10_000
 
 const base = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
 
@@ -69,7 +73,7 @@ export const tidy = (path: string): string => {
 }
 
 /** The subject of a checkout on a branch. It lasts past its session only on a branch that names an issue and is not the default one. */
-export const branchSubject = (root: string, main: string, branch: string, isDefault: boolean, issues: readonly number[]): Subject => ({
+export const branchSubject = (root: string, main: string, branch: string, isDefault: boolean, issues: readonly number[], git: string): Subject => ({
   key: `${main}@${branch}`,
   root,
   main,
@@ -77,9 +81,10 @@ export const branchSubject = (root: string, main: string, branch: string, isDefa
   issues: [...issues],
   lasting: !isDefault && issues.length > 0,
   shown: `${branch} in ${base(main)}`,
+  git,
 })
 /** The subject of a checkout on no branch: its own root, for its session only. */
-export const treeSubject = (root: string): Subject => ({ key: `tree:${root}`, root, main: root, branch: null, issues: [], lasting: false, shown: `the detached checkout ${base(root)}` })
+export const treeSubject = (root: string, git: string): Subject => ({ key: `tree:${root}`, root, main: root, branch: null, issues: [], lasting: false, shown: `the detached checkout ${base(root)}`, git })
 /** The subject one issue of a repository is. */
 export const issueSubject = (main: string, issue: number): string => `issue:${main}#${issue}`
 
@@ -363,33 +368,30 @@ const cachedIn = (kept: unknown): Record<string, Cached> => {
     const s = isFields(v) && isFields(v.subject) ? v.subject : undefined
     if (!isFields(v) || s === undefined || typeof v.headAt !== 'string' || typeof v.head !== 'string') continue
     if (typeof s.key !== 'string' || s.root !== root || typeof s.main !== 'string' || (s.branch !== null && typeof s.branch !== 'string') || typeof s.lasting !== 'boolean' || typeof s.shown !== 'string') continue
-    if (!Array.isArray(s.issues) || !s.issues.every(isCount)) continue
-    out[root] = { headAt: v.headAt, head: v.head, subject: { key: s.key, root, main: s.main, branch: s.branch, issues: s.issues as number[], lasting: s.lasting, shown: s.shown } }
+    if (!Array.isArray(s.issues) || !s.issues.every(isCount) || typeof s.git !== 'string') continue
+    out[root] = { headAt: v.headAt, head: v.head, subject: { key: s.key, root, main: s.main, branch: s.branch, issues: s.issues as number[], lasting: s.lasting, shown: s.shown, git: s.git } }
   }
   return out
 }
 
-// Where a checkout's HEAD is and what it holds. A linked worktree's `.git` is a file naming its
-// git folder, so its HEAD is found through that, once, and read where it was found after.
+// Where a checkout's HEAD is and what it holds. A linked worktree keeps its HEAD outside its own
+// folder, so git is asked where, once, and the file is read where git said after.
 async function headOf($: EngineInterface, root: string, headAt: string | undefined): Promise<{ headAt: string; head: string }> {
   if (headAt !== undefined) {
     try {
       return { headAt, head: await $.fs.read(headAt) }
     } catch {
-      // Looked for again below: the checkout may have been made anew.
+      // Asked of git again below: the checkout may have been made anew.
     }
   }
-  const own = `${root}/.git/HEAD`
-  try {
-    return { headAt: own, head: await $.fs.read(own) }
-  } catch {
-    // A linked worktree keeps none there.
-  }
-  const named = /^gitdir: (.+)$/m.exec(await $.fs.read(`${root}/.git`))?.[1]?.trim()
-  if (!named) throw new Error(`${root}/.git names no git folder`)
-  const at = `${(named.startsWith('/') ? named : `${root}/${named}`).replace(/\/+$/, '')}/HEAD`
+  const r = await $.process.run(['git', '--no-optional-locks', '-C', root, 'rev-parse', '--git-path', 'HEAD'], { timeoutMs: GIT_MS })
+  const said = r.stdout.trim()
+  if (r.exitCode !== 0 || !said) throw new Error(`git could not say where ${root} keeps its HEAD: ${(r.stderr || r.stdout).trim().slice(0, 200) || `it exited ${r.exitCode}`}`)
+  const at = tidy(said.startsWith('/') ? said : `${root}/${said}`)
   return { headAt: at, head: await $.fs.read(at) }
 }
+
+const folderOf = (file: string) => file.slice(0, Math.max(0, file.lastIndexOf('/')))
 
 /** Every subject this session has read, by its checkout's root. Never throws. */
 export async function subjectsRead($: EngineInterface): Promise<Subject[]> {
@@ -416,14 +418,15 @@ export async function subjectAt($: EngineInterface, path: string): Promise<Subje
   }
   const was = kept[root]
   const { headAt, head } = await headOf($, root, was?.headAt)
-  if (was !== undefined && was.head === head) return was.subject
+  if (was !== undefined && was.headAt === headAt && was.head === head) return was.subject
+  const git = folderOf(headAt)
   let subject: Subject
-  if (!head.startsWith('ref:')) subject = treeSubject(root)
+  if (!head.startsWith('ref:')) subject = treeSubject(root, git)
   else {
     const b = await $.modkit.branch({ path: root })
     if (b === null) return null
     if ('unreadable' in b) throw new Error(`git could not say which branch ${root} is on: ${b.unreadable}`)
-    subject = branchSubject(b.root, b.main, b.branch, b.isDefault, b.issues)
+    subject = branchSubject(b.root, b.main, b.branch, b.isDefault, b.issues, git)
   }
   try {
     const next = Object.entries({ ...kept, [root]: { headAt, head, subject } })

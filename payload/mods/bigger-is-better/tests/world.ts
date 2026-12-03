@@ -335,7 +335,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [] }
-  const counts = { branch: 0, head: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0 }
+  const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0 }
   // The world beneath, whose store and failures these answers read. Set once it is built, below.
   let store: Record<string, unknown> = {}
   let ctl: W['ctl'] | undefined
@@ -353,7 +353,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     if (tctl.headFails.includes(e.path)) return { deny: `EACCES: permission denied, open '${e.path}'` } as never
     for (const [root, t] of Object.entries(trees)) {
       if (e.path === `${root}/.git/HEAD`) return t.gitdir === undefined ? ({ value: t.head } as never) : ({ deny: `ENOTDIR: not a directory, open '${e.path}'` } as never)
-      if (e.path === `${root}/.git`) return t.gitdir === undefined ? ({ deny: `EISDIR: illegal operation on a directory, read` } as never) : ({ value: `gitdir: ${t.gitdir}\n` } as never)
       if (t.gitdir !== undefined && e.path === `${t.gitdir}/HEAD`) return { value: t.head } as never
     }
     return { deny: `ENOENT: no such file or directory, open '${e.path}'` } as never
@@ -430,6 +429,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const dir = argv[argv.indexOf('-C') + 1] as string
       const t = trees[rootOf(dir) ?? '']
       if (t === undefined) return answer({ exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' })
+      if (argv.includes('rev-parse') && argv[argv.length - 2] === '--git-path' && argv[argv.length - 1] === 'HEAD') {
+        counts.headPlace += 1
+        return answer(ok(`${t.gitdir === undefined ? '.git' : t.gitdir}/HEAD\n`))
+      }
       if (argv.includes('check-ignore')) {
         counts.ignore += 1
         const path = argv[argv.length - 1] as string
