@@ -610,7 +610,7 @@ itself without end, and 9,788 copies filled the per user process table (limit 10
 no hook on that Mac could start. A hook or a timer cannot see that coming, because each one is a new
 process. Dan chose "Small resident counter" and approved its plan on #4036 on 2026-12-02.
 
-`hooks/lib/process_counter.py` stays running under launchd. Every 20 seconds it reads Dan's
+`hooks/lib/process_counter.py` stays running under launchd. Every 20 seconds (a setting, not measured) it reads Dan's
 processes from inside itself, through the macOS process library (no `ps`, no child process), and
 counts the live copies of each whole command line. Processes whose arguments cannot be read are
 counted by their program name, so a runaway of half dead processes still shows. It warns when:
@@ -632,7 +632,7 @@ filled.
 that one notification. Its suite fails if the program holds any call that could stop a process.
 
 **It never writes a whole command line**, which can hold a token. What it writes: the program name,
-the plain first word, a 10 character line id keyed with a random secret in
+the plain first word, a 10 character line id (a length the code sets, not measured) keyed with a random secret in
 `~/.claude/state/process-count/secret` (this Mac only, never synced), and the oldest copy's process
 number.
 
@@ -644,7 +644,7 @@ row an hour with the highest count, its program and line id, the highest total a
 
 When the counter itself is not working, `claude-sync stuck` says so in every session through the sync
 notice: not installed (where the sync agents are), never polled since it was installed, stopped
-polling for 10 minutes while the Mac was awake (judged from the later of boot and the last wake, so a
+polling for 10 minutes (a setting, not measured) while the Mac was awake (judged from the later of boot and the last wake, so a
 Mac that slept is not accused), its last poll failed (with the reason, such as the process list
 being unreadable or the program missing), or its heartbeat unreadable. `claude-sync status` has a
 "process counter" line.

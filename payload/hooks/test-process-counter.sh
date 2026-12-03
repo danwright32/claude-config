@@ -8,7 +8,8 @@
 # command line, tab separated; a line of `-` is a process whose arguments could not be read), so no
 # row here starts a crowd of processes to be counted. "git merge" is only text in those lists: no git
 # runs anywhere in this suite. One row reads the real process list, and it starts three sleepers,
-# each ending by itself within 30 seconds and stopped by this suite's trap if it has not.
+# each ending by itself within 30 seconds (a setting, not measured) and stopped by this suite's trap
+# if it has not.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PC="$HERE/lib/process_counter.py"
@@ -19,6 +20,11 @@ ORDINARY="$HERE/process-counter-fixtures/ordinary-load-2026-12-03.tsv"
   exit 1
 }
 suite_deadline_arm || exit $?
+. "$HERE/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's waits have no ceiling. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 pass=0; fail=0
 check(){ local name="$1"; shift; if "$@"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $name"; fi; }
@@ -185,17 +191,17 @@ check "an unreadable list: no warning is made up from it" test ! -e "$DIR/warnin
 
 # ==== 9. secrets: no whole command line reaches any file the counter writes ====
 fresh secrets
-TOKEN="ghp_SeCrEtT0kenValue4036xyz"
+FAKE="fake4036credential"
 FX="$WORK/secret.tsv"; : > "$FX"
-copies 2 "curl --header=Authorization:$TOKEN https://example.invalid" curl "$OLDEST" 20000 "$FX"
+copies 2 "curl --header=Authorization:$FAKE https://example.invalid" curl "$OLDEST" 20000 "$FX"
 PROCESS_COUNTER_THRESHOLD=2 pc "$FX" poll >/dev/null
 check "secrets: the threshold of 2 warned" test -f "$DIR/warning"
-check "secrets: the token is in no file the counter wrote" test -z "$(grep -rlF "$TOKEN" "$DIR" 2>/dev/null)"
+check "secrets: the token is in no file the counter wrote" test -z "$(grep -rlF "$FAKE" "$DIR" 2>/dev/null)"
 check "secrets: nor is the rest of the line" test -z "$(grep -rlF "example.invalid" "$DIR" 2>/dev/null)"
 check "secrets: the program name is there" test "$(field "$DIR/warning" line 3)" = curl
 check "secrets: a first word that is not plain letters is left out" test "$(field "$DIR/warning" line 4)" = "-"
 check "secrets: the line id is there" grep -qE '^line	2	curl	-	[0-9a-f]{10}	' "$DIR/warning"
-mode="$(stat -f '%Lp' "$DIR/secret" 2>/dev/null || stat -c '%a' "$DIR/secret" 2>/dev/null)"
+mode="$(stat -c '%a' "$DIR/secret" 2>/dev/null || stat -f '%Lp' "$DIR/secret" 2>/dev/null)"
 check "secrets: the key for line ids is readable by this user only" test "$mode" = 600
 
 # ==== 10. top: an inspection that writes nothing ====
@@ -209,13 +215,16 @@ check "top: writes nothing" test ! -e "$DIR"
 # macOS only: the counter reads libproc, which a Linux runner does not have. There the row says it
 # was not measured rather than passing or failing (L411).
 if [ "$(uname -s)" != Darwin ]; then
-  echo "UNMEASURED: the live row reads the macOS process library, and this is $(uname -s), so it did not run."
+  echo "SUITE-PART-UNMEASURED the live row reads the macOS process library, and this is $(uname -s), so it did not run"
 else
 fresh live
 MARK="30.$$4036"
-sleep "$MARK" & SLEEPERS="$SLEEPERS $!"; disown
-sleep "$MARK" & SLEEPERS="$SLEEPERS $!"; disown
-sleep "$MARK" & SLEEPERS="$SLEEPERS $!"; disown
+# Each sleeper is started by a subshell that ends at once, so it is never this script's child; its
+# pid is kept in a file for the trap and the check below.
+for n in 1 2 3; do
+  ( sleep "$MARK" </dev/null >/dev/null 2>&1 & printf '%s\n' "$!" > "$WORK/sleeper-$n.pid" ) </dev/null >/dev/null 2>&1
+  SLEEPERS="$SLEEPERS $(cat "$WORK/sleeper-$n.pid" 2>/dev/null)"
+done
 pc live poll >/dev/null
 out="$(pc live top 100000)"
 want="$(python3 -c 'import hashlib,hmac,sys; print(hmac.new(open(sys.argv[1],"rb").read(), ("sleep " + sys.argv[2]).encode(), hashlib.sha256).hexdigest()[:10])' "$DIR/secret" "$MARK" 2>/dev/null)"
@@ -232,7 +241,9 @@ fi
 
 # ==== 12. the resident loop: one copy at a time, and a newer copy on disk takes over ====
 fresh loop
-COPY="$WORK/copy/process_counter.py"; mkdir -p "$WORK/copy"; cp "$PC" "$COPY"
+COPY="$WORK/copy/process_counter.py"; mkdir -p "$WORK/copy"
+python3 -B "$HERE/lib/install-hook-libs.py" "$HERE/lib" "$WORK/copy" process_counter.py >/dev/null 2>&1
+check "loop: a copy of the program to edit is in place" test -f "$COPY"
 runloop(){   # $1 = fixture, then env assignments; bounded by MAX_POLLS whatever happens
   local fx="$1"; shift
   env "$@" PROCESS_COUNTER_DIR="$DIR" PROCESS_COUNTER_FIXTURE="$fx" PROCESS_COUNTER_LIMIT=10666 \
@@ -240,24 +251,23 @@ runloop(){   # $1 = fixture, then env assignments; bounded by MAX_POLLS whatever
     PROCESS_COUNTER_INTERVAL=0.1 PROCESS_COUNTER_MAX_POLLS="$MAXP" python3 -B "$COPY" run > "$WORK/loop.out" 2>&1 &
   LOOP=$!; SLEEPERS="$SLEEPERS $LOOP"
 }
-waitfor(){ local i=0; while [ "$i" -lt 100 ]; do eval "$1" && return 0; sleep 0.1; i=$((i + 1)); done; return 1; }
 MAXP=150 runloop "$ORDINARY"
-check "loop: it writes a heartbeat" waitfor '[ -s "$DIR/heartbeat" ]'
+check "loop: it writes a heartbeat" hang_wait '[ -s "$DIR/heartbeat" ]'
 out="$(env PROCESS_COUNTER_DIR="$DIR" PROCESS_COUNTER_FIXTURE="$ORDINARY" python3 -B "$COPY" poll 2>&1)"
 check "loop: a second copy does not write beside the first" has "$out" "another copy"
 printf '\n# edited\n' >> "$COPY"
-check "loop: a newer copy on disk with no warning active: it quits by itself" waitfor '! kill -0 "$LOOP" 2>/dev/null'
+check "loop: a newer copy on disk with no warning active: it quits by itself" hang_wait '! kill -0 "$LOOP" 2>/dev/null'
 wait "$LOOP" 2>/dev/null; rc=$?
 check "loop: and exits 0, so launchd starts the newer copy" test "$rc" -eq 0
 check "loop: and says why" grep -q "newer copy" "$WORK/loop.out"
 fresh loop-warning
 WARN="$WORK/warn.tsv"; : > "$WARN"; copies 400 "git merge x" git "$OLDEST" 20000 "$WARN"
 MAXP=30 runloop "$WARN"
-waitfor '[ -s "$DIR/warning" ]'
+hang_wait '[ -s "$DIR/warning" ]'
 polls(){ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["polls"])' "$DIR/state.json" 2>/dev/null || echo 0; }
 EDITED_AT="$(polls)"
 printf '\n# edited again\n' >> "$COPY"
-check "loop: a newer copy while a warning is active: it polls five more times" waitfor '[ "$(polls)" -ge $(( EDITED_AT + 5 )) ]'
+check "loop: a newer copy while a warning is active: it polls five more times" hang_wait '[ "$(polls)" -ge $(( EDITED_AT + 5 )) ]'
 check "loop: a newer copy while a warning is active: it keeps counting" kill -0 "$LOOP"
 wait "$LOOP" 2>/dev/null
 check "loop: and ends only at its poll bound" grep -q "polls" "$WORK/loop.out"
