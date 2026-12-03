@@ -549,6 +549,60 @@ test('a merge read while the branches this session read cannot be read ends the 
   expect(lines(w, 'unjudged')).toEqual([])
 })
 
+test('a branch read while one of the guard\'s tools is reading another checkout is still known at its merge, so the pass of each issue it names ends', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  w.trees['/w/site'] = onBranch('main', [], { main: '/w/site' })
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  // The tool's read of what the session keeps is answered late, with what was kept when it asked.
+  let open = () => {}
+  w.ctl.stateLate = { key: 'subjects', nth: 1, until: new Promise<void>(done => (open = done)) }
+  const exempting = own($, EXEMPT, { ...SMALL, path: '/w/site/index.html' })
+  await quiet(w)
+  const asked = w.ctl.stateLate === undefined
+  await $.tool.call({ tool: 'Edit', tool_use_id: 'e1', file_path: FILE, old_string: 'a', new_string: 'b' } as never)
+  const settled = w.clock.settle()
+  await quiet(w)
+  open()
+  expect(asked).toBe(true)
+  expect((await exempting).deny).toBeUndefined()
+  await settled
+  await quiet(w)
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [{ number: 13 }] }
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'pass-ended').map(l => l.subject).sort()).toEqual([`issue:${APP}#12`, `issue:${APP}#13`])
+  expect(lines(w, 'unjudged')).toEqual([])
+})
+
+test('a branch whose subject could not be kept at the first try, because a tool kept another checkout\'s meanwhile, is kept at the next, and the other checkout is not asked of git again', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  w.trees['/w/site'] = onBranch('main', [], { main: '/w/site' })
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  // The read the branch's subject is kept from is answered late, with what was kept when it asked.
+  let open = () => {}
+  w.ctl.stateLate = { key: 'subjects', nth: 2, until: new Promise<void>(done => (open = done)) }
+  await $.tool.call({ tool: 'Edit', tool_use_id: 'e1', file_path: FILE, old_string: 'a', new_string: 'b' } as never)
+  const settled = w.clock.settle()
+  await quiet(w)
+  const asked = w.ctl.stateLate === undefined
+  const exempted = await own($, EXEMPT, { ...SMALL, path: '/w/site/index.html' })
+  open()
+  await settled
+  await quiet(w)
+  expect(asked).toBe(true)
+  expect(exempted.deny).toBeUndefined()
+  const branches = w.counts.branch
+  await w.call($, 'Edit', { file_path: '/w/site/index.html', old_string: 'a', new_string: 'b' })
+  expect(w.counts.branch - branches).toBe(0)
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [{ number: 13 }] }
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'pass-ended').map(l => l.subject).sort()).toEqual([`issue:${APP}#12`, `issue:${APP}#13`])
+  expect(lines(w, 'unjudged')).toEqual([])
+})
+
 test('a merge of a branch this session read no checkout on ends what the pull request closes, with no line about a branch not looked up', KIT, async ($, on) => {
   const w = await app($, on, 'main', [])
   await answered($, w, 'o1')

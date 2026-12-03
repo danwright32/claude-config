@@ -412,6 +412,23 @@ async function headOf($: EngineInterface, root: string, headAt: string | undefin
 
 const folderOf = (file: string) => file.slice(0, Math.max(0, file.lastIndexOf('/')))
 
+// How many times a subject is put with what the session keeps before it is left to the next change.
+const KEEP_TRIES = 5
+
+// One checkout's subject put with what the session keeps, read here and written at the version
+// read. A merge takes what is kept as the branches this session read, so a caller writing what it
+// read before it asked git would put a checkout another caller kept since back on the branch it had
+// left. A write the engine refuses, because another landed first, is made again from a new read.
+async function keep($: EngineInterface, root: string, entry: Cached): Promise<void> {
+  for (let i = 0; i < KEEP_TRIES; i++) {
+    const held = await $.state.get(subjectsRef)
+    const next = Object.entries({ ...cachedIn(held.value), [root]: entry })
+    const kept = Object.fromEntries(next.slice(Math.max(0, next.length - SUBJECTS_MAX)))
+    if ((await $.state.set(subjectsRef, kept, { ifVersion: held.version })).isSet) return
+  }
+  throw new Error(`what the session keeps changed underneath each write of the subject of ${root}`)
+}
+
 /**
  * Every subject this session has read, by its checkout's root, or what stopped them being read:
  * a session that read none answers an empty list, never `unread`. Never throws.
@@ -451,8 +468,7 @@ export async function subjectAt($: EngineInterface, path: string): Promise<Subje
     subject = branchSubject(b.root, b.main, b.branch, b.isDefault, b.issues, git)
   }
   try {
-    const next = Object.entries({ ...kept, [root]: { headAt, head, subject } })
-    await $.state.set(subjectsRef, Object.fromEntries(next.slice(Math.max(0, next.length - SUBJECTS_MAX))))
+    await keep($, root, { headAt, head, subject })
   } catch {
     // A subject that could not be kept is read from git again at the next change.
   }

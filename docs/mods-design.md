@@ -8121,6 +8121,13 @@ measured and set by #4186.
   kept is asked of git once for a checkout (`git rev-parse --git-path HEAD`, which answers for a
   linked worktree too) and the file is read from there after: the mod walks no git folder
   itself, which is mod-kit's part to keep. So git is asked once for a checkout and its HEAD. A
+  subject is put with those kept at the version they were read at, and a write the engine
+  refuses is made again from a new read, `KEEP_TRIES` times. A merge takes what is kept as the
+  branches this session read, so a caller writing what it read before it asked git would put a
+  checkout another caller kept since back on the branch it had left, and the issues the newer
+  branch names would keep their passes past its merge (the reads this rests on are under
+  [what was measured](#what-was-measured-of-passes-and-the-watcher)). A subject no try could
+  keep is read from git again at the next change. A
   detached head never asks for a branch and is keyed on its root. A path is placed by the file
   it names, each `.` and `..` followed first (`tidy`): without that a path that climbs out of
   its checkout is placed inside it, which is recorded under
@@ -8290,6 +8297,12 @@ sizes come from the mod's own test engine.
   process read nothing, at version 0. With two processes on one session at once, the second
   read nothing and wrote twice while the first waited, and the first then read its own mark at
   its own version. A `set` naming a version that had moved answered `isSet: false`.
+- **A read after another's write.** In the mod's test engine, one of the guard's tools whose
+  first read of `subjects` was answered late read that same version twice more after the
+  watcher had written a newer one, and the watcher, in a timer's dispatch, read a tool's newer
+  write at its next read. `tests/test-state-snapshot.sh` holds the second on the real engine
+  and runs no tool of a mod, so what a tool reads there after another's write is not on record.
+  A write at the version read is refused in either case.
 - **Sizes in the store.** A stored offer of two versions, answered, with its key: 1,136 bytes.
   A claimed pass with its key and a short path: 359 to 367 bytes. A small edit exemption that
   crossed its bar, with its key: 680 bytes.
