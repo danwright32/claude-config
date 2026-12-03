@@ -170,7 +170,7 @@ const statusReports = (json: unknown): Report[] | { short: true } | null => {
  * adminMerge. Nothing about the command or GitHub is read. It is the first thing judgeAdminMerge
  * asks, and all that the merge helper asks of sleep mode before the bypass merge it sends itself,
  * which no hook sees (hooks/lib/merge-when-ready.sh, through hooks/lib/sleep-admin-merge.mjs,
- * claude-config#3534), so a typed admin merge and the helper's are held to this one judgement.
+ * claude-config#3534), so a typed admin merge and the helper's are held to this one judgment.
  */
 export const adminMergeNightRefusal = (night: unknown, repo: string): string | undefined => {
   const policy = policyOf(night, repo)
