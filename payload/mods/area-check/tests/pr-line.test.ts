@@ -392,7 +392,7 @@ test("a subagent's command the hooks could not check is refused, never run unjud
   w.ctl.cwdThrows = true
   const other = 'gh issue list'
   expect(refusal(await bash($ as never, w, other, { agentId: 'a1' }, 'b3'))).toBe(
-    'Blocked: the area check could not check this call (it failed), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.',
+    'Blocked: the area check could not check this call (it failed), so the call was refused and did not run. This is not a judgment of what the call does: send the same call again. If it keeps happening, tell Dan.',
   )
   expect(ranBash(w, other)).toBe(false)
 })
