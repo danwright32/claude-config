@@ -8636,7 +8636,7 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
   not there is refused, and one that is gets a pass of kind `pairing` for the branch, a line to
   Dan naming the pairing, the day and the issue, and a `paired` line in `decisions.jsonl`. A
   branch already under Dan's pick is refused, since an exemption never replaces his answer.
-  With `ask` (`exempt` or `switch back`) it keeps a question for Dan through `owe` in
+  With `asking` (`exempt` or `switch back`) it keeps a question for Dan through `owe` in
   `hooks/owed.ts`, worded by the mod with his picks for the pairing or the jobs it let through,
   and hands the session the call that asks him. One question a pairing and an ask stands at a
   time, kept by a pointer written over the version it was read at. His answer tells the session

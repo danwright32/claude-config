@@ -54,7 +54,7 @@ test('the pairings file names its format, and reads as its entries: none, or eac
   expect(PAIRINGS_FORMAT).toBe(1)
   expect(readPairings('{"v":1,"pairings":[]}')).toEqual({ pairings: [] })
   expect(readPairings(fileOf(ENTRY, { ...FEATURE, decided: '2026-12-02', issue: 4301 }))).toEqual({ pairings: [ENTRY, { ...FEATURE, decided: '2026-12-02', issue: 4301 }] })
-  expect(pairingsPath('/Users/dan/.claude/mods/bigger-is-better/')).toBe('/Users/dan/.claude/mods/bigger-is-better/pairings.json')
+  expect(pairingsPath('/w/home/.claude/mods/bigger-is-better/')).toBe('/w/home/.claude/mods/bigger-is-better/pairings.json')
 })
 
 test('R12: an entry with no date does not read, and the whole file with it', () => {
@@ -100,14 +100,14 @@ test('the faults of a pairings file are cut at five, and a value from the file a
 
 test('the pairing tool is named for the mod, and takes the two labels with a path to build under or a question to ask', () => {
   expect(PAIRING_TOOL).toBe('mcp__bigger-is-better__pairing')
-  expect(Object.keys(PAIRING_SCHEMA.properties)).toEqual(['kindOfWork', 'whatItIsFor', 'path', 'ask'])
+  expect(Object.keys(PAIRING_SCHEMA.properties)).toEqual(['kindOfWork', 'whatItIsFor', 'path', 'asking'])
   expect(PAIRING_SCHEMA.required).toEqual(['kindOfWork', 'whatItIsFor'])
   expect(PAIRING_SCHEMA.properties.kindOfWork.enum).toEqual([...KINDS_OF_WORK])
   expect(PAIRING_SCHEMA.properties.whatItIsFor.enum).toEqual([...WHAT_IT_IS_FOR])
   expect([...ASKS]).toEqual(['exempt', 'switch back'])
   expect(PAIRINGS_IN_REPO).toBe('payload/mods/bigger-is-better/pairings.json')
   expect(pairingInput({ ...UPKEEP, path: FILE })).toEqual({ ...UPKEEP, path: FILE })
-  expect(pairingInput({ ...UPKEEP, ask: 'switch back' })).toEqual({ ...UPKEEP, ask: 'switch back' })
+  expect(pairingInput({ ...UPKEEP, asking: 'switch back' })).toEqual({ ...UPKEEP, asking: 'switch back' })
 })
 
 test('a job of an exempt pairing gets its pass, a line Dan reads with the day he decided and its issue, and a line in the record', KIT, async ($, on) => {
@@ -234,12 +234,12 @@ test('an exempt pairing never replaces a pass from Dan’s answer'.replace('’'
 
 for (const [name, input, extra, words] of [
   ['a subagent', { ...UPKEEP, path: FILE }, { agentId: 'a1' }, 'Only the main session builds under an exempt pairing or has Dan asked about one.'],
-  ['a subagent asking', { ...UPKEEP, ask: 'switch back' }, { agentId: 'a1' }, 'Only the main session builds under an exempt pairing or has Dan asked about one.'],
-  ['both a path and a question', { ...UPKEEP, path: FILE, ask: 'switch back' }, {}, 'give "path" to build a job of the pairing, or "ask" to have Dan asked about it, and never both'],
-  ['neither a path nor a question', { ...UPKEEP }, {}, 'give "path" to build a job of the pairing, or "ask" to have Dan asked about it, and never both'],
+  ['a subagent asking', { ...UPKEEP, asking: 'switch back' }, { agentId: 'a1' }, 'Only the main session builds under an exempt pairing or has Dan asked about one.'],
+  ['both a path and a question', { ...UPKEEP, path: FILE, asking: 'switch back' }, {}, 'give "path" to build a job of the pairing, or "asking" to have Dan asked about it, and never both'],
+  ['neither a path nor a question', { ...UPKEEP }, {}, 'give "path" to build a job of the pairing, or "asking" to have Dan asked about it, and never both'],
   ['a kind of work outside its list', { ...UPKEEP, kindOfWork: 'refactor', path: FILE }, {}, '"kindOfWork" must be one of'],
   ['a label outside its list', { ...UPKEEP, whatItIsFor: 'screen', path: FILE }, {}, '"whatItIsFor" must be one of'],
-  ['a question outside the two', { ...UPKEEP, ask: 'remove' }, {}, '"ask" must be one of: exempt, switch back'],
+  ['a question outside the two', { ...UPKEEP, asking: 'remove' }, {}, '"asking" must be one of: exempt, switch back'],
   ['a path that is not absolute', { ...UPKEEP, path: 'src/report.ts' }, {}, '"path" must be the absolute path'],
   ['a field the tool has no place for', { ...UPKEEP, path: FILE, decided: '2026-12-01' }, {}, 'has no place for "decided"'],
   ['a path in no checkout', { ...UPKEEP, path: '/tmp/notes.txt' }, {}, 'is in no git checkout'],
@@ -268,7 +268,7 @@ test('R12: asking to exempt a pairing keeps one question in the guard’s own wo
   pick(w, 'o2', FEATURE, 'asked')
   pick(w, 'o3', FEATURE, 'bigger')
   pick(w, 'o4', UPKEEP, 'asked')
-  const r = await tool($, { ...FEATURE, ask: 'exempt' })
+  const r = await tool($, { ...FEATURE, asking: 'exempt' })
   expect(r.deny).toBeUndefined()
   expect(r.result).toContain('Kept as a question for Dan: whether new feature, customer screen jobs stop getting an offer of two versions. The list changes only by a pull request after his answer. Ask him now with AskUserQuestion and exactly this input: ')
   expect(handed(r)).toEqual({
@@ -291,7 +291,7 @@ test('R12: asking to exempt a pairing keeps one question in the guard’s own wo
   expect(w.decisions().filter(l => l.kind === 'owed')).toHaveLength(1)
   expect(w.decisions().filter(l => l.kind === 'owed')[0]).toMatchObject({ owed: 't1', owedKind: 'worded' })
   expect(w.store[askKey('exempt', FEATURE)]).toEqual({ v: ASK_FORMAT, question: 't1' })
-  expect(lines(w, 'pairing-asked')[0]).toMatchObject({ ask: 'exempt', ...FEATURE, owed: 't1', picks: 3, jobs: 0 })
+  expect(lines(w, 'pairing-asked')[0]).toMatchObject({ asking: 'exempt', ...FEATURE, owed: 't1', picks: 3, jobs: 0 })
   expect(passesKept(w)).toEqual([])
   expect(w.logs).toEqual([])
   expect((await tool($, { ...FEATURE, path: FILE }, {}, 't2')).deny).toContain('jobs are not exempt')
@@ -299,27 +299,27 @@ test('R12: asking to exempt a pairing keeps one question in the guard’s own wo
 
 test('a pairing with no pick yet is asked about in those words', KIT, async ($, on) => {
   const w = await app($, on)
-  const r = await tool($, { ...FEATURE, ask: 'exempt' })
+  const r = await tool($, { ...FEATURE, asking: 'exempt' })
   expect(String(handed(r).questions[0]?.question).split('\n')[1]).toBe('No pick of yours is recorded for this pairing yet.')
   expect(lines(w, 'pairing-asked')[0]).toMatchObject({ picks: 0 })
 })
 
 test('asked twice, the question already waiting is handed back and no second one is kept', KIT, async ($, on) => {
   const w = await app($, on)
-  const first = await tool($, { ...FEATURE, ask: 'exempt' })
-  const second = await tool($, { ...FEATURE, ask: 'exempt' }, {}, 't2')
+  const first = await tool($, { ...FEATURE, asking: 'exempt' })
+  const second = await tool($, { ...FEATURE, asking: 'exempt' }, {}, 't2')
   expect(second.result).toContain('Dan already has this question waiting, and nothing new was kept.')
   expect(handed(second)).toEqual(handed(first))
   expect(w.kept('owed:')).toHaveLength(1)
   expect(w.decisions().filter(l => l.kind === 'owed')).toHaveLength(1)
-  const other = await tool($, { ...UPKEEP, ask: 'exempt' }, {}, 't3')
+  const other = await tool($, { ...UPKEEP, asking: 'exempt' }, {}, 't3')
   expect(handed(other).metadata.source).toBe(`${OWED_SOURCE}:t3`)
   expect(w.kept('owed:')).toHaveLength(2)
 })
 
 test('R12: his answer is recorded as his and tells the session to open the pull request, and nothing is exempt until the file holds the entry', KIT, async ($, on) => {
   const w = await app($, on)
-  const r = await tool($, { ...FEATURE, ask: 'exempt' })
+  const r = await tool($, { ...FEATURE, asking: 'exempt' })
   const told = await chose($, w, handed(r), 'Exempt it')
   const heard = said(told)
   expect(heard).toContain(
@@ -337,9 +337,9 @@ test('R12: his answer is recorded as his and tells the session to open the pull 
 
 test('once he has answered, asking again keeps a new question', KIT, async ($, on) => {
   const w = await app($, on)
-  const r = await tool($, { ...FEATURE, ask: 'exempt' })
+  const r = await tool($, { ...FEATURE, asking: 'exempt' })
   await chose($, w, handed(r), 'Keep offering')
-  const again = await tool($, { ...FEATURE, ask: 'exempt' }, {}, 't2')
+  const again = await tool($, { ...FEATURE, asking: 'exempt' }, {}, 't2')
   expect(handed(again).metadata.source).toBe(`${OWED_SOURCE}:t2`)
   expect(w.store[askKey('exempt', FEATURE)]).toEqual({ v: ASK_FORMAT, question: 't2' })
 })
@@ -348,7 +348,7 @@ test('R12: an exempt pairing is asked about with the day he decided, its issue a
   const w = await app($, on, ENTRY)
   await tool($, { ...UPKEEP, path: FILE }, {}, 't0')
   w.logs.length = 0
-  const r = await tool($, { ...UPKEEP, ask: 'switch back' })
+  const r = await tool($, { ...UPKEEP, asking: 'switch back' })
   expect(r.result).toContain('Kept as a question for Dan: whether upkeep, config and tooling jobs get an offer of two versions again.')
   expect(handed(r).questions[0]).toEqual({
     question: [
@@ -373,22 +373,22 @@ test('R12: an exempt pairing is asked about with the day he decided, its issue a
 
 test('asking to exempt a pairing that is exempt, or to switch back one that is not, is refused with no question kept', KIT, async ($, on) => {
   const w = await app($, on, ENTRY)
-  expect((await tool($, { ...UPKEEP, ask: 'exempt' })).deny).toBe(
-    'upkeep, config and tooling jobs are already exempt (Dan decided on 2026-12-01, issue #4300). To have him asked whether to switch it back, send "ask": "switch back".',
+  expect((await tool($, { ...UPKEEP, asking: 'exempt' })).deny).toBe(
+    'upkeep, config and tooling jobs are already exempt (Dan decided on 2026-12-01, issue #4300). To have him asked whether to switch it back, send "asking": "switch back".',
   )
-  expect((await tool($, { ...FEATURE, ask: 'switch back' })).deny).toBe('new feature, customer screen jobs are not exempt, so there is nothing to switch back: pairings.json holds no entry for the pairing.')
+  expect((await tool($, { ...FEATURE, asking: 'switch back' })).deny).toBe('new feature, customer screen jobs are not exempt, so there is nothing to switch back: pairings.json holds no entry for the pairing.')
   expect(w.kept('owed:')).toEqual([])
   expect(lines(w, 'pairing-refused').map(l => l.why)).toEqual(['already-exempt', 'not-exempt'])
 })
 
 test('writes are versioned: of two asks at once one question stands, and the one that lost is taken back', KIT, async ($, on) => {
   const w = await app($, on)
-  const first = await tool($, { ...FEATURE, ask: 'exempt' })
+  const first = await tool($, { ...FEATURE, asking: 'exempt' })
   const key = askKey('exempt', FEATURE)
   const pointer = w.store[key]
   delete w.store[key]
   w.tctl.race = { key, value: pointer }
-  const second = await tool($, { ...FEATURE, ask: 'exempt' }, {}, 't2')
+  const second = await tool($, { ...FEATURE, asking: 'exempt' }, {}, 't2')
   expect(second.result).toContain('Dan already has this question waiting, and nothing new was kept.')
   expect(handed(second)).toEqual(handed(first))
   expect(w.kept('owed:').map(o => o.id)).toEqual(['t1'])
@@ -403,12 +403,12 @@ test('a pointer that names no question still waiting, or does not read as one, n
   expect(askedIn({ v: ASK_FORMAT, question: 't9' })).toBe('t9')
   for (const kept of [{ v: 2, question: 't9' }, { question: 't9' }, { v: 1 }, { v: 1, question: '' }, 't9', null, ['t9']]) expect(askedIn(kept)).toBe(undefined)
   w.store[key] = { v: 7, question: 'gone' }
-  const r = await tool($, { ...FEATURE, ask: 'exempt' })
+  const r = await tool($, { ...FEATURE, asking: 'exempt' })
   expect(handed(r).metadata.source).toBe(`${OWED_SOURCE}:t1`)
   expect(lines(w, 'pairing-ask-unread')).toHaveLength(1)
   expect(w.store[key]).toEqual({ v: ASK_FORMAT, question: 't1' })
   w.store[askKey('exempt', UPKEEP)] = { v: ASK_FORMAT, question: 'gone' }
-  expect(handed(await tool($, { ...UPKEEP, ask: 'exempt' }, {}, 't2')).metadata.source).toBe(`${OWED_SOURCE}:t2`)
+  expect(handed(await tool($, { ...UPKEEP, asking: 'exempt' }, {}, 't2')).metadata.source).toBe(`${OWED_SOURCE}:t2`)
   expect(lines(w, 'pairing-ask-unread')).toHaveLength(1)
 })
 
@@ -421,7 +421,7 @@ for (const [name, breakIt, words] of [
   test(`R13: when ${name}, an ask says so and Dan is told, and no question is left behind`, KIT, async ($, on) => {
     const w = await app($, on)
     breakIt(w)
-    const r = await tool($, { ...FEATURE, ask: 'exempt' })
+    const r = await tool($, { ...FEATURE, asking: 'exempt' })
     expect(r.deny).toContain(`${FAILED}keep its question about this pairing (`)
     expect(r.deny).toContain(words)
     expect(r.deny).toContain('so Dan was not asked, and no pairing changed')

@@ -154,7 +154,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let errors = 0
   const unseen = { lines: 0, files: 0 }
 
-  const each = (name: keyof Records, on: (kind: string, t: number, session: string, l: Record<string, unknown>) => void) => {
+  const each = (name: keyof Records, take: (kind: string, t: number, session: string, l: Record<string, unknown>) => void) => {
     const src = records[name]
     if (src.state !== 'read') return
     for (const body of src.texts) {
@@ -176,7 +176,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
           if (last === undefined || t > last) last = t
         }
         if (NOT_WRITTEN_YET.includes(kind)) seen.add(kind)
-        on(kind, t, session, l)
+        take(kind, t, session, l)
       }
     }
   }
@@ -413,7 +413,7 @@ export const dayStart = (written: string): number | undefined => {
 /** The file beside the records that holds when the weekly line last went out. The end of turn review writes it, never the mod. */
 export const WEEKLY_STAMP = 'weekly-line.stamp'
 const FILES = ['decisions', 'events', 'errors'] as const
-const callFor = (p: { kindOfWork: string; whatItIsFor: string }, ask: string) => `${PAIRING_TOOL} ${JSON.stringify({ kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, ask })}`
+const callFor = (p: { kindOfWork: string; whatItIsFor: string }, asking: string) => `${PAIRING_TOOL} ${JSON.stringify({ kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, asking })}`
 
 const holdLines = (h: Holds, said: string): string[] => [
   `  ${said}: ${h.episodes}.`,

@@ -1,6 +1,6 @@
 // The exempt pairings feature: the pairing tool. A pairing is a kind of work with what it is for.
 // With a path, the tool writes the pass a job of an exempt pairing is built under, and only for a
-// pairing the committed list (pairings.json) holds. With `ask`, it keeps a question for Dan about
+// pairing the committed list (pairings.json) holds. With `asking`, it keeps a question for Dan about
 // exempting a pairing or switching one back, through the questions feature, so the turn end asks
 // it and his answer is recorded as his.
 //
@@ -35,26 +35,26 @@ export const PAIRING_SCHEMA = {
     kindOfWork: { type: 'string', enum: [...KINDS_OF_WORK], description: 'The kind of work.' },
     whatItIsFor: { type: 'string', enum: [...WHAT_IT_IS_FOR], description: 'What the work is for.' },
     path: text('To build a job of the pairing: the absolute path of a file or folder the job is about to change. It says which checkout and branch the pass is for. Leave it out when asking.'),
-    ask: { type: 'string', enum: [...ASKS], description: 'To have Dan asked about the pairing instead: "exempt" for whether to stop offering two versions for it, "switch back" for whether to offer them again. Leave it out when building.' },
+    asking: { type: 'string', enum: [...ASKS], description: 'To have Dan asked about the pairing instead: "exempt" for whether to stop offering two versions for it, "switch back" for whether to offer them again. Leave it out when building.' },
   },
   required: ['kindOfWork', 'whatItIsFor'],
 }
 export const PAIRING_DESCRIPTION =
   'For a pairing of a kind of work with what it is for. With "path", build this job as asked with no offer of two versions, because Dan exempted its pairing: the guard checks the pairing against its committed list, refuses one that is not on it, and shows Dan a line. ' +
-  'With "ask", keep a question for Dan about exempting the pairing or switching it back, and get the call that asks him. The guard never changes the list: it changes by a pull request made after his answer. Only the main session calls this.'
+  'With "asking", keep a question for Dan about exempting the pairing or switching it back, and get the call that asks him. The guard never changes the list: it changes by a pull request made after his answer. Only the main session calls this.'
 
-type Read = { kindOfWork: KindOfWork; whatItIsFor: WhatItIsFor } & ({ path: string } | { ask: Ask })
+type Read = { kindOfWork: KindOfWork; whatItIsFor: WhatItIsFor } & ({ path: string } | { asking: Ask })
 
 /** A call's input read as one of the tool's two uses, or the sentence that refuses it. */
 export const pairingInput = (input: Record<string, unknown>): Read | { problem: string } => {
   const faults = [...strangers(input, PAIRING_SCHEMA, 'pairing'), ...oneOf('kindOfWork', KINDS_OF_WORK, input.kindOfWork), ...oneOf('whatItIsFor', WHAT_IT_IS_FOR, input.whatItIsFor)]
-  const { kindOfWork, whatItIsFor, path, ask } = input
-  if ((path === undefined) === (ask === undefined)) faults.push('give "path" to build a job of the pairing, or "ask" to have Dan asked about it, and never both')
+  const { kindOfWork, whatItIsFor, path, asking } = input
+  if ((path === undefined) === (asking === undefined)) faults.push('give "path" to build a job of the pairing, or "asking" to have Dan asked about it, and never both')
   else if (path !== undefined) faults.push(...pathFault(path))
-  else faults.push(...oneOf('ask', ASKS, ask))
+  else faults.push(...oneOf('asking', ASKS, asking))
   if (faults.length || !among(KINDS_OF_WORK, kindOfWork) || !among(WHAT_IT_IS_FOR, whatItIsFor)) return { problem: refusal('pairing call', faults) }
   if (typeof path === 'string') return { kindOfWork, whatItIsFor, path }
-  if (among(ASKS, ask)) return { kindOfWork, whatItIsFor, ask }
+  if (among(ASKS, asking)) return { kindOfWork, whatItIsFor, asking }
   return { problem: refusal('pairing call', faults) }
 }
 
@@ -150,14 +150,14 @@ async function takeAsk($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIs
   const name = pairingName(p)
   const entry = list.find(e => samePairing(e, p))
   if (ask === 'exempt' && entry !== undefined)
-    return refused($, 'pairing', 'already-exempt', `${name} jobs are already exempt (Dan decided on ${entry.decided}, issue #${entry.issue}). To have him asked whether to switch it back, send "ask": "switch back".`, p)
+    return refused($, 'pairing', 'already-exempt', `${name} jobs are already exempt (Dan decided on ${entry.decided}, issue #${entry.issue}). To have him asked whether to switch it back, send "asking": "switch back".`, p)
   if (ask === 'switch back' && entry === undefined) return refused($, 'pairing', 'not-exempt', `${name} jobs are not exempt, so there is nothing to switch back: ${PAIRINGS_FILE} holds no entry for the pairing.`, p)
   try {
     const key = askKey(ask, p)
     const held = await storeRead($, key)
     const open = await openQuestion($, held.value)
     if (open !== undefined) return { result: `Dan already has this question waiting, and nothing new was kept. ${HAND} ${callFor(open)}` }
-    if (held.value !== undefined && held.value !== null && askedIn(held.value) === undefined) await event($, 'pairing-ask-unread', { ask, ...p })
+    if (held.value !== undefined && held.value !== null && askedIn(held.value) === undefined) await event($, 'pairing-ask-unread', { asking: ask, ...p })
     const now = await $.clock.now()
     const counted = tally({ decisions: { state: 'read', texts: [await readRecords($, DECISIONS)] }, events: { state: 'missing' }, errors: { state: 'missing' } }, { pairings: [...list] }, { now })
     const picks = counted.pairs.find(t => samePairing(t, p)) ?? { asked: 0, bigger: 0, noneBigger: 0 }
@@ -188,7 +188,7 @@ async function takeAsk($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIs
       if (other !== undefined) return { result: `Dan already has this question waiting, and nothing new was kept. ${HAND} ${callFor(other)}` }
       return refused($, 'pairing', 'raced', `Another call changed the question about ${name} jobs while this one was being kept, and this one was taken back. Send it again.`, p)
     }
-    await event($, 'pairing-asked', { ask, ...p, owed: asked.id, picks: picks.asked + picks.bigger + picks.noneBigger, jobs })
+    await event($, 'pairing-asked', { asking: ask, ...p, owed: asked.id, picks: picks.asked + picks.bigger + picks.noneBigger, jobs })
     return { result: `Kept as a question for Dan: ${asked.worded?.about ?? name}. The list changes only by a pull request after his answer. ${HAND} ${callFor(asked)}` }
   } catch (err) {
     return { deny: `${await failed($, 'keep its question about this pairing', 'Dan was not asked, and no pairing changed', err)} Send it again, and if it fails again tell Dan.` }
@@ -253,7 +253,7 @@ async function takePairing($: EngineInterface, input: Record<string, unknown>, c
     return { deny: `${await failed($, 'read its list of exempt pairings', 'no pairing is exempt until the list reads, and nothing was recorded', err)} Make the offer with ${OFFER_TOOL} for this job, and tell Dan.` }
   }
   const p = { kindOfWork: read.kindOfWork, whatItIsFor: read.whatItIsFor }
-  return 'path' in read ? takeBuild($, p, read.path, list) : takeAsk($, p, read.ask, list, callId)
+  return 'path' in read ? takeBuild($, p, read.path, list) : takeAsk($, p, read.asking, list, callId)
 }
 
 const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId === 'string' ? x.agentId : null)

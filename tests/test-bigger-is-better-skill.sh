@@ -258,7 +258,7 @@ const V = await import(passesPath.replace(/passes\.ts$/, 'review.ts'))
   n++
   const body = section('An exempt pairing')
   const fields = Object.keys(G.PAIRING_SCHEMA?.properties ?? {})
-  const asks = G.PAIRING_SCHEMA?.properties?.ask?.enum ?? []
+  const asks = G.PAIRING_SCHEMA?.properties?.asking?.enum ?? []
   const scriptPath = passesPath.replace(/mods\/bigger-is-better\/hooks\/passes\.ts$/, 'hooks/lib/bigger-is-better-review.mjs')
   const script = existsSync(scriptPath) ? readFileSync(scriptPath, 'utf8') : ''
   // The command is the one the weekly line hands Dan, and it names the script where it is installed.

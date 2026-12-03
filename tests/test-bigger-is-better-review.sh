@@ -176,7 +176,7 @@ const NONE = { pairings: [] }
   n++; say('the review prints each tally the phase names, by its own line', absent.length === 0, `not printed: ${absent.join(' | ')} in ${r.stdout}`)
   const two = `  upkeep, config and tooling: not yet measured (2 picks, under the test bar of ${MIN_PICKS_TEST_BAR}).`
   n++; say('a pairing with two picks prints as not yet measured', printed.includes(two), r.stdout)
-  const offered = printed.filter(l => l.includes('"ask":"exempt"'))
+  const offered = printed.filter(l => l.includes('"asking":"exempt"'))
   n++; say('and only a pairing at or over the test bar is offered for exemption', offered.length === 1 && offered[0].includes('"kindOfWork":"new feature"') && !r.stdout.includes('"kindOfWork":"upkeep"'), offered.join(' | ') || r.stdout)
   const names = ['/w/app', 'faster-report', 'tidy-imports', 'tidying', 'No space left', 'a question two days old', 'src/', 'oA5']
   n++; say('the printed review holds no path, branch, offer or words a record carried', r.status === 0 && r.stdout.includes('Picks by pairing') && names.every(x => !r.stdout.includes(x)), `${names.filter(x => r.stdout.includes(x)).join(' ')} ${shown(r)}`)
@@ -269,7 +269,7 @@ const tree = pairings => {
   n++; say('R12: a pairings file whose entry has no day, no issue, or a day that is none does not read at all', faults.every(f => 'unread' in f) && 'pairings' in readPairings(fileOf(entry)), JSON.stringify(faults))
   const d = folder()
   const good = review(d, [], {}, tree(fileOf(entry)))
-  const line = '  bug fix, background job, decided 2026-12-10 (issue #4999): 1 job let through. To have Dan asked whether to switch it back: mcp__bigger-is-better__pairing {"kindOfWork":"bug fix","whatItIsFor":"background job","ask":"switch back"}'
+  const line = '  bug fix, background job, decided 2026-12-10 (issue #4999): 1 job let through. To have Dan asked whether to switch it back: mcp__bigger-is-better__pairing {"kindOfWork":"bug fix","whatItIsFor":"background job","asking":"switch back"}'
   n++; say('R12: the review prints each exempt pairing with its day, its issue, the jobs it let through and the call that asks Dan again', good.status === 0 && good.stdout.split('\n').includes(line) && !good.stdout.includes('None is exempt'), shown(good))
   const bad = review(d, [], {}, tree(fileOf(noDay)))
   n++; say('R12, R13: with an entry that has no day the review says the file does not read, prints no pairing as exempt, and exits 1', bad.status === 1 && bad.stdout.includes('  NOT READ: the pairings file does not read (') && !bad.stdout.includes('let through. To have Dan asked'), shown(bad))

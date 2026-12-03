@@ -413,8 +413,8 @@ there.
   issue. A pairing that is not on the list is refused: make the offer with
   `mcp__bigger-is-better__offer`. Where the branch is already being built under his pick, the call
   is refused too: carry on under the pick.
-- **Asking Dan about a pairing.** Call the same tool with `kindOfWork`, `whatItIsFor` and `ask` in
-  place of `path`. `ask` is `exempt`, for whether its jobs stop getting an offer, or
+- **Asking Dan about a pairing.** Call the same tool with `kindOfWork`, `whatItIsFor` and `asking`
+  in place of `path`. `asking` is `exempt`, for whether its jobs stop getting an offer, or
   `switch back`, for whether an exempt pairing gets its offer back. The tool hands you the
   question in the guard's own words, with his picks for the pairing or the jobs it let through:
   call AskUserQuestion with exactly that input and nothing beside it. His answer comes back with
