@@ -7061,7 +7061,8 @@ first, with the merge command itself an ordinary one, and each was run with real
   these questions in a form the guard cannot read leaves the file asked about, never unasked.
 - **A file kept asked about says why.** The refusal carries one sentence for it (the two answers
   differ, a merge program is named for it, the command gives merge settings, or git could not
-  say), and the guard's log has a line beginning "still asked about". A file Dan has already
+  say), and the guard's log has a line beginning "design-round-guard: still asked about". A file
+  Dan has already
   answered for on the branch's issue passes as any look change there does.
 - **Asked only when a file is about to go unasked.** A merge that brings no look changing file, or
   none the default branch holds, costs nothing more. An ordinary merge of the default branch costs
