@@ -14185,10 +14185,22 @@ pairings").
 `tests/test-bigger-is-better-records.sh` runs the three shell calls (append, read, rotate) against
 a real shell and checks where the writes land. `tests/test-bigger-is-better-review.sh` runs the
 review script and the weekly line against invented records.
+Since #4183 one more tool, `mcp__bigger-is-better__design`, binds the pick Dan made in a design's
+how far to go round (the `design-rounds` skill). That round is asked through the offer tool, the
+expected direction as the version asked for and the ambitious one as the bigger version, and the
+settled design records the offer and the direction he chose. The tool reads the record from the
+sealed file with the skill's own `design_file.py --how-far`, checks it against the pick the offer
+holds, and writes the pass with the claim tool's code, showing Dan the claim's line, so the build
+of a settled design is not asked for two versions again. It binds nothing when the file is not
+as `make-settled.py` wrote it, records no round, names an offer holding no pick of his in this
+session, or says one direction where the offer holds the other. `make-settled.py` warns when a
+design records neither a round nor a reason it had none, and #4185 turns that into a refusal.
+`tests/test-bigger-is-better-design-rounds.sh` runs the tool's reading against the real
+`make-settled.py` and `design_file.py`.
 
 </td><td>
 
-#4178, #4179, #4180, #4181, #4182, #4184
+#4178, #4179, #4180, #4181, #4182, #4183, #4184
 
 </td></tr>
 </tbody>

@@ -4,7 +4,7 @@ import { KIT, start, world } from './world.ts'
 
 const FAILED = 'The bigger is better guard could not '
 
-const TOOLS = ['offer', 'dispatch', 'claim', 'cover', 'exempt']
+const TOOLS = ['offer', 'dispatch', 'claim', 'cover', 'exempt', 'design']
 TOOLS.push('urgent', 'release')
 TOOLS.push('result')
 TOOLS.push('pairing')

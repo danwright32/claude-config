@@ -5,6 +5,7 @@
 
 import type { Register } from 'claude-code'
 import { agents, sweptDispatches } from './agents.ts'
+import { design } from './design.ts'
 import type { Tool } from './feature.ts'
 import { artifactShapes } from './artifact-shapes.ts'
 import { offer } from './offer.ts'
@@ -30,6 +31,7 @@ export const register: Register = on => {
   passes(on, tool)
   watcher(on, tool)
   artifactShapes(on, tool)
+  design(on, tool)
   owed(on, tool)
   results(on, tool)
   pairings(on, tool)

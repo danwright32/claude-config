@@ -3,6 +3,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { APPEND_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { ASKS, PATH_HANDED } from '../hooks/unseen.ts'
 import { TWO } from './fixtures.ts'
 
@@ -416,6 +417,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     readsLeft?: number
     // Another writer's value, landing once on the key of the next conditional write the store keeps, right after that write.
     over?: { value: unknown }
+    // What the design rounds skill's reader answers for a settled design, by the file's path; a path
+    // not listed holds no file. And every run of that reader, whole. The real reader is proved
+    // against real settled designs by tests/test-bigger-is-better-design-rounds.sh.
+    designs?: Record<string, Run>
+    designRan?: string[][]
     // Where scope modes says Dan is and whether the Mac is asleep, the notes it took for the
     // morning report, and its members failing. Asked only in a test run with the scope stand in.
     place?: 'away'
@@ -667,6 +673,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const pr = tctl.prs[named]
       if (pr === undefined || typeof pr === 'string') return answer({ exitCode: 1, stdout: '', stderr: pr ?? 'no pull requests found' })
       return answer(ok(JSON.stringify(pr)))
+    }
+    if (argv[0] === '/bin/sh' && argv[2] === HOW_FAR_SCRIPT) {
+      tctl.designRan?.push(argv)
+      return answer(tctl.designs?.[argv[5] as string] ?? { exitCode: 3, stdout: '', stderr: '' })
     }
     return undefined
   }
