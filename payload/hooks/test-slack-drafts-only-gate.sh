@@ -1451,8 +1451,8 @@ PY
   }
   work="$(counted_work "$DIR/slack_drafts_only_gate.py")"
   check "claude-sync is read once in a run, and sh_binds answers as it did (#2784)" "$work"
-  # Seen on a copy of the gate whose seconds are far too few to judge the line, which is what a busy
-  # machine makes of the real 11 (#4054: three runs of three failed at a load over 320).
+  # A busy machine can leave the gate too few of its 11 seconds to judge the line, and the count must
+  # hold there too, so it is seen on a copy whose seconds are far too few (#4054).
   few="$T/few-seconds"
   mkdir -p "$few" && cp -R "$DIR/lib" "$few/lib" \
     && sed 's/^BUDGET_SECONDS = 11$/BUDGET_SECONDS = 0.05/' "$DIR/slack_drafts_only_gate.py" > "$few/slack_drafts_only_gate.py"
@@ -1515,10 +1515,7 @@ def ceiling_at(unit):
     """The limit in units for a runner whose yardstick unit takes this many seconds."""
     if REF_HOOK:
         return (1 + REF_OVER / 100) * min(ref_secs) / unit
-    if LINE is None:
-        return fixed_ceiling
-    headroom, seconds, units, fastest = LINE
-    return headroom * (units + seconds / max(unit, fastest))
+    return unit_ceiling_at(unit)
 # --line <command line> judges that line instead of claude-sync lessons (#2918).
 line = sys.argv[5] if sys.argv[4] == "--line" else " ; ".join("%s lesson %s" % (cs, l) for l in sys.argv[4:])
 # The yardstick is a fixed workload sharing no code and no input with the gate (#2918, Dan's decision
@@ -2040,6 +2037,25 @@ print("ok" if ratio <= ceiling else "judging it took at least %.1f s of processo
       + (", the limit for a runner of this speed being %s times %s units and %s s over its unit (#3863)" % (LINE[0], LINE[2], LINE[1]) if LINE is not None and not REF_HOOK and ratio > ceiling else "")
       + (", the limit being %g percent over the %.3f s the reference gate took at its least of %d readings on this machine in this run (#4054)" % (REF_OVER, min(ref_secs), len(ref_secs)) if REF_HOOK and ratio > ceiling else ""))
 PY
+  # The figure a record prints as "by the unit limit alone" is the limit a case is held to where
+  # there is no reference tree, so the two must be one answer for every limit and runner speed.
+  one_limit="$(python3 -B - "$T/cost.py" <<'PY'
+import sys
+src = open(sys.argv[1]).read()
+start, end = src.find("def unit_ceiling_at("), src.find("# --line <command line>")
+if start < 0 or end < start or "def ceiling_at(" not in src[start:end]:
+    print("cost.py holds no unit_ceiling_at and ceiling_at before its --line reading, so the two could not be compared"); sys.exit()
+off = []
+for line in (None, (1.1, 2.0, 30.0, 0.08), (1.25, 0.5, 6.0, 0.2)):
+    g = {"LINE": line, "fixed_ceiling": 66.0, "REF_HOOK": "", "REF_OVER": None, "ref_secs": []}
+    exec(src[start:end], g)
+    for unit in (0.01, 0.08, 0.095, 0.2, 1.5):
+        if g["ceiling_at"](unit) != g["unit_ceiling_at"](unit):
+            off.append("%s at a unit of %s s: held to %r, printed %r" % (line or "66 units", unit, g["ceiling_at"](unit), g["unit_ceiling_at"](unit)))
+print("ok" if not off else "the limit a case falls back to with no reference gate and the figure printed as by the unit limit alone differ: " + "; ".join(off[:3]))
+PY
+)"
+  check "with no reference gate a case is held to the very limit its records print as by the unit limit alone (#4054)" "$one_limit"
   export SLACK_GATE_COST_LOG="$T/cost.log"
   # The reference gate's tree (cost_reference above), unpacked once from whichever checkout holds
   # the commit: this one, or the clone claude-sync is read from where the suite runs installed.
@@ -2274,7 +2290,7 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
     "$(replay_ref 13 "0123abc"$'\n'"tests/lib.sh" "$(asked_past "[\"getcwd\", [], [\"ok\", \"$here_root\"]], [\"read\", \"tests/lib.sh\"]")")"
   answers "replayed, a judgement that read a path written from the directory it ran in, which it names, and asked of the environment and of a user's home, is not held against a change elsewhere (#4054)" \
     "unmeasured: this change touches nothing this judgement read (2 files read, 1 paths changed against 0123abc)*not held against this change*" \
-    "$(replay_ref 13 "0123abc"$'\n'"README.md" "$(asked_past "[\"getcwd\", [], [\"ok\", \"$here_root\"]], [\"read\", [\"<unknown>\"], [\"raise\", \"FileNotFoundError\", 2]], [\"env\", [\"HOME\"], [\"ok\", \"/Users/someone\"]], [\"home\", [\"\"], [\"ok\", \"/Users/someone\"]]")")"
+    "$(replay_ref 13 "0123abc"$'\n'"README.md" "$(asked_past "[\"getcwd\", [], [\"ok\", \"$here_root\"]], [\"read\", [\"<unknown>\"], [\"raise\", \"FileNotFoundError\", 2]], [\"env\", [\"HOME\"], [\"ok\", \"/srv/someone\"]], [\"home\", [\"\"], [\"ok\", \"/srv/someone\"]]")")"
   # The list itself, made by the suite's own commands in a made repository: a file renamed away, a
   # name git prints in quotes, a link, and a push to main of several commits.
   probe="$T/probe"

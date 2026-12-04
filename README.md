@@ -7431,7 +7431,8 @@ it as an unmeasured part, with the reading, and the next change that does touch 
 is the one that fails. And accepting a dearer gate means naming a later commit in `cost_reference`,
 which is a decision about the limit as changing a number of units was. Each such record still
 prints what the old limit in units would have said ("by the unit limit alone"), and
-`python3 tools/gate-cost-rows.py verdicts <saved logs>` counts the two side by side.
+`python3 tools/gate-cost-rows.py verdicts <saved logs>` counts the two side by side; a log that
+holds no cost record is named and makes it exit 1, so a run cut short is never missing unseen.
 What counts as touching: the suite lists every path that differs from the commit the change is
 compared with, without rename detection (so a moved file's old path is listed) and with a NUL
 after each name (so no name is quoted). A branch is compared with the commit it left main at. On
@@ -7451,8 +7452,10 @@ saying which of the two it was, which a passing run shows. The parts job of the 
 checks out the whole history so the commit is there, and `tests/test-ci-workflow.sh` holds that.
 The reference gate is handed a phase log of its own wherever the case's gate is handed one, since
 timing its phases is work the gate does only when asked.
-It costs each run of the suite ten more cold judgements, two for each of the four cases and two for
-the slowed copy of the gate that must fail against the gate itself, a second count of how often
+It costs each run of the suite more cold judgements: reference readings for each of the four cases
+(two at least, and a third after each later reading still past its limit; none where there is no
+reference tree), the slowed copy's own readings of the gate that must fail against the gate itself,
+a second count of how often
 `claude-sync` is read, and four real judgements of a made script of 4,000 commands.
 
 Some CI runners still read a few cost cases over their limits with the gate unchanged (#3170: 4 of

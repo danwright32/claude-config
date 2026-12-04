@@ -5,10 +5,12 @@
 #   STREAK_REPO=<owner/name> bash tools/ci-cold-cost-streak.sh
 #
 # The case is `bash tests/test-claude-sync.sh is judged within <its limit, in words>` in
-# payload/hooks/test-slack-drafts-only-gate.sh. Where every sample of it ran out of the gate's 11
-# seconds on the runner it reports unmeasured rather than failing (Dan's decision of 2026-11-26,
-# "3.60.1 Read it as unmeasured"), and an unmeasured part passes. So a real slowdown that made every
-# judgement run out would read as green for ever (L557, L98). This reads, for each of main's newest
+# payload/hooks/test-slack-drafts-only-gate.sh. It reports unmeasured rather than failing in two
+# cases: where every sample of it ran out of the gate's 11 seconds on the runner (Dan's decision of
+# 2026-11-26, "3.60.1 Read it as unmeasured"), and where its reading was past its limit on a change
+# that touched nothing the judgement read (#4054). An unmeasured part passes, so a real slowdown that
+# made every judgement run out, or made main's own gate cost more than its limit, would read as
+# green for ever (L557, L98). This reads, for each of main's newest
 # commits, the run that proved its tree (the green-tree-<tree> record every full green run leaves,
 # the same record tools/ci-reuse-green-tree.sh stands a reuse on, so a main push that reused a pull
 # request run is read through that run), and that run's record of unmeasured parts (the

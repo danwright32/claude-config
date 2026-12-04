@@ -47,7 +47,10 @@ verdicts counts, over the runs named, each case that was held to a reference gat
 record of one says "by the unit limit alone, <limit>, inside" or "past", what the limit in units the
 case had before would have said of the same reading. One line per case: its runs, how many were past
 the reference gate's limit (the least reading over the printed ceiling) and how many past the unit
-limit alone. A case no reference gate held is left out, and runs holding none exit 1.
+limit alone. A case no reference gate held is left out, and runs holding none exit 1. A file named
+that holds no cost record at all (a log cut short, or the wrong file) is named and exits 1, as its
+run is in no count; a record of a case held to a reference gate that prints no ceiling is named
+and left out of the counts.
 
 Reads only the files named; opens no connection.
 """
@@ -265,9 +268,17 @@ def verdicts(paths):
             print("%s could not be read: %s" % (path, e), file=sys.stderr)
             status = 1
             continue
+        name = os.path.basename(path)
+        if not (lines or notes):
+            print("%s holds no cost record, so its run is in no count" % name, file=sys.stderr)
+            status = 1
+            continue
         for r in lines or notes:
             m = re.search(r"; by the unit limit alone, " + NUM + r", (inside|past)", r["body"])
-            if not m or r["ceiling"] is None:
+            if not m:
+                continue
+            if r["ceiling"] is None:
+                print("%s: the %s record prints no ceiling, so it was skipped and is in no count" % (name, r["case"]), file=sys.stderr)
                 continue
             c = counts.setdefault(r["case"], [0, 0, 0])
             c[0] += 1
