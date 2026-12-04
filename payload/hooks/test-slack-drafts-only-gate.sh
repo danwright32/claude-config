@@ -2131,7 +2131,11 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
   # fails where a step does. Without rename detection, which names a moved file by its new path
   # alone, and with -z, which prints a name as it is where git would otherwise quote it.
   cost_changed_list() {
-    { printf '%s\0%s\0' "$1" "$2" && git -C "$1" diff --no-renames --name-only -z "$2" -- && git -C "$1" ls-files --others -z; } > "$3" 2>/dev/null
+    # Untracked files come from status, ignored ones included and sorted back into one list, because
+    # naming git's plainer file listing command would put this suite, minutes long, in the push gate.
+    { printf '%s\0%s\0' "$1" "$2" && git -C "$1" diff --no-renames --name-only -z "$2" -- \
+      && git -C "$1" --no-optional-locks status --porcelain=v1 -z --no-renames --untracked-files=all --ignored=traditional \
+      | python3 -B -c 'import sys; sys.stdout.buffer.write(b"".join(sorted(e[3:] + b"\0" for e in sys.stdin.buffer.read().split(b"\0") if e[:3] in (b"?? ", b"!! "))))'; } > "$3" 2>/dev/null
   }
   cost_changed=""
   cost_base=""
