@@ -7457,7 +7457,7 @@ It costs each run of the suite more cold judgements: reference readings for each
 (two at least, and a third after each later reading still past its limit; none where there is no
 reference tree), the slowed copy's own readings of the gate that must fail against the gate itself,
 a second count of how often
-`claude-sync` is read, and four real judgements of a made script of 4,000 commands.
+`claude-sync` is read, and real judgements of a made script of 4,000 commands.
 
 Some CI runners still read a few cost cases over their limits with the gate unchanged (#3170: 4 of
 127 runs from 2026-11-20 to 2026-11-21), and the logs could not say why: they held each case's
