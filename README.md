@@ -7407,6 +7407,28 @@ those 173 records the fixtures file above held 15 on 2026-11-28. The per run sam
 were read from GitHub's logs and are not in the repository, and issue #3406 holds their totals
 only, so the replay cannot be redone from the repository alone.
 
+Four cost cases are held to a reference gate, not to a number of units (#4054, #4328): one lesson,
+three lessons, the short budget case and the cold check of `bash tests/test-claude-sync.sh`. The
+suite unpacks the tree of one fixed commit (`cost_reference commit` in
+`payload/hooks/test-slack-drafts-only-gate.sh`) and, right after each case's own readings, has that
+commit's gate judge the same line from an empty cache on the same machine. The case fails when its
+least reading is more than its share over the reference gate's least reading: 16.5 percent for one
+lesson and the short budget case, 13 for three lessons, 11 for the cold check. Why: over 431 attempts
+of the tests workflow from 2026-11-27 to 2026-12-03 the same gate work read up to 30 percent apart in
+yardstick units by the runner's processor, 27 of the 31 reds on these four cases fell on three of
+seven processor models, and the gate's real cost had risen about 15 percent in those six days as
+`claude-sync` grew, which put a fixed number of units inside the readings of the fast processors.
+Two things follow from the rule. A reading past its limit on a change that touches nothing the
+judgement read, and nothing in the gate's own code, is not held against that change: the case prints
+it as an unmeasured part, with the reading, and the next change that does touch one of those files
+is the one that fails. And accepting a dearer gate means naming a later commit in `cost_reference`,
+which is a decision about the limit as changing a number of units was. Each such record still
+prints what the old limit in units would have said ("by the unit limit alone"), and
+`python3 tools/gate-cost-rows.py verdicts <saved logs>` counts the two side by side. Where no
+checkout holds the commit there is no reference tree and each case is held to its units as before.
+It costs each run of the suite ten more cold judgements, two for each of the four cases and two for
+the slowed copy of the gate that must fail against the gate itself.
+
 Some CI runners still read a few cost cases over their limits with the gate unchanged (#3170: 4 of
 127 runs from 2026-11-20 to 2026-11-21), and the logs could not say why: they held each case's
 reading in units, but the yardstick and the seconds only for one case, and only the least yardstick

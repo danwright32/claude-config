@@ -194,6 +194,18 @@ for n in ast.walk(ast.parse(open(sys.argv[1]).read())):
     elif isinstance(n, ast.Call) and getattr(n.func, "id", "") == "__import__":
         names.add("__import__")
 print(" ".join(sorted(names)))' "$TOOL" 2>&1)"
+# verdicts (#4054): a case held to a reference gate prints, beside its limit, what the limit in units
+# it had before would have said of the same reading, and this counts the two over saved runs.
+REFB="; ceiling by the reference gate, 16.5 percent over its least of 2 readings, 2.500 and 2.520 s; by the unit limit alone"
+printf 'cost measured (#2918): one-lesson nfig/claude-sync lesson L174: 30.7 (%s)\n' "${BODY/ceiling 36.0/ceiling 35.0}$REFB, 30.0, past" > "$WORK/v1.txt"
+printf 'cost measured (#2918): one-lesson nfig/claude-sync lesson L174: 30.7 (%s)\ncost measured (#2918): %s\n' "${BODY/ceiling 36.0/ceiling 30.1}$REFB, 36.0, inside" "${GOOD/one-lesson/own-suite}" > "$WORK/v2.txt"
+out="$(python3 -B "$TOOL" verdicts "$WORK/v1.txt" "$WORK/v2.txt" 2>&1)"; rc=$?
+check "verdicts exits 0 on runs holding a case held to a reference gate" "$([ "$rc" = 0 ] && echo ok || echo "exit $rc: $out")"
+has "verdicts counts, for each such case, the runs past the reference gate's limit and the runs past the unit limit alone" "$(printf 'one-lesson\t2\t1\t1')" "$out"
+check "verdicts leaves out a case no reference gate held" "$(if [[ "$out" == *own-suite* ]]; then echo "it listed own-suite: $out"; else echo ok; fi)"
+out="$(python3 -B "$TOOL" verdicts "$WORK/local.txt" 2>&1)"; rc=$?
+check "verdicts on runs with no case held to a reference gate exits 1, never an empty table" "$([ "$rc" = 1 ] && echo ok || echo "exit $rc: $out")"
+
 check "the tool imports only os, re, statistics and sys" "$([ "$imports" = "os re statistics sys" ] && echo ok || echo "it imports: $imports")"
 
 echo "passed: $pass, failed: $fail"
