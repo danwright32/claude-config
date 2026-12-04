@@ -270,7 +270,8 @@ const placedIn = (subject: string, main: string): { branch: string | null; shown
   }
   const lead = `issue:${main}#`
   const issue = subject.startsWith(lead) ? subject.slice(lead.length) : ''
-  return /^\d+$/.test(issue) ? { branch: null, shown: `issue ${issue} in ${base(main)}` } : undefined
+  const numbered = /^\d+$/.test(issue)
+  return numbered ? { branch: null, shown: `issue ${issue} in ${base(main)}` } : undefined
 }
 
 const promisedSaid = (p: Promises, max: number) => `${quoted(p.text, max)}${p.number !== undefined ? ` (target ${p.number} ${p.unit ?? ''}, ${p.direction ?? ''} is better)` : ''}`

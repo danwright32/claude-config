@@ -16,7 +16,8 @@
 # CLAUDE_BIGGER_IS_BETTER_NOW (ms) when set. Always exits 0: the review it rides on goes out whatever
 # happens here. Proved by tests/test-bigger-is-better-review.sh and test-feature-issue-review.sh.
 set -u
-SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF_DIR="${BASH_SOURCE[0]%/*}"; [ "$SELF_DIR" != "${BASH_SOURCE[0]}" ] || SELF_DIR=.
+SELF_DIR="$(cd "${SELF_DIR:-/}" && pwd)"
 
 if [ -z "${CLAUDE_BIGGER_IS_BETTER_DIR:-}" ] && { [ -n "${CLAUDE_SUITE_RUN_ID:-}" ] || [ -n "${CLAUDE_ISSUE_SPOOL_DIR:-}" ]; }; then
   exit 0
