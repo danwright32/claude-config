@@ -100,6 +100,13 @@ A notice shown for the agent (its id as the task id) that does not carry the cal
 first run is read as running and no send has started a run, says that run is over: it is read as
 stopped before it reported, though no TaskStop in the record ended it.
 
+A report queued that names the agent and not the call, with no run a send started open and the
+call's first run over (settled, stopped, or its own report still queued), is the report of a run
+this record did not see start. It is counted as a run of its own with its report waiting, so the
+call holds as unread until that report is shown (counted on 2026-12-04 over 14 days of one Mac's
+session records with every Agent call followed: 25 such reports on 23 calls, each shown later in
+the same record). The notice of a stop never ends a run whose report is queued and not shown.
+
 A stop is read from TaskStop's ANSWER, never from the call alone: a TaskStop not yet answered, or
 answered with any other error (a hook refused it), stopped nothing and ends nothing. TaskStop takes
 a task's id (its own schema, and measured on 2026-12-04: naming a running task's own tool use id
@@ -432,7 +439,8 @@ class Reader:
                             review["stopped"] = "stopped"
                     elif review["owed_later"]:
                         review["owed_later"] -= 1
-                        if review["runs"]:
+                        # It ends a run that has not reported, never one whose report is queued.
+                        if review["runs"] > review["waiting"]:
                             review["runs"] -= 1
                             if not review["runs"]:
                                 review["stopped"] = review["stopped"] or "stopped"
@@ -460,6 +468,14 @@ class Reader:
                     else:
                         review["waiting"] = min(review["runs"], review["waiting"] + 1)
                         review["requeued"] = entry.get("timestamp")
+                elif queued and i not in first and state_of(review) in ("settled", "stopped", "unread"):
+                    # A report naming the agent, queued with no run a send started open and the
+                    # call's first run over: something this record does not hold set the agent
+                    # running again, and that run's report is unread. It is counted as a run of
+                    # its own, which its showing ends.
+                    review["runs"] += 1
+                    review["waiting"] += 1
+                    review["requeued"] = entry.get("timestamp")
                 elif shown and i not in first and state_of(review) == "running":
                     # A notice for the agent that is not the call's own report, with its first run
                     # read as running and no send behind it: that run is over, whatever status the

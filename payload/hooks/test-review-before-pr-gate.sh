@@ -1077,6 +1077,49 @@ running_review; tx reshown "$TX" toolu_R1 - stopped
 fire "$REPO" "$CREATE"
 check_eq "late notice: a stop notice never queued in the record, shown with no message sent, ends the first run" "0" "$rc"
 check "late notice: said as stopped before it reported" "was stopped before it reported" "$out"
+# A report queued for a reviewer whose call no longer holds, with no message of this session
+# behind it: something the record does not hold set the agent running again, and its report is
+# unread. It holds until it is shown, whatever was shown or answered before it.
+unsent_report(){ # <what the case is, in words>, the record already written
+  tx requeued "$TX" toolu_R1 -
+  fire "$REPO" "$CREATE"
+  check_eq "unsent report: a report queued with no message behind it holds the opening, $1" "2" "$rc"
+  check "unsent report: as findings unread, $1" "FINDINGS UNREAD: the review agent" "$err"
+  check_not "unsent report: naming no TaskStop, $1" "TaskStop" "$err"
+  tx reshown "$TX" toolu_R1 -
+  fire "$REPO" "$CREATE"
+  check_eq "unsent report: that report shown ends the hold, $1" "0" "$rc"
+  check_eq "unsent report: in silence, $1" "" "$out$err"
+}
+running_review; tx requeued "$TX" toolu_R1 - stopped; tx reshown "$TX" toolu_R1 - stopped
+unsent_report "after a notice showed the agent as stopped"
+reported_review
+unsent_report "after the agent's first report was shown"
+running_review; tx stopped "$TX" toolu_R1
+unsent_report "after a TaskStop was answered as having stopped it"
+running_review; tx stop "$TX" toolu_R1; tx stopsaid "$TX" toolu_R1 error "$NOT_RUNNING"
+unsent_report "after a TaskStop was answered not running"
+new_tx; review_of toolu_R1; tx foreground "$TX" toolu_R1
+unsent_report "after the agent ran in the foreground"
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
+unsent_report "after the report of a run a message started was shown"
+# Under a first report still queued, it holds after that first report is shown.
+unread_review; tx requeued "$TX" toolu_R1 -; tx shown "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "unsent report: one queued under a first report still unread holds after the first is shown" "2" "$rc"
+check "unsent report: as findings unread for the one not shown" "FINDINGS UNREAD: the review agent" "$err"
+tx reshown "$TX" toolu_R1 -
+fire "$REPO" "$CREATE"
+check_eq "unsent report: and passes once it is shown too" "0" "$rc"
+# The notice of a stop never ends a run whose report is queued and not shown.
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1
+tx requeued "$TX" toolu_R1 - stopped; tx reshown "$TX" toolu_R1 - stopped
+fire "$REPO" "$CREATE"
+check_eq "unread: a stop notice shown while a resumed run's report is queued and not shown does not pass that report" "2" "$rc"
+check "unread: it is still findings unread" "FINDINGS UNREAD: the review agent" "$err"
+tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "unread: and that report shown ends the hold" "0" "$rc"
 
 # Both kinds at once: each is named with its own case.
 reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
