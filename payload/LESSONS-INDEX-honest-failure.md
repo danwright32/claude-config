@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L886. An alert deduped by its text must ignore per occurrence ids (request id, trace id, hash), not just digits, or every occurrence posts as new.
 - L885. An alert cleared by one clean check posts afresh each time a fault comes and goes, so clear only after a quiet period longer than the firing window.
 - L882. A check judging a past decision must read the facts stored with that decision, never today's values, or a later legitimate change reads as a defect.
 - L875. Never cache or memoize a call wanted for its SIDE EFFECT: the repeat is served without running and looks like success; dedupe with an idempotency key.

@@ -366,8 +366,21 @@ routes_for_build(){   # $1 = build, or empty when it could not be read  $2 = a l
 # list stays an empty field; a tab would close up around it.
 # A hook's key is its event with the part of its matcher a route reads: only a field some route of
 # its event matches on is kept, so the key changes only where a route reads the matcher. A hook
-# hears a route when its event matches the route's (classic.* is a pattern, and a dot in the others
-# is a dot) and no field both match on has two different values.
+# hears a route when its event and the route's can name one event (classic.* is a pattern, and a dot
+# in the others is a dot) and no field both match on has two different values.
+#
+# A hook's event can be a pattern too (#4016): Claude Code takes '*' for every event, '<namespace>.*'
+# for the events under a name, and a name or such a pattern negated with a leading '!', and its
+# own validator keys such a hook as it is written (session.*, !tool.*, state.get{plugin=*}; read from
+# `claude plugin validate` on 2.1.335). A pattern hook hears every listed route it covers, so it is
+# keyed by the pattern and reported once with those routes. Two readings come from the documentation
+# (code.claude.com/docs/en/plugins/mods/events, "Filter which events a hook handles", read on
+# 2026-12-03): '*' "matches most events, but not the telemetry events", so a hook on '*' is not held
+# to telemetry.log; and a matcher's { plugin: '*' } is "every mod", said there of the events that
+# draw and press, so a plugin written '*' hears a route whatever plugin the route names. Whether
+# that holds for state.get, and whether a negation or 'telemetry.*' is handed the telemetry events,
+# the documentation does not say: each is read the way that reports the hook. A star in any other
+# matcher field is one value ("A string matches one value").
 hooks_heard(){   # stdin = events_of's lines  $1 = the every call list  $2 = the some call list
   perl -e '
     # The event of a route or hook key, and its matcher pairs (k=v joined by commas, empty for none).
@@ -377,6 +390,35 @@ hooks_heard(){   # stdin = events_of's lines  $1 = the every call list  $2 = the
       return ($k, "") if $i < 0;
       return (substr($k, 0, $i), $k =~ /\}\z/ ? substr($k, $i + 1, length($k) - $i - 2) : "");
     }
+    # Whether two event names can name one event, where a star in either stands for any run of
+    # characters: walked a character at a time from ($i, $j), each pair of places worked out once.
+    sub meets_at {
+      my ($a, $b, $i, $j, $seen) = @_;
+      return $seen->{"$i,$j"} //= do {
+        if ($i == @$a && $j == @$b) { 1 }
+        elsif ($i < @$a && $a->[$i] eq "*") { (meets_at($a, $b, $i + 1, $j, $seen) || ($j < @$b && meets_at($a, $b, $i, $j + 1, $seen))) ? 1 : 0 }
+        elsif ($j < @$b && $b->[$j] eq "*") { (meets_at($a, $b, $i, $j + 1, $seen) || ($i < @$a && meets_at($a, $b, $i + 1, $j, $seen))) ? 1 : 0 }
+        elsif ($i < @$a && $j < @$b && $a->[$i] eq $b->[$j]) { meets_at($a, $b, $i + 1, $j + 1, $seen) }
+        else { 0 }
+      };
+    }
+    # Whether a hook registered on $h hears any call of the route event $r. Each is cached, since a
+    # mod registers few events and the lists are short.
+    my %covers;
+    sub covers {
+      my ($h, $r) = @_;
+      return $covers{"$h\n$r"} //= do {
+        if ($h =~ /\A!(.*)\z/s) {
+          # A negation hears every event but the ones the rest of it names, so it misses a route
+          # only when that rest takes in the whole of the route.
+          my $re = join(".*", map { quotemeta } split(/\*/, $1, -1));
+          $r =~ /\A$re\z/s ? 0 : 1;
+        }
+        # A hook on every event is not handed the telemetry events, which are hooked by name.
+        elsif ($h eq "*" && $r =~ /\Atelemetry\./) { 0 }
+        else { meets_at([ split //, $h ], [ split //, $r ], 0, 0, {}) }
+      };
+    }
     my @lists;
     for my $text (@ARGV[0, 1]) {
       my @routes;
@@ -384,8 +426,7 @@ hooks_heard(){   # stdin = events_of's lines  $1 = the every call list  $2 = the
         my ($r) = split /\t/, $line;
         next unless defined $r && length $r;
         my ($ev, $p) = parts($r);
-        my $re = join(".*", map { quotemeta } split(/\*/, $ev, -1));
-        push @routes, { name => $r, re => qr/\A$re\z/s, pairs => [ grep { length } split(/,/, $p) ] };
+        push @routes, { name => $r, ev => $ev, pairs => [ grep { length } split(/,/, $p) ] };
       }
       push @lists, \@routes;
     }
@@ -397,7 +438,7 @@ hooks_heard(){   # stdin = events_of's lines  $1 = the every call list  $2 = the
         my %f;
         for my $l (@lists) {
           for my $r (@$l) {
-            next unless $ev =~ $r->{re};
+            next unless covers($ev, $r->{ev});
             for my $p (@{ $r->{pairs} }) { $f{$1} = 1 if $p =~ /\A([^=]*)=/; }
           }
         }
@@ -411,9 +452,11 @@ hooks_heard(){   # stdin = events_of's lines  $1 = the every call list  $2 = the
       my $hp = ",$kp,";
       my @out;
       ROUTE: for my $r (@$routes) {
-        next unless $kev =~ $r->{re};
+        next unless covers($kev, $r->{ev});
         for my $p (@{ $r->{pairs} }) {
           my ($k) = $p =~ /\A([^=]*)/;
+          # A plugin written as a star is every plugin, so it is never a different value.
+          next if $k eq "plugin" && index($hp, ",plugin=*,") >= 0;
           next ROUTE if index($hp, ",$k=") >= 0 && index($hp, ",$p,") < 0;
         }
         push @out, $r->{name};
@@ -456,7 +499,7 @@ events_of(){   # $1 = mod dir
       open(my $h, "<", $f) or die "cannot read $f: $!\n";
       local $/; my $s = <$h>; close $h;
       $s =~ s{^[ \t]*//[^\n]*}{}mg;
-      while ($s =~ /(?<![\w.\$])on\(\s*[\x27"]([A-Za-z][\w.*]*)[\x27"](?:\s*,\s*\{([^{}]*)\})?/g) {
+      while ($s =~ /(?<![\w.\$])on\(\s*[\x27"](!?[A-Za-z][\w.*]*|\*)[\x27"](?:\s*,\s*\{([^{}]*)\})?/g) {
         my ($ev, $m) = ($1, $2 // "");
         my @p;
         for my $kv (split /,/, $m) {
@@ -503,9 +546,21 @@ for d in "${mods[@]}"; do
     how="sends past the user tier mods load in"
     [ -n "$every" ] || how="sends past the user tier mods load in for some of its calls"
     heard="$every${every:+${some:+ }}$some"
-    as=""
-    case "$heard" in *\{*) as=" (as it routes $heard)" ;; esac
-    echo "check-mods: $name hooks $ev, which Claude Code's built-in security default $how$as wherever it sits first (#875), so it runs only while /Library/Application Support/ClaudeCode/managed-settings.json keeps it out of first place (#876). Move it to an event that reaches a mod (tool.check for a PreToolUse check, turn.complete, command.run, session.end), or list it in $BYPASS_KNOWN with the issue deciding it."
+    case "${ev%%\{*}" in
+      *\**|!*)
+        # A pattern hook goes on running for the other events it covers, so its line names the
+        # listed calls it covers and claims the dependence on the file for those alone (#4016).
+        covers="$every, which Claude Code's built-in security default sends past the user tier mods load in"
+        [ -n "$every" ] || covers="$some, which Claude Code's built-in security default sends past the user tier mods load in for some of their calls"
+        [ -z "$every" ] || [ -z "$some" ] || covers="$covers, and $some, which it sends past for some of their calls,"
+        echo "check-mods: $name hooks the pattern $ev, which covers $covers wherever it sits first (#875), so it runs on those only while /Library/Application Support/ClaudeCode/managed-settings.json keeps it out of first place (#876). Hook the events it needs by name, each one that reaches a mod (tool.check for a PreToolUse check, turn.complete, command.run, session.end), or list it in $BYPASS_KNOWN with the issue deciding it."
+        ;;
+      *)
+        as=""
+        case "$heard" in *\{*) as=" (as it routes $heard)" ;; esac
+        echo "check-mods: $name hooks $ev, which Claude Code's built-in security default $how$as wherever it sits first (#875), so it runs only while /Library/Application Support/ClaudeCode/managed-settings.json keeps it out of first place (#876). Move it to an event that reaches a mod (tool.check for a PreToolUse check, turn.complete, command.run, session.end), or list it in $BYPASS_KNOWN with the issue deciding it."
+        ;;
+    esac
     failed=1
   done <<< "$heard_lines"
   # A listed hook this mod no longer registers: the line comes down, or it would excuse the next one.
