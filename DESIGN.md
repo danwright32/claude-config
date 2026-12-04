@@ -919,6 +919,24 @@ The scan itself does not change. A sync asks for its refusal to be handed back i
 run, so the receiving half still runs, but that run commits nothing, pushes nothing (earlier runs'
 commits included), says it SENT NOTHING and exits non zero.
 
+### Ranking suites by a finer figure than whole seconds
+
+Considered for #4116 and rejected. The test runner times each suite with bash's `SECONDS`, whole
+seconds read off the clock at each end, so a suite of 1.0 to 1.9 seconds reads 1 or 2, and since
+every run rewrites the record the next run sorts by, it traded places with the quick suites on about
+one run in two (19 of 39 pairs of runs back to back on 2026-12-03). Timing in milliseconds would not
+stop that: two suites a few tenths of a second apart would trade places by ordinary noise instead, so
+a finer figure moves the boundary where the order flickers rather than removing it, and the Mac's
+bash 3.2 has no fine clock without a process per suite.
+
+What is done instead is a hold in `rank_figure`: a reading within one second of the recorded figure,
+the clock's own error, leaves the figure alone, and at a larger share the floor is the reading less
+one second, so a figure moves only on a reading two seconds or more away. The same run of 39 pairs
+then changed order once, from the empty store to the first record. The cost is that a change of up to
+just under two seconds can stand unrecorded, which no single reading could tell from no change; the
+figure decides only the launch order and the deal into CI parts, and every printed time and the cost
+ceiling read the run's own wall clock.
+
 ## Measured numbers
 
 Every threshold here is a multiple of something real, measured on the date given. None is a round
