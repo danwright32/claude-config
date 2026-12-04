@@ -819,10 +819,12 @@ wf_target="$(deal_setting HOOK_TESTS_DEAL_PART_SECONDS)"; wf_cap="$(deal_setting
 # run uploads up to three artifacts per part (part-unmeasured, part-timings, part-cold-cost) and its
 # green-tree record, and merge-when-ready.sh looks for that record, and ci-cold-cost-streak.sh counts
 # part-unmeasured records against part jobs, in that one page. Each page size is read from the file.
+# The reads are the helper's of the run a reuse stood on ($from, in ut_follow_reuse) and the walk's of
+# each run that proved a tree ($run_id); a read of none is a page of 0, which fails.
 pages=""
-for f in "$DIR/../payload/hooks/lib/merge-when-ready.sh" "$DIR/../tools/ci-cold-cost-streak.sh"; do
+for fv in "$DIR/../payload/hooks/lib/merge-when-ready.sh|from" "$DIR/../tools/ci-cold-cost-streak.sh|run_id"; do
   for what in jobs artifacts; do
-    pp="$(grep -oE "actions/runs/\\\$[a-z_]+/$what\\?per_page=[0-9]+" "$f" | grep -oE '[0-9]+$' | sort -n | head -1)"
+    pp="$(grep -oE "actions/runs/\\\$${fv#*|}/$what\\?per_page=[0-9]+" "${fv%|*}" | grep -oE '[0-9]+$' | sort -n | head -1)"
     pages="$pages ${pp:-0}"
   done
 done

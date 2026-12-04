@@ -322,7 +322,8 @@ jobs:
             { echo "### How the suites were dealt"; echo; grep -F 'run-all-tests: dealt ' "$RUNNER_TEMP/deal.said" | sed 's/^run-all-tests: //'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "count=$count" >> "$GITHUB_OUTPUT"
-          echo "parts=[$(seq -s, 1 "$count")]" >> "$GITHUB_OUTPUT"
+          # paste, not seq -s, which ends the list with a comma on BSD.
+          echo "parts=[$(seq 1 "$count" | paste -sd, -)]" >> "$GITHUB_OUTPUT"
           { echo "dealt<<DEALT_EOF"; cat "$RUNNER_TEMP/deal.tsv"; echo "DEALT_EOF"; } >> "$GITHUB_OUTPUT"
 
   parts:
