@@ -60,6 +60,16 @@ notice whose status is stopped is the same for a run ended by something other th
 queued in those records, none carrying a call's id). Neither is a report: queued it is nothing to
 read, so a stop answered as stopped ends the run with its own notice still queued, and shown it
 ends the run it is for, as stopped. A report (any other status) is still asked before the stop.
+Which run a shown notice is for: one that carries the call's id is the first run's. One that names
+the agent only is for the run going when it was QUEUED, since a message answered between its
+queue line and its showing starts another run, which that notice says nothing of. So each is
+counted at its queue line, against the first run where no run a send started was open and against
+those runs otherwise, and paid where it is shown: the first run's ends that run only where it is
+still read as running, and takes nothing off the runs sends started. Where both are owed the
+first run's is paid first, since the two cannot be told apart and that reading ends no run that
+may be going. One shown that the record never held queued, with a run a send started open, could
+be either's, so it ends nothing: the agent holds as resumed until that run's report is shown or a
+TaskStop is answered.
   a SendMessage answered as having resumed it, or sent to its agent id after it had finished
                                                    resumed: running again, until that run reports
 
@@ -312,7 +322,7 @@ class Reader:
                                                 "started": entry.get("timestamp"), "launch": "asked", "chosen": chosen,
                                                 "agent": "", "queued": None, "shown": False, "stopped": False,
                                                 "runs": 0, "waiting": 0, "resumed": None, "requeued": None, "reports": 0,
-                                                "later": 0}
+                                                "later": 0, "owed_first": 0, "owed_later": 0}
                 elif block.get("name") == "TaskStop" and isinstance(block.get("id"), str):
                     task = given.get("task_id") or given.get("shell_id")
                     named_now = [reviews[i] for i in self.agents.get(task, ())] if isinstance(task, str) else []
@@ -388,16 +398,32 @@ class Reader:
                 marker = "<tool-use-id>%s</tool-use-id>" % i if i in first else "<task-id>%s</task-id>" % review["agent"]
                 if status_in(text, marker) in NO_REPORT:
                     # The notice of a run that was stopped. Queued it is nothing to read. Shown it
-                    # ends the run it is for: one a send started, or the first where no stop's
-                    # answer has ended that already.
-                    if not shown:
-                        continue
-                    if i not in first and review["runs"]:
-                        review["runs"] -= 1
-                        if not review["runs"]:
-                            review["stopped"] = review["stopped"] or "stopped"
+                    # ends the run it is for. One that carries the call's id is the first run's.
+                    # One that names the agent only is for the run going when it was QUEUED, and a
+                    # send answered before it is shown starts another, so each is counted where it
+                    # is queued, against the first run or against the runs sends started, and paid
+                    # where it is shown.
+                    if i in first:
+                        if shown and state_of(review) == "running":
+                            review["stopped"] = "stopped"
+                    elif queued:
+                        review["owed_later" if review["runs"] else "owed_first"] += 1
+                    elif review["owed_first"]:
+                        # Asked before owed_later: which of the two this notice is cannot be told,
+                        # and reading it as the first run's takes nothing off a run still going.
+                        review["owed_first"] -= 1
+                        if state_of(review) == "running":
+                            review["stopped"] = "stopped"
+                    elif review["owed_later"]:
+                        review["owed_later"] -= 1
+                        if review["runs"]:
+                            review["runs"] -= 1
+                            if not review["runs"]:
+                                review["stopped"] = review["stopped"] or "stopped"
                     elif state_of(review) == "running":
                         review["stopped"] = "stopped"
+                    # Else it was never seen queued and a run a send started is open: it may be
+                    # the first run's, so nothing is taken off, and a TaskStop's answer ends the wait.
                     continue
                 if i in first and not review["shown"]:
                     # The report of the call's own run carries the call's id.

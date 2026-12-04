@@ -965,6 +965,74 @@ tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
 check_eq "ended: and that run's report being shown settles it" "0" "$rc"
 check_eq "ended: in silence" "" "$out$err"
+# A stop's notice that names the agent and not the call is for the run going when it was QUEUED.
+# Shown after a message has set the agent running again, it ends nothing of the run the message
+# started: that run is still going, and its report is still to be read.
+running_review; tx requeued "$TX" toolu_R1 - stopped; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
+tx reshown "$TX" toolu_R1 - stopped
+fire "$REPO" "$CREATE"
+check_eq "late notice: a first run's stop notice, queued before a message resumed the agent and shown after, does not end the resumed run" "2" "$rc"
+check "late notice: the resumed run holds as sent another message" "was sent another message" "$err"
+check_not "late notice: and nothing says the agent was stopped" "was stopped before it reported" "$out$err"
+tx requeued "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "late notice: the resumed run's report queued and not shown holds the opening" "2" "$rc"
+check "late notice: as findings unread" "FINDINGS UNREAD: the review agent" "$err"
+tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "late notice: that report shown settles the call" "0" "$rc"
+check_eq "late notice: in silence" "" "$out$err"
+# The same for the notice of a stop the session made, which carries the call's id.
+running_review; tx stop "$TX" toolu_R1; tx queued "$TX" toolu_R1 killed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
+tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx shown "$TX" toolu_R1 killed
+fire "$REPO" "$CREATE"
+check_eq "late notice: the notice of the session's own stop, shown after a message resumed the agent, does not end the resumed run" "2" "$rc"
+check "late notice: which holds as sent another message" "was sent another message" "$err"
+# Two notices queued for the first run before the message: neither is the resumed run's.
+running_review; tx requeued "$TX" toolu_R1 - stopped; tx requeued "$TX" toolu_R1 - stopped
+tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx reshown "$TX" toolu_R1 - stopped; tx reshown "$TX" toolu_R1 - stopped
+fire "$REPO" "$CREATE"
+check_eq "late notice: two stop notices queued before the message, both shown after it, do not end the resumed run" "2" "$rc"
+check "late notice: it holds as sent another message after both" "was sent another message" "$err"
+# One queued before the message and one while the resumed run was going: the first shown ends
+# nothing of the resumed run, whichever of the two it is, and the second ends it.
+running_review; tx requeued "$TX" toolu_R1 - stopped; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
+tx requeued "$TX" toolu_R1 - stopped; tx reshown "$TX" toolu_R1 - stopped
+fire "$REPO" "$CREATE"
+check_eq "late notice: with one stop notice queued before the message and one after, the first shown does not end the resumed run" "2" "$rc"
+check "late notice: it holds as sent another message until the second is shown" "was sent another message" "$err"
+tx reshown "$TX" toolu_R1 - stopped
+fire "$REPO" "$CREATE"
+check_eq "late notice: the second shown ends the resumed run" "0" "$rc"
+check "late notice: said as stopped, never held" "was stopped before it reported" "$out"
+# A notice queued while a resumed run was going is that run's: shown after a further message set
+# the agent running once more, it ends that run and not the one going now.
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 - stopped
+tx send "$TX" toolu_R1 2; tx sent "$TX" toolu_R1 2 resumed; tx reshown "$TX" toolu_R1 - stopped
+fire "$REPO" "$CREATE"
+check_eq "late notice: a stop notice queued during one resumed run and shown after a further resume leaves the last run held" "2" "$rc"
+check "late notice: as sent another message" "was sent another message" "$err"
+tx requeued "$TX" toolu_R1 2
+fire "$REPO" "$CREATE"
+check "late notice: the last run's report queued is findings unread" "FINDINGS UNREAD: the review agent" "$err"
+tx reshown "$TX" toolu_R1 2
+fire "$REPO" "$CREATE"
+check_eq "late notice: and that report shown settles the call" "0" "$rc"
+check_eq "late notice: in silence after the last report" "" "$out$err"
+# A stop notice shown that the record never held queued, with a resumed run open, could be the
+# first run's or that run's, so it ends neither: the hold stays, and the stop it names ends it.
+running_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx reshown "$TX" toolu_R1 - stopped
+fire "$REPO" "$CREATE"
+check_eq "late notice: a stop notice shown that was never queued in the record does not end a resumed run" "2" "$rc"
+check "late notice: it holds as sent another message" "was sent another message" "$err"
+check "late notice: and the refusal names the stop that ends the wait" "TaskStop naming ag-toolu_R1" "$err"
+tx stop "$TX" toolu_R1; tx stopsaid "$TX" toolu_R1 error "$NOT_RUNNING"
+fire "$REPO" "$CREATE"
+check_eq "late notice: that stop answered not running ends the hold" "0" "$rc"
+running_review; tx reshown "$TX" toolu_R1 - stopped
+fire "$REPO" "$CREATE"
+check_eq "late notice: a stop notice never queued in the record, shown with no message sent, ends the first run" "0" "$rc"
+check "late notice: said as stopped before it reported" "was stopped before it reported" "$out"
 
 # Both kinds at once: each is named with its own case.
 reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
