@@ -869,8 +869,8 @@ case "$(payload_of "$REPO" "echo hello")" in
   *gh*pr*) ok ;;
   *) bad "F1 the fixture's payload does not hold gh before pr outside its command, so it is not the shape a real payload has" ;;
 esac
-for lib in pr-opening.sh merge-target.sh; do
-  cp "$DIR"/lib/*.sh "$MISSING/lib/"; rm -f "$MISSING/lib/$lib"
+for lib in pr-opening.sh merge-target.sh shell-words.py; do
+  cp "$DIR"/lib/*.sh "$DIR"/lib/*.py "$MISSING/lib/" 2>/dev/null; rm -f "$MISSING/lib/$lib"
   for c in "echo hello" "ls -la" "$HOME_SHAPE/claude-config-sync/claude-sync pull" $'git status \\\n  --short'; do
     PAYLOAD_DESC="Reinstall the hooks so the gh pr gate reads again" payload_of "$REPO" "$c" \
       | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
@@ -886,7 +886,29 @@ for lib in pr-opening.sh merge-target.sh; do
   check_eq "N7 with lib/$lib missing, a gh pr command that opens nothing is refused too" "2" "$rc"
   check "N7 as this command, which it could not read" "Refusing this command, which names gh and then pr: RECORD NOT READ" "$(cat "$ERR")"
   check_not "N7 and never as an opening" "Refusing to open the pull request" "$(cat "$ERR")"
+  check "N7 with lib/$lib missing, the refusal names the reinstall" "claude-sync pull" "$(cat "$ERR")"
 done
+# The shared reading's own word file missing, with a review agent running: without that file the
+# shared reading takes any gh pr command for an opening, so each is refused as this command,
+# naming the file, and none is told that an opening of the folder's branch was refused.
+cp "$DIR"/lib/*.sh "$DIR"/lib/*.py "$MISSING/lib/" 2>/dev/null; rm -f "$MISSING/lib/shell-words.py"
+running_review
+calls_before="$(calls)"
+for c in 'gh pr view 7' 'gh pr checks 5 --watch' 'gh pr merge 5 --squash' 'gh pr list' 'echo gh pr' "$CREATE"; do
+  calln=$((calln + 1)); CALL="toolu_call$calln"; tx bash "$TX" "$CALL" "$c"
+  payload_of "$REPO" "$c" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "with lib/shell-words.py missing and a reviewer running, a gh pr command is refused: $c" "2" "$rc"
+  check "as this command, naming the file: $c" "Refusing this command, which names gh and then pr: RECORD NOT READ: lib/shell-words.py is missing" "$(cat "$ERR")"
+  check_not "never as an opening of the folder's branch: $c" "Refusing to open the pull request" "$(cat "$ERR")"
+  check_not "nor told to run gh pr create again: $c" "run this gh pr create again" "$(cat "$ERR")"
+done
+for c in 'gh issue list' 'git status' "$HOME_SHAPE/claude-config-sync/claude-sync pull"; do
+  calln=$((calln + 1)); CALL="toolu_call$calln"; tx bash "$TX" "$CALL" "$c"
+  payload_of "$REPO" "$c" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "with lib/shell-words.py missing and a reviewer running, a command naming no gh pr passes: $c" "0" "$rc"
+done
+check_eq "and no lessons review was started for any of them" "$calls_before" "$(calls)"
+cp "$DIR"/lib/*.py "$MISSING/lib/"
 # N7. A branch written as something the shell expands is read as written, so the next step is to
 # write its name out, never a fetch of the unexpanded word.
 new_tx

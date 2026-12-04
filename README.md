@@ -3866,8 +3866,9 @@ after the branch, a placeholder in angle brackets, the label in capitals with no
 in a shape it does not
 know, a repository with no checkout on this Mac, a branch that checkout does not hold (where the
 command wrote it as something the shell expands, the refusal says to write the name out), git
-missing, two openings in one command, a library missing beside it. With a library or both of jq
-and python3 missing it refuses only a command whose own text holds gh as a word and then pr, so
+missing, two openings in one command, a library missing beside it. With a library (the shared
+reading's word file `lib/shell-words.py` among them, without which that reading takes every
+`gh pr` command for an opening) or both of jq and python3 missing it refuses only a command whose own text holds gh as a word and then pr, so
 the command that repairs the install (`claude-sync pull`) is never refused; that refusal is of
 "this command", since it cannot tell whether the command opens a pull request, and `gh pr view`
 is refused by it too. STILL RUNNING and FINDINGS UNREAD say what to do next in the command's own

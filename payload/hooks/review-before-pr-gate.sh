@@ -191,6 +191,13 @@ if ! . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null || ! declare -F po_opening_word
   could_open || exit 0
   not_told "lib/pr-opening.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so it cannot tell whether this command opens a pull request, or on which branch. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
+# The shared reading tells an opening from any other gh pr command with lib/shell-words.py.
+# Without that file it takes every command naming gh and then pr for an opening, so gh pr view
+# would be judged, and refused, as an opening of the folder's branch.
+if [ ! -f "$HOOK_DIR/lib/shell-words.py" ]; then
+  could_open || exit 0
+  not_told "lib/shell-words.py is missing beside review-before-pr-gate.sh, and the shared reading tells an opening of a pull request from any other gh pr command with it, so it cannot tell whether this command opens one. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
+fi
 if ps_reader_missing jq python3; then
   could_open || exit 0
   not_told "$(ps_reader_absent_why "neither jq nor python3 is on PATH" "review-before-pr-gate.sh reads the command with one of them, so it cannot tell an opening of a pull request from anything else." "jq or python3")"
