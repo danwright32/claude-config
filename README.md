@@ -3895,9 +3895,11 @@ each from a record it does not write:
   A stop is read from `TaskStop`'s answer, never from the call alone: the stop names the agent's
   id, and the answer must say that it stopped the agent, or that no task by that id is there or
   running in this session (the agent is over, or was lost with a restarted session). A `TaskStop`
-  a hook refused, or one not yet answered, ends nothing. A stop ends the hold only for an agent
-  that has not reported: one whose report is queued and not shown, its first or a later run's,
-  stays FINDINGS UNREAD whatever `TaskStop` answered
+  a hook refused, or one not yet answered, ends nothing. A stop ends the hold only for a run
+  that has not reported (a reviewer that reported, was sent another message and was then stopped
+  holds nothing, and is said as stopped before it reported again): an agent whose report is
+  queued and not shown, its first or a later run's, stays FINDINGS UNREAD whatever `TaskStop`
+  answered
   (Claude Code answers a stop of a finished agent with "is not running", which would otherwise
   open the pull request with the report unread), and its refusal names no stop. The notice a stop
   itself leaves is told from a report by its status, never by its place: measured 2026-12-04

@@ -62,8 +62,9 @@
 # alone: an answer that it stopped the agent, or that no task by that id is there or running in
 # this session, ends the wait, and a TaskStop a hook refused, or one not yet answered, ends
 # nothing. Each refusal for an agent still running names the id to stop. A stop ends the hold only
-# for an agent that has not reported: one whose report is queued and not shown, its first or a
-# later run's, stays FINDINGS UNREAD whatever a TaskStop answered, and its refusal names no stop. The notice a stop itself leaves queued is told
+# for a run that has not reported: an agent whose report is queued and not shown, its first or a
+# later run's, stays FINDINGS UNREAD whatever a TaskStop answered, and its refusal names no stop,
+# while a reviewer that reported, was sent another message and was then stopped holds nothing. The notice a stop itself leaves queued is told
 # from a report by its status (killed) and holds nothing, so the stop a refusal names does pass
 # the opening. That report is shown when the turn ends; where
 # it was lost with a restart of the session, the way left is Dan opening the pull request from a
