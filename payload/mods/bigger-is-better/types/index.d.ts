@@ -19,6 +19,11 @@ export type BiggerIsBetterSubjects = Record<
  */
 export type BiggerIsBetterWatch = { held: string[]; seen: Record<string, string[]>; waiting: { root: string; args: string[]; pr: string; next: number; until: number }[] }
 /**
+ * The files the last reading of git status listed as changed or new this session, by subject, so
+ * the next reading judges only what it did not list.
+ */
+export type BiggerIsBetterListed = Record<string, string[]>
+/**
  * The id of the session that was told its Claude Code is too old for the guard; null until one was.
  * The line is said once to a session, and a session with another id is told again.
  */
@@ -31,6 +36,7 @@ declare module 'claude-code' {
       headless: BiggerIsBetterHeadless
       subjects: BiggerIsBetterSubjects
       watch: BiggerIsBetterWatch
+      listed: BiggerIsBetterListed
       tooOldTold: BiggerIsBetterTooOldTold
     }
   }
