@@ -7432,7 +7432,8 @@ is the one that fails. And accepting a dearer gate means naming a later commit i
 which is a decision about the limit as changing a number of units was. Each such record still
 prints what the old limit in units would have said ("by the unit limit alone"), and
 `python3 tools/gate-cost-rows.py verdicts <saved logs>` counts the two side by side; a log that
-holds no cost record is named and makes it exit 1, so a run cut short is never missing unseen.
+holds no cost record, or a record that prints no ceiling, is named and makes it exit 1, so a run
+cut short is never missing unseen.
 What counts as touching: the suite lists every path that differs from the commit the change is
 compared with, without rename detection (so a moved file's old path is listed) and with a NUL
 after each name (so no name is quoted). A branch is compared with the commit it left main at. On

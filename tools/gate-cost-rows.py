@@ -49,8 +49,8 @@ case had before would have said of the same reading. One line per case: its runs
 the reference gate's limit (the least reading over the printed ceiling) and how many past the unit
 limit alone. A case no reference gate held is left out, and runs holding none exit 1. A file named
 that holds no cost record at all (a log cut short, or the wrong file) is named and exits 1, as its
-run is in no count; a record of a case held to a reference gate that prints no ceiling is named
-and left out of the counts.
+run is in no count; a record of a case held to a reference gate that prints no ceiling is named,
+left out of the counts and exits 1 too. The counts of the records it could judge still print.
 
 Reads only the files named; opens no connection.
 """
@@ -279,6 +279,7 @@ def verdicts(paths):
                 continue
             if r["ceiling"] is None:
                 print("%s: the %s record prints no ceiling, so it was skipped and is in no count" % (name, r["case"]), file=sys.stderr)
+                status = 1
                 continue
             c = counts.setdefault(r["case"], [0, 0, 0])
             c[0] += 1

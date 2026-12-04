@@ -215,6 +215,7 @@ has "verdicts names the file that held no cost record" "cut.txt holds no cost re
 # reference gate's limit by, is left out of the counts and said to be.
 printf 'cost measured (#2918): one-lesson nfig/claude-sync lesson L174: 30.7 (%s)\n' "${BODY/ceiling 36.0, /}$REFB, 30.0, past" > "$WORK/v3.txt"
 out="$(python3 -B "$TOOL" verdicts "$WORK/v1.txt" "$WORK/v3.txt" 2>&1)"; rc=$?
+check "verdicts exits 1 when it skips a record that prints no ceiling, as that run is short in the counts" "$([ "$rc" = 1 ] && echo ok || echo "exit $rc: $out")"
 has "verdicts names a record it skipped for printing no ceiling" "v3.txt: the one-lesson record prints no ceiling, so it was skipped and is in no count" "$out"
 has "verdicts counts only the records it could judge" "$(printf 'one-lesson\t1\t')" "$out"
 
