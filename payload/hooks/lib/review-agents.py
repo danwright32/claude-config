@@ -141,8 +141,8 @@ notice of a stop that carries the call's id is shown, which says that call's run
 
 A notification counts as shown on a line of type attachment or user, and as queued on a
 queue-operation line whose operation is enqueue. Whom it is for is read from the block's OWN ids,
-on both kinds of line: the task id that follows the block's opening tag, or the block's own tags
-written before it (any tag but a summary or a result), and the tool use id before its summary or
+on both kinds of line: the task id that follows the block's opening tag, at once or after tags of
+the block's own (any tag but a summary or a result), and the tool use id before its summary or
 result. One notice can be for several tasks, and names each as a task id of its own, one after
 another: it is each one's notice. A call's id or an agent's task id tag anywhere else in the line
 (in the summary or result of another task's notice, in a block quoted whole inside one where the
