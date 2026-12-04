@@ -1,0 +1,46 @@
+// The one way a hook of the bigger is better guard runs a step that can fail, and the one way it
+// starts a program.
+//
+// A step is one part of a hook's work whose failure must not stop the parts beside it: the reading
+// of one checkout, the read of one merge, the turn end's reading of what is owed. `step` runs it;
+// where it throws, the failure is kept in the errors file and said to Dan as the guard's own
+// (records.ts `failed`), and the caller gets the line that was said in place of a value. Nothing it
+// throws reaches the hook, so a step after it still runs.
+//
+// `ran` is programs.ts's runner with the one thing it cannot write itself: a folder it fell back
+// from, kept as a `folder-gone` events line once a session for that folder. Its read went ahead in
+// the other folder, so nothing is said to Dan; a folder gone with nowhere to run instead throws
+// `FolderGone`, which `failed` says once a session.
+
+import type { EngineInterface } from 'claude-code'
+import { started, type StartInit, type Started } from './programs.ts'
+import { event, failed } from './records.ts'
+
+/** What a step came to: its value, or the line said for its failure and the failure itself. */
+export type Stepped<T> = { value: T } | { said: string; err: unknown }
+
+/** One step, its failure kept and said as the guard's own. `doing` completes "could not", and `so` says what that means. Never throws. */
+export async function step<T>($: EngineInterface, doing: string, so: string, work: () => Promise<T>): Promise<Stepped<T>> {
+  try {
+    return { value: await work() }
+  } catch (err) {
+    return { said: await failed($, doing, so, err), err }
+  }
+}
+
+const goneRef = { plugin: 'bigger-is-better', key: 'foldersGone' } as const
+const GONE_MAX = 200
+
+/** One program started through the runner. Throws what the runner throws. */
+export async function ran($: EngineInterface, argv: readonly string[], init: StartInit): Promise<Started> {
+  const { r, gone } = await started($, argv, init)
+  if (gone !== null) {
+    const kept = (await $.state.get(goneRef)).value
+    const known = Array.isArray(kept) ? kept.filter((f): f is string => typeof f === 'string') : []
+    if (!known.includes(gone)) {
+      await $.state.set(goneRef, [...known, gone].slice(-GONE_MAX))
+      await event($, 'folder-gone', { folder: gone, program: argv[0] ?? '', instead: init.instead ?? null })
+    }
+  }
+  return r
+}

@@ -20,6 +20,7 @@ import { OFFER_ID, isFields, type StoredPick } from './offer-format-1.ts'
 import { OFFER_TOOL, storedOffer, type Stored } from './offer.ts'
 import { EXEMPT_TOOL, claimFor, toolParts } from './passes.ts'
 import { DECISIONS, event, failed, logged } from './records.ts'
+import { ran } from './step.ts'
 
 const { agentOf, clip, refusal, strangers, SUBAGENT } = toolParts
 
@@ -98,7 +99,7 @@ const firstLine = (s: string) => s.trim().split('\n')[0] ?? ''
 export async function recordIn($: EngineInterface, design: string): Promise<Read> {
   const home = await $.env.get('HOME')
   if (!home) throw new Error('HOME is not set, so the design rounds skill could not be found')
-  const r = await $.process.run(howFarArgv(home, design), { timeoutMs: READ_MS })
+  const r = await ran($, howFarArgv(home, design), { timeoutMs: READ_MS })
   if (r.isStdoutTruncated) throw new Error('the reader printed more than could be read whole')
   if (r.exitCode === NO_FILE) return { noFile: true }
   const out = firstLine(r.stdout)

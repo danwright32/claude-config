@@ -161,6 +161,8 @@ test('after a git command the tracked changes with no pass are logged from git s
 test('a program mod-kit reads as run with an argument, and an inline one, is followed by the same reading of git status', KIT, async ($, on) => {
   const w = await app($, on)
   w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/generated.ts\n' })
+  // The reader asked about the command alone reads the same run as the reader asked about the whole call.
+  w.tctl.notKnown = ['python3']
   w.tctl.writes['python3 gen.py src'] = { files: [], changes: [], unnamed: [], runs: [{ script: 'gen.py', args: [{ word: 'src' }] }] }
   w.tctl.writes['python3 - <<EOF'] = { files: [], changes: [], unnamed: [{ what: 'an inline python3 script', words: [], inputs: [] }] }
   await w.call($, 'Bash', { command: 'python3 gen.py src' })
@@ -953,4 +955,105 @@ test('where the session cannot read whether it was told, a Claude Code too old i
   await edit(w, $)
   expect(tooOld(w)).toHaveLength(2)
   expect(lines(w, 'unjudged')).toHaveLength(2)
+})
+
+// ---- A program the engine cannot start, and one step failing among others ----
+
+const GH_AT = '/opt/homebrew/bin/gh'
+const GIT_AT = '/usr/bin/git'
+/** Issue 12 covered on the default branch, then the app checked out on its branch with a change made under the cover. */
+const onIssue12 = async ($: T$, on: Parameters<typeof treeWorld>[1]) => {
+  const w = await app($, on, 'main', [])
+  await covered($, w)
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await edit(w, $)
+  return w
+}
+
+test("gh found where the Bash tool finds it: a merge read where the engine cannot start gh is read with the gh the session's shell finds, kept for the session", KIT, async ($, on) => {
+  const w = await onIssue12($, on)
+  w.tctl.notOnPath = ['gh']
+  w.tctl.bashFinds = { gh: GH_AT }
+  w.tctl.prs['34'] = MERGED
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#12`])
+  expect(w.counts.found).toEqual(['gh'])
+  w.tctl.prs['35'] = { ...MERGED, number: 35 }
+  await w.call($, 'Bash', { command: 'gh pr merge 35 --squash' })
+  expect(lines(w, 'merge-seen')).toHaveLength(2)
+  expect(w.counts.found).toEqual(['gh'])
+  expect(w.counts.byPath.length).toBeGreaterThanOrEqual(2)
+  expect([...new Set(w.counts.byPath)]).toEqual([GH_AT])
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  expect(lines(w, 'unjudged')).toEqual([])
+})
+
+test("R27: git the engine cannot start is started where the Bash tool's shell finds it, so the call is judged whole", KIT, async ($, on) => {
+  const w = await onIssue12($, on)
+  w.tctl.notOnPath = ['git']
+  w.tctl.bashFinds = { git: GIT_AT }
+  await edit(w, $, `${APP}/src/other.ts`)
+  expect(lines(w, 'unjudged')).toEqual([])
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  expect(w.counts.found).toEqual(['git'])
+  expect(held(w)).toEqual([])
+})
+
+test("R26: gh that neither the engine nor the Bash tool's shell can start is logged and said as the guard's own, naming both, and the call is still judged", KIT, async ($, on) => {
+  const w = await onIssue12($, on)
+  w.tctl.notOnPath = ['gh']
+  w.tctl.prs['34'] = MERGED
+  const command = 'touch src/notes.ts && gh pr merge 34 --squash'
+  w.tctl.writes[command] = { files: [{ path: `${APP}/src/notes.ts` }], changes: [], unnamed: [] }
+  w.tctl.pipeline[command] = [{ words: ['touch', 'src/notes.ts'], folder: APP }, { words: ['gh', 'pr', 'merge', '34', '--squash'], folder: APP }]
+  await w.call($, 'Bash', { command })
+  expect(lines(w, 'unjudged')).toEqual([])
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}judge`))).toEqual([])
+  expect(lines(w, 'merge-unread').map(l => l.why)).toEqual(['read-failed'])
+  // The results feature asks gh about the same merge and says its own failure; the watcher says one.
+  const said = w.logs.filter(l => l.startsWith(`${FAILED}read whether pull request 34 merged`))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain(`${FAILED}read whether pull request 34 merged (gh could not be started`)
+  expect(said[0]).toContain("the Bash tool's shell was asked where it is: its shell does not find it either")
+  // The call's own change was judged: it is under the cover, so nothing would have been held.
+  expect(held(w)).toEqual([])
+  expect(lines(w, 'merge-waiting')).toHaveLength(1)
+})
+
+test('R28: a reading of one checkout that fails ends neither the reading of the others nor a merge in the same call', KIT, async ($, on) => {
+  const w = await onIssue12($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/a.ts\n' })
+  w.trees[BILLING] = { ...onBranch('7-other-job', [7], { status: ' M lib/x.ts\n' }), main: BILLING }
+  w.tctl.statusFailsIn = [APP]
+  w.tctl.notKnown = ['make']
+  w.tctl.prs['34'] = MERGED
+  const command = `make && cd ${BILLING} && make && cd ${APP} && gh pr merge 34 --squash`
+  w.tctl.pipeline[command] = [
+    { words: ['make'], folder: APP },
+    { words: ['cd', BILLING], folder: APP },
+    { words: ['make'], folder: BILLING },
+    { words: ['cd', APP], folder: BILLING },
+    { words: ['gh', 'pr', 'merge', '34', '--squash'], folder: APP },
+  ]
+  await w.call($, 'Bash', { command })
+  expect(w.reads.status.map(a => a[3])).toEqual([APP, BILLING])
+  expect(lines(w, 'unseen-change').map(l => [l.subject, l.files])).toEqual([[`${BILLING}@7-other-job`, ['lib/x.ts']]])
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#12`])
+  expect(lines(w, 'unjudged')).toHaveLength(1)
+  expect(lines(w, 'unjudged')[0]).toMatchObject({ tool: 'Bash', root: APP })
+  const said = w.logs.filter(l => l.startsWith(FAILED))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain(`${FAILED}judge a Bash call it watched in ${APP} (git could not read the status of ${APP}: fatal: index file corrupt)`)
+})
+
+test('a merge whose folder mod-kit cannot follow is logged as unread and never read in the folder the session is in', KIT, async ($, on) => {
+  const w = await onIssue12($, on)
+  w.tctl.prs['34'] = MERGED
+  const command = 'cd "$(pick)" && gh pr merge 34 --squash'
+  w.tctl.pipeline[command] = [{ words: ['cd', '$(pick)'], folder: APP }, { words: ['gh', 'pr', 'merge', '34', '--squash'], folder: null }]
+  await w.call($, 'Bash', { command })
+  expect(views(w)).toEqual([])
+  expect(lines(w, 'pass-ended')).toEqual([])
+  expect(lines(w, 'merge-unread')).toMatchObject([{ why: 'unfollowed-folder', pr: '34' }])
+  expect(lines(w, 'unjudged')).toEqual([])
 })

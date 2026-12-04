@@ -18,6 +18,7 @@ import type { EngineInterface } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { GUARD_SAID, MOD } from './feature.ts'
 import { errorText } from './mod-kit/skew.ts'
+import { FolderGone, started } from './programs.ts'
 
 /** The variable that moves every record file, for a test or a proof run. The engine needs a variable's name written out where it is read, so overrideOf below spells this same name as a literal. */
 export const DIR_ENV = 'CLAUDE_BIGGER_IS_BETTER_DIR'
@@ -190,7 +191,7 @@ async function lineFor($: EngineInterface, kind: string, rest: Record<string, un
 
 async function append($: EngineInterface, file: string, record: Record<string, unknown>) {
   const { dir } = await folderOf($)
-  const r = await $.process.run(appendArgv(dir, file), { stdin: JSON.stringify(record) + '\n', timeoutMs: APPEND_MS })
+  const { r } = await started($, appendArgv(dir, file), { stdin: JSON.stringify(record) + '\n', timeoutMs: APPEND_MS })
   if (r.exitCode !== 0) throw new Error(`the record could not be written: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
 }
 
@@ -201,7 +202,7 @@ async function append($: EngineInterface, file: string, record: Record<string, u
  */
 export async function readRecords($: EngineInterface, file: string): Promise<Lines> {
   const { dir } = await folderOf($)
-  const r = await $.process.run(readArgv(dir, file), { timeoutMs: READ_MS })
+  const { r } = await started($, readArgv(dir, file), { timeoutMs: READ_MS })
   if (r.exitCode !== 0) throw new Error(`${file} could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
   if (r.isStdoutTruncated) throw new Error(`${file} holds more than could be read whole`)
   return linesIn(r.stdout)
@@ -278,15 +279,48 @@ async function tooOld($: EngineInterface, err: TooOld): Promise<string> {
   return said
 }
 
+const goneToldRef = { plugin: 'bigger-is-better', key: 'goneTold' } as const
+
+// Whether this is the first telling in this session that `folder` is gone, kept as the session's
+// id and the folders told, like the release above. Told again where that cannot be read or written.
+async function firstGone($: EngineInterface, folder: string): Promise<boolean> {
+  try {
+    const session = await $.session.id()
+    const held = await $.state.get(goneToldRef)
+    const x = typeof held.value === 'object' && held.value !== null ? (held.value as { session?: unknown; folders?: unknown }) : {}
+    const folders = x.session === session && Array.isArray(x.folders) ? x.folders.filter((f): f is string => typeof f === 'string') : []
+    if (folders.includes(folder)) return false
+    return (await $.state.set(goneToldRef, { session, folders: [...folders, folder].slice(-200) }, { ifVersion: held.version })).isSet
+  } catch {
+    return true
+  }
+}
+
+// A folder a program was to run in that is gone: kept in the errors file every time, and said once
+// a session for that folder, since it stays gone however often it is met. Never throws.
+async function goneSaid($: EngineInterface, doing: string, so: string, err: FolderGone): Promise<string> {
+  const where = await keepError($, doing, err.message)
+  const said = `${GUARD_SAID} could not ${doing}: the folder ${err.folder} it runs ${err.program} in is gone, so ${so}. This is said once a session for that folder; ${where}.`
+  if (!(await firstGone($, err.folder))) return said
+  try {
+    await $.ui.log(said)
+  } catch {
+    // Nothing more can be said.
+  }
+  return said
+}
+
 /**
  * The mod's own failure: kept in the errors file and said to Dan, every time it happens and never
  * once a session, since a guard that broke on the second job is as broken as on the first. `doing`
  * completes "could not", and `so` says what that means. Each step is caught on its own, so nothing
- * here can reach the call. It answers the line it said. One failure is said once a session
- * instead, in a line of its own: a Claude Code too old for what was asked of it (`TooOld`).
+ * here can reach the call. It answers the line it said. Two failures are said once a session
+ * instead, each in a line of its own: a Claude Code too old for what was asked of it (`TooOld`),
+ * and a folder a program was to run in that is gone (`FolderGone`), once for each folder.
  */
 export async function failed($: EngineInterface, doing: string, so: string, err: unknown): Promise<string> {
   if (err instanceof TooOld) return tooOld($, err)
+  if (err instanceof FolderGone) return goneSaid($, doing, so, err)
   let error = 'a failure that could not be read'
   try {
     error = msg(err)
@@ -324,7 +358,7 @@ export async function event($: EngineInterface, kind: string, rest: Record<strin
 
 async function rotate($: EngineInterface) {
   const { dir } = await folderOf($)
-  const r = await $.process.run(rotateArgv(dir, rotationStamp(await $.clock.now(), await $.session.id())), { timeoutMs: ROTATE_MS })
+  const { r } = await started($, rotateArgv(dir, rotationStamp(await $.clock.now(), await $.session.id())), { timeoutMs: ROTATE_MS })
   if (r.exitCode !== 0) throw new Error(firstLine(r.stderr) || `the rotation exited ${r.exitCode}`)
 }
 

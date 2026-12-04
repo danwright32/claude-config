@@ -619,29 +619,40 @@ test('a pull request from another branch, or naming another repository, is not h
 
 // ---- A job that grew ----
 
-test('a job past the test bar is logged as grown once and never held, and every sized merge leaves its measure for setting the bar', KIT, async ($, on) => {
+/** A job claimed and recorded under the bigger pick, its pull request merged with the size given: each merge that lands ends the pass, so each size is measured on a job of its own. */
+const mergedAt = async ($: T$, on: On, over: object | string, answer = 'Bigger (Recommended)') => {
   const w = await app($, on)
-  await built($, w)
-  await result($, ONE_TEN)
-  w.tctl.prs['34'] = pr({ additions: 1200, deletions: 61, changedFiles: 9 })
+  w.tctl.mergesLand = true
+  await built($, w, HUNDRED, 'o1', answer)
+  if (answer !== 'As asked') await result($, ONE_TEN)
+  w.tctl.prs['34'] = typeof over === 'string' ? over : pr(over)
   expect(await merge($, w)).toEqual(RAN)
+  return w
+}
+
+test('a job past the test bar is logged as grown once and never held, and every sized merge leaves its measure for setting the bar', KIT, async ($, on) => {
+  const w = await mergedAt($, on, { additions: 1200, deletions: 61, changedFiles: 9 })
   expect(await merge($, w)).toEqual(RAN)
   expect(GREW_TEST_BAR).toEqual({ ratio: 3 })
   expect(of(w.decisions(), 'grew')).toMatchObject([{ offer: 'o1', picked: 'bigger', pr: 34, stated: { files: 7, lines: 420 }, counted: { files: 9, lines: 1261 }, bar: 'GREW_TEST_BAR', ratio: 3, subject: SUBJECT }])
   expect(of(w.events(), 'merge-size')).toMatchObject([{ offer: 'o1', picked: 'bigger', pr: 34, stated: { files: 7, lines: 420 }, counted: { files: 9, lines: 1261 } }])
   expect(w.drawn).toEqual([])
-  // At the bar itself nothing grew: three times the stated lines, and three times the stated files.
-  w.tctl.prs['35'] = pr({ number: 35, additions: 1260, deletions: 0, changedFiles: 21 })
-  expect(await merge($, w, 'gh pr merge 35 --squash')).toEqual(RAN)
-  expect(of(w.decisions(), 'grew')).toHaveLength(1)
-  expect(of(w.events(), 'merge-size')).toHaveLength(2)
-  w.tctl.prs['36'] = pr({ number: 36, additions: 10, deletions: 0, changedFiles: 22 })
-  expect(await merge($, w, 'gh pr merge 36 --squash')).toEqual(RAN)
-  expect(of(w.decisions(), 'grew').at(-1)).toMatchObject({ pr: 36, counted: { files: 22, lines: 10 } })
+})
+
+test('at the test bar itself nothing grew: three times the stated lines, and three times the stated files', KIT, async ($, on) => {
+  const w = await mergedAt($, on, { additions: 1260, deletions: 0, changedFiles: 21 })
+  expect(of(w.decisions(), 'grew')).toEqual([])
+  expect(of(w.events(), 'merge-size')).toHaveLength(1)
+})
+
+test('one file past the test bar grew, however few its lines', KIT, async ($, on) => {
+  const w = await mergedAt($, on, { additions: 10, deletions: 0, changedFiles: 22 })
+  expect(of(w.decisions(), 'grew')).toMatchObject([{ pr: 34, counted: { files: 22, lines: 10 } }])
 })
 
 test('R9: a released job that grew is logged once its merge has returned, and a merge refused beneath is looked up by nobody', KIT, async ($, on) => {
   const w = await app($, on, false)
+  w.tctl.mergesLand = true
   await offer($, HUNDRED, 'o1')
   expect((await tool($, RELEASE, { offer: 'o1', path: FILE })).deny).toBeUndefined()
   w.tctl.prs['34'] = pr({ additions: 900, deletions: 0, changedFiles: 3 })
@@ -656,17 +667,19 @@ test('R9: a released job that grew is logged once its merge has returned, and a 
 })
 
 test('R7: a job Dan picked as asked that grew past the version he picked is logged the same way, against the size of that version', KIT, async ($, on) => {
-  const w = await app($, on)
-  await built($, w, HUNDRED, 'o1', 'As asked')
-  w.tctl.prs['34'] = pr({ additions: 100, deletions: 21, changedFiles: 2 })
-  expect(await merge($, w)).toEqual(RAN)
+  const w = await mergedAt($, on, { additions: 100, deletions: 21, changedFiles: 2 }, 'As asked')
   expect(of(w.decisions(), 'grew')).toMatchObject([{ offer: 'o1', picked: 'asked', stated: { files: 2, lines: 40 }, counted: { files: 2, lines: 121 } }])
-  w.tctl.prs['35'] = pr({ number: 35, additions: 100, deletions: 20, changedFiles: 2 })
-  expect(await merge($, w, 'gh pr merge 35 --squash')).toEqual(RAN)
-  expect(of(w.decisions(), 'grew')).toHaveLength(1)
-  w.tctl.prs['36'] = 'HTTP 502: bad gateway'
-  expect(await merge($, w, 'gh pr merge 36 --squash')).toEqual(RAN)
-  expect(w.logs.some(l => l.startsWith(`${FAILED}read the size of pull request 36 after its merge (HTTP 502: bad gateway), so whether that job grew past the version picked is not logged`))).toBe(true)
+})
+
+test('R7: a job Dan picked as asked within its stated size is not logged as grown', KIT, async ($, on) => {
+  const w = await mergedAt($, on, { additions: 100, deletions: 20, changedFiles: 2 }, 'As asked')
+  expect(of(w.decisions(), 'grew')).toEqual([])
+})
+
+test('R7: a size that cannot be read after the merge is said, and nothing is logged as grown', KIT, async ($, on) => {
+  const w = await mergedAt($, on, 'HTTP 502: bad gateway', 'As asked')
+  expect(w.logs.some(l => l.startsWith(`${FAILED}read the size of pull request 34 after its merge (HTTP 502: bad gateway), so whether that job grew past the version picked is not logged`))).toBe(true)
+  expect(of(w.decisions(), 'grew')).toEqual([])
 })
 
 // ---- The session start's lists ----
@@ -981,4 +994,32 @@ test('the hold cut by the engine answers nothing for a command with no merge in 
   expect(await mergeCatch()(w.$, { tool: 'Bash', tool_use_id: 'c1', command: MERGE }, after)).toEqual(RAN)
   expect(after.times).toBe(1)
   expect(w.logs).toEqual([])
+})
+
+// ---- Only a merge that landed is sized ----
+
+test('R30: a merge command that ran and did not merge is not sized, and the merge that lands later in the session is', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr({ additions: 1200, deletions: 61, changedFiles: 9 })
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-size')).toEqual([])
+  expect(of(w.decisions(), 'grew')).toEqual([])
+  expect(of(w.events(), 'merge-unsized')).toMatchObject([{ pr: 34, state: 'OPEN' }])
+  w.tctl.mergesLand = true
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-size')).toMatchObject([{ offer: 'o1', pr: 34, counted: { files: 9, lines: 1261 } }])
+  expect(of(w.decisions(), 'grew')).toHaveLength(1)
+})
+
+test('R30: a merge command that only queues the merge is not sized', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.mergesLand = true
+  w.tctl.prs['34'] = pr()
+  expect(await merge($, w, 'gh pr merge 34 --squash --auto')).toEqual(RAN)
+  expect(of(w.events(), 'merge-size')).toEqual([])
+  expect(of(w.events(), 'merge-unsized')).toMatchObject([{ pr: 34, state: 'OPEN' }])
 })

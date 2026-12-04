@@ -38,6 +38,7 @@ import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
 import { OFFER_TOOL, samePicker, storedOffer, type Picker, type Stored } from './offer.ts'
 import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, type Pass, type Subject } from './passes.ts'
 import { DECISIONS, event, failed, headlessOf, logged, readRecords } from './records.ts'
+import { ran, step } from './step.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const BROKEN_MAX = 160
@@ -709,7 +710,7 @@ const remotelessOf = (ghSaid: string, remotes: { exitCode: number; stdout: strin
 
 // What git lists as a checkout's remotes.
 async function remotesAt($: EngineInterface, main: string): Promise<{ exitCode: number; stdout: string }> {
-  return $.process.run(['git', '--no-optional-locks', '-C', main, 'remote'], { timeoutMs: GIT_MS })
+  return ran($, ['git', '--no-optional-locks', '-C', main, 'remote'], { timeoutMs: GIT_MS })
 }
 
 /**
@@ -772,7 +773,7 @@ async function sought($: EngineInterface, asked: Owed): Promise<Owed> {
   try {
     // Another account cannot give a checkout a remote, so gh's own word for that is not asked about again.
     const r = await askAnyAccount(
-      (argv, env) => $.process.run(argv, { cwd: o.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),
+      (argv, env) => ran($, argv, { cwd: o.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),
       ['pr', 'list', '--head', asked.branch, '--state', 'all', '--json', 'number,state,mergedAt,url', '--limit', '20'],
       f => remotelessOf(f.stderr, null) === null,
     )
@@ -1397,7 +1398,11 @@ export const owed = (on: On, tool: OffersTool) => {
   on('classic.Stop', async ($, e, next) => {
     const r = await next(e)
     const asleep = async () => (await scopeSays($, 'isAsleep')) === true
-    const block = await turnEnd($, (e as { stop_hook_active?: unknown }).stop_hook_active === true, asleep)
+    // A turn end is never held on a reading that failed, and the failure is still said.
+    const s = await step($, 'read what it owes Dan at this turn end', 'the turn end was not held, and a question that is due is asked at a later turn end', () =>
+      turnEnd($, (e as { stop_hook_active?: unknown }).stop_hook_active === true, asleep),
+    )
+    const block = 'value' in s ? s.value : undefined
     if (block === undefined) return r
     return { ...r, block: typeof r.block === 'string' && r.block ? `${r.block}\n\n${block}` : block }
   }).catch(() => cutPasses('a turn end is held only for a question this hook read as due, and a hold it could not read would cost a turn on a guess'))

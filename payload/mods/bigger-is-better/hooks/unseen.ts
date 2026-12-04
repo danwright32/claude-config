@@ -18,6 +18,7 @@
 
 import type { EngineInterface } from 'claude-code'
 import type { BiggerIsBetterListed } from '../types/index.d.ts'
+import { started } from './programs.ts'
 
 /** A program no reader knows, run on the line ahead of the command asked about. */
 export const ASKS = 'bigger-is-better-asks'
@@ -48,7 +49,7 @@ export const asked = (words: readonly string[]): string => `${ASKS} ${PATH_HANDE
 /** One command of a call, as mod-kit's `pipeline` gives it. */
 export type Ran = { words: string[]; env?: string[]; unread?: string; arithmetic?: true; folder?: string | null }
 /** What mod-kit's `writes` gives for the whole call, as far as it is read here. */
-export type Read = { unnamed: { into?: string; folder?: string }[]; runs?: unknown[] }
+export type Read = { unnamed: { into?: string; folder?: string }[] }
 
 /**
  * Whether one command may have changed a file none of its words name, by the write reader's own
@@ -71,7 +72,12 @@ export async function mayChange($: EngineInterface, c: Ran, cwd: string, home: s
  */
 export async function readsAfter($: EngineInterface, w: Read, commands: readonly Ran[], cwd: string, home: string): Promise<string[]> {
   const dirs = new Set<string>()
-  if (w.unnamed.length > 0 || (w.runs ?? []).length > 0) dirs.add(cwd)
+  // A run the whole call is read as making is its own command's, which the loop below reads where
+  // that command ran. A write it cannot name is read where it lands.
+  for (const u of w.unnamed) {
+    const at = u.folder ?? cwd
+    dirs.add(u.into === undefined ? at : u.into.startsWith('/') ? u.into : `${at}/${u.into}`)
+  }
   for (const c of commands) {
     const ran = c.folder ?? cwd
     const git = await $.modkit.git({ words: c.words, ...(c.env !== undefined ? { env: c.env } : {}) })
@@ -89,7 +95,7 @@ export const statusArgv = (root: string): string[] => ['git', '--no-optional-loc
 
 /** git's answer to one reading of `root`. A git still running after `timeoutMs` is ended by the engine, which rejects. */
 export async function statusRun($: EngineInterface, root: string, timeoutMs: number): Promise<Awaited<ReturnType<EngineInterface['process']['run']>>> {
-  return await $.process.run(statusArgv(root), { timeoutMs })
+  return (await started($, statusArgv(root), { timeoutMs })).r
 }
 
 /** A file git status lists. `isNew` marks one git does not track. */

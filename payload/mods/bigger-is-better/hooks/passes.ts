@@ -26,6 +26,7 @@ import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
 import { DECISIONS, TooOld, event, failed, headlessOf, logged } from './records.ts'
+import { ran } from './step.ts'
 
 // ---- The bars ----
 
@@ -413,7 +414,7 @@ async function headOf($: EngineInterface, root: string, headAt: string | undefin
       // Asked of git again below: the checkout may have been made anew.
     }
   }
-  const r = await $.process.run(['git', '--no-optional-locks', '-C', root, 'rev-parse', '--git-path', 'HEAD'], { timeoutMs: GIT_MS })
+  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'rev-parse', '--git-path', 'HEAD'], { timeoutMs: GIT_MS })
   const said = r.stdout.trim()
   if (r.exitCode !== 0 || !said) throw new Error(`git could not say where ${root} keeps its HEAD: ${(r.stderr || r.stdout).trim().slice(0, 200) || `it exited ${r.exitCode}`}`)
   const at = tidy(said.startsWith('/') ? said : `${root}/${said}`)

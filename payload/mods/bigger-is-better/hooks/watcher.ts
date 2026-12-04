@@ -36,6 +36,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { isFields } from './offer-format-1.ts'
 import { GIT_MS, changedLines, counted, endPasses, isDocs, passFor, stamped, subjectAt, subjectsRead, tidy, type Subject } from './passes.ts'
 import { event, failed } from './records.ts'
+import { ran, step } from './step.ts'
 import { LISTED_MAX, keepListed, listedOf, readsAfter, statusFiles, statusRun } from './unseen.ts'
 
 // ---- What a call names ----
@@ -132,7 +133,7 @@ async function reviewerSeen($: EngineInterface, call: Call, subject: Subject, fi
 
 // Whether git ignores a file. A tracked file is never ignored, whatever a pattern says.
 async function ignored($: EngineInterface, root: string, path: string): Promise<boolean> {
-  const r = await $.process.run(['git', '--no-optional-locks', '-C', root, 'check-ignore', '-q', '--', path], { timeoutMs: GIT_MS })
+  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'check-ignore', '-q', '--', path], { timeoutMs: GIT_MS })
   if (r.exitCode === 0) return true
   if (r.exitCode === 1) return false
   throw new Error(`git could not say whether ${path} is ignored: ${r.stderr.trim().split('\n')[0] || `exit ${r.exitCode}`}`)
@@ -208,7 +209,7 @@ export async function mergeOf($: EngineInterface, c: Parameters<EngineInterface[
 
 /** The repository a checkout's origin is, as owner/name in lower case; null where it has none. */
 export async function originOf($: EngineInterface, root: string): Promise<string | null> {
-  const r = await $.process.run(['git', '--no-optional-locks', '-C', root, 'remote', 'get-url', 'origin'], { timeoutMs: GIT_MS })
+  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'remote', 'get-url', 'origin'], { timeoutMs: GIT_MS })
   if (r.exitCode !== 0) return null
   return (await $.modkit.repo({ root, remote: r.stdout.trim() })).github?.toLowerCase() ?? null
 }
@@ -222,7 +223,7 @@ type Read = 'done' | 'failed' | { open: number }
 
 // What gh says of a pull request, run from `cwd`, and the passes ended when it has merged.
 async function mergeRead($: EngineInterface, at: Asked, cwd: string, main: string | null): Promise<'done' | { open: number }> {
-  const r = await askAnyAccount((argv, env) => $.process.run(argv, { cwd, timeoutMs: GH_MS, ...(env ? { env } : {}) }), at.args)
+  const r = await askAnyAccount((argv, env) => ran($, argv, { cwd, timeoutMs: GH_MS, ...(env ? { env } : {}) }), at.args)
   if ('failures' in r) {
     const why = r.failures[0]?.stderr.trim().split('\n')[0] || 'gh gave no reason'
     await event($, 'merge-unread', { why: 'gh-failed', pr: at.pr, error: why })
@@ -353,23 +354,37 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
     const subject = await subjectAt($, dir)
     if (subject !== null) read.set(subject.root, subject)
   }
-  const merges: { gh: MergeCommand; folder: string }[] = []
+  const merges: { gh: MergeCommand; folder: string | null }[] = []
   for (const c of commands) {
     const gh = await mergeOf($, c)
-    // A merge is read in the folder its own command runs in, which a cd ahead of it can move.
-    if (gh !== undefined) merges.push({ gh, folder: c.folder ?? cwd })
+    // A merge is read in the folder its own command runs in, which a cd ahead of it can move. Null is
+    // a folder mod-kit could not follow, which is not the session's.
+    if (gh !== undefined) merges.push({ gh, folder: c.folder === undefined ? cwd : c.folder })
   }
-  // Every reading comes ahead of every merge: a merge ends the pass its own call's changes were made under.
-  for (const subject of read.values()) await judgedStatus($, call, subject)
-  for (const m of merges) await mergeSeen($, m.folder, m.gh)
-  await waitingRead($)
+  // Every reading comes ahead of every merge: a merge ends the pass its own call's changes were made
+  // under. Each reading and each merge is a step of its own, so one that fails stops none of the rest.
+  for (const subject of read.values()) {
+    const s = await step($, `judge a Bash call it watched in ${subject.root}`, 'what changed there since its last reading is not known, and nothing was held', () => judgedStatus($, call, subject))
+    if ('said' in s) await event($, 'unjudged', { tool: call.tool, agent: call.agent, root: subject.root, error: readable(s.err) })
+  }
+  for (const m of merges) {
+    const pr = m.gh.positionals[0] ?? 'of this branch'
+    if (m.folder === null) {
+      await event($, 'merge-unread', { why: 'unfollowed-folder', pr })
+      continue
+    }
+    const folder = m.folder
+    const s = await step($, `follow the merge of pull request ${pr}`, 'a pass for its branch still passes', () => mergeSeen($, folder, m.gh))
+    if ('said' in s) await event($, 'merge-unread', { why: 'failed', pr, error: readable(s.err) })
+  }
+  await step($, 'ask again about the merges it waits on', 'they are asked about again at the next command', () => waitingRead($))
 }
 
 type Began = { ms: number } | { err: unknown }
 
 // Never throws: a call the watcher cannot judge is the guard's own failure, logged and said.
 async function watched($: EngineInterface, tool: string, input: Record<string, unknown>, agent: string | null, began: Promise<Began>): Promise<void> {
-  try {
+  const s = await step($, `judge ${/^[aeiou]/i.test(tool) ? 'an' : 'a'} ${tool} call it watched`, 'whether that change had a pass is not known, and nothing was held', async () => {
     const at = await began
     if ('err' in at) throw at.err
     const call: Call = { tool, agent, began: at.ms }
@@ -379,10 +394,8 @@ async function watched($: EngineInterface, tool: string, input: Record<string, u
       return
     }
     await judgedPaths($, call, pathsOf(input).map(p => (p.startsWith('/') ? p : `${cwd}/${p}`)), changedLines(tool, input))
-  } catch (err) {
-    await event($, 'unjudged', { tool, agent, error: readable(err) })
-    await failed($, `judge ${/^[aeiou]/i.test(tool) ? 'an' : 'a'} ${tool} call it watched`, 'whether that change had a pass is not known, and nothing was held', err)
-  }
+  })
+  if ('said' in s) await event($, 'unjudged', { tool, agent, error: readable(s.err) })
 }
 
 // Watched calls are judged one after another, in the order they returned. What the watcher keeps

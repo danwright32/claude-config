@@ -40,6 +40,7 @@ import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer
 import { OFFER_FIRST, callFor, owe, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
 import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, type Answer, type Pass } from './passes.ts'
 import { DECISIONS, event, failed, headlessOf, logged } from './records.ts'
+import { ran } from './step.ts'
 import { behind, mergeOf, originOf, type MergeCommand } from './watcher.ts'
 
 // ---- The bars and the limits ----
@@ -802,7 +803,7 @@ async function pullRead($: EngineInterface, root: string, gh: MergeCommand, ms: 
   const run: GhRunner = async (argv, env) => {
     const left = until - (await $.clock.now())
     if (left < LOOKUP_LEAST_MS) return { exitCode: 1, stdout: '', stderr: 'the time the guard gives this lookup ran out' }
-    return $.process.run(argv, { cwd: root, timeoutMs: left, ...(env ? { env } : {}) })
+    return ran($, argv, { cwd: root, timeoutMs: left, ...(env ? { env } : {}) })
   }
   let r: Awaited<ReturnType<typeof askAnyAccount>>
   try {
@@ -1104,21 +1105,23 @@ async function sizedJob($: EngineInterface, job: Standing, pull: Pull): Promise<
   )
 }
 
-// Never throws: a size that cannot be read is the guard's own failure, said and not logged.
+// Never throws: a size that cannot be read is the guard's own failure, said and not logged. The pull
+// request is read again once the command has returned, and sized only where GitHub says it merged: a
+// reading taken before the merge ran, or a merge command that failed or only queued it, is no merge.
 async function sized($: EngineInterface, after: readonly After[]): Promise<void> {
   for (const a of after) {
     try {
-      let pull = a.pull
-      let jobs = a.jobs
-      if (pull === undefined) {
-        const read = await pullRead($, a.root, a.gh, AFTER_MS)
-        if ('unread' in read) {
-          await failed($, `read the size of pull request ${a.pr} after its merge`, 'whether that job grew past the version picked is not logged', new Error(read.unread))
-          continue
-        }
-        pull = read.pull
-        jobs = await jobsOf($, a.jobs, a.main, pull)
+      const read = await pullRead($, a.root, a.gh, AFTER_MS)
+      if ('unread' in read) {
+        await failed($, `read the size of pull request ${a.pr} after its merge`, 'whether that job grew past the version picked is not logged', new Error(read.unread))
+        continue
       }
+      const pull = read.pull
+      if (pull.state !== 'MERGED') {
+        await event($, 'merge-unsized', { pr: pull.number, state: pull.state })
+        continue
+      }
+      const jobs = a.pull === undefined ? await jobsOf($, a.jobs, a.main, pull) : a.jobs
       const offers = new Set<string>()
       for (const job of jobs) {
         if (offers.has(job.offer)) continue
@@ -1180,7 +1183,7 @@ async function unrecorded($: EngineInterface, p: Pass, main: string, pr: number 
 // The pull request of `branch` merged since `sinceMs`, as GitHub lists it, or undefined. Never throws.
 async function mergedSince($: EngineInterface, main: string, branch: string, sinceMs: number, shown: string): Promise<number | undefined> {
   try {
-    const r = await askAnyAccount((argv, env) => $.process.run(argv, { cwd: main, timeoutMs: AFTER_MS, ...(env ? { env } : {}) }), ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt', '--limit', '20'])
+    const r = await askAnyAccount((argv, env) => ran($, argv, { cwd: main, timeoutMs: AFTER_MS, ...(env ? { env } : {}) }), ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt', '--limit', '20'])
     if ('failures' in r) throw new Error(clip(firstLine(r.failures[0]?.stderr ?? '') || 'gh gave no reason'))
     const listed: unknown = JSON.parse(r.stdout)
     if (!Array.isArray(listed)) throw new Error("gh's answer does not read as a list of pull requests")

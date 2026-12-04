@@ -1196,3 +1196,37 @@ test('R15: a hook cut after his answer was stored says the answer stands, and on
   const unread = await askCatch()(w.$, OWN, cutNext(true, dialogSaid('Build the deeper fix')))
   expect(context(unread)).toContain('whether his answer is recorded is not known')
 })
+
+// ---- A turn end that fails, and a folder that is gone ----
+
+test("R29: a turn end that cannot keep what it read of the questions owed is logged and said as the guard's own, and the turn end is not held", KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const before = w.logs.length
+  const errorsBefore = w.errors().length
+  w.ctl.stateFails = true
+  const r = await end($, w)
+  expect(r.block).toBeUndefined()
+  const said = w.logs.slice(before).filter(l => l.startsWith(FAILED))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain(`${FAILED}read what it owes Dan at this turn end (the state could not be kept)`)
+  expect(w.errors().length).toBe(errorsBefore + 1)
+})
+
+test('a folder a program of the guard was to run in that is gone is said once a session, and each time it is met is kept in the errors file', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  w.tctl.gone = [APP]
+  const before = w.logs.length
+  const errorsBefore = w.errors().length
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  const said = w.logs.slice(before).filter(l => l.startsWith(FAILED))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain(`${FAILED}ask GitHub whether an urgent patch merged (hotfix-signin in app): the folder ${APP} it runs gh in is gone`)
+  expect(said[0]).toContain('This is said once a session for that folder')
+  expect(w.errors().length).toBe(errorsBefore + 2)
+  expect(w.counts.gh).toEqual([])
+})
