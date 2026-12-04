@@ -77,13 +77,14 @@ ends the run it is for, as stopped. A report (any other status) is still asked b
 Which run a shown notice is for: one that carries the call's id is the first run's. One that names
 the agent only is for the run going when it was QUEUED, since a message answered between its
 queue line and its showing starts another run, which that notice says nothing of. So each is
-counted at its queue line, against the first run where no run a send started was open and against
-those runs otherwise, and paid where it is shown: the first run's ends that run only where it is
-still read as running, and takes nothing off the runs sends started. Where both are owed the
+counted at its queue line, against the first run where no counted run was open (one a send
+started, or one whose report was queued with no message behind it) and against the counted runs
+otherwise, and paid where it is shown: the first run's ends that run only where it is
+still read as running, and takes nothing off the counted runs. Where both are owed the
 first run's is paid first, since the two cannot be told apart and that reading ends no run that
-may be going. One shown that the record never held queued, with a run a send started open, could
-be either's, so it ends nothing: the agent holds as resumed until that run's report is shown or a
-TaskStop is answered.
+may be going. One shown that the record never held queued, with a counted run open, could
+be either's, so it ends nothing: the agent holds, as resumed or as unread, until that run's
+report is shown or a TaskStop is answered.
   a SendMessage answered as having resumed it, or sent to its agent id after it had finished
                                                    resumed: running again, until that run reports
 
@@ -109,7 +110,7 @@ A notice shown for the agent (its id as the task id) that does not carry the cal
 first run is read as running and no send has started a run, says that run is over: it is read as
 stopped before it reported, though no TaskStop in the record ended it.
 
-A report queued that names the agent and not the call, with no run a send started open and the
+A report queued that names the agent and not the call, with no counted run open and the
 call's first run over (settled, stopped, its own report still queued, or a stop's notice for it
 queued and not yet shown, which says the run is over before the notice is shown), is the report
 of a run this record did not see start. It is counted as a run of its own with its report waiting, so the
@@ -487,7 +488,7 @@ class Reader:
                     # ends the run it is for. One that carries the call's id is the first run's.
                     # One that names the agent only is for the run going when it was QUEUED, and a
                     # send answered before it is shown starts another, so each is counted where it
-                    # is queued, against the first run or against the runs sends started, and paid
+                    # is queued, against the first run or against the counted runs, and paid
                     # where it is shown.
                     if i in first:
                         # It ends a launch in an unknown shape too: the notice names the call, so
@@ -513,7 +514,7 @@ class Reader:
                                 review["stopped"] = review["stopped"] or "stopped"
                     elif state_of(review) == "running":
                         review["stopped"] = "stopped"
-                    # Else it was never seen queued and a run a send started is open: it may be
+                    # Else it was never seen queued and a counted run is open: it may be
                     # the first run's, so nothing is taken off, and a TaskStop's answer ends the wait.
                     continue
                 if i in first and not review["shown"]:
@@ -542,7 +543,7 @@ class Reader:
                         review["requeued"] = entry.get("timestamp")
                 elif queued and i not in first and (state_of(review) in ("settled", "stopped", "unread") or (
                         state_of(review) == "running" and (review["owed_first"] or review["ending"]))):
-                    # A report naming the agent, queued with no run a send started open and the
+                    # A report naming the agent, queued with no counted run open and the
                     # call's first run over: something this record does not hold set the agent
                     # running again, and that run's report is unread. It is counted as a run of
                     # its own, which its showing ends. A stop's notice queued for the first run

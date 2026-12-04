@@ -3812,15 +3812,22 @@ each from a record it does not write:
   (`REVIEW BRANCH`, `REVIEWING BRANCH`, `REVIEWS_BRANCH`). A name that carries a mark (an opening
   bracket before it, round or square; a comma, semicolon, colon, exclamation mark or closing
   bracket after it) is read as written and also with the mark taken off. The reading with the
-  marks off says whether the line names one branch: a bracket or a comma still inside it is a
-  link or a list (`[feat/x](../tree/feat/x)`, `[feat/x,feat/y]`), and the word `branch` or
-  `branch-name` inside round or square brackets is the line left unfilled, a model having
-  changed the brackets of `<branch>` and kept the word, so each is an attempt that names no one
-  branch. The words anywhere else in a line are
+  marks off says whether the line names one branch. Behind a bracket in front, a bracket or a
+  comma still inside it is a link or a list (`[feat/x](../tree/feat/x)`, `[feat/x,feat/y]`), and
+  the word `branch` or `branch-name` inside round or square brackets is the line left unfilled,
+  a model having changed the brackets of `<branch>` and kept the word, so each is an attempt
+  that names no one branch. With no bracket in front, a comma or a bracket inside may be part of
+  a branch's own name (git takes `feat/a,b`, `fix/x(y)` and `rel]1` as names) or stand between
+  names, and the line cannot say which. So it is read as a review of every name that stands
+  whole in it, from its start or just after such a mark to its end or just before one: the whole
+  value, and each name of `feat/x,feat/y`. No reading of the line is left out, so no review it
+  may declare passes in silence, and it is unclear for no other branch. A value with more than 8
+  such marks is not read that way and names no one branch. The words anywhere else in a line are
   prose about the line, or ordinary English, and are not read, and neither is a line that begins
   with them in ordinary letters with no colon after them (`Review branch feat/x against main and
-  report.` is a sentence), with one exception that can only ever hold one branch: `REVIEWS BRANCH` in capitals, a colon and a name inside a sentence is read as a review
-  of that name. An agent with no result yet, or launched in the background with no notice shown,
+  report.` is a sentence), with one exception that holds no branch but the ones it names: `REVIEWS BRANCH` in capitals, a colon and a name inside a sentence is read as a review
+  of that name, and of every name that stands whole in it where it holds a comma or a bracket.
+  An agent with no result yet, or launched in the background with no notice shown,
   is STILL RUNNING. One whose notice is queued and not yet shown to the session is FINDINGS
   UNREAD, which for an agent means only that: a report shown and not acted on holds nothing. One
   that ran in the foreground, whose notice was shown, or that a `TaskStop` ended while it was
@@ -3843,16 +3850,33 @@ each from a record it does not write:
   (counted 2026-12-04 over 14 days of one Mac's records, 10,430 of them: read without the
   reader, 3 notices with the status stopped named an agent the same record launched and carried
   no tool use id, each queued and then shown, none named by a `TaskStop`. The reader itself, with
-  every `Agent` call followed, ended a first run on 5 notices of a stop, which that count does
-  not reproduce; why the two differ is not established).
+  every `Agent` call followed, ended 5 first runs on 2 notices of a stop, recounted the same day
+  over 10,432 records: one of the two names 2 agents and the other 3, as task ids one after
+  another behind the block's opening tag, which a count of one task id for each notice does not
+  see. For the 3 agents not named first, no report of the first run was ever shown, and a later
+  message was answered as having resumed each, so the notice was theirs too).
+  Whom a notice is for is read from the notification block's OWN ids, on a queue line and on a
+  shown line alike: the task ids that follow the block's opening tag one after another (one
+  notice can name several tasks, and is each one's notice), and the tool use id before its
+  summary or result, with the status of that block. A call's id or an agent's task id anywhere
+  else in the line (after the block's status, in the summary or result of another task's notice,
+  in a block quoted inside one, or outside every block) is a mention: a notice for nobody, which
+  ends no run and is no report waiting. A line that holds two blocks is read block by block
+  (recounted 2026-12-04 over the same 10,432 records, 1,752 `Agent` calls followed: the reading
+  by a tag anywhere in the line took 1,966 queue lines and 1,966 shown lines as a notice for a
+  followed call, and the reading by a block's own ids takes every one of them for the same
+  call, so in those records no line only mentioned an agent; 1,930 of the shown ones are
+  attachment lines and 36 are user lines of plain text).
   Which run a stop's notice is for is settled where it is QUEUED, not where it is shown: one
   that names the agent and not the call belongs to the run going at its queue line, since a
-  message answered before it is shown starts another run. Queued with no run a message started
-  open, it is the first run's, and shown it ends that run only where it is still read as
-  running and takes nothing off the later runs. Where a first run's and a later run's are both
+  message answered before it is shown starts another run. Queued with no counted run open (one
+  a message started, or one whose report is queued with no message behind it), it is the first
+  run's, and shown it ends that run only where it is still read as running and takes nothing
+  off the later runs. Where a first run's and a later run's are both
   owed, the first run's is paid first, the reading that ends no run that may be going. One shown
-  that the record never held queued, with a run a message started open, ends nothing: the
-  reviewer holds as sent another message, and the `TaskStop` that refusal names ends the wait
+  that the record never held queued, with a counted run open, ends nothing: a reviewer sent
+  another message holds as that, and the `TaskStop` that refusal names ends the wait, and one
+  whose report is queued holds as FINDINGS UNREAD until the report is shown
   (in those records, 0 of the 3 had a message answered as resumed between its queue line and
   its showing, and none was shown without being queued first, so neither order was met).
   A stop is read from `TaskStop`'s answer, never from the call alone: the stop names the agent's
@@ -3958,7 +3982,7 @@ cost of reading `GH` as gh: a word of the command that is itself gh in another l
 read as `gh` wherever it stands, so a branch named exactly `GH` after `--head` is read as `gh`
 and refused when the checkout holds no such branch.
 
-Three more it does not see, named with what an independent review measured on 2026-12-04 over 14
+Four more it does not see, named with what an independent review measured on 2026-12-04 over 14
 days of one Mac's records (10,318 records, 1,727 `Agent` calls, 586 openings of one pull
 request):
 
@@ -3983,9 +4007,30 @@ request):
   its report, queued, holds as FINDINGS UNREAD until it is shown, whatever was shown or
   answered before it (counted 2026-12-04 over 14 days of one Mac's records, 10,430 of them,
   every `Agent` call followed: 25 such reports on 23 calls, each shown later in the same
-  record). Not held: the time between that run starting and its report being queued, and such a
-  report queued while the call's first run is still read as running, which holds as STILL
-  RUNNING and is said as stopped once the report is shown.
+  record). A second one queued while every counted run already has a report waiting is another
+  run's and is counted too, so the showing of one leaves the other unread (counted 2026-12-04
+  over 10,432 records: 1 such report, not the text of one already queued; and of 515 distinct
+  reports naming their task only, 13 were enqueued on two or more queue lines, 10 of them shown
+  on as many lines and 3 on none, so none was shown on fewer lines than it was enqueued on,
+  the one shape that count would have no way out of). A stop's notice queued for the first
+  run, naming the agent only or carrying the call's id, says that run is over before the notice
+  is shown, so a report queued behind it is held the same way, whatever the notice's showing or
+  a stop's answer says. Not held: the time between that run starting and its report being
+  queued, and such a report queued while the call's first run is still read as running with no
+  stop's notice queued for it, which holds as STILL RUNNING and is said as stopped once the
+  report is shown.
+- **Which run a stop's notice is for, where its queue line follows a message's answer.** A
+  notice of a stop that names the agent and not the call is read as the run's that was going at
+  its queue line. One queued after a message was answered as having resumed the agent is read
+  as the resumed run's, and shown it ends that run, said as stopped. The record cannot say
+  whether it is that run's (a true stop) or the first run's, queued late, in which case the
+  opening passes while the resumed run may be going. The count owed to the later runs is not
+  tied to the run a notice was queued in either, so one queued in one resumed run can be paid
+  by the next. And a notice queued for the first run is not read as that run being over when a
+  message is judged, so a message answered with no resumed field after it starts no run.
+  Measured: in the 3 real notices with the status stopped the queue line came first and no
+  message lay between it and the showing (0 of 3), and whether Claude Code can write the queue
+  line after a message's answer is not established.
 
 Tests: `payload/hooks/test-review-before-pr-gate.sh`.
 
