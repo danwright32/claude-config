@@ -491,7 +491,7 @@ export const sha256 = async (s: string): Promise<string> => {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 }
-const PASS_PREFIX = 'pass:'
+export const PASS_PREFIX = 'pass:'
 const OFFER_PREFIX = 'offer:'
 const SWEPT_KEY = 'sweep:last'
 /** The key a subject's pass is kept under: its subject, and its session too where it does not last past one. */

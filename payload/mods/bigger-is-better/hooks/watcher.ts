@@ -189,10 +189,20 @@ async function judgedStatus($: EngineInterface, call: Call, subject: Subject): P
 
 // ---- A pull request's merge ----
 
-type MergeCommand = { positionals: string[]; named?: string | null; unreadable: boolean }
+export type MergeCommand = { positionals: string[]; named?: string | null; unreadable: boolean }
 
-// The repository a checkout's origin is, as owner/name in lower case; null where it has none.
-async function originOf($: EngineInterface, root: string): Promise<string | null> {
+/**
+ * The guard's one reader of whether a command merges a pull request: one command `pipeline` gave,
+ * read as the merge it runs, through the merge helper or as gh itself, or undefined for any other.
+ * The folder the merge runs in is that command's own `folder`.
+ */
+export async function mergeOf($: EngineInterface, c: Parameters<EngineInterface['modkit']['mergeHelper']>[0]): Promise<MergeCommand | undefined> {
+  const gh = (await $.modkit.mergeHelper(c)) ?? (await $.modkit.gh({ words: c.words }))
+  return gh !== undefined && gh.sub === 'pr' && gh.act === 'merge' ? gh : undefined
+}
+
+/** The repository a checkout's origin is, as owner/name in lower case; null where it has none. */
+export async function originOf($: EngineInterface, root: string): Promise<string | null> {
   const r = await $.process.run(['git', '--no-optional-locks', '-C', root, 'remote', 'get-url', 'origin'], { timeoutMs: GIT_MS })
   if (r.exitCode !== 0) return null
   return (await $.modkit.repo({ root, remote: r.stdout.trim() })).github?.toLowerCase() ?? null
@@ -275,13 +285,15 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
     const subject = await subjectAt($, dir)
     if (subject !== null) read.set(subject.root, subject)
   }
-  const merges: MergeCommand[] = []
+  const merges: { gh: MergeCommand; folder: string }[] = []
   for (const c of commands) {
-    const gh = (await $.modkit.mergeHelper(c)) ?? (await $.modkit.gh({ words: c.words }))
-    if (gh !== undefined && gh.sub === 'pr' && gh.act === 'merge') merges.push(gh)
+    const gh = await mergeOf($, c)
+    // A merge is read in the folder its own command runs in, which a cd ahead of it can move.
+    if (gh !== undefined) merges.push({ gh, folder: c.folder ?? cwd })
   }
+  // Every reading comes ahead of every merge: a merge ends the pass its own call's changes were made under.
   for (const subject of read.values()) await judgedStatus($, call, subject)
-  for (const gh of merges) await mergeSeen($, cwd, gh)
+  for (const m of merges) await mergeSeen($, m.folder, m.gh)
   await waitingRead($)
 }
 
