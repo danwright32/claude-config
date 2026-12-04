@@ -386,6 +386,10 @@ if [ -n "$spool_refused" ]; then reason_args+=(--extra "$spool_refused"); fi
 if [ -n "$area_line" ]; then reason_args+=(--extra "$area_line"); fi
 if [ -n "$area_failed" ]; then reason_args+=(--extra "$area_failed"); fi
 if [ -n "$area_said" ]; then reason_args+=(--extra "$area_said"); fi
+# The bigger is better guard's weekly line, only when something about it needs Dan (#4184). The
+# script holds every rule of it, the test run guard included; a clean week prints nothing.
+bib_line="$(bash "$SELF_DIR/lib/bigger-is-better-weekly.sh" line 2>/dev/null)" || bib_line=""
+if [ -n "$bib_line" ]; then reason_args+=(--extra "$bib_line"); fi
 
 payload="$(python3 "$SELF_DIR/lib/review-reason.py" "${reason_args[@]}" 2>/dev/null)" || payload=""
 
@@ -420,6 +424,8 @@ if [ -n "$payload" ]; then
   if [ -n "$area_now" ] && { [ -n "$area_line" ] || [ -n "$area_failed" ]; }; then
     mkdir -p "$AREA_DIR" 2>/dev/null && printf '%s' "$area_now" > "$AREA_DIR/weekly-line.stamp" 2>/dev/null || true
   fi
+  # The same for the bigger is better guard's line: its week starts only once it went out (#4184).
+  if [ -n "$bib_line" ]; then bash "$SELF_DIR/lib/bigger-is-better-weekly.sh" sent >/dev/null 2>&1 || true; fi
 else
   # The pointer could not be built. Losing its detail is a nuisance; losing the
   # review is not, so a static payload still sends Claude to the instruction. It
