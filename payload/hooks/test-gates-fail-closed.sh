@@ -736,6 +736,7 @@ bash_call(){ python3 -c 'import json, sys; print(json.dumps({"command": sys.argv
   judged design-score-gate.sh         Bash "$(bash_call 'gh pr merge 5 --squash')" '{}' refuse
   judged pr-review-gate.sh            Bash "$(bash_call 'gh pr merge 5 --squash')" '{}' refuse
   judged pr-review-push-gate.sh       Bash "$(bash_call 'git push origin feature')" '{}' refuse
+  judged review-before-pr-gate.sh     Bash "$(bash_call 'gh pr create --title T --body B')" '{}' refuse
   judged require-changelog-tag.sh     Bash "$(bash_call 'gh pr merge 5 --squash')" '{}' refuse
   judged check-closing-merge.sh       Bash "$(bash_call 'gh pr merge 5 --squash')" '{}' refuse
   judged check-work-names-merge.sh    Bash "$(bash_call 'gh pr merge 5 --squash')" '{}' refuse

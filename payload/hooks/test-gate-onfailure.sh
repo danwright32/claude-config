@@ -57,6 +57,7 @@ REFUSING=(
   design-score-gate.sh
   pr-review-gate.sh
   pr-review-push-gate.sh
+  review-before-pr-gate.sh
   require-changelog-tag.sh
   check-closing-merge.sh
   check-work-names-merge.sh

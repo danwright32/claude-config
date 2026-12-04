@@ -3772,6 +3772,55 @@ the finding was about. The other 10 did neither and stay unplaced. Each review r
 `across` and `past_end` in `placement=`, and the report counts them under how placed; a mark now only
 ever says neither, and the report's shape count reads the older marks.
 
+#### A pull request opens only once its branch's reviews are done (#4358)
+
+A fix for what a review finds, pushed after the pull request opened, starts every check again.
+Counted over 7 days of one Mac's session records (November 26 to December 3, 2026, 318 pull requests
+followed from `gh pr create` to merged): 234 had no push after they opened and took a median 23
+minutes to merge, and 84 had at least one and took a median 110. So the order is review, then the
+first push, then the opening, for every change, with no size below which a push may come first
+(Dan, 2026-12-03: "Review first for every change"). The orchestrate skill's section 5 runs in that
+order, a builder commits and hands back without pushing (`agent-rules.md`), and after it a push to
+an open pull request has two causes left: a failing check, or a base that moved.
+
+`review-before-pr-gate.sh` (PreToolUse on Bash, blocking, 60 seconds) holds `gh pr create` to that
+order (Dan, 2026-12-03: "Refuse"). It reads two reviews of the branch the pull request opens on,
+each from a record it does not write:
+
+- **The lessons review of the head.** It asks `lib/pr-review.sh check --gate push`, exactly as the
+  push gate does, then the read only `outcome` verb, which prints what the record holds (none,
+  running or finished; the finished review's status; seconds; deadline) and starts nothing. A
+  review that has not finished is STILL RUNNING, and one that did not exist is started. A finished
+  review whose findings no push or merge has read is FINDINGS UNREAD, shown with the findings and
+  their read key as the push gate words them. A review that ended as anything other than a review
+  (too large, failed, timed out) is neither case: the pull request is not held for it, the hook
+  says so, and the merge gate asks for it again.
+- **The review agents the session declared for the branch.** Nothing in an `Agent` call says which
+  branch it reviews (over 14 days of one Mac's records, 354 of 1,669 calls had "review" in their
+  description, builders of review work among them), so a reviewer's brief carries a line of its
+  own, `REVIEWS BRANCH: <branch>`, and `lib/review-agents.py` reads only that, from the session's
+  own transcript. An agent with no result yet, or launched in the background with no notice shown,
+  is STILL RUNNING. One whose notice is queued and not yet shown to the session is FINDINGS UNREAD.
+  One that ran in the foreground, whose notice was shown, or that a `TaskStop` naming its id
+  stopped, holds nothing.
+
+Which branch: the pull request's own, never the folder's. `--head` is resolved in a checkout of the
+repository the command names (`mt_review_checkout`, the merge gate's lookup), and with no `--head`
+the folder's branch is the one.
+
+What it cannot read it refuses as RECORD NOT READ, never as one of the two cases: a payload naming
+no transcript, a transcript that cannot be opened or holds a declared review on a line that will
+not parse, a launch in a shape it does not know, a repository with no checkout on this Mac, a
+branch that checkout does not hold, two openings in one command, a library missing beside it. A
+refusal says what to do next in the command's own words, and there is no override: an agent that
+will never report, because the session was restarted under it, is ended with `TaskStop` and its
+id, which the hook then reads as stopped.
+
+What it does not see, by construction: a reviewer dispatched without the line, a reviewer a
+subagent dispatched (its call is in the subagent's transcript), a reviewer sent a later message
+after it reported, findings that were shown and not fixed, and the session's own reading of the
+diff, which has no running state. Tests: `payload/hooks/test-review-before-pr-gate.sh`.
+
 #### Scoring the review itself
 
 `tools/review-score.py` (claude-config#1355) measures how good the review is, not whether it ran:
