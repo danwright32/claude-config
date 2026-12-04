@@ -54,7 +54,8 @@ run_tool "$TMPROOT/fast.json"
   && check "#4355 a run whose jobs all started at once says how long they waited, and warns of nothing" ok \
   || check "#4355 a run whose jobs all started at once says how long they waited, and warns of nothing" "rc=$rc: $out"
 
-# One part waited 95 seconds: a warning naming it, and the plain line too.
+# One part set by the fixture to wait 95 seconds, not measured: a warning naming it, and the plain
+# line too.
 jobs "$TMPROOT/slow.json" "$(job deal 0 2 20)" "$(job 'suites part 1' 21 23 400)" "$(job 'suites part 2' 21 116 480)" "$(job suite 481 482 null)"
 run_tool "$TMPROOT/slow.json"
 { [ "$rc" -eq 0 ] && grep -q '^::warning title=Jobs waited for a runner::' <<< "$out" && grep -q 'suites part 2 waited 95s' <<< "$out" \

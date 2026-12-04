@@ -532,7 +532,7 @@ part_run "$FX/twice.tsv" 2 2
 # #4355: the number of parts is worked out on each run from what the suites measured.
 # ---------------------------------------------------------------------------
 # A fixed four was eaten by the suites' growth: a run was back to 24 minutes a month after the split
-# (L315). HOOK_TESTS_DEAL=auto deals into as many parts as keep each under a target of measured
+# (measured 2026-12-03, L315). HOOK_TESTS_DEAL=auto deals into as many parts as keep each under a target of measured
 # seconds (HOOK_TESTS_DEAL_PART_SECONDS), never more than a cap (HOOK_TESTS_DEAL_MAX_PARTS), and the
 # line it prints says which of the three held: every part within the target, the cap, or one suite
 # that alone takes longer than the target, which no number of parts can bring under it.
@@ -549,7 +549,8 @@ auto_shape(){ # auto_shape -> "parts=<1 2 ..> max=<s> lines=<n> suites=<n>"
       for (k in load) n++; if (n != i - 1) p = p " and parts out of order"
       printf "parts=%s max=%d lines=%d suites=%d", p, m, lines, u }'
 }
-# a=100 b=60 c=50 d=10, 220 seconds: under a 120 second target two parts carry 110 each.
+# The fixture's costs, set above and not measured: a=100 b=60 c=50 d=10, 220 in all. Under a target
+# of 120 two parts carry 110 each.
 auto_deal "$FX/store" 120 8
 [ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 max=110 lines=4 suites=4" ] && grep -q 'within the 120s target' <<< "$auto_said" \
   && check "#4355 the parts are as many as keep each within the target of measured seconds, and every suite is in one" ok \
@@ -567,7 +568,7 @@ auto_deal "$FX/store" 70 2
 [ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 max=110 lines=4 suites=4" ] && grep -q 'AT THE CAP of 2 parts' <<< "$auto_said" \
   && check "#4355 a deal never uses more parts than the cap, and says when the cap held it over the target" ok \
   || check "#4355 a deal never uses more parts than the cap, and says when the cap held it over the target" "rc=$auto_rc, $(auto_shape): $auto_said"
-# Under 70 with room for eight: a's 100 seconds is a part of its own, and over the target however
+# Under 70 with room for eight: a's 100, set in the fixture, is a part of its own, and over the target however
 # many parts there are, so the deal stops at four and names it as the floor.
 auto_deal "$FX/store" 70 8
 [ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 max=100 lines=4 suites=4" ] && grep -q 't/test-a.sh alone takes 100s' <<< "$auto_said" \
