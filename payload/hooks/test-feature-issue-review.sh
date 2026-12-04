@@ -1094,6 +1094,18 @@ k_calls="$(grep -c . "$GIT_COUNT" 2>/dev/null || true)"
   || check "#4357 a review keys each record's folder once, not once per read" "git ran ${k_calls:-0} times for $k_n folders"
 rm -f "$CLAUDE_ISSUE_SPOOL_DIR/0000000000aa.jsonl"
 
+# And the keys worked out once still reach every file the project's records sit in: a finding written
+# from the project's folder under another key, as an agent's record is, is in the review's findings.
+O_PROJ="$(mktemp -d "$WORK/otherkey.XXXXXX")"
+O_MARK="a finding written from this project under another key"
+printf '{"status":"found","findings":["%s"],"cwd":"%s","ts":"2026-12-03T00:00:00Z","agent":"x"}\n' "$O_MARK" "$O_PROJ" \
+  > "$CLAUDE_ISSUE_SPOOL_DIR/0000000000bb.jsonl"
+o_file="$(named_in "$(reason_of "$(timed_review "$O_PROJ" s4357other 2>/dev/null)")")"
+grep -qF "$O_MARK" "$o_file" 2>/dev/null \
+  && check "#4357 a review still shows a finding the project wrote under another key" ok \
+  || check "#4357 a review still shows a finding the project wrote under another key" "file=[$o_file]"
+rm -f "$CLAUDE_ISSUE_SPOOL_DIR/0000000000bb.jsonl"
+
 # The open issue lookup never takes more than the time the review has left. Measured against the
 # same review with a gh that answers at once, so the load on the Mac cancels out.
 D_PROJ="$(mktemp -d "$WORK/deadline.XXXXXX")"
