@@ -17,17 +17,19 @@ so the orchestrate skill puts that line in every reviewer's brief. An agent whos
 such line is not seen here.
 
 How a brief's lines are read:
-  A line that BEGINS with the label is an attempt at the line. It is written by a model, so it is
-    read past the marks one puts around it: letter case, backticks, quotes, bold marks, a list,
-    quote or heading mark in front, a full stop after the branch, `origin/` or `refs/heads/` in
-    front of it, and a near form of the label's first word (REVIEW BRANCH, REVIEWING BRANCH,
-    REVIEWS_BRANCH), which at a line's start is plainly the label.
+  A line that BEGINS with the label is an attempt at the line where a colon follows the label or
+    the label is written in capitals. It is written by a model, so it is read past the marks one
+    puts around it: letter case (with a colon), backticks, quotes, bold marks, a list, quote or
+    heading mark in front, a full stop after the branch, `origin/` or `refs/heads/` in front of
+    it, and a near form of the label's first word (REVIEW BRANCH, REVIEWING BRANCH,
+    REVIEWS_BRANCH).
   An attempt that names one branch declares a review of it. One that names none or more than one
-    (words after the branch, a placeholder in angle brackets, no colon) cannot be read as a review
-    of any branch or of none, so while that agent has not reported the record is unreadable,
-    whatever branch is asked about.
+    (words after the branch, a placeholder in angle brackets, capitals and no colon) cannot be
+    read as a review of any branch or of none, so while that agent has not reported the record is
+    unreadable, whatever branch is asked about.
   The words anywhere else in a line are prose about the line, or ordinary English, and are not
-    read. One exception, which can only ever hold one branch: REVIEWS BRANCH in capitals, a colon
+    read, and neither are they at a line's start with no colon after them and not in capitals
+    ("Review branch feat/x against main and report." is a sentence). One exception, which can only ever hold one branch: REVIEWS BRANCH in capitals, a colon
     and a name, inside a sentence, is read as a review of that name. It never makes a brief
     unreadable.
 
@@ -98,9 +100,11 @@ HELD, UNREADABLE = 3, 4
 WORDS_RAW = re.compile(rb"review(?:s|ing)?(?:[ *_`]|\\t)*branch")
 MARKS = re.compile("[`*\"'‘’“”]")
 FRONT = re.compile(r"^(?:[>\-+•#][ \t]*|\d+[.)][ \t]+)+")
-# A line that begins with the label, read after MARKS and FRONT are taken off: an attempt at the
-# line. LABEL is the attempt that reads, with what it names.
-ATTEMPT = re.compile(r"(?i)^(?:reviews?|reviewing)[ \t_]+branch(?=[ \t_:]|$)")
+# A line that begins with the label, read after MARKS and FRONT are taken off, is an attempt at
+# the line where a colon follows the label, in any letter case, or the label is in capitals.
+# Without either it is a sentence that begins with those words ("Review branch names for typos").
+# LABEL is the attempt that reads, with what it names.
+ATTEMPT = re.compile(r"(?i:^(?:reviews?|reviewing)[ \t_]+branch[ \t_]*:)|^(?:REVIEWS?|REVIEWING)[ \t_]+BRANCH(?=[ \t_:]|$)")
 LABEL = re.compile(r"(?i)^(?:reviews?|reviewing)[ \t_]+branch[ \t_]*:(?:[ \t]|__(?=[ \t]))*(\S+)$")
 # The label in capitals, a colon and a word, anywhere in a line that does not begin with the label.
 INSIDE = re.compile(r"(?<![A-Za-z0-9])REVIEWS[ \t_]+BRANCH[ \t_]*:[ \t_]*(\S+)")
@@ -484,7 +488,7 @@ def judge(path, branch, call=None, agent=None):
                 waits = "it was sent another message after it had finished and has not reported since. Wait for its report, then run this gh pr create again. "
             else:
                 waits = "it has not reported. Wait for its report, then run this gh pr create again. "
-            unreadable("the brief of the agent \"%s\" has a line that begins with the words REVIEWS BRANCH, or a near spelling of them, and does not read as REVIEWS BRANCH: <branch>, naming one branch with nothing after it, so whether it reviews %s cannot be told, and %s%s"
+            unreadable("the brief of the agent \"%s\" has a line that begins with the label REVIEWS BRANCH or a near spelling of it, in capitals or with a colon after it, and does not read as REVIEWS BRANCH: <branch>, naming one branch with nothing after it, so whether it reviews %s cannot be told, and %s%s"
                        % (review["description"], branch, waits, way_out))
         if state == "odd":
             unreadable("the launch of the review agent \"%s\" is recorded in the session's transcript %s in a shape this gate does not know, so whether it is still running cannot be told. Wait for its report, then run this gh pr create again. %s"

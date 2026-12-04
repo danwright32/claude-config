@@ -478,7 +478,11 @@ REVIEWS BRANCH feat/sync
 REVIEWS BRANCH:
 ## REVIEWS BRANCH
 - **REVIEW BRANCH:** <branch>
-Reviewing branch feat/sync against main.
+REVIEW BRANCH feat/sync
+REVIEWING BRANCH feat/sync against main.
+reviews branch:
+Review branch: feat/sync and feat/y
+- **Reviewing branch:**
 UNCLEAR
 vague_brief "REVIEWS BRANCH: <branch>"
 tx queued "$TX" toolu_U1; tx shown "$TX" toolu_U1
@@ -490,7 +494,9 @@ fire "$REPO" "$CREATE"
 check_eq "N1 nor does one that was stopped" "0" "$rc"
 
 # N1. The words anywhere else in a line are prose about the line, or ordinary English, and are not
-# read: a brief that only talks about the line holds no opening, of this branch or another.
+# read: a brief that only talks about the line holds no opening, of this branch or another. Nor
+# are they read at a line's start where no colon follows the label and it is not in capitals:
+# that is a sentence that happens to begin with them.
 while IFS= read -r spelled; do
   [ -n "$spelled" ] || continue
   vague_brief "$spelled"
@@ -507,6 +513,13 @@ The reviewer reviews branches one at a time.
 Then it reviews branch: feat/sync
 A finding said the REVIEW BRANCH: feat/sync spelling passed in silence.
 Reviews branches one at a time.
+Reviewing branch feat/sync against main.
+Review branch feat/sync against main and report.
+Reviewing branch protection rules is out of scope.
+Review branch names for typos before you finish.
+- Review branch coverage in the report.
+Reviews Branch feat/sync
+Review branch feat/sync against main: report what you find.
 PROSE
 
 # N1. The one exception: the label in capitals, a colon and a name inside a sentence is read as a

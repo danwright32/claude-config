@@ -3804,13 +3804,15 @@ each from a record it does not write:
   branch it reviews (over 14 days of one Mac's records, 354 of 1,669 calls had "review" in their
   description, builders of review work among them), so a reviewer's brief carries a line of its
   own, `REVIEWS BRANCH: <branch>`, and `lib/review-agents.py` reads only that, from the session's
-  own transcript. A line is an attempt at that line only where it BEGINS with the label. It is
-  written by a model, so it is read past the marks one puts around it: letter case, backticks,
-  quotes, bold marks, a list, quote or heading mark in front, a full stop after the branch,
-  `origin/` or `refs/heads/` in front of it, and a near form of the label's first word (`REVIEW
-  BRANCH`, `REVIEWING BRANCH`, `REVIEWS_BRANCH`). The words anywhere else in a line are prose about
-  the line, or ordinary English, and are not read, with one exception that can only ever hold one
-  branch: `REVIEWS BRANCH` in capitals, a colon and a name inside a sentence is read as a review
+  own transcript. A line is an attempt at that line only where it BEGINS with the label and
+  either a colon follows the label or the label is written in capitals. It is written by a model,
+  so it is read past the marks one puts around it: letter case (where the colon is there),
+  backticks, quotes, bold marks, a list, quote or heading mark in front, a full stop after the
+  branch, `origin/` or `refs/heads/` in front of it, and a near form of the label's first word
+  (`REVIEW BRANCH`, `REVIEWING BRANCH`, `REVIEWS_BRANCH`). The words anywhere else in a line are
+  prose about the line, or ordinary English, and are not read, and neither is a line that begins
+  with them in ordinary letters with no colon after them (`Review branch feat/x against main and
+  report.` is a sentence), with one exception that can only ever hold one branch: `REVIEWS BRANCH` in capitals, a colon and a name inside a sentence is read as a review
   of that name. An agent with no result yet, or launched in the background with no notice shown,
   is STILL RUNNING. One whose notice is queued and not yet shown to the session is FINDINGS
   UNREAD, which for an agent means only that: a report shown and not acted on holds nothing. One
@@ -3858,7 +3860,8 @@ hold the call being judged (an empty file, or another session's record; a subage
 looked for in the agent's own record beside it, and a call not yet written is waited for, about a
 second and a half), or that holds a declared review on a line that will not parse, an agent not
 yet reported whose brief has a line that begins with the label and names no one branch (words
-after the branch, a placeholder in angle brackets, no colon), a launch in a shape it does not
+after the branch, a placeholder in angle brackets, the label in capitals with no colon), a launch
+in a shape it does not
 know, a repository with no checkout on this Mac, a branch that checkout does not hold (where the
 command wrote it as something the shell expands, the refusal says to write the name out), git
 missing, two openings in one command, a library missing beside it. With a library or both of jq
