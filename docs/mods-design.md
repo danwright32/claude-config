@@ -9337,6 +9337,13 @@ edits as little as it can of anybody else's.
   `logged` a line of another file, `readRecords` reads one back, and `failed` keeps and says the
   mod's own failure. A new kind of line needs no change there. A new file or a change to what
   every line carries does, and so does a new format version.
+- **`hooks/step.ts` is the only way a hook says its own failure (#4344).** A step that can fail
+  is run by `step`, which hands back its value or the line it said, and never throws; a failure
+  found without a throw is said by `fault`. Only step.ts and records.ts call `failed`, and
+  `tests/test-bigger-is-better-steps.sh` fails on any other file that does.
+- **`hooks/programs.ts` is the only way to start a program (#4344).** A new git or gh call goes
+  through step.ts's `ran`, never the engine's process call, and
+  `tests/test-bigger-is-better-programs.sh` fails on one that does not.
 - **`hooks/feature.ts`** holds the names the mod is said by and what a feature's function is
   handed. **`types/index.d.ts`** holds the state the mod keeps, one key to a line.
 - **The test helpers take new cases by adding.** `tests/world.ts` gets a new stand in or a new
@@ -9651,6 +9658,53 @@ installed on both Macs. What is live after this part:
   against a named list (the two version offer, owner #4364; each picker not moved yet with the
   issue that moves it), and fails on a line not listed, a listed one gone, and any write of
   format 4 or of the record beside a result.
+
+### One step helper and one program runner (#4344, with #4407's deeper fix), built 2026-12-04
+
+Dan picked "Bigger: one shared step (Recommended)" for #4344 and "Bigger, built with #4344
+(Recommended)" for #4407, both on 2026-12-04. Before it, each hook caught its own failures its own
+way: gh that could not be started ended the judging of a Bash call, one checkout whose reading
+failed ended the readings of the others, a turn end that failed said nothing, a merge was sized
+from a reading taken before it ran, and a merge behind a folder mod-kit could not follow was read
+in the session's folder.
+
+- **`hooks/step.ts`.** `step($, doing, so, work)` runs one step and hands back its value, or the
+  line it said for the failure and the failure itself. It never throws, so the step after it
+  runs. `fault` says a failure found without a throw (a reading that came back with a part it
+  could not read, a hook cut short). `so` may be a function, read once the step has failed, for a
+  step whose work undoes part of itself before it throws (a cover, a release, a result): the undo
+  runs first and the line names what it left. Every hook converts to it but `hooks/agents.ts`,
+  which #4331 rewrites and which is converted once that is in main;
+  `tests/test-bigger-is-better-steps.sh` lists it as the one file still to convert, and fails once
+  it no longer needs listing.
+- **What the step scan holds, and what it cannot.** It fails on a call or import of `failed`
+  outside step.ts and records.ts, and on a catch that hands its error to `fault`, or to `step` on
+  the same line. It cannot see a catch that says nothing at all: the route a failure is said by is
+  held, not that every failure is said.
+- **`hooks/programs.ts`.** `started` is the one call of the engine's process call. A folder that
+  is gone is never started in: given a folder to fall back to, the program runs there, and
+  step.ts's `ran` logs `folder-gone` once a session for that folder; with none it throws
+  `FolderGone`, said once a session for that folder and kept in `errors.jsonl` each time. The
+  read of a pull request around a merge falls back to the main working tree of the checkout the
+  merge ran in, so a worktree removed by the merge is still sized. The watcher's own read of a
+  merge it waits on keeps #4415's way: run from `/` with `--repo`. A program the engine cannot start by name is looked for the way the
+  Bash tool finds one, in the PATH of the newest shell snapshot under `~/.claude/shell-snapshots`,
+  and started by that path for the rest of the session (`programsFound` in `$.state`). Where that
+  finds none either, the failure names both.
+- **What each fallback gets wrong.** The program found from the snapshot is the real one, never
+  the work names wrapper the Bash tool puts first on its PATH (`hooks/bin/gh`); the guard only
+  reads (`gh pr view`, `gh pr list`, `gh auth token`), which the wrapper does not judge. The pull
+  request read in the main working tree in place of a worktree that is gone answers for the same
+  repository, unless that main working tree's gh default repository was set to another one by
+  hand, which the mod cannot see. No git question about a working tree's own files falls back.
+- **Where gh is found, measured on the work MacBook.** A session started from a terminal and a
+  background session started from one both had `/opt/homebrew/bin` (gh) on the engine's own PATH,
+  as did every launchd job's plist. The desktop app is not installed on that Mac, so a session it
+  starts was not measured; launchd's own PATH for an app, unset, has no gh on it.
+- **The merge is sized only once GitHub says it merged.** The pull request is read again after
+  the command has returned, and a state other than `MERGED` is logged as `merge-unsized` and not
+  sized. A merge whose folder mod-kit cannot follow is logged `merge-unread` with why
+  `unfollowed-folder`, never read in the session's folder.
 
 ## Not design decisions
 

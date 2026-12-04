@@ -474,6 +474,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     statusFailsIn?: string[]
     // A merge command that runs merges the pull request it names; without this one leaves it as it was, as a merge that failed does.
     mergesLand?: boolean
+    // Folders a merge command removes as it runs, as a merge helper that cleans up its worktree does.
+    goneOnMerge?: string[]
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
   const isGone = (path: string) => (tctl.gone ?? []).some(g => path === g || path.startsWith(`${g}/`))
   // Each path the exempt pairings file was read at, in order.
@@ -724,6 +726,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const merging = /\bgh pr merge ([0-9]+)\b/.exec(command)
       const pr = merging === null ? undefined : tctl.prs[merging[1] as string]
       if (tctl.mergesLand === true && pr !== undefined && typeof pr !== 'string' && !/--auto\b/.test(command)) tctl.prs[merging?.[1] as string] = { ...pr, state: 'MERGED' }
+      if (merging !== null && tctl.goneOnMerge !== undefined) tctl.gone = [...(tctl.gone ?? []), ...tctl.goneOnMerge]
       return undefined
     },
     storeGet,

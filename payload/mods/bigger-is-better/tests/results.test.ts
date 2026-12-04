@@ -1013,6 +1013,25 @@ test('R30: a merge command that ran and did not merge is not sized, and the merg
   expect(of(w.decisions(), 'grew')).toHaveLength(1)
 })
 
+test('a merge whose worktree is gone once the command has returned is sized from the main working tree, and the gone folder is logged once', KIT, async ($, on) => {
+  const w = treeWorld($, on)
+  const WT = '/w/app-wt'
+  w.trees[APP] = onBranch('main')
+  w.trees[WT] = onBranch(BRANCH, [12], { gitdir: `${APP}/.git/worktrees/app-wt` })
+  await start($, w)
+  await built($, w, HUNDRED, 'o1', 'Bigger (Recommended)', `${WT}/src/export.ts`)
+  expect((await tool($, RESULT, { offer: 'o1', path: `${WT}/src/export.ts`, ...ONE_TEN })).deny).toBeUndefined()
+  w.tctl.prs['34'] = pr({ additions: 1200, deletions: 61 })
+  w.tctl.mergesLand = true
+  w.tctl.goneOnMerge = [WT]
+  const there = `( cd ${WT} && exec gh pr merge 34 --squash )`
+  w.tctl.pipeline[there] = [{ words: ['gh', 'pr', 'merge', '34', '--squash'], folder: WT }]
+  expect(await merge($, w, there)).toEqual(RAN)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  expect(of(w.events(), 'merge-size')).toMatchObject([{ offer: 'o1', pr: 34, counted: { files: 1, lines: 1261 } }])
+  expect(of(w.events(), 'folder-gone')).toMatchObject([{ folder: WT, program: 'gh', instead: APP }])
+})
+
 test('R30: a merge command that only queues the merge is not sized', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)

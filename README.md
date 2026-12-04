@@ -14269,6 +14269,16 @@ that is not an absolute path is refused, never resolved): `decisions.jsonl`, nev
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
+Every step of a hook that can fail (the reading of one checkout, one merge, the turn end's
+reading of what is owed) runs through `hooks/step.ts`, which keeps the failure in `errors.jsonl`
+and says it to Dan as the guard's own, and a step that fails stops no other. Every program the
+mod starts (git, gh, its own scripts) is started by `hooks/programs.ts`, never in a folder that
+is gone: a pull request is read from the main working tree instead (logged once as
+`folder-gone`), and anything with nowhere else to run is the guard's own failure, said once a
+session for that folder. A gh or git the engine cannot start is started where the Bash tool's
+shell finds it.
+`tests/test-bigger-is-better-steps.sh` and `tests/test-bigger-is-better-programs.sh` fail on a
+step or a program run any other way (#4344).
 Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
 `mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, the offer Dan
 picked a version on, or an exemption, and the mod draws the line he sees. The builder, whose
