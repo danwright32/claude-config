@@ -1130,6 +1130,24 @@ check "unsent report: as findings unread for the one not shown" "FINDINGS UNREAD
 tx reshown "$TX" toolu_R1 -
 fire "$REPO" "$CREATE"
 check_eq "unsent report: and passes once it is shown too" "0" "$rc"
+# A second report queued with no message behind it, while every counted run already has a report
+# waiting, is another run's: the showing of one leaves the other unread.
+reported_review; tx requeued "$TX" toolu_R1 -; tx requeued "$TX" toolu_R1 - failed; tx reshown "$TX" toolu_R1 -
+fire "$REPO" "$CREATE"
+check_eq "unsent report: with two queued and no message behind either, one shown leaves the opening held" "2" "$rc"
+check "unsent report: the one not shown is findings unread" "FINDINGS UNREAD: the review agent" "$err"
+tx reshown "$TX" toolu_R1 - failed
+fire "$REPO" "$CREATE"
+check_eq "unsent report: the second of the two shown ends the hold" "0" "$rc"
+check_eq "unsent report: in silence after both were shown" "" "$out$err"
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
+tx requeued "$TX" toolu_R1 1; tx requeued "$TX" toolu_R1 -; tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "unsent report: one queued beside the report of a run a message started is not passed when that run's report is shown" "2" "$rc"
+check "unsent report: it is findings unread, not sent another message" "FINDINGS UNREAD: the review agent" "$err"
+tx reshown "$TX" toolu_R1 -
+fire "$REPO" "$CREATE"
+check_eq "unsent report: and it shown ends the hold" "0" "$rc"
 # The notice of a stop never ends a run whose report is queued and not shown.
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1
 tx requeued "$TX" toolu_R1 - stopped; tx reshown "$TX" toolu_R1 - stopped

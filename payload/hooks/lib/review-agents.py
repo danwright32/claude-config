@@ -108,7 +108,12 @@ call's first run over (settled, stopped, or its own report still queued), is the
 this record did not see start. It is counted as a run of its own with its report waiting, so the
 call holds as unread until that report is shown (counted on 2026-12-04 over 14 days of one Mac's
 session records with every Agent call followed: 25 such reports on 23 calls, each shown later in
-the same record). The notice of a stop never ends a run whose report is queued and not shown.
+the same record). So is one queued while every counted run already has a report waiting: it is
+another run's, so the showing of one report leaves the other unread (counted the same day over
+10,422 records: 1 such report, not the text of one already queued, and of 13 reports naming their
+task only that were enqueued on two or more queue lines none was shown on fewer lines than that,
+the one shape this count could not get out of). The notice of a stop never ends a run whose
+report is queued and not shown.
 
 A stop is read from TaskStop's ANSWER, never from the call alone: a TaskStop not yet answered, or
 answered with any other error (a hook refused it), stopped nothing and ends nothing. TaskStop takes
@@ -496,7 +501,12 @@ class Reader:
                         review["reports"] += 1
                         review["later"] += 1
                     else:
-                        review["waiting"] = min(review["runs"], review["waiting"] + 1)
+                        # One queued while every counted run already has a report waiting is
+                        # another run's, which this record did not see start: it is counted, so
+                        # the showing of one leaves the other unread.
+                        if review["waiting"] >= review["runs"]:
+                            review["runs"] += 1
+                        review["waiting"] += 1
                         review["requeued"] = entry.get("timestamp")
                 elif queued and i not in first and state_of(review) in ("settled", "stopped", "unread"):
                     # A report naming the agent, queued with no run a send started open and the
