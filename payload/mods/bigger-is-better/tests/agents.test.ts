@@ -756,6 +756,86 @@ test('R8: one urgent patch is dispatched for one issue: the same question for an
   expect(dispatchesKept(w).map(d => d.issue)).toEqual([18])
 })
 
+// ---- A dispatched agent's merge, judged as the main session's own ----
+
+const AGENT_BRANCH = 'worktree-agent-a1'
+const HOUR = 60 * 60 * 1000
+const turnEnd = async ($: T$, w: TW) => {
+  const r = (await ($ as unknown as { classic: { Stop: (e: never) => Promise<unknown> } }).classic.Stop({ hook_event_name: 'Stop', stop_hook_active: false } as never)) as { block?: string }
+  await w.clock.settle()
+  return r
+}
+/** An urgent patch declared in this session, dispatched for issue 18, and claimed by the agent. */
+const urgentBuilt = async ($: T$) => {
+  await declared($)
+  expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeUndefined()
+  expect((await tool($, CLAIM, { issue: 18, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
+}
+
+test('R8: the deeper fix comes due when the guard sees the agent branch that built the urgent patch merge', KIT, async ($, on) => {
+  const w = await app($, on)
+  await urgentBuilt($)
+  await turnEnd($, w)
+  expect(owedKept(w)[0]?.due).toBeUndefined()
+  w.tctl.prs['31'] = { number: 31, state: 'MERGED', headRefName: AGENT_BRANCH, closingIssuesReferences: [] }
+  await w.call($, 'Bash', { command: 'gh pr merge 31 --squash' })
+  const r = await turnEnd($, w)
+  expect(owedKept(w)[0]).toMatchObject({ kind: 'urgent', id: 't1', due: { by: 'merged', pr: 31 } })
+  expect(r.block).toContain('owes Dan 1 question')
+})
+
+test('R8: the deeper fix comes due when GitHub says the agent branch that built the urgent patch merged, though the guard never saw the merge', KIT, async ($, on) => {
+  const w = await app($, on)
+  await urgentBuilt($)
+  w.tctl.lists[AGENT_BRANCH] = [{ number: 32, state: 'MERGED', mergedAt: new Date(Date.parse(String(owedKept(w)[0]?.at)) + HOUR).toISOString(), url: 'https://github.com/sam/app/pull/32' }]
+  await w.clock.advance(2 * HOUR)
+  w.tctl.session = 's2'
+  await start($, w)
+  expect(owedKept(w)[0]).toMatchObject({ kind: 'urgent', id: 't1', due: { by: 'merged', pr: 32 } })
+})
+
+test('R8: an agent branch merged for another job does not make the urgent patch due', KIT, async ($, on) => {
+  const w = await app($, on)
+  await urgentBuilt($)
+  // The same worktree branch is claimed again for another job, so its pass is no longer the patch's.
+  w.tctl.pairings = JSON.stringify({ v: 1, pairings: [ENTRY] })
+  expect((await tool($, DISPATCH, { issue: 18, pairing: UPKEEP, path: APP })).deny).toBeUndefined()
+  expect((await tool($, CLAIM, { issue: 18, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
+  w.tctl.prs['31'] = { number: 31, state: 'MERGED', headRefName: AGENT_BRANCH, closingIssuesReferences: [] }
+  await w.call($, 'Bash', { command: 'gh pr merge 31 --squash' })
+  await turnEnd($, w)
+  expect(owedKept(w)[0]?.due).toBeUndefined()
+})
+
+test('what an agent branch is built under is kept while its pass stands, at any age, and cleared out once the pass has ended and the record is old', KIT, async ($, on) => {
+  // A branch that names its issue keeps its pass past its session, so the pass outlives KEEP_DAYS.
+  const branch = '18-signin-patch'
+  const w = await app($, on, branch, [18])
+  await urgentBuilt($)
+  expect(w.kept('handed:')).toMatchObject([{ v: 1, subject: `${APP}@${branch}`, urgent: 't1', branch, lasting: true }])
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  w.tctl.session = 's2'
+  await start($, w)
+  expect(w.kept('handed:')).toHaveLength(1)
+  w.tctl.prs['31'] = { number: 31, state: 'MERGED', headRefName: branch, closingIssuesReferences: [] }
+  await w.call($, 'Bash', { command: 'gh pr merge 31 --squash' })
+  await w.clock.advance(2 * DAY)
+  w.tctl.session = 's3'
+  await start($, w)
+  expect(w.kept('handed:')).toEqual([])
+  expect(lines(w, 'dispatches-swept').at(-1)).toMatchObject({ handed: { removed: 1, kept: 0, unread: 0 } })
+})
+
+test('R9: a released job an agent built that grew past the version asked for is logged at its merge, as the main session own is', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await releasedAway($, w)
+  expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
+  expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
+  w.tctl.prs['34'] = { number: 34, state: 'OPEN', headRefName: AGENT_BRANCH, closingIssuesReferences: [], additions: 900, deletions: 0, changedFiles: 3, files: [{ path: 'src/report.ts', additions: 900, deletions: 0, changeType: 'MODIFIED' }] }
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(w.decisions().filter(l => l.kind === 'grew')).toMatchObject([{ offer: 'o1', picked: 'released', pr: 34, stated: { files: 2, lines: 40 }, counted: { files: 3, lines: 900 }, subject: `${APP}@${AGENT_BRANCH}` }])
+})
+
 const KEPT_1 = { v: 1, subject: 'issue:/w/app#15', issue: 15, at: '2026-12-02T15:00:00.000Z', session: 's1', headless: false, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', offer: 'o1' }
 const KEPT_2 = { ...KEPT_1, v: 2 }
 

@@ -37,6 +37,7 @@ import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick, type TwoVersions } from './offer-format-1.ts'
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
+import { handedOf } from './handed.ts'
 import { OFFER_FIRST, callFor, owe, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
 import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, type Answer, type Pass } from './passes.ts'
 import { DECISIONS, event, failed, headlessOf, logged } from './records.ts'
@@ -774,7 +775,8 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
 /** A job the store holds a live pass for, with the offer it is built under. */
 type Standing = { offer: string; picked: StoredPick | 'released'; subject: string; lasting: boolean }
 
-// A released job's pass names no offer, so its offer is read from the question its release left.
+// A released job's pass names no offer, so its offer is read from the question its release left,
+// or, for an agent's branch, from the record its claim kept beside the pass (handed.ts).
 async function standing($: EngineInterface): Promise<{ jobs: Standing[]; unread: number }> {
   const kept = await passesKept($, await $.store.keys())
   const jobs: Standing[] = []
@@ -784,7 +786,11 @@ async function standing($: EngineInterface): Promise<{ jobs: Standing[]; unread:
     if (p.kind === 'claimed' && p.offer !== undefined && p.picked !== undefined) jobs.push({ offer: p.offer, picked: p.picked, subject: p.subject, lasting: p.lasting })
     else if (p.kind === 'released') {
       released ??= await releasedFrom($)
-      const offer = released.get(p.subject)
+      let offer = released.get(p.subject)
+      if (offer === undefined && p.agent !== null) {
+        const h = await handedOf($, p.subject)
+        if (h?.at === p.at) offer = h.released
+      }
       if (offer !== undefined) jobs.push({ offer, picked: 'released', subject: p.subject, lasting: p.lasting })
     }
   }

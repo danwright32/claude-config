@@ -28,6 +28,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, type Owed } from './owed.ts'
+import { HANDED_FORMAT, HANDED_PREFIX, keepHanded, sweptHanded } from './handed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
 import { LIST_UNREAD, notExemptFact, notExemptSaid, pairingLine, underPickSaid } from './pairings.ts'
@@ -359,12 +360,14 @@ async function keepDispatch($: EngineInterface, next: Dispatch): Promise<{ kept:
  * The clearing out of dispatch records, at a session start where none has finished within
  * SWEEP_EVERY_MS: a record goes once it is KEEP_DAYS old. A record passes only agents of the
  * session that wrote it, and the decisions file keeps every dispatch, so nothing is lost with the
- * stored copy. What cannot be read is left where it is and counted. Never throws.
+ * stored copy. What cannot be read is left where it is and counted. The records an agent's claim
+ * keeps beside its pass (handed.ts) are cleared out at the same time. Never throws.
  */
 export async function sweptDispatches($: EngineInterface): Promise<void> {
   try {
-    const keys = (await $.store.keys()).filter(k => k.startsWith(DISPATCH_PREFIX))
-    if (!keys.length) return
+    const all = await $.store.keys()
+    const keys = all.filter(k => k.startsWith(DISPATCH_PREFIX))
+    if (!keys.length && !all.some(k => k.startsWith(HANDED_PREFIX))) return
     const now = await $.clock.now()
     const last: unknown = await $.store.get(DISPATCH_SWEPT_KEY)
     if (typeof last === 'number' && now >= last && now - last < SWEEP_EVERY_MS) return
@@ -379,9 +382,10 @@ export async function sweptDispatches($: EngineInterface): Promise<void> {
       if (now - Date.parse(read.dispatch.at) > KEEP_DAYS * DAY_MS && (await deleteAt($, key, r.version))) count.removed++
       else count.kept++
     }
+    const handed = await sweptHanded($, now, KEEP_DAYS * DAY_MS)
     // Written once the records have been gone through, so a clearing out that failed runs again at the next start.
     await $.store.set(DISPATCH_SWEPT_KEY, now)
-    await event($, 'dispatches-swept', { ...count, keepDays: KEEP_DAYS })
+    await event($, 'dispatches-swept', { ...count, keepDays: KEEP_DAYS, handed })
   } catch (err) {
     await failed($, 'clear out its dispatch records', 'no more of them were removed, and they stay until a later start clears them', err)
   }
@@ -618,6 +622,16 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
   const more = 'If the job turns out to need more than that, stop and hand back both versions to the main session in your report.'
   const start = { v: PASS_FORMAT, subject: subject.key, at: iso(now), session, headless, agent, lasting: subject.lasting, used: iso(now) } as const
   let kept: Awaited<ReturnType<typeof keepPass>>
+  // What the branch is built under, kept before the pass and at the pass's own time, so its merge is
+  // judged against it: a record whose pass was never kept, or was replaced, matches no pass.
+  const handedFailed = async (route: { released: string } | { urgent: string }): Promise<Answer | undefined> => {
+    try {
+      await keepHanded($, { v: HANDED_FORMAT, subject: subject.key, main: subject.main, branch: subject.branch, lasting: subject.lasting, session, at: start.at, ...route })
+      return undefined
+    } catch (err) {
+      return { deny: `${await failed($, `keep what ${subject.shown} is built under`, 'nothing was claimed', err)} Send the claim again, and if it fails again stop and say so in your report.` }
+    }
+  }
 
   if (d.offer !== undefined) {
     const id = d.offer
@@ -658,6 +672,8 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
     const r = await releasedHere($, id, 'claim', { agent, issue })
     if ('deny' in r || 'result' in r) return r
     const what = bare(r.stored.offer.asked.what)
+    const unkept = await handedFailed({ released: id })
+    if (unkept !== undefined) return unkept
     try {
       kept = await keepPass($, key, () => ({ ...start, kind: 'released', from: 'tool', kindOfWork: r.stored.offer.kindOfWork, whatItIsFor: r.stored.offer.whatItIsFor }))
     } catch (err) {
@@ -686,6 +702,8 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
     }
     if (o === undefined || o.kind !== 'urgent' || o.due !== undefined || o.answer !== undefined)
       return refused($, 'claim', 'urgent-done', `The dispatch for ${of} names the urgent patch under question ${id}, and that patch has merged, been settled with Dan, or is no longer kept. ${HAND_BACK} ${ROUTES_TOLD}`, { agent, issue, owed: id })
+    const unkept = await handedFailed({ urgent: id })
+    if (unkept !== undefined) return unkept
     try {
       kept = await keepPass($, key, was => ({
         ...start,

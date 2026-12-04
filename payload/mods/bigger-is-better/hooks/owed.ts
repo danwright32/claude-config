@@ -29,6 +29,7 @@ import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
 import { asked, askedPicker, labelShown, recordText, type Asked } from './asked.ts'
 import { BIGGER_IS_BETTER_OWED_SOURCE, biggerOwed } from './mod-kit/biggerisbetter.ts'
+import { handedUrgent, type Handed } from './handed.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { cutCall, cutOwn, cutWhy, type Caught } from './mod-kit/hold.ts'
 import { askFault, shownFault } from './mod-kit/shown.ts'
@@ -669,13 +670,24 @@ async function markDue($: EngineInterface, o: Owed, by: DueBy, pr: number | unde
   return next
 }
 
-// A waiting urgent question whose pass the guard ended at a merge it saw is due. Never throws.
+// Whether `p` is the pass the agent's urgent claim kept beside `h`: written at the record's own time,
+// as an urgent patch. A later claim on the same branch replaces the pass and fails both.
+const urgentPassOf = (p: Pass | undefined, h: Handed): boolean => p !== undefined && p.at === h.at && p.kind === 'exempt' && p.exempt?.reason === URGENT_REASON
+
+// A waiting urgent question whose pass the guard ended at a merge it saw is due: the pass of the
+// checkout that declared it, or of a branch an agent built it on, while that pass is still the one
+// the agent's claim kept beside its record. Never throws.
 async function passDue($: EngineInterface, o: Owed): Promise<Owed> {
   if (o.kind !== 'urgent' || o.due !== undefined || o.answer !== undefined) return o
   try {
+    const mergedSince = (p: Pass | undefined) => p?.ended?.why === 'merged' && Date.parse(p.ended.at) >= Date.parse(o.at)
     const pass = await passOf($, o.subject, o.lasting, o.session)
-    if (pass?.ended?.why !== 'merged' || Date.parse(pass.ended.at) < Date.parse(o.at)) return o
-    return await markDue($, o, 'merged', pass.ended.pr)
+    if (mergedSince(pass)) return await markDue($, o, 'merged', pass?.ended?.pr)
+    for (const h of await handedUrgent($, o.id)) {
+      const built = await passOf($, h.subject, h.lasting, h.session)
+      if (urgentPassOf(built, h) && mergedSince(built)) return await markDue($, o, 'merged', built?.ended?.pr)
+    }
+    return o
   } catch (err) {
     await failed($, `read whether the urgent patch for ${clip(o.shown)} merged`, 'the deeper fix after it is still waiting to be offered', err)
     return o
@@ -791,6 +803,19 @@ async function sought($: EngineInterface, asked: Owed): Promise<Owed> {
     for (const p of prs.filter(p => p.state === 'OPEN')) {
       const repo = typeof p.url === 'string' ? await $.modkit.linkRepo({ link: p.url }) : null
       if (repo !== null && (await isLive($, repo, p.number))) return await markDue($, o, 'live', p.number)
+    }
+    // A branch an agent built the patch on, while its pass is still the one the claim kept.
+    for (const h of await handedUrgent($, o.id)) {
+      if (h.branch === null || !urgentPassOf(await passOf($, h.subject, h.lasting, h.session), h)) continue
+      const b = await askAnyAccount(
+        (argv, env) => $.process.run(argv, { cwd: h.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),
+        ['pr', 'list', '--head', h.branch, '--state', 'all', '--json', 'number,state,mergedAt', '--limit', '20'],
+      )
+      if ('failures' in b) throw new Error(clip(b.failures[0]?.stderr.trim().split('\n')[0] || 'gh gave no reason'))
+      const built: unknown = JSON.parse(b.stdout)
+      if (!Array.isArray(built)) throw new Error("gh's answer does not read as a list of pull requests")
+      const landed = built.find((p: unknown) => isFields(p) && isCount(p.number) && p.state === 'MERGED' && isTime(p.mergedAt) && Date.parse(p.mergedAt) >= Date.parse(o.at)) as { number: number } | undefined
+      if (landed !== undefined) return await markDue($, o, 'merged', landed.number)
     }
     return o
   } catch (err) {
