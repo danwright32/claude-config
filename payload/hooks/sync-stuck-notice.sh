@@ -55,7 +55,9 @@
 #
 # IT ALSO CARRIES what issue-spool-session-end.sh could not say as a session ended: a marker that
 # hook leaves (lib/spool-end-marker.sh) is said here once, at the next prompt, and removed
-# (claude-config#1949). See the comment where it is taken.
+# (claude-config#1949). See the comment where it is taken. Likewise an end of turn issue review that
+# ran out of time leaves a file (lib/review-timeout-marker.sh), said once at that session's next
+# prompt, because Claude Code shows nothing when it stops waiting for the review.
 #
 # Env:
 #   SYNC_STUCK_NOTICE_AFTER     seconds a stretch must have lasted before it is said (default 3600)
@@ -148,6 +150,19 @@ case "$after" in
 esac
 now="${CLAUDE_SYNC_STUCK_NOW:-}"
 case "$now" in ''|*[!0-9]*) now="$(date +%s)" ;; esac
+
+# AN END OF TURN ISSUE REVIEW THAT RAN OUT OF TIME in this session (#4357). Claude Code stops waiting
+# for feature-issue-review.sh at its limit and shows nothing, so a turn end that started no review
+# looks like one with nothing to file. That hook keeps a file while it runs and removes it when it
+# ends in time (lib/review-timeout-marker.sh); one left behind is said here once and removed. With no
+# file this starts no process. Without the library nothing is checked, and nothing is said about it,
+# since the hook writing the file needs the same library and writes nothing without it.
+if . "$SSN_DIR/lib/review-timeout-marker.sh" 2>/dev/null; then
+  rtm_take "$session" "$now"
+  [ -n "$RTM_SAID" ] && SSN_NOTE="${SSN_NOTE:+$SSN_NOTE
+
+}$RTM_SAID"
+fi
 
 # The clones the automatic jobs run, from the plists that name them. The launch agents are the Mac's,
 # so they are read by claude-sync's own rule (claude-config#1470): SYNC_LAUNCHAGENTS when named, the
