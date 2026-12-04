@@ -10474,7 +10474,8 @@ beside each subagent transcript. Each request is counted once, by its message id
   platform's, not measured.
 - **LOSS.** Cached context lost between two requests of one transcript, by the pause before the
   later one (under 5 minutes, 5 to 60, over an hour) and by what changed in its `api-request`
-  record (model, cache length asked, tool list, system prompt, a compaction, or nothing). The cutoff
+  record (model, cache length asked, tool list, system prompt, another change to the request's
+  shape, a compaction, a request record missing on one side, or nothing). The cutoff
   for a lost pair is chosen from the measured spread of lost fractions and printed with it. The
   pause buckets are set by the tool, not measured.
 - **START.** The size of each part of a transcript's first request (system blocks, built in tools,
