@@ -8290,27 +8290,26 @@ measured and set by #4186.
   the checkout's `.claude` nor in the folder git keeps that checkout's HEAD in. The one file of
   git's own this leaves judged is the `.git` file at the root of a linked worktree, which no job
   has cause to write. A command is judged by the files mod-kit's `writes` names;
-  after a git command that can change the working tree, an inline program, or a script or tool
-  handed an argument, `git status --porcelain --untracked-files=no` is read and tracked changes
-  not already judged are logged as `unseen-change`. A first change with no pass writes one
+  after a command that may have changed a file the reader cannot name, the checkout is read with
+  git status and the changed and new files not already judged are logged as `unseen-change`, as
+  [the watcher reads what a command changed](#the-watcher-reads-what-a-command-changed-4206)
+  sets out. A first change with no pass writes one
   `would-have-held` line a session for a subject, a reason and a tool. When the watcher cannot
   judge a call it writes `unjudged` and says the guard's own failure to Dan, every time, and
   refuses nothing. On a Claude Code too old for the guard's passes each call still gets its
   `unjudged` line and Dan is told once a session. Its catch is mod-kit's `watchesOnly`.
 - **What the watcher does not see**, each probe recorded under
-  [what was measured](#what-was-measured-of-passes-and-the-watcher). A script handed no
-  argument (`bash ../change.sh` appended to a tracked file and nothing was logged): mod-kit's
-  reader reports a script or a tool only when it is handed an argument, so git status is not
-  read after it. A new file a script or program makes, since git status is read without
-  untracked files. Not measured: a subagent's write, a write through another server's tool
-  whose input names its file under a key not ending in `path`. A tool that names a path and
-  only reads it, and is not in the watcher's list of readers, is logged as a write. The first
-  two (a script handed no argument, and a new file a script makes) are closed by #4206, "Phase
-  12: The watcher sees every change a command makes", which lands before the refusal is turned
-  on (#4185). That is Dan's decision. Asked by picker on 2026-12-02 "The watcher misses a script
-  run with no file named, and a new file a script creates. When should those two gaps be
-  closed?", he chose "1.2 Own issue before phase 9 (Recommended)". Until #4206 lands neither is
-  seen.
+  [what was measured](#what-was-measured-of-passes-and-the-watcher). As #4179 built it, the
+  watcher saw neither a script handed no argument (`bash ../change.sh` appended to a tracked
+  file and nothing was logged) nor a new file a script or program makes. Both are closed by
+  #4206, "Phase 12: The watcher sees every change a command makes", which lands before the
+  refusal is turned on (#4185). That is Dan's decision. Asked by picker on 2026-12-02 "The
+  watcher misses a script run with no file named, and a new file a script creates. When should
+  those two gaps be closed?", he chose "1.2 Own issue before phase 9 (Recommended)". What is
+  read now, and what is still not seen, is under
+  [the watcher reads what a command changed](#the-watcher-reads-what-a-command-changed-4206).
+  A tool that names a path and only reads it, and is not in the watcher's list of readers, is
+  logged as a write.
 - **What ends a stored offer, so the store cannot fill.** At a session start, when the store
   holds an offer or a pass and no sweep has finished in the last day, `swept` removes a pass
   `KEEP_DAYS` days after it ended, a pass that does not last that many days after its last use,
@@ -8359,7 +8358,8 @@ sizes come from the mod's own test engine.
   `unjudged`. With `tidy` the same write logs nothing and adds no error.
 - **What the watcher did not see.** `bash ../change.sh`, a script handed no argument that
   appended to a tracked file, and `bash ../newfile.sh`, a script that made a new file: no line
-  for either.
+  for either. Each writes a line since #4206, as
+  [the later record](#what-was-measured-of-the-watchers-reading) shows.
 - **What `$.state` holds is one process's.** A probe mod read one state key with its version
   and wrote a mark at each hook. In one process a later hook read the mark an earlier one
   wrote. A second session read nothing, at version 0. The first session resumed in a new
@@ -8456,6 +8456,114 @@ change on, and #4182 adds the hold on a merge that grew past the version picked.
   `payload/mods/bigger-is-better/tests/live-run-4180.txt`. Not run in a real session: the
   clearing out of old records, which needs a clock `KEEP_DAYS` days on, and a dispatch another
   session recorded. Both are in `tests/agents.test.ts` only.
+
+### Urgent patches and work while Dan is away (#4181), built 2026-12-03
+
+`hooks/owed.ts` and `tests/owed.test.ts`. Two tools pass a job with no pick of Dan's, and each
+leaves a question the guard owes him. The question is the guard's: it words it, says when it is
+due, and records only his own choice.
+
+- **The question is stored first.** A record under `owed:<id>` (`Owed`, format 1, read field by
+  field by `readOwed`, by the reader of the format it names) is written over an empty key and
+  read back before any pass is written.
+  Where it cannot be kept the tool refuses and no pass is made. Where the pass then cannot be
+  kept, or a pass from Dan's own answer stands for the subject, the question is taken back. The
+  `owed` line goes into `decisions.jsonl` before the pass's own line.
+- **`mcp__bigger-is-better__urgent`** takes `broken` and `path`, for the main session only.
+  `broken` is one line of at least four words and at most 160 characters. The
+  pass is an exemption whose reason is `urgent patch`, a reason only this tool writes: the exempt
+  tool's schema does not offer it, and format 1's reader of a pass takes it, which unreads
+  nothing already stored. A branch already under Dan's pick is refused. Declared again for the
+  same subject in the same session, the one question is kept with the newer words.
+- **When the deeper fix comes due.** Never on the session's word. The question is due once the
+  subject's pass has ended as merged at or after the patch was declared (the watcher saw the
+  merge command and asked gh, "Passes and the watcher" above), or gh lists a pull request of the
+  branch as merged since the patch was declared, or lists one open that is it live's newest card
+  in this session calls live. gh is asked at a session start in that repository and, off the
+  turn end's own path, no more than once in ten minutes for a question and three questions at a
+  time; a start that asked counts toward the ten minutes. A patch on no branch, or one whose
+  branch never gets a pull request, never comes due by itself: it is listed as waiting at every
+  start, and the session can still ask its question so Dan can settle it.
+- **A checkout with no GitHub remote is said once.** A failure to ask gh is placed before it is
+  said. It is permanent where gh's own first words say the checkout has no remote it can ask
+  about ("no git remotes found", or "none of the git remotes configured for this repository
+  point to a known GitHub host"), or where git lists no remote for the checkout. Dan is then
+  shown one line for that question, and the question is rewritten under format 3, which is
+  format 1's urgent question with `remoteless`: when the line was shown and which of the two
+  causes it named. An `owed-remoteless` event follows. The line is shown before the question is
+  rewritten, so no question is marked for a line that was not shown; a rewrite the store does
+  not keep is the guard's own failure, said, and the line is said again the next time. From
+  then on the same failure says nothing for that question, in any session, and each start
+  lists the patch on a line of its own as one that will never come due by itself, with how to
+  settle it. gh is still asked on the same schedule: once it answers, the question goes back
+  to format 1 and waits on a merge like any other (`owed-remote-found`). Every other failure
+  is said as the guard's own failure each time it happens: a time out, a rate limit, words of
+  gh's the guard does not know, remotes git could not list, and gh not signed in where the
+  checkout has a remote. gh not signed in is not counted as permanent. gh answers it with exit
+  4 and the same words whatever the checkout's remotes are, so it says nothing about the
+  checkout, and one login ends it; where git lists no remote, the missing remote is the cause
+  whether gh is signed in or not. What gh and git answer in each case is recorded in
+  `payload/mods/bigger-is-better/tests/measured-4181-remotes.txt`. Format 2 is left unused
+  here: #4182 stores another kind of question under it. Dan's choice, 2026-12-03: "Keep all
+  but (e): say it once (Recommended)", quoted in the pull request for #4181.
+- **`mcp__bigger-is-better__release`** takes `offer` and `path`. It passes only where nobody can
+  answer, and reads that itself, in this order: the session start's interactive flag as
+  `hooks/records.ts` kept it (headless), then `scopeModes.isAsleep()`, then
+  `scopeModes.isAway()`. Scope modes not loaded reads as home and awake, and so does a scope
+  modes that throws, which also writes a `scope-unread` event. The offer must be this
+  session's, stored, and neither answered nor closed. The pass has kind `released` and carries
+  the offer's two labels; the `released` line names which reading said nobody could answer. A
+  release is never a pick: the stored offer stays pending, `claim` still refuses it, and the
+  question copies the offer's words so it outlives the stored offer's sweep.
+- **Who set the mode cannot be read from here.** The noun hands back a boolean and nothing about
+  who wrote the place. Scope modes itself takes the place only from a prompt that mod-kit's
+  `isDans` reads as Dan's (`payload/mods/scope-modes/`), so that rule is scope modes' to keep and
+  phase 9 (#4185) tests whether a session can get past it. The `released` line keeps what was
+  read (`absent`, `read`), so a release made under a mode a session set would be on record.
+- **The list at a session start.** `listed` runs under the sweep. It removes an answered question
+  `KEEP_DAYS` days after its answer and never an unanswered one. In an interactive session, awake
+  and home, it says to Dan what is due in this repository, what is still waiting on a merge,
+  and what has no GitHub remote.
+  Asleep, each due question goes to the morning report once (`scopeModes.sleepNote`). Away or
+  headless it says nothing and the next start says it. A record that does not read is the
+  guard's own failure, said, with the others still listed.
+- **The turn end hold.** A `classic.Stop` hook holds for a due question made by this session or
+  standing in its repository, only where the start said somebody is at the prompt and scope
+  modes says neither asleep nor away. It holds once for a question in a chain of turn ends
+  (`stop_hook_active`), and again in the next chain while the question is unanswered. A hold
+  from a hook beneath is kept and the guard's is added under it. The hook is this mod's one hook
+  on the turn's end, so a later feature that needs that event shares it. Claude Code's security
+  default sends `classic.Stop` past user tier mods, so the hold runs only while the managed
+  settings file is in place (`tools/sec-default-bypassed-hooks.tsv` is the list of such hooks).
+  Without it the list at each start still stands and no turn end is held. The hook's line on
+  that list is Dan's choice ("3.2 Approve the line", 2026-12-03, quoted in the pull request for
+  #4181). The hook's own block reads the sleep predicate (`scopeModes.isAsleep`) and hands that
+  reading to the code that decides the hold, so `tests/test-sleep-silence.sh` finds the hook
+  among the routes that consult it. Asleep, a due question is noted for the morning report and
+  nothing is held, and `tests/owed.test.ts` holds that on the reading of asleep alone, with a
+  scope modes that cannot say whether Dan is away.
+- **The question's picker.** Asked under `bigger-is-better-owed:<id>`, a source mod-kit's
+  `biggerOffer` does not read as an offer's, so picker manners and ask before saving treat it as
+  any other picker. The hook passes every other picker on untouched. Under its own source it
+  refuses a subagent, answers filled in, more than one question and any wording but its own,
+  handing back the exact input; an id that names no open question is refused with each question
+  that waits in this repository and its call. Only a label Dan chose in the dialog is recorded:
+  words he typed, an empty answer and a dialog that closed by itself record nothing, and the
+  question is still owed. His answer is written on the store's version and read back, then
+  logged as `owed-answered` with `chose` one of `patch`, `deeper`, `keep`, `bigger` or
+  `look-again`. "Build the deeper fix" and "Build the bigger one next" are each a new job that
+  gets an offer of its own; neither is counted as a pick of a version.
+- **Volume.** A question is written for each urgent patch and each release, so a handful a week
+  is expected; no rate is measured and no cap is built. An unanswered question is kept until
+  Dan answers it. `swept`'s count of the store's bytes does not include `owed:` records.
+- **Engine calls the pinned types do not know**, each reached by a cast:
+  `$.scopeModes.isAsleep`, `isAway` and `sleepNote`, `$.isItLive.verdict`, and
+  `stop_hook_active` on the `classic.Stop` event. Run on Claude Code 2.1.335 with only mod-kit
+  and this mod loaded: both nouns missing read as home, awake and not live, the turn end was
+  held once in a chain of two ends, and a headless start released. The nouns' answers with scope
+  modes and is it live loaded were run only against the tests' stand ins. The pull request for
+  #4181 holds the run. The store's versioned calls are phase three's, reached through
+  `storeRead`, `storeWrite` and `storeRemove` in `hooks/passes.ts`.
 
 ### What was measured on a Claude Code too old for the guard
 
@@ -8680,6 +8788,106 @@ one call carry its session and their times, never the call's own id, so two Arti
 at once in one session are not told apart. The order of the three lines in the file is the order
 the writes finished in; in the tests' engine the permission check runs inside the call's hand on, so
 a call's lines are `tool.call`, `tool.check`, `result` (`tests/artifact-shapes.test.ts`).
+
+### The watcher reads what a command changed (#4206)
+
+A command can change a file that mod-kit's write reader cannot name: a script, a tool, a program
+the reader has never heard of. After such a command the watcher reads the checkout the command
+ran in and logs what changed there. It records, and holds nothing. The code is `hooks/unseen.ts`,
+called from the watcher's judging of a command.
+
+- **Which commands are followed by a reading.** mod-kit's reader decides, and the mod keeps no
+  list of commands of its own. A git command is followed by a reading unless its verb is one of
+  git's reading verbs (`GIT_READS`). Every other command of the line, as `$.modkit.pipeline`
+  splits it, is put to `$.modkit.writes` again by itself: its own words, each quoted whole, with
+  one made up path as a last word, on the line after a program no reader knows (`ASKS`) handed
+  the same path. The reader reports a script or a tool only when it is handed an argument, which
+  is why the path is added. The command is followed by a reading when the reader answers a run for
+  it, a write it cannot name, or text it could not read. The line before it is the control: a
+  reader that answers no run for a program it cannot know has not read the text the way the mod
+  relies on, and then every command is followed by a reading. A command the reader reads as only
+  reading (`ls`, `cat file | grep word`, `git status`) is followed by none, and neither is a sum
+  the shell works out.
+- **What a reading is.** `git --no-optional-locks -C <root> status --porcelain -z
+  --untracked-files=all`, once for each checkout a command of the call ran in, with the time
+  limit every git call of the guard has (`GIT_MS`). `-z` gives each name as it is on disk and a
+  rename by where it went. `--untracked-files=all` names each new file, where git's default names
+  only the new folder. `--no-optional-locks` keeps git from writing the index, which
+  `tests/test-bigger-is-better-unseen.sh` holds byte for byte on a real checkout. A file git
+  ignores is not listed, and a file under the checkout's `.claude` is left out as it is for any
+  write.
+- **A change is recorded once.** What a reading listed is kept by subject under the state key
+  `listed`, for the `LISTED_SUBJECTS_MAX` subjects read last. It is written on the watcher's one
+  chain, a call after a call, so no two writers meet. A reading logs the files that are neither
+  judged already in this session nor in the subject's listing before it. So a file a pass covers
+  writes no line, a file logged once is not logged by the next command, and a command that
+  changes nothing logs nothing. One reading writes one `unseen-change` line: `count`, `made`
+  (how many of them are new files), `first`, the first five names, the agent, and `ms`. Under a
+  small edit exemption each file counts against the bar, with no lines.
+- **A checkout's first reading in a session** has no listing before it, so it logs every file git
+  lists that this session has not judged, a change made before the session among them, and
+  marks the line `first: true` so a reader of the log can leave such lines out. No reading is
+  made at a session's start to compare the first one with: a session's commands run in checkouts
+  it was not started in, so a start could not know which to read.
+- **A reading that cannot be made** writes `unjudged`, says the guard's own failure to Dan, takes
+  no file as seen and leaves the listing as it was, so the next reading starts from the same
+  place. That covers git failing, git still running at its time limit (Claude Code ends the
+  program and rejects the call, as the
+  [record](#what-was-measured-of-the-watchers-reading) has it), a list Claude Code cut short, and
+  more than `LISTED_MAX` changed and new files, where the line says to have git ignore what is
+  generated there.
+- **What it costs**, each figure from the
+  [record](#what-was-measured-of-the-watchers-reading): one reading took 11 to 24 ms at the
+  median on the checkouts of one Mac and 125 ms on a made up checkout of 50,000 tracked and
+  60,000 new files, after the call has returned. About a third of recorded Bash calls are
+  followed by one, where a quarter were.
+- **What is still not seen.** A script run with `.` or `source`, `python3 -m <module>` and
+  `awk -f <file>`, which mod-kit's reader reads as only reading. A change made by anything but a
+  command of this session (another session, an editor, a background job): it is logged at the
+  next reading as if the command before that reading had made it, and never if no reading
+  follows. A file changed again after it was logged, and a file changed and put back between two
+  readings. A change a script makes in a checkout other than the one it ran in. A file another
+  server's tool wrote under a key not ending in `path` is not judged at that call; it is logged
+  at the next reading. And the last commands of a headless session on a model that answers at
+  once: the session ends before they are judged, which is true of every line the watcher
+  writes.
+
+### What was measured of the watcher's reading
+
+Measured on Claude Code 2.1.335, on one Mac of 18 cores with other sessions building and testing
+on it, at a load average of 7 to 11. The figures are in
+`payload/mods/bigger-is-better/tests/measured-4206.txt` and the sessions' own lines in
+`payload/mods/bigger-is-better/tests/live-run-4206.txt`.
+
+- **One reading.** On nine real checkouts of 103 to 4,774 tracked files, nine readings each, the
+  mod's git call took 11 to 24 ms at the median and 27 ms at the most; the call it replaces took
+  11 to 15 ms at the median. On made up checkouts, nine readings each: 18 ms at the median with
+  5,000 tracked files and 100 new ones, 77 ms with 50,000 tracked and no new ones, 81 ms with
+  50,000 tracked and 5,000 new, and 125 ms (123 to 144) with 50,000 tracked and 60,000 new.
+- **How many commands.** Of 3,756 recorded Bash calls from the 400 newest transcripts of that
+  Mac, 1,011 (26.9%) were followed by a reading under the rule #4179 built and 1,260 (33.5%) are
+  under this one; no call lost its reading. Asking the reader about each command of a call took
+  0.07 ms at the median and 1.14 ms at the most.
+- **In real sessions**, headless, on a scripted stand-in model, each on a scratch repository
+  with no pass. `./gen.sh`, `bash ../change.sh` and `python3 gen.py` each wrote one
+  `unseen-change` line naming the files it changed and made, a new file by its own name; a
+  second `./gen.sh` and four commands that only read wrote none. A checkout changed before the
+  session wrote one line with `first: true` at its first reading. Four new files a script made
+  under a small edit exemption wrote `exemption-crossed`. A subagent's script wrote a line with
+  the subagent's id. NotebookEdit was judged at its call. Another server's tool that names its
+  file under `file` wrote nothing at its call, and its file was logged at the reading after the
+  next script. 6,000 new files wrote `unjudged` and an error at each of two readings. 4,990 new
+  files with 3,092,693 bytes of names were read whole and logged in one line 81 ms after the
+  call returned.
+- **A program still running at its time limit.** `$.process.run` rejected, with "aborted: still
+  running after 300ms" for a limit of 300 ms, 323 ms after it was called, and handed back
+  nothing the program had printed.
+- **A session that ends at once.** The same sessions with no wait between their calls, on a
+  stand-in model that answers in milliseconds, wrote one line among eight sessions whose
+  commands had all changed files: each ended before its last command was judged.
+- **Loading.** In the mod's test engine, an exported function that takes `$` and reads state by
+  a reference kept in a constant stopped the whole hooks module loading once no hook's code
+  called it.
 
 ## Not design decisions
 

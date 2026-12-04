@@ -19,6 +19,17 @@ export type BiggerIsBetterSubjects = Record<
  */
 export type BiggerIsBetterWatch = { held: string[]; seen: Record<string, string[]>; waiting: { root: string; args: string[]; pr: string; next: number; until: number }[] }
 /**
+ * What the owed feature keeps for its session: the questions a turn end was held for in the chain
+ * of turn ends now running (`held`), and when GitHub was last asked about each urgent patch not yet
+ * seen merged (`sought`), by the question's id.
+ */
+export type BiggerIsBetterOwed = { held: string[]; sought: Record<string, number> }
+/**
+ * The files the last reading of git status listed as changed or new this session, by subject, so
+ * the next reading judges only what it did not list.
+ */
+export type BiggerIsBetterListed = Record<string, string[]>
+/**
  * The id of the session that was told its Claude Code is too old for the guard; null until one was.
  * The line is said once to a session, and a session with another id is told again.
  */
@@ -31,6 +42,10 @@ declare module 'claude-code' {
       headless: BiggerIsBetterHeadless
       subjects: BiggerIsBetterSubjects
       watch: BiggerIsBetterWatch
+      owed: BiggerIsBetterOwed
+      // When this session's start asked GitHub about a question, by the question's id.
+      owedStart: Record<string, number>
+      listed: BiggerIsBetterListed
       tooOldTold: BiggerIsBetterTooOldTold
     }
   }

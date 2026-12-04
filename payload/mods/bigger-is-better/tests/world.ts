@@ -3,6 +3,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { APPEND_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { ASKS, PATH_HANDED } from '../hooks/unseen.ts'
 import { TWO } from './fixtures.ts'
 
 // The world the bigger is better guard's tests run in: mod-kit standing in, the mod's store, the
@@ -36,9 +37,10 @@ export const kit: { name: string; register: Register } = {
         gh: async input => (await ask('gh', input)) ?? undefined,
         mergeHelper: async input => (await ask('mergeHelper', input)) ?? undefined,
         repo: async input => ask('repo', input),
+        linkRepo: async input => ask('linkRepo', input),
         // The kit's other members each refuse by name, so a test fails loudly should the mod ask one.
         blocked: nope('blocked'), card: nope('card'), commands: nope('commands'),
-        goal: nope('goal'), ghRepo: nope('ghRepo'), linkRepo: nope('linkRepo'), pythonText: nope('pythonText'), login: nope('login'), account: nope('account'),
+        goal: nope('goal'), ghRepo: nope('ghRepo'), pythonText: nope('pythonText'), login: nope('login'), account: nope('account'),
         bandRow: nope('bandRow'), clearBandRow: nope('clearBandRow'), pane: nope('pane'), clearPane: nope('clearPane'),
         press: nope('press'), clickable: nope('clickable'), isDans: nope('isDans'), hold: nope('hold'), release: nope('release'),
       }
@@ -47,6 +49,42 @@ export const kit: { name: string; register: Register } = {
   },
 }
 export const KIT = { plugins: [kit] }
+
+// Scope modes and is it live, standing in as mod-kit does: each member asks the world through a
+// process a world that keeps checkouts answers (`__scope`, `__live`). A test run with KIT alone has
+// neither mod loaded.
+export const scope: { name: string; register: Register } = {
+  name: 'scope-modes',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const built = await next(e)
+      const ask = async (what: string, input: unknown = null) => {
+        const r = await built.process.run(['__scope', what, JSON.stringify(input)])
+        if (r.exitCode !== 0) throw new Error(r.stderr)
+        return JSON.parse(r.stdout)
+      }
+      const scopeModes = { isAway: async () => ask('isAway'), isAsleep: async () => ask('isAsleep'), sleepNote: async (note: unknown) => ask('sleepNote', note) }
+      return { ...built, scopeModes } as typeof built
+    })
+  },
+}
+export const live: { name: string; register: Register } = {
+  name: 'is-it-live',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const built = await next(e)
+      const isItLive = {
+        verdict: async (q: unknown) => {
+          const r = await built.process.run(['__live', 'verdict', JSON.stringify(q)])
+          if (r.exitCode !== 0) throw new Error(r.stderr)
+          return JSON.parse(r.stdout)
+        },
+      }
+      return { ...built, isItLive } as typeof built
+    })
+  },
+}
+export const KIT_SCOPE_LIVE = { plugins: [kit, scope, live] }
 
 export const HOME = `${'/Users'}/dan`
 export const DIR = `${HOME}/.claude-bigger-is-better`
@@ -119,6 +157,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     // One read of the mod's state answered late: the nth read of `key` from now (1 is the next) gets
     // what the state held when it was asked, and gets it only once `until` resolves.
     stateLate?: { key: string; nth: number; until: Promise<void> }
+    // What a hook beneath the mod answers a turn's end with, as another mod's hold would.
+    stopBlock?: string
     // The Claude Code this world says it is: left unset, one whose store answers with versions;
     // null, one that cannot say which it is.
     release?: string | null
@@ -170,6 +210,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     await late.until
     return held
   })
+  on('classic.Stop', () => (ctl.stopBlock !== undefined ? { block: ctl.stopBlock } : {}) as never)
   on('tool.call', async ($, e) => {
     const refused = ahead.call?.(e)
     if (refused !== undefined) return refused as never
@@ -328,7 +369,7 @@ export const onBranch = (branch: string, issues: number[] = [], over: Partial<Tr
   ...over,
 })
 
-type Asked = { command?: string; path?: string; words?: string[]; root?: string | null; remote?: string | null }
+type Asked = { command?: string; path?: string; words?: string[]; root?: string | null; remote?: string | null; link?: string }
 
 export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const trees: Record<string, Tree> = {}
@@ -368,9 +409,59 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     readsLeft?: number
     // Another writer's value, landing once on the key of the next conditional write the store keeps, right after that write.
     over?: { value: unknown }
-  } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [] }
+    // Where scope modes says Dan is and whether the Mac is asleep, the notes it took for the
+    // morning report, and its members failing. Asked only in a test run with the scope stand in.
+    place?: 'away'
+    asleep?: boolean
+    scopeFails?: boolean
+    // Only its away member fails, so a test can tell the reading of asleep from the reading of away.
+    awayFails?: boolean
+    notes: Record<string, unknown>[]
+    // The verdict of is it live's newest card for a pull request, by `owner/name#number`.
+    verdicts: Record<string, string>
+    // Keys beginning with this take a conditional write and do not keep it.
+    lost?: string
+    // What gh lists as the pull requests of a branch, by the branch.
+    lists: Record<string, Record<string, unknown>[] | string>
+    // The exit code gh fails a list of pull requests with, where it is not 1: 4 is gh not signed in.
+    listExit?: number
+    // git failing to list a checkout's remotes.
+    remotesFail?: boolean
+    // The programs mod-kit's write reader does not know: asked about a command of one, it answers a run.
+    notKnown?: string[]
+    // A write reader that marks no program at all, as a copy of mod-kit without that rule would.
+    readerMarksNone?: boolean
+    // git status failing with these words, and git status answered with its output cut short.
+    statusFails?: string
+    statusCut?: boolean
+    // git status still running at its time limit, which the engine ends by rejecting the run.
+    statusOutOfTime?: boolean
+  } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
   // `atVersion` counts the store's versioned reads and its writes and deletes sent on a condition.
   const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0, atVersion: 0 }
+  // What the write reader was asked about a command's program, by that program, and each git status as it was run.
+  const reads = { asked: [] as string[], status: [] as string[][] }
+  // What the reader answers when asked about one command handed a path: the program no reader
+  // knows always as a run, and the command's own program as one where the test says so.
+  const askedAnswer = (command: string) => {
+    const program = (/^'((?:[^']|'\\'')*)'/.exec(command.split('\n')[1] ?? '')?.[1] ?? '').replace(/'\\''/g, "'")
+    reads.asked.push(program)
+    const run = (script: string) => ({ what: 'a program the write reader does not know', script, tool: true, unknown: true, args: [{ word: PATH_HANDED, path: PATH_HANDED }] })
+    return { files: [], changes: [], unnamed: [], runs: [...(tctl.readerMarksNone ? [] : [run(ASKS)]), ...((tctl.notKnown ?? []).includes(program) ? [run(program)] : [])] }
+  }
+  // A status written a line an entry, as these tests keep one, given as `git status -z` prints it.
+  const asZ = (status: string) =>
+    status.includes('\0')
+      ? status
+      : status
+          .split('\n')
+          .filter(l => l.length > 3)
+          .map(l => {
+            const bare = (p: string) => (p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1) : p)
+            const [from, to] = l.slice(3).split(' -> ')
+            return to === undefined ? `${l.slice(0, 3)}${bare(from as string)}\0` : `${l.slice(0, 3)}${bare(to)}\0${bare(from as string)}\0`
+          })
+          .join('')
   // The world beneath, whose store and failures these answers read. Set once it is built, below.
   let store: Record<string, unknown> = {}
   let ctl: W['ctl'] | undefined
@@ -434,6 +525,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       tctl.race = undefined
     }
     if (ver(e.key) !== e.ifVersion) return { value: { isSet: false, version: ver(e.key) } }
+    if (tctl.lost !== undefined && e.key.startsWith(tctl.lost)) {
+      versions[e.key] = ver(e.key) + 1
+      return { value: { isSet: true, version: versions[e.key] } }
+    }
     const before = ver(e.key)
     if (!ctl?.setLost) store[e.key] = copy(e.value)
     versions[e.key] = before + 1
@@ -469,6 +564,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         if (branch === undefined || tctl.unreadable.includes(root)) return answer(ok(JSON.stringify({ root, main: t.main, unreadable: 'git could not read the branch' })))
         return answer(ok(JSON.stringify({ root, main: t.main, branch, defaultBranch: t.defaultBranch, isDefault: branch === (t.defaultBranch ?? 'main'), issues: t.issues })))
       }
+      if (what === 'writes' && (input.command ?? '').startsWith(`${ASKS} `) && tctl.writes[input.command ?? ''] === undefined) return answer(ok(JSON.stringify(askedAnswer(input.command ?? ''))))
       if (what === 'writes') return answer(ok(JSON.stringify(tctl.writes[input.command ?? ''] ?? { files: [], changes: [], unnamed: [] })))
       if (what === 'pipeline') return answer(ok(JSON.stringify(tctl.pipeline[input.command ?? ''] ?? [{ words: (input.command ?? '').split(' ') }])))
       if (what === 'git') {
@@ -484,6 +580,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       }
       if (what === 'mergeHelper') return answer(ok(JSON.stringify(tctl.helper[((input as { words?: string[] }).words ?? []).join(' ')] ?? null)))
       if (what === 'repo') return answer(ok(JSON.stringify({ github: /github\.com[:/](.+?)(\.git)?$/.exec(input.remote ?? '')?.[1] ?? null, name: 'app' })))
+      if (what === 'linkRepo') {
+        const [scheme, , host, owner, name] = (input.link ?? '').split('/')
+        return answer(ok(JSON.stringify(scheme === 'https:' && host === 'github.com' && owner && name ? `${owner}/${name}` : null)))
+      }
       return answer({ exitCode: 1, stdout: '', stderr: `mod-kit's ${what} is not stood in by these tests` })
     }
     if (argv[0] === 'git') {
@@ -500,12 +600,40 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const path = argv[argv.length - 1] as string
         return answer({ exitCode: t.ignored.some(i => path.includes(i)) ? 0 : 1, stdout: '', stderr: '' })
       }
+      if (argv.includes('status') && argv.includes('-z')) {
+        counts.status += 1
+        reads.status.push(argv)
+        if (tctl.statusOutOfTime === true) throw new Error('$.process.run(git) aborted: still running after 10000ms')
+        if (tctl.statusFails !== undefined) return answer({ exitCode: 128, stdout: '', stderr: tctl.statusFails })
+        return { value: { ...ok(asZ(t.status)), isStdoutTruncated: tctl.statusCut === true, isStderrTruncated: false } } as never
+      }
       if (argv.includes('status')) {
         counts.status += 1
         return answer(ok(t.status))
       }
       if (argv.includes('get-url')) return t.remote === null ? answer({ exitCode: 2, stdout: '', stderr: "error: No such remote 'origin'" }) : answer(ok(`${t.remote}\n`))
+      if (argv[argv.length - 1] === 'remote') return tctl.remotesFail ? answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the config file' }) : answer(ok(t.remote === null ? '' : 'origin\n'))
       throw new Error(`unexpected git: ${argv.join(' ')}`)
+    }
+    if (argv[0] === '__scope') {
+      if (tctl.scopeFails) return answer({ exitCode: 1, stdout: '', stderr: 'scope modes could not answer' })
+      if (argv[1] === 'isAsleep') return answer(ok(JSON.stringify(tctl.asleep === true)))
+      if (argv[1] === 'isAway' && tctl.awayFails) return answer({ exitCode: 1, stdout: '', stderr: 'scope modes could not say whether Dan is away' })
+      if (argv[1] === 'isAway') return answer(ok(JSON.stringify(tctl.place === 'away' || tctl.asleep === true)))
+      if (argv[1] === 'sleepNote') {
+        if (tctl.asleep === true) tctl.notes.push(JSON.parse(argv[2] as string) as Record<string, unknown>)
+        return answer(ok(JSON.stringify({ isNoted: tctl.asleep === true })))
+      }
+    }
+    if (argv[0] === '__live') {
+      const q = JSON.parse(argv[2] as string) as { repo?: string; pr?: number }
+      const state = tctl.verdicts[`${q.repo}#${q.pr}`]
+      return answer(ok(JSON.stringify(state === undefined ? null : { state, at: T0 })))
+    }
+    if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'list') {
+      counts.gh.push(argv)
+      const listed = tctl.lists[argv[argv.indexOf('--head') + 1] as string] ?? []
+      return typeof listed === 'string' ? answer({ exitCode: tctl.listExit ?? 1, stdout: '', stderr: listed }) : answer(ok(JSON.stringify(listed)))
     }
     if (argv[0] === 'gh') {
       counts.gh.push(argv)
@@ -536,6 +664,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   }
   /** What the store holds under the keys beginning `prefix`. */
   const kept = (prefix: string) => Object.entries(w.store).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v as Record<string, unknown>)
-  return { ...w, trees, tctl, counts, versions, call, kept }
+  return { ...w, trees, tctl, counts, reads, versions, call, kept }
 }
 export type TW = ReturnType<typeof treeWorld>
