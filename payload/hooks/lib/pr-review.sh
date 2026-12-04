@@ -43,7 +43,8 @@
 #   tell which refusal it was without reading check's words (review-before-pr-gate.sh,
 #   claude-config#4358). It starts nothing, records nothing and decides nothing. One line, tab
 #   separated: none, running or finished; the finished review's status; the seconds it has run or
-#   took; its deadline in seconds while it runs.
+#   took; its deadline in seconds while it runs. A field with nothing to say holds a dash, never
+#   nothing, since a reader splitting on tabs in a shell loses an empty field.
 # --gate push: the push gate asking (pr-review-push-gate.sh, claude-config#599). Same verdicts, its
 #   own words, and a presented read key recorded where only pushes read it (see below).
 # A finished review is reused by check only when it covers the range asked about: with --base-ref,
@@ -2070,14 +2071,14 @@ do_outcome() {
   if [ -e "$final" ]; then
     st="$(meta_of "$final" started)"; dl="$(meta_of "$final" finished)"
     case "$st$dl" in ''|*[!0-9]*) st=0; dl=0 ;; esac
-    printf 'finished\t%s\t%s\t\n' "$(meta_of "$final" status)" "$((dl - st))"
+    printf 'finished\t%s\t%s\t-\n' "$(meta_of "$final" status | grep . || echo -)" "$((dl - st))"
   elif [ -e "$pending" ]; then
     st="$(meta_of "$pending" started)"; dl="$(meta_of "$pending" deadline)"
     case "$st" in ''|*[!0-9]*) st="$now" ;; esac
     case "$dl" in ''|*[!0-9]*) dl="$PRR_DEADLINE" ;; esac
-    printf 'running\t\t%s\t%s\n' "$((now - st))" "$dl"
+    printf 'running\t-\t%s\t%s\n' "$((now - st))" "$dl"
   else
-    printf 'none\t\t\t\n'
+    printf 'none\t-\t-\t-\n'
   fi
 }
 

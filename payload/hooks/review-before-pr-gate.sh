@@ -174,14 +174,14 @@ span() { if [ "$1" -ge 60 ] 2>/dev/null; then printf '%dm %02ds' "$(($1 / 60))" 
 case "$vrc" in
   0) ;;
   3)
-    if [ "$frc" -eq 0 ] && [ "$r_state" = running ] && [ -n "$r_seconds" ] && [ -n "$r_deadline" ]; then
+    if [ "$frc" -eq 0 ] && [ "$r_state" = running ] && [ "${r_seconds:--}" != - ] && [ "${r_deadline:--}" != - ]; then
       hold "STILL RUNNING: the lessons review of $label $branch at $short is still running ($(span "$r_seconds") of its $(span "$r_deadline") deadline)."
     else
       hold "STILL RUNNING: the lessons review of $label $branch at $short has not finished."
     fi
     todo "Wait for the lessons review to finish, then run this gh pr create again." ;;
   1)
-    if [ "$frc" -ne 0 ] || [ "$r_state" != finished ] || [ -z "$r_status" ]; then
+    if [ "$frc" -ne 0 ] || [ "$r_state" != finished ] || [ "${r_status:--}" = - ]; then
       not_read "the lessons review of $label $branch at $short refused and its record could not be read back (lib/pr-review.sh outcome answered '${facts:-nothing}'), so which refusal it was is not known. What it said: ${verdict:0:600}"
     fi
     if [ "$r_status" = ok ]; then
