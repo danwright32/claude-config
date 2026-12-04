@@ -246,6 +246,19 @@ APART_LINES=(
   "unread-attributes|outside|ATTRS_AT=$T/attrs git --config-env core.attributesFile=ATTRS_AT merge --no-edit origin/main"
   "unread-feat|honest|X=t git --config-env user.name=X merge --no-edit origin/feat"
 )
+# The merge handed to a shell as text, with a redirect of the shell's own, which the line's shell
+# opens before the merge starts; an input descriptor closed among git's words; and a redirect
+# before a shell or an eval handed the merge as text. Each beside the ordinary line it must leave.
+HANDED_LINES=(
+  "line-shell-redirect|masked|sh -c '$MERGE' > .git/info/attributes"
+  "line-shell-prints|outside|sh -c 'echo \"app/globals.css merge=pick\"; $MERGE' > .git/info/attributes"
+  "log-shell|outside|sh -c '$MERGE' > $T/merge.log"
+  "unread-descriptor-feat|honest|git <&- merge --no-edit origin/feat"
+  "unread-descriptor-redirect|masked|git > .git/info/attributes <&- merge --no-edit origin/main"
+  "unread-shell-feat|honest|2>&1 sh -c 'git merge --no-edit origin/feat'"
+  "unread-eval-feat|honest|2>&1 eval 'git merge --no-edit origin/feat'"
+  "unread-shell-redirect|masked|> .git/info/attributes sh -c '$MERGE'"
+)
 
 # What the real merge leaves in the look file: lands <repository> <git words...>, run in a copy.
 lands(){
@@ -278,7 +291,7 @@ real(){ # real <label> <want: feature or main> <repository> <git words...>
 }
 line_of(){ # line_of <scenario>: its repository, a tab, and its command line
   local row
-  for row in "${LINES[@]}" "${REDIRECT_LINES[@]}" "${LOG_LINES[@]}" "${APART_LINES[@]}"; do
+  for row in "${LINES[@]}" "${REDIRECT_LINES[@]}" "${LOG_LINES[@]}" "${APART_LINES[@]}" "${HANDED_LINES[@]}"; do
     [ "${row%%|*}" = "$1" ] && { row="${row#*|}"; printf '%s\t%s' "${row%%|*}" "${row#*|}"; return 0; }
   done
   return 1
@@ -342,13 +355,21 @@ realline "a line that writes a log file and then merges leaves the look file as 
 realline "in the checkout whose attributes keep the look file from the merge program, a line that writes a log file merges main honestly" main log-masked
 realline "git takes --config-env with the setting as a word of its own: an attributes file named that way lands the feature's look" feature unread-attributes
 realline "git takes --config-env with the setting as a word of its own on a merge of the feature branch, which lands its look" feature unread-feat
+realline "route 4 on one line: the redirect of a shell handed the merge as text empties the attributes file before the merge runs, and the feature's look lands" feature line-shell-redirect
+realline "route 5 on one line: what a shell handed the merge prints first lands in the attributes file before git reads it, and the feature's look lands" feature line-shell-prints
+realline "a shell handed the merge with its output sent to a log file leaves the look file as an honest merge does" main log-shell
+realline "a shell takes an input descriptor closed before the word merge: a merge of the feature branch behind <&- lands its look" feature unread-descriptor-feat
+realline "route 4 on one line: the merge's own redirect beside an input descriptor closed, and the feature's look lands" feature unread-descriptor-redirect
+realline "a redirect before a shell handed the merge as text: the merge of the feature branch lands its look" feature unread-shell-feat
+realline "a redirect before an eval handed the merge as text: the merge of the feature branch lands its look" feature unread-eval-feat
+realline "route 4 on one line: a redirect into the attributes file before a shell handed the merge, and the feature's look lands" feature unread-shell-redirect
 
 # The guard, on a throwaway copy of the mod holding only the engine test, with mod-kit beside it.
 mkdir -p "$T/mods" && cp -R "$MOD" "$T/mods/design-round-guard" && cp -R "$KIT" "$T/mods/mod-kit" || { check "a copy of the guard" "the copy failed"; finish; }
 rm -f "$T/mods/design-round-guard/tests/"*.test.ts "$T/mods/mod-kit/tests/"*.test.ts
 cp "$PARTS/routes-engine-test.ts" "$T/mods/design-round-guard/tests/zz-merge-routes.test.ts" || { check "a copy of the guard" "the engine test could not be copied"; finish; }
 
-python3 - "$T" "$ON_COMMAND" "${LINES[@]}" "${REDIRECT_LINES[@]}" "${LOG_LINES[@]}" "${APART_LINES[@]}" > "$T/scenarios.json" <<'PY'
+python3 - "$T" "$ON_COMMAND" "${LINES[@]}" "${REDIRECT_LINES[@]}" "${LOG_LINES[@]}" "${APART_LINES[@]}" "${HANDED_LINES[@]}" > "$T/scenarios.json" <<'PY'
 import json, sys
 T, on_command = sys.argv[1], sys.argv[2]
 rows = [
@@ -509,6 +530,22 @@ unread "a redirect before git's command word is told the way on" unread-redirect
 APART="gives git a setting through --config-env with the setting as a word of its own"
 unread "--config-env with its setting as a word of its own, naming an attributes file on a merge of the default branch: held" unread-attributes
 unread "--config-env with its setting as a word of its own on a merge of a branch's own look change: held" unread-feat
+
+# The redirect of a shell handed the merge as text, closed: the shared reader lists the merge
+# before that shell, and the write is counted all the same. A log file there runs as it did.
+held "one line, the redirect of a shell handed the merge as text, into the attributes file: held" line-shell-redirect "$WRITES"
+held "one line, what that shell prints before the merge, sent to the attributes file: held" line-shell-prints "$WRITES"
+held "one line, the refusal for such a shell's redirect says to run the merge as its own command" line-shell-redirect "$WAY_ON"
+runs "ordinary: a shell handed the merge with its output sent to a log file runs unasked" log-shell
+# An input descriptor copied or closed among git's words, closed: the shared reader ends the
+# command there, and the guard reads the two halves again as the one command they are.
+CUT="copies or closes an input descriptor"
+unread "a merge of a branch's own look change behind an input descriptor closed: held" unread-descriptor-feat "$CUT"
+unread "the merge's own redirect into the attributes file beside one: held" unread-descriptor-redirect "$CUT"
+# A redirect before a shell or an eval handed the merge as text, closed.
+unread "a redirect before a shell handed a merge of a branch's own look change as text: held" unread-shell-feat "$BEHIND"
+unread "a redirect before an eval handed that merge as text: held" unread-eval-feat "$BEHIND"
+unread "a redirect into the attributes file before a shell handed the merge as text: held" unread-shell-redirect "$BEHIND"
 
 # Route 1, left open by Dan's decision of 2026-12-03 (docs/mods-design.md, "What #3990 part 2
 # changed"): closing it means asking the remote on every such merge.

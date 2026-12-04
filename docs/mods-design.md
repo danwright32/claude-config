@@ -7151,6 +7151,21 @@ first, with the merge command itself an ordinary one, and each was run with real
   .git/info/attributes`), and where the line is no plain one: a group, a subshell, a `$(...)`,
   or a word a compound command is written with anywhere on it, so `git merge origin/main; echo
   done > "$LOG"` is still asked about, for the word `done`.
+  And every write counts where a command on the line does not stand where the reader lists it
+  (fix round 5, the third review's F1; `listedAsRun`). mod-kit lists a command it read from a
+  shell's text, a here document or a here string before the shell that runs it, so for `sh -c
+  'git merge origin/main' > .git/info/attributes` it gives the merge and then `sh >
+  .git/info/attributes`. Round 4 read that second command as running after the merge and left
+  its write out, though the shell the call runs in opens the redirect, and so empties the file,
+  before `sh` starts, and whatever `sh` prints before the merge lands in the file before git
+  reads it. The line ran unasked at fix round 4's head, a step back from round 3's. A line is
+  now a sequence only where every command carries none but the marks that say nothing of where
+  it runs (the set `groupsNothing` already trusts, and the folder the guard's own reading
+  gives). The reader's mark for a command in a shell's text (`behind`) also stands on one
+  behind a word it only looked past, so `rtk git merge origin/main && echo merged > "$FLAG"`
+  and `env git merge origin/main; git status > "$OUT"` are asked about, as they were at round
+  3: asked more than needed, never less. `sh -c 'git merge origin/main' > /tmp/merge.log`
+  runs, as it always did, since the file is none of git's.
   A command that only reads and writes a file by its own words is read the same way: `sort -o`,
   `uniq` given a second file, and a reading git command given `--output`
   (`git log -1 --format='tformat:app/globals.css merge=pick' --output=.git/info/attributes`).
@@ -7177,12 +7192,36 @@ first, with the merge command itself an ordinary one, and each was run with real
   word that may be an alias for one, a setting it holds, a word that is no plain word, or more
   than four such redirects. A command that begins with a redirect and goes on to name git (`>
   file git merge x`) is read again as text, past whatever runs the git command (`rtk`, `env`).
-  A command that is no move behind the redirect runs as it did (`git 2>&1 status`, and `>out
-  git status`, which a test from #3990 part 1 already required). The refusal says to write the
+  Until fix round 5 that second reading was made only where a later word was exactly `git`, so
+  a redirect before a shell or an eval handed the move as text was not read: in `2>&1 sh -c
+  'git merge origin/feat'` and `2>&1 eval "git merge origin/feat"` the word is the whole text,
+  and both ran (the third review's F3). It is now made wherever the words after the redirect
+  name git (`wordsNameGit`, the test the guard already uses for text a command hands on), so
+  mod-kit opens the shell's text and the eval's, and a move found there holds the command.
+  A command that is no move behind the redirect runs as it did (`git 2>&1 status`, `>out
+  git status`, which a test from #3990 part 1 already required, and `2>&1 sh -c 'git
+  status'`). The refusal says to write the
   redirect after the command's own words, and to run a move with no redirect at all, since a
   move's own redirect is still held as it always was. Nothing is asked of Dan. mod-kit's reader
   is not changed (pull request 3737 holds it), and the mod's tests fail if a change there makes
   the reader hand on other words for these lines.
+- **A move in a command cut at an input descriptor copied or closed is held (fix round 5, the
+  third review's F2).** mod-kit's reader takes `>&` with its digits as one word and has no such
+  reading of `<&`: it ends the command at the `&`. So `git <&- merge origin/feat` reached the
+  guard as `git <` and `- merge origin/feat`, neither of them a merge, and ran, at every head
+  and on main; and the same redirect beside one the guard reads undid that reading (`git 2>&1
+  <&- merge origin/feat`, `git > .git/info/attributes <&- merge origin/main`). sh, bash and zsh
+  each take `<&-`, `<&0`, `0<&-` and `3<&0` between a command's words and hand the other words
+  on (measured by the third review). The guard now finds such a pair in the reader's list
+  (`cutAtDescriptor`: a command whose last word is `<`, with a descriptor's number or none,
+  then one whose first word is the descriptor: `-`, a number, a number and `-`, or a word the
+  shell fills in), puts the two back together as the one command a shell runs, reads that
+  again as text (`cutCommands`), and holds it where it is one the guard judges, as behind any
+  other redirect. The refusal quotes the command as written and says to leave the redirect
+  out. A command that is no move runs with one (`git status <&-`), a `<` handed on as a plain
+  word has no descriptor after it and is no cut (`git grep '<'`), and the reader's own list is
+  left as it was, so no other command on such a line is judged differently. The reader's own
+  fix belongs to mod-kit and is recorded for it.
 - **`--config-env` with its setting as a word of its own holds the command (Dan, 2026-12-03, the
   same pick; #4120).** git takes `git --config-env <name>=<variable> merge x`, and mod-kit's git
   reader, which lacks that option, takes the setting for the git command, so the command read as
@@ -7204,10 +7243,15 @@ first, with the merge command itself an ordinary one, and each was run with real
   say), and the guard's log has a line beginning "design-round-guard: still asked about". A file
   Dan has already
   answered for on the branch's issue passes as any look change there does.
-  Where the reason is a write on the line, the sentence ends with the way on (`lineWriteWay`):
+  Where the reason is a write on the line, the refusal gives the way on (`lineWriteWay`):
   before asking Dan anything, run the merge as its own command, with no other command on its
-  line, and the guard judges it without that write. Until fix round 4 the refusal gave only its
-  two standing ways on, a design round or Dan's word, for a merge that runs unasked alone.
+  line, and the guard judges it without the write the line makes. Until fix round 4 the
+  refusal gave only its two standing ways on, a design round or Dan's word, for a merge that
+  runs unasked alone. Round 4 put the way on after those two and the words "and no other",
+  where a reader who stopped there asked Dan first (the third review's F5). Since fix round 5
+  the refusal takes it out of its reason and says it first (`TRY_FIRST`, `triedFirst`), then
+  gives the two ways on for a merge held then too; a subagent is told it before it is told to
+  stop and report.
 - **Asked only when a file is about to go unasked.** A merge that brings no look changing file, or
   none the default branch holds, costs nothing more. An ordinary merge of the default branch costs
   two more reads of git (the second shared commit and the list of merge programs), and in a
