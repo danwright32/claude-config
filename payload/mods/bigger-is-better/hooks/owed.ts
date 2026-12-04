@@ -27,6 +27,7 @@ import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterOwed } from '../types/index.d.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
+import { BIGGER_IS_BETTER_OWED_SOURCE, biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { cutCall, cutOwn, cutWhy, type Caught } from './mod-kit/hold.ts'
 import { askFault, shownFault } from './mod-kit/shown.ts'
@@ -308,8 +309,8 @@ export const pickerOf = (o: Owed): Picker => {
   }
 }
 
-/** `metadata.source` of a question the guard owes, followed by `:<the question's id>`. The offer's own picker has another. */
-export const OWED_SOURCE = `${MOD}-owed`
+/** `metadata.source` of a question the guard owes, followed by `:<the question's id>`. The offer's own picker has another. Held in mod-kit, where a mod that records pickers reads it too. */
+export const OWED_SOURCE = BIGGER_IS_BETTER_OWED_SOURCE
 const HANDED = 'exactly this input:'
 const askInput = (id: string, picker: Picker): { questions: Picker[]; metadata: { source: string } } => ({ questions: [picker], metadata: { source: `${OWED_SOURCE}:${id}` } })
 
@@ -1100,10 +1101,7 @@ type Ready = { id: string; owed: Owed; own: Picker; call: string }
 type Unready = { deny: string; why: string }
 
 // The question a picker asks, by its source; undefined for a picker that is not one the guard owes.
-const owedOf = (e: unknown): string | undefined => {
-  const source = (e as AskInput | undefined)?.metadata?.source
-  return typeof source === 'string' && source.startsWith(`${OWED_SOURCE}:`) ? source.slice(OWED_SOURCE.length + 1) : undefined
-}
+const owedOf = (e: unknown): string | undefined => biggerOwed((e as AskInput | undefined)?.metadata?.source)
 
 // What the guard must know before Dan is asked: the question, still open, and that the call holds
 // the guard's own wording and nothing beside it.

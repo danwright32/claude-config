@@ -2,12 +2,12 @@ import type { EngineCreateResult, EngineInterface, Register } from 'claude-code'
 import { cutCall } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
-import { asksQuiet, issuesNamedIn, leftOffIssues, ownRepoIssues, refusal, unreadRefusal, writtenOnIssue } from './pickers.ts'
+import { asksQuiet, heldToReadable, issuesNamedIn, leftOffIssues, owedLeftOff, ownRepoIssues, refusal, unreadRefusal } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
 import { askFault } from './mod-kit/shown.ts'
-import { biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
+import { biggerOffer, biggerOwed, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { isOwnDialog } from './mod-kit/asked.ts'
 
 // Picker manners (#615), agreed with Dan on 2026-10-03 (docs/mods-design.md, "Picker manners (#615)").
@@ -24,6 +24,8 @@ import { isOwnDialog } from './mod-kit/asked.ts'
 //   ceiling rests on and one for its reason past the rows that check holds every other picker to,
 //   and is written only onto an issue in the session's own repository: onto none where that
 //   repository cannot be told (#4178).
+// - A question the bigger is better guard owes Dan, told by its own source, is written onto no
+//   issue, answered or not: the guard records it alone (#4375).
 // - "no next issue" or "just give me the list" turns next issue pickers off for the session;
 //   /pickers on brings them back.
 
@@ -208,12 +210,12 @@ export const register: Register = on => {
     // mod's own word and nothing a session can set: see ownDialog.
     let ownUnread = false
     const source = (e.metadata as { source?: unknown } | undefined)?.source
-    if (writtenOnIssue(question, source)) {
+    if (heldToReadable(question, source)) {
       // The bigger is better guard's picker alone may take a second row for what its ceiling rests on
       // and one for its reason past the rows every other picker is held to (#4178).
       const unread = askFault(e as unknown as Record<string, unknown>, [], biggerSpareRows(source, question))
       if (unread !== undefined) {
-        if (!(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unreadRefusal(unread, question) }
+        if (!(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unreadRefusal(unread, question, source) }
         ownUnread = true
       }
     }
@@ -244,6 +246,18 @@ export const register: Register = on => {
     // read as settled while every edit stayed held. Nothing is added open either, since /sleep never
     // asks a guard question.
     if (guardAsks((e.metadata as { source?: unknown } | undefined)?.source)) return r
+    // #4375: a question the bigger is better guard owes Dan is recorded by that guard alone, in
+    // its own store. Whatever the dialog gave back would be written here as his answer, words he
+    // typed in place of choosing included, and an item left open would be asked by /sleep outside
+    // the guard's wording. So nothing of one goes onto an issue, answered, typed or left open,
+    // and where it names one both he and the session are told.
+    if (biggerOwed(source) !== undefined) {
+      const named = issuesNamedIn(question)
+      if (!named.length) return r
+      const said = owedLeftOff(named)
+      $.ui.log(said)
+      return { ...r, context: [...(r.context ?? []), `${said} The dialog's result is as it came back; only the note on that issue is left out.`] }
+    }
     // #3321: a mod's own question he could not have read as written is on no issue, answered or
     // open: a checked box there would read as settled by him, and an open item in those words
     // would be asked again by /sleep and fail the same way each night (L665).
