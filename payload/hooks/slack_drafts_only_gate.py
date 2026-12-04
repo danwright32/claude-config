@@ -81,6 +81,7 @@ import bisect
 import faulthandler
 import fnmatch
 import functools
+import gc
 import glob
 import hashlib
 import importlib.machinery
@@ -1400,6 +1401,8 @@ SH_BINDERS = (r"\b(?:read|for|select|local|declare|typeset|export|readonly|unset
 SH_VALUE_KEPT = re.compile(r"(?:export|readonly)\b")
 # A run of word characters, as the lookarounds in SH_BINDERS and sh_bind_pattern see one.
 SH_WORD_RUN = re.compile(r"\w+")
+# The names already found to be a run of word characters (SH_WORD_RUN), for Judge.sh_binds_any.
+SH_WORD_RUNS = set()
 # Where a word cd can be spelled: the reader's cd_target joins continued lines and splits as shlex
 # does, which takes out only quotes, backslashes and those line breaks, so cd as a word needs a c and
 # a d with nothing else between them (load_reader, claude-config#2918).
@@ -1424,6 +1427,16 @@ def sh_cut(text, spans):
     for a, b in order:
         text = text[:a] + text[b:]
     return text
+
+
+def sh_cut_sorted(text, spans):
+    """text with the spans taken out as sh_locals takes them, in order of where each starts."""
+    pieces, upto = [], 0
+    for a, b in sorted(spans):
+        if a > upto:
+            pieces.append(text[upto:a])
+        upto = max(upto, b)
+    return "".join(pieces) + text[upto:]
 
 
 def sh_words_in(text):
@@ -1538,22 +1551,26 @@ SH_ASSIGN_TAIL = re.compile(r"(?:\[[^\]\n]*\])?\+?=")
 SH_WORD_BEFORE = re.compile(r"[\w$]")
 
 
-def sh_assign_starts(name, text):
+def sh_assign_starts(name, text, start=0, end=None):
     """Where sh_bind_pattern("assign", name).finditer(text) finds a match, in order, found with
     str.find and two patterns compiled once rather than one compiled for each name (claude-config#2918).
-    A name that is not one run of word characters is left to that pattern."""
+    A name that is not one run of word characters is left to that pattern. start and end, for a run
+    of word characters only, look for the name only from start and wholly before end, the text around
+    it still read as it is."""
     if not SH_WORD_RUN.fullmatch(name):
+        if start or end is not None:
+            raise ValueError("sh_assign_starts reads a part of a text only for a run of word characters")
         for m in sh_bind_pattern("assign", name).finditer(text):
             yield m.start()
         return
-    width, at = len(name), text.find(name)
+    width, at = len(name), text.find(name, start, end)
     while at >= 0:
         tail = None if at and SH_WORD_BEFORE.match(text, at - 1) else SH_ASSIGN_TAIL.match(text, at + width)
         if tail:
             yield at
-            at = text.find(name, tail.end())
+            at = text.find(name, tail.end(), end)
         else:
-            at = text.find(name, at + 1)
+            at = text.find(name, at + 1, end)
 
 
 @functools.lru_cache(maxsize=None)
@@ -4809,7 +4826,46 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         each of claude-sync's 1,100 names for each compound command and function body, the asking
         alone was a sixth of judging one claude-sync line (claude-config#2918)."""
         words = sh_words_in(text)
-        return {n for n in names if (n in words or not SH_WORD_RUN.fullmatch(n)) and Judge.sh_binds(n, text)}
+        names = set(names)
+        asked = names & words
+        # Which names are a run of word characters is asked once for each name, not again for every
+        # text: each compound command asks it of every name of its script (#4328).
+        for n in names - words - SH_WORD_RUNS:
+            if SH_WORD_RUN.fullmatch(n):
+                SH_WORD_RUNS.add(n)
+            else:
+                asked.add(n)
+        return {n for n in asked if Judge.sh_binds(n, text)}
+
+    def sh_binds_outside(self, name, s, spans):
+        """sh_binds(name, cut), nothing allowed, where cut is s with each span [a, b) of spans taken out
+        and the pieces joined, as sh_locals asks it of every local in s. An assignment sh_binds counts
+        is read on its own line alone (the character before it, what follows it, a comment and its
+        quotes all stop at the line's ends), so one in s on a line the cut keeps whole, both line
+        breaks around it included, is on the same line of cut and settles it. Those are looked for
+        in s, in the parts the cut keeps alone: a local's cut leaves out every other function body,
+        and cutting s and reading it again for each of claude-sync's locals was most of judging its
+        suite's locals (#4328). Where none is found, s is cut and asked as before."""
+        if not SH_WORD_RUN.fullmatch(name) or any(not 0 <= a <= b for a, b in spans):
+            return self.sh_binds(name, sh_cut_sorted(s, spans))
+        kept, upto = [], 0  # the parts of s the cut keeps, in order
+        for a, b in sorted(spans):
+            if a > upto:
+                kept.append((upto, min(a, len(s))))
+            upto = max(upto, b)
+        if upto < len(s):
+            kept.append((upto, len(s)))
+        for p0, p1 in kept:
+            first = s.find(name, p0, p1)
+            if first < 0:
+                continue  # most parts a local keeps lie between functions and do not hold its name
+            for at in sh_assign_starts(name, s, first, p1):
+                lo = max(s.rfind("\n", 0, at), 0)
+                hi = s.find("\n", at)
+                if lo >= p0 and (hi if hi >= 0 else len(s) - 1) < p1 and \
+                        not sh_comment_at(s, at) and not sh_quoted_word_at(s, at):
+                    return True
+        return self.sh_binds(name, sh_cut_sorted(s, spans))
 
     def sh_indirect(self, text):
         """Whether a command can bind a name it does not spell out, so no name is certain past it: eval,
@@ -5236,13 +5292,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                                       if n in words and self.sh_binds(n, s[a0:b0])]
                     is_local = any(not a0 <= p["start"] < b0 for a0, b0 in binders[n])
                     spans += others
-                cut, upto = [], 0
-                for a0, b0 in sorted(spans):
-                    if a0 > upto:
-                        cut.append(s[upto:a0])
-                    upto = max(upto, b0)
-                cut = "".join(cut) + s[upto:]
-                if self.sh_binds(n, cut):
+                if self.sh_binds_outside(n, s, spans):
                     continue
                 b = items[end][1]["start"]
                 if sealed is None:
@@ -8499,6 +8549,10 @@ def main():
 
 
 if __name__ == "__main__":
+    # One judgement is one short process that keeps nearly all it builds until it exits, so the cycle
+    # collector walks the same objects over and over for little: off, judging the claude-sync suite
+    # took about 2 percent less processor time and peaked about 44 MB higher (#4328).
+    gc.disable()
     PHASE_TIMES = phase_times()
     main()
     if PHASE_TIMES:
