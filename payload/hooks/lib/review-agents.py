@@ -61,8 +61,11 @@ on 2026-12-04 over 14 days of one Mac's session records: each of 10 stops of an 
 launched, answered as stopped, had a notice of its own queued when the answer was written, its
 status killed (9 carrying the call's id, 3 of those written before the TaskStop call; 1 naming the
 agent of a run a send had started), and no notice with that status belonged to anything else. A
-notice whose status is stopped is the same for a run ended by something other than TaskStop (6
-queued in those records, none carrying a call's id). Neither is a report: queued it is nothing to
+notice whose status is stopped is the same for a run ended by something other than TaskStop
+(counted again on 2026-12-04 over 14 days, 10,430 records, each read without this reader: 3 queued
+that named an agent the same record launched, none carrying a tool use id, none named by a
+TaskStop in the record, each shown later, and none with a send answered as resumed between its
+queue line and its showing). Neither is a report: queued it is nothing to
 read, so a stop answered as stopped ends the run with its own notice still queued, and shown it
 ends the run it is for, as stopped. A report (any other status) is still asked before the stop.
 Which run a shown notice is for: one that carries the call's id is the first run's. One that names

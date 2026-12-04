@@ -3811,7 +3811,12 @@ each from a record it does not write:
   branch, `origin/` or `refs/heads/` in front of it, and a near form of the label's first word
   (`REVIEW BRANCH`, `REVIEWING BRANCH`, `REVIEWS_BRANCH`). A name that carries a mark (an opening
   bracket before it, round or square; a comma, semicolon, colon, exclamation mark or closing
-  bracket after it) is read as written and also with the mark taken off. The words anywhere else in a line are
+  bracket after it) is read as written and also with the mark taken off. The reading with the
+  marks off says whether the line names one branch: a bracket or a comma still inside it is a
+  link or a list (`[feat/x](../tree/feat/x)`, `[feat/x,feat/y]`), and the word `branch` or
+  `branch-name` inside round or square brackets is the line left unfilled, a model having
+  changed the brackets of `<branch>` and kept the word, so each is an attempt that names no one
+  branch. The words anywhere else in a line are
   prose about the line, or ordinary English, and are not read, and neither is a line that begins
   with them in ordinary letters with no colon after them (`Review branch feat/x against main and
   report.` is a sentence), with one exception that can only ever hold one branch: `REVIEWS BRANCH` in capitals, a colon and a name inside a sentence is read as a review
@@ -3831,12 +3836,25 @@ each from a record it does not write:
   and one answered with an error start nothing, and runs are counted, so a reviewer resumed twice
   is held until both reports are shown. Once the report of such a run is shown and none is left
   open, the agent has reported, whatever its first run came to: a reviewer that was stopped,
-  then asked again, holds nothing after that report, and only its first report queued and not
-  shown still does. A notice shown for the agent that is not its call's own report, while its
+  then asked again, holds nothing after that report, and only a report queued and not
+  shown still does, its first or one with no message of this session behind it. A notice shown for the agent that is not its call's own report, while its
   first run is read as running and no message has set it running again, says that run is over:
   it is read as stopped before it reported, and said so, though the session made no `TaskStop`
-  (measured 2026-12-04 over 14 days of one Mac's records: 5 such notices, each with the status
-  stopped).
+  (counted 2026-12-04 over 14 days of one Mac's records, 10,430 of them: read without the
+  reader, 3 notices with the status stopped named an agent the same record launched and carried
+  no tool use id, each queued and then shown, none named by a `TaskStop`. The reader itself, with
+  every `Agent` call followed, ended a first run on 5 notices of a stop, which that count does
+  not reproduce; why the two differ is not established).
+  Which run a stop's notice is for is settled where it is QUEUED, not where it is shown: one
+  that names the agent and not the call belongs to the run going at its queue line, since a
+  message answered before it is shown starts another run. Queued with no run a message started
+  open, it is the first run's, and shown it ends that run only where it is still read as
+  running and takes nothing off the later runs. Where a first run's and a later run's are both
+  owed, the first run's is paid first, the reading that ends no run that may be going. One shown
+  that the record never held queued, with a run a message started open, ends nothing: the
+  reviewer holds as sent another message, and the `TaskStop` that refusal names ends the wait
+  (in those records, 0 of the 3 had a message answered as resumed between its queue line and
+  its showing, and none was shown without being queued first, so neither order was met).
   A stop is read from `TaskStop`'s answer, never from the call alone: the stop names the agent's
   id, and the answer must say that it stopped the agent, or that no task by that id is there or
   running in this session (the agent is over, or was lost with a restarted session). A `TaskStop`
@@ -3861,7 +3879,9 @@ each from a record it does not write:
   call's (measured 2026-12-04: naming a running task's own tool use id was answered "No task
   found with ID"), so a call the record holds no agent id for, one with no result line or a
   launch in a shape the reader does not know that names none, is ended by nothing a session can
-  call: it ends when its result or its report is written to the record, and where neither ever
+  call: it ends when its result or its report is written to the record, or when the notice of
+  a stop that carries the call's id is shown, which says that call's run was stopped whatever
+  shape its launch had, and where none of those ever
   will be the refusal says the one way left, which is Dan opening the pull request from a new
   session. Each refusal for an agent still running names the id to stop, or says that there is
   none.
@@ -3884,7 +3904,8 @@ hold the call being judged (an empty file, or another session's record; a subage
 looked for in the agent's own record beside it, and a call not yet written is waited for, about a
 second and a half), or that holds a declared review on a line that will not parse, an agent not
 yet reported whose brief has a line that begins with the label and names no one branch (words
-after the branch, a placeholder in angle brackets, the label in capitals with no colon), a launch
+after the branch, a placeholder in angle brackets or the word branch in round or square ones, a
+link, two names joined by a comma, the label in capitals with no colon), a launch
 in a shape it does not
 know, a repository with no checkout on this Mac, a branch that checkout does not hold (where the
 command wrote it as something the shell expands, the refusal says to write the name out), git
@@ -3954,12 +3975,17 @@ request):
   words, and an English sentence that begins `Review branch:`. Measured: of the 1,727 calls, 11
   held the label's words, 10 read as a review, 1 as prose, and none was unclear or held only a
   near form.
-- **A reviewer set running again by something this session did not send.** The reader counts a
-  later run from the answer to a `SendMessage` in the session's own record. Measured: 31
-  notices were shown that named a followed agent and not its call with no counted run open. 5
-  said the agent was stopped, which the reader reads now, and 26 were reports for an agent it
-  read as settled. 19 of the 31 followed no message to the agent at all, so an agent can be
-  running again with nothing in the record that says so until its report arrives.
+- **A reviewer set running again by something this session did not send, while it runs.** The
+  reader counts a later run from the answer to a `SendMessage` in the session's own record, so
+  an agent can be running again with nothing in the record that says so. That review measured
+  31 notices shown that named a followed agent and not its call with no counted run open, 19 of
+  them after no message to the agent at all. What the reader does see is the end of such a run:
+  its report, queued, holds as FINDINGS UNREAD until it is shown, whatever was shown or
+  answered before it (counted 2026-12-04 over 14 days of one Mac's records, 10,430 of them,
+  every `Agent` call followed: 25 such reports on 23 calls, each shown later in the same
+  record). Not held: the time between that run starting and its report being queued, and such a
+  report queued while the call's first run is still read as running, which holds as STILL
+  RUNNING and is said as stopped once the report is shown.
 
 Tests: `payload/hooks/test-review-before-pr-gate.sh`.
 

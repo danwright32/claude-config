@@ -70,7 +70,8 @@
 # new session. TaskStop takes a task's id and never a call's
 # (measured 2026-12-04), so a call the record holds no agent id for (no result line, or a launch
 # in a shape the reader does not know that names none) is ended by nothing a session can call: it
-# ends when its result or its report is written to the record, and where neither ever will be the
+# ends when its result or its report is written to the record, or when the notice of a stop that
+# carries the call's id is shown, and where none of those ever will be the
 # refusal says the one way left, which is Dan opening the pull request from a new session.
 
 set -uo pipefail
