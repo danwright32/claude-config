@@ -12,7 +12,10 @@ number and a branch name that is compared and dropped.
 
 WHOSE READING. The counts come from the guard's own code, not from a query written beside it:
   an opening        a Bash call that lib/push-scope.sh's ps_is_gh_pr_create reads as gh pr create,
-                    in the segmented form ps_parse_payload gives, as review-before-pr-gate.sh asks
+                    in the segmented form ps_parse_payload gives, as review-before-pr-gate.sh asks.
+                    Only a command holding gh, pr and create or new, each as a word, is handed to
+                    that test (MAY_OPEN below): it costs a process a call, and a command without
+                    those words is no opening by it either
   its branch        lib/pr-opening.sh's po_opening_words, the function the guard calls
   a review's state  lib/review-agents.py's Reader and state_of, the guard's reader, fed the record
                     up to the opening
@@ -50,6 +53,7 @@ import collections
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -75,9 +79,16 @@ while IFS= read -r line; do
 done
 '''
 
+# Asked of a command before the guard's own test, which costs a process a call: the three words an
+# opening is written with, each standing as a word. Most commands hold the letters gh and pr inside
+# a path or another word, and one that lacks any of these as a word is no opening by the guard's
+# test either.
+MAY_OPEN = tuple(re.compile(r"(?<![A-Za-z0-9_])(?:%s)(?![A-Za-z0-9_])" % words) for words in ("gh", "pr", "create|new"))
+
 LABELS = (
     ("records", "main session records read"),
     ("records_unreadable", "main session records that could not be opened"),
+    ("asked", "Bash calls holding gh, pr and create or new as words, handed to the guard's own test"),
     ("openings", "Bash calls the guard reads as opening a pull request"),
     ("openings_head", "  naming the branch with --head"),
     ("openings_no_head", "  naming no branch (the guard reads the folder's, which a record does not hold)"),
@@ -182,8 +193,9 @@ def count_record(path, ra, parser, counts):
                 command = given.get("command")
                 if block.get("type") != "tool_use" or block.get("name") != "Bash" or not isinstance(command, str):
                     continue
-                if "gh" not in command or "pr" not in command:
+                if not all(word.search(command) for word in MAY_OPEN):
                     continue
+                counts["asked"] += 1
                 kind, creates, head = parser.ask(command, entry.get("cwd") if isinstance(entry.get("cwd"), str) else "/")
                 if kind == "unparsed":
                     counts["unparsed"] += 1
@@ -308,6 +320,8 @@ PLANTED = {
         _shown(6, "toolu_P1"),
         _open(7, "feat/a"),
         _bash(8, "gh pr view 5 --json state"),
+        _bash(8, 'echo "gh pr create --fill"'),
+        _bash(8, "ls /Users/wright/projects && git log --grep create"),
         _open(9, "feat/b"),
     ],
     # A declared review that never reports, one that is stopped, an agent only described as a
@@ -334,7 +348,7 @@ PLANTED = {
 }
 
 PLANTED_COUNTS = {
-    "records": 3, "records_unreadable": 0,
+    "records": 3, "records_unreadable": 0, "asked": 11,
     "openings": 10, "openings_head": 8, "openings_no_head": 1, "openings_many": 1, "unparsed": 0,
     "declared_calls": 3, "declared_lost": 1,
     "declared_running": 3, "declared_running_reported": 1, "declared_running_stopped": 1, "declared_running_lost": 1,
