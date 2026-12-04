@@ -3760,10 +3760,12 @@ runner's entry also holds its flags (`flags`): those that make it rewrite what i
 a runner writes, since its code is never read; a program that only reads belongs on `READ_ONLY`,
 which only Dan adds to. `tests/test-runners-listed.sh` reads every place the reader names a runner
 (program.ts's shells and interpreters, commands.ts's wrappers and words that run text, writes.ts's
-words that run text, npx and the names `testRunner` gives a run) and fails on one missing from the
-list, runs each entry's example handed a file through the real reader and fails on one read as only
-reading, and holds five reading commands (`ls`, `cat | grep`, `git status`, `awk '{print}'`,
-`sed -n`) to reading only. Four controls each add a runner in one place and not to the list.
+words that run text, the runners of tools `toolRunOf` names and the names `testRunner` gives a run)
+and fails on one missing from the list, runs each entry's example handed a file through the real
+reader and fails on one read as only reading, or as a program the reader does not know, or a test
+runner's run without `tests`, and holds five reading commands (`ls`, `cat | grep`, `git status`,
+`awk '{print}'`, `sed -n`) to reading only. Four controls each add a runner in one place and not to
+the list, and a fifth runs a copy of the reader that no longer looks past nohup.
 
 **Test runs and the area check.** A test runner's run carries `tests` beside `args`: #2823's
 reading, the words its own flags say it changes (none without such a flag but an output option's
@@ -3774,14 +3776,34 @@ judges `args`: the design round guard and ask before saving now hold or ask abou
 handed a file they guard, the collision guard judges a test runner's operands, and winding down
 lists them among the files a call may have written. The pull request closing #4332 has the table,
 measured with each mod's own world. A module or tool that is no test runner (`python3 -m mytool`,
-`npx tsx gen.ts`) is judged by every word everywhere, the area check included.
+`npx tsx gen.ts`) is judged by every word everywhere, the area check included. A script's own text is
+judged the same way (`scriptReach`): a script that runs its tests with no update flag does not reach
+the folder it is handed.
+
+**The other test runs and spellings** (Dan, #4332, 2026-12-04: "1.1 Add them (Recommended)", "1.1
+Keep: they hold or ask (Recommended)"). `deno test`, `pnpm vitest` (and `pnpm exec`, `pnpm dlx`),
+`bunx vitest` and a test runner typed as its own program (`pytest tests/`, `vitest run`) are the
+test runners they run, so the area check keeps the exemption for them; the design round guard and
+ask before saving still hold or ask when one is handed a file they guard. bunx and pnpm's exec and
+dlx run any other tool as npx does; pnpm running anything else is still read as a program the reader
+does not know. Each spelling of a test runner's flag that writes counts as the listed one does:
+jest's `--update-snapshot` and `--output-file`, vitest's `--output-file`, pytest's `--result-log`,
+`--cov-report=<kind>:<file>` and `-o cache_dir=<folder>`. deno's inline code (`deno eval '...'`) is
+a run whose writes are not known, even handed no word, since no judge reads deno's code.
+
+**Not built: a runner handed no word.** `. ./gen.sh`, `deno fmt`, `python3 -m pytest` and
+`./gen.sh` alone give no run, as `./gen.sh` alone always has; only the bigger is better watcher reads
+the checkout after them (its unseen.ts hands each command a path of its own, so the run appears). A
+run handed none was tried: the design round guard then held a script that sources a file it reads
+whole ("it hands another script its words"), a read only command among its own tests, so it is open
+on #4332.
 
 **What this cannot catch**, said so it is never claimed (L460): a runner the reader handles by a
 rule that names it in no table or comparison the check scans; a program the reader does not know at
 all (read as one it does not know, #3323, which already hands on the words that spell a path); a
-test run started another way the reader does not recognize as a test runner (`pnpm vitest`, `bunx
-vitest`, `pytest` typed alone, `deno test`, each read as a run judged by every word, or as a program
-the reader does not know); and what a test's own code writes, which `tests` leaves out by design.
+test run started another way the reader does not recognize as a test runner (`yarn vitest`, `npm
+exec vitest`, `pnpm --filter app vitest`, each read as a program the reader does not know); a runner
+handed no word (above); and what a test's own code writes, which `tests` leaves out by design.
 
 ### Which guard decides first (#707), built 2026-10-04
 

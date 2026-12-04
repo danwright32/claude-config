@@ -38,11 +38,11 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-runners-listed.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=11
+EXPECTED=13
 
 cat >"$TMP/read.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
-const [hooks] = process.argv.slice(2)
+const [hooks, controlHooks] = process.argv.slice(2)
 const { RUNNERS, commandWrites } = await import(`${hooks}/writes.ts`)
 const { pipeline } = await import(`${hooks}/commands.ts`)
 const { kindOf } = await import(`${hooks}/program.ts`)
@@ -86,15 +86,16 @@ const interpretersIn = src => {
   for (const m of body.matchAll(/^\s*\[(?:new RegExp\(`\^(.+?)\$\{VERSION\}\$`\)|\/\^(.+?)\$\/), '\w+'\]/gm)) out.push(...expand(m[1] ?? m[2]))
   return out
 }
-// The names writes.ts runs a tool or a test runner by: in the line that reads npx's tool, and in
-// testRunner's body, both the program it checks for and the name it gives the run (`bun test`),
-// which is the key a test runner's flags are found by on the list.
+// The names writes.ts runs a tool or a test runner by: in the bodies of toolRunOf (the runners of
+// tools: npx, bunx and pnpm) and testRunner, both the program each checks for and the name it gives
+// the run (`bun test`), which is the key a test runner's flags are found by on the list.
 const toolsIn = src => {
-  const line = src.split('\n').find(l => l.includes('npxTool(args)') && l.includes('const tool ='))
-  const at = src.indexOf('const testRunner = ')
-  if (!line || at < 0) return null
-  const body = src.slice(at, src.indexOf('\n}\n', at))
-  return [...`${line}\n${body}`.matchAll(/\bname(?: ===|:) '([^']+)'/g)].map(x => x[1])
+  const bodies = ['toolRunOf', 'testRunner'].map(f => {
+    const at = src.indexOf(`const ${f} = `)
+    return at < 0 ? null : src.slice(at, src.indexOf('\n}\n', at))
+  })
+  if (bodies.some(b => b === null)) return null
+  return [...bodies.join('\n').matchAll(/\bname(?: ===|:) '([^']+)'/g)].map(x => x[1])
 }
 
 const placesOf = ({ writes, commands, program }) => ({
@@ -117,22 +118,30 @@ const found = missingFrom(real)
 
 say('the one list of runners is in writes.ts, each entry with what it starts, an example and a reason', Object.keys(list).length > 0 && Object.values(list).every(r => r.starts?.length > 0 && typeof r.example === 'string' && typeof r.why === 'string' && r.why.trim().length >= 10), `${Object.keys(list).length} entries`)
 say('every place the reader names runners in is found and read', found.lost.length === 0, `not found or empty: ${found.lost.join(', ')}`)
-// 46 names were read out of the three files on 2026-12-04, once the names testRunner gives a run were
-// read too; fewer is a broken scan.
-say('the scan finds the runners the reader names', found.names.length >= 46 && ['bash', 'python', 'nodejs', 'gsed', 'mawk', 'deno', 'sudo', 'xargs', 'eval', 'source', '.', 'builtin', 'npx', 'bun', 'bun test', 'node --test'].every(x => found.names.includes(x)), `${found.names.length} names found: ${found.names.join(' ')}`)
+// 48 names were read out of the three files on 2026-12-04, once bunx and pnpm were read as runners of
+// tools; fewer is a broken scan.
+say('the scan finds the runners the reader names', found.names.length >= 48 && ['bash', 'python', 'nodejs', 'gsed', 'mawk', 'deno', 'sudo', 'xargs', 'eval', 'source', '.', 'builtin', 'npx', 'bunx', 'pnpm', 'bun', 'bun test', 'node --test'].every(x => found.names.includes(x)), `${found.names.length} names found: ${found.names.join(' ')}`)
 // Each name the scan reads out of a pattern is one program.ts itself takes for an interpreter.
 const notKind = (interpretersIn(real.program) ?? []).filter(x => kindOf(x) === undefined)
 say("each name read out of program.ts's patterns is one it recognizes", notKind.length === 0, `not recognized: ${notKind.join(', ')}`)
 say('every runner the reader names elsewhere is on the one list', found.missing.length === 0, `missing from RUNNERS in writes.ts: ${found.missing.join(', ')}`)
 
-// Against the real reader.
+// Against the real reader. A run marked unknown is a program the reader does not know: a wrapper it
+// stopped looking past, or a runner it no longer reads as one, which the area check leaves unjudged.
 const read = c => commandWrites(c, '/w/app', '/Users/dan')
-const quiet = Object.entries(list).filter(([, r]) => {
+const quietIn = reader => Object.entries(list).filter(([, r]) => {
   const c = `${r.example} src/a.txt`
-  const w = read(c)
+  const w = reader(c)
   return !(w.runs ?? []).length && !w.unnamed.length && !pipeline(c).some(x => x.unread !== undefined)
 })
+const misreadIn = reader => Object.entries(list).filter(([, r]) => {
+  const runs = reader(`${r.example} src/a.txt`).runs ?? []
+  return runs.some(x => x.unknown) || (r.starts.includes('a test runner') && !runs.some(x => x.tests !== undefined))
+})
+const quiet = quietIn(read)
 say("every runner's example, handed a file, is read as a run whose writes are not known", Object.keys(list).length > 0 && quiet.length === 0, `read as only reading: ${quiet.map(([k, r]) => `${k} (${r.example})`).join(', ')}`)
+const misread = misreadIn(read)
+say("every runner's example is read as the runner it is: never a program the reader does not know, and a test runner's run carries tests", misread.length === 0, `misread: ${misread.map(([k, r]) => `${k} (${r.example})`).join(', ')}`)
 const busy = ['ls src', 'cat app.txt | grep one', 'git status', "awk '{print $1}' app.txt", 'sed -n 1p app.txt'].filter(c => {
   const w = read(c)
   return (w.runs ?? []).length || w.files.length || w.changes.length || w.unnamed.length
@@ -148,10 +157,20 @@ control('control: a wrapper added to commands.ts alone is caught', 'commands', r
 control("control: an interpreter added to program.ts's patterns alone is caught", 'program', real.program.replace("  [/^deno$/, 'deno'],\n", "  [/^deno$/, 'deno'],\n  [/^(?:fakelang|fakelang2)$/, 'node'],\n"), 'fakelang2')
 control("control: a word that runs text added to writes.ts alone is caught", 'writes', real.writes.replace("const RUNS_TEXT = new Set(['eval', 'source', '.'])", "const RUNS_TEXT = new Set(['eval', 'source', '.', 'fakeword'])"), 'fakeword')
 control("control: a test runner's run named in testRunner and not on the list is caught", 'writes', real.writes.replace("{ name: 'bun test', args:", "{ name: 'bun faketest', args:"), 'bun faketest')
+// The reader itself, with commands.ts no longer looking past nohup: its example is then a program the
+// reader does not know, which the check above must see.
+if (controlHooks) {
+  const changed = (await import(`${controlHooks}/writes.ts`)).commandWrites
+  const caught = misreadIn(c => changed(c, '/w/app', '/Users/dan')).map(([k]) => k)
+  say('control: a wrapper the reader stops looking past is caught as misread', caught.includes('nohup'), `misread under the changed reader: ${caught.join(', ') || 'nothing'}`)
+} else say('control: a wrapper the reader stops looking past is caught as misread', false, 'no changed copy of the reader was given')
 console.log(`DONE\t${n}`)
 JS
 
-out="$(node --experimental-strip-types --no-warnings "$TMP/read.mjs" "$ROOT/payload/mods/mod-kit/hooks" 2>&1)"; rc=$?
+# A copy of the reader whose commands.ts no longer names nohup as a wrapper, for the last control.
+cp -R "$ROOT/payload/mods/mod-kit/hooks" "$TMP/control-hooks"
+grep -v "^  \['nohup', {}\],\$" "$ROOT/payload/mods/mod-kit/hooks/commands.ts" >"$TMP/control-hooks/commands.ts"
+out="$(node --experimental-strip-types --no-warnings "$TMP/read.mjs" "$ROOT/payload/mods/mod-kit/hooks" "$TMP/control-hooks" 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ]; then
   check "the real reader was read under node" "exit=$rc out=$out"
 else

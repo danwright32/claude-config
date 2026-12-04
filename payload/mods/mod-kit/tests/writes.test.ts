@@ -1099,7 +1099,7 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
     expect(tests('python3 -m unittest tests/a.py')).toEqual([[]])
     expect(tests('bun test --update-snapshots tests/a')).toEqual([['tests/a']])
     expect(tests('node --test --test-reporter-destination=out.txt tests/a')).toEqual([['out.txt']])
-    for (const command of ['python3 -m http.server 8000', 'python3 -m mytool tests/a', 'npx prettier --write app.ts', 'npx tsx gen.ts tests/a', 'python3 gen.py tests/a', 'deno test tests/a.ts'])
+    for (const command of ['python3 -m http.server 8000', 'python3 -m mytool tests/a', 'npx prettier --write app.ts', 'npx tsx gen.ts tests/a', 'python3 gen.py tests/a', 'deno task test tests/a.ts'])
       expect({ command, tests: tests(command) }).toEqual({ command, tests: [null] })
   })
   test('an awk or sed program file is a run, handed the files it reads', () => {
@@ -1116,8 +1116,12 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
     expect(shape('deno gen.ts app/page.tsx')).toEqual([['a deno script file', 'gen.ts', ['app/page.tsx']]])
     expect(shape('deno test tests/a.ts')).toEqual([['a tool deno runs', 'deno test', ['tests/a.ts']]])
     expect(shape('deno task build app')).toEqual([['a tool deno runs', 'deno task', ['build', 'app']]])
-    // Inline code is read and judged as it always was.
-    expect(runs("deno eval 'console.log(1)' app.txt")).toEqual([])
+  })
+  test("deno's inline code is a run whose writes are not known, since no judge reads deno's code", () => {
+    expect(runs(`deno eval 'Deno.writeTextFileSync("x.txt", "y")'`)).toEqual([{ what: 'inline code deno runs', script: 'deno eval', tool: true, args: [] }])
+    expect(shape("deno eval 'console.log(1)' app.txt")).toEqual([['inline code deno runs', 'deno eval', ['app.txt']]])
+    expect(shape("deno eval --ext=ts 'console.log(1)'")).toEqual([['inline code deno runs', 'deno eval', []]])
+    expect(shape("deno eval 'console.log(1)' > out.txt").length).toBe(1)
   })
   test('a wrapper around a runner is read as the runner it runs', () => {
     for (const [command, what] of [
@@ -1131,6 +1135,13 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
       ['timeout 60 bun test tests/a', 'the test runner bun test'],
     ] as [string, string][])
       expect({ command, what: runs(command).map(r => r.what) }).toEqual({ command, what: [what] })
+  })
+  test('source behind builtin, handed its own standard input, runs what it cannot read, as source alone does', () => {
+    const unread = (command: string) => (read(command).unread ?? []).map(u => u.why)
+    expect(unread('cat steps | source /dev/stdin').length).toBe(1)
+    expect(unread('cat steps | builtin source /dev/stdin')).toEqual(unread('cat steps | source /dev/stdin'))
+    expect(unread('builtin source /dev/stdin')).toEqual(unread('source /dev/stdin'))
+    expect(unread('builtin source /dev/stdin').length).toBe(1)
   })
   test('each runner is a command whose changes the reader cannot all give, so a move beside it says nowhere it went', () => {
     expect(moveKept(MOVED)).toBe(true)
@@ -1147,12 +1158,19 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
       'sed -n 1p app.txt',
       'jq -f q.jq app.json',
       'deno --version',
-      'python3 -m pytest',
-      '. ./gen.sh',
     ]) {
       const w = read(command)
       expect({ command, read: [w.files, w.changes, w.unnamed, w.runs ?? []] }).toEqual({ command, read: [[], [], [], []] })
     }
+  })
+  // A runner handed no word is given nowhere, as `./gen.sh` alone is: a run handed none would have the
+  // design round guard hold a script that sources a file it reads whole (#2924), so that stays open
+  // on #4332. Each is still a command whose changes the reader cannot all give.
+  test('a runner handed no word is given nowhere, as a script file run directly is, and still settles no move', () => {
+    for (const command of ['./gen.sh', '. ./gen.sh', 'python3 -m pytest', 'awk -f gen.awk', 'deno fmt', 'npx vitest'])
+      expect({ command, runs: runs(command) }).toEqual({ command, runs: [] })
+    for (const runner of ['./gen.sh', 'deno fmt', 'npx vitest'])
+      expect({ runner, kept: moveKept(`${MOVED} && ${runner}`) }).toEqual({ runner, kept: false })
   })
   test('every runner on the one list, its example handed a file, is read as a run whose writes are not known', () => {
     const quiet = Object.entries(RUNNERS).filter(([, r]) => {
@@ -1166,11 +1184,65 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
   })
   test('the test runners are on the one list, each read by its example as a run carrying tests', () => {
     const testRunners = Object.entries(RUNNERS).filter(([, r]) => r.starts.includes('a test runner')).map(([name]) => name).sort()
-    expect(testRunners).toEqual(['bun test', 'jest', 'node --test', 'pytest', 'unittest', 'vitest'])
+    expect(testRunners).toEqual(['bun test', 'deno test', 'jest', 'node --test', 'pytest', 'unittest', 'vitest'])
     for (const name of testRunners) {
       const example = `${(RUNNERS[name] as { example: string }).example} tests/a`
       expect({ name, example, tests: runs(example).map(r => r.tests !== undefined) }).toEqual({ name, example, tests: [true] })
     }
+  })
+  test("every runner's example is read as the runner it is, never as a program the reader does not know", () => {
+    const unknown = Object.entries(RUNNERS).filter(([, r]) => runs(`${r.example} app/page.tsx`).some(x => x.unknown))
+    expect(unknown.map(([name, r]) => `${name}: ${r.example}`)).toEqual([])
+  })
+})
+
+// Dan, #4332, 2026-12-04: "1.1 Add them (Recommended)". `deno test`, `pnpm vitest`, `bunx vitest` and
+// `pytest` typed alone are the test runners they run, so the area check keeps #2823's exemption for
+// them as for the others, by `tests`; every other guard still judges every word they are handed.
+describe('writes: a test runner typed alone, or run by pnpm, bunx or deno, is that test runner (#4332)', () => {
+  const runs = (command: string) => read(command).runs ?? []
+  const shape = (command: string) => runs(command).map(r => [r.what, r.script, r.args.map(a => a.word), r.tests?.map(a => a.word) ?? null, r.unknown ?? false])
+  test('each of the four, handed tests and no update flag, hands them on in args and changes none by its flags', () => {
+    expect(shape('pytest tests/a tests/b -q')).toEqual([['the test runner pytest', 'pytest', ['tests/a', 'tests/b'], [], false]])
+    expect(shape('pnpm vitest run tests/a')).toEqual([['a tool run through pnpm', 'vitest', ['run', 'tests/a'], [], false]])
+    expect(shape('pnpm exec vitest tests/a')).toEqual([['a tool run through pnpm', 'vitest', ['tests/a'], [], false]])
+    expect(shape('bunx vitest tests/a')).toEqual([['a tool run through bunx', 'vitest', ['tests/a'], [], false]])
+    expect(shape('deno test tests/a.ts')).toEqual([['a tool deno runs', 'deno test', ['tests/a.ts'], [], false]])
+    expect(shape('vitest run tests/a')).toEqual([['the test runner vitest', 'vitest', ['run', 'tests/a'], [], false]])
+  })
+  test('each, with a flag that updates what it is handed, changes every word it is handed', () => {
+    expect(shape('pytest --snapshot-update tests/a').map(r => r[3])).toEqual([['tests/a']])
+    expect(shape('pnpm vitest -u tests/a').map(r => r[3])).toEqual([['tests/a']])
+    expect(shape('bunx vitest run --update tests/a').map(r => r[3])).toEqual([['run', 'tests/a']])
+    expect(shape('deno test tests/a.ts -- --update').map(r => r[3])).toEqual([['tests/a.ts']])
+    expect(shape('deno test --junit-path=r.xml tests/a.ts').map(r => r[3])).toEqual([['r.xml']])
+  })
+  test('pnpm and bunx run other tools as npx does, and pnpm running anything else is read as before', () => {
+    expect(shape('bunx prettier --write app.ts').map(r => [r[0], r[1], r[2]])).toEqual([['a tool run through bunx', 'prettier', ['app.ts']]])
+    expect(shape('pnpm dlx tsx gen.ts app.ts').map(r => [r[0], r[1], r[2]])).toEqual([['a tool run through pnpm', 'tsx', ['gen.ts', 'app.ts']]])
+    expect(shape('bunx prettier --check app.ts')).toEqual([])
+    expect(shape('pnpm run build app.ts').map(r => [r[1], r[4]])).toEqual([['pnpm', true]])
+  })
+})
+
+// Each spelling of a test runner's flag that writes takes the exemption away, as the listed one does:
+// jest and vitest read --update-snapshot as --updateSnapshot and --output-file as --outputFile.
+describe("writes: a test runner flag's other spellings write as it does (#4332)", () => {
+  const tests = (command: string) => (read(command).runs ?? []).map(r => r.tests?.map(a => a.word) ?? null)
+  test('an update flag in any spelling changes every word it is handed', () => {
+    expect(tests('npx jest --update-snapshot src/a.test.js')).toEqual([['src/a.test.js']])
+    expect(tests('npx jest -u src/a.test.js')).toEqual([['src/a.test.js']])
+    expect(tests('npx vitest run -u src/a.test.ts')).toEqual([['run', 'src/a.test.ts']])
+  })
+  test("an output option in any spelling changes the file it names", () => {
+    expect(tests('npx jest --output-file=out.json tests/')).toEqual([['out.json']])
+    expect(tests('npx jest --coverage-directory cov tests/')).toEqual([['cov']])
+    expect(tests('npx vitest run --output-file=r.json tests/a')).toEqual([['r.json']])
+    expect(tests('python3 -m pytest --result-log=r.txt tests/a')).toEqual([['r.txt']])
+    expect(tests('python3 -m pytest --cov-report=xml:cov.xml tests/a')).toEqual([['cov.xml']])
+    expect(tests('python3 -m pytest --cov-report html tests/a')).toEqual([[]])
+    expect(tests('python3 -m pytest -o cache_dir=out tests/a')).toEqual([['out']])
+    expect(tests('python3 -m pytest -o addopts=-q tests/a')).toEqual([[]])
   })
 })
 

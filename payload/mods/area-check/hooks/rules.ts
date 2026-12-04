@@ -313,7 +313,11 @@ export const scriptReach = (w: ModKitWrites, folder: string, home?: string, scri
   // so counting them would have every script reach the whole folder it is handed, which #2407 and
   // #2565 ended. So a script that hands its folder to a program nobody has listed is not caught
   // here. This holds whenever the area check joins the rule for a command as typed.
-  const run = judgedRuns(w)[0]
+  // A run is judged by the words a command as typed is judged by (shellTargets): a test runner's by
+  // what its own flags say it changes (#2823, `tests`; Dan, #4332: "Keep #2823's exemption"), so a
+  // script running its tests with no update flag does not reach its folder. A run handed no word
+  // (#4332) names nothing to judge here: a script or file it runs or sources in turn is runsInTurn's.
+  const run = judgedRuns(w).find(r => (r.tests ?? r.args).length > 0)
   if (run) return { reaches: `it runs ${run.what} (${run.script}), whose writes are not read` }
   const placed: ScriptPlaced[] = []
   const nowhere = (p: string) => p === SCRIPT_ROOT || p.startsWith(`${SCRIPT_ROOT}/`)

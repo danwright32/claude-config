@@ -681,7 +681,9 @@ export type ModKitWrites = {
    * standard input, or awk's or sed's program file), a script run by its own name (one ending in a
    * script language's extension, or named by `./` or `../`), and since #1682 a module run with
    * `python -m` and a tool run through `npx` (`script` the module or tool, with no `path`; npx's `-c`
-   * command line is not read). What it writes cannot be read
+   * command line is not read), and since #4332 every runner on writes.ts RUNNERS: a tool bunx or pnpm
+   * runs, a test runner typed alone, and deno's inline code (`script` 'deno eval', a run even handed
+   * no word, since nothing reads that code). What it writes cannot be read
    * before it runs, so each word after it that may name a file is given in `args`: as written, with
    * its absolute path where its words name one, a cd and a variable the command set followed, or the
    * `folder` a pattern lands in; an option's value written `--name=value` is that value, and an
@@ -725,8 +727,9 @@ export type ModKitWrites = {
    * name, give no run at all (writes.ts READ_ONLY; docs/mods-design.md "The programs that only
    * read"). A guard reading a script's own text by this reader leaves such a run out: the rule is
    * for a command as typed.
-   * `tests`, on a test runner's run only (a test runner on writes.ts RUNNERS: npx vitest or jest,
-   * python -m pytest or unittest, bun test, node --test), is #2823's reading of it: the words its own
+   * `tests`, on a test runner's run only (a test runner on writes.ts RUNNERS: vitest or jest run by
+   * npx, bunx or pnpm or typed alone, pytest typed alone or run with python -m, python -m unittest, bun
+   * test, node --test, deno test), is #2823's reading of it: the words its own
    * flags say it changes, given as `args` gives them. Without such a flag that is only an output
    * option's value (`--junitxml=r.xml`), so often none; with a flag that updates what it is handed
    * (`vitest -u`), or a word that may become one, every word `args` holds. `args` itself holds every
