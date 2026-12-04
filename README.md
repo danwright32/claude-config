@@ -11986,10 +11986,12 @@ to a settings file, to a file git says a setting reads in, or to a name the guar
 where a file git writes by its own `--output` is placed only by its whole path; a write to any
 other file, such as a log or `sort -o /tmp/sorted.txt`, changes nothing; every command before
 the merge can reach it, and one after it only where the line puts a command in the background
-with `&`, where the merge feeds it through a pipe, where a command on the line does not stand
-where the reader lists it (one read out of a shell's text or an `eval`, or through a word in
-front of it, so `sh -c 'git merge origin/main' > .git/info/attributes` is asked about, as its
-redirect empties the file before the merge starts), or where the line is no plain one, holding a
+with `&`, where the merge feeds it through a pipe, where any command on the line, the merge or
+another, does not stand where the reader lists it (one read out of a shell's text, an `eval` or
+`xargs`, fed a here document, or behind a word in front of it such as `rtk`, `env`, `sudo` or
+`timeout`, so `sh -c 'git merge origin/main' > .git/info/attributes` is asked about, as its
+redirect empties the file before the merge starts, and so is `git merge origin/main && rtk npm
+test > "$LOG"`), or where the line is no plain one, holding a
 group, a subshell, a `$(...)` or a word a compound command is written with anywhere on it, `done`
 among them, so `git merge origin/main; git status > "$OUT"` runs and `git merge origin/main; echo
 done > "$LOG"` is asked about), and the refusal says first that the merge, run as its own command
@@ -12044,7 +12046,10 @@ merge x'`, `2>&1 eval 'git merge x'`) is read again as text the same way, and so
 mod-kit's reader cuts in two at an input descriptor copied or closed (`git <&- merge
 origin/feat`), put back together first and told to leave that redirect out, while `git 2>&1
 status`, `>out git status` and `git status <&-` run, and such a line inside a script handed to
-`sh -c` is not read (docs/mods-design.md "Not closed, and known"); a git word
+`sh -c` is not read, nor a leading redirect before a shell fed the move by a here document or a
+pipe (`2>&1 bash <<'EOF'` with the merge in the body, `2>&1 echo 'git merge x' | sh`), nor zsh's
+`git {fd}<&0 merge x` and `git <&p merge x`, each of which runs as on main (docs/mods-design.md
+"Not closed, and known"); a git word
 the guard does not know as git's own may be an alias, so it asks git for it in the checkout the
 command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
 stands for, through a second alias too, as that command written alone, while a word that is no

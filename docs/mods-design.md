@@ -7164,7 +7164,15 @@ first, with the merge command itself an ordinary one, and each was run with real
   gives). The reader's mark for a command in a shell's text (`behind`) also stands on one
   behind a word it only looked past, so `rtk git merge origin/main && echo merged > "$FLAG"`
   and `env git merge origin/main; git status > "$OUT"` are asked about, as they were at round
-  3: asked more than needed, never less. `sh -c 'git merge origin/main' > /tmp/merge.log`
+  3: asked more than needed, never less. The reach is the whole line, not the merge alone (the
+  fourth review's N3): wherever any command on it carries such a mark (one behind `rtk`, `env`,
+  `sudo`, `timeout`, `command`, a shell's `-c`, `xargs`, or one fed a here document), a later
+  write to a name the guard cannot place or to one of git's files is asked about, so `git merge
+  origin/main && rtk npm test > "$LOG"`, `git merge origin/main && npm test > "$LOG"; rtk git
+  status` and `git merge origin/main`, then `cat > "$OUT" <<'EOF'`, are asked, with the way on
+  said first. The same lines writing to a whole path, or writing nothing, run. Taking the here
+  document's mark into the rule was tried in a copy by that review and not built: every held row
+  stayed held and five plain lines with a here document after the merge ran again. `sh -c 'git merge origin/main' > /tmp/merge.log`
   runs, as it always did, since the file is none of git's.
   A command that only reads and writes a file by its own words is read the same way: `sort -o`,
   `uniq` given a second file, and a reading git command given `--output`
@@ -7218,7 +7226,11 @@ first, with the merge command itself an ordinary one, and each was run with real
   shell fills in), puts the two back together as the one command a shell runs, reads that
   again as text (`cutCommands`), and holds it where it is one the guard judges, as behind any
   other redirect. The refusal quotes the command as written and says to leave the redirect
-  out. A command that is no move runs with one (`git status <&-`), a `<` handed on as a plain
+  out. "One the guard judges" is a move or a word the guard does not know as git's own, as
+  behind any redirect before git's word, so `git lfs status <&-` and `git checkout main <&-` are
+  held too, and so are `2>&1 sh -c 'git lfs status'` and `2>&1 bash -c 'git checkout main'` by
+  the reading above (the fourth review's N4); each refusal names its way on and asks nothing of
+  Dan. A command that is no move runs with one (`git status <&-`), a `<` handed on as a plain
   word has no descriptor after it and is no cut (`git grep '<'`), and the reader's own list is
   left as it was, so no other command on such a line is judged differently. The reader's own
   fix belongs to mod-kit and is recorded for it.
@@ -7309,7 +7321,11 @@ first, with the merge command itself an ordinary one, and each was run with real
     reach the merge: the merge put in the background (`{ sleep 2; git merge origin/main; } & cp
     <file> .git/info/attributes`), or the merge feeding it through a pipe (`git merge
     origin/main | tee .git/info/attributes`, where tee opens, and so empties, the file as the
-    merge starts; not run on real git). An `eval` whose text names no git is such a command:
+    merge starts; not run on real git). Through tee a line can also write a real attribute line
+    before git reads it, not only empty the file: `sh -c 'echo "app/globals.css merge=pick"; git
+    merge origin/main' | tee .gitattributes` runs at every head (the fourth review's N5), as do
+    the same into `dd of=.gitattributes` and a brace group piped into tee. An `eval` whose text
+    names no git is such a command:
     its text is read for a write only where it names git as a word. Only what stands before a
     move holds it. Open before this change, for every move.
   - A two word `--config-env` whose word a shell fills in (the second review's B2):
@@ -7328,6 +7344,24 @@ first, with the merge command itself an ordinary one, and each was run with real
   - A redirect before git inside a script a shell is handed (`sh -c '> file git merge x'`):
     mod-kit's reader gives the `sh` command whole, so the guard reads no git command there.
     Runs at this head and on main. The same line typed without `sh -c` is held.
+  - A leading redirect before a shell fed the move by a here document or a pipe (the fourth
+    review's N1, main's own): `2>&1 bash <<'EOF'` with `git merge origin/feat` in the body, and
+    so `2>&1 bash -s <<'EOF'`, `> /tmp/log sh <<EOF`, `2>&1 zsh <<'EOF'`, `2>&1 sh <<'EOF'`,
+    `2>&1 bash <<'EOF' | tail -3`, `2>&1 echo 'git merge origin/feat' | sh`, `2>&1 cat <<'EOF' |
+    sh`, and `> .git/info/attributes sh <<'EOF'` with `git merge origin/main` in the body, each
+    run at every head and on main. The same lines with no leading redirect are held, and so are
+    `bash 2>&1 <<'EOF'` and a here string behind one. mod-kit's reader takes the leading redirect
+    for the command's first word, so it does not know the program is a shell and opens nothing
+    that feeds it; the second reading since fix round 5 is made only where the words after the
+    redirect name git, and a here document's body is no word. The reader's own fix (read past a
+    command's leading redirects to find its program) would close this, the third review's F3 and
+    the `sh -c '> file git merge x'` line at one place.
+  - Two spellings of an input descriptor the rejoining misses (the fourth review's N2, main's
+    own): zsh's named descriptor (`git {fd}<&0 merge origin/feat`, `git {fd}<&- merge
+    origin/feat`, `git {in}<&3 pull origin feat`), where the joined command keeps `{fd}` where
+    git's word stands, and zsh's coprocess (`git <&p merge origin/feat`, `0<&p`, `<& p`), whose
+    `p` the test for a descriptor does not take. Each runs at every head and on main; zsh hands
+    git the other words.
   - A rebase stopped and taken on in the same line (`git rebase origin/main; echo ... >
     .gitattributes; git rebase --continue`, the third review): the guard reads no `--continue`,
     so the write between the two is judged as on a line with no move after it, and the line runs
