@@ -14103,12 +14103,35 @@ one next. Any other wording under that source is refused, and only a label Dan c
 dialog is recorded. The hold is a `classic.Stop` hook, which runs only while the managed
 settings file keeps Claude Code's security default out of first place; without it the list at
 each start still stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away").
+Since #4182 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a
+bigger version came to, for the main session only: `label` (measured, estimated or after-ship),
+`measured`, `number`, `basis`, and with after-ship the `date` it can be measured. The mod reads
+what was promised from the stored offer, shows Dan one line with the two, and where both carry
+a number works out whether the promise was met. A short result, and one it cannot compare, is
+a question it owes him, asked in the mod's own words like the others: ship as is, keep going
+or fall back before the job ships, and keep it, keep going or roll it back after. Once the job
+has shipped, keeping going and rolling it back are each a new job: the session is told to make
+an offer for it and ask him before its first change, and his answer writes no pass. A hook on
+Bash holds a merge before it runs, only for a command read as merging a pull request and only
+where the store holds a live pass under a bigger pick in the repository the command runs in.
+It holds with no result on record, with a short or uncompared result Dan has not answered,
+after he chose Keep going, and where the pull request deletes a file the picked version did
+not name under what it removes (asked as allow the deletion or keep the files). A held merge
+draws mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, and a
+lookup that fails, a command that cannot be read and the mod's own failure pass the merge with
+a line to Dan. Once a merge has returned, the pull request's size is written to `events.jsonl`
+(`merge-size`) beside the size the picked version stated, for a released job and one picked as
+asked too. One past `GREW_TEST_BAR` (three times its lines or its files) is a `grew` line in
+`decisions.jsonl`, and nothing is held for size until #4186 sets the bar. Each session start
+in a repository lists the results due after shipping whose day has passed and the bigger picks
+whose pull request merged with no result, until one is recorded (`docs/mods-design.md`,
+"Results and the merge hold").
 `tests/test-bigger-is-better-records.sh` runs the three shell calls (append, read, rotate) against
 a real shell and checks where the writes land.
 
 </td><td>
 
-#4178, #4179, #4180, #4181
+#4178, #4179, #4180, #4181, #4182
 
 </td></tr>
 </tbody>

@@ -11,6 +11,7 @@ import { offer } from './offer.ts'
 import { listed, owed } from './owed.ts'
 import { passes, swept } from './passes.ts'
 import { failed, keepHeadless, opened } from './records.ts'
+import { results, resultsWaiting } from './results.ts'
 import { watcher } from './watcher.ts'
 
 export const register: Register = on => {
@@ -29,6 +30,7 @@ export const register: Register = on => {
   watcher(on, tool)
   artifactShapes(on, tool)
   owed(on, tool)
+  results(on, tool)
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -54,7 +56,7 @@ export const register: Register = on => {
         await opened($, e.cwd)
         await swept($)
         await sweptDispatches($)
-        await listed($, e.cwd)
+        await listed($, e.cwd, await resultsWaiting($, e.cwd))
       })()
     })
     return r

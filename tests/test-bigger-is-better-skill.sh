@@ -25,6 +25,11 @@
 #     "While Dan is away" the release tool and its fields; each writes as code nothing else but the
 #     offer tool and, for the urgent patch, the source the guard's own question is asked under,
 #     read from hooks/owed.ts.
+#   - "The result" names the result tool as the mod registers it, every field and every label it
+#     takes, read from hooks/results.ts, and the offer's field a deleted file is checked against;
+#     it writes as code nothing else.
+#   - "A better idea found mid-build" sends a session to the offer tool, and writes as code
+#     nothing else.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -47,7 +52,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=11
+EXPECTED=13
 
 cat >"$TMP/run.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
@@ -225,6 +230,36 @@ for (const [title, toolName, schema, more] of [
     `"${title}" names its tool as the mod registers it and every field it takes, and writes as code nothing else`,
     body !== '' && typeof toolName === 'string' && toolName.startsWith('mcp__') && fields.length > 0 && typeof W.OWED_SOURCE === 'string' && refused.length === 0 && unnamed.length === 0,
     body === '' ? `the skill has no "${title}" section` : `written as code and not a field, the tool or the offer tool: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}`,
+  )
+}
+// "The result": how what a job came to is put on record beside what its bigger version promised.
+const Z = await import(passesPath.replace(/passes\.ts$/, 'results.ts'))
+{
+  n++
+  const body = section('The result')
+  const fields = Object.keys(Z.RESULT_SCHEMA?.properties ?? {})
+  const labels = Z.RESULT_SCHEMA?.properties?.label?.enum ?? []
+  // The offer's field a deleted file is checked against, named as the offer tool takes it.
+  const removes = 'removes' in (O.OFFER_SCHEMA?.properties?.bigger?.properties ?? {}) ? ['removes'] : []
+  const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([...fields, ...labels, ...removes, Z.RESULT_TOOL])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = [Z.RESULT_TOOL, ...fields, ...labels, 'removes'].filter(f => !ticked.includes(f))
+  say(
+    '"The result" names the result tool as the mod registers it, every field and label it takes and the offer\'s removes, and writes as code nothing else',
+    body !== '' && typeof Z.RESULT_TOOL === 'string' && Z.RESULT_TOOL.startsWith('mcp__') && fields.length > 0 && labels.length > 0 && removes.length === 1 && refused.length === 0 && unnamed.length === 0,
+    body === '' ? 'the skill has no "The result" section' : `written as code and not a field, a label, the tool or the offer's removes: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; the offer tool takes removes for its bigger version: ${removes.length === 1}`,
+  )
+}
+{
+  n++
+  const body = section('A better idea found mid-build')
+  const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const refused = [...new Set(ticked.filter(t => t !== O.OFFER_TOOL))]
+  say(
+    '"A better idea found mid-build" sends a session to the offer tool, and writes as code nothing else',
+    body !== '' && ticked.includes(O.OFFER_TOOL) && refused.length === 0,
+    body === '' ? 'the skill has no "A better idea found mid-build" section' : `written as code and not the offer tool: ${JSON.stringify(refused)}; names the offer tool: ${ticked.includes(O.OFFER_TOOL)}`,
   )
 }
 console.log(`DONE\t${n}`)

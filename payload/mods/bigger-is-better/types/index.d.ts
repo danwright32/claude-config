@@ -25,6 +25,11 @@ export type BiggerIsBetterWatch = { held: string[]; seen: Record<string, string[
  */
 export type BiggerIsBetterOwed = { held: string[]; sought: Record<string, number> }
 /**
+ * What the results feature keeps for its session: each pull request it has sized against an offer
+ * (`sized`, as `<offer>#<number>`), so a merge sent again writes its size once.
+ */
+export type BiggerIsBetterResults = { sized: string[] }
+/**
  * The files the last reading of git status listed as changed or new this session, by subject, so
  * the next reading judges only what it did not list.
  */
@@ -43,6 +48,7 @@ declare module 'claude-code' {
       subjects: BiggerIsBetterSubjects
       watch: BiggerIsBetterWatch
       owed: BiggerIsBetterOwed
+      results: BiggerIsBetterResults
       // When this session's start asked GitHub about a question, by the question's id.
       owedStart: Record<string, number>
       listed: BiggerIsBetterListed
