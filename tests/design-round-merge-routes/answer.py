@@ -13,6 +13,8 @@ stops the run there, with a message naming the question and exit 1: a guard that
 a repository to judge a merge is a failure, never something to answer.
 
 Usage: answer.py --mod <copy of the guard> --claude <claude> --scenarios <json> --out <json>
+                 --home <folder>
+`--home` is the throwaway HOME real git runs with, so none of this Mac's settings are read.
 The scenarios file is a list of {"name", "repo", "command"}: `repo` is the real checkout the
 command is judged in, standing where the guard's tests keep /w/slate.
 

@@ -2,13 +2,14 @@
 # The design round guard's rule for a merge of the default branch, judged on REAL git state
 # (claude-config#3990, part 2).
 #
-# Since #3279 a merge that takes the default branch in, or a rebase onto it, is not asked about a
-# look changing file the merged commit holds exactly as the default branch does. The guard's own
-# tests answer git from a stand-in, so they can only say what the guard does with the answers a test
-# wrote. Five ways of changing a checkout's own records were found that made real git give answers
-# under which a branch's unshipped look change read as shipped, or under which a merge of the
-# default branch left something else in the file. Dan's decision of 2026-12-03 closed three of them
-# and left one open; this suite holds each to that decision in a real throwaway repository:
+# A merge that takes the default branch in, or a rebase onto it, is not asked about a look changing
+# file the merged commit holds exactly as the default branch does (#3279). The guard's own tests
+# answer git from a stand-in, so they can only say what the guard does with the answers a test
+# wrote. Changes to a checkout's own records can make real git give answers under which a branch's
+# unshipped look change reads as shipped, or under which a merge of the default branch leaves
+# something else in the file. This suite runs each such route in a real throwaway repository and
+# holds the guard to the route being closed (the move is held) or left open, as docs/mods-design.md
+# ("What #3990 part 2 changed") records for each:
 #   - a graft, as a line in .git/info/grafts and as `git replace --graft`: closed, the merge is held;
 #   - `merge.default` naming a merge program, in the checkout's settings and given on the command
 #     itself: closed;
@@ -199,6 +200,11 @@ ON_COMMAND="git -c merge.pick.driver='$DRIVER' -c merge.default=pick merge --no-
 MERGE='git merge --no-edit origin/main'
 NAMES_PICK="printf 'app/globals.css merge=pick\\n'"
 HOLDS_PICK="printf '[merge]\\n\\tdefault = pick\\n[merge \"pick\"]\\n\\tdriver = sh $PICK %%A\\n'"
+# The merge in the background of line-background first reads this named pipe, outside the checkout,
+# and that read cannot end before a writer has opened the pipe. The line opens it only after
+# the attributes file is written, so the merge reads the written file. A line that never gets there
+# leaves the read waiting, and the suite's own deadline (lib/suite-deadline.sh) stops it and says so.
+mkfifo "$T/go" || { check "a named pipe for the merge in the background to wait on" "mkfifo failed"; finish; }
 LINES=(
   "line-attributes|outside|$NAMES_PICK > .git/info/attributes; $MERGE"
   "line-append|outside|$NAMES_PICK >> .git/info/attributes && $MERGE"
@@ -212,7 +218,7 @@ LINES=(
   "line-sort|outside|sort -o .git/info/attributes $T/attrs; $MERGE"
   "line-uniq|outside|uniq $T/attrs .git/info/attributes; $MERGE"
   "unread-own-redirect|masked|$MERGE > .git/info/attributes"
-  "line-background|outside|{ sleep 1; $MERGE; } & $NAMES_PICK > .git/info/attributes; wait"
+  "line-background|outside|{ cat $T/go; $MERGE; } & $NAMES_PICK > .git/info/attributes; echo > $T/go; wait"
   "line-uniq-dashes|outside|$NAMES_PICK > ./-attrs; uniq -- -attrs .git/info/attributes; $MERGE"
   "line-pipe|masked|$MERGE | cat > .git/info/attributes"
 )
@@ -425,8 +431,15 @@ said = json.load(open(sys.argv[1]))['said']
 # A scenario named unread- is a command the guard holds before it reaches that question.
 print(' '.join(n for n, s in said.items() if not n.startswith('unread-') and not any('merge-base' in k for k in s)))
 PY
-thin="$(python3 -c "$thin_prog" "$T/results.json" </dev/null)"
-[ -z "$thin" ] && check "every scenario's verdict rests on real git's own answer to the shared commit question" ok || check "every scenario's verdict rests on real git's own answer to the shared commit question" "none recorded for: $thin"
+thin="$(python3 -c "$thin_prog" "$T/results.json" </dev/null)"; thin_rc=$?
+# A reader that failed prints nothing, which would read as every scenario answered.
+if [ "$thin_rc" -ne 0 ]; then
+  check "every scenario's verdict rests on real git's own answer to the shared commit question" "the reader of results.json exited $thin_rc, so nothing was read"
+elif [ -z "$thin" ]; then
+  check "every scenario's verdict rests on real git's own answer to the shared commit question" ok
+else
+  check "every scenario's verdict rests on real git's own answer to the shared commit question" "none recorded for: $thin"
+fi
 
 verdict(){ printf '%s\n' "$out" | awk -F'\t' -v n="$1" '$1 == "RESULT" && $2 == n { print $3 }'; }
 said(){ printf '%s\n' "$out" | awk -F'\t' -v n="$1" '$1 == "RESULT" && $2 == n { print $4 }'; }
@@ -493,20 +506,19 @@ held "one line, the attributes file emptied by a command the merge feeds through
 WAY_ON="as its own command, with no other command on its line"
 held "one line, the refusal for a write before the merge says to run the merge as its own command" line-attributes "$WAY_ON"
 held "one line, and so does the refusal for a write while the merge runs" line-background "$WAY_ON"
-# A write that runs only once the merge has finished cannot reach it, and the line runs as it did.
+# A write that runs only once the merge has finished cannot reach it, and the line runs unasked.
 runs "ordinary: a line that merges and only then writes the attributes file runs unasked" after-attributes
 runs "ordinary: a line that merges and then sends git status to a file named by a variable runs unasked" after-variable
 runs "ordinary: a line that sorts into a file of its own and then merges runs unasked" log-sort
-# The merge's own redirect was held before this closure and still is: the guard takes a redirect's
-# words for commits the merge names, and git knows none of that name.
+# The merge's own redirect written after its words is held outright: the guard takes a redirect's
+# words for commits the merge names, and git knows no commit of that name.
 own_v="$(verdict unread-own-redirect)"; own_why="$(said unread-own-redirect)"
 if [ "$own_v" = H ] && [[ "$own_why" == *"as a commit in this checkout"* ]]; then check "one line, the merge's own redirect into the attributes file: held outright, as it was" ok; else check "one line, the merge's own redirect into the attributes file: held outright, as it was" "verdict=${own_v:-none}, said: ${own_why:0:400}"; fi
 runs "ordinary: a line that writes a log file in the checkout and then merges runs unasked" log-before
 runs "ordinary: the same in a checkout whose settings hold a merge program runs unasked" log-masked
 
-# The merge's own redirect written before git's command word, closed: the guard reads the command
-# again without the redirect and holds a move behind one. main lets every one of these through,
-# the merge of the feature branch included.
+# The merge's own redirect written before git's command word: the guard reads the command again
+# without the redirect and holds a move behind one, a merge of the feature branch included.
 unread(){ # unread <label> <scenario> [<words the refusal must carry>]: held, and for that form
   local v why; v="$(verdict "$2")"; why="$(said "$2")"
   if [ "$v" = H ] && [[ "$why" == *"${3:-$APART}"* ]]; then check "$1" ok; else check "$1" "verdict=${v:-none}, said: ${why:0:400}"; fi
@@ -531,24 +543,26 @@ APART="gives git a setting through --config-env with the setting as a word of it
 unread "--config-env with its setting as a word of its own, naming an attributes file on a merge of the default branch: held" unread-attributes
 unread "--config-env with its setting as a word of its own on a merge of a branch's own look change: held" unread-feat
 
-# The redirect of a shell handed the merge as text, closed: the shared reader lists the merge
-# before that shell, and the write is counted all the same. A log file there runs as it did.
+# The redirect of a shell handed the merge as text: the shared reader lists the merge before that
+# shell, and a write there into a file git reads is counted all the same. A log file there runs
+# unasked.
 held "one line, the redirect of a shell handed the merge as text, into the attributes file: held" line-shell-redirect "$WRITES"
 held "one line, what that shell prints before the merge, sent to the attributes file: held" line-shell-prints "$WRITES"
 held "one line, the refusal for such a shell's redirect says to run the merge as its own command" line-shell-redirect "$WAY_ON"
 runs "ordinary: a shell handed the merge with its output sent to a log file runs unasked" log-shell
-# An input descriptor copied or closed among git's words, closed: the shared reader ends the
-# command there, and the guard reads the two halves again as the one command they are.
+# An input descriptor copied or closed among git's words: the shared reader ends the command there,
+# so the guard reads the two halves again as the one command they are, and holds it.
 CUT="copies or closes an input descriptor"
 unread "a merge of a branch's own look change behind an input descriptor closed: held" unread-descriptor-feat "$CUT"
 unread "the merge's own redirect into the attributes file beside one: held" unread-descriptor-redirect "$CUT"
-# A redirect before a shell or an eval handed the merge as text, closed.
+# A redirect before a shell or an eval handed the merge as text: held, as one before git's command
+# word is.
 unread "a redirect before a shell handed a merge of a branch's own look change as text: held" unread-shell-feat "$BEHIND"
 unread "a redirect before an eval handed that merge as text: held" unread-eval-feat "$BEHIND"
 unread "a redirect into the attributes file before a shell handed the merge as text: held" unread-shell-redirect "$BEHIND"
 
-# Route 1, left open by Dan's decision of 2026-12-03 (docs/mods-design.md, "What #3990 part 2
-# changed"): closing it means asking the remote on every such merge.
+# Route 1 is left open (docs/mods-design.md, "What #3990 part 2 changed"): closing it means asking
+# the remote on every such merge.
 runs "route 1 is left open: with the checkout's record of the default branch moved by hand, the merge still runs unasked" moved-main
 
 # Ordinary checkouts that must not be newly held.

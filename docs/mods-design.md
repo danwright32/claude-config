@@ -7300,10 +7300,10 @@ first, with the merge command itself an ordinary one, and each was run with real
   shell with its output sent to a log file, which must go on running; a merge of the feature
   branch behind `<&-`, and the merge's own redirect beside one; and a redirect before `sh -c` and
   before `eval` handed a merge of the feature branch, and one into the attributes file before
-  `sh -c` handed the merge of the default branch. Those 17 rows were not run before the pull
-  request's own checks: the installed design round guard holds the suite for a session that has
-  no design round settled (119 rows ran at the round 4 head; 136 are expected). A rebase behind a
-  redirect, a pipe out of the merge and a redirect to a variable's name after the merge are
+  `sh -c` handed the merge of the default branch. As read on 2026-12-04, the installed design
+  round guard holds this suite for a session that has no design round settled, so the rows added
+  in fix rounds 4 and 5 had not yet run on real git on a Mac where it is installed. A rebase
+  behind a redirect, a pipe out of the merge and a redirect to a variable's name after the merge are
   judged there by the guard's verdict alone, with no real run. It stages no
   settings file read in by another (`include.path`): no agent may write one into a repository
   (`hooks/no-verify-gate.sh`), so that form is covered in the mod's tests alone.
