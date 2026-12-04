@@ -32,7 +32,10 @@ How a brief's lines are read:
     name (git takes feat/a,b, fix/x(y) and rel]1 as names) or stand between names, and the line
     cannot say which. So it is read as a review of every name that stands whole in it, from its
     start or just after such a mark to its end or just before one: the whole value, and each
-    name of feat/x,feat/y. It is unclear for no other branch. A value with more than 8 such marks
+    name of feat/x,feat/y. Each of those names is read as a single name is, as written and with
+    the marks after it taken off, so feat/x!,feat/y; is a review of feat/x and of feat/y, and a
+    mark after a name in the list makes the line no less clear. It is unclear for no other
+    branch. A value with more than 8 such marks
     is not read that way, and names no one branch.
   An attempt that names one branch declares a review of it. One that names none or more than one
     (words after the branch, a placeholder in angle brackets or the word branch in round or
@@ -43,7 +46,8 @@ How a brief's lines are read:
     read, and neither are they at a line's start with no colon after them and not in capitals
     ("Review branch feat/x against main and report." is a sentence). One exception, which holds no branch but the ones it names: REVIEWS BRANCH in capitals, a colon
     and a name, inside a sentence, is read as a review of that name, and of every name that
-    stands whole in it where it holds a comma or a bracket. It never makes a brief unreadable.
+    stands whole in it where it holds a comma or a bracket, each read the same way. It never
+    makes a brief unreadable.
 
 What each followed call is read as, from the shapes Claude Code writes:
   a result marked is_error                         never launched, ignored
@@ -287,6 +291,17 @@ def standing(value):
     return {value[a:b] for a in starts for b in ends if a < b}
 
 
+def spellings(value):
+    """A name as written, and with the marks a sentence puts around a name taken off."""
+    return value.rstrip("."), value.lstrip("([").rstrip(".,;:!)]")
+
+
+def every_name(value):
+    """Each name that stands whole in a value, each read as a single name is: as written and with
+    its marks taken off, wherever in a list the mark stands."""
+    return {s for piece in standing(value) for s in spellings(piece)}
+
+
 def declared(prompt):
     """What a brief says of the branch it reviews: (names, unclear).
 
@@ -315,21 +330,23 @@ def declared(prompt):
             value = found.group(1) if found else ""
             # The name as written, and with the marks a sentence puts around a name taken off. The
             # second reading is the one that says whether the line names one branch.
-            written, bare = value.rstrip("."), value.lstrip("([").rstrip(".,;:!)]")
+            written, bare = spellings(value)
             # With no bracket in front, a comma or a bracket inside is part of a branch's own
-            # name or stands between names, and both readings are kept.
+            # name or stands between names, and both readings are kept. A mark a sentence puts
+            # after a name, before the comma or bracket that ends it, says nothing of the line.
             run = value[:1] not in ("(", "[") and 0 < len(LEFT_INSIDE.findall(bare)) <= MOST_MARKS
-            one = bool(bare.strip("_")) and not NOT_A_BRANCH.search(bare) and (run or not LEFT_INSIDE.search(bare)) \
+            plain = re.sub(r"[.;:!]+(?=[\]\(\),])", "", bare) if run else bare
+            one = bool(bare.strip("_")) and not NOT_A_BRANCH.search(plain) and (run or not LEFT_INSIDE.search(bare)) \
                 and not (value[:1] in ("(", "[") and PLACEHOLDER.match(bare))
             if not one:
                 unclear += 1
-            for v in ({written, bare} | (standing(written) if run else set())) if one else {written}:
+            for v in ({written, bare} | (every_name(written) | every_name(bare) if run else set())) if one else {written}:
                 if v.strip("_") and not NOT_A_BRANCH.search(v):
                     keep(v)
             continue
         for found in INSIDE.finditer(text):
             value = found.group(1).lstrip("([").rstrip(".,;:!)]")
-            for v in standing(value) if 0 < len(LEFT_INSIDE.findall(value)) <= MOST_MARKS else {value}:
+            for v in every_name(value) if 0 < len(LEFT_INSIDE.findall(value)) <= MOST_MARKS else {value}:
                 if v.strip("_") and not NOT_A_BRANCH.search(v):
                     keep(v)
     return frozenset(names), unclear

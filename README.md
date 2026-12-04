@@ -3820,13 +3820,20 @@ each from a record it does not write:
   a branch's own name (git takes `feat/a,b`, `fix/x(y)` and `rel]1` as names) or stand between
   names, and the line cannot say which. So it is read as a review of every name that stands
   whole in it, from its start or just after such a mark to its end or just before one: the whole
-  value, and each name of `feat/x,feat/y`. No reading of the line is left out, so no review it
-  may declare passes in silence, and it is unclear for no other branch. A value with more than 8
+  value, and each name of `feat/x,feat/y`. Each of those names is read as a single name is, as
+  written and with the marks after it taken off, wherever in the list the mark stands, so
+  `feat/x!,feat/y;` is a review of `feat/x` and of `feat/y`. No reading of the line is left out,
+  so no review it may declare passes in silence, and it is unclear for no other branch (the suite
+  makes 2,352 lists of two and three names, with every mark of one or two characters the single
+  name rule takes off after one name or every name, bare or quoted, on the label's line and
+  inside a sentence, and asks of each list every name in it and a branch it does not name, 8,400
+  questions in all). A value with more than 8
   such marks is not read that way and names no one branch. The words anywhere else in a line are
   prose about the line, or ordinary English, and are not read, and neither is a line that begins
   with them in ordinary letters with no colon after them (`Review branch feat/x against main and
   report.` is a sentence), with one exception that holds no branch but the ones it names: `REVIEWS BRANCH` in capitals, a colon and a name inside a sentence is read as a review
-  of that name, and of every name that stands whole in it where it holds a comma or a bracket.
+  of that name, and of every name that stands whole in it where it holds a comma or a bracket,
+  each read the same way.
   An agent with no result yet, or launched in the background with no notice shown,
   is STILL RUNNING. One whose notice is queued and not yet shown to the session is FINDINGS
   UNREAD, which for an agent means only that: a report shown and not acted on holds nothing. One

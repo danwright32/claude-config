@@ -562,7 +562,47 @@ REVIEWS BRANCH: feat/sync,feat/other|feat/sync feat/other feat/sync,feat/other
 REVIEWS BRANCH: feat/a,b,feat/sync.|feat/a,b feat/sync
 REVIEWS BRANCH: feat/sync(0123abc)|feat/sync
 This agent REVIEWS BRANCH: feat/sync,feat/other.|feat/sync feat/other
+REVIEWS BRANCH: feat/sync,feat/other;|feat/sync feat/other
+REVIEWS BRANCH: feat/sync,feat/other!|feat/sync feat/other
+REVIEWS BRANCH: feat/sync,feat/other:|feat/sync feat/other
+REVIEWS BRANCH: feat/sync,feat/other;.|feat/sync feat/other
+REVIEWS BRANCH: `feat/sync`,`feat/other`;|feat/sync feat/other
+REVIEWS BRANCH: feat/sync!,feat/other|feat/sync feat/other
+REVIEWS BRANCH: feat/sync:,feat/other|feat/sync feat/other
+This agent REVIEWS BRANCH: feat/sync!,feat/other;.|feat/sync feat/other
 BARE_NAMES
+# Every name of a bare list is read as a single name is, with the marks a sentence puts after a
+# name taken off, wherever in the list the mark stands. The sweep makes every list of two and of
+# three names with every mark of one or two characters the single name rule takes off, after the
+# first, a middle, the last or every name, bare or in quotes, on the label's line and inside a
+# sentence, and asks it of each name and of a branch it does not name.
+python3 - "$AGENTS" > "$WORKDIR/sweep.txt" 2>&1 <<'PY'
+import importlib.util, itertools, sys
+spec = importlib.util.spec_from_file_location("review_agents", sys.argv[1])
+ra = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ra)
+marks = list(".,;:!)]")
+tails = marks + ["".join(p) for p in itertools.product(marks, repeat=2)]
+asked = wrong = 0
+shown = []
+for names in (["feat/a", "fix/b"], ["feat/a", "fix/b", "rel/c"]):
+    spots = [{i} for i in range(len(names))] + [set(range(len(names)))]
+    for tail, quote, front, spot in itertools.product(tails, ("", "`", '"'), ("REVIEWS BRANCH: ", "This agent REVIEWS BRANCH: "), spots):
+        brief = front + ",".join(quote + n + quote + (tail if i in spot else "") for i, n in enumerate(names))
+        for branch in names + ["other/x"]:
+            asked += 1
+            want = "declared" if branch in names else None
+            got = ra.follows(brief, branch)
+            if got != want:
+                wrong += 1
+                if len(shown) < 5:
+                    shown.append("%s for %s: %s" % (brief, branch, got))
+print("asked %d wrong %d" % (asked, wrong))
+for line in shown:
+    print(line)
+PY
+sweep="$(cat "$WORKDIR/sweep.txt")"
+check "every name of a bare list with a mark after any of its names holds as running, and no other branch is held" "asked 8400 wrong 0" "$sweep"
 vague_brief "REVIEWS BRANCH: a,b,c,d,e,f,g,h,i,j"
 reads other/x
 check_eq "a bare value with more commas than the reader makes names from names no one branch, and is unreadable for any" "4" "$jrc"
