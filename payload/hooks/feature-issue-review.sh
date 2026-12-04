@@ -18,9 +18,10 @@ case "${BASH_SOURCE[0]}" in */*) _ps_dir="${BASH_SOURCE[0]%/*}" ;; *) _ps_dir=. 
 # is left at the session's next prompt. Every run also adds one line to the timing log in TMPDIR:
 # whole seconds a step from bash's own clock, so timing a step starts no process, or milliseconds
 # when CLAUDE_ISSUE_REVIEW_TIMING is set. The whole run is timed in milliseconds where it can be,
-# since that decides whether the run ended past its limit. Without the library nothing is marked.
+# since that decides whether the run ended past its limit. The limit's one home is that library:
+# without it nothing is marked, no run is judged late and the open issue lookup gets no deadline.
 RTM_FILE=""
-RTM_LIMIT_SECONDS=15
+RTM_LIMIT_SECONDS=""
 if . "$_ps_dir/lib/review-timeout-marker.sh" 2>/dev/null; then
   rtm_session "$input"
   rtm_path "$RTM_SESSION"
@@ -79,7 +80,7 @@ _rv_finish() {
   if [ -n "$_rv_sig" ]; then
     _rv_end="killed:$_rv_sig"
     _rv_write killed "$elapsed"
-  elif [ "$elapsed" -ge "$RTM_LIMIT_SECONDS" ]; then
+  elif [ -n "$RTM_LIMIT_SECONDS" ] && [ "$elapsed" -ge "$RTM_LIMIT_SECONDS" ]; then
     _rv_end="late:$_rv_end"
     _rv_write late "$elapsed"
   elif [ -n "$RTM_FILE" ]; then
@@ -427,8 +428,10 @@ if [ -n "$pending" ]; then
   _rv_mark match_issues
   MATCH_RESERVE_SECONDS=4
   _matcher="$SELF_DIR/lib/match-open-issues.py"
+  _match_deadline=""
+  [ -n "$RTM_LIMIT_SECONDS" ] && _match_deadline=$(( _rv_epoch + RTM_LIMIT_SECONDS - MATCH_RESERVE_SECONDS ))
   if [ -f "$_matcher" ]; then
-    _annotated="$(printf '%s\n' "$pending" | CLAUDE_ISSUE_MATCH_DEADLINE=$(( _rv_epoch + RTM_LIMIT_SECONDS - MATCH_RESERVE_SECONDS )) \
+    _annotated="$(printf '%s\n' "$pending" | CLAUDE_ISSUE_MATCH_DEADLINE="$_match_deadline" \
       python3 "$_matcher" "$proj" 2>/dev/null)" || _annotated=""
     [ -n "$_annotated" ] && pending="$_annotated"
   fi

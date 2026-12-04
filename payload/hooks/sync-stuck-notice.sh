@@ -55,7 +55,9 @@
 #
 # IT ALSO CARRIES what issue-spool-session-end.sh could not say as a session ended: a marker that
 # hook leaves (lib/spool-end-marker.sh) is said here once, at the next prompt, and removed
-# (claude-config#1949). See the comment where it is taken.
+# (claude-config#1949). See the comment where it is taken. Likewise an end of turn issue review that
+# ran out of time leaves a file (lib/review-timeout-marker.sh), said once at that session's next
+# prompt, because Claude Code shows nothing when it stops waiting for the review.
 #
 # Env:
 #   SYNC_STUCK_NOTICE_AFTER     seconds a stretch must have lasted before it is said (default 3600)

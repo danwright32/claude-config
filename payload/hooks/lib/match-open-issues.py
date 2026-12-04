@@ -59,7 +59,7 @@ def budget():
     return max(0.0, min(TIMEOUT, DEADLINE - time.time()))
 
 
-OUT_OF_TIME = "the review ran out of time before gh answered"
+OUT_OF_TIME = "the review ran out of time before gh could answer"
 
 # A path with an extension, which is what a finding names when it names anything. The one reader of
 # the paths a text names: the area check mod (mods/area-check) asks it through `--paths` for every

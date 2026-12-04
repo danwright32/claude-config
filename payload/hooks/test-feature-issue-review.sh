@@ -1058,7 +1058,8 @@ has_line "$t_left" "state=late" \
 rm -f "$RTM_FILE"
 
 # The limit the marker judges by is the one Claude Code is given.
-t_reg="$(python3 - "$DIR/../settings.hooks.json" <<'PY'
+. "$DIR/lib/settings-file.sh"
+t_reg="$(python3 - "$(hook_settings_file "$DIR/..")" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 for group in d.get("hooks", {}).get("Stop", []):
@@ -1118,30 +1119,33 @@ l_out="$(PATH="$WORK/no-mv-bin:$PATH" timed_review "$L_PROJ" s4357trim 2>/dev/nu
   || check "#4357 a timing log trim that cannot move its file leaves the hook's exit and answer as they were" "exit=$l_rc out=${l_out:0:200}"
 rm -f "$TIMING_LOG"
 
-# The open issue lookup never takes more than the time the review has left. Measured against the
-# same review with a gh that answers at once, so the load on the Mac cancels out.
+# The open issue lookup never takes more than the time the review has left. A limit no longer than the
+# reserve leaves no time at all, so the review must start without asking gh, and nothing here waits.
 D_PROJ="$(mktemp -d "$WORK/deadline.XXXXXX")"
 bash "$DIR/lib/issue-spool.sh" note "$D_PROJ" "widget/cache.py keeps a stale entry after a rename" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
 mkdir -p "$WORK/slow-gh-bin"
-printf '#!/usr/bin/env bash\nexec sleep 60\n' > "$WORK/slow-gh-bin/gh"
+printf '#!/usr/bin/env bash\nprintf "asked\\n" >> "$SLOW_GH_ASKED"\nexec sleep 60\n' > "$WORK/slow-gh-bin/gh"
 chmod +x "$WORK/slow-gh-bin/gh"
-d_t0=$SECONDS
-d_fast="$(PATH="$WORK/bin:$PATH" CLAUDE_ISSUE_REVIEW_LIMIT=5 timed_review "$D_PROJ" s4357fast 2>/dev/null)"
-d_fast_s=$(( SECONDS - d_t0 ))
-rm -f "${TMPDIR%/}"/claude-feature-issue-review-*.stamp
-d_t0=$SECONDS
-d_slow="$(PATH="$WORK/slow-gh-bin:$PATH" CLAUDE_ISSUE_REVIEW_LIMIT=5 timed_review "$D_PROJ" s4357slow 2>/dev/null)"
-d_slow_s=$(( SECONDS - d_t0 ))
-[ $(( d_slow_s - d_fast_s )) -le 8 ] \
-  && check "#4357 a gh that does not answer costs the review no more than its time left" ok \
-  || check "#4357 a gh that does not answer costs the review no more than its time left" "slow run ${d_slow_s}s, fast run ${d_fast_s}s"
+export SLOW_GH_ASKED="$WORK/slow-gh-asked.log"
+: > "$SLOW_GH_ASKED"
+d_slow="$(PATH="$WORK/slow-gh-bin:$PATH" CLAUDE_ISSUE_REVIEW_LIMIT=4 timed_review "$D_PROJ" s4357slow 2>/dev/null)"
+[ ! -s "$SLOW_GH_ASKED" ] \
+  && check "#4357 a review with no time left does not wait on gh for open issues" ok \
+  || check "#4357 a review with no time left does not wait on gh for open issues" "gh was asked $(grep -c . "$SLOW_GH_ASKED") time(s)"
 holds "$(reason_of "$d_slow")" "END OF TURN ISSUE REVIEW" \
   && check "#4357 and the review still starts" ok \
   || check "#4357 and the review still starts" "out=${d_slow:0:300}"
 d_file="$(named_in "$(reason_of "$d_slow")")"
-grep -q "OPEN ISSUES NOT READ" "$d_file" 2>/dev/null \
-  && check "#4357 and its findings say the open issues were not read" ok \
-  || check "#4357 and its findings say the open issues were not read" "file=[$d_file]"
+grep -q "OPEN ISSUES NOT READ.*ran out of time" "$d_file" 2>/dev/null \
+  && check "#4357 and its findings say the open issues were not read, and why" ok \
+  || check "#4357 and its findings say the open issues were not read, and why" "file=[$d_file]"
+# The lookup on its own stops at the deadline it is handed, not at its own per call wait, and says so.
+# The deadline is two seconds away, so this row takes about that long.
+d_mo="$(printf '%s\n' 'FINDING (a, b): widget/cache.py keeps a stale entry after a rename' \
+  | PATH="$WORK/slow-gh-bin:$PATH" CLAUDE_ISSUE_MATCH_DEADLINE=$(( $(date +%s) + 2 )) python3 "$DIR/lib/match-open-issues.py" "$D_PROJ" 2>/dev/null)"
+holds "$d_mo" "the review ran out of time before gh could answer" \
+  && check "#4357 the open issue lookup stops at the deadline it is handed, and says so" ok \
+  || check "#4357 the open issue lookup stops at the deadline it is handed, and says so" "out=${d_mo:0:300}"
 
 # --- the hook is syntactically valid shell ---
 if bash -n "$HOOK" 2>/dev/null; then
