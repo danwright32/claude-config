@@ -7418,16 +7418,38 @@ of the tests workflow from 2026-11-27 to 2026-12-03 the same gate work read up t
 yardstick units by the runner's processor, 27 of the 31 reds on these four cases fell on three of
 seven processor models, and the gate's real cost had risen about 15 percent in those six days as
 `claude-sync` grew, which put a fixed number of units inside the readings of the fast processors.
+The shares are the old limits over the middle first reading of every runner at that commit, so one
+lesson and three lessons are held where they were at the middle runner and the short budget case a
+little tighter. The cold check is one point looser for a single run (11 against 10.0), so that the
+check over main's last runs, which holds the first reading's share of the printed limit, stays
+where it stood. By processor the trade is larger: where a processor read high the share lets up to
+13 points more rise pass than the old limit did, and where it read low it catches up to 17 points
+more.
 Two things follow from the rule. A reading past its limit on a change that touches nothing the
 judgement read, and nothing in the gate's own code, is not held against that change: the case prints
 it as an unmeasured part, with the reading, and the next change that does touch one of those files
 is the one that fails. And accepting a dearer gate means naming a later commit in `cost_reference`,
 which is a decision about the limit as changing a number of units was. Each such record still
 prints what the old limit in units would have said ("by the unit limit alone"), and
-`python3 tools/gate-cost-rows.py verdicts <saved logs>` counts the two side by side. Where no
-checkout holds the commit there is no reference tree and each case is held to its units as before.
+`python3 tools/gate-cost-rows.py verdicts <saved logs>` counts the two side by side.
+What counts as touching: the suite lists every path that differs from the commit the change is
+compared with, without rename detection (so a moved file's old path is listed) and with a NUL
+after each name (so no name is quoted). A branch is compared with the commit it left main at. On
+main itself the change is the whole push, and only the push's event says where it began, so with
+no such event (a checkout of main on a Mac, a run started by hand) there is no list and a reading
+past its limit fails. The change is held when a listed path is one a question of the judgement
+named, as it was asked or as its real path, or holds one, or lies under the gate's folder in the
+checkout. The suite names that folder to every case, because the short budget case judges a copy
+of the gate that lives in a temporary folder, where no listed path can be.
+Where no checkout holds the commit, or its tree will not unpack, there is no reference tree: each
+case is held to its limit in units, and the suite prints one `SUITE-PART-UNMEASURED #4054` line
+saying which of the two it was, which a passing run shows. The parts job of the tests workflow
+checks out the whole history so the commit is there, and `tests/test-ci-workflow.sh` holds that.
+The reference gate is handed a phase log of its own wherever the case's gate is handed one, since
+timing its phases is work the gate does only when asked.
 It costs each run of the suite ten more cold judgements, two for each of the four cases and two for
-the slowed copy of the gate that must fail against the gate itself.
+the slowed copy of the gate that must fail against the gate itself, a second count of how often
+`claude-sync` is read, and four real judgements of a made script of 4,000 commands.
 
 Some CI runners still read a few cost cases over their limits with the gate unchanged (#3170: 4 of
 127 runs from 2026-11-20 to 2026-11-21), and the logs could not say why: they held each case's

@@ -1298,16 +1298,22 @@ check "a cost case with no limit of its own is refused rather than given one (#3
 # The numbers, one place: `commit` is main as it stood when those attempts were read. Each percent
 # is the unit limit the case had over the middle first reading of every runner at that commit (the
 # 69 attempts from 2026-12-02 2:01 PM ET on): 46 over 39.5 for one lesson, 66 over 58.4 for three,
-# and the cold line's first reading at 90.9 percent of its limit, which is 10 percent, and 11 here
+# and the cold line's first reading at 90.9 percent of its limit, which is 10.0 percent, and 11 here
 # because a first reading sits a middle 0.7 percent over the least of two beside it (the same
 # attempts) and tools/ci-cold-cost-streak.sh holds the first reading's share of this limit over
-# main's last runs, so that check stays where it stood. So no case is held looser at the middle
-# runner than it was; a processor that read high is no longer over it and one that read low no
-# longer far under. The short budget case takes one lesson's, as it took its limit.
+# main's last runs, so that check stays where it stood. So at the middle runner one lesson and
+# three lessons are held where they were (16.5 against 16.5, 13.0 against 13.0), the short budget
+# case is tighter (16.5 against 17.9), and the cold line is ONE POINT LOOSER for a single run (11
+# against 10.0), the price of leaving the check over main's last runs where it stood. A processor
+# that read high is no longer over its limit and one that read low no longer far under: by
+# processor the share is up to 13 points looser than the old limit was (three lessons, where the
+# old limit sat on the middle reading) and up to 17 points tighter (the slowest unit).
+# The short budget case takes one lesson's, as it took its limit.
 # What moves these: a rise the gate is to carry from here on is taken by naming a later commit, and
 # that is a decision about the limit, as changing a number of units was.
 # Where no checkout here holds the commit (an installed copy beside a shallow clone) there is no
-# reference tree, and each case is held to its limit in units, as before.
+# reference tree: each case is held to its limit in units, and the run prints an unmeasured part
+# saying so (reference_unpack below).
 cost_reference() {
   case "$1" in
     commit) echo e360e95f962a79888d7c32f19f94fe5d841c9667 ;;
@@ -1666,7 +1672,11 @@ def judge_reference(step_clock):
         return float(r)
     for on_steps in ((True,) if step_clock else (False, True)):
         env = dict(os.environ)
-        env.pop("SLACK_GATE_PHASE_LOG", None)
+        # The gate times its phases only where it is handed a phase log, and the timing is work.
+        # So the reference gate is handed one wherever the case's own gate is, in a file of its
+        # own, or the same code would read dearer than itself by that timing.
+        if env.get("SLACK_GATE_PHASE_LOG"):
+            env["SLACK_GATE_PHASE_LOG"] += ".reference"
         env["SLACK_GATE_CACHE_DIR"] = tempfile.mkdtemp(dir=os.path.dirname(cache.rstrip("/")))
         if on_steps:
             env.update(HOOK_TESTS_RUNNING="1", SLACK_GATE_TICK_BUDGET="1000000000")
@@ -1858,26 +1868,35 @@ if filled_here and ratio <= ceiling:
 # A READING PAST ITS LIMIT ON A CHANGE THAT TOUCHES NOTHING THE JUDGEMENT READ (#4054) is not that
 # change's doing: the cost is the one the commit it is compared with already had, and failing the
 # change for it sends the red to whichever pull request the runner picked. SLACK_GATE_COST_CHANGED
-# names a file: the checkout, the commit compared with, then every path that differs from it. What
+# names a file: the checkout, the commit compared with, then every path that differs from it, a NUL
+# after each, so a name holds whatever characters it holds. What
 # the judgement read is the gate's own record, the one its cache stands on: every question it asked
 # of the file system, kept with the judgement. So the case answers unmeasured, with the reading,
 # only where a kept judgement of this case says what it read, none of those paths is a changed one
 # or holds or sits under one, and nothing under the gate's own folder changed. Anything it cannot
 # show (no list, no kept judgement, a list it cannot read) fails as every reading past a limit does.
+# THE GATE'S OWN FOLDER is the one in the checkout, which SLACK_GATE_COST_GATE_DIR names: the gate
+# judged can be a copy of it somewhere no changed path can be, and the folder of that copy says
+# nothing about what the change did to the code it was copied from. A copy outside the checkout
+# with no folder named cannot show its code is unchanged, so its reading fails.
 def untouched():
     """What shows this change cannot have moved this reading, in words, or None."""
     path = os.environ.get("SLACK_GATE_COST_CHANGED", "")
     if not path:
         return None
     try:
-        with open(path) as f:
-            rows = f.read().split("\n")
+        with open(path, errors="surrogateescape") as f:
+            rows = f.read().split("\0")
     except OSError:
         return None
     if len(rows) < 2 or not rows[0].startswith("/") or not rows[1]:
         return None
     root, base = os.path.realpath(rows[0]), rows[1]
-    changed = [os.path.join(root, c.rstrip("/")) for c in rows[2:] if c]
+    names = [c.rstrip("/") for c in rows[2:] if c]
+    changed = [os.path.join(root, c) for c in names]
+    # The same paths as they are written under the checkout as it was named, for a question about
+    # a path that is a link: the link is what changed, and its real path is the file it leads to.
+    written = set(changed) | set(os.path.normpath(os.path.join(rows[0], c)) for c in names)
     reads = None
     if replay is not None:
         # A replayed read is a path, taken as a file read, or a pair of the question and its path.
@@ -1898,10 +1917,26 @@ def untouched():
                 reads = (reads or []) + asked
     if not reads:
         return None
-    # A pattern is asked about as the folder its fixed part names.
-    reads = sorted(set((op, os.path.realpath(re.split(r"[*?\[]", r, maxsplit=1)[0].rstrip(os.sep) or os.sep if op == "glob" else r)) for op, r in reads))
-    gate = os.path.dirname(os.path.realpath(hook))
-    own = (os.path.join(gate, "slack-drafts-only-gate.sh"), os.path.join(gate, "slack_drafts_only_gate.py"))
+    def asked_about(op, r):
+        """The path a question is about. A pattern is asked about as the folder before the first
+        part of it that holds a wildcard, since a new entry anywhere under that folder can match."""
+        if op != "glob":
+            return r
+        fixed = re.split(r"[*?\[]", r, maxsplit=1)[0]
+        return fixed[:fixed.rfind(os.sep)] or os.sep
+    # A change that is, or holds, a path exactly as a question named it is held whatever that path
+    # leads to.
+    for a in set(os.path.normpath(asked_about(op, r)) for op, r in reads):
+        if any(a == c or a.startswith(c + os.sep) for c in written):
+            return None
+    reads = sorted(set((op, os.path.realpath(asked_about(op, r))) for op, r in reads))
+    judged = os.path.dirname(os.path.realpath(hook))
+    named = os.environ.get("SLACK_GATE_COST_GATE_DIR", "")
+    if not named and not (judged + os.sep).startswith(root.rstrip(os.sep) + os.sep):
+        return None
+    gates = set([judged] + ([os.path.realpath(named)] if named else []))
+    own = set(os.path.join(g, n) for g in gates for n in ("slack-drafts-only-gate.sh", "slack_drafts_only_gate.py"))
+    libs = [os.path.join(g, "lib") for g in gates]
     stood = {}
     def stood_before(folder):
         """Whether this folder was one in the commit compared with, by git's own word. The checkout
@@ -1917,7 +1952,7 @@ def untouched():
                 stood[folder] = False
         return stood[folder]
     for c in changed:
-        if c in own or c == os.path.join(gate, "lib") or c.startswith(os.path.join(gate, "lib") + os.sep):
+        if c in own or any(c == l or c.startswith(l + os.sep) for l in libs):
             return None
         for op, r in reads:
             if r == c or r.startswith(c + os.sep):
@@ -1968,36 +2003,98 @@ PY
   # The reference gate's tree (cost_reference above), unpacked once from whichever checkout holds
   # the commit: this one, or the clone claude-sync is read from where the suite runs installed.
   ref_commit="$(cost_reference commit)"
-  ref_tree=""
-  for g in "$REPO" "$(dirname "$CS")"; do
-    [ -n "$g" ] && git -C "$g" cat-file -e "$ref_commit^{commit}" 2>/dev/null || continue
-    rm -rf "$T/reference" && mkdir -p "$T/reference" && git -C "$g" archive "$ref_commit" 2>/dev/null | tar -x -C "$T/reference" 2>/dev/null
-    if [ -f "$T/reference/claude-sync" ] && [ -f "$T/reference/payload/hooks/slack-drafts-only-gate.sh" ]; then ref_tree="$T/reference"; break; fi
-  done
-  # What this change touches, for a reading past its limit (#4054): the checkout, the commit it is
-  # compared with (where it left main, or the commit before on main itself), then every path that
-  # differs from that commit, untracked ones too. A cost case whose judgement read none of them
-  # cannot have been moved by this change, and says so in place of failing it. Any step failing
-  # leaves no list, and then every reading past its limit fails as ever.
-  cost_changed=""
-  if [ -n "$REPO" ]; then
-    cost_base="$(git -C "$REPO" merge-base HEAD origin/main 2>/dev/null)" || cost_base=""
-    if [ -n "$cost_base" ] && [ "$cost_base" = "$(git -C "$REPO" rev-parse HEAD 2>/dev/null)" ]; then
-      cost_base="$(git -C "$REPO" rev-parse --verify -q 'HEAD~1^{commit}' 2>/dev/null)" || cost_base=""
+  # reference_unpack <commit> <folder to unpack into> <checkout>...: sets ref_tree to the folder
+  # once it holds that commit's claude-sync and gate, taken from the first checkout that has the
+  # commit, and leaves it empty otherwise.
+  # WITH NO REFERENCE TREE THE FOUR CASES ARE HELD TO THEIR LIMITS IN UNITS, AND THE RUN SAYS SO
+  # (#4054). The
+  # limits in units are the ones the shares replaced because they read up to 30 percent apart by
+  # the runner's processor, so a run judged by them is not a run the shares passed, and a passing
+  # suite prints nothing but its notes and its unmeasured parts. So it prints one unmeasured part,
+  # here, where the tree is looked for, and each cause in its own words: no checkout holds the
+  # commit (a shallow clone), or one does and its tree would not unpack.
+  reference_unpack() {
+    local commit="$1" into="$2" g held="" looked=""
+    shift 2
+    ref_tree=""
+    for g in "$@"; do
+      [ -n "$g" ] || continue
+      case ", $looked, " in *", $g, "*) continue ;; esac
+      looked="$looked${looked:+, }$g"
+      git -C "$g" cat-file -e "$commit^{commit}" 2>/dev/null || continue
+      held="$g"
+      rm -rf "$into" 2>/dev/null; mkdir -p "$into" 2>/dev/null && git -C "$g" archive "$commit" 2>/dev/null | tar -x -C "$into" 2>/dev/null
+      if [ -f "$into/claude-sync" ] && [ -f "$into/payload/hooks/slack-drafts-only-gate.sh" ]; then ref_tree="$into"; return 0; fi
+    done
+    if [ -n "$held" ]; then
+      echo "SUITE-PART-UNMEASURED #4054: the checkout at $held holds commit ${commit:0:9}, whose gate the four cold cost cases are held to a share over, and its tree could not be unpacked into $into with its claude-sync and its gate, so each of the four was held to its limit in units in place of its share over that gate"
+    else
+      echo "SUITE-PART-UNMEASURED #4054: no checkout here holds commit ${commit:0:9}, whose gate the four cold cost cases are held to a share over (looked in: ${looked:-no checkout at all}), so each of the four was held to its limit in units in place of its share over that gate; a clone with the whole history holds it"
     fi
-    if [ -n "$cost_base" ] && { printf '%s\n%s\n' "$REPO" "$cost_base" && git -C "$REPO" -c core.quotePath=false diff --name-only "$cost_base" -- && git -C "$REPO" -c core.quotePath=false ls-files --others; } > "$T/cost-changed.txt" 2>/dev/null; then
+  }
+  # Through a file, never a pipe: a pipe would run it in a shell of its own and lose ref_tree.
+  reference_unpack "$ref_commit" "$T/reference" "$REPO" "$(dirname "$CS")" > "$T/reference.out" 2>&1
+  cat "$T/reference.out"
+  # What this change touches, for a reading past its limit (#4054): the checkout, the commit it is
+  # compared with, then every path that differs from that commit, untracked ones too. A cost case
+  # whose judgement read none of them cannot have been moved by this change, and says so in place
+  # of failing it. Any step failing leaves no list, and then every reading past its limit fails as
+  # ever.
+  # cost_base_of <checkout>: the commit its change is compared with, or nothing. A branch is
+  # compared with the commit it left main at. On main itself the change is the whole push, which
+  # can hold several commits, and only the push's own event says where it began: the commit it
+  # names as before, where the event is a push that ends at the commit checked out and that commit
+  # descends from it. With no such event (a checkout of main on a Mac, a run started by hand, a
+  # forced push) nothing says what the change is, so there is no list.
+  cost_base_of() {
+    local base head
+    base="$(git -C "$1" merge-base HEAD origin/main 2>/dev/null)" || return 0
+    head="$(git -C "$1" rev-parse HEAD 2>/dev/null)" || return 0
+    [ -n "$base" ] && [ -n "$head" ] || return 0
+    if [ "$base" = "$head" ]; then
+      [ "${GITHUB_EVENT_NAME:-}" = push ] && [ -f "${GITHUB_EVENT_PATH:-}" ] || return 0
+      base="$(python3 -B -c '
+import json, re, sys
+try:
+    with open(sys.argv[1]) as f:
+        event = json.load(f)
+except (OSError, ValueError):
+    sys.exit()
+if not isinstance(event, dict) or event.get("after") != sys.argv[2]:
+    sys.exit()
+before = event.get("before")
+if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.strip("0") and before != sys.argv[2]:
+    print(before)
+' "$GITHUB_EVENT_PATH" "$head" 2>/dev/null)" || return 0
+      [ -n "$base" ] && git -C "$1" cat-file -e "$base^{commit}" 2>/dev/null && git -C "$1" merge-base --is-ancestor "$base" "$head" 2>/dev/null || return 0
+    fi
+    printf '%s\n' "$base"
+  }
+  # cost_changed_list <checkout> <commit> <file>: write the list there, a NUL after each entry;
+  # fails where a step does. Without rename detection, which names a moved file by its new path
+  # alone, and with -z, which prints a name as it is where git would otherwise quote it.
+  cost_changed_list() {
+    { printf '%s\0%s\0' "$1" "$2" && git -C "$1" diff --no-renames --name-only -z "$2" -- && git -C "$1" ls-files --others -z; } > "$3" 2>/dev/null
+  }
+  cost_changed=""
+  cost_base=""
+  if [ -n "$REPO" ]; then
+    cost_base="$(cost_base_of "$REPO")"
+    if [ -n "$cost_base" ] && cost_changed_list "$REPO" "$cost_base" "$T/cost-changed.txt"; then
       cost_changed="$T/cost-changed.txt"
     fi
   fi
   # ref_on <case> <the line the reference gate judges>: hold the next cost.py to the reference gate.
   # ref_off: stop, so no later case inherits it. With no reference tree ref_on sets nothing.
-  ref_off() { unset SLACK_GATE_COST_REFERENCE_HOOK SLACK_GATE_COST_REFERENCE_LINE SLACK_GATE_COST_OVER_REFERENCE SLACK_GATE_COST_CHANGED; }
+  # The gate's folder in the checkout goes with the list from here, the one place a case is handed
+  # it, so a case that judges a copy of the gate cannot leave it out.
+  ref_off() { unset SLACK_GATE_COST_REFERENCE_HOOK SLACK_GATE_COST_REFERENCE_LINE SLACK_GATE_COST_OVER_REFERENCE SLACK_GATE_COST_CHANGED SLACK_GATE_COST_GATE_DIR; }
   ref_on() {
     ref_off
     [ -n "$ref_tree" ] || return 0
     export SLACK_GATE_COST_REFERENCE_HOOK="$ref_tree/payload/hooks/slack-drafts-only-gate.sh" SLACK_GATE_COST_REFERENCE_LINE="$2"
     SLACK_GATE_COST_OVER_REFERENCE="$(cost_reference "$1")"; export SLACK_GATE_COST_OVER_REFERENCE
-    [ -z "$cost_changed" ] || export SLACK_GATE_COST_CHANGED="$cost_changed"
+    [ -z "$cost_changed" ] || export SLACK_GATE_COST_CHANGED="$cost_changed" SLACK_GATE_COST_GATE_DIR="$DIR"
   }
   ref_off
   # What a check's name says its case is held to: the share over the reference gate, or, with no
@@ -2018,15 +2115,23 @@ PY
   # seconds and, as "reference", the reference gate's readings taken after it, in order. The tree's
   # three readings in the first two are run 47220272296's own (2026-12-03, three lessons, the red
   # this rule is for); every reference reading is made up, since no run had taken one.
-  replay_ref() {  # <percent> <the changed list's lines after the checkout, or none> <the judgements, a JSON list> [<the checkout>]
+  # The gate judged is $replay_hook where a case sets it (a copy of the gate, as the short budget
+  # case judges), and the gate's folder in the checkout is named as $replay_gate, or not named
+  # where a case sets that to nothing.
+  replay_ref() {  # <percent> <the changed list's lines after the checkout, or none, or @ and a list made by cost_changed_list> <the judgements, a JSON list> [<the checkout>]
     local d
     d="$(mktemp -d "$T/replay.XXXXXX")" && mkdir "$d/cache" || { echo "no folder to replay in"; return; }
     printf '%s\n' "$3" > "$d/judgements.json"
-    [ "$2" = none ] || printf '%s\n%s\n' "${4:-$(cd "$DIR/.." && pwd)}" "$2" > "$d/changed.txt"
+    case "$2" in
+      none) ;;
+      @*) cp "${2#@}" "$d/changed.txt" ;;
+      *) printf '%s\n%s\n' "${4:-$(cd "$DIR/.." && pwd)}" "$2" | tr '\n' '\0' > "$d/changed.txt" ;;
+    esac
     env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING -u SLACK_GATE_COST_SAMPLES -u SLACK_GATE_COST_ATTEMPTS \
       ${1:+SLACK_GATE_COST_OVER_REFERENCE="$1"} SLACK_GATE_COST_REFERENCE_HOOK="$HOOK" SLACK_GATE_COST_LABEL=replay-reference SLACK_GATE_COST_LOG="$d/cost.log" \
       SLACK_GATE_COST_REPLAY="$d/judgements.json" SLACK_GATE_CACHE_DIR="$d/cache" SLACK_GATE_COST_CHANGED="$([ "$2" = none ] || echo "$d/changed.txt")" \
-      python3 -B "$T/cost.py" "$HOOK" "$CS" 66 L174 L290 L656 2>&1
+      SLACK_GATE_COST_GATE_DIR="${replay_gate-$DIR}" \
+      python3 -B "$T/cost.py" "${replay_hook-$HOOK}" "$CS" 66 L174 L290 L656 2>&1
     sed 's/^/logged: /' "$d/cost.log" 2>/dev/null
   }
   answers() {  # <the check's name> <a pattern its answer must match> <the answer>
@@ -2080,21 +2185,127 @@ PY
   answers "replayed, a reading inside the share on such a change is a pass, never an unmeasured part (#4054)" \
     "ok"$'\n'"logged: *" \
     "$(replay_ref 13 "0123abc"$'\n'"README.md" "[$(rr 6.151 "6.10, 6.14" "\"$here_root/claude-sync\"")]")"
+  # Where the reference gate cannot be had, the four cases are held to their limits in units and
+  # the run says so in an unmeasured line, which a passing run shows: silence there read as the
+  # shares having judged. Two causes, two wordings: no checkout holds the commit, or one does and
+  # its tree could not be unpacked (the folder asked for here is under a file, so none can be made).
+  ref_tree_real="$ref_tree"
+  check "this run prints the unmeasured line about the reference gate exactly when it has no reference tree (#4054)" \
+    "$(said="$(grep -c '^SUITE-PART-UNMEASURED #4054: ' "$T/reference.out" || true)"; if { [ -n "$ref_tree" ] && [ "$said" = 0 ]; } || { [ -z "$ref_tree" ] && [ "$said" = 1 ]; }; then echo ok; else echo "the reference tree is '${ref_tree}' and $said such line(s) were printed"; fi)"
+  reference_unpack 0123456789abcdef0123456789abcdef01234567 "$T/no-reference" "$REPO" "$(dirname "$CS")" > "$T/no-reference.out" 2>&1
+  answers "where no checkout holds the reference commit, the run says so in an unmeasured line that names the limits judging in its place (#4054)" \
+    "SUITE-PART-UNMEASURED #4054: *no checkout here holds commit 012345678*limit in units*" "$(cat "$T/no-reference.out")"
+  check "where no checkout holds the reference commit there is no reference tree (#4054)" "$([ -z "$ref_tree" ] && echo ok || echo "the reference tree is $ref_tree")"
+  if [ -n "$ref_tree_real" ]; then
+    reference_unpack "$ref_commit" "$T/cost.py/no-folder-can-be-here" "$REPO" "$(dirname "$CS")" > "$T/no-unpack.out" 2>&1
+    answers "where a checkout holds the reference commit and its tree cannot be unpacked, the run says that, in words of its own (#4054)" \
+      "SUITE-PART-UNMEASURED #4054: *holds commit ${ref_commit:0:9}*could not be unpacked*limit in units*" "$(cat "$T/no-unpack.out")"
+    check "where the reference tree cannot be unpacked there is no reference tree (#4054)" "$([ -z "$ref_tree" ] && echo ok || echo "the reference tree is $ref_tree")"
+  fi
+  ref_tree="$ref_tree_real"
+  # The gate judged can be a copy outside the checkout (the short budget case's is), where no
+  # changed path can be. The gate's code in the checkout is what a change touches, so the case
+  # names that folder, and a copy judged with no folder named cannot show its code is unchanged.
+  past="[$(rr 6.151 "5.30, 5.35" "\"$here_root/claude-sync\""), $(rr 6.164 5.31), $(rr 6.354 5.33)]"
+  answers "replayed, where the gate judged is a copy outside the checkout, a change to the gate's own code in the checkout fails (#4054)" \
+    "judging it took at least 6.2 s*past 6.0*" \
+    "$(replay_hook="$T/a-copy-of-the-gate/slack-drafts-only-gate.sh" replay_ref 13 "0123abc"$'\n'"$(basename "$DIR")/slack_drafts_only_gate.py" "$past")"
+  answers "replayed, where the gate judged is a copy outside the checkout, a change under the gate's lib in the checkout fails (#4054)" \
+    "judging it took at least 6.2 s*past 6.0*" \
+    "$(replay_hook="$T/a-copy-of-the-gate/slack-drafts-only-gate.sh" replay_ref 13 "0123abc"$'\n'"$(basename "$DIR")/lib/judgement-cache.py" "$past")"
+  answers "replayed, where the gate judged is a copy outside the checkout and the gate's folder is not named, the reading fails whatever changed (#4054)" \
+    "judging it took at least 6.2 s*past 6.0*" \
+    "$(replay_hook="$T/a-copy-of-the-gate/slack-drafts-only-gate.sh" replay_gate="" replay_ref 13 "0123abc"$'\n'"README.md" "$past")"
+  answers "replayed, where the gate judged is a copy and its folder in the checkout is named, a change to neither is not held against that change (#4054)" \
+    "unmeasured: this change touches nothing this judgement read*not held against this change*" \
+    "$(replay_hook="$T/a-copy-of-the-gate/slack-drafts-only-gate.sh" replay_ref 13 "0123abc"$'\n'"README.md" "$past")"
+  answers "replayed, the same reading on a new file matching a pattern the judgement asked, its wildcard partway through a folder's name, fails (#4054)" \
+    "judging it took at least 6.2 s*past 6.0*" \
+    "$(replay_ref 13 "0123abc"$'\n'"tests/moved/new-file.sh" "[$(rr 6.151 "5.30, 5.35" "\"$here_root/claude-sync\", [\"glob\", \"$here_root/tests/mov*/*.sh\"]"), $(rr 6.164 5.31), $(rr 6.354 5.33)]")"
+  # The list itself, made by the suite's own commands in a made repository: a file renamed away, a
+  # name git prints in quotes, a link, and a push to main of several commits.
+  probe="$T/probe"
+  pg() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git -C "$probe" -c user.name=probe -c user.email=probe@example.invalid -c commit.gpgsign=false "$@"; }
+  probe_made=""
+  if mkdir -p "$probe/tests" && pg init -q -b main >/dev/null 2>&1 && pg config core.fsmonitor false \
+    && echo one > "$probe/tests/helper.sh" && echo kept > "$probe/keep.txt" && echo stays > "$probe/stay.txt" \
+    && pg add tests/helper.sh keep.txt stay.txt && pg commit -q -m one \
+    && probe_a="$(pg rev-parse HEAD)" \
+    && mkdir -p "$probe/tests/moved" && pg mv tests/helper.sh tests/moved/helper2.sh && pg commit -q -m two \
+    && probe_b="$(pg rev-parse HEAD)" \
+    && echo more >> "$probe/keep.txt" && pg add keep.txt && pg commit -q -m three \
+    && probe_c="$(pg rev-parse HEAD)" \
+    && pg update-ref refs/remotes/origin/main "$probe_c" \
+    && : > "$probe/tests/we\"ird.sh" && ln -s stay.txt "$probe/link.sh"; then
+    probe_made=1
+  fi
+  if [ -n "$probe_made" ]; then
+    probe_past() { printf '[%s, %s, %s]' "$(rr 6.151 "5.30, 5.35" "$1")" "$(rr 6.164 5.31)" "$(rr 6.354 5.33)"; }
+    probe_listed="$(cost_changed_list "$probe" "$probe_a" "$T/probe-list.txt" && echo made)"
+    check "the list of what a change touches is made for the made repository (#4054)" "$([ "$probe_listed" = made ] && echo ok || echo "cost_changed_list failed on $probe against $probe_a")"
+    answers "a reading past its share on a change that renames away a file the judgement asked about fails: the list names the old path too (#4054)" \
+      "judging it took at least 6.2 s*past 6.0*" \
+      "$(replay_ref 13 "@$T/probe-list.txt" "$(probe_past "[\"isfile\", \"$probe/tests/helper.sh\"]")")"
+    answers "a reading past its share on a change that adds a file whose name git prints in quotes, which the judgement read, fails (#4054)" \
+      "judging it took at least 6.2 s*past 6.0*" \
+      "$(replay_ref 13 "@$T/probe-list.txt" "$(probe_past "\"$probe/tests/we\\\"ird.sh\"")")"
+    answers "a reading past its share on a change that adds a link the judgement read, to a file that stood before, fails (#4054)" \
+      "judging it took at least 6.2 s*past 6.0*" \
+      "$(replay_ref 13 "@$T/probe-list.txt" "$(probe_past "\"$probe/link.sh\"")")"
+    answers "the same list on a judgement that asked about none of its paths is not held against that change (#4054)" \
+      "unmeasured: this change touches nothing this judgement read*against ${probe_a:0:9})*not held against this change*" \
+      "$(replay_ref 13 "@$T/probe-list.txt" "$(probe_past "\"$probe/stay.txt\"")")"
+    # On main itself the change is the whole push. The made repository's main holds three commits
+    # and its origin/main is the last, as after a push of the last two.
+    printf '{"before": "%s", "after": "%s"}\n' "$probe_a" "$probe_c" > "$T/probe-push.json"
+    printf '{"before": "%s", "after": "%s"}\n' "$probe_a" "$probe_b" > "$T/probe-push-other.json"
+    printf '{"before": "0000000000000000000000000000000000000000", "after": "%s"}\n' "$probe_c" > "$T/probe-push-new.json"
+    check "on main, a push of several commits is compared with the commit before the push, as its event names it (#4054)" \
+      "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push.json" cost_base_of "$probe")"; [ "$got" = "$probe_a" ] && echo ok || echo "compared with '${got:0:9}', and the push began after ${probe_a:0:9}")"
+    check "on main, with no push event to say where the push began, there is no commit to compare with, so no list (#4054)" \
+      "$(got="$(GITHUB_EVENT_NAME="" GITHUB_EVENT_PATH="" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}'")"
+    check "on main, a push event for another commit than the one checked out gives no commit to compare with (#4054)" \
+      "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push-other.json" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}'")"
+    check "on main, a push event that names no commit before it gives no commit to compare with (#4054)" \
+      "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push-new.json" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}'")"
+    check "on main, an event of another kind than a push gives no commit to compare with (#4054)" \
+      "$(got="$(GITHUB_EVENT_NAME=workflow_dispatch GITHUB_EVENT_PATH="$T/probe-push.json" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}'")"
+    # A branch that left main is compared with where it left, whatever event is in the air.
+    if echo four > "$probe/four.txt" && pg add four.txt && pg commit -q -m four; then
+      check "a branch ahead of main is compared with the commit it left main at (#4054)" \
+        "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push.json" cost_base_of "$probe")"; [ "$got" = "$probe_c" ] && echo ok || echo "compared with '${got:0:9}', and it left main at ${probe_c:0:9}")"
+    else
+      check "a fourth commit is made in the made repository (#4054)" "git could not commit in $probe"
+    fi
+  else
+    check "a made repository for the list of what a change touches (#4054)" "git could not make one at $probe"
+  fi
   # And on real judgements, so what a kept judgement says it read is read from a real one: a made
   # script of a few thousand commands, judged by this gate against the same gate judging `true`, is
   # past any share. Named as the one changed path it fails; with another path changed it is not
   # held against that change. One reading and two of the reference each, about a second.
   mkdir -p "$T/planted" && awk 'BEGIN { for (i = 1; i <= 4000; i++) printf "printf \"%%s\\n\" line%d | tr a-z A-Z\n", i }' > "$T/planted/big.sh"
-  planted_run() {  # <the changed path>: cost.py's answer
-    printf '%s\n%s\n%s\n' "$T/planted" "a made commit" "$1" > "$T/planted-changed.txt"
+  planted_run() {  # <the changed path> [<the script judged, big.sh>] [<the checkout the path is in>] [<the gate judged>]: cost.py's answer
+    printf '%s\0%s\0%s\0' "${3:-$T/planted}" "a made commit" "$1" > "$T/planted-changed.txt"
     SLACK_GATE_COST_REFERENCE_HOOK="$HOOK" SLACK_GATE_COST_REFERENCE_LINE=true SLACK_GATE_COST_OVER_REFERENCE=13 SLACK_GATE_COST_CHANGED="$T/planted-changed.txt" \
+      SLACK_GATE_COST_GATE_DIR="$DIR" \
       SLACK_GATE_COST_LABEL=planted SLACK_GATE_COST_LOG="$T/cost-planted.log" SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" \
-      env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 66 --line "bash $T/planted/big.sh" 2>&1
+      env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "${4:-$HOOK}" "$CS" 66 --line "bash $T/planted/${2:-big.sh}" 2>&1
   }
   answers "a real judgement past its share, of a script this change touches, fails (#4054)" \
     "judging it took*the reference gate took*" "$(planted_run big.sh)"
   answers "the same judgement where the change touches another file is not held against it, by what the kept judgement says it read (#4054)" \
     "unmeasured: this change touches nothing this judgement read (* files read, 1 paths changed against a made co)*not held against this change*" "$(planted_run other.txt)"
+  # A link to that script, judged by its own name, where the change is the link: the judgement's
+  # questions are about the link as it was asked for, and the file it leads to did not change.
+  ln -s big.sh "$T/planted/link.sh"
+  answers "a real judgement past its share, of a link this change adds to a script that stood before, fails (#4054)" \
+    "judging it took*the reference gate took*" "$(planted_run link.sh link.sh)"
+  # A copy of the gate outside the checkout judging it, as the short budget case's copy does, where
+  # the change is to the gate's own Python file in the checkout.
+  mkdir -p "$T/copy-gate" && cp "$HOOK" "$DIR/slack_drafts_only_gate.py" "$T/copy-gate/" && cp -R "$DIR/lib" "$T/copy-gate/lib"
+  answers "a real judgement past its share by a copy of the gate, on a change to the gate's own code in the checkout, fails (#4054)" \
+    "judging it took*the reference gate took*" "$(planted_run "$(basename "$DIR")/slack_drafts_only_gate.py" big.sh "$here_root" "$T/copy-gate/slack-drafts-only-gate.sh")"
   answers "replayed, a reference gate that refuses the line fails the case in words (#4054)" \
     "the reference gate refused the line (exit 2)*BLOCKED: no*so no limit could be read from it (#4054)*" \
     "$(replay_ref 13 none "[$(printf '{"seconds": 6.151, "reference": [{"exit": 2, "stderr": "BLOCKED: no"}], "said": ["miss: no signing key", "stored"]}')]")"
@@ -2253,6 +2464,13 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
     cold_phases="the gate wrote no phases line to SLACK_GATE_PHASE_LOG: $(cat "$T/phases.log" 2>&1)"
   fi
   check "the cold judgement of bash tests/test-claude-sync.sh says where its time went (#3170)" "$cold_phases"
+  # Timing its phases is work the gate does only when asked, so the reference gate is asked too, in
+  # a file of its own: handed to the tree's side alone, the same code read dearer than itself.
+  if [ -n "$ref_tree" ]; then
+    ref_phases="$(grep -c '^phases: ' "$T/phases.log.reference" 2>/dev/null || true)"
+    check "the reference gate's cold readings are timed phase by phase as the tree's are, so the two are the same work (#4054)" \
+      "$(if [ "${ref_phases:-0}" -ge 2 ] 2>/dev/null; then echo ok; else echo "${ref_phases:-0} phases line(s) from the reference gate in $T/phases.log.reference, and it was read at least twice"; fi)"
+  fi
   # The limit this platform got still fails on a real slowdown (#3167, L1): the copy of the gate whose
   # reader burns ten times its own time again, made above, judging the same line, once. It counts its
   # steps rather than seconds (SLACK_GATE_TICK_BUDGET under a test run), so the gate's own 11 s budget
@@ -2655,6 +2873,9 @@ PY
   if grep -q '^BUDGET_SECONDS = 0\.2$' "$short/slack_drafts_only_gate.py" 2>/dev/null; then
     short_cold="$(mktemp -d "$T/cold.XXXXXX")"
     ref_on short-budget "$ref_tree/claude-sync lesson L174"
+    # The gate judged here is the copy in $short, where no changed path can be.
+    check "the short budget case, handed the list of what a change touches, names the gate's folder in the checkout (#4054)" \
+      "$(if [ -z "${SLACK_GATE_COST_CHANGED:-}" ] || [ "${SLACK_GATE_COST_GATE_DIR:-}" = "$DIR" ]; then echo ok; else echo "it is handed the list and names '${SLACK_GATE_COST_GATE_DIR:-}' as the gate's folder, not $DIR, so a change to the gate's code is looked for beside the copy"; fi)"
     cost="$(SLACK_GATE_COST_LABEL=short-budget SLACK_GATE_COST_SAMPLES=3 SLACK_GATE_CACHE_DIR="$short_cold" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$short/slack-drafts-only-gate.sh" "$CS" "$(cost_limit short-budget)" L174 2>&1)"
     if [ "$cost" = ok ] && ! grep -q '^short-budget .*ran out on this machine' "$T/cost.log"; then
       cost="the copy with a budget of 0.2 s did not run out of it, so the step clock reading was never taken: $(grep '^short-budget' "$T/cost.log")"
