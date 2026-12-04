@@ -510,8 +510,10 @@ fm = re.search(r'<script type="application/json" id="design-frames">(.*?)</scrip
 check("its frames block records the kind for the score", fm is not None and json.loads(fm.group(1)).get("kind") == "slack",
       fm.group(1) if fm else ssrc[-800:])
 check("its frames carry the shared drawing and the app, ahead of the builder",
-      "var SlackMock = " in ssrc and "Harbor Alerts" in ssrc and ssrc.find("var SlackMock = ") < ssrc.find("function buildScreen"),
-      ssrc[:400])
+      "var SlackMock = " in ssrc and "SlackMock.app = " in ssrc
+      and ssrc.find("var SlackMock = ") < ssrc.find("SlackMock.app = ") < ssrc.rfind("function buildScreen"),
+      "the drawing at %d, the app at %d, the builder at %d" % (
+          ssrc.find("var SlackMock = "), ssrc.find("SlackMock.app = "), ssrc.rfind("function buildScreen")))
 rc, out, path = make("slack-no-project", spec(chrome=None, screen="slack"))
 check("a Slack design naming no project is refused, writing nothing",
       rc == 2 and '"project"' in out and not os.path.exists(path), out)
