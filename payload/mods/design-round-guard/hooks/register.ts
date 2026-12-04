@@ -111,6 +111,9 @@ import {
   SETTING_APART_REMEDY,
   redirectApart,
   redirectApartSaid,
+  cutAtDescriptor,
+  redirectCutSaid,
+  REDIRECT_CUT_REMEDY,
   wordsAsText,
   REDIRECTS_APART_MAX,
   REDIRECT_APART_REMEDY,
@@ -857,10 +860,42 @@ const toldElsewhere = (g: { gitDir?: string; workTree?: string }, elsewhere: rea
 // holds such a command takes the mark itself, so the refusal quotes the command as it was written
 // and says the text was not read, never that it holds a move. The marks are named apart from every
 // field mod-kit gives a command, which the spread carries along.
-type Reread = RunCommand & { deep?: true; evals?: readonly Reread[]; unreadText?: { runner: string; word: string; redirect?: true } }
+type Reread = RunCommand & { deep?: true; evals?: readonly Reread[]; unreadText?: { runner: string; word: string; redirect?: true }; cut?: CutHeld }
+// #3990: which commands of a list are the first half of one the reader cut in two at an input
+// descriptor copied or closed (rules.ts cutAtDescriptor), by their place, where the command put
+// back together and read again as text is one the guard judges: a move, a word that may be an
+// alias for one, a setting it holds, or a command it could not read. Each is given with the
+// command as written and the redirect. The list itself stays as the reader gave it, and a cut
+// command that is none of those is not marked, so every other command is judged as it was.
+type CutHeld = { said: string; redirect: string }
+const cutCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], depth: number): Promise<Map<number, CutHeld>> => {
+  const held = new Map<number, CutHeld>()
+  for (let i = 0; i < commands.length; i++) {
+    const cut = cutAtDescriptor(commands, i)
+    if (cut === undefined) continue
+    const c = commands[i] as RunCommand
+    if (wordsNameGit(cut.words.join(' '))) {
+      const mark = { said: wordsSaid([cut.said]), redirect: cut.redirect }
+      if (depth >= RUNS_BEHIND_MAX) held.set(i, mark)
+      else {
+        const read = (await kitPipeline($, at.asks, { command: wordsAsText(cut.words), cwd: c.folder ?? at.cwd, home: at.home })) as readonly RunCommand[]
+        const again = await rereadCommands($, at, c.env?.length ? read.map(r => ({ ...r, env: [...(c.env as string[]), ...(r.env ?? [])] })) : read, depth + 1)
+        if ((await moveIn($, at, again)) !== undefined) held.set(i, mark)
+      }
+    }
+    i = cut.last
+  }
+  return held
+}
 const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], depth = 0, inText?: string): Promise<Reread[]> => {
   const out: Reread[] = []
-  for (const c of commands) {
+  const cuts = await cutCommands($, at, commands, depth)
+  for (const [k, c] of commands.entries()) {
+    const cut = cuts.get(k)
+    if (cut !== undefined) {
+      out.push({ ...c, cut })
+      continue
+    }
     const behind = runsBehind(c)
     // The words behind noglob and its kin in text eval or rtk handed over are part of that text,
     // which names git, and are read again whatever they name alone, so a first word the shell
@@ -946,6 +981,7 @@ const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]
   for (const c of commands) {
     if (c.deep) return { said: wholeSaid(c), unread: deepUnread() }
     if (c.unreadText) return { said: wholeSaid(c), unread: handedUnread(c.unreadText.runner, c.unreadText.word, c.unreadText.redirect) }
+    if (c.cut) return { said: c.cut.said, unread: `which ${redirectCutSaid(c.cut.redirect)}` }
     if (c.evals) {
       const inner = await moveIn($, at, c.evals, redirects)
       if (inner !== undefined) return inner
@@ -1139,6 +1175,12 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     if (c.unreadText) {
       const said = wholeSaid(c)
       targets.push({ word: said, unread: textUnread(c.unreadText.runner, c.unreadText.word, c.unreadText.redirect), move: { said, remedy: TEXT_UNREAD_REMEDY } })
+      continue
+    }
+    // A command the reader cut in two at an input descriptor copied or closed, which read as the
+    // one command it is holds something the guard judges (#3990): neither half is what git runs.
+    if (c.cut) {
+      targets.push({ word: c.cut.said, unread: `the command ${redirectCutSaid(c.cut.redirect)}`, move: { said: c.cut.said, remedy: REDIRECT_CUT_REMEDY } })
       continue
     }
     if (c.evals) {

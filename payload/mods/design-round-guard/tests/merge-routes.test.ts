@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { SKIP_QUESTION, namesOneFile, readerWrites, redirectApart, redirectWrites, settingApart } from '../hooks/rules.ts'
+import { SKIP_QUESTION, cutAtDescriptor, namesOneFile, readerWrites, redirectApart, redirectWrites, settingApart } from '../hooks/rules.ts'
 import { gitFolders, givesMergeProgram, mergeAttrs, mergeProgramFor, mergeProgramNames, namedAsGits, readInFiles } from '../hooks/shipped.ts'
 import { HOME, call, refusalOf, withKit, world } from './world.ts'
 
@@ -702,6 +702,119 @@ test("#3990: a git command with a redirect before git's own command word is held
   // A command that begins with a redirect and names no git is not this rule's.
   const before = await said('> /tmp/out.txt echo hello; git merge origin/main')
   expect([before.includes('runs before it in the same command'), before.includes(APART)]).toEqual([true, false])
+})
+
+test('#3990: a command the reader cut in two at an input descriptor copied or closed (<&) is read again as the one command it is and held where a move stands in it, alone or beside a redirect the guard reads, while one that is no move, and a < handed on as a plain word, run as they did', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  lineWrites(w)
+  knows(w, 'origin/feat', C1)
+  w.gitSays[`/w/slate merge-base ${C1} ${TIP}`] = `${C2}\n`
+  w.gitSays[`/w/slate ${DIFF} ${C2} ${C1}`] = CSS
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const said = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
+  const CUT = 'copies or closes an input descriptor'
+  const ran: string[] = []
+  for (const command of [
+    // The forms the third review of pull request 4353 ran: a shell takes each between a
+    // command's words and hands git the others.
+    'git <&- merge origin/feat',
+    'git 0<&- merge origin/feat',
+    'git <&0 merge origin/feat',
+    'git 3<&0 merge origin/feat',
+    'git <& 0 merge origin/feat',
+    'git 2<&1 merge origin/feat',
+    'git -C /w/slate <&- merge origin/feat',
+    'rtk git <&- merge origin/feat',
+    'env git <&- merge origin/feat',
+    'GIT_EDITOR=true git <&- merge origin/feat',
+    "sh -c 'git <&- merge origin/feat'",
+    "eval 'git <&- merge origin/feat'",
+    'git <&- pull origin feat',
+    'git <&- rebase origin/feat',
+    'git <&- checkout feat',
+    'git <&- cherry-pick origin/feat',
+    'git <&3 merge origin/feat 3</dev/null',
+    'git <&- merge origin/feat | tail -3',
+    'git <&- merge origin/feat && echo ok',
+    'git <&- merge origin/feat; git status',
+    // Beside a redirect the guard reads, which it undid.
+    'git 2>&1 <&- merge origin/feat',
+    'git <&- 2>&1 merge origin/feat',
+    'git >&- 2>&- <&- merge origin/feat',
+    'git > .git/info/attributes <&- merge origin/main',
+    'git <&- > .git/info/attributes merge origin/main',
+    // Before git itself, a descriptor in a variable, more than one, a branch whose name holds
+    // git, a merge of the default branch, and a word the guard does not know as git's own.
+    '<&3 git merge origin/feat',
+    '<&3 rtk git merge origin/feat',
+    'git <&$FD merge origin/feat',
+    'git <&"$FD" merge origin/feat',
+    'git <&- <&3 merge origin/feat',
+    'git <&- merge origin/git-feat',
+    'git <&- merge origin/main',
+    'git merge origin/feat <&-',
+    'git <&- zz origin/feat',
+  ]) {
+    const why = await said(command)
+    if (!why.includes(CUT)) ran.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(ran).toEqual([])
+  expect(w.ran).toEqual([])
+  // It quotes the command as it was written, is told the way on, and nothing is asked of Dan.
+  const alone = await said('git <&- merge origin/feat')
+  expect([
+    alone.includes('for `git <&- merge origin/feat` it could not: the command copies or closes an input descriptor (<&) among its words, where the guard\'s reader ends a command'),
+    alone.includes('Write the command with no input descriptor copied or closed among its words'),
+    alone.includes('with no redirect, as its own command'),
+    alone.includes('Nothing is asked of Dan for this.'),
+  ]).toEqual([true, true, true, true])
+  const evaled = await said("eval 'git <&- merge origin/feat'")
+  expect(evaled.includes('that text holds `git <&- merge origin/feat`, which copies or closes an input descriptor (<&)')).toBe(true)
+  // A command that is no move runs with one, as it did, and so does a `<` a command is handed as
+  // a plain word, and text that only names such a command.
+  const runs = [
+    'git status <&-',
+    'git <&- status',
+    'git log -1 <&-',
+    'git status 2>&1 <&- | tail -1',
+    'git merge origin/main; git status <&- > /tmp/status.txt',
+    "git grep '<'",
+    "git commit -m '<'",
+    'git log --grep "<"; git status',
+    'cat <&3 /tmp/names.txt',
+    "sh -c 'printf %s git <&- merge origin/feat'",
+    "rg -n 'git <&- merge origin/feat' notes.md",
+    "bash tools/note.sh . 'the reader ends a command at git <&- merge origin/feat' reviewer",
+  ]
+  const held: string[] = []
+  for (const command of runs) {
+    const why = await said(command)
+    if (why !== '') held.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(held).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+  // A line the guard held for the command before the merge is held in the words it had.
+  const fetch = await said('git fetch origin <&- && git merge origin/main')
+  expect([fetch.includes('runs before it in the same command'), fetch.includes(CUT)]).toEqual([true, false])
+})
+
+test('#3990: the two halves of a command cut at an input descriptor are put back together as the one command a shell runs, and a pair that is no such cut is left alone', () => {
+  const cut = (...commands: string[][]) => cutAtDescriptor(commands.map(words => ({ words })), 0)
+  expect(cut(['git', '<'], ['-', 'merge', 'origin/feat'])).toEqual({ words: ['git', 'merge', 'origin/feat'], redirect: '<&', said: 'git <&- merge origin/feat', last: 1 })
+  expect(cut(['git', '-C', '/w', '3<'], ['0', 'merge', 'x'])?.words).toEqual(['git', '-C', '/w', 'merge', 'x'])
+  expect(cut(['git', '3<'], ['0', 'merge', 'x'])?.redirect).toBe('3<&')
+  expect(cut(['<'], ['3', 'git', 'merge', 'x'])?.words).toEqual(['git', 'merge', 'x'])
+  expect(cut(['git', '<'], ['3-', 'merge', 'x'])?.words).toEqual(['git', 'merge', 'x'])
+  expect(cut(['git', '<'], ['$FD', 'merge', 'x'])?.words).toEqual(['git', 'merge', 'x'])
+  // A second cut in what follows is joined the same way.
+  expect(cut(['git', '<'], ['-', '<'], ['3', 'merge', 'x'])).toEqual({ words: ['git', 'merge', 'x'], redirect: '<&', said: 'git <&- <&3 merge x', last: 2 })
+  // No descriptor after it, no command after it, or no `<` to end with: no cut.
+  expect(cut(['git', 'grep', '<'], ['git', 'status'])).toBeUndefined()
+  expect(cut(['git', 'grep', '<'])).toBeUndefined()
+  expect(cut(['git', 'status', '>'], ['-', 'x'])).toBeUndefined()
+  expect(cut(['git', 'status', '<<'], ['-', 'x'])).toBeUndefined()
+  expect(cut(['git', 'status'], ['-', 'merge', 'x'])).toBeUndefined()
+  expect(cutAtDescriptor([{ words: ['git', 'status'] }, { words: ['git', '<'] }, { words: ['-', 'merge', 'x'] }], 1)?.last).toBe(2)
 })
 
 test("#3990: a redirect before git's own command word is taken out with the file it names, one among the words up to the one read as the git command, and every one a command begins with", () => {

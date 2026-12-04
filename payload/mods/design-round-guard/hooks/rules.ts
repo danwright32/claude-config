@@ -5679,6 +5679,34 @@ export const REDIRECTS_APART_MAX = 4
 /** A command's words as text a shell reads back as those same words. */
 export const wordsAsText = (words: readonly string[]): string => words.map(quotedWord).join(' ')
 export const REDIRECT_APART_REMEDY = "Write the redirect after the git command's own words (git status > file), and run a merge, a rebase or any other command that moves committed work with no redirect, as its own command, and the guard reads it then."
+
+/**
+ * A command mod-kit's reader cut in two at an input descriptor copied or closed (#3990), put back
+ * together, from the commands in order and the place of the first half. The reader ends a
+ * command at the `&` of `<&`, so `git <&- merge x` comes as `git <` and `- merge x`: a command
+ * whose last word is `<`, with a descriptor's number in front or none, and then one whose first
+ * word is the descriptor (`-`, a number, a number and `-`, or a word the shell fills in). A shell
+ * takes the redirect out and runs the rest as one command, which is `words`; `redirect` is the
+ * redirect as written, `said` the command as written, and `last` the place of its last half,
+ * since what follows may be cut again. Undefined for any other pair: a `<` a command is handed
+ * as a plain word (`git grep '<'`) has no descriptor after it.
+ */
+export const cutAtDescriptor = (commands: readonly { words: readonly string[] }[], i: number): { words: string[]; redirect: string; said: string; last: number } | undefined => {
+  const cut = (k: number): boolean => {
+    const words = commands[k]?.words ?? []
+    return /^\d*<$/.test(words[words.length - 1] ?? '') && /^(?:-|\d+-?|[$`].*)$/s.test(commands[k + 1]?.words[0] ?? '')
+  }
+  let last = i
+  while (cut(last)) last++
+  if (last === i) return undefined
+  const halves = commands.slice(i, last + 1).map(c => c.words)
+  const words = halves.flatMap((w, k) => w.slice(k === 0 ? 0 : 1, k === halves.length - 1 ? w.length : w.length - 1))
+  return { words, redirect: `${halves[0]?.[halves[0].length - 1]}&`, said: halves.map(w => w.join(' ')).join('&'), last }
+}
+/** Why a command is held for such a redirect: read as the one command it is, it is one the guard judges, or one it could not read. */
+export const redirectCutSaid = (redirect: string): string =>
+  `copies or closes an input descriptor (${redirect}) among its words, where the guard's reader ends a command, so it did not judge the command as git runs it, which may move committed work`
+export const REDIRECT_CUT_REMEDY = 'Write the command with no input descriptor copied or closed among its words (leave the <& and the word after it out), and run a merge, a rebase or any other command that moves committed work with no redirect, as its own command, and the guard reads it then.'
 // Whether the word at `i` is a redirect as mod-kit gives one, a word of its own: of output or of
 // input, a descriptor copied onto another (`2>&1`), or a descriptor the shell picks (`{fd}`)
 // with its redirect in the next word.
