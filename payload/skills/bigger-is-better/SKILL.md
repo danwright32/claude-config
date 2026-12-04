@@ -319,6 +319,27 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
   release for those sessions exists (#4181). The builder's report carries the bigger version for
   the report Dan reads on his return.
 
+## A visual design settled in design rounds
+
+A visual design that goes through the `design-rounds` skill is offered its two versions there, as
+that skill's how far to go round: the expected direction is the version asked for, the ambitious
+direction is the bigger one, and both are on screen when Dan answers the offer's picker. Make the
+offer in that round, as "Making an offer" says, and no second one for the same design.
+
+The settled design records the offer and the direction he chose. Once `make-settled.py` has written
+it, and before it is copied into the repository, call `mcp__bigger-is-better__design` with `design`,
+the absolute path of the file it wrote, and `path`, the absolute path the file is about to be copied
+to. The guard reads the record from the sealed file, checks it against the pick the offer holds,
+and binds that pick to the branch exactly as a claim does, showing Dan the same line. So the build
+of a settled design needs no claim of its own and is never asked for two versions again.
+
+It binds nothing, and says why, when the file is not as `make-settled.py` wrote it, when it records
+no round, when the offer it names holds no pick Dan made in this session, or when the record says
+one direction and the offer holds the other. The offer holds what he answered: correct the record,
+never the offer. A settled design that records a reason it had no such round binds nothing either,
+and that job gets its offer or its exemption as any other job does. Only the main session calls
+this tool.
+
 ## An urgent patch
 
 Something live is harming people now, so the patch does not wait on a picker.

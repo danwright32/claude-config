@@ -21,6 +21,8 @@
 #   - "When an agent builds" names the dispatch and claim tools as the mod registers them and every
 #     field the dispatch tool takes, writes as code nothing else, and spells a reviewer's branch as
 #     hooks/agents.ts holds it.
+#   - "A visual design settled in design rounds" names the design tool as the mod registers it and
+#     every field it takes, and writes as code nothing else but the skill and the script it names.
 #   - "An urgent patch" names the urgent tool as the mod registers it and every field it takes, and
 #     "While Dan is away" the release tool and its fields; each writes as code nothing else but the
 #     offer tool and, for the urgent patch, the source the guard's own question is asked under,
@@ -52,7 +54,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=14
+EXPECTED=15
 
 cat >"$TMP/run.mjs" <<'JS'
 import { existsSync, readFileSync } from 'node:fs'
@@ -205,6 +207,25 @@ const building = agentsStart === -1 ? '' : skill.slice(agentsStart, agentsEnd ==
     'the skill names the dispatch and claim tools, every field the dispatch tool takes, and a reviewer branch as the guard holds it',
     building !== '' && fields.size > 0 && tools.every(t => typeof t === 'string' && t.startsWith('mcp__')) && typeof A.REVIEWER_BRANCH_SHAPE === 'string' && refused.length === 0 && unnamed.length === 0,
     building === '' ? 'the skill has no "When an agent builds" section' : `written as code and not a field, a reason, a tool or the branch shape: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}`,
+  )
+}
+// "A visual design settled in design rounds" up to the next section, or the end: the part that
+// says how the pick a settled design records is bound.
+const D = await import(passesPath.replace(/passes\.ts$/, 'design.ts'))
+{
+  n++
+  const at = skill.indexOf('\n## A visual design settled in design rounds\n')
+  const to = at === -1 ? -1 : skill.indexOf('\n## ', at + 1)
+  const settled = at === -1 ? '' : skill.slice(at, to === -1 ? undefined : to)
+  const fields = Object.keys(D.DESIGN_SCHEMA?.properties ?? {})
+  const ticked = [...settled.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([...fields, D.DESIGN_TOOL, 'design-rounds', 'make-settled.py'])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = [D.DESIGN_TOOL, ...fields].filter(f => !ticked.includes(f))
+  say(
+    'the skill names the design tool as the mod registers it and every field it takes, and writes as code nothing else',
+    settled !== '' && typeof D.DESIGN_TOOL === 'string' && D.DESIGN_TOOL.startsWith('mcp__') && fields.length > 0 && refused.length === 0 && unnamed.length === 0,
+    settled === '' ? 'the skill has no "A visual design settled in design rounds" section' : `written as code and not a field, the tool or a named file: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}`,
   )
 }
 // The two sections on a job that goes ahead with no pick of Dan's: each up to the next section.
