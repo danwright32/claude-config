@@ -1129,7 +1129,7 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
       ['env FOO=1 deno run gen.ts app/page.tsx', 'a deno script file'],
       ['nohup npx vitest run tests/a', 'a tool run through npx'],
       ['timeout 60 bun test tests/a', 'the test runner bun test'],
-    ])
+    ] as [string, string][])
       expect({ command, what: runs(command).map(r => r.what) }).toEqual({ command, what: [what] })
   })
   test('each runner is a command whose changes the reader cannot all give, so a move beside it says nowhere it went', () => {
