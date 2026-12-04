@@ -22,14 +22,16 @@ import { isDevice } from './inputs.ts'
 //
 // Inline code is judged by the reader's per language judge (code.ts), which each command already
 // carries, and a shell fed its script is read as the commands it runs, so this keeps no list of
-// interpreters or write idioms of its own. A command substitution the shell runs, on the command line,
+// write idioms of its own. It keeps one list of runners (RUNNERS, #4332): each way a command starts
+// code it cannot read, read as a run whose writes are not known. A command substitution the shell runs, on the command line,
 // in an unquoted heredoc's body or in a shell's own script, and a process substitution, is read as
 // the command line it is (#965, #974, #975, commandWrites). A script run from a file (python3
 // build.py, bash x.sh, ./tool, make-settled.py) writes what no word names, which is not guessed at
 // (#654); since #1586 each argument it is handed is given apart, in `runs`, for a guard judging what
 // a script's arguments name (the design round guard, whose refusal says so in its rules.ts
 // scriptUnread; ask before saving, the collision guard and the overnight LESSONS.md check, #1592).
-// Since #1682 a module python runs with -m and a tool npx runs are given there the same way. Still
+// Since #1682 a module python runs with -m and a tool npx runs are given there the same way, and
+// since #4332 a file run with . or source, an awk or sed program file and what deno runs. Still
 // unread: a file a run writes that no argument names (a path in its own text), what is under a
 // folder it is handed (`npx codemod app/`, given as the folder alone), npx's -c command line, and a
 // tool run through another runner (pnpm dlx, yarn dlx, npm exec, bunx, uv run, uvx), none of which
@@ -785,6 +787,127 @@ const READ_EXAMPLES = ['cat', 'grep', 'head', 'tail', 'wc', 'diff'].filter(n => 
 // tests/test-read-only-programs.sh fails when a name this file compares against is read as unknown.
 const READ_BY_RULE: ReadonlySet<string> = new Set(['printf', 'npx', ...RUNS_TEXT, ...RUNS_TEXT_LATER])
 
+// The one list of runners (#4332): every program, shell word and wrapper this reader knows that
+// starts code whose writes it cannot see, each read as a run whose writes are not known, as `./gen.sh`
+// is: handed every word after it that may name a file (`runs`), and a command whose changes the reader
+// cannot all give. A runner's code is never read here, so no entry may say what it writes; a program
+// that only reads belongs on READ_ONLY, which only Dan adds to. A versioned interpreter (python3.12,
+// node20) is the runner its name starts with (runnerOf).
+//   a script file          an interpreter or shell given a file to run (`python3 gen.py`)
+//   a sourced script file  the shell itself running a file (`. ./gen.sh`, `source gen.sh`)
+//   a module               python's -m, whatever the module (Dan, #4332: "Every module")
+//   a program file         awk's or sed's -f, a program in a file this reader cannot read
+//   a tool                 a tool run through npx, or by deno, its own code unread
+//   a test runner          bun's or node's (#2823), whose tests are the code it runs
+//   text                   text the shell runs now or later, read as commands where it can be
+//   the command after it   a wrapper: commands.ts reads the command it runs as that command
+// tests/test-runners-listed.sh fails when a runner named in program.ts, commands.ts or the tables
+// above is missing here, and when an example, handed a file, is read as only reading. A program no
+// list here names is read as one the reader does not know (#3323), which also hands on its words.
+type Starts = 'a script file' | 'a sourced script file' | 'a module' | 'a program file' | 'a tool' | 'a test runner' | 'text' | 'the command after it'
+type Runner = { starts: readonly Starts[]; example: string; why: string }
+const shellRunner = (name: string): Runner => ({ starts: ['a script file'], example: `${name} gen.sh`, why: `${name} runs the script file it is given; its -c text is read as the commands it runs` })
+const wrapper = (example: string, why: string): Runner => ({ starts: ['the command after it'], example, why })
+export const RUNNERS: Readonly<Record<string, Runner>> = {
+  sh: shellRunner('sh'),
+  bash: shellRunner('bash'),
+  zsh: shellRunner('zsh'),
+  dash: shellRunner('dash'),
+  ksh: shellRunner('ksh'),
+  source: { starts: ['a sourced script file'], example: 'source gen.sh', why: 'the shell itself runs every command of the file it is given' },
+  '.': { starts: ['a sourced script file'], example: '. ./gen.sh', why: 'the shell itself runs every command of the file it is given, as source does' },
+  python: { starts: ['a script file', 'a module'], example: 'python3 -m pytest', why: 'python runs a script file, or with -m any module, whose code is not read here' },
+  node: { starts: ['a script file', 'a test runner'], example: 'node gen.js', why: 'node runs a script file, or with --test each test file it is given' },
+  nodejs: { starts: ['a script file', 'a test runner'], example: 'nodejs gen.js', why: 'the name some systems give node, run the same way' },
+  bun: { starts: ['a script file', 'a test runner'], example: 'bun gen.ts', why: 'bun runs a script file, or with test each test file it finds' },
+  deno: { starts: ['a script file', 'a tool'], example: 'deno run gen.ts', why: 'deno runs a script file (run, serve, or the file alone), and its other commands (test, task) run code it reads from files' },
+  ruby: { starts: ['a script file'], example: 'ruby gen.rb', why: 'ruby runs the script file it is given' },
+  perl: { starts: ['a script file'], example: 'perl gen.pl', why: 'perl runs the script file it is given' },
+  osascript: { starts: ['a script file'], example: 'osascript gen.scpt', why: 'osascript runs the AppleScript or JavaScript file it is given' },
+  awk: { starts: ['a program file'], example: 'awk -f gen.awk', why: 'an awk program can write any file (print > file) and run a program (system); with -f it is in a file' },
+  gawk: { starts: ['a program file'], example: 'gawk -f gen.awk', why: 'GNU awk, whose program file can write and run as awk can' },
+  mawk: { starts: ['a program file'], example: 'mawk -f gen.awk', why: 'another awk, whose program file can write and run as awk can' },
+  nawk: { starts: ['a program file'], example: 'nawk -f gen.awk', why: 'another awk, whose program file can write and run as awk can' },
+  sed: { starts: ['a program file'], example: 'sed -f fix.sed', why: 'a sed program can write a file (its w command); with -f it is in a file' },
+  gsed: { starts: ['a program file'], example: 'gsed -f fix.sed', why: 'GNU sed, whose program file can also run a command (its e command)' },
+  npx: { starts: ['a tool'], example: 'npx tsx gen.ts', why: 'npx runs a package\'s tool, whose code is not read here' },
+  eval: { starts: ['text'], example: 'eval "$STEP"', why: 'runs its words as a command line, read as one where they can be and marked unread where not' },
+  trap: { starts: ['text'], example: 'trap "$STEP" EXIT', why: 'runs its text when the shell gets the signal, read as commands where it can be' },
+  alias: { starts: ['text'], example: 'alias gen=./gen.sh', why: 'gives a name text the shell runs in its place later, which cannot be read here' },
+  builtin: wrapper('builtin source gen.sh', 'runs the shell word after it, which is read as itself'),
+  sudo: wrapper('sudo ./gen.sh', 'runs the command after it as another user'),
+  doas: wrapper('doas ./gen.sh', 'runs the command after it as another user'),
+  env: wrapper('env ./gen.sh', 'runs the command after it with the settings it is given'),
+  command: wrapper('command ./gen.sh', 'runs the command after it, past any function of that name; with -v or -V it only prints'),
+  exec: wrapper('exec ./gen.sh', 'runs the command after it in place of the shell'),
+  nohup: wrapper('nohup ./gen.sh', 'runs the command after it, kept going after the terminal closes'),
+  time: wrapper('time ./gen.sh', 'runs the command after it and prints how long it took'),
+  nice: wrapper('nice -n 5 ./gen.sh', 'runs the command after it at another priority'),
+  timeout: wrapper('timeout 60 ./gen.sh', 'runs the command after it, stopped after the time it is given'),
+  gtimeout: wrapper('gtimeout 60 ./gen.sh', 'GNU timeout, under the name Homebrew gives it'),
+  stdbuf: wrapper('stdbuf -oL ./gen.sh', 'runs the command after it with its output buffered another way'),
+  xargs: wrapper('xargs ./gen.sh', 'runs the command after it, handed the words of its input'),
+  caffeinate: wrapper('caffeinate -i ./gen.sh', 'runs the command after it, keeping the Mac awake'),
+  setsid: wrapper('setsid ./gen.sh', 'runs the command after it in a session of its own'),
+  flock: wrapper('flock gen.lock ./gen.sh', 'runs the command after it holding the lock file it names'),
+  ionice: wrapper('ionice -c3 ./gen.sh', 'runs the command after it at another disk priority'),
+  arch: wrapper('arch -arm64 ./gen.sh', 'runs the command after it as the architecture it names'),
+  rtk: wrapper('rtk ./gen.sh', 'runs the command after it, its output made shorter'),
+}
+/** The runner a command's program is, a versioned interpreter's by the name it starts with. */
+const runnerOf = (word: string | undefined): Runner | undefined => {
+  const name = baseOf(word ?? '')
+  return own(RUNNERS, name) ?? own(RUNNERS, name.replace(/\d+(?:\.\d+)*$/, ''))
+}
+/** Whether a command's program is a runner that starts code this way. */
+const startsAs = (word: string | undefined, how: Starts) => runnerOf(word)?.starts.includes(how) === true
+
+// The script file `.` or `source` runs, past a `--`: the first word that is no option. bash 5.3's -p
+// takes a folder to look in as the next word. Standard input is read by commands.ts as the commands
+// it holds (SOURCE_UNREAD), so a device is no file here.
+const sourcedScript = (rest: readonly string[]): number | undefined => {
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i] as string
+    if (a === '--') return rest[i + 1] === undefined || isDevice(rest[i + 1] as string) ? undefined : i + 1
+    if (a === '-p') i++
+    else if (!a.startsWith('-')) return isDevice(a) ? undefined : i
+  }
+  return undefined
+}
+
+// What deno runs (#4332), by its first word that is no option: inline code with eval, read and
+// judged as node's is; a script file with run or serve (the next word that is no option), or named
+// alone; anything else (test, task, bench, x) a tool of deno's, handed the words after it. An option
+// of deno's taking its value as the next word (-c deno.json) may be taken for the script, which hands
+// on the script too: the side that claims more.
+const denoRunOf = (args: readonly string[]): { file: number } | { tool: string; args: number } | undefined => {
+  const word = (from: number) => {
+    for (let i = from; i < args.length; i++) if (!(args[i] as string).startsWith('-')) return i
+    return undefined
+  }
+  const sub = word(1)
+  if (sub === undefined || args[sub] === 'eval') return undefined
+  const s = args[sub] as string
+  if (s === 'run' || s === 'serve') {
+    const file = word(sub + 1)
+    return file === undefined ? { tool: `deno ${s}`, args: sub + 1 } : { file }
+  }
+  if (SCRIPT_NAME.test(s) || s.includes('/')) return { file: sub }
+  return { tool: `deno ${s}`, args: sub + 1 }
+}
+
+// The word naming an awk or sed program file, the last when there are several (`-f a.awk`,
+// `-fa.awk`, `--file=a.awk`): the files it reads follow it. -1 where none spells it.
+const namingAt = (args: readonly string[], file: string): number => {
+  for (let i = args.length - 1; i > 0; i--) {
+    const a = args[i] as string
+    if (a === file || (a.startsWith('-') && a.endsWith(file))) return i
+  }
+  return -1
+}
+// An awk operand that sets a variable (`n=1`) rather than naming a file it reads.
+const AWK_ASSIGNS = /^[A-Za-z_][A-Za-z0-9_]*=/
+
 // #3323 (Dan, 2026-11-21, picker answer "Yes, in the same change (Recommended)"): unpacking an
 // archive is a write into the folder it unpacks into, and a member named on the command line is a
 // write of that file. Read for tar (bsdtar and gtar too) extracting, unzip unpacking and cpio -i;
@@ -991,11 +1114,10 @@ const TOOL_READS: ReadonlyMap<string, ReadonlySet<string>> = new Map(Object.entr
 //
 // A test runner (#2823) is handed the tests to run, and rewrites them only when told to update their
 // snapshots: vitest -u or --update, jest -u or --updateSnapshot (--init writes its config), bun test
-// -u or --update-snapshots, and for pytest a plugin's update flag (syrupy and pytest-snapshot
-// --snapshot-update, pytest-regressions --force-regen and --regen-all, inline-snapshot
-// --inline-snapshot=...). unittest has none; node --test's --test-update-snapshots writes a separate
-// <test>.snapshot file, never a test it is handed. Each writes a report through an option of its
-// own (`outputs`; vitest's per reporter --outputFile.junit is --outputFile's). What a run with no
+// -u or --update-snapshots. node --test's --test-update-snapshots writes a separate <test>.snapshot
+// file, never a test it is handed. pytest and unittest, run as python modules, are read as every
+// module is since #4332 (Dan: "Every module"), handed every word. Each writes a report through an
+// option of its own (`outputs`; vitest's per reporter --outputFile.junit is --outputFile's). What a run with no
 // such flag still writes, named here because it is not read: a snapshot that does not exist yet
 // (into a __snapshots__ file, or an empty toMatchInlineSnapshot() filled in inside the test file
 // whose call an edit put there), a file the test's own code writes, and an update a config sets
@@ -1007,12 +1129,6 @@ const TOOL_EDITS: ReadonlyMap<string, { edits: ReadonlySet<string>; outputs: Rea
   eslint: { edits: new Set(['--fix', '--init']), outputs: new Set(['-o', '--output-file', '--cache-location', '--cache-file']) },
   vitest: { edits: new Set(['-u', '--update']), outputs: new Set(['--outputFile', '--coverage.reportsDirectory']) },
   jest: { edits: new Set(['-u', '--updateSnapshot', '--init']), outputs: new Set(['--outputFile', '--coverageDirectory', '--cacheDirectory']) },
-  pytest: {
-    edits: new Set(['--snapshot-update', '--force-regen', '--regen-all', '--inline-snapshot']),
-    // pytest-cov's --cov-report=xml:<file> names its file after a kind, so it is not read here.
-    outputs: new Set(['--basetemp', '--junitxml', '--junit-xml', '--log-file', '--resultlog', '--report-log', '--html', '--json-report-file']),
-  },
-  unittest: { edits: new Set(), outputs: new Set() },
   'bun test': { edits: new Set(['-u', '--update-snapshots']), outputs: new Set(['--coverage-dir', '--reporter-outfile']) },
   'node --test': { edits: new Set(), outputs: new Set(['--test-reporter-destination']) },
 }))
@@ -1488,7 +1604,8 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
       else words.push(w)
     }
     if (raw[0] === ')') continue
-    const { rest: args, files: inputs } = splitInputs(words, comparing)
+    // builtin runs the shell word after it (#4332, on RUNNERS), so the command is read as that word.
+    const { rest: args, files: inputs } = splitInputs(words[0] === 'builtin' ? words.slice(1) : words, comparing)
     const name = baseOf(args[0] ?? '')
     const kind = kindOf(args[0])
     const rest = args.slice(1)
@@ -1828,11 +1945,31 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
         }
       } else if (g?.sub) for (const [word, does, tree, from] of gitOwn(g.sub, g.args)) byGitAdd(word, gitFolder(), does, tree, from)
     }
-    // A script file it runs (#1586): an interpreter's script operand (never one on standard input, nor
-    // awk's or sed's program file, whose files are read above), or a script run by its own name. Every
-    // word after it is the script's own argument, each given as a file it may write.
+    // A script file it runs (#1586): an interpreter's script operand (never one on standard input), or
+    // a script run by its own name. Every word after it is the script's own argument, each given as a
+    // file it may write. Since #4332, so is each other file a runner on RUNNERS runs: one the shell
+    // itself runs with . or source, an awk or sed program file (its words after it the files it reads,
+    // an awk assignment `n=1` among them no file), and one deno runs.
     // The script's word as the command reads it, variables read as their values.
-    const scriptFile = c.script && !c.script.stdin && !c.program ? expand(c.script.files[0] ?? '') : kind === undefined && runsDirectly(args[0]) ? args[0] : undefined
+    const deno = kind === 'deno' ? denoRunOf(args) : undefined
+    const sourcedAt = startsAs(name, 'a sourced script file') ? sourcedScript(rest) : undefined
+    const programFile = c.script && !c.script.stdin && c.program && 'unreadable' in c.program && startsAs(args[0], 'a program file') ? expand(c.script.files[c.script.files.length - 1] ?? '') : undefined
+    const scriptFile =
+      sourcedAt !== undefined ? rest[sourcedAt]
+      : programFile !== undefined ? programFile
+      : deno && 'file' in deno ? args[deno.file]
+      : c.script && !c.script.stdin && !c.program ? expand(c.script.files[0] ?? '')
+      : kind === undefined && runsDirectly(args[0]) ? args[0]
+      : undefined
+    // The word naming it, and what it is called.
+    const scriptWord = sourcedAt !== undefined ? sourcedAt + 1
+      : programFile !== undefined ? namingAt(args, programFile)
+      : deno && 'file' in deno ? deno.file
+      : kind === undefined ? 0
+      : scriptFile === undefined ? -1 : args.indexOf(scriptFile, 1)
+    const scriptWhat = sourcedAt !== undefined ? `a script file run with ${name}`
+      : programFile !== undefined ? `${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name} program file`
+      : kind === undefined ? 'a script file run directly' : `a ${name} script file`
     // Each word a run is handed, as a path where its words name one. A pattern whose every pattern
     // character is quoted is marked `quoted` (#1951): the shell matched it against no file, so the
     // run is handed its characters as written. A loop's value handed on so (#2527) is given by those
@@ -1870,20 +2007,24 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     // bun's or node's test runner (#2823) runs no script file, so its words are read as a tool's below.
     const runner = kind === 'node' ? testRunner(name, args, scriptFile) : undefined
     if (scriptFile && !runner) {
-      const at = kind === undefined ? 0 : args.indexOf(scriptFile, 1)
-      const handed = at < 0 ? [] : handedOf(scriptArgs(args.slice(at + 1)))
+      const words = scriptWord < 0 ? [] : scriptArgs(args.slice(scriptWord + 1)).filter(w => kind !== 'awk' || !AWK_ASSIGNS.test(w))
+      const handed = handedOf(words)
       if (handed.length) {
         const path = abs(scriptFile)
-        runs.push({ what: kind === undefined ? 'a script file run directly' : `a ${name} script file`, script: asWritten.get(scriptFile) ?? scriptFile, ...(path ? { path } : {}), args: handed, ...ranWith })
+        runs.push({ what: scriptWhat, script: asWritten.get(scriptFile) ?? scriptFile, ...(path ? { path } : {}), args: handed, ...ranWith })
       }
     }
     // A module python runs with -m, or a tool npx runs (#1682): what either writes cannot be read
     // before it runs, as a script file's cannot, so each is a run, the module or tool its `script`,
-    // with no file of its own. So is bun's or node's test runner (#2823).
-    const tool = runner ?? (kind === 'python' ? readProgram(args, undefined).module : name === 'npx' ? npxTool(args) : undefined)
+    // with no file of its own. So is bun's or node's test runner (#2823), and a tool of deno's
+    // (#4332). A module is handed every word but an option's value it only reads (#1726), whatever
+    // the module: no module is taken to change only what a flag tells it to (Dan, #4332: "Every
+    // module").
+    const pyModule = startsAs(args[0], 'a module') ? readProgram(args, undefined).module : undefined
+    const tool = runner ?? pyModule ?? (deno && 'tool' in deno ? { name: deno.tool, args: deno.args } : name === 'npx' ? npxTool(args) : undefined)
     if (tool) {
-      const handed = handedOf(toolArgs(tool.name, args.slice(tool.args)))
-      const what = runner ? `the test runner ${tool.name}` : kind === 'python' ? `a ${name} module run with -m` : 'a tool run through npx'
+      const handed = handedOf(pyModule ? scriptArgs(args.slice(tool.args), TOOL_READS.get(tool.name)) : toolArgs(tool.name, args.slice(tool.args)))
+      const what = runner ? `the test runner ${tool.name}` : pyModule ? `a ${name} module run with -m` : deno ? 'a tool deno runs' : 'a tool run through npx'
       if (handed.length) runs.push({ what, script: tool.name, tool: true, args: handed, ...ranWith })
     }
     // #3478: a script file, a module, a tool, a test runner and a command xargs hands its words to

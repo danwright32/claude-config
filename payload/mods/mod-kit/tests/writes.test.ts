@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
 import { pipeline } from '../hooks/commands.ts'
-import { callShell, commandWrites, comparisonsSoFar, pipelineIn, READ_ONLY } from '../hooks/writes.ts'
+import { callShell, commandWrites, comparisonsSoFar, pipelineIn, READ_ONLY, RUNNERS } from '../hooks/writes.ts'
 
 // The one reader of which files a Bash call writes (#705, L613): ask before saving kept its own and
 // missed inline scripts, rsync, install, ln, dd, a patch, every file but the last of a sed -i, and a
@@ -822,11 +822,11 @@ describe('writes: a script run from a file, with the arguments it is handed (#15
     expect(paths(`echo hi > "$OUT/big.ts"`)).toEqual(['(as written) $OUT/big.ts'])
     expect(paths(`cd "$D" && echo hi > a.txt`)).toEqual(['(as written) a.txt'])
   })
-  test('what is no script file run names no run: inline code, standard input, awk -f, a plain command', () => {
+  // awk -f was here until #4332, which reads a program file as the run it is.
+  test('what is no script file run names no run: inline code, standard input, a plain command', () => {
     for (const command of [
       "python3 -c 'print(1)' app/page.tsx",
       'cat gen.py | python3 - app/page.tsx',
-      'awk -f prog.awk app/site.css',
       'cat app/page.tsx',
       'grep -n x app/page.tsx',
       'bash ./build.sh',
@@ -1016,9 +1016,6 @@ describe('writes: a test runner hands on the files it is handed only when a flag
       'npx vitest run --config vitest.config.ts --root app tests/a',
       'npx --yes vitest@2 run tests/a',
       'npx jest tests/ src/lib',
-      'python3 -m pytest tests/a tests/b -q',
-      'python3 -m pytest -n 4 -p no:cacheprovider tests/test_app.py',
-      'python3 -m unittest tests/a.py tests/b',
       'bun test tests/a tests/b',
       'bun test tests/a.test.ts',
       'node --test tests/a.test.mjs tests/b',
@@ -1032,9 +1029,6 @@ describe('writes: a test runner hands on the files it is handed only when a flag
     expect(words('npx vitest run -u --config vitest.config.ts --root app')).toEqual([['run']])
     expect(words('npx jest -u tests/')).toEqual([['tests/']])
     expect(words('npx jest --updateSnapshot tests/')).toEqual([['tests/']])
-    expect(words('python3 -m pytest --snapshot-update tests/a')).toEqual([['tests/a']])
-    // An option written --name=value gives its value, as every run's does (#1586).
-    expect(words('python3 -m pytest --inline-snapshot=fix tests/a')).toEqual([['fix', 'tests/a']])
     expect(words('bun test -u tests/a')).toEqual([['tests/a']])
     expect(words('bun test --update-snapshots tests/a')).toEqual([['tests/a']])
     expect(words('npx vitest run tests/a --outputFile=report.json')).toEqual([['report.json']])
@@ -1043,10 +1037,6 @@ describe('writes: a test runner hands on the files it is handed only when a flag
     expect(words('npx vitest run --outputFile.junit=junit.xml tests/a')).toEqual([['junit.xml']])
     expect(words('npx vitest run --outputFile=report.json tests/a')).toEqual([['report.json']])
     expect(words('npx jest tests/ --outputFile out.json')).toEqual([['out.json']])
-    expect(words('python3 -m pytest tests/a --junitxml=r.xml')).toEqual([['r.xml']])
-    expect(words('python3 -m pytest tests/a --basetemp tmp/run')).toEqual([['tmp/run']])
-    expect(words('python3 -m pytest tests/a --log-file=run.log')).toEqual([['run.log']])
-    expect(words('python3 -m pytest tests/a --resultlog run.txt')).toEqual([['run.txt']])
     expect(words('bun test tests/a --reporter-outfile out.xml')).toEqual([['out.xml']])
     expect(words('node --test --test-reporter-destination=out.txt tests/a tests/b')).toEqual([['out.txt']])
   })
@@ -1059,6 +1049,91 @@ describe('writes: a test runner hands on the files it is handed only when a flag
     expect(words('bun run.ts out.ts')).toEqual([['out.ts']])
     expect(words('node tests/a.test.mjs out.ts')).toEqual([['out.ts']])
     expect(words('node build.mjs --test out.ts')).toEqual([['out.ts']])
+  })
+})
+
+// #4332: four ways of starting code were read as only reading (`. ./gen.sh`, `source gen.sh`,
+// `python3 -m pytest`, `awk -f gen.awk`), so the watcher of the bigger is better mod read no checkout
+// after them. Each runner is now read as `./gen.sh` is: a run handed every word that may name a file,
+// and a command whose changes the reader cannot all give.
+describe('writes: every runner is a run whose writes are not known (#4332)', () => {
+  const runs = (command: string) => read(command).runs ?? []
+  const shape = (command: string) => runs(command).map(r => [r.what, r.script, r.args.map(a => a.word)])
+  const MOVED = 'mv notes/a.md ~/archive/'
+  const moveKept = (command: string) => read(command).changes.some(c => c.does === 'remove' && c.to !== undefined)
+  test('a script run with . or source is handed what follows it, as a script file run directly is', () => {
+    expect(runs('. ./gen.sh app/page.tsx')).toEqual([{ what: 'a script file run with .', script: './gen.sh', path: `${CWD}/gen.sh`, args: [{ word: 'app/page.tsx', path: `${CWD}/app/page.tsx` }] }])
+    expect(shape('source gen.sh app/page.tsx')).toEqual([['a script file run with source', 'gen.sh', ['app/page.tsx']]])
+    expect(shape('source -- tools/env.sh app/page.tsx')).toEqual([['a script file run with source', 'tools/env.sh', ['app/page.tsx']]])
+    expect(shape('cd /w/shop && . ./gen.sh app/page.tsx').map(r => r[2])).toEqual([['app/page.tsx']])
+  })
+  test('a python module run with -m is handed every word, whatever the module (Dan, #4332: every module)', () => {
+    expect(shape('python3 -m pytest tests/a tests/b -q')).toEqual([['a python3 module run with -m', 'pytest', ['tests/a', 'tests/b']]])
+    expect(shape('python3 -m unittest tests/a.py tests/b')).toEqual([['a python3 module run with -m', 'unittest', ['tests/a.py', 'tests/b']]])
+    expect(shape('python -mpytest tests/a').map(r => r[2])).toEqual([['tests/a']])
+    // A value an option only reads is still no word it is handed (#1726).
+    expect(shape('python3 -m pytest -n 4 -p no:cacheprovider tests/test_app.py').map(r => r[2])).toEqual([['tests/test_app.py']])
+    expect(shape('python3 -m pytest tests/a --junitxml=r.xml').map(r => r[2])).toEqual([['tests/a', 'r.xml']])
+  })
+  test('an awk or sed program file is a run, handed the files it reads', () => {
+    expect(runs('awk -f gen.awk app.txt')).toEqual([{ what: 'an awk program file', script: 'gen.awk', path: `${CWD}/gen.awk`, args: [{ word: 'app.txt', path: `${CWD}/app.txt` }] }])
+    for (const command of ['gawk --file=gen.awk app.txt', 'awk -fgen.awk app.txt', 'mawk -v n=1 -f gen.awk app.txt'])
+      expect({ command, shape: shape(command).map(r => [r[1], r[2]]) }).toEqual({ command, shape: [['gen.awk', ['app.txt']]] })
+    for (const command of ['sed -f fix.sed app.txt', 'sed --file fix.sed app.txt', 'gsed -n -f fix.sed app.txt'])
+      expect({ command, shape: shape(command).map(r => [r[1], r[2]]) }).toEqual({ command, shape: [['fix.sed', ['app.txt']]] })
+    expect(shape('sed -f fix.sed app.txt').map(r => r[0])).toEqual(['a sed program file'])
+  })
+  test('deno running a file, its test runner or a task is a run', () => {
+    expect(shape('deno run gen.ts app/page.tsx')).toEqual([['a deno script file', 'gen.ts', ['app/page.tsx']]])
+    expect(shape('deno run --allow-write gen.ts app/page.tsx').map(r => r[2])).toEqual([['app/page.tsx']])
+    expect(shape('deno gen.ts app/page.tsx')).toEqual([['a deno script file', 'gen.ts', ['app/page.tsx']]])
+    expect(shape('deno test tests/a.ts')).toEqual([['a tool deno runs', 'deno test', ['tests/a.ts']]])
+    expect(shape('deno task build app')).toEqual([['a tool deno runs', 'deno task', ['build', 'app']]])
+    // Inline code is read and judged as it always was.
+    expect(runs("deno eval 'console.log(1)' app.txt")).toEqual([])
+  })
+  test('a wrapper around a runner is read as the runner it runs', () => {
+    for (const [command, what] of [
+      ['nohup python3 -m pytest tests/a', 'a python3 module run with -m'],
+      ['time . ./gen.sh app/page.tsx', 'a script file run with .'],
+      ['command . ./gen.sh app/page.tsx', 'a script file run with .'],
+      ['builtin source gen.sh app/page.tsx', 'a script file run with source'],
+      ['timeout 60 awk -f gen.awk app.txt', 'an awk program file'],
+      ['env FOO=1 deno run gen.ts app/page.tsx', 'a deno script file'],
+    ])
+      expect({ command, what: runs(command).map(r => r.what) }).toEqual({ command, what: [what] })
+  })
+  test('each runner is a command whose changes the reader cannot all give, so a move beside it says nowhere it went', () => {
+    expect(moveKept(MOVED)).toBe(true)
+    expect(moveKept(`${MOVED} && ls notes`)).toBe(true)
+    for (const runner of ['. ./gen.sh', 'source gen.sh', 'python3 -m pytest', 'awk -f gen.awk app.txt', 'sed -f fix.sed app.txt', 'deno run gen.ts', 'deno task build'])
+      expect({ runner, kept: moveKept(`${MOVED} && ${runner}`) }).toEqual({ runner, kept: false })
+  })
+  test('a command that only reads is still read as only reading', () => {
+    for (const command of [
+      'ls src',
+      'cat app.txt | grep one',
+      'git status',
+      "awk '{print $1}' app.txt",
+      'sed -n 1p app.txt',
+      'jq -f q.jq app.json',
+      'deno --version',
+      'python3 -m pytest',
+      '. ./gen.sh',
+    ]) {
+      const w = read(command)
+      expect({ command, read: [w.files, w.changes, w.unnamed, w.runs ?? []] }).toEqual({ command, read: [[], [], [], []] })
+    }
+  })
+  test('every runner on the one list, its example handed a file, is read as a run whose writes are not known', () => {
+    const quiet = Object.entries(RUNNERS).filter(([, r]) => {
+      const w = read(`${r.example} app/page.tsx`)
+      const unread = pipeline(`${r.example} app/page.tsx`).some(c => c.unread !== undefined)
+      return !(w.runs ?? []).length && !w.unnamed.length && !unread
+    })
+    expect(quiet.map(([name, r]) => `${name}: ${r.example}`)).toEqual([])
+    expect(Object.keys(RUNNERS).length).toBeGreaterThanOrEqual(40)
+    for (const [name, r] of Object.entries(RUNNERS)) expect([name, r.why.trim().length >= 10, r.starts.length > 0]).toEqual([name, true, true])
   })
 })
 
