@@ -60,7 +60,11 @@
 # is ended with a TaskStop naming its agent id, read from TaskStop's ANSWER and never from the call
 # alone: an answer that it stopped the agent, or that no task by that id is there or running in
 # this session, ends the wait, and a TaskStop a hook refused, or one not yet answered, ends
-# nothing. Each refusal names the id to stop. TaskStop takes a task's id and never a call's
+# nothing. Each refusal for an agent still running names the id to stop. A stop ends only a run
+# still going: an agent whose report is queued and not shown stays FINDINGS UNREAD whatever a
+# TaskStop answered, and its refusal names no stop. That report is shown when the turn ends; where
+# it was lost with a restart of the session, the way left is Dan opening the pull request from a
+# new session. TaskStop takes a task's id and never a call's
 # (measured 2026-12-04), so a call the record holds no agent id for (no result line, or a launch
 # in a shape the reader does not know that names none) is ended by nothing a session can call: it
 # ends when its result or its report is written to the record, and where neither ever will be the
@@ -350,8 +354,9 @@ while IFS=$'\t' read -r a_state a_desc a_id a_when a_call a_way; do
   [ -n "$a_state" ] || continue
   [ "$a_id" = - ] && a_id=""
   [ "$a_when" = - ] && a_when=""
-  # a_way is the reader's own sentence on what ends the wait for an agent that will never report:
+  # a_way is the reader's own sentence on what ends the wait. For an agent that will never report:
   # a TaskStop of its agent id, or, where the record holds no id for it, nothing a session calls.
+  # For a report queued and not shown: the turn ending, and never a TaskStop.
   case "$a_state" in
     running|resumed)
       if [ -n "$a_id" ]; then a_named=" (agent id $a_id)"; else a_named=" (the record holds no agent id for it)"; fi
@@ -364,7 +369,7 @@ while IFS=$'\t' read -r a_state a_desc a_id a_when a_call a_way; do
       todo "For a review agent still running: wait for its report, which arrives in this session as a task notification, fix what it finds with new commits, then run this gh pr create again. What ends the wait for an agent that will never report (the session was restarted under it) is on its own line above." ;;
     unread)
       hold "FINDINGS UNREAD: the review agent \"$a_desc\" finished${a_when:+ at $a_when} and its report has not been shown to this session yet${a_id:+ (agent id $a_id)}. $a_way."
-      todo "For a review agent that has finished: read its report, which is queued for this session and arrives with this refusal or just after it, fix what it found with new commits, then run this gh pr create again." ;;
+      todo "For a review agent that has finished: its report is queued for this session and is shown when this turn ends. Read it when it is shown, fix what it found with new commits, then run this gh pr create again. What to do where it is never shown is on its own line above." ;;
     stopped|gone)
       # The reader's last field is the word again where the run that ended was one a send started.
       a_again=""; [ "$a_way" = again ] && a_again=" again"

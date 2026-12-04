@@ -35,11 +35,16 @@ What each followed call is read as, from the shapes Claude Code writes:
   a result marked is_error                         never launched, ignored
   a result with status completed, not async        ran in the foreground, its result returned
   async, its task notification shown to the session   reported, whatever status it ended with
+  the notification queued and not shown            finished, report unread, whatever a TaskStop answered
   a TaskStop naming its agent id, answered as done   stopped before it reported
   the same, answered that no task by that id is there or running   gone: over, or lost to this session
-  a result in any other shape                      unreadable, until its report is shown
-  async, the notification queued and not shown     finished, report unread
+  a result in any other shape                      unreadable, until its report is queued or shown
   no result for the call yet, or async and none of those   running
+
+A report queued and not shown is asked before a stop. Claude Code answers a TaskStop of a finished
+agent with "is not running (status: completed)" (34 of 42 error answers measured on 2026-12-04),
+so a stop that outranked the queue would open the pull request with the report unread. The stop is
+the way out for an agent still running, and the refusal for an unread report names none.
   a SendMessage to its agent id after it had finished   resumed: running again, until that run reports
 
 A reviewer that has finished is set running again by a message sent to it (SendMessage whose `to`
@@ -360,18 +365,23 @@ def state_of(review):
     launch = review["launch"]
     if launch == "error":
         return "settled"
+    # A report queued and not shown says the agent finished, whatever shape its launch had, and
+    # it is asked before a stop: a stop ends a run still going, never a report nobody has read.
+    first_unread = bool(review["queued"]) and not review["shown"] and launch != "foreground"
     if review["runs"]:
         if review["waiting"] >= review["runs"]:
             return "unread"
-        return "stopped" if review["stopped"] else "resumed"
+        if review["stopped"]:
+            return "unread" if first_unread else "stopped"
+        return "resumed"
     if launch == "foreground" or review["shown"]:
         return "settled"
+    if first_unread:
+        return "unread"
     if review["stopped"]:
         return "stopped"
     if launch == "odd":
         return "odd"
-    if launch == "background" and review["queued"]:
-        return "unread"
     return "running"
 
 
@@ -458,22 +468,31 @@ def judge(path, branch, call=None, agent=None):
         state = state_of(review)
         if state == "settled":
             continue
-        if review["agent"]:
+        if state == "unread":
+            # No stop is named: its report is queued, and a stop would not pass the opening.
+            way_out = "Its report is queued for this session and is shown when this turn ends, so end the turn, read the report when it is shown, then run this gh pr create again. If it is never shown (the session was restarted with the report still queued), this session cannot open the pull request: report that to Dan, who can open it from a new session, whose record does not hold the call"
+        elif review["agent"]:
             way_out = ("If it will never report, stop it with TaskStop naming %s, then run this gh pr create again: a stop is read from TaskStop's answer, which must say it stopped the agent or that no task by that id is running in this session"
                        % review["agent"])
         else:
             way_out = ("Nothing this session can call ends this wait: TaskStop takes a task's id, never a call's, and the record holds no agent id for this call (%s). It ends when the call's result or the agent's report is written to this session's record. If neither ever will be (the session was restarted under the call), this session cannot open the pull request: report that to Dan, who can open it from a new session, whose record does not hold the call"
                        % call_id)
         if state != "stopped" and review["chosen"] == "unclear":
-            waits = "it was sent another message after it had finished and has not reported since" if state == "resumed" else "it has not reported"
-            unreadable("the brief of the agent \"%s\" has a line that begins with the words REVIEWS BRANCH, or a near spelling of them, and does not read as REVIEWS BRANCH: <branch>, naming one branch with nothing after it, so whether it reviews %s cannot be told, and %s. Wait for its report, then run this gh pr create again. %s"
+            if state == "unread":
+                waits = "its report is queued and has not been shown to this session yet. "
+            elif state == "resumed":
+                waits = "it was sent another message after it had finished and has not reported since. Wait for its report, then run this gh pr create again. "
+            else:
+                waits = "it has not reported. Wait for its report, then run this gh pr create again. "
+            unreadable("the brief of the agent \"%s\" has a line that begins with the words REVIEWS BRANCH, or a near spelling of them, and does not read as REVIEWS BRANCH: <branch>, naming one branch with nothing after it, so whether it reviews %s cannot be told, and %s%s"
                        % (review["description"], branch, waits, way_out))
         if state == "odd":
             unreadable("the launch of the review agent \"%s\" is recorded in the session's transcript %s in a shape this gate does not know, so whether it is still running cannot be told. Wait for its report, then run this gh pr create again. %s"
                        % (review["description"], path, way_out))
         again = bool(review["runs"])
         if state == "unread":
-            when = review["requeued"] if again else review["queued"]
+            # The report waiting to be shown: a resumed run's where one is queued, else the first.
+            when = review["requeued"] if review["waiting"] else review["queued"]
         else:
             when = review["resumed"] if again else review["started"]
         held = held or state != "stopped"

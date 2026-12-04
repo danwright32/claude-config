@@ -3814,7 +3814,8 @@ each from a record it does not write:
   of that name. An agent with no result yet, or launched in the background with no notice shown,
   is STILL RUNNING. One whose notice is queued and not yet shown to the session is FINDINGS
   UNREAD, which for an agent means only that: a report shown and not acted on holds nothing. One
-  that ran in the foreground, whose notice was shown, or that a `TaskStop` ended, holds nothing.
+  that ran in the foreground, whose notice was shown, or that a `TaskStop` ended while it was
+  still running, holds nothing.
   A reviewer that has finished and is then sent a message (`SendMessage` to its agent id) is
   running again, and STILL RUNNING until the report of that run is shown: a send answered without
   an error starts a run where the answer names the agent as resumed, or where the record says its
@@ -3826,13 +3827,20 @@ each from a record it does not write:
   A stop is read from `TaskStop`'s answer, never from the call alone: the stop names the agent's
   id, and the answer must say that it stopped the agent, or that no task by that id is there or
   running in this session (the agent is over, or was lost with a restarted session). A `TaskStop`
-  a hook refused, or one not yet answered, ends nothing. `TaskStop` takes a task's id and never a
+  a hook refused, or one not yet answered, ends nothing. A stop ends only a run still going: an
+  agent whose report is queued and not shown stays FINDINGS UNREAD whatever `TaskStop` answered
+  (Claude Code answers a stop of a finished agent with "is not running", which would otherwise
+  open the pull request with the report unread), and its refusal names no stop. That report is
+  shown when the turn ends, so the refusal says to end the turn and run the command again, and
+  where the report was lost with a restart of the session, that Dan opens the pull request from
+  a new session. `TaskStop` takes a task's id and never a
   call's (measured 2026-12-04: naming a running task's own tool use id was answered "No task
   found with ID"), so a call the record holds no agent id for, one with no result line or a
   launch in a shape the reader does not know that names none, is ended by nothing a session can
   call: it ends when its result or its report is written to the record, and where neither ever
   will be the refusal says the one way left, which is Dan opening the pull request from a new
-  session. Each refusal names the id to stop, or says that there is none.
+  session. Each refusal for an agent still running names the id to stop, or says that there is
+  none.
 
 Which branch: the pull request's own, never the folder's. `--head` is resolved in a checkout of the
 repository the command names (`mt_review_checkout`, the merge gate's lookup), and with no `--head`

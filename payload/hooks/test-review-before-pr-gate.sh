@@ -383,7 +383,7 @@ tx queued "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "R4 an opening before the finished review's report was shown is refused" "2" "$rc"
 check "R4 it names the case and the agent" "FINDINGS UNREAD: the review agent \"Review of the sync fix\"" "$err"
-check "R4 it says what to do next" "read its report" "$err"
+check "R4 it says what to do next" "Read it when it is shown, fix what it found with new commits, then run this gh pr create again" "$err"
 check_not "R4 and it is not called still running" "STILL RUNNING" "$err"
 
 tx shown "$TX" toolu_R1
@@ -617,12 +617,58 @@ check "N2 and names the TaskStop of that agent as the way out" "TaskStop naming 
 tx stopped "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "N2 which ends it once answered" "0" "$rc"
-new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1; tx queued "$TX" toolu_R1
-fire "$REPO" "$CREATE"
-check "F3 the refusal for a report not yet shown names the way out too" "TaskStop naming ag-toolu_R1" "$err"
 new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
 fire "$REPO" "$CREATE"
-check "F3 and so does the refusal for an agent still running" "TaskStop naming ag-toolu_R1" "$err"
+check "F3 the refusal for an agent still running names the stop that ends the wait" "TaskStop naming ag-toolu_R1" "$err"
+
+# A finished agent whose report is queued and not shown is FINDINGS UNREAD whatever a TaskStop
+# answered: the stop is the way out for an agent still running, never past a report nobody read.
+NOT_RUNNING='<tool_use_error>Task ag-toolu_R1 is not running (status: completed)</tool_use_error>'
+unread_review(){ running_review; tx queued "$TX" toolu_R1; }
+unread_review
+fire "$REPO" "$CREATE"
+check_eq "unread: a report queued and not shown holds the opening" "2" "$rc"
+check_not "unread: the refusal names no TaskStop, which would pass the opening with the report unread" "TaskStop" "$err"
+check "unread: it says when the report is shown" "is shown when this turn ends" "$err"
+check "unread: and to send the command again after that" "end the turn, read the report when it is shown, then run this gh pr create again" "$err"
+check "unread: and the way on where the report was lost with a restart" "from a new session" "$err"
+unread_review; tx stop "$TX" toolu_R1; tx stopsaid "$TX" toolu_R1 error "$NOT_RUNNING"
+fire "$REPO" "$CREATE"
+check_eq "unread: a TaskStop answered not running does not pass an opening with the report unread" "2" "$rc"
+check "unread: it is still findings unread" "FINDINGS UNREAD: the review agent \"Review of the sync fix\"" "$err"
+check_not "unread: and nothing says the agent had not reported" "had not reported" "$out$err"
+unread_review; tx stopped "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "unread: nor does a TaskStop answered as having stopped it" "2" "$rc"
+check "unread: still findings unread after that answer" "FINDINGS UNREAD: the review agent" "$err"
+check_not "unread: and nothing says it was stopped before it reported" "was stopped before it reported" "$out$err"
+tx shown "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "unread: the report being shown ends it" "0" "$rc"
+check_eq "unread: in silence" "" "$out$err"
+# The same for the report of a run a send started.
+reported_review(){ running_review; tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1; }
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1; tx stopped "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "unread: a resumed run's report queued and not shown is not passed by a stop either" "2" "$rc"
+check "unread: as findings unread" "FINDINGS UNREAD: the review agent" "$err"
+# And for a first report still unread under a resumed run that was stopped.
+unread_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx stopped "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "unread: a first report still queued holds after the run a send started was stopped" "2" "$rc"
+check "unread: as findings unread, not as stopped" "FINDINGS UNREAD: the review agent" "$err"
+# A launch in a shape the reader does not know, whose report is queued: it finished, so it is unread.
+new_tx; review_of toolu_R1; tx oddid "$TX" toolu_R1; tx queued "$TX" toolu_R1; tx stop "$TX" toolu_R1; tx stopsaid "$TX" toolu_R1 error "$NOT_RUNNING"
+fire "$REPO" "$CREATE"
+check_eq "unread: a launch in an unknown shape whose report is queued holds whatever the stop answered" "2" "$rc"
+check "unread: as findings unread, since a queued report says it finished" "FINDINGS UNREAD: the review agent" "$err"
+# A brief with an unreadable line, its report queued: the refusal says the report is not shown yet.
+vague_brief "REVIEWS BRANCH: <branch>"; tx queued "$TX" toolu_U1
+fire "$REPO" "$CREATE"
+check_eq "unread: an agent with an unreadable line whose report is queued refuses" "2" "$rc"
+check "unread: saying its report has not been shown" "its report is queued and has not been shown to this session yet" "$err"
+check_not "unread: never that it has not reported" "it has not reported" "$err"
+check_not "unread: and naming no TaskStop" "TaskStop" "$err"
 
 new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1; tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
 review_of toolu_R2; tx launched "$TX" toolu_R2
@@ -635,7 +681,6 @@ check_not "and not the one already shown" "ag-toolu_R1" "$err"
 # run is shown. The shapes are the ones measured on 2026-12-04 over 14 days of one Mac's session
 # records: 280 answers to a send named the agent as resumed (resumedAgentId), and the report of a
 # resumed run named the agent's id as its task id and never the first call's id (271 of 271).
-reported_review(){ running_review; tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1; }
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
 fire "$REPO" "$CREATE"
 check_eq "resumed: a reviewer sent a message after it reported holds the opening" "2" "$rc"
