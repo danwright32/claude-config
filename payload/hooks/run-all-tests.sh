@@ -1124,10 +1124,10 @@ _part_seconds(){ # _part_seconds <suite path> -> sets _sec to its measured secon
 # 474 on 2026-12-03. HOOK_TESTS_DEAL=auto deals into as many parts as keep the largest within
 # HOOK_TESTS_DEAL_PART_SECONDS of measured cost, the same unit the deal is made in (L296), and never
 # into more than HOOK_TESTS_DEAL_MAX_PARTS. It starts from the total over the target, and takes one
-# more part while the largest is still over the target and holds more than one suite. It stops short
-# of the target in two ways, and the line it prints names which: at the cap, or at a suite that alone
-# costs more than the target, which no number of parts brings under it (the floor). A number still
-# deals into exactly that many parts.
+# more part while any part holding more than one suite is still over the target. A part can stay
+# over the target in two ways, and the line it prints names each that holds: a suite that alone costs
+# more than the target, which no number of parts brings under it (the floor), and the cap, which
+# leaves a part of several suites over it. A number still deals into exactly that many parts.
 _deal_target=0; _deal_cap=0
 if [ "${HOOK_TESTS_DEAL:-}" = auto ]; then
   if ! _deal_target="$(whole_above_zero "${HOOK_TESTS_DEAL_PART_SECONDS:-}")"; then
@@ -1154,7 +1154,8 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
     printf '%s\t%s\n' "$_rel" "$_sec"
   done | awk -F'\t' -v n="$HOOK_TESTS_DEAL" -v target="$_deal_target" -v cap="$_deal_cap" '
     # Longest first into the part with the least so far; ties by part number. Sets load[], where[]
-    # and count[], and returns the largest part.
+    # and count[]; sets multi to the largest part holding more than one suite (0 for none) and alone
+    # to the largest holding one (0 for none); returns the largest part.
     function deal(parts,   i, p, s, best, top) {
       for (p = 1; p <= parts; p++) { load[p] = 0; count[p] = 0 }
       for (i = 1; i <= NR; i++) {
@@ -1162,8 +1163,12 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
         for (p = 2; p <= parts; p++) if (load[p] < load[best]) best = p
         load[best] += cost[s]; count[best]++; where[s] = best
       }
-      top = 1
-      for (p = 2; p <= parts; p++) if (load[p] > load[top]) top = p
+      top = 1; multi = 0; alone = 0
+      for (p = 1; p <= parts; p++) {
+        if (load[p] > load[top]) top = p
+        if (count[p] > 1) { if (!multi || load[p] > load[multi]) multi = p }
+        else if (!alone || load[p] > load[alone]) alone = p
+      }
       return top
     }
     { path[NR] = $1; sec[NR] = $2; if ($2 != "") { m[++k] = $2 + 0 } }
@@ -1190,12 +1195,16 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
         if (n > NR) n = NR
         if (n < 1) n = 1
         top = deal(n)
-        while (load[top] > target && count[top] > 1 && n < cap && n < NR) top = deal(++n)
+        while (multi && load[multi] > target && n < cap && n < NR) top = deal(++n)
         if (load[top] <= target) held = sprintf(" The largest part is %ds, within the %ds target per part.", load[top], target)
-        else if (count[top] == 1) {
-          for (i = 1; i <= NR; i++) if (where[i] == top) alone = path[i]
-          held = sprintf(" The floor: %s alone takes %ds, over the %ds target per part, so no number of parts brings it under.", alone, load[top], target)
-        } else held = sprintf(" AT THE CAP of %d parts: the largest part is %ds, over the %ds target per part.", cap, load[top], target)
+        else {
+          if (alone && load[alone] > target) {
+            for (i = 1; i <= NR; i++) if (where[i] == alone) floorpath = path[i]
+            held = sprintf(" The floor: %s alone takes %ds, over the %ds target per part, so no number of parts brings it under.", floorpath, load[alone], target)
+          }
+          if (multi && load[multi] > target)
+            held = held sprintf(" AT THE CAP of %d parts: the largest part holding more than one suite is %ds, over the %ds target per part.", cap, load[multi], target)
+        }
       } else deal(n)
       for (i = 1; i <= NR; i++) {
         s = ord[i]

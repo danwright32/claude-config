@@ -536,8 +536,8 @@ part_run "$FX/twice.tsv" 2 2
 # seconds (HOOK_TESTS_DEAL_PART_SECONDS), never more than a cap (HOOK_TESTS_DEAL_MAX_PARTS), and the
 # line it prints says which of the three held: every part within the target, the cap, or one suite
 # that alone takes longer than the target, which no number of parts can bring under it.
-auto_deal(){ # auto_deal <store> <target> <cap> -> the deal in auto_out, what it said in auto_said, exit in auto_rc
-  auto_out="$(HOOK_TESTS_ROOT="$FX" HOOK_TESTS_TIMINGS="$1" HOOK_TESTS_DEAL=auto HOOK_TESTS_DEAL_PART_SECONDS="$2" \
+auto_deal(){ # auto_deal <store> <target> <cap> [tree] -> the deal in auto_out, what it said in auto_said, exit in auto_rc
+  auto_out="$(HOOK_TESTS_ROOT="${4:-$FX}" HOOK_TESTS_TIMINGS="$1" HOOK_TESTS_DEAL=auto HOOK_TESTS_DEAL_PART_SECONDS="$2" \
     HOOK_TESTS_DEAL_MAX_PARTS="$3" bash "$RUNNER" 2> "$TMPROOT/auto.said")"; auto_rc=$?
   auto_said="$(cat "$TMPROOT/auto.said")"
 }
@@ -574,6 +574,29 @@ auto_deal "$FX/store" 70 8
 [ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 max=100 lines=4 suites=4" ] && grep -q 't/test-a.sh alone takes 100s' <<< "$auto_said" \
   && check "#4355 a suite that alone takes longer than the target is named as the floor, and gets no extra parts" ok \
   || check "#4355 a suite that alone takes longer than the target is named as the floor, and gets no extra parts" "rc=$auto_rc, $(auto_shape): $auto_said"
+# A floor must not stop the deal while another part is still over the target. The fixture's costs,
+# set here and not measured: one suite of 2000 and ten of 400, under a target of 745. The total asks
+# for nine parts, which leaves the 2000 alone and two parts of 800; the deal goes on to eleven, every
+# 400 alone, and names only the floor. With a cap of ten one part of 800 is left, and the line says
+# both: the floor, and the cap holding a part of several suites over the target.
+FB="$TMPROOT/floor-tree"
+mkdir -p "$FB/t" "$FB/store"
+printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$FB/t/test-big.sh"; printf '2000\n' > "$FB/store/t%2Ftest-big.sh"
+for s in 01 02 03 04 05 06 07 08 09 10; do
+  printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$FB/t/test-s$s.sh"; printf '400\n' > "$FB/store/t%2Ftest-s$s.sh"
+done
+git -C "$FB" init -q && git -C "$FB" add t
+auto_deal "$FB/store" 745 16 "$FB"
+{ [ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 5 6 7 8 9 10 11 max=2000 lines=11 suites=11" ] \
+    && grep -q 't/test-big.sh alone takes 2000s' <<< "$auto_said" && ! grep -q 'AT THE CAP' <<< "$auto_said"; } \
+  && check "#4355 a suite alone over the target does not stop the deal while a part of several suites is still over it" ok \
+  || check "#4355 a suite alone over the target does not stop the deal while a part of several suites is still over it" "rc=$auto_rc, $(auto_shape): $auto_said"
+auto_deal "$FB/store" 745 10 "$FB"
+{ [ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 5 6 7 8 9 10 max=2000 lines=11 suites=11" ] \
+    && grep -q 't/test-big.sh alone takes 2000s' <<< "$auto_said" && grep -q 'AT THE CAP of 10 parts' <<< "$auto_said" && grep -q '800s' <<< "$auto_said"; } \
+  && check "#4355 at the cap with a floor too, the line names both the floor and the part of several suites still over the target" ok \
+  || check "#4355 at the cap with a floor too, the line names both the floor and the part of several suites still over the target" "rc=$auto_rc, $(auto_shape): $auto_said"
+
 # Nothing measured: each suite costs the one second stand in, so one part holds all four.
 auto_deal "" 120 8
 [ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 max=4 lines=4 suites=4" ] \

@@ -8859,8 +8859,10 @@ not cover exactly the suites the tree holds, so a new suite can never be run by 
 How many parts is worked out on each run (claude-config#4355): as many as keep the largest part
 within `HOOK_TESTS_DEAL_PART_SECONDS` of measured suite time, never more than
 `HOOK_TESTS_DEAL_MAX_PARTS`, both set on the deal step with the measurements behind them. The deal's
-line, in its log and on the run's summary page, ends by saying which held: every part within the
-target, `AT THE CAP`, or the floor, a suite that alone takes longer than the target. `HOOK_TESTS_DEAL=<n>`
+line, in its log and on the run's summary page, ends by saying that every part is within the
+target, or else each limit that held: the floor, a suite that alone takes longer than the target,
+and `AT THE CAP`, when the cap leaves a part of several suites over it. It keeps taking parts while
+any part of several suites is over the target. `HOOK_TESTS_DEAL=<n>`
 still deals into exactly n parts. The fan in says on the summary page how long each job waited for a
 runner (`tools/ci-queue-wait.sh`), and warns by name of any job that waited more than a minute; it
 reports and never fails the run. A run whose tree already passed starts one part job, which says
