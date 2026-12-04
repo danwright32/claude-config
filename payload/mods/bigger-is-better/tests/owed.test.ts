@@ -739,7 +739,7 @@ test('a question GitHub cannot be asked about is stored under a format of its ow
     [{ kind: 'released', offer: 'o1', absent: 'away', asked: 'Cache the report query.', basis: 'Nothing bigger is in reach.' }, 'it is not an urgent patch, the one kind this format holds'],
     [{ broken: undefined }, 'it is an urgent patch and does not say what was broken'],
     [{ id: 't9' }, 'it is kept under another id than its own'],
-    [{ v: 4 }, 'it was written under format 4, and this version of the guard reads only format 1, 3'],
+    [{ v: 4 }, 'it was written under format 4, and this version of the guard reads only format 1, 2, 3'],
   ] as const)
     expect(readOwed('t1', { ...good, ...change })).toEqual({ unread: why })
   // Format 1 holds no such field: one written beside it is read as nothing, never taken on trust.
@@ -1056,7 +1056,9 @@ test('a stored question is read by the format that wrote it, field by field, and
   const good = owedKept(w)[0] as Record<string, unknown>
   expect(readOwed('t1', good)).toMatchObject({ owed: { id: 't1', kind: 'urgent' } })
   for (const [change, why] of [
-    [{ v: 2 }, 'it was written under format 2, and this version of the guard reads only format 1, 3'],
+    [{ v: 4 }, 'it was written under format 4, and this version of the guard reads only format 1, 2, 3'],
+    [{ v: 2 }, 'it is not a question another feature of the guard worded, the one kind this format holds'],
+    [{ v: 5 }, 'it was written under format 5, and this version of the guard reads only format 1, 2, 3'],
     [{ v: undefined }, 'it names no format it was written under'],
     [{ id: 't9' }, 'it is kept under another id than its own'],
     [{ kind: 'pick' }, 'its kind is none a question has'],
@@ -1071,6 +1073,58 @@ test('a stored question is read by the format that wrote it, field by field, and
   await again($, w, 's2')
   expect(w.logs.some(l => l.startsWith(`${FAILED}read 1 of the questions it owes Dan`))).toBe(true)
   expect(w.logs.at(-1)).toContain('has 1 question waiting on you in app')
+})
+
+test('a question another feature worded is read by the reader of the format that wrote it, and the first format reads none of it', KIT, async () => {
+  const good = {
+    v: 2,
+    id: 'q2',
+    kind: 'worded',
+    subject: `${APP}@12-faster-report`,
+    main: APP,
+    branch: '12-faster-report',
+    lasting: true,
+    shown: '12-faster-report in app',
+    at: iso(T0),
+    session: 's1',
+    headless: false,
+    offer: 'o1',
+    due: { at: iso(T0), by: 'asked' },
+    worded: {
+      about: 'the short result for 12-faster-report in app',
+      lines: ['The page loads in 0.9 seconds.', 'Ship it, or keep going?'],
+      header: 'Result',
+      options: [
+        { chose: 'ship', label: 'Ship as is', description: 'It ships.', tells: 'the result ships as it is.' },
+        { chose: 'keep-going', label: 'Keep going', description: 'More is built.', tells: 'keep building.' },
+      ],
+    },
+  }
+  expect(readOwed('q2', good)).toEqual({ owed: good })
+  expect(readOwed('q2', { ...good, answer: { at: iso(T0), session: 's2', chose: 'ship' } })).toMatchObject({ owed: { answer: { chose: 'ship' } } })
+  expect(readOwed('q2', { ...good, v: 1 })).toEqual({ unread: 'its kind is none a question has' })
+  const worded = (change: object) => ({ ...good, worded: { ...good.worded, ...change } })
+  for (const [kept, why] of [
+    [{ ...good, id: 'q9' }, 'it is kept under another id than its own'],
+    [{ ...good, kind: 'urgent' }, 'it is not a question another feature of the guard worded, the one kind this format holds'],
+    [{ ...good, main: 'app' }, 'it does not say what it is about'],
+    [{ ...good, at: 'yesterday' }, 'it does not say when it was written'],
+    [{ ...good, session: '' }, 'it does not say what session wrote it'],
+    [{ ...good, offer: 'no such id!' }, 'it names an offer by no id an offer has'],
+    [{ ...good, due: undefined }, 'it does not say when it came due'],
+    [{ ...good, due: { at: iso(T0), by: 'merged' } }, 'it does not say when it came due'],
+    [{ ...good, worded: undefined }, 'it holds no words to ask'],
+    [worded({ about: ' ' }), 'it holds no words to ask'],
+    [worded({ lines: [] }), 'it holds no words to ask'],
+    [worded({ lines: ['One.', 7] }), 'it holds no words to ask'],
+    [worded({ options: [good.worded.options[0]] }), 'it offers fewer than two answers, or more than four'],
+    [worded({ options: [good.worded.options[0], { ...good.worded.options[1], label: 'Ship as is' }] }), 'two of its answers read alike'],
+    [worded({ options: [good.worded.options[0], { ...good.worded.options[1], chose: 'Ship It' }] }), 'one of its answers does not read as an answer'],
+    [worded({ options: [good.worded.options[0], { ...good.worded.options[1], tells: '' }] }), 'one of its answers does not read as an answer'],
+    [{ ...good, answer: { at: iso(T0), session: 's2', chose: 'patch' } }, 'it holds an answer its question does not offer'],
+    [{ ...good, noted: 'this morning' }, 'it is marked noted for the morning report and does not say when'],
+  ] as const)
+    expect(readOwed('q2', kept)).toEqual({ unread: why })
 })
 
 // ---- The question's hook failing outside its own handling ----

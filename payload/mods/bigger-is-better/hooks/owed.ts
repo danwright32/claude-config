@@ -18,6 +18,10 @@
 //
 // Scope modes and is it live are read where they are loaded. Neither loaded reads as Dan home and
 // awake and the patch not yet live, which is the reading that asks him.
+//
+// Another feature of the guard asks Dan a question of its own through `owe`: it hands over the
+// words and the answers, and the question is kept, listed, held for, asked and answered here as the
+// two above are. Such a question is written under its own format and is due from the start.
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterOwed } from '../types/index.d.ts'
@@ -64,22 +68,32 @@ type Choice = (typeof CHOICES)[number]
 const REMOTELESS = ['no-remote', 'no-github-remote'] as const
 type Remoteless = (typeof REMOTELESS)[number]
 
-/** The format a question is stored under when it is written. A stored one names the format that wrote it (`v`) and is read by that format's reader and no other. */
+/** The format a question of the urgent and release tools is stored under now. A stored one names the format that wrote it (`v`) and is read by that format's reader and no other. */
 export const OWED_FORMAT = 1
-/** The format of an urgent question once Dan was told its checkout has no GitHub remote. 2 is kept free for the format #4182 adds. */
+/** The format of a question another feature of the guard worded. */
+export const WORDED_FORMAT = 2
+/** The format of an urgent question once Dan was told its checkout has no GitHub remote. */
 export const REMOTELESS_FORMAT = 3
+
+/**
+ * A question in the words of the feature that owes it: what a list calls it (`about`), the lines
+ * Dan reads, the dialog's header, and each answer with the choice it records (`chose`) and what the
+ * session is told once he chose it (`tells`, which completes "Dan chose <label>: ").
+ */
+export type Worded = { about: string; lines: string[]; header: string; options: { chose: string; label: string; description: string; tells: string }[] }
 
 /**
  * A question as the store holds it. An urgent one says what was `broken`. A released one names the
  * `offer` it was released from and carries that offer's own words, so it can be asked after the
  * stored offer is gone. `due` is there once it may be asked, `noted` once the morning report holds
- * it, and `answer` once Dan chose. `remoteless` is there, under its own format, while the guard
+ * it, and `answer` once Dan chose. One another feature worded carries its `worded`, and may name
+ * the `offer` it is about. `remoteless` is there, under its own format, while the guard
  * holds that the patch's checkout has no GitHub remote and has said so to Dan.
  */
 export type Owed = {
-  v: 1 | 3
+  v: 1 | 2 | 3
   id: string
-  kind: (typeof OWED_KINDS)[number]
+  kind: (typeof OWED_KINDS)[number] | 'worded'
   subject: string
   main: string
   branch: string | null
@@ -95,9 +109,10 @@ export type Owed = {
   bigger?: string
   promises?: string
   basis?: string
-  due?: { at: string; by: DueBy; pr?: number }
+  worded?: Worded
+  due?: { at: string; by: DueBy | 'asked'; pr?: number }
   noted?: string
-  answer?: { at: string; session: string; chose: Choice }
+  answer?: { at: string; session: string; chose: string }
   remoteless?: { at: string; why: Remoteless }
 }
 
@@ -106,8 +121,9 @@ const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isI
 const among = <T extends string>(list: readonly T[], v: unknown): v is T => list.some(x => x === v)
 const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 
-// The answers a question offers: an urgent one its two, a released one by whether its offer had a bigger version.
-const choicesOf = (o: Owed): readonly Choice[] => (o.kind === 'urgent' ? ['patch', 'deeper'] : o.bigger !== undefined ? ['keep', 'bigger'] : ['keep', 'look-again'])
+// The answers a question offers: its own where another feature worded it, an urgent one its two, a released one by whether its offer had a bigger version.
+const choicesOf = (o: Owed): readonly string[] =>
+  o.worded !== undefined ? o.worded.options.map(p => p.chose) : o.kind === 'urgent' ? ['patch', 'deeper'] : o.bigger !== undefined ? ['keep', 'bigger'] : ['keep', 'look-again']
 
 type OwedReader = (id: string, kept: Fields) => { owed: Owed } | { unread: string }
 
@@ -152,6 +168,62 @@ const readOwed1: OwedReader = (id, x) => {
   return { owed }
 }
 
+const CHOSE = /^[a-z][a-z-]{0,30}$/
+const OPTIONS_MIN = 2
+const OPTIONS_MAX = 4
+const LINES_MAX = 12
+
+const readOwed2: OwedReader = (id, x) => {
+  if (x.id !== id) return { unread: 'it is kept under another id than its own' }
+  if (x.kind !== 'worded') return { unread: 'it is not a question another feature of the guard worded, the one kind this format holds' }
+  if (!words(x.subject) || typeof x.main !== 'string' || !x.main.startsWith('/') || (x.branch !== null && typeof x.branch !== 'string') || typeof x.lasting !== 'boolean' || !words(x.shown))
+    return { unread: 'it does not say what it is about' }
+  if (!isTime(x.at)) return { unread: 'it does not say when it was written' }
+  if (!words(x.session) || (x.headless !== null && typeof x.headless !== 'boolean')) return { unread: 'it does not say what session wrote it' }
+  if (x.offer !== undefined && (typeof x.offer !== 'string' || !OFFER_ID.test(x.offer))) return { unread: 'it names an offer by no id an offer has' }
+  const d = isFields(x.due) ? x.due : {}
+  if (!isTime(d.at) || d.by !== 'asked') return { unread: 'it does not say when it came due' }
+  const said = isFields(x.worded) ? x.worded : {}
+  const lines: unknown[] = Array.isArray(said.lines) ? said.lines : []
+  if (!words(said.about) || !words(said.header) || lines.length < 1 || lines.length > LINES_MAX || !lines.every(words)) return { unread: 'it holds no words to ask' }
+  const offered: unknown[] = Array.isArray(said.options) ? said.options : []
+  if (offered.length < OPTIONS_MIN || offered.length > OPTIONS_MAX) return { unread: 'it offers fewer than two answers, or more than four' }
+  const options: Worded['options'] = []
+  for (const p of offered) {
+    if (!isFields(p) || typeof p.chose !== 'string' || !CHOSE.test(p.chose) || !words(p.label) || !words(p.description) || !words(p.tells)) return { unread: 'one of its answers does not read as an answer' }
+    const { chose, label } = p
+    if (options.some(q => q.chose === chose || q.label === label)) return { unread: 'two of its answers read alike' }
+    options.push({ chose, label, description: p.description, tells: p.tells })
+  }
+  const owed: Owed = {
+    v: 2,
+    id,
+    kind: 'worded',
+    subject: x.subject,
+    main: x.main,
+    branch: x.branch,
+    lasting: x.lasting,
+    shown: x.shown,
+    at: x.at,
+    session: x.session,
+    headless: x.headless,
+    ...(x.offer !== undefined ? { offer: x.offer } : {}),
+    due: { at: d.at, by: 'asked' },
+    worded: { about: said.about, lines: lines.filter(words), header: said.header, options },
+  }
+  if (x.noted !== undefined) {
+    if (!isTime(x.noted)) return { unread: 'it is marked noted for the morning report and does not say when' }
+    owed.noted = x.noted
+  }
+  if (x.answer !== undefined) {
+    const a = isFields(x.answer) ? x.answer : {}
+    if (!isTime(a.at) || !words(a.session)) return { unread: 'it holds an answer and its record of that does not read' }
+    if (!among(choicesOf(owed), a.chose)) return { unread: 'it holds an answer its question does not offer' }
+    owed.answer = { at: a.at, session: a.session, chose: a.chose }
+  }
+  return { owed }
+}
+
 // An urgent question as format 1 holds it, with when and why Dan was told GitHub cannot be asked about it.
 const readOwed3: OwedReader = (id, x) => {
   const read = readOwed1(id, x)
@@ -166,6 +238,7 @@ const readOwed3: OwedReader = (id, x) => {
 // format adds cannot unread a question already written.
 const OWED_READERS: ReadonlyMap<number, OwedReader> = new Map<number, OwedReader>([
   [1, readOwed1],
+  [2, readOwed2],
   [3, readOwed3],
 ])
 
@@ -201,10 +274,14 @@ const LABELS: Record<Choice, string> = { patch: 'Leave it at the patch', deeper:
 const ABSENT_NOW: Record<Absent, string> = { away: 'while you are away', asleep: 'while you are asleep', headless: 'with nobody at the prompt' }
 const ABSENT_THEN: Record<Absent, string> = { away: 'while you were away', asleep: 'while you were asleep', headless: 'with nobody at the prompt' }
 
+// The label Dan reads for a choice a question offers.
+const labelOf = (o: Owed, chose: string): string => o.worded?.options.find(p => p.chose === chose)?.label ?? (among(CHOICES, chose) ? LABELS[chose] : chose)
+
 const option = (chose: Choice, description: string) => ({ label: LABELS[chose], description })
 
 /** The question a stored record asks, in the guard's own words: the one text Dan's answer is recorded against. */
 export const pickerOf = (o: Owed): Picker => {
+  if (o.worded !== undefined) return { question: o.worded.lines.join('\n'), header: o.worded.header, options: o.worded.options.map(p => ({ label: p.label, description: p.description })), multiSelect: false }
   if (o.kind === 'urgent') {
     const pr = o.due?.pr !== undefined ? ` (pull request #${o.due.pr})` : ''
     const seen = o.due === undefined ? `The guard has not seen the urgent patch for ${o.shown} merge.` : o.due.by === 'live' ? `The urgent patch for ${o.shown} is live${pr}, by its is it live card.` : `The urgent patch for ${o.shown} has merged${pr}.`
@@ -239,6 +316,7 @@ const askInput = (id: string, picker: Picker): { questions: Picker[]; metadata: 
 // What a question is about, as a list names it.
 const named = (o: Owed, nowMs: number): string => {
   const made = `made ${ago(Date.parse(o.at), nowMs)}`
+  if (o.worded !== undefined) return `${o.worded.about} (${made})`
   if (o.kind === 'released') return `what was built as asked ${ABSENT_THEN[o.absent ?? 'away']} for ${o.shown} (${made})`
   if (o.due === undefined) return `the patch for ${o.shown} (${made})`
   return `the deeper fix after the urgent patch for ${o.shown} (${o.due.by === 'live' ? 'live' : 'merged'}, ${made})`
@@ -249,15 +327,21 @@ const some = (items: readonly string[]): string => `${items.slice(0, LISTED_MAX)
 const callsFor = (list: readonly Owed[], nowMs: number): string =>
   [...list.slice(0, LISTED_MAX).map((o, i) => `${i + 1}. ${named(o, nowMs)}:\n${JSON.stringify(askInput(o.id, pickerOf(o)))}`), ...(list.length > LISTED_MAX ? [`And ${list.length - LISTED_MAX} more, handed over once these are answered.`] : [])].join('\n')
 
+/**
+ * What a session is told to do where Dan's answer starts more work: the work is a new job, so its
+ * offer and his pick come before its first change.
+ */
+export const OFFER_FIRST = `make the offer for it with ${OFFER_TOOL} and ask him, before its first change`
+
 // What the session is told once Dan chose.
-const tells = (o: Owed, chose: Choice): string => {
-  const label = LABELS[chose]
-  const offering = `make the offer for it with ${OFFER_TOOL} and ask him, before its first change`
+const tells = (o: Owed, chose: string): string => {
+  const label = labelOf(o, chose)
+  if (o.worded !== undefined) return `Dan chose ${label}: ${o.worded.options.find(p => p.chose === chose)?.tells ?? 'it is recorded.'}`
   if (chose === 'patch') return `Dan chose ${label}: nothing more is built for it.`
-  if (chose === 'deeper') return `Dan chose ${label}. It is a new job: work out the fix under the patch, ${offering}.`
+  if (chose === 'deeper') return `Dan chose ${label}. It is a new job: work out the fix under the patch, ${OFFER_FIRST}.`
   if (chose === 'keep') return `Dan chose ${label}: ${o.bigger !== undefined ? 'the bigger version is not built' : 'no bigger version is looked for'}.`
-  if (chose === 'bigger') return `Dan chose ${label} (${bare(o.bigger ?? '')}). It is a new job, and this answer is no pick the claim tool reads: ${offering}.`
-  return `Dan chose ${label}: he does not accept that there is none. It is a new job: work one out, ${offering}.`
+  if (chose === 'bigger') return `Dan chose ${label} (${bare(o.bigger ?? '')}). It is a new job, and this answer is no pick the claim tool reads: ${OFFER_FIRST}.`
+  return `Dan chose ${label}: he does not accept that there is none. It is a new job: work one out, ${OFFER_FIRST}.`
 }
 
 // ---- What the tools take ----
@@ -370,6 +454,82 @@ async function changedOwed($: EngineInterface, id: string, change: (o: Owed) => 
     if (await storeWrite($, keyOf(id), next, held.version)) return next
   }
   throw new Error('the question was changed by another write each time it was tried')
+}
+
+// ---- A question another feature of the guard owes ----
+
+/** What a feature hands over to have its question asked: an id to keep it under, what it is about, and its words. */
+export type Asking = { id: string; subject: string; main: string; branch: string | null; lasting: boolean; shown: string; offer?: string; worded: Worded }
+
+/**
+ * Keeps a question another feature owes Dan, due from now, with its decisions line, and answers it
+ * as kept. Where the id handed over is taken, or is none, it is kept under one made from the clock.
+ * Throws when the words do not read as a question, or the store fails or does not keep it.
+ */
+export async function owe($: EngineInterface, q: Asking): Promise<Owed> {
+  const now = await $.clock.now()
+  const taken = OFFER_ID.test(q.id) ? (await storeRead($, keyOf(q.id))).value : null
+  const id = OFFER_ID.test(q.id) && (taken === undefined || taken === null) ? q.id : `w${now.toString(36)}`
+  const o: Owed = {
+    v: WORDED_FORMAT,
+    id,
+    kind: 'worded',
+    subject: q.subject,
+    main: q.main,
+    branch: q.branch,
+    lasting: q.lasting,
+    shown: q.shown,
+    at: iso(now),
+    session: await $.session.id(),
+    headless: await headlessOf($),
+    ...(q.offer !== undefined ? { offer: q.offer } : {}),
+    due: { at: iso(now), by: 'asked' },
+    worded: q.worded,
+  }
+  const read = readOwed(id, o)
+  if ('unread' in read) throw new Error(`the question does not read as one: ${read.unread}`)
+  await keepOwed($, o)
+  await logged(
+    $,
+    DECISIONS,
+    'owed',
+    { owed: id, owedKind: 'worded', about: q.worded.about, subject: q.subject, lasting: q.lasting, ...(q.offer !== undefined ? { offer: q.offer } : {}) },
+    'write the decisions line for a question it owes Dan',
+    `the question stands in the guard's store and is missing from ${DECISIONS}`,
+  )
+  return o
+}
+
+/** A question by its id, as the store holds it now, or undefined where none is kept. Throws when what is kept there does not read as one. */
+export async function questionAt($: EngineInterface, id: string): Promise<Owed | undefined> {
+  return OFFER_ID.test(id) ? (await owedAt($, id)).owed : undefined
+}
+
+/** The input of the call that asks a question, as the session is handed it. */
+export const callFor = (o: Owed): string => JSON.stringify(askInput(o.id, pickerOf(o)))
+
+/**
+ * Takes back a question another feature worded, where Dan has not answered it and what it asked
+ * about no longer stands. It answers whether one was removed.
+ */
+export async function withdrawn($: EngineInterface, id: string): Promise<boolean> {
+  if (!OFFER_ID.test(id)) return false
+  const held = await owedAt($, id)
+  if (held.owed === undefined || held.owed.worded === undefined || held.owed.answer !== undefined) return false
+  if (!(await storeRemove($, keyOf(id), held.version))) return false
+  await event($, 'owed-withdrawn', { owed: id, about: held.owed.worded.about, subject: held.owed.subject })
+  return true
+}
+
+/** The offer each released job was released from, by the job's subject: the newest release of each. */
+export async function releasedFrom($: EngineInterface): Promise<Map<string, string>> {
+  const newest = new Map<string, Owed>()
+  for (const o of (await allOwed($)).owed) {
+    if (o.kind !== 'released' || o.offer === undefined) continue
+    const held = newest.get(o.subject)
+    if (held === undefined || Date.parse(o.at) > Date.parse(held.at)) newest.set(o.subject, o)
+  }
+  return new Map([...newest].flatMap(([subject, o]) => (o.offer !== undefined ? [[subject, o.offer] as [string, string]] : [])))
 }
 
 // ---- Who is there to answer ----
@@ -591,12 +751,18 @@ async function mainAt($: EngineInterface, cwd: string): Promise<string | null> {
   return (await subjectAt($, cwd))?.main ?? null
 }
 
+/** What another feature has waiting on Dan in this repository at a session start: the lines to say, and each count for the list's own line in the events file. */
+export type Waiting = { lines: string[]; counts: Record<string, number> }
+
 /**
- * The owed feature's part of a session start: an answered question is removed once it is KEEP_DAYS
- * old, and the questions still open in this repository are listed to Dan where he is there to read
- * them, or noted for the morning report while the Mac is asleep. Never throws.
+ * The session start's list, the one place the guard says what waits on Dan: an answered question
+ * is removed once it is KEEP_DAYS old, and the questions still open in this repository are listed
+ * to Dan where he is there to read them, or noted for the morning report while the Mac is asleep.
+ * What another feature has waiting (`more`) is said after them, to the same reader, and the urgent
+ * patches whose checkout has no GitHub remote are named last: that line asks nothing of him now.
+ * Never throws.
  */
-export async function listed($: EngineInterface, cwd: string): Promise<void> {
+export async function listed($: EngineInterface, cwd: string, more: Waiting = { lines: [], counts: {} }): Promise<void> {
   try {
     const all = await allOwed($)
     if (all.unread) await failed($, `read ${all.unread} of the questions it owes Dan`, 'what could not be read is not listed, held for or asked', new Error(all.why))
@@ -608,10 +774,10 @@ export async function listed($: EngineInterface, cwd: string): Promise<void> {
       await event($, 'owed-removed', { owed: o.id, owedKind: o.kind, chose: o.answer.chose, answered: o.answer.at, keepDays: KEEP_DAYS })
     }
     const open = all.owed.filter(o => o.answer === undefined)
-    if (!open.length) return
+    if (!open.length && !more.lines.length) return
     const here = await mainAt($, cwd)
     const mine = open.filter(o => o.main === here)
-    if (!mine.length) return
+    if (!mine.length && !more.lines.length) return
     const fresh: Owed[] = []
     const asked: Record<string, number> = {}
     // The questions this start has just said have no remote: each has had its line, so the list leaves it out.
@@ -640,6 +806,7 @@ export async function listed($: EngineInterface, cwd: string): Promise<void> {
         await $.ui.log(
           `${GUARD_SAID} is waiting to see ${many(waiting.length, 'urgent patch', 'urgent patches')} merge in ${repo}: ${some(waiting.map(o => named(o, now)))}. The deeper fix is offered once it does. To settle one now, tell the session to ask you about it.`,
         )
+      for (const line of more.lines) await $.ui.log(line)
       const alone = remoteless.filter(o => !told.has(o.id))
       if (alone.length)
         await $.ui.log(
@@ -647,7 +814,7 @@ export async function listed($: EngineInterface, cwd: string): Promise<void> {
         )
       said = true
     }
-    await event($, 'owed-listed', { repo: here, due: due.length, waiting: waiting.length, remoteless: remoteless.length, said })
+    await event($, 'owed-listed', { repo: here, due: due.length, waiting: waiting.length, remoteless: remoteless.length, ...more.counts, said })
   } catch (err) {
     await failed($, 'list the questions it owes Dan at this start', 'they are not listed here, and a turn end is still held for one that is due', err)
   }
@@ -949,7 +1116,7 @@ async function readied($: EngineInterface, e: Record<string, unknown>, id: strin
     const waits = open.length ? `What waits here, each asked by calling AskUserQuestion with exactly the input on the line under it:\n${callsFor(open, await $.clock.now())}` : 'No question waits on Dan in this repository.'
     return { why: 'unknown', deny: `This source names no question ${GUARD} owes Dan. ${waits}` }
   }
-  if (held.answer !== undefined) return { why: 'already-answered', deny: `The question on ${id} was already answered: Dan chose ${LABELS[held.answer.chose]}. It is not asked again.` }
+  if (held.answer !== undefined) return { why: 'already-answered', deny: `The question on ${id} was already answered: Dan chose ${labelOf(held, held.answer.chose)}. It is not asked again.` }
   const owed = await passDue($, held)
   const own = pickerOf(owed)
   const call = JSON.stringify(askInput(id, own))
@@ -965,12 +1132,12 @@ async function readied($: EngineInterface, e: Record<string, unknown>, id: strin
   return { id, owed, own, call }
 }
 
-async function answerLine($: EngineInterface, o: Owed, chose: Choice): Promise<boolean> {
+async function answerLine($: EngineInterface, o: Owed, chose: string): Promise<boolean> {
   return logged(
     $,
     DECISIONS,
     'owed-answered',
-    { owed: o.id, owedKind: o.kind, chose, label: LABELS[chose], question: pickerOf(o).question, subject: o.subject, ...(o.offer !== undefined ? { offer: o.offer } : {}) },
+    { owed: o.id, owedKind: o.kind, chose, label: labelOf(o, chose), question: pickerOf(o).question, subject: o.subject, ...(o.offer !== undefined ? { offer: o.offer } : {}) },
     `write the decisions line for Dan's answer on ${o.id}`,
     `his answer stands in the guard's store and is missing from ${DECISIONS}`,
   )
@@ -993,7 +1160,7 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
     await event($, 'owed-unanswered', { owed: id, why: 'empty' })
     return say(`Dan gave no answer, so nothing is recorded and ${waits}. Ask him again with the same call, or leave it for the next turn end.`)
   }
-  const chose = choicesOf(owed).find(c => LABELS[c] === chosen)
+  const chose = choicesOf(owed).find(c => labelOf(owed, c) === chosen)
   if (chose === undefined) {
     // His own words are answered by the session and kept by no file of the guard's.
     await event($, 'owed-unanswered', { owed: id, why: 'typed' })
@@ -1012,7 +1179,7 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
     const at = iso(await $.clock.now())
     const session = await $.session.id()
     const next = await changedOwed($, id, was => {
-      if (was.answer !== undefined) throw new Error(`the question was answered while this dialog was open (Dan chose ${LABELS[was.answer.chose]})`)
+      if (was.answer !== undefined) throw new Error(`the question was answered while this dialog was open (Dan chose ${labelOf(was, was.answer.chose)})`)
       return { ...was, answer: { at, session, chose } }
     })
     if (next === undefined) throw new Error('the question is no longer in the store')
@@ -1064,7 +1231,7 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
   const own = pickerOf(o).question
   const shown = out.questions?.[0]?.question
   const gave = out.answers?.[typeof shown === 'string' ? shown : own] ?? out.answers?.[own]
-  const holds = LABELS[o.answer.chose]
+  const holds = labelOf(o, o.answer.chose)
   if (gave !== holds) {
     const said = await failed($, `record Dan's answer on ${id}`, 'his answer in this dialog is not recorded', cut)
     return say(`${said} For the store holds ${holds} for ${id}, and this dialog answered ${typeof gave === 'string' && gave.trim() ? clip(gave, 80) : 'nothing the guard can read'}. ${nothing}, with both answers, and do what he then says.`)

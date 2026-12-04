@@ -24,6 +24,7 @@ import { shownFault } from './mod-kit/shown.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-1.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
+import { pairingStands } from './pairings-file.ts'
 import { DECISIONS, TooOld, event, failed, headlessOf, logged } from './records.ts'
 
 // ---- The bars ----
@@ -491,7 +492,7 @@ export const sha256 = async (s: string): Promise<string> => {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 }
-const PASS_PREFIX = 'pass:'
+export const PASS_PREFIX = 'pass:'
 const OFFER_PREFIX = 'offer:'
 const SWEPT_KEY = 'sweep:last'
 /** The key a subject's pass is kept under: its subject, and its session too where it does not last past one. */
@@ -629,8 +630,10 @@ export type Found = { pass: Pass; key: string } | { none: 'no-pass' | 'pass-ende
 
 /**
  * The live pass a change to `subject` is made under: a claim before any other, the branch's own
- * before an issue's. With none, whether a pass was there and has ended. It throws when a stored
- * pass cannot be read, which is the guard's own failure and never a verdict.
+ * before an issue's. With none, whether a pass was there and has ended. A pass written for an
+ * exempt pairing has ended once the pairing is out of the pairings file. It throws when a stored
+ * pass, or the pairings file such a pass rests on, cannot be read, which is the guard's own failure
+ * and never a verdict.
  */
 export async function passFor($: EngineInterface, subject: Subject): Promise<Found> {
   const session = await $.session.id()
@@ -641,7 +644,7 @@ export async function passFor($: EngineInterface, subject: Subject): Promise<Fou
   for (const [name, key] of places) {
     const held = await heldAt($, key, name)
     if (held.pass === undefined) continue
-    if (!live(held.pass)) ended = true
+    if (!live(held.pass) || !(await pairingStands($, held.pass))) ended = true
     else if (found === undefined || (held.pass.kind === 'claimed' && found.pass.kind !== 'claimed')) found = { pass: held.pass, key }
   }
   return found ?? { none: ended ? 'pass-ended' : 'no-pass' }

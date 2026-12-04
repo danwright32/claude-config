@@ -38,8 +38,11 @@ export const kit: { name: string; register: Register } = {
         mergeHelper: async input => (await ask('mergeHelper', input)) ?? undefined,
         repo: async input => ask('repo', input),
         linkRepo: async input => ask('linkRepo', input),
+        blocked: async input => {
+          await ask('blocked', input)
+        },
         // The kit's other members each refuse by name, so a test fails loudly should the mod ask one.
-        blocked: nope('blocked'), card: nope('card'), commands: nope('commands'),
+        card: nope('card'), commands: nope('commands'),
         goal: nope('goal'), ghRepo: nope('ghRepo'), pythonText: nope('pythonText'), login: nope('login'), account: nope('account'),
         bandRow: nope('bandRow'), clearBandRow: nope('clearBandRow'), pane: nope('pane'), clearPane: nope('clearPane'),
         press: nope('press'), clickable: nope('clickable'), isDans: nope('isDans'), hold: nope('hold'), release: nope('release'),
@@ -159,6 +162,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     stateLate?: { key: string; nth: number; until: Promise<void> }
     // What a hook beneath the mod answers a turn's end with, as another mod's hold would.
     stopBlock?: string
+    // The record files failing every read.
+    recordsUnread?: boolean
     // The Claude Code this world says it is: left unset, one whose store answers with versions;
     // null, one that cannot say which it is.
     release?: string | null
@@ -261,6 +266,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       }
       return answer(ok(''))
     }
+    // A read of one record file, answered with what the world has appended to it.
+    if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) return ctl.recordsUnread ? answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' }) : answer(ok(appended[argv[4] as string] ?? ''))
     throw new Error(`unexpected run: ${argv.join(' ')}`)
   })
   const dir = init.dir ?? DIR
@@ -436,7 +443,16 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     statusCut?: boolean
     // git status still running at its time limit, which the engine ends by rejecting the run.
     statusOutOfTime?: boolean
+    // The text of the mod's exempt pairings file, where it is not the empty list, and the file failing to be read with these words.
+    pairings?: string
+    pairingsFails?: string
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
+  // Each path the exempt pairings file was read at, in order.
+  const pairingReads: string[] = []
+  // Each blocked card the mod asked mod-kit to draw, as it was asked.
+  const drawn: Record<string, unknown>[] = []
+  // The tool of each call that got past every hook of the mod, in order.
+  const reached: string[] = []
   // `atVersion` counts the store's versioned reads and its writes and deletes sent on a condition.
   const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0, atVersion: 0 }
   // What the write reader was asked about a command's program, by that program, and each git status as it was run.
@@ -475,6 +491,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
 
   on('fs.read', ($, e) => {
+    if (e.path.endsWith('/pairings.json')) {
+      pairingReads.push(e.path)
+      return (tctl.pairingsFails !== undefined ? { deny: tctl.pairingsFails } : { value: tctl.pairings ?? '{"v":1,"pairings":[]}' }) as never
+    }
     counts.head += 1
     if (tctl.headFails.includes(e.path)) return { deny: `EACCES: permission denied, open '${e.path}'` } as never
     for (const [root, t] of Object.entries(trees)) {
@@ -578,6 +598,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const rest = words.slice(3).filter((w, i) => !w.startsWith('-') && i + 3 !== repoAt + 1)
         return answer(ok(JSON.stringify({ sub: words[1], act: words[2], flags: [], positionals: rest, ...(repoAt === -1 ? {} : { named: words[repoAt + 1] }), unreadable: false })))
       }
+      if (what === 'blocked') {
+        drawn.push(input as Record<string, unknown>)
+        return answer(ok('null'))
+      }
       if (what === 'mergeHelper') return answer(ok(JSON.stringify(tctl.helper[((input as { words?: string[] }).words ?? []).join(' ')] ?? null)))
       if (what === 'repo') return answer(ok(JSON.stringify({ github: /github\.com[:/](.+?)(\.git)?$/.exec(input.remote ?? '')?.[1] ?? null, name: 'app' })))
       if (what === 'linkRepo') {
@@ -648,7 +672,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   }
   const w = world($, on, init, {
     session: () => tctl.session,
-    call: e => (tctl.denied !== undefined && e.tool !== 'AskUserQuestion' ? { deny: tctl.denied } : undefined),
+    call: e => {
+      reached.push(e.tool)
+      return tctl.denied !== undefined && e.tool !== 'AskUserQuestion' ? { deny: tctl.denied } : undefined
+    },
     storeGet,
     storeSet,
     storeDelete,
@@ -664,6 +691,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   }
   /** What the store holds under the keys beginning `prefix`. */
   const kept = (prefix: string) => Object.entries(w.store).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v as Record<string, unknown>)
-  return { ...w, trees, tctl, counts, reads, versions, call, kept }
+  return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads }
 }
 export type TW = ReturnType<typeof treeWorld>
