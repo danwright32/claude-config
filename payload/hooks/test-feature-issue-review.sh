@@ -943,6 +943,110 @@ holds "$ac_rel" "$AC_HEAD" \
   && check "#3022 and nothing is written there" ok \
   || check "#3022 and nothing is written there" "it wrote $(ls -A "$AC_RPROJ/area-rel" 2>/dev/null | tr '\n' ' ')"
 
+# ---------------------------------------------------------------------------
+# The bigger is better guard's weekly line (claude-config#4184).
+# ---------------------------------------------------------------------------
+# The review asks lib/bigger-is-better-weekly.sh for the line as it builds its reason, and tells it
+# the line was sent only once that reason went out. Each case names a records folder of its own in
+# CLAUDE_BIGGER_IS_BETTER_DIR, holding invented lines, with a fixed clock; the real
+# ~/.claude-bigger-is-better is never read. What the line says is proved by
+# tests/test-bigger-is-better-review.sh; these cases prove the review carries it and starts its week.
+BB_T="$AC_T"
+BB_HEAD="Bigger is better guard, the last 7 days on this Mac:"
+bb_folder() { # bb_folder <dir> [error]: one session start the day before the clock, and one error of the mod's own when asked
+  mkdir -p "$1"
+  printf '%s\n' '{"v":1,"kind":"loaded","at":"2026-11-04T12:00:00.000Z","session":"s1","headless":false,"cwd":"/w/app"}' > "$1/events.jsonl"
+  if [ "${2:-}" = error ]; then
+    printf '%s\n' '{"v":1,"kind":"error","at":"2026-11-04T13:00:00.000Z","session":"s1","headless":false,"doing":"write its loaded line","error":"No space left on device"}' > "$1/errors.jsonl"
+  fi
+}
+bb_review() { # bb_review <records dir> <clock> <project dir>
+  reason_of "$(CLAUDE_BIGGER_IS_BETTER_DIR="$1" CLAUDE_BIGGER_IS_BETTER_NOW="$2" run_review "$3")"
+}
+
+# Something needs Dan: the line goes out with the review, and its week starts from the clock only
+# because the reason carrying it was delivered.
+BB_DUE="$WORK/bb-due"; bb_folder "$BB_DUE" error
+BB_PROJ="$(mktemp -d "$WORK/bbweekly.XXXXXX")"
+bb_r1="$(bb_review "$BB_DUE" "$BB_T" "$BB_PROJ")"
+holds "$bb_r1" "$BB_HEAD 1 error of its own" \
+  && check "#4184 a review carries the bigger is better guard's weekly line when something needs Dan" ok \
+  || check "#4184 a review carries the bigger is better guard's weekly line when something needs Dan" "reason=${bb_r1:0:400}"
+[ "$(cat "$BB_DUE/weekly-line.stamp" 2>/dev/null)" = "$BB_T" ] \
+  && check "#4184 the delivered line starts its week from the clock" ok \
+  || check "#4184 the delivered line starts its week from the clock" "stamp=[$(cat "$BB_DUE/weekly-line.stamp" 2>/dev/null)] want [$BB_T]"
+
+# Within the week the next review says nothing of it, and after the week it is back.
+ac_cooldown_gone "$BB_PROJ"
+bb_r2="$(bb_review "$BB_DUE" "$(( BB_T + AC_DAY ))" "$BB_PROJ")"
+case "$bb_r2" in
+  "NO PAYLOAD AT ALL"|"PAYLOAD DOES NOT PARSE"*) check "#4184 a review a day later leaves the line out" "the review itself did not go out: ${bb_r2:0:200}" ;;
+  *"Bigger is better guard"*) check "#4184 a review a day later leaves the line out" "reason=${bb_r2:0:400}" ;;
+  *) check "#4184 a review a day later leaves the line out" ok ;;
+esac
+ac_cooldown_gone "$BB_PROJ"
+bb_r3="$(bb_review "$BB_DUE" "$(( BB_T + 8 * AC_DAY ))" "$BB_PROJ")"
+holds "$bb_r3" "Bigger is better guard, the last 8 days on this Mac: the mod has recorded no session start in 8 days" \
+  && check "#4184 a review eight days later carries a line again, counted since the last one" ok \
+  || check "#4184 a review eight days later carries a line again, counted since the last one" "reason=${bb_r3:0:400}"
+
+# A clean week: the review goes out with no line, and no week is started.
+BB_CLEAN="$WORK/bb-clean"; bb_folder "$BB_CLEAN"
+BB_CPROJ="$(mktemp -d "$WORK/bbclean.XXXXXX")"
+bb_c1="$(bb_review "$BB_CLEAN" "$BB_T" "$BB_CPROJ")"
+case "$bb_c1" in
+  "NO PAYLOAD AT ALL"|"PAYLOAD DOES NOT PARSE"*) check "#4184 a clean week adds nothing to the review" "the review itself did not go out: ${bb_c1:0:200}" ;;
+  *"igger is better guard"*) check "#4184 a clean week adds nothing to the review" "reason=${bb_c1:0:400}" ;;
+  *) [ ! -e "$BB_CLEAN/weekly-line.stamp" ] \
+       && check "#4184 a clean week adds nothing to the review" ok \
+       || check "#4184 a clean week adds nothing to the review" "it started a week: $(cat "$BB_CLEAN/weekly-line.stamp" 2>/dev/null)" ;;
+esac
+
+# No record of a session start: the review says the mod never started.
+BB_NEVER="$WORK/bb-never"; mkdir -p "$BB_NEVER"
+BB_NPROJ="$(mktemp -d "$WORK/bbnever.XXXXXX")"
+bb_n1="$(bb_review "$BB_NEVER" "$BB_T" "$BB_NPROJ")"
+holds "$bb_n1" "$BB_HEAD the mod never started here" \
+  && check "#4184 with no record of a session start the review says the mod never started" ok \
+  || check "#4184 with no record of a session start the review says the mod never started" "reason=${bb_n1:0:400}"
+
+# A review whose reason could not be built did not carry the line, so it starts no week. The stand in
+# python3 fails only the reason builder and hands every other call to the real one.
+BB_LOST="$WORK/bb-lost"; bb_folder "$BB_LOST" error
+BB_LPROJ="$(mktemp -d "$WORK/bblost.XXXXXX")"
+BB_BIN="$WORK/bb-bin"; mkdir -p "$BB_BIN"
+BB_PY="$(command -v python3)"
+printf '#!/bin/bash\ncase "$1" in */review-reason.py) exit 1 ;; esac\nexec "%s" "$@"\n' "$BB_PY" > "$BB_BIN/python3"
+chmod +x "$BB_BIN/python3"
+bb_l1="$(reason_of "$(PATH="$BB_BIN:$PATH" CLAUDE_BIGGER_IS_BETTER_DIR="$BB_LOST" CLAUDE_BIGGER_IS_BETTER_NOW="$BB_T" run_review "$BB_LPROJ")")"
+if holds "$bb_l1" "could not be built, so find the file yourself"; then
+  holds "$bb_l1" "igger is better guard" \
+    && check "#4184 a review whose reason could not be built carries no line and starts no week" "the fallback carried it: ${bb_l1:0:400}" \
+    || { [ ! -e "$BB_LOST/weekly-line.stamp" ] \
+           && check "#4184 a review whose reason could not be built carries no line and starts no week" ok \
+           || check "#4184 a review whose reason could not be built carries no line and starts no week" "it started a week: $(cat "$BB_LOST/weekly-line.stamp" 2>/dev/null)"; }
+else
+  check "#4184 a review whose reason could not be built carries no line and starts no week" "the stand in python3 did not make the reason builder fail: ${bb_l1:0:300}"
+fi
+ac_cooldown_gone "$BB_LPROJ"
+bb_l2="$(bb_review "$BB_LOST" "$(( BB_T + AC_DAY ))" "$BB_LPROJ")"
+holds "$bb_l2" "$BB_HEAD 1 error of its own" \
+  && check "#4184 and the next review that goes out still carries it" ok \
+  || check "#4184 and the next review that goes out still carries it" "reason=${bb_l2:0:400}"
+
+# A suite that names no folder never reaches the real records: with the spool pointed elsewhere and
+# CLAUDE_BIGGER_IS_BETTER_DIR unset, nothing is said and nothing is written under HOME.
+BB_HOME="$WORK/bb-home"; mkdir -p "$BB_HOME"
+BB_UPROJ="$(mktemp -d "$WORK/bbunset.XXXXXX")"
+bb_u1="$(reason_of "$(unset CLAUDE_BIGGER_IS_BETTER_DIR; HOME="$BB_HOME" CLAUDE_BIGGER_IS_BETTER_NOW="$BB_T" run_review "$BB_UPROJ")")"
+case "$bb_u1" in
+  "NO PAYLOAD AT ALL"|"PAYLOAD DOES NOT PARSE"*) check "#4184 with no records folder named, a suite's review says nothing of the guard" "the review itself did not go out: ${bb_u1:0:200}" ;;
+  *"igger is better guard"*) check "#4184 with no records folder named, a suite's review says nothing of the guard" "reason=${bb_u1:0:400}" ;;
+  *) [ ! -e "$BB_HOME/.claude-bigger-is-better" ] \
+       && check "#4184 with no records folder named, a suite's review says nothing of the guard" ok \
+       || check "#4184 with no records folder named, a suite's review says nothing of the guard" "it wrote $(ls -A "$BB_HOME/.claude-bigger-is-better" 2>/dev/null | tr '\n' ' ')" ;;
+esac
+
 # --- the hook stays quiet when nothing happened ---
 # It fires on Stop, so a chat-only turn must not trigger a review. An absent
 # transcript is the cheapest stand-in for "nothing to review".
@@ -953,6 +1057,199 @@ else
   fail=$((fail + 1))
   echo "FAIL: a missing transcript should produce no output, got: $out"
 fi
+
+# ---------------------------------------------------------------------------
+# A review that runs out of time says so at the next prompt, and its steps are timed (#4357).
+# ---------------------------------------------------------------------------
+# Claude Code stops waiting for this hook at its limit and shows nothing, so a turn end that started
+# no review looks like one with nothing to file. The hook keeps a file while it runs
+# (lib/review-timeout-marker.sh) and removes it when it ends inside its limit; one still there is a
+# run that was stopped, which sync-stuck-notice.sh says at the next prompt.
+. "$DIR/lib/hang-wait.sh"
+. "$DIR/lib/review-timeout-marker.sh"
+REAL_PY="$(command -v python3)"
+# A python3 that stalls when it is asked to run the script STALL_ON names: one process, which writes
+# its pid, sleeps STALL_SECONDS (bounded, so it ends by itself), then runs the real script.
+mkdir -p "$WORK/stall-bin"
+cat > "$WORK/stall.py" <<'PY'
+import os, runpy, sys, time
+target = os.environ.get("STALL_ON") or "\0"
+if len(sys.argv) > 1 and sys.argv[1].endswith(target):
+    with open(os.environ["STALL_PIDFILE"], "w") as fh:
+        fh.write(str(os.getpid()))
+    time.sleep(min(float(os.environ.get("STALL_SECONDS") or 1), 120))
+if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
+    os.execv(os.environ["REAL_PY"], [os.environ["REAL_PY"]] + sys.argv[1:])
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+printf '#!/usr/bin/env bash\nexec "$REAL_PY" "%s" "$@"\n' "$WORK/stall.py" > "$WORK/stall-bin/python3"
+chmod +x "$WORK/stall-bin/python3"
+export REAL_PY
+timed_review() { # timed_review <project dir> <session id>: a review whose payload names its session
+  printf '%s\n' "$1" >> "$REVIEWED"
+  printf '{"session_id":"%s","transcript_path":"%s","stop_hook_active":false}' "$2" "$TRANSCRIPT" | \
+    CLAUDE_PROJECT_DIR="$1" bash "$HOOK"
+}
+TIMING_LOG="${TMPDIR%/}/claude-issue-review-timing.log"
+
+# A run that finishes inside its limit leaves no file for the next prompt, and logs its steps.
+T_PROJ="$(mktemp -d "$WORK/timing.XXXXXX")"
+rtm_path "s4357done"
+rm -f "$TIMING_LOG"
+timed_review "$T_PROJ" s4357done >/dev/null 2>&1
+[ ! -e "$RTM_FILE" ] \
+  && check "#4357 a review that finishes in time leaves nothing for the next prompt" ok \
+  || check "#4357 a review that finishes in time leaves nothing for the next prompt" "left $(tr '\n' ' ' < "$RTM_FILE")"
+t_line="$(grep 'session=s4357done' "$TIMING_LOG" 2>/dev/null | tail -n 1)"
+for t_step in payload turn_worked spool_keys pending has_findings muted reason; do
+  holds "$t_line" " $t_step=" \
+    && check "#4357 the timing line names the $t_step step" ok \
+    || check "#4357 the timing line names the $t_step step" "line=[$t_line]"
+done
+holds "$t_line" " end=blocked" \
+  && check "#4357 the timing line says the review spoke" ok \
+  || check "#4357 the timing line says the review spoke" "line=[$t_line]"
+
+# A run stopped by SIGKILL in a step that stalls leaves the file, naming the step.
+T_PIDFILE="$WORK/stall.pid"
+t_stalled() { # t_stalled <session> <signal>: start a stalled review, stop it with <signal> in the stall
+  local bg hook_pid
+  rm -f "$T_PIDFILE"
+  rtm_path "$1"
+  rm -f "$RTM_FILE"
+  PATH="$WORK/stall-bin:$PATH" STALL_ON=turn-worked.py STALL_SECONDS=60 STALL_PIDFILE="$T_PIDFILE" \
+    timed_review "$T_PROJ" "$1" >/dev/null 2>&1 &
+  bg=$!
+  hang_wait '[ -s "$T_PIDFILE" ]'
+  # The hook's own pid, as it wrote it into the file it keeps: $! is the subshell running the pipe.
+  hook_pid="$(sed -n 's/^pid=//p' "$RTM_FILE" 2>/dev/null)"
+  [ -n "$hook_pid" ] && kill "-$2" "$hook_pid" 2>/dev/null
+  # bash defers a trap until the step it is waiting on ends, so the stall is ended too, by its pid.
+  kill -KILL "$(cat "$T_PIDFILE" 2>/dev/null)" 2>/dev/null
+  wait "$bg" 2>/dev/null
+}
+t_stalled s4357kill KILL
+rtm_path s4357kill
+t_left="$(cat "$RTM_FILE" 2>/dev/null)"
+has_line "$t_left" "step=turn_worked" \
+  && check "#4357 a review killed at its limit leaves a file naming the step it was in" ok \
+  || check "#4357 a review killed at its limit leaves a file naming the step it was in" "file=[$t_left]"
+rtm_take s4357kill "$(( $(date +%s) + 60 ))"
+holds "$RTM_SAID" "still in its turn_worked step" \
+  && check "#4357 and the next prompt's sentence names that step" ok \
+  || check "#4357 and the next prompt's sentence names that step" "said=[$RTM_SAID]"
+[ ! -e "$RTM_FILE" ] \
+  && check "#4357 and taking it removes it, so it is said once" ok \
+  || check "#4357 and taking it removes it, so it is said once" "still there"
+
+t_stalled s4357term TERM
+rtm_path s4357term
+t_left="$(cat "$RTM_FILE" 2>/dev/null)"
+has_line "$t_left" "state=killed" && has_line "$t_left" "step=turn_worked" \
+  && check "#4357 a review stopped by SIGTERM leaves a file saying it was stopped, and where" ok \
+  || check "#4357 a review stopped by SIGTERM leaves a file saying it was stopped, and where" "file=[$t_left]"
+
+# A run that ends, but after its limit, also leaves it: its answer came too late to be used.
+rtm_path s4357late
+rm -f "$RTM_FILE"
+PATH="$WORK/stall-bin:$PATH" STALL_ON=turn-worked.py STALL_SECONDS=2 STALL_PIDFILE="$WORK/stall.late.pid" \
+  CLAUDE_ISSUE_REVIEW_LIMIT=1 timed_review "$T_PROJ" s4357late >/dev/null 2>&1
+t_left="$(cat "$RTM_FILE" 2>/dev/null)"
+has_line "$t_left" "state=late" \
+  && check "#4357 a review that ends past its limit leaves a file saying so" ok \
+  || check "#4357 a review that ends past its limit leaves a file saying so" "file=[$t_left]"
+rm -f "$RTM_FILE"
+
+# The limit the marker judges by is the one Claude Code is given.
+. "$DIR/lib/settings-file.sh"
+t_reg="$(python3 - "$(hook_settings_file "$DIR/..")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for group in d.get("hooks", {}).get("Stop", []):
+    for h in group.get("hooks", []):
+        if h.get("command", "").endswith("/feature-issue-review.sh"):
+            print(h.get("timeout"))
+PY
+)"
+( unset CLAUDE_ISSUE_REVIEW_LIMIT; . "$DIR/lib/review-timeout-marker.sh"; [ "$t_reg" = "$RTM_LIMIT_SECONDS" ] ) \
+  && check "#4357 the marker's limit is the limit settings.hooks.json registers" ok \
+  || check "#4357 the marker's limit is the limit settings.hooks.json registers" "registered [$t_reg], marker judges by [$RTM_LIMIT_SECONDS]"
+
+# The spool's keys are worked out once a run, not once for each of the reads that need them, since
+# each record's folder is keyed through git and that cost grows with the folders records come from.
+K_PROJ="$(mktemp -d "$WORK/keysonce.XXXXXX")"
+mkdir -p "$WORK/git-count-bin"
+REAL_GIT="$(command -v git)"
+export REAL_GIT GIT_COUNT="$WORK/git-count.log"
+printf '#!/usr/bin/env bash\nprintf "x\\n" >> "$GIT_COUNT"\nexec "$REAL_GIT" "$@"\n' > "$WORK/git-count-bin/git"
+chmod +x "$WORK/git-count-bin/git"
+k_n=10
+for k_i in 1 2 3 4 5 6 7 8 9 10; do
+  k_dir="$(mktemp -d "$WORK/elsewhere.XXXXXX")"
+  printf '{"status":"found","findings":["a finding from folder %s"],"cwd":"%s","ts":"2026-12-03T00:00:00Z","agent":"x"}\n' "$k_i" "$k_dir" \
+    >> "$CLAUDE_ISSUE_SPOOL_DIR/0000000000aa.jsonl"
+done
+: > "$GIT_COUNT"
+PATH="$WORK/git-count-bin:$PATH" timed_review "$K_PROJ" s4357keys >/dev/null 2>&1
+k_calls="$(grep -c . "$GIT_COUNT" 2>/dev/null || true)"
+[ "${k_calls:-0}" -ge "$k_n" ] && [ "${k_calls:-0}" -lt $(( 2 * k_n )) ] \
+  && check "#4357 a review keys each record's folder once, not once per read" ok \
+  || check "#4357 a review keys each record's folder once, not once per read" "git ran ${k_calls:-0} times for $k_n folders"
+rm -f "$CLAUDE_ISSUE_SPOOL_DIR/0000000000aa.jsonl"
+
+# And the keys worked out once still reach every file the project's records sit in: a finding written
+# from the project's folder under another key, as an agent's record is, is in the review's findings.
+O_PROJ="$(mktemp -d "$WORK/otherkey.XXXXXX")"
+O_MARK="a finding written from this project under another key"
+printf '{"status":"found","findings":["%s"],"cwd":"%s","ts":"2026-12-03T00:00:00Z","agent":"x"}\n' "$O_MARK" "$O_PROJ" \
+  > "$CLAUDE_ISSUE_SPOOL_DIR/0000000000bb.jsonl"
+o_file="$(named_in "$(reason_of "$(timed_review "$O_PROJ" s4357other 2>/dev/null)")")"
+grep -qF "$O_MARK" "$o_file" 2>/dev/null \
+  && check "#4357 a review still shows a finding the project wrote under another key" ok \
+  || check "#4357 a review still shows a finding the project wrote under another key" "file=[$o_file]"
+rm -f "$CLAUDE_ISSUE_SPOOL_DIR/0000000000bb.jsonl"
+
+# The exit trap never changes how the hook ends: a timing log too big to keep, whose trim cannot move
+# its file into place, leaves the review's answer and the hook's exit status as they were.
+L_PROJ="$(mktemp -d "$WORK/trim.XXXXXX")"
+mkdir -p "$WORK/no-mv-bin"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/no-mv-bin/mv"
+chmod +x "$WORK/no-mv-bin/mv"
+python3 -c 'import sys; open(sys.argv[1], "w").write(("y" * 99 + "\n") * 6000)' "$TIMING_LOG"
+l_out="$(PATH="$WORK/no-mv-bin:$PATH" timed_review "$L_PROJ" s4357trim 2>/dev/null)"; l_rc=$?
+[ "$l_rc" -eq 0 ] && holds "$(reason_of "$l_out")" "END OF TURN ISSUE REVIEW" \
+  && check "#4357 a timing log trim that cannot move its file leaves the hook's exit and answer as they were" ok \
+  || check "#4357 a timing log trim that cannot move its file leaves the hook's exit and answer as they were" "exit=$l_rc out=${l_out:0:200}"
+rm -f "$TIMING_LOG"
+
+# The open issue lookup never takes more than the time the review has left. A limit no longer than the
+# reserve leaves no time at all, so the review must start without asking gh, and nothing here waits.
+D_PROJ="$(mktemp -d "$WORK/deadline.XXXXXX")"
+bash "$DIR/lib/issue-spool.sh" note "$D_PROJ" "widget/cache.py keeps a stale entry after a rename" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
+mkdir -p "$WORK/slow-gh-bin"
+printf '#!/usr/bin/env bash\nprintf "asked\\n" >> "$SLOW_GH_ASKED"\nexec sleep 60\n' > "$WORK/slow-gh-bin/gh"
+chmod +x "$WORK/slow-gh-bin/gh"
+export SLOW_GH_ASKED="$WORK/slow-gh-asked.log"
+: > "$SLOW_GH_ASKED"
+d_slow="$(PATH="$WORK/slow-gh-bin:$PATH" CLAUDE_ISSUE_REVIEW_LIMIT=4 timed_review "$D_PROJ" s4357slow 2>/dev/null)"
+[ ! -s "$SLOW_GH_ASKED" ] \
+  && check "#4357 a review with no time left does not wait on gh for open issues" ok \
+  || check "#4357 a review with no time left does not wait on gh for open issues" "gh was asked $(grep -c . "$SLOW_GH_ASKED") time(s)"
+holds "$(reason_of "$d_slow")" "END OF TURN ISSUE REVIEW" \
+  && check "#4357 and the review still starts" ok \
+  || check "#4357 and the review still starts" "out=${d_slow:0:300}"
+d_file="$(named_in "$(reason_of "$d_slow")")"
+grep -q "OPEN ISSUES NOT READ.*ran out of time" "$d_file" 2>/dev/null \
+  && check "#4357 and its findings say the open issues were not read, and why" ok \
+  || check "#4357 and its findings say the open issues were not read, and why" "file=[$d_file]"
+# The lookup on its own stops at the deadline it is handed, not at its own per call wait, and says so.
+# The deadline is two seconds away, so this row takes about that long.
+d_mo="$(printf '%s\n' 'FINDING (a, b): widget/cache.py keeps a stale entry after a rename' \
+  | PATH="$WORK/slow-gh-bin:$PATH" CLAUDE_ISSUE_MATCH_DEADLINE=$(( $(date +%s) + 2 )) python3 "$DIR/lib/match-open-issues.py" "$D_PROJ" 2>/dev/null)"
+holds "$d_mo" "the review ran out of time before gh could answer" \
+  && check "#4357 the open issue lookup stops at the deadline it is handed, and says so" ok \
+  || check "#4357 the open issue lookup stops at the deadline it is handed, and says so" "out=${d_mo:0:300}"
 
 # --- the hook is syntactically valid shell ---
 if bash -n "$HOOK" 2>/dev/null; then

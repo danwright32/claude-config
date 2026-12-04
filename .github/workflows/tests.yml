@@ -63,8 +63,8 @@ jobs:
   #          whatever the parts did and is green only when the deal and every part were. It also
   #          merges what each part measured into the one store the next run deals from.
   #
-  # The number of parts is the one setting below (HOOK_TESTS_DEAL) and the matrix is read from what
-  # the deal job made of it, never written twice. This repository is meant to be public
+  # The number of parts is worked out by the deal on each run, from a target and a cap set on its
+  # step below (#4355), and the matrix is read from the deal it made, never written twice. This repository is meant to be public
   # (.github/expected-visibility), and while it is its runners cost nothing; the price of a part is
   # a runner slot held for its length (L307). Private, it gets 2 core runners in place of 4 and is
   # billed for their minutes, which these limits are not sized for: on 2026-11-24 it was private for
@@ -266,19 +266,55 @@ jobs:
         # the rest; that is the point, not a duplicate.
         run: bash payload/hooks/test-check-home-paths.sh
 
+      # HOW MANY PARTS, worked out on each run from what the suites measured (claude-config#4355). A
+      # fixed number of parts lets each part grow with the suites; dealing to a target per part holds
+      # the run's length as suites are added, the cap bounds the runners one run asks for, and the fan
+      # in's "How long each job waited for a runner" says when the cap is too high for the account.
       - name: Deal the suites into parts by what they measured
         id: deal
         env:
-          # How many parts, and so how many jobs run the suites. Four puts the longest part near
-          # the two longest suites (test-claude-sync.sh and test-merge-when-ready.sh, about ten
-          # minutes each on 2026-11-09), so a fifth part would mostly wait on them.
-          HOOK_TESTS_DEAL: 4
+          HOOK_TESTS_DEAL: auto
+          # The most measured seconds of suites one part is dealt, in the unit the deal measures. It is
+          # the run length aimed at, less the deal job, a part's steps around its suites and the fan
+          # in, times the dealt seconds the slowest part of a run carries per second of wall clock. The
+          # floor under any target is the slowest single suite, which the deal's line names when it is
+          # what keeps a part over this. The figures behind the number, and the read only commands
+          # that re-measure them, are in README "CI runs the suites as several jobs"; it is changed by
+          # re-measuring, never by editing it to fit one run.
+          HOOK_TESTS_DEAL_PART_SECONDS: 745
+          # The most parts, and so part jobs, one run may start. How many jobs this account runs at
+          # once is not verified (README "CI runs the suites as several jobs" says what is known), so
+          # two runs at the cap together may queue, and the fan in's queue wait line is where that
+          # shows. Past the cap the deal still runs every suite, in larger parts, and says AT THE CAP.
+          # tests/test-ci-workflow.sh holds the cap under the one page of 100 jobs and artifacts the
+          # merge helper and the cold cost walk read a run in.
+          HOOK_TESTS_DEAL_MAX_PARTS: 16
+          REUSED_RUN: ${{ steps.reuse.outputs.reused-run }}
         run: |
-          set -o pipefail
-          bash payload/hooks/run-all-tests.sh > "$RUNNER_TEMP/deal.tsv"
+          set +e
+          bash payload/hooks/run-all-tests.sh > "$RUNNER_TEMP/deal.tsv" 2> "$RUNNER_TEMP/deal.said"
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/deal.said"
+          [ "$rc" -eq 0 ] || { echo "The deal itself exited $rc, so no part job is started." >&2; exit "$rc"; }
           cat "$RUNNER_TEMP/deal.tsv"
-          echo "count=$HOOK_TESTS_DEAL" >> "$GITHUB_OUTPUT"
-          echo "parts=[$(seq -s, 1 "$HOOK_TESTS_DEAL")]" >> "$GITHUB_OUTPUT"
+          # The number of part jobs is the deal's own, the highest part it dealt a suite to, never a
+          # second setting. The runner refuses, in every part, a deal that misses or doubles a suite.
+          count="$(awk -F'\t' 'NF >= 2 && $1 + 0 > n { n = $1 + 0 } END { print n + 0 }' "$RUNNER_TEMP/deal.tsv")"
+          if [ "$count" -lt 1 ] || [ "$count" -gt "$HOOK_TESTS_DEAL_MAX_PARTS" ]; then
+            echo "The deal made $count part(s), outside 1 to the cap of $HOOK_TESTS_DEAL_MAX_PARTS, so no part job is started." >&2
+            exit 1
+          fi
+          if [ -n "$REUSED_RUN" ]; then
+            # Every part of a reuse only says which run it stood on, so one part job says it.
+            echo "This tree already passed in run $REUSED_RUN, so one part job says so and no suite runs."
+            count=1
+          else
+            { echo "### How the suites were dealt"; echo; grep -F 'run-all-tests: dealt ' "$RUNNER_TEMP/deal.said" | sed 's/^run-all-tests: //'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          # paste, not seq -s, which ends the list with a comma on BSD.
+          echo "parts=[$(seq 1 "$count" | paste -sd, -)]" >> "$GITHUB_OUTPUT"
           { echo "dealt<<DEALT_EOF"; cat "$RUNNER_TEMP/deal.tsv"; echo "DEALT_EOF"; } >> "$GITHUB_OUTPUT"
 
   parts:
@@ -366,9 +402,9 @@ jobs:
     # merge. Raising the ceiling only buys room; the growth itself is still unmeasured and is the
     # thing to cut (L299), so this number is a backstop to come down again, not a budget.
     #
-    # FORTY since 2026-11-09 (claude-config#2463): each part runs about a quarter of the suites, so
-    # a part measures nearer ten minutes than forty, and the backstop still sits above the suite's
-    # own thirty minute ceiling as the check above requires.
+    # FORTY since 2026-11-09 (claude-config#2463): each part runs a share of the suites, bounded by
+    # HOOK_TESTS_DEAL_PART_SECONDS on the deal step, so a part measures well under forty minutes, and
+    # the backstop still sits above the suite's own thirty minute ceiling as the check above requires.
     timeout-minutes: 40
     steps:
       # FIRST, before anything that takes time (claude-config#1901). The runner reads this job's
@@ -784,6 +820,11 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 35
+    # Read only access to the Actions API, for this run's own jobs and how long each waited for a
+    # runner (claude-config#4355), the workflow's contents: read token being unable to.
+    permissions:
+      contents: read
+      actions: read
     steps:
       # First, as in the parts job, where the runner reads it (claude-config#1901).
       - name: Record when the job started
@@ -888,6 +929,25 @@ jobs:
             mkdir -p "$HOME/.cache/claude-config-untested"
             cp "$out/record.tsv" "$HOME/.cache/claude-config-untested/main.tsv"
           fi
+
+      # HOW LONG EACH JOB WAITED FOR A RUNNER (claude-config#4355). The deal works out how many part
+      # jobs a run starts, up to HOOK_TESTS_DEAL_MAX_PARTS, so a run can ask for more runners than the
+      # account runs at once. This attempt's jobs are read once and said on the summary page, a job
+      # that waited more than a minute is warned of by name, and an answer that cannot be read is said
+      # as not measured. It reports only: the tool exits 0 and the step continues on an error.
+      - name: How long each job waited for a runner
+        if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json" 2>&1 || true
+          bash tools/ci-queue-wait.sh "$RUNNER_TEMP/jobs.json" > "$RUNNER_TEMP/queue-wait.txt"
+          cat "$RUNNER_TEMP/queue-wait.txt"
+          { echo; echo "### Waiting for a runner"; echo; sed 's/^::warning title=\([^:]*\)::/\1: /' "$RUNNER_TEMP/queue-wait.txt"; } >> "$GITHUB_STEP_SUMMARY"
 
       # The store the deal read, then each part's new records over it, saved as the one entry the
       # next run's deal restores. Saved only here, once every part has passed.

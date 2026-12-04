@@ -175,9 +175,10 @@ that repository's own rules.
 
 What checks the save depends on the place, so do the one that applies:
 
-- **A `CLAUDE.md` or `AGENTS.md`** (the second and third places). The ask before saving mod asks
-  Dan before a save to a `CLAUDE.md`, an `AGENTS.md` or a memory file. Expect its question. That
-  is the feature working. Wait for his answer.
+- **A `CLAUDE.md` or `AGENTS.md`** (the second and third places). Nothing asks again. The ask
+  before saving mod no longer asks Dan before a save to a `CLAUDE.md`, an `AGENTS.md` or a memory
+  file (claude-config#4336), and he has accepted the exact sentence and picked the place in the
+  two questions above. Go on to the edit.
 - **The no-ai-tells skill file.** The ask before saving mod does not ask about a skill file, so
   the check is a question of this skill's own. Before the edit, ask one more AskUserQuestion that
   shows the final sentence in full and the file's name and path, with the options **Write it**
@@ -236,4 +237,5 @@ python3 ~/.claude/skills/draft-edit-review/decisions.py forget "<kind>"
 ```
 
 Forgetting an accepted kind does not remove the rule that was written. Tell Dan where it is, and
-remove it only if he asks, through the same Edit and the same check at the save.
+remove it only if he asks, through the same Edit. Nothing asks at that save: the ask before saving
+mod asks nothing before a removal from any of the three places.
