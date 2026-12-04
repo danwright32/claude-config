@@ -1,0 +1,1144 @@
+import { expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, owed as owedFeature, readOwed, remotelessSaid } from '../hooks/owed.ts'
+import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, readPass } from '../hooks/passes.ts'
+import { NONE, TWO } from './fixtures.ts'
+import { APP, HANDED, KIT, KIT_SCOPE_LIVE, T0, answered, ask, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+
+const URGENT = 'mcp__bigger-is-better__urgent'
+const RELEASE = 'mcp__bigger-is-better__release'
+const EXEMPT = 'mcp__bigger-is-better__exempt'
+const DAY = 24 * 60 * 60 * 1000
+const HOUR = 60 * 60 * 1000
+const FAILED = 'The bigger is better guard could not '
+const FILE = `${APP}/src/signin.ts`
+const BROKEN = 'Sign in fails for every agent since the 2 PM deploy.'
+const PATCH = { broken: BROKEN, path: FILE }
+const iso = (ms: number) => new Date(ms).toISOString()
+
+const tool = async ($: T$, name: string, input: object, extra: object = {}) => (await $.tool.call({ tool: name, tool_use_id: 't1', ...input, ...extra } as never)) as R
+/** A turn's end, with what the guard does off its path settled. */
+const end = async ($: T$, w: TW, active = false) => {
+  const r = (await ($ as unknown as { classic: { Stop: (e: never) => Promise<unknown> } }).classic.Stop({ hook_event_name: 'Stop', stop_hook_active: active } as never)) as { block?: string }
+  await w.clock.settle()
+  return r
+}
+/** A world with the invented app checked out on a branch, and a session started. */
+const app = async ($: T$, on: Parameters<typeof treeWorld>[1], branch = 'hotfix-signin', issues: number[] = [], isInteractive = true) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch(branch, issues)
+  await start($, w, isInteractive)
+  return w
+}
+const owedKept = (w: TW) => w.kept('owed:')
+const passesKept = (w: TW) => w.kept('pass:')
+const kinds = (lines: Record<string, unknown>[]) => lines.map(l => l.kind)
+/** A later session in the same checkout and the same store. */
+const again = async ($: T$, w: TW, session: string, isInteractive = true) => {
+  w.tctl.session = session
+  await start($, w, isInteractive)
+}
+/** The merge of the patch's pull request, run by the session and seen by the watcher. */
+const merged = async ($: T$, w: TW, branch = 'hotfix-signin', pr = 31) => {
+  w.tctl.prs[String(pr)] = { number: pr, state: 'MERGED', headRefName: branch, closingIssuesReferences: [] }
+  await w.call($, 'Bash', { command: `gh pr merge ${pr} --squash` })
+}
+/** The call the guard hands over for one question it owes, read out of what it said. */
+const callIn = (text: string, id: string): { questions: Record<string, unknown>[]; metadata: { source: string } } => {
+  const line = text.split('\n').find(l => l.startsWith('{') && l.includes(`"${OWED_SOURCE}:${id}"`))
+  if (line === undefined) throw new Error(`no call for ${id} in: ${text}`)
+  return JSON.parse(line)
+}
+
+// The questions as Dan reads them, written out here and never taken from the code under test.
+const MERGED_QUESTION = [
+  'The urgent patch for hotfix-signin in app has merged (pull request #31).',
+  'What was broken: Sign in fails for every agent since the 2 PM deploy.',
+  'Build the deeper fix, or leave it at the patch?',
+].join('\n')
+const PATCH_OPTIONS = [
+  { label: 'Leave it at the patch', description: 'Nothing more is built. The question is closed.' },
+  { label: 'Build the deeper fix', description: 'A new job: the session works out the fix and offers you its two versions.' },
+]
+const RETURN_QUESTION = [
+  'Built as asked while you were away, for 12-faster-report in app:',
+  'Cache the report query for ten minutes.',
+  'The bigger version was not built: Precompute the report nightly and serve it from a table.',
+  'It promises: the page loads in 0.4 seconds.',
+  'Keep what was built, or build the bigger one next?',
+].join('\n')
+const RETURN_OPTIONS = [
+  { label: 'Keep what was built', description: 'The bigger version is not built. The question is closed.' },
+  { label: 'Build the bigger one next', description: 'A new job: the session offers it to you before its first change.' },
+]
+
+// ---- The tools ----
+
+test('a start registers the urgent and release tools beside the others, each seen without a search', KIT, async ($, on) => {
+  const w = await app($, on)
+  expect(w.tools.map(t => t.name)).toContain('urgent')
+  expect(w.tools.map(t => t.name)).toContain('release')
+  expect(w.tools.filter(t => ['urgent', 'release'].includes(t.name)).map(t => t.isDeferred)).toEqual([false, false])
+  expect(Object.keys(URGENT_SCHEMA.properties)).toEqual(['broken', 'path'])
+  expect(URGENT_SCHEMA.required).toEqual(['broken', 'path'])
+  expect(Object.keys(RELEASE_SCHEMA.properties)).toEqual(['offer', 'path'])
+})
+
+// ---- Urgent ----
+
+test('R8: an urgent patch passes at once: the pass is kept with what is broken, a deeper fix is on record as owed, and Dan is shown a line', KIT, async ($, on) => {
+  const w = await app($, on)
+  const r = await tool($, URGENT, PATCH)
+  expect(r.deny).toBeUndefined()
+  expect(passesKept(w)).toHaveLength(1)
+  expect(passesKept(w)[0]).toMatchObject({ kind: 'exempt', from: 'tool', subject: `${APP}@hotfix-signin`, exempt: { reason: 'urgent patch', why: BROKEN, files: [], lines: 0 } })
+  expect(owedKept(w)).toHaveLength(1)
+  expect(owedKept(w)[0]).toMatchObject({ v: 1, id: 't1', kind: 'urgent', subject: `${APP}@hotfix-signin`, main: APP, branch: 'hotfix-signin', broken: BROKEN, session: 's1' })
+  expect(owedKept(w)[0]?.due).toBeUndefined()
+  expect(w.logs).toEqual([
+    'Urgent patch, with no bigger version offered first: Sign in fails for every agent since the 2 PM deploy. For hotfix-signin in app. The deeper fix is offered to you once the patch merges. The pass is for this session only.',
+  ])
+  expect(kinds(w.decisions())).toEqual(['owed', 'exempt'])
+  expect(w.decisions()[0]).toMatchObject({ owed: 't1', owedKind: 'urgent', broken: BROKEN })
+  expect(w.decisions()[1]).toMatchObject({ reason: 'urgent patch', why: BROKEN, owed: 't1' })
+  expect(said(r)).toContain('never when you say so')
+})
+
+test('an urgent pass with no owed record in the store is not given: the record is written first and read back', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.lost = 'owed:'
+  const r = await tool($, URGENT, PATCH)
+  expect(r.deny).toContain(`${FAILED}keep the record that a deeper fix is owed`)
+  expect(r.deny).toContain('no urgent pass was given')
+  expect(passesKept(w)).toEqual([])
+  expect(owedKept(w)).toEqual([])
+  expect(kinds(w.decisions())).toEqual([])
+  expect(w.errors()).toHaveLength(1)
+})
+
+test('an urgent pass that cannot be kept leaves no owed record behind', KIT, async ($, on) => {
+  const w = await app($, on)
+  // The first conditional write is the owed record, the second the pass.
+  w.tctl.writeFailsAt = 2
+  const r = await tool($, URGENT, PATCH)
+  expect(r.deny).toContain(`${FAILED}keep the pass for this urgent patch`)
+  expect(passesKept(w)).toEqual([])
+  expect(owedKept(w)).toEqual([])
+  expect(kinds(w.decisions())).toEqual([])
+})
+
+test('an urgent patch needs a sentence saying what is broken and for whom, a path in a checkout, and the main session', KIT, async ($, on) => {
+  const w = await app($, on)
+  for (const [input, fault] of [
+    [{ path: FILE }, '"broken" must say what is broken and for whom'],
+    [{ broken: 'broken', path: FILE }, '"broken" must say what is broken and for whom'],
+    [{ broken: 'it is urgent', path: FILE }, '"broken" must say what is broken and for whom'],
+    [{ broken: 'Sign in fails\nfor every agent', path: FILE }, '"broken" must be one line'],
+    [{ broken: `Sign in fails ${'for every agent '.repeat(12)}`, path: FILE }, '"broken" must be at most 160 characters'],
+    [{ broken: BROKEN, path: 'src/signin.ts' }, '"path" must be the absolute path'],
+    [{ broken: BROKEN, path: FILE, reason: 'urgent' }, 'the urgent tool has no place for "reason"'],
+  ] as const) {
+    const r = await tool($, URGENT, input)
+    expect(r.deny).toContain(fault)
+    expect(r.deny).toContain('Nothing was recorded.')
+  }
+  expect((await tool($, URGENT, PATCH, { agentId: 'a1' })).deny).toContain('Only the main session declares an urgent patch.')
+  expect((await tool($, URGENT, { broken: BROKEN, path: '/elsewhere/notes.txt' })).deny).toContain('is in no git checkout')
+  expect(passesKept(w)).toEqual([])
+  expect(owedKept(w)).toEqual([])
+  expect(w.events().filter(e => e.kind === 'urgent-refused').map(e => e.why)).toEqual(['input', 'input', 'input', 'input', 'input', 'input', 'input', 'subagent', 'no-checkout'])
+})
+
+test("a branch already built under Dan's pick gets no urgent pass, and nothing is written for it", KIT, async ($, on) => {
+  const w = await app($, on, '12-faster-report', [12])
+  await answered($, w, 'o1')
+  await tool($, 'mcp__bigger-is-better__claim', { offer: 'o1', path: FILE })
+  const r = await tool($, URGENT, PATCH)
+  expect(r.deny).toContain("12-faster-report in app is already being built under Dan's pick (offer o1)")
+  expect(passesKept(w)).toHaveLength(1)
+  expect(passesKept(w)[0]).toMatchObject({ kind: 'claimed' })
+  expect(owedKept(w)).toEqual([])
+})
+
+test('an urgent patch declared again for the same branch keeps one owed record, with the newer words', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const r = (await $.tool.call({ tool: URGENT, tool_use_id: 't2', broken: 'Sign in and sign up both fail for every agent.', path: FILE } as never)) as R
+  expect(r.deny).toBeUndefined()
+  expect(owedKept(w)).toHaveLength(1)
+  expect(owedKept(w)[0]).toMatchObject({ id: 't1', broken: 'Sign in and sign up both fail for every agent.' })
+})
+
+test('the exempt tool does not take the urgent reason, which only the urgent tool writes, and a stored urgent pass reads as a pass', KIT, async ($, on) => {
+  const w = await app($, on)
+  expect([...EXEMPT_REASONS]).not.toContain(URGENT_REASON)
+  const r = await tool($, EXEMPT, { reason: URGENT_REASON, why: 'patching the sign in', kindOfWork: 'bug fix', whatItIsFor: 'customer screen', path: FILE })
+  expect(r.deny).toContain('"reason" must be one of: small mechanical edit, notes or docs only')
+  expect(passesKept(w)).toEqual([])
+  await tool($, URGENT, PATCH)
+  expect(readPass(`${APP}@hotfix-signin`, passesKept(w)[0])).toMatchObject({ pass: { exempt: { reason: 'urgent patch' } } })
+})
+
+// ---- When the owed offer comes due, and the turn's end ----
+
+test("the session's word does not make the offer due: with no merge seen, the turn ends and the record still waits", KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  expect((await end($, w)).block).toBeUndefined()
+  expect(owedKept(w)[0]?.due).toBeUndefined()
+  expect(kinds(w.decisions())).toEqual(['owed', 'exempt'])
+})
+
+test('R8: once the guard sees the patch merge, the turn end is held with the question to ask, worded by the guard', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  const r = await end($, w)
+  expect(r.block).toContain('The bigger is better guard owes Dan 1 question before this turn ends.')
+  expect(owedKept(w)[0]).toMatchObject({ due: { by: 'merged', pr: 31 } })
+  expect(w.decisions().find(l => l.kind === 'owed-due')).toMatchObject({ owed: 't1', by: 'merged', pr: 31 })
+  const call = callIn(r.block ?? '', 't1')
+  expect(call.questions).toEqual([{ question: MERGED_QUESTION, header: 'Deeper fix', options: PATCH_OPTIONS, multiSelect: false }])
+  expect(call.metadata).toEqual({ source: 'bigger-is-better-owed:t1' })
+})
+
+test('the turn end hold fires once for a question in a chain of turn ends, and again in the next chain while it is unanswered', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+  expect((await end($, w, true)).block).toBeUndefined()
+  expect((await end($, w, true)).block).toBeUndefined()
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+  expect(w.events().filter(e => e.kind === 'owed-held')).toHaveLength(2)
+})
+
+test('the turn end is never held when nobody is at the prompt: a headless session, and a session whose start never said', KIT, async ($, on) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('hotfix-signin')
+  // No start has run, so whether anybody is at the prompt is not known.
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  expect((await end($, w)).block).toBeUndefined()
+  expect(owedKept(w)[0]).toMatchObject({ due: { by: 'merged' } })
+  await start($, w, false)
+  expect((await end($, w)).block).toBeUndefined()
+  await start($, w, true)
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+})
+
+test('while Dan is away the turn end is not held, and it is once he is home', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.place = 'away'
+  expect((await end($, w)).block).toBeUndefined()
+  expect(w.tctl.notes).toEqual([])
+  w.tctl.place = undefined
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+})
+
+test('while Dan is asleep a due question is noted for the morning report, once, and the turn end is not held', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = true
+  expect((await end($, w)).block).toBeUndefined()
+  expect((await end($, w)).block).toBeUndefined()
+  expect(w.tctl.notes).toHaveLength(1)
+  expect(w.tctl.notes[0]).toMatchObject({ kind: 'question', cwd: APP, options: ['Leave it at the patch', 'Build the deeper fix'] })
+  expect(String(w.tctl.notes[0]?.text)).toContain('The urgent patch for hotfix-signin in app has merged (pull request #31).')
+  expect(w.events().filter(e => e.kind === 'owed-noted')).toHaveLength(1)
+  w.tctl.asleep = false
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+})
+
+test('asleep, the reading of the sleep predicate alone keeps the turn end unheld: scope modes cannot say whether Dan is away, nothing is held and the question is noted', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = true
+  w.tctl.awayFails = true
+  expect((await end($, w)).block).toBeUndefined()
+  expect((await end($, w, true)).block).toBeUndefined()
+  expect(w.events().filter(e => e.kind === 'owed-held')).toEqual([])
+  // Asleep is settled first, so the member that fails is never asked.
+  expect(w.events().filter(e => e.kind === 'scope-unread')).toEqual([])
+  expect(w.tctl.notes).toHaveLength(1)
+})
+
+test('asleep, a hold from a hook beneath stands alone: the guard adds no question for the session to ask', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = true
+  w.tctl.awayFails = true
+  w.ctl.stopBlock = 'A card is still owed for pull request 31.'
+  expect((await end($, w)).block).toBe('A card is still owed for pull request 31.')
+  w.tctl.asleep = false
+  w.tctl.awayFails = false
+  expect((await end($, w)).block).toContain('A card is still owed for pull request 31.\n\nThe bigger is better guard owes Dan 1 question')
+})
+
+test('a question passed over while Dan slept stays stored and unanswered, and once he is awake the next session start lists it and its first turn end is held', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = true
+  w.tctl.awayFails = true
+  expect((await end($, w)).block).toBeUndefined()
+  expect(owedKept(w)).toHaveLength(1)
+  expect(owedKept(w)[0]).toMatchObject({ id: 't1', due: { by: 'merged', pr: 31 } })
+  expect(owedKept(w)[0]?.answer).toBeUndefined()
+  expect(kinds(w.decisions())).not.toContain('owed-answered')
+  w.tctl.asleep = false
+  w.tctl.awayFails = false
+  await again($, w, 's2')
+  expect(w.logs.at(-1)).toContain('has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-signin in app')
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+})
+
+test('awake and at the prompt the turn end is held, and the sleep predicate is read at each turn end, never remembered from an earlier one', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = false
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+  w.tctl.asleep = true
+  expect((await end($, w)).block).toBeUndefined()
+  expect(w.tctl.notes).toHaveLength(1)
+  w.tctl.asleep = false
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+  expect(w.events().filter(e => e.kind === 'owed-held')).toHaveLength(2)
+})
+
+test('scope modes not loaded reads as home and awake, and so does a scope modes that cannot answer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+})
+test('a scope modes that cannot answer reads as home and awake', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.scopeFails = true
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+})
+
+test('a hold from a hook beneath is kept beside the guard’s, and stands alone when the guard holds nothing'.replace('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  w.ctl.stopBlock = 'A card is still owed for pull request 31.'
+  expect((await end($, w)).block).toBe('A card is still owed for pull request 31.')
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  const block = (await end($, w)).block ?? ''
+  expect(block.startsWith('A card is still owed for pull request 31.\n\nThe bigger is better guard owes Dan 1 question')).toBe(true)
+})
+
+test("a session is held for a question of its own repository or of its own making, and for no other session's question in another repository", KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  await end($, w)
+  const kept = owedKept(w)[0] as Record<string, unknown>
+  w.store['owed:t1'] = { ...kept, main: '/w/other', subject: '/w/other@hotfix-signin' }
+  // Its own making: the session that declared the patch is held wherever the patch was.
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+  await again($, w, 's2')
+  expect((await end($, w)).block).toBeUndefined()
+  w.store['owed:t1'] = kept
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+})
+
+test("a session start lists the questions of its own repository and none of another repository's", KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  const kept = owedKept(w)[0] as Record<string, unknown>
+  w.store['owed:t1'] = { ...kept, main: '/w/other', subject: '/w/other@hotfix-signin' }
+  const before = w.logs.length
+  await again($, w, 's2')
+  expect(w.logs.slice(before)).toEqual([])
+  expect(w.events().filter(e => e.kind === 'owed-listed')).toEqual([])
+  w.store['owed:t1'] = kept
+  await again($, w, 's3')
+  expect(w.logs.slice(before).length).toBe(1)
+  expect(w.logs.at(-1)).toContain('has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-signin in app')
+})
+
+// ---- A merge this session did not run, found with gh ----
+
+test('a patch merged outside the session is found at the next start in that repository, and one merged before the patch was declared is not taken for it', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  w.tctl.lists['hotfix-signin'] = [{ number: 7, state: 'MERGED', mergedAt: iso(T0 - 30 * DAY), url: 'https://github.com/sam/app/pull/7' }]
+  await w.clock.advance(HOUR)
+  await again($, w, 's2')
+  expect(owedKept(w)[0]?.due).toBeUndefined()
+  expect(w.logs.at(-1)).toBe(
+    'The bigger is better guard is waiting to see 1 urgent patch merge in app: the patch for hotfix-signin in app (made 1 hour ago). The deeper fix is offered once it does. To settle one now, tell the session to ask you about it.',
+  )
+  w.tctl.lists['hotfix-signin'] = [...(w.tctl.lists['hotfix-signin'] as Record<string, unknown>[]), { number: 31, state: 'MERGED', mergedAt: iso(T0 + 2 * HOUR), url: 'https://github.com/sam/app/pull/31' }]
+  await w.clock.advance(2 * HOUR)
+  await again($, w, 's3')
+  expect(owedKept(w)[0]).toMatchObject({ due: { by: 'merged', pr: 31 } })
+  expect(w.logs.at(-1)).toBe(
+    'The bigger is better guard has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-signin in app (merged, made 3 hours ago). The session asks at the end of its first turn.',
+  )
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+})
+
+test('a patch whose pull request is open comes due when is it live says it is live, and waits while it says anything else', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  w.tctl.lists['hotfix-signin'] = [{ number: 31, state: 'OPEN', mergedAt: null, url: 'https://github.com/sam/app/pull/31' }]
+  w.tctl.verdicts['sam/app#31'] = 'deploying'
+  await end($, w)
+  expect(owedKept(w)[0]?.due).toBeUndefined()
+  w.tctl.verdicts['sam/app#31'] = 'live'
+  // gh is asked about one record no more often than every ten minutes.
+  await end($, w)
+  expect(owedKept(w)[0]?.due).toBeUndefined()
+  await w.clock.advance(11 * 60 * 1000)
+  expect((await end($, w)).block).toBeUndefined()
+  expect(owedKept(w)[0]).toMatchObject({ due: { by: 'live', pr: 31 } })
+  const block = (await end($, w)).block ?? ''
+  expect(JSON.stringify(callIn(block, 't1').questions)).toContain('The urgent patch for hotfix-signin in app is live (pull request #31), by its is it live card.')
+})
+
+test('with is it live not loaded an open pull request is not yet live', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  w.tctl.lists['hotfix-signin'] = [{ number: 31, state: 'OPEN', mergedAt: null, url: 'https://github.com/sam/app/pull/31' }]
+  await end($, w)
+  expect(owedKept(w)[0]?.due).toBeUndefined()
+  expect(w.counts.gh.filter(a => a[2] === 'list')).toHaveLength(1)
+})
+
+test('gh failing leaves the record waiting and is said as the guard’s own failure'.replace('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  w.tctl.lists['hotfix-signin'] = 'HTTP 502'
+  await again($, w, 's2')
+  expect(owedKept(w)[0]?.due).toBeUndefined()
+  expect(w.logs.some(l => l.startsWith(`${FAILED}ask GitHub whether an urgent patch merged`))).toBe(true)
+  expect(w.logs.at(-1)).toContain('is waiting to see 1 urgent patch merge in app')
+})
+
+test('a start that asked GitHub about a patch is not followed by a turn end asking again inside ten minutes, so one failure is said once', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  w.tctl.lists['hotfix-signin'] = 'HTTP 502'
+  await again($, w, 's2')
+  const said = () => w.logs.filter(l => l.startsWith(`${FAILED}ask GitHub whether an urgent patch merged`)).length
+  expect(said()).toBe(1)
+  await end($, w)
+  expect(said()).toBe(1)
+  await w.clock.advance(11 * 60 * 1000)
+  await end($, w)
+  expect(said()).toBe(2)
+})
+
+// ---- A checkout with no GitHub remote ----
+
+// What gh answers a list of pull requests with in each case, as tests/measured-4181-remotes.txt records it.
+const GH_NO_REMOTES = 'no git remotes found'
+const GH_NOT_GITHUB = 'none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`'
+const GH_SIGNED_OUT = 'To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.'
+// The lines as Dan reads them, written out here and never taken from the code under test.
+const SETTLE = 'The deeper fix after it will never come due by itself, and this is said once. To settle it, tell the session to ask you about it.'
+const NO_REMOTE_SAID = `The bigger is better guard cannot ask GitHub whether the urgent patch for hotfix-signin in app merged: git lists no remote for app. ${SETTLE}`
+const NOT_GITHUB_SAID = `The bigger is better guard cannot ask GitHub whether the urgent patch for hotfix-signin in app merged: gh finds no GitHub host among the remotes of app. ${SETTLE}`
+const NO_REMOTE_LISTED = (made: string) =>
+  `The bigger is better guard cannot see 1 urgent patch merge in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app (made ${made}). The deeper fix after it will never come due by itself. To settle it, tell the session to ask you about it.`
+const ASK_FAILED = `${FAILED}ask GitHub whether an urgent patch merged`
+const MINUTES = 60 * 1000
+/** The app's checkout as git and gh answer for it: with no remote, or with one gh cannot use. */
+const remoteIs = (w: TW, remote: string | null, gh: string, exit = 1) => {
+  w.trees[APP] = { ...onBranch('hotfix-signin'), remote }
+  w.tctl.lists['hotfix-signin'] = gh
+  w.tctl.listExit = exit
+}
+const failures = (w: TW) => w.logs.filter(l => l.startsWith(ASK_FAILED)).length
+const marked = (w: TW) => w.events().filter(e => e.kind === 'owed-remoteless')
+
+test('a checkout git lists no remote for is said once for a patch, kept on the stored question, and not said again at a turn end, after ten minutes, or in a new session', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  await w.clock.advance(HOUR)
+  const before = w.logs.length
+  await again($, w, 's2')
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, kind: 'urgent', broken: BROKEN, remoteless: { at: iso(T0 + HOUR), why: 'no-remote' } })
+  expect(owedKept(w)[0]?.due).toBeUndefined()
+  expect(marked(w)).toMatchObject([{ owed: 't1', why: 'no-remote', subject: `${APP}@hotfix-signin` }])
+  expect(w.events().filter(e => e.kind === 'owed-listed').at(-1)).toMatchObject({ due: 0, waiting: 0, remoteless: 1 })
+  await end($, w)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  await w.clock.advance(11 * MINUTES)
+  expect((await end($, w)).block).toBeUndefined()
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  expect(w.errors()).toEqual([])
+  await again($, w, 's3')
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID, NO_REMOTE_LISTED('1 hour ago')])
+  await w.clock.advance(3 * DAY)
+  await again($, w, 's4')
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID, NO_REMOTE_LISTED('1 hour ago'), NO_REMOTE_LISTED('3 days ago')])
+  expect(marked(w)).toHaveLength(1)
+  expect(failures(w)).toBe(0)
+})
+
+test('a turn end that finds the checkout has no remote says it once too, and the later turn ends of that session say nothing', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  const before = w.logs.length
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  expect(w.counts.gh.filter(a => a[2] === 'list')).toHaveLength(3)
+})
+
+test('gh finding no GitHub host among the remotes is said once in its own words, and no other account is asked', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, 'git@git.example.invalid:sam/app.git', GH_NOT_GITHUB)
+  const before = w.logs.length
+  await again($, w, 's2')
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NOT_GITHUB_SAID])
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-github-remote' } })
+  expect(w.counts.gh.filter(a => a[1] === 'auth')).toEqual([])
+})
+
+test('gh not signed in is said as the guard’s own failure each time it is asked, in a checkout that has a remote, and nothing is kept on the question'.replace('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, 'git@github.com:sam/app.git', GH_SIGNED_OUT, 4)
+  await again($, w, 's2')
+  expect(failures(w)).toBe(1)
+  expect(w.logs.find(l => l.startsWith(ASK_FAILED))).toContain('(To get started with GitHub CLI, please run:  gh auth login)')
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(failures(w)).toBe(2)
+  await again($, w, 's3')
+  expect(failures(w)).toBe(3)
+  expect(owedKept(w)[0]).toMatchObject({ v: 1 })
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  expect(marked(w)).toEqual([])
+  expect(w.logs.at(-1)).toContain('is waiting to see 1 urgent patch merge in app')
+})
+
+test('gh not signed in, in a checkout git lists no remote for, is the missing remote: said once', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_SIGNED_OUT, 4)
+  const before = w.logs.length
+  await again($, w, 's2')
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+})
+
+test('a cause that cannot be classified is said as the guard’s own failure every time: words of gh’s the guard does not know, and remotes git could not list'.replaceAll('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, 'git@github.com:sam/app.git', 'no git remotes were found in this place')
+  await again($, w, 's2')
+  expect(failures(w)).toBe(1)
+  remoteIs(w, null, GH_SIGNED_OUT, 4)
+  w.tctl.remotesFail = true
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(failures(w)).toBe(2)
+  remoteIs(w, 'git@github.com:sam/app.git', 'HTTP 403: API rate limit exceeded')
+  w.tctl.remotesFail = false
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(failures(w)).toBe(3)
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  expect(marked(w)).toEqual([])
+})
+
+test('the saying comes before the record of it: where the question cannot be written the line is said, the write is the guard’s own failure, and the line is said again the next time'.replace('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  const before = w.logs.length
+  w.tctl.lost = 'owed:'
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID, expect.stringContaining(`${FAILED}keep on question t1 that it said its checkout has no GitHub remote`)])
+  expect(w.logs.at(-1)).toContain('so the same line is said again the next time GitHub is asked')
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  w.tctl.lost = undefined
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.filter(l => l === NO_REMOTE_SAID)).toHaveLength(2)
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' } })
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.filter(l => l === NO_REMOTE_SAID)).toHaveLength(2)
+})
+
+test('a line that could not be shown is not recorded as said: the question is left as it was, nothing is written to the store, and the failure is kept', async () => {
+  const kept = { v: 1, id: 't1', kind: 'urgent', subject: `${APP}@hotfix-signin`, main: APP, branch: 'hotfix-signin', lasting: false, shown: 'hotfix-signin in app', at: iso(T0), session: 's1', headless: false, broken: BROKEN } as const
+  const w = engine({ 'owed:t1': kept })
+  const shown: string[] = []
+  ;(w.$.ui as { log: unknown }).log = async (text: string) => {
+    shown.push(text)
+    throw new Error('the line could not be shown')
+  }
+  expect(await remotelessSaid(w.$ as never, kept, 'no-remote')).toEqual(kept)
+  expect(shown[0]).toBe(NO_REMOTE_SAID)
+  expect(w.store).toEqual({ 'owed:t1': kept })
+  expect(w.errors()).toMatchObject([{ doing: 'say that the checkout of an urgent patch has no GitHub remote (hotfix-signin in app)', error: 'the line could not be shown' }])
+  expect(w.events()).toEqual([])
+})
+
+test('a question Dan answered while the line was being said is left as he answered it, with nothing kept beside his answer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  const answer = { at: iso(T0 + MINUTES), session: 's1', chose: 'patch' }
+  w.tctl.race = { key: 'owed:t1', value: { ...(owedKept(w)[0] as Record<string, unknown>), answer } }
+  const before = w.logs.length
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  expect(owedKept(w)[0]).toMatchObject({ v: 1, answer })
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  expect(marked(w)).toEqual([])
+})
+
+test('a question kept as having no remote still has every other failure said: GitHub not answering is the guard’s own failure, each time'.replace('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  expect(owedKept(w)[0]).toMatchObject({ v: 3 })
+  remoteIs(w, 'git@github.com:sam/app.git', 'HTTP 502')
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(failures(w)).toBe(1)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(failures(w)).toBe(2)
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' } })
+})
+
+test('a start with nobody at the prompt says the line and keeps it on the question, and the next start with Dan there lists the patch', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  const before = w.logs.length
+  await again($, w, 's2', false)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  expect(owedKept(w)[0]).toMatchObject({ v: 3 })
+  await again($, w, 's3', false)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  await again($, w, 's4')
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID, NO_REMOTE_LISTED('just now')])
+})
+
+test('once GitHub answers for the patch again the question is an ordinary waiting one: listed as waiting, and due when its pull request merges', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  expect(owedKept(w)[0]).toMatchObject({ v: 3 })
+  remoteIs(w, 'git@github.com:sam/app.git', '')
+  w.tctl.lists['hotfix-signin'] = []
+  await w.clock.advance(HOUR)
+  await again($, w, 's3')
+  expect(owedKept(w)[0]).toMatchObject({ v: 1, kind: 'urgent', broken: BROKEN })
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  expect(w.events().filter(e => e.kind === 'owed-remote-found')).toMatchObject([{ owed: 't1' }])
+  expect(w.logs.at(-1)).toBe(
+    'The bigger is better guard is waiting to see 1 urgent patch merge in app: the patch for hotfix-signin in app (made 1 hour ago). The deeper fix is offered once it does. To settle one now, tell the session to ask you about it.',
+  )
+  w.tctl.lists['hotfix-signin'] = [{ number: 31, state: 'MERGED', mergedAt: iso(T0 + 2 * HOUR), url: 'https://github.com/sam/app/pull/31' }]
+  await w.clock.advance(2 * HOUR)
+  await again($, w, 's4')
+  expect(owedKept(w)[0]).toMatchObject({ v: 1, due: { by: 'merged', pr: 31 } })
+})
+
+test('a merge the guard saw makes a question marked as having no remote due, and it is then listed as due and held for like any other', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' } })
+  w.trees[APP] = onBranch('hotfix-signin')
+  await merged($, w)
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' }, due: { by: 'merged', pr: 31 } })
+  await again($, w, 's2')
+  expect(w.logs.at(-1)).toContain('has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-signin in app')
+})
+
+test('the question of a patch whose checkout has no remote is still Dan’s to settle: the session asks it in the guard’s words and his answer closes it'.replaceAll('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  const r = await ask($, { questions: [{ question: 'Which?', header: 'Which', options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }], multiSelect: false }], metadata: { source: 'bigger-is-better-owed:' } })
+  const call = callIn(r.deny ?? '', 't1')
+  w.ctl.answer = 'Build the deeper fix'
+  expect((await ask($, call)).deny).toBeUndefined()
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' }, answer: { chose: 'deeper', session: 's2' } })
+  const logged = w.logs.length
+  await again($, w, 's3')
+  expect(w.logs).toHaveLength(logged)
+})
+
+test('a start lists what is due, what waits on a merge and what has no remote each on a line of its own, and two patches with no remote on one', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const first = owedKept(w)[0] as Record<string, unknown>
+  const at = iso(T0)
+  w.store['owed:t2'] = { ...first, id: 't2', v: 3, subject: `${APP}@hotfix-export`, branch: 'hotfix-export', shown: 'hotfix-export in app', remoteless: { at, why: 'no-remote' } }
+  w.store['owed:t3'] = { ...first, id: 't3', v: 3, subject: `${APP}@hotfix-login`, branch: 'hotfix-login', shown: 'hotfix-login in app', remoteless: { at, why: 'no-github-remote' } }
+  w.store['owed:t4'] = { ...first, id: 't4', subject: `${APP}@hotfix-mail`, branch: 'hotfix-mail', shown: 'hotfix-mail in app', due: { at, by: 'merged', pr: 9 } }
+  w.tctl.lists['hotfix-export'] = GH_NO_REMOTES
+  w.tctl.lists['hotfix-login'] = GH_NO_REMOTES
+  await w.clock.advance(HOUR)
+  const before = w.logs.length
+  await again($, w, 's2')
+  expect(w.logs.slice(before)).toEqual([
+    'The bigger is better guard has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-mail in app (merged, made 1 hour ago). The session asks at the end of its first turn.',
+    'The bigger is better guard is waiting to see 1 urgent patch merge in app: the patch for hotfix-signin in app (made 1 hour ago). The deeper fix is offered once it does. To settle one now, tell the session to ask you about it.',
+    'The bigger is better guard cannot see 2 urgent patches merge in app, where the checkout has no GitHub remote: the patch for hotfix-export in app (made 1 hour ago); the patch for hotfix-login in app (made 1 hour ago). The deeper fix after each will never come due by itself. To settle one, tell the session to ask you about it.',
+  ])
+  expect(w.events().filter(e => e.kind === 'owed-listed').at(-1)).toMatchObject({ due: 1, waiting: 1, remoteless: 2 })
+})
+
+test('a question GitHub cannot be asked about is stored under a format of its own, read field by field, and holds only an urgent patch that says when and why', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const plain = owedKept(w)[0] as Record<string, unknown>
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  const good = owedKept(w)[0] as Record<string, unknown>
+  expect(readOwed('t1', good)).toEqual({ owed: { ...plain, v: 3, remoteless: { at: iso(T0), why: 'no-remote' } } })
+  for (const [change, why] of [
+    [{ remoteless: undefined }, 'it does not say when and why GitHub could not be asked about it'],
+    [{ remoteless: 'no-remote' }, 'it does not say when and why GitHub could not be asked about it'],
+    [{ remoteless: { at: 'this morning', why: 'no-remote' } }, 'it does not say when and why GitHub could not be asked about it'],
+    [{ remoteless: { at: good.at, why: 'gh was not signed in' } }, 'it does not say when and why GitHub could not be asked about it'],
+    [{ kind: 'released', offer: 'o1', absent: 'away', asked: 'Cache the report query.', basis: 'Nothing bigger is in reach.' }, 'it is not an urgent patch, the one kind this format holds'],
+    [{ broken: undefined }, 'it is an urgent patch and does not say what was broken'],
+    [{ id: 't9' }, 'it is kept under another id than its own'],
+    [{ v: 4 }, 'it was written under format 4, and this version of the guard reads only format 1, 3'],
+  ] as const)
+    expect(readOwed('t1', { ...good, ...change })).toEqual({ unread: why })
+  // Format 1 holds no such field: one written beside it is read as nothing, never taken on trust.
+  expect(readOwed('t1', { ...plain, remoteless: { at: good.at, why: 'no-remote' } })).toEqual({ owed: plain })
+})
+
+// ---- The guard's own question ----
+
+/** An urgent patch, merged, with the turn end held: the call to ask with. */
+const due = async ($: T$, w: TW) => {
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  return callIn((await end($, w)).block ?? '', 't1')
+}
+
+test('R8: Dan leaving it at the patch is recorded as his answer, and the question is not held, listed or asked again', KIT, async ($, on) => {
+  const w = await app($, on)
+  const call = await due($, w)
+  w.ctl.answer = 'Leave it at the patch'
+  const r = await ask($, call)
+  expect(w.asked.at(-1)?.questions).toEqual([{ question: MERGED_QUESTION, header: 'Deeper fix', options: PATCH_OPTIONS, multiSelect: false }])
+  expect(said(r)).toContain('Dan chose Leave it at the patch: nothing more is built for it. Recorded on t1.')
+  expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'patch', session: 's1' } })
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'urgent', chose: 'patch', label: 'Leave it at the patch', question: MERGED_QUESTION })
+  expect((await end($, w)).block).toBeUndefined()
+  const logged = w.logs.length
+  await again($, w, 's2')
+  expect(w.logs).toHaveLength(logged)
+  expect((await ask($, call)).deny).toContain('was already answered: Dan chose Leave it at the patch. It is not asked again.')
+})
+
+test('R8: Dan choosing the deeper fix is recorded, and the session is told it is a new job that gets its own offer', KIT, async ($, on) => {
+  const w = await app($, on)
+  const call = await due($, w)
+  w.ctl.answer = 'Build the deeper fix'
+  const r = await ask($, call)
+  expect(said(r)).toContain('Dan chose Build the deeper fix. It is a new job: work out the fix under the patch, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change. Recorded on t1.')
+  expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'deeper' } })
+  expect(kinds(w.decisions())).not.toContain('picked')
+})
+
+test('under the guard’s source only its own words are asked: other text, a second question, answers filled in and a subagent are refused, and the right call is handed back'.replace('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  const call = await due($, w)
+  const before = w.asked.length
+  const other = { ...call, questions: [{ ...(call.questions[0] as object), question: 'Shall I build the deeper fix now?' }] }
+  const refused = await ask($, other)
+  expect(refused.deny).toContain('This is not the question the bigger is better guard worded for t1.')
+  expect(JSON.parse((refused.deny ?? '').slice((refused.deny ?? '').indexOf(HANDED) + HANDED.length))).toEqual(call)
+  expect((await ask($, { ...call, questions: [...call.questions, ...call.questions] })).deny).toContain('This is not the question')
+  expect((await ask($, { ...call, answers: { [MERGED_QUESTION]: 'Build the deeper fix' } })).deny).toContain('without answers already filled in')
+  expect((await ask($, call, { agentId: 'a1' })).deny).toContain('Only the main session asks Dan')
+  expect(w.asked).toHaveLength(before)
+  expect(owedKept(w)[0]?.answer).toBeUndefined()
+  expect(w.events().filter(e => e.kind === 'owed-ask-refused').map(e => e.why)).toEqual(['other-text', 'other-text', 'prefilled', 'subagent'])
+})
+
+test('words Dan typed, a dialog that closed by itself and an empty answer record nothing, and the question is still owed', KIT, async ($, on) => {
+  const w = await app($, on)
+  const call = await due($, w)
+  w.ctl.answer = 'do the deeper one but next week'
+  expect(said(await ask($, call))).toContain('Dan typed "do the deeper one but next week" instead of choosing an answer')
+  w.ctl.answer = 'afk'
+  expect(said(await ask($, call))).toContain('Dan did not answer: the dialog closed by itself')
+  w.ctl.answer = undefined
+  expect(said(await ask($, call))).toContain('Dan gave no answer, so nothing is recorded')
+  expect(owedKept(w)[0]?.answer).toBeUndefined()
+  expect(kinds(w.decisions())).not.toContain('owed-answered')
+  expect(w.events().filter(e => e.kind === 'owed-unanswered').map(e => e.why)).toEqual(['typed', 'closed-by-itself', 'empty'])
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+})
+
+test('the dialog answering for other words than the guard sent records nothing and says so', KIT, async ($, on) => {
+  const w = await app($, on)
+  const call = await due($, w)
+  w.ctl.answer = 'Build the deeper fix'
+  w.ctl.drawnAs = 'Build it?'
+  const r = await ask($, call)
+  expect(said(r)).toContain(`${FAILED}record Dan's answer on t1`)
+  expect(owedKept(w)[0]?.answer).toBeUndefined()
+})
+
+test('an answer the store took and did not keep is read back, said as not recorded, and written to no decisions line', KIT, async ($, on) => {
+  const w = await app($, on)
+  const call = await due($, w)
+  const before = w.decisions().length
+  w.ctl.answer = 'Build the deeper fix'
+  w.ctl.setLost = true
+  const r = await ask($, call)
+  expect(said(r)).toContain(`${FAILED}record Dan's answer on t1 (the store did not keep it: read back, the question holds no such answer), so his choice of Build the deeper fix is not recorded`)
+  expect(said(r)).toContain('Dan chose Build the deeper fix, and it is not recorded.')
+  expect(w.decisions().length).toBe(before)
+  w.ctl.setLost = false
+  expect((await ask($, call)).deny).toBeUndefined()
+  expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'deeper' } })
+})
+
+test('a source that names no question the guard owes is refused with the questions that wait in this repository and the call for each', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const r = await ask($, { questions: [{ question: 'Which?', header: 'Which', options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }], multiSelect: false }], metadata: { source: 'bigger-is-better-owed:' } })
+  expect(r.deny).toContain('This source names no question the bigger is better guard owes Dan.')
+  const call = callIn(r.deny ?? '', 't1')
+  expect(JSON.stringify(call.questions)).toContain('The guard has not seen the urgent patch for hotfix-signin in app merge.')
+  // A waiting question is Dan's to settle early: asked, his answer closes it.
+  w.ctl.answer = 'Leave it at the patch'
+  expect((await ask($, call)).deny).toBeUndefined()
+  expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'patch' } })
+  expect((await ask($, { ...call, metadata: { source: 'bigger-is-better-owed:nothing-here' } })).deny).toContain('No question waits on Dan in this repository.')
+})
+
+test("a picker that is not the guard's passes the hook as it was sent, and the offer's own picker is still the offer feature's", KIT, async ($, on) => {
+  const w = await app($, on)
+  const deploy = { questions: [{ question: 'Deploy now?', header: 'Deploy', options: [{ label: 'Yes', description: 'a' }, { label: 'No', description: 'b' }], multiSelect: false }], metadata: { source: 'area-check:c1' } }
+  w.ctl.answer = 'Yes'
+  expect((await ask($, deploy)).deny).toBeUndefined()
+  expect(w.asked.at(-1)).toEqual(deploy)
+  await answered($, w, 'o1')
+  expect(kinds(w.decisions())).toEqual(['offered', 'picked'])
+})
+
+// ---- Release ----
+
+/** Dan away, an offer made and still waiting on him, on a branch naming issue 12. */
+const awayWith = async ($: T$, on: Parameters<typeof treeWorld>[1], input: object = TWO) => {
+  const w = await app($, on, '12-faster-report', [12])
+  w.tctl.place = 'away'
+  expect((await offer($, input, 'o1')).deny).toBeUndefined()
+  return w
+}
+
+test('a release with no stored offer is refused, and nothing is written', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on, '12-faster-report', [12])
+  w.tctl.place = 'away'
+  const r = await tool($, RELEASE, { offer: 'o9', path: FILE })
+  expect(r.deny).toContain('No offer is stored under o9. A job is released only once its offer is stored: make the offer with mcp__bigger-is-better__offer first.')
+  expect(passesKept(w)).toEqual([])
+  expect(owedKept(w)).toEqual([])
+  expect(w.events().filter(e => e.kind === 'release-refused').map(e => e.why)).toEqual(['unknown-offer'])
+  expect(kinds(w.decisions())).toEqual([])
+})
+
+test('R9: away, a stored offer is released as asked: its own kind of pass and record, never a pick, with the bigger version kept as a question', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await awayWith($, on)
+  const r = await tool($, RELEASE, { offer: 'o1', path: FILE })
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('build the version Dan asked for (Cache the report query for ten minutes) and nothing of the bigger one')
+  expect(passesKept(w)).toHaveLength(1)
+  expect(passesKept(w)[0]).toMatchObject({ kind: 'released', from: 'tool', subject: `${APP}@12-faster-report`, lasting: true, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen' })
+  expect(passesKept(w)[0]?.picked).toBeUndefined()
+  expect(owedKept(w)[0]).toMatchObject({ kind: 'released', offer: 'o1', absent: 'away', due: { by: 'released' }, asked: 'Cache the report query for ten minutes.', bigger: 'Precompute the report nightly and serve it from a table.' })
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect(kinds(w.decisions())).toEqual(['offered', 'owed', 'released'])
+  expect(w.decisions()[2]).toMatchObject({ offer: 'o1', owed: 't1', absent: 'away', read: 'scope modes says Dan is away', kindOfWork: 'number goal', whatItIsFor: 'internal tool screen' })
+  expect(w.logs).toEqual([
+    'Built as asked while you are away, with no pick of yours: Cache the report query for ten minutes. For 12-faster-report in app, offer o1. The bigger version waits as a question for your return.',
+  ])
+})
+
+test('a release names why nobody could answer: asleep before away, and a headless session before either', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await awayWith($, on)
+  w.tctl.asleep = true
+  await tool($, RELEASE, { offer: 'o1', path: FILE })
+  expect(owedKept(w)[0]).toMatchObject({ absent: 'asleep' })
+  expect(w.decisions().at(-1)).toMatchObject({ absent: 'asleep', read: 'scope modes says the Mac is asleep' })
+  expect(w.logs.at(-1)).toContain('Built as asked while you are asleep, with no pick of yours')
+})
+test('a headless session releases with nobody at the prompt, scope modes loaded or not', KIT, async ($, on) => {
+  const w = await app($, on, '12-faster-report', [12], false)
+  await offer($, TWO, 'o1')
+  expect((await tool($, RELEASE, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect(owedKept(w)[0]).toMatchObject({ absent: 'headless', headless: true })
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'released', absent: 'headless', read: "the session start's interactive flag" })
+  expect(w.logs.at(-1)).toContain('Built as asked with nobody at the prompt, with no pick of yours')
+})
+
+test('with Dan at the prompt nothing is released: he is asked, and scope modes not loaded reads as at the prompt', KIT, async ($, on) => {
+  const w = await app($, on, '12-faster-report', [12])
+  await offer($, TWO, 'o1')
+  const r = await tool($, RELEASE, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain('Dan is at the prompt, so nothing is released')
+  expect(passesKept(w)).toEqual([])
+  expect(owedKept(w)).toEqual([])
+  expect(w.events().filter(e => e.kind === 'release-refused').map(e => e.why)).toEqual(['at-the-prompt'])
+})
+
+test('an offer Dan answered, one he closed, one of another session and a subagent release nothing', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on, '12-faster-report', [12])
+  await answered($, w, 'o1')
+  await answered($, w, 'o2', NONE, 'Look for a bigger version')
+  w.tctl.session = 's0'
+  await offer($, TWO, 'o3')
+  w.tctl.session = undefined
+  await offer($, TWO, 'o4')
+  w.tctl.place = 'away'
+  expect((await tool($, RELEASE, { offer: 'o1', path: FILE })).deny).toContain('Offer o1 was already answered by Dan, so there is nothing to release: claim it with mcp__bigger-is-better__claim')
+  expect((await tool($, RELEASE, { offer: 'o2', path: FILE })).deny).toContain('Offer o2 was closed with no pick')
+  expect((await tool($, RELEASE, { offer: 'o3', path: FILE })).deny).toContain('Offer o3 was made in another session')
+  expect((await tool($, RELEASE, { offer: 'o4', path: FILE }, { agentId: 'a1' })).deny).toContain('Only the main session releases a job.')
+  expect((await tool($, RELEASE, { offer: 'o4', path: 'src/x.ts' })).deny).toContain('"path" must be the absolute path')
+  expect(passesKept(w)).toEqual([])
+  expect(owedKept(w)).toEqual([])
+  expect(w.events().filter(e => e.kind === 'release-refused').map(e => e.why)).toEqual(['answered', 'declined', 'another-session', 'subagent', 'input'])
+})
+
+test('a release whose question cannot be kept passes nothing: the stored question comes before the pass', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await awayWith($, on)
+  w.tctl.lost = 'owed:'
+  const r = await tool($, RELEASE, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the question this release owes Dan`)
+  expect(passesKept(w)).toEqual([])
+  expect(kinds(w.decisions())).toEqual(['offered'])
+})
+
+test('R9: a stored offer from an ended session is listed at the next session start once Dan is back, and not while he is away or nobody is at the prompt', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await awayWith($, on)
+  await tool($, RELEASE, { offer: 'o1', path: FILE })
+  const logged = w.logs.length
+  await w.clock.advance(9 * HOUR)
+  await again($, w, 's2')
+  expect(w.logs).toHaveLength(logged)
+  await again($, w, 's3', false)
+  expect(w.logs).toHaveLength(logged)
+  w.tctl.place = undefined
+  await again($, w, 's4')
+  expect(w.logs.slice(logged)).toEqual([
+    'The bigger is better guard has 1 question waiting on you in app: what was built as asked while you were away for 12-faster-report in app (made 9 hours ago). The session asks at the end of its first turn.',
+  ])
+  expect(w.events().filter(e => e.kind === 'owed-listed').map(e => [e.due, e.waiting, e.said])).toEqual([[1, 0, false], [1, 0, false], [1, 0, true]])
+  const call = callIn((await end($, w)).block ?? '', 't1')
+  expect(call.questions).toEqual([{ question: RETURN_QUESTION, header: 'On return', options: RETURN_OPTIONS, multiSelect: false }])
+})
+
+test('R9: on his return Dan keeping what was built, or choosing the bigger one next, is its own kind of record and never a pick', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await awayWith($, on)
+  await tool($, RELEASE, { offer: 'o1', path: FILE })
+  w.tctl.place = undefined
+  const call = callIn((await end($, w)).block ?? '', 't1')
+  w.ctl.answer = 'Build the bigger one next'
+  const r = await ask($, call)
+  expect(said(r)).toContain(
+    'Dan chose Build the bigger one next (Precompute the report nightly and serve it from a table). It is a new job, and this answer is no pick the claim tool reads: make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change. Recorded on t1.',
+  )
+  expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'bigger' } })
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owedKind: 'released', chose: 'bigger', offer: 'o1' })
+  expect(kinds(w.decisions())).not.toContain('picked')
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect((await end($, w)).block).toBeUndefined()
+})
+
+test('keeping what was built closes the question', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await awayWith($, on)
+  await tool($, RELEASE, { offer: 'o1', path: FILE })
+  w.tctl.place = undefined
+  w.ctl.answer = 'Keep what was built'
+  const r = await ask($, callIn((await end($, w)).block ?? '', 't1'))
+  expect(said(r)).toContain('Dan chose Keep what was built: the bigger version is not built. Recorded on t1.')
+  expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'keep' } })
+  expect(kinds(w.decisions())).not.toContain('picked')
+})
+
+test('a released offer of no bigger version asks whether to keep it or look for a bigger one', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await awayWith($, on, NONE)
+  await tool($, RELEASE, { offer: 'o1', path: FILE })
+  w.tctl.place = undefined
+  const call = callIn((await end($, w)).block ?? '', 't1')
+  expect(call.questions).toEqual([
+    {
+      question: [
+        'Built as asked while you were away, for 12-faster-report in app:',
+        'Retry the nightly export once when the file server refuses it.',
+        'No bigger version was offered: one retry covers every refusal in 90 days of the export log, all of which cleared within a minute.',
+        'Keep what was built, or look for a bigger version?',
+      ].join('\n'),
+      header: 'On return',
+      options: [
+        { label: 'Keep what was built', description: 'Nothing more is built. The question is closed.' },
+        { label: 'Look for a bigger version', description: 'A new job: the session works one out and offers it to you.' },
+      ],
+      multiSelect: false,
+    },
+  ])
+  w.ctl.answer = 'Look for a bigger version'
+  expect(said(await ask($, call))).toContain('Dan chose Look for a bigger version: he does not accept that there is none.')
+  expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'look-again' } })
+})
+
+// ---- What the store keeps of a question ----
+
+test('an answered question is removed from the store once it is as old as the store keeps things, and an unanswered one never is', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await awayWith($, on)
+  await tool($, RELEASE, { offer: 'o1', path: FILE })
+  await w.clock.advance((KEEP_DAYS + 30) * DAY)
+  await again($, w, 's2')
+  expect(owedKept(w)).toHaveLength(1)
+  w.tctl.place = undefined
+  w.ctl.answer = 'Keep what was built'
+  await ask($, callIn((await end($, w)).block ?? '', 't1'))
+  await w.clock.advance((KEEP_DAYS - 1) * DAY)
+  await again($, w, 's3')
+  expect(owedKept(w)).toHaveLength(1)
+  await w.clock.advance(2 * DAY)
+  await again($, w, 's4')
+  expect(owedKept(w)).toEqual([])
+  expect(w.events().filter(e => e.kind === 'owed-removed')).toHaveLength(1)
+  expect(w.decisions().some(l => l.kind === 'owed-answered')).toBe(true)
+})
+
+test('a stored question is read by the format that wrote it, field by field, and one that does not read is the guard’s own failure, said, with the others still listed'.replace('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  await end($, w)
+  const good = owedKept(w)[0] as Record<string, unknown>
+  expect(readOwed('t1', good)).toMatchObject({ owed: { id: 't1', kind: 'urgent' } })
+  for (const [change, why] of [
+    [{ v: 2 }, 'it was written under format 2, and this version of the guard reads only format 1, 3'],
+    [{ v: undefined }, 'it names no format it was written under'],
+    [{ id: 't9' }, 'it is kept under another id than its own'],
+    [{ kind: 'pick' }, 'its kind is none a question has'],
+    [{ broken: undefined }, 'it is an urgent patch and does not say what was broken'],
+    [{ subject: 7 }, 'it does not say what it is about'],
+    [{ at: 'yesterday' }, 'it does not say when it was written'],
+    [{ due: { at: good.at, by: 'the session said so' } }, 'it is marked due and its record of that does not read'],
+    [{ answer: { at: good.at, session: 's1', chose: 'bigger' } }, 'it holds an answer its question does not offer'],
+  ] as const)
+    expect(readOwed('t1', { ...good, ...change })).toEqual({ unread: why })
+  w.store['owed:t2'] = { ...good, id: 't2', kind: 'pick' }
+  await again($, w, 's2')
+  expect(w.logs.some(l => l.startsWith(`${FAILED}read 1 of the questions it owes Dan`))).toBe(true)
+  expect(w.logs.at(-1)).toContain('has 1 question waiting on you in app')
+})
+
+// ---- The question's hook failing outside its own handling ----
+
+type Catch = ($: unknown, e: unknown, next: unknown) => unknown
+const askCatch = (): Catch => {
+  let caught: Catch | undefined
+  const record = (name: string, matcher: unknown) => ({
+    catch: (c: Catch) => void (name === 'tool.call' && (matcher as { tool?: string } | undefined)?.tool === 'AskUserQuestion' && (caught = c)),
+  })
+  owedFeature(record as never, () => {})
+  if (caught === undefined) throw new Error("the owed feature registered no catch on the question's hook")
+  return caught
+}
+const cutNext = (called: boolean, settled?: unknown, kind = 'error') => {
+  const next = Object.assign(async () => ((next.times += 1), settled), { called, times: 0, error: { kind, message: 'the hook was cut here' } })
+  return next
+}
+const AT = iso(T0)
+const DUE = { v: 1, id: 't1', kind: 'urgent', subject: `${APP}@hotfix-signin`, main: APP, branch: 'hotfix-signin', lasting: false, shown: 'hotfix-signin in app', at: AT, session: 's1', headless: false, broken: BROKEN, due: { at: AT, by: 'merged', pr: 31 } }
+const OWN = { tool: 'AskUserQuestion', tool_use_id: 'q1', questions: [{ question: MERGED_QUESTION, header: 'Deeper fix', options: PATCH_OPTIONS, multiSelect: false }], metadata: { source: 'bigger-is-better-owed:t1' } }
+const dialogSaid = (label: string) => ({ result: { questions: [{ question: MERGED_QUESTION }], answers: { [MERGED_QUESTION]: label } } })
+const context = (r: unknown) => ((r as { context?: string[] }).context ?? []).join(' ')
+
+test("a picker that is not the guard's question, whose hook was cut, is answered nothing by the catch, the offer's own picker included", async () => {
+  const w = engine()
+  for (const metadata of [{ source: 'area-check:c1' }, { source: 'bigger-is-better:o1' }, { source: 'bigger-is-better-owed' }, { source: 7 }, undefined]) {
+    const next = cutNext(false)
+    expect(await askCatch()(w.$, { ...OWN, metadata }, next)).toBeUndefined()
+    expect(next.times).toBe(0)
+  }
+  expect(w.logs).toEqual([])
+})
+
+test("the guard's own question, whose hook was cut before it passed the call on, is refused in the guard's name and Dan is not asked", async () => {
+  const w = engine({ 'owed:t1': DUE })
+  const next = cutNext(false)
+  expect(await askCatch()(w.$, OWN, next)).toEqual({
+    deny: 'Blocked: the bigger is better guard could not check this call (it failed), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.',
+  })
+  expect(next.times).toBe(0)
+})
+
+test('R13: a hook cut after Dan answered and before his answer was stored says it is not recorded, to him and to the session, and to ask again', async () => {
+  const w = engine({ 'owed:t1': DUE })
+  const r = await askCatch()(w.$, OWN, cutNext(true, dialogSaid('Build the deeper fix'), 'timeout'))
+  expect((r as { result: unknown }).result).toEqual(dialogSaid('Build the deeper fix').result)
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toContain(`${FAILED}record Dan's answer on t1 (it ran out of time), so his answer is not recorded`)
+  expect(context(r)).toContain('Start nothing on the strength of this answer. Tell Dan so in one line, then ask him again with the same call.')
+  expect(w.events().map(e => [e.kind, e.why])).toEqual([['owed-unanswered', 'hook-cut']])
+  expect(w.store['owed:t1']).toEqual(DUE)
+})
+
+test('R15: a hook cut after his answer was stored says the answer stands, and one that disagrees with the store names both', async () => {
+  const stored = { ...DUE, answer: { at: AT, session: 's1', chose: 'deeper' } }
+  const w = engine({ 'owed:t1': stored })
+  // The cut can land between the store and the decisions file, so a line the stored answer lacks is written here, once.
+  const same = await askCatch()(w.$, OWN, cutNext(true, dialogSaid('Build the deeper fix')))
+  expect(context(same)).toContain("his answer stands in the guard's store and its decisions.jsonl line, which was missing, is now written")
+  expect(context(same)).toContain('Dan chose Build the deeper fix.')
+  expect(w.decisions().map(l => [l.kind, l.owed, l.chose])).toEqual([['owed-answered', 't1', 'deeper']])
+  const again = await askCatch()(w.$, OWN, cutNext(true, dialogSaid('Build the deeper fix')))
+  expect(context(again)).toContain('his answer was recorded before that')
+  expect(w.decisions()).toHaveLength(1)
+  const other = await askCatch()(w.$, OWN, cutNext(true, dialogSaid('Leave it at the patch')))
+  expect(context(other)).toContain('the store holds Build the deeper fix for t1, and this dialog answered Leave it at the patch')
+  w.ctl.getFails = true
+  const unread = await askCatch()(w.$, OWN, cutNext(true, dialogSaid('Build the deeper fix')))
+  expect(context(unread)).toContain('whether his answer is recorded is not known')
+})
