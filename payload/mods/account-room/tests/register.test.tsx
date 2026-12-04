@@ -949,6 +949,50 @@ test('rate limits that cannot be read are said once in the transcript, not taken
   expect(transcript.filter(l => /this session's rate limits could not be read, so its figures are not recorded: \S/.test(l))).toHaveLength(1)
 })
 
+const NOT_SHOWN = /^Account room: Claude Code handed this session a limit it does not show yet: /
+
+test('a limit of a kind the card does not place is said once per session in the transcript, not once per reading (#4404)', withKit, async ($, on) => {
+  const { clock, transcript } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home' }) } })
+  await start($, clock)
+  const example = { kind: 'seven_day_example', percentUsed: 41.6, resetsAt: iso(T0 + 4 * DAY + HOUR) }
+  await measure($, clock, [...limits(20, 30), example])
+  await measure($, clock, [...limits(21, 31), { ...example, percentUsed: 44 }])
+  expect(transcript.filter(l => NOT_SHOWN.test(l))).toEqual(['Account room: Claude Code handed this session a limit it does not show yet: seven_day_example, 42% used, resets Thu 9 AM.'])
+})
+
+test('a second kind the card does not place is said too, each once (#4404)', withKit, async ($, on) => {
+  const { clock, transcript } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home' }) } })
+  await start($, clock)
+  await measure($, clock, [...limits(20, 30), { kind: 'seven_day_example', percentUsed: 10, resetsAt: iso(T0 + DAY) }])
+  await measure($, clock, [...limits(21, 31), { kind: 'seven_day_example', percentUsed: 11, resetsAt: iso(T0 + DAY) }, { kind: 'spend_limit', percentUsed: 3 }])
+  expect(transcript.filter(l => NOT_SHOWN.test(l))).toEqual([
+    'Account room: Claude Code handed this session a limit it does not show yet: seven_day_example, 10% used, resets Mon 8 AM.',
+    'Account room: Claude Code handed this session a limit it does not show yet: spend_limit, 3% used, with no reset time given.',
+  ])
+})
+
+test('the 5 hour and week limits are placed exactly as before and say nothing, beside a limit the card does not place (#4404)', withKit, async ($, on) => {
+  const { w, clock, transcript } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home' }) } })
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await measure($, clock, [...limits(96, 50), { kind: 'seven_day_example', percentUsed: 99, resetsAt: iso(T0 + DAY) }])
+  const reading = savedIn(w).accounts[await accountKey('acct-home', 'org-1')]?.reading
+  expect(reading?.five).toEqual({ used: 96, resetsAt: T0 + 3 * HOUR })
+  expect(reading?.week).toEqual({ used: 50, resetsAt: T0 + 4 * DAY })
+  expect(reading && 'fable' in reading).toBe(false)
+  // The card is raised by the 5 hour limit alone, as it was before; the other limit adds nothing to it.
+  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 11 AM")
+  expect(transcript.filter(l => NOT_SHOWN.test(l))).toEqual(['Account room: Claude Code handed this session a limit it does not show yet: seven_day_example, 99% used, resets Mon 8 AM.'])
+  await ui.unmount()
+})
+
+test('a limit whose kind is not a string or whose share is not a finite number is skipped without a word, as before (#4404)', withKit, async ($, on) => {
+  const { clock, transcript } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home' }) } })
+  await start($, clock)
+  await measure($, clock, [...limits(20, 30), { kind: 7, percentUsed: 10 }, { kind: 'seven_day_example', percentUsed: null }, { kind: 'spend_limit', percentUsed: 'ten' }])
+  expect(transcript.filter(l => NOT_SHOWN.test(l))).toEqual([])
+})
+
 // The limits Claude Code holds as a session starts were reported before the session looked at which
 // account it is on, so no figure is read from them (R25, #3979).
 test('a session start files none of the limits Claude Code already holds, and shows no card from them (R25)', withKit, async ($, on) => {

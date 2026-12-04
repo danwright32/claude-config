@@ -1,5 +1,5 @@
 import type { AccountRoomLimit, AccountRoomPhase, AccountRoomReading, AccountRoomStop } from '../types/index.d.ts'
-import { WINDOWS, effective, hasRoom, judgment, nameOf, showing } from './board.ts'
+import { WINDOWS, effective, hasRoom, judgment, nameOf, showing, shownOf } from './board.ts'
 import type { WindowKey } from './board.ts'
 
 // The account room's judgments (#659), pure so each is tested on its own. Behaviour is the spec
@@ -32,17 +32,38 @@ export type Account = { id: string; email: string; org: string; nickname?: strin
 /** One rate limit window as the engine reports it (SessionRateLimit). */
 export type Window = { kind: string; percentUsed: number; resetsAt?: string }
 
+/** A window with a kind and a figure, as both the reading and the not shown limits require. */
+const readable = (w: Window): boolean => typeof w.kind === 'string' && typeof w.percentUsed === 'number' && Number.isFinite(w.percentUsed)
+const placeOf = (kind: string): Which | undefined => (Object.prototype.hasOwnProperty.call(KIND, kind) ? KIND[kind] : undefined)
+const resetOf = (w: Window): number | null => {
+  const at = w.resetsAt === undefined ? NaN : Date.parse(w.resetsAt)
+  return Number.isFinite(at) ? at : null
+}
+
 /** The engine's windows as a reading; undefined when it reported neither subscription limit. */
 export const fromRateLimits = (windows: readonly Window[], now: number): Reading | undefined => {
   const r: Reading = { takenAt: now }
   for (const w of windows) {
-    const which = Object.prototype.hasOwnProperty.call(KIND, w.kind) ? KIND[w.kind] : undefined
-    if (!which || typeof w.percentUsed !== 'number' || !Number.isFinite(w.percentUsed)) continue
-    const at = w.resetsAt === undefined ? NaN : Date.parse(w.resetsAt)
-    r[which] = { used: w.percentUsed, resetsAt: Number.isFinite(at) ? at : null }
+    const which = readable(w) ? placeOf(w.kind) : undefined
+    if (!which) continue
+    r[which] = { used: w.percentUsed, resetsAt: resetOf(w) }
   }
   return WINDOWS.some(w => r[w]) ? r : undefined
 }
+
+/** A limit the engine handed over whose kind the card has no place for. */
+export type NotShown = { kind: string; used: number; resetsAt: number | null }
+
+/**
+ * Every readable window whose kind the reading does not place, in the order given, so none is
+ * dropped without a word (#4404).
+ */
+export const notShown = (windows: readonly Window[]): NotShown[] =>
+  windows.filter(w => readable(w) && placeOf(w.kind) === undefined).map(w => ({ kind: w.kind, used: w.percentUsed, resetsAt: resetOf(w) }))
+
+/** The one line said of a limit not shown: its kind exactly as given, its share used and its reset. */
+export const notShownLine = (l: NotShown, now: number, offset: Offset): string =>
+  `Account room: Claude Code handed this session a limit it does not show yet: ${l.kind}, ${shownOf(l.used)}% used, ${l.resetsAt === null ? 'with no reset time given' : `resets ${clockText(l.resetsAt, now, offset)}`}.`
 
 /** Which limits of this account's own reading have reached the trigger. */
 export const triggered = (r: Reading | undefined, now: number): Which[] =>

@@ -8,7 +8,7 @@ import { readEveryMac, writeMacFile } from './readings-io.ts'
 import type { ReadingsIo } from './readings-io.ts'
 import { accountMoved, expire, holding, loopEnded, noLoops, replyArrived, requestAhead } from './replies.ts'
 import type { Loops } from './replies.ts'
-import { card, fromRateLimits, nameOf, triggered, verdict } from './room.ts'
+import { card, fromRateLimits, nameOf, notShown, notShownLine, triggered, verdict } from './room.ts'
 import type { Account, Offset, Reading, Unavailable, Unsaved, Verdict } from './room.ts'
 import { isShown } from './board.ts'
 import { accountKey, combine, hiddenPath, isWorthWriting, merge, mergeNicknames, moved, nicknameRefusal, nicknamesPath, parseHidden, parseNicknames, serializeNicknames, withAccount, withName, withSighting } from './store.ts'
@@ -733,6 +733,25 @@ const afterStart = async ($: EngineInterface, s: AccountRoomSession) => {
 }
 
 /**
+ * Says once per session, by kind, each limit Claude Code handed over that the card has no place
+ * for. The time zone is read only for a kind not yet said, so a known set costs no process.
+ */
+const sayNotShown = async ($: EngineInterface, windows: Parameters<typeof fromRateLimits>[0], now: number) => {
+  for (const l of notShown(windows)) {
+    const key = `not-shown:${l.kind}`
+    if (noted.has(key)) continue
+    const at = l.resetsAt
+    if (at === null) {
+      once($, key, notShownLine(l, now, null))
+      continue
+    }
+    const offAt = await offsetOf($, at)
+    const offNow = await offsetOf($)
+    once($, key, notShownLine(l, now, x => (x === at ? offAt : offNow)))
+  }
+}
+
+/**
  * One thing heard of a loop (the main conversation, or a subagent by its id), in its turn: a
  * request about to go at a turn's start ('first') or after a tool's result ('next'), a reply row
  * ('row'), or the turn's end ('end'). At each step the limits Claude Code holds are read once:
@@ -760,6 +779,8 @@ const hear = ($: EngineInterface, kind: 'first' | 'next' | 'row' | 'end', agentI
       once($, 'usage', `Account room: this session's rate limits could not be read, so its figures are not recorded: ${message(err)}`)
       return
     }
+    // A fault here must not cost the figures that follow, so it is said and the step goes on.
+    await sayNotShown($, windows, now).catch(err => once($, 'not-shown-failed', `Account room: a limit this session was handed that the card does not show could not be named: ${message(err)}`))
     if (kind !== 'end') loops = holding(loops, loop, tick, fromRateLimits(windows, now) ?? null)
     if (!step.take) return
     const reading = fromRateLimits(windows, step.take.at)
