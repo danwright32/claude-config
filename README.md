@@ -3804,50 +3804,73 @@ each from a record it does not write:
   branch it reviews (over 14 days of one Mac's records, 354 of 1,669 calls had "review" in their
   description, builders of review work among them), so a reviewer's brief carries a line of its
   own, `REVIEWS BRANCH: <branch>`, and `lib/review-agents.py` reads only that, from the session's
-  own transcript. The line is written by a model, so it is read past the marks one puts around it:
-  letter case, backticks, quotes, bold marks, a list or quote mark in front, a full stop after the
-  branch, `origin/` or `refs/heads/` in front of it. An agent with no result yet, or launched in
-  the background with no notice shown, is STILL RUNNING. One whose notice is queued and not yet
-  shown to the session is FINDINGS UNREAD, which for an agent means only that: a report shown and
-  not acted on holds nothing. One that ran in the foreground, whose notice was shown, or that a
-  `TaskStop` stopped, holds nothing. The stop names the agent's id, or the id of its `Agent` call,
-  which also ends a call the record holds no result for and a launch in a shape the reader does
-  not know. Each refusal names the id to stop.
+  own transcript. A line is an attempt at that line only where it BEGINS with the label. It is
+  written by a model, so it is read past the marks one puts around it: letter case, backticks,
+  quotes, bold marks, a list, quote or heading mark in front, a full stop after the branch,
+  `origin/` or `refs/heads/` in front of it, and a near form of the label's first word (`REVIEW
+  BRANCH`, `REVIEWING BRANCH`, `REVIEWS_BRANCH`). The words anywhere else in a line are prose about
+  the line, or ordinary English, and are not read, with one exception that can only ever hold one
+  branch: `REVIEWS BRANCH` in capitals, a colon and a name inside a sentence is read as a review
+  of that name. An agent with no result yet, or launched in the background with no notice shown,
+  is STILL RUNNING. One whose notice is queued and not yet shown to the session is FINDINGS
+  UNREAD, which for an agent means only that: a report shown and not acted on holds nothing. One
+  that ran in the foreground, whose notice was shown, or that a `TaskStop` ended, holds nothing.
+  A stop is read from `TaskStop`'s answer, never from the call alone: the stop names the agent's
+  id, and the answer must say that it stopped the agent, or that no task by that id is there or
+  running in this session (the agent is over, or was lost with a restarted session). A `TaskStop`
+  a hook refused, or one not yet answered, ends nothing. `TaskStop` takes a task's id and never a
+  call's (measured 2026-12-04: naming a running task's own tool use id was answered "No task
+  found with ID"), so a call the record holds no agent id for, one with no result line or a
+  launch in a shape the reader does not know that names none, is ended by nothing a session can
+  call: it ends when its result or its report is written to the record, and where neither ever
+  will be the refusal says the one way left, which is Dan opening the pull request from a new
+  session. Each refusal names the id to stop, or says that there is none.
 
 Which branch: the pull request's own, never the folder's. `--head` is resolved in a checkout of the
 repository the command names (`mt_review_checkout`, the merge gate's lookup), and with no `--head`
-the folder's branch is the one. A `gh pr create` that only prints (`--help`, `-h` or `--dry-run`
-standing as a flag of its own) opens nothing and passes before any review is asked or started. The
-same word standing where gh hands it to another flag as its value (`--title --help`), or switched
-off (`--dry-run=false`), is read as the opening it is.
+the folder's branch is the one. `gh` is read in any letter case, since the file system a Mac ships
+with runs gh for `GH` and `Gh` too. A `gh pr create` that only prints (`--help`, `-h` or
+`--dry-run` standing as a flag of its own, where no flag before it could take it as a value) opens
+nothing and passes before any review is asked or started. The same word standing where gh hands it
+to another flag as its value (`--title --help`), switched off (`--dry-run=false`), written with a
+value or in a cluster (`--dry-run=true`, `-dh`), after a bare `--`, or in a call any word of which
+the shell expands first (`$X --dry-run`), is read as an opening, the reading that holds more.
 
 What it cannot read it refuses as RECORD NOT READ, never as one of the two cases: a payload naming
 no transcript or carrying no id for the call, a transcript that cannot be opened, that does not
 hold the call being judged (an empty file, or another session's record; a subagent's call is
 looked for in the agent's own record beside it, and a call not yet written is waited for, about a
 second and a half), or that holds a declared review on a line that will not parse, an agent not
-yet reported whose brief holds the words REVIEWS BRANCH on a line that names no one branch (words
-after the branch, the words inside a sentence, no colon), a launch in a shape it does not know, a
-repository with no checkout on this Mac, a branch that checkout does not hold, git missing, two
-openings in one command, a library missing beside it. With a library or both of jq and python3
-missing it refuses only a command whose own text holds gh as a word and then pr, so the command
-that repairs the install (`claude-sync pull`) is never refused. STILL RUNNING and FINDINGS UNREAD
-say what to do next in the command's own words; RECORD NOT READ says what could not be read, and
-the next step where there is one. There is no override: an agent that will never report, because
-the session was restarted under it, is ended with `TaskStop`, which the hook then reads as
-stopped.
+yet reported whose brief has a line that begins with the label and names no one branch (words
+after the branch, a placeholder in angle brackets, no colon), a launch in a shape it does not
+know, a repository with no checkout on this Mac, a branch that checkout does not hold (where the
+command wrote it as something the shell expands, the refusal says to write the name out), git
+missing, two openings in one command, a library missing beside it. With a library or both of jq
+and python3 missing it refuses only a command whose own text holds gh as a word and then pr, so
+the command that repairs the install (`claude-sync pull`) is never refused; that refusal is of
+"this command", since it cannot tell whether the command opens a pull request, and `gh pr view`
+is refused by it too. STILL RUNNING and FINDINGS UNREAD say what to do next in the command's own
+words; RECORD NOT READ says what could not be read, and the next step where there is one. There
+is no override: an agent that will never report, because the session was restarted under it, is
+ended with a `TaskStop` naming its agent id, read from the answer as above.
 
-It leaves every other command at its first test, before any library is loaded: a payload that does
-not hold gh as a word of its own with pr after it. The letters alone would decide nothing, since
-every payload names the session's record, under a home folder whose name can hold gh, then a
-folder named projects.
+A payload that does not hold gh as a word of its own with pr after it leaves at the first test,
+before any library is loaded, which is nearly every command. One that does hold them (`gh pr
+view`, a command quoting those words) goes on to the libraries and is let go by the shared
+reading, and a payload holding a backslash and line break, which can split a word in two, is
+never answered at the first test. The letters alone would decide nothing, since every payload
+names the session's record, under a home folder whose name can hold gh, then a folder named
+projects. The first test is one pass over the payload, whatever its size.
 
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
 (`STILL RUNNING`, `FINDINGS UNREAD`, `RECORD NOT READ`, two joined by a comma), the repository as
-GitHub names it, the branch, the head. No word of the command and no path. The line is written
-after the refusal is printed, in a shell of its own with every error dropped, so a write that
-fails changes neither the answer nor the exit. Past 2 MB the file is set aside as
+GitHub names it, the branch, the head. Only what resolved is written: the repository once a
+checkout of it was found, the branch and its head once the branch was found there, and a dash
+before that, so a word of the command that named nothing is never written, and no path. The line
+is written after the refusal is printed, in a shell of its own with every error dropped, and the
+write is stopped after 5 seconds if it has not returned, so a write that fails or hangs changes
+neither the answer nor the exit. Past 2 MB the file is set aside as
 `pr-opening-refusals.tsv.1`, replacing the one before, and a new one begun, so the two together
 stay under 4 MB (a line is about 125 bytes, so each file holds about 16,000 refusals). A refusal
 made before the command could be read (the hook's time limit, a payload no reader takes) leaves
@@ -3859,7 +3882,10 @@ after it reported, findings that were shown and not fixed, and the session's own
 diff, which has no running state. Nor an opening the shared reader `ps_is_gh_pr_create` does not
 read as one, which no gate that reads an opening sees: gh or one of its words held in a variable
 or made by a command substitution, a backslash inside the word gh, `gh api` or curl writing to the
-pulls endpoint, `hub pull-request`, a script or another program that runs gh, a gh alias. Tests:
+pulls endpoint, `hub pull-request`, a script or another program that runs gh, a gh alias. One
+cost of reading `GH` as gh: a word of the command that is itself gh in another letter case is
+read as `gh` wherever it stands, so a branch named exactly `GH` after `--head` is read as `gh`
+and refused when the checkout holds no such branch. Tests:
 `payload/hooks/test-review-before-pr-gate.sh`.
 
 How often it would have held on a Mac's own history is counted by
@@ -3869,8 +3895,10 @@ what `ps_is_gh_pr_create` reads as one, its branch is what `lib/pr-opening.sh` r
 the guard calls), and a review agent's state is what `lib/review-agents.py` reads from the record
 up to that opening. Before any record is read, records the script writes itself, with known
 answers, go through the same counting, and one wrong count stops the run. It counts the declared
-reviews the guard reads, which are zero by construction over history older than the line, and as
-an upper bound the agents with the word review in their description. For an agent still running at
+reviews the guard reads, which are zero by construction over history older than the line, the
+briefs that hold the label's words anywhere with how many of them the guard reads no review from
+(the words are prose there), and as an upper bound the agents with the word review in their
+description. For an agent still running at
 an opening it says whether it reported later, was stopped, or did neither by the end of the
 record, which is how an agent lost with a restarted session reads. The lessons review's state at a
 past opening is recorded nowhere and is not counted from records. What the guard itself refused
