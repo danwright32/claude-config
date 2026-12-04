@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Tests for tools/review-before-pr-count.py: how often the guard on opening a pull request would
+# have held, counted over a Mac's session records with the guard's own reading (claude-config#4358).
+# What is held here: the planted rows gate every read of a record, the count prints counts and
+# fixed labels and never a word from a record, it changes nothing it reads, and it reads only what
+# the guard would (a main session's record, inside the days asked for).
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TOOL="$DIR/review-before-pr-count.py"
+HOOKS="$DIR/../payload/hooks"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/review-before-pr-count-test.XXXXXXXX")" || exit 1
+case "${WORK%/}" in ''|/|"${HOME%/}") echo "refusing to run: throwaway directory came back as '$WORK'" >&2; exit 2 ;; esac
+trap 'rm -rf "$WORK"' EXIT
+pass=0; fail=0
+ok(){ pass=$((pass + 1)); }
+bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
+check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:1500}"; fi; }
+check_not(){ if [[ "$3" == *"$2"* ]]; then bad "$1"; echo "  expected not to contain: $2"; else ok; fi; }
+check_eq(){ if [[ "$2" == "$3" ]]; then ok; else bad "$1"; echo "  expected: $2"; echo "  actual:   ${3:0:400}"; fi; }
+# The number printed in front of one label, or nothing.
+count_of(){ awk -v want="$2" '{ label = $0; sub(/^ *[0-9]+  /, "", label); if (label == want) print $1 }' <<< "$1"; }
+
+# --- a records folder in the shapes Claude Code writes ---
+REC="$WORK/records"; mkdir -p "$REC/proj/sess1/subagents" "$REC/other"
+cat > "$WORK/mk.py" <<'PY'
+import json, sys
+out = sys.argv[1]
+def line(kind, **more):
+    d = {"type": kind, "timestamp": "2026-12-03T19:00:00.000Z"}; d.update(more); return json.dumps(d)
+def agent(rid, description, *brief):
+    return line("assistant", message={"role": "assistant", "content": [{"type": "tool_use", "id": rid, "name": "Agent",
+        "input": {"description": description, "prompt": "\n".join(brief)}}]})
+def launched(rid):
+    return line("user", toolUseResult={"isAsync": True, "status": "async_launched", "agentId": "ag-" + rid},
+        message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": rid, "is_error": False, "content": "x"}]})
+def bash(command):
+    return line("assistant", cwd="/", message={"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_b", "name": "Bash",
+        "input": {"command": command}}]})
+rows = {
+  "running": [agent("toolu_T1", "ZEBRADESC check", "REVIEWS BRANCH: feat/QUAGGABRANCH"), launched("toolu_T1"),
+              bash("gh pr create --head feat/QUAGGABRANCH --title OKAPITITLE --body B")],
+  "plain":   [bash("gh pr create --head feat/plain --title T --body B")],
+}[sys.argv[2]]
+open(out, "w").write("\n".join(rows) + "\n")
+PY
+python3 "$WORK/mk.py" "$REC/proj/sess1.jsonl" running
+python3 "$WORK/mk.py" "$REC/proj/sess1/subagents/agent-1.jsonl" plain   # a subagent's record, a level deeper
+python3 "$WORK/mk.py" "$REC/other/old.jsonl" plain
+touch -t 202601010000 "$REC/other/old.jsonl"                             # far outside any window asked for
+printf 'not a record\n' > "$REC/proj/notes.txt"
+sums(){ find "$REC" -type f -exec shasum {} + | sort -k2; find "$REC" | sort; }
+before="$(sums)"
+
+echo "the count: planted rows first"
+out="$(python3 -I "$TOOL" --planted-only 2>&1)"; rc=$?
+check_eq "the planted rows alone exit 0" "0" "$rc"
+check "and say every count came out as planted" "planted rows: all " "$out"
+check_not "and read no record" "records changed in the last" "$out"
+
+# A reader that reads a queued notice as nothing: the planted rows must catch it, and stop the run.
+BROKEN="$WORK/hooks-broken"; mkdir -p "$BROKEN"; cp -R "$HOOKS/lib" "$BROKEN/lib"
+python3 - "$BROKEN/lib/review-agents.py" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = 'elif kind == "queue-operation" and entry.get("operation") == "enqueue":'
+assert s.count(old) == 1
+open(p, "w").write(s.replace(old, 'elif False:'))
+PY
+out="$(python3 -I "$TOOL" --hooks "$BROKEN" --records "$REC" --days 30 2>&1)"; rc=$?
+check_eq "planted rows that come out wrong exit 3" "3" "$rc"
+check "saying so" "PLANTED ROWS WRONG, so no record was read" "$out"
+check "naming the count that was wrong" "FINDINGS UNREAD: planted 1, counted 0" "$out"
+check_not "and no record was read" "records changed in the last" "$out"
+check_not "nor any count of one printed" "main session records read" "$out"
+
+echo "the count: what it reads, and what it prints"
+out="$(python3 -I "$TOOL" --records "$REC" --days 30 2>&1)"; rc=$?
+check_eq "a count over the records exits 0" "0" "$rc"
+check_eq "it reads the main session's record, and neither the subagent's nor the old one" "1" "$(count_of "$out" "main session records read")"
+check_eq "it counts the opening by the guard's own test" "1" "$(count_of "$out" "Bash calls the guard reads as opening a pull request")"
+check_eq "it counts the declared review still running at the opening" "1" "$(count_of "$out" "DECLARED: openings the guard would have refused as STILL RUNNING")"
+check_eq "and that it never reported by the end of the record" "1" "$(count_of "$out" "DECLARED:   the agent never reported and was never stopped by the end of the record")"
+check_eq "an agent not described as a review is not in the upper bound" "0" "$(count_of "$out" "UPPER BOUND: openings with such an agent still running")"
+check "it says what it did not count" "NOT COUNTED: the lessons review's state at a past opening" "$out"
+check_not "no word of a recorded command is printed" "OKAPITITLE" "$out"
+check_not "nor of a branch" "QUAGGABRANCH" "$out"
+check_not "nor of a description" "ZEBRADESC" "$out"
+check_not "nor a path of a record" "sess1" "$out"
+# Every line is the planted line, the window line, a number and a fixed label, or the closing line.
+fixed="^(planted rows: all [0-9]+ counts came out as planted|records changed in the last [0-9]+ days| *[0-9]+  [A-Za-z :,()'-]+|NOT COUNTED: the lessons review's state at a past opening, which no record holds \(see this file's header\))$"
+odd="$(grep -v -E "$fixed" <<< "$out")"
+check_eq "every line printed is a count under a fixed label" "" "$odd"
+check_eq "nothing it read was changed, and nothing was added beside it" "$before" "$(sums)"
+
+out="$(python3 -I "$TOOL" --records "$REC" --days 100000 2>&1)"
+check_eq "a wider window reads the older record too" "2" "$(count_of "$out" "main session records read")"
+
+echo "the count: what stops it"
+EMPTY="$WORK/hooks-empty"; mkdir -p "$EMPTY/lib"
+out="$(python3 -I "$TOOL" --hooks "$EMPTY" --records "$REC" 2>&1)"; rc=$?
+check_eq "without the guard's reader it exits 2" "2" "$rc"
+check "naming the file" "lib/review-agents.py is missing" "$out"
+cp "$HOOKS/lib/review-agents.py" "$EMPTY/lib/"
+out="$(python3 -I "$TOOL" --hooks "$EMPTY" --records "$REC" 2>&1)"; rc=$?
+check_eq "without the guard's parser it exits 2" "2" "$rc"
+check "saying the parser could not be loaded" "the guard's parser could not be loaded" "$out"
+check_not "and no record was read" "records changed in the last" "$out"
+out="$(python3 -I "$TOOL" --days 0 2>&1)"; rc=$?
+check_eq "a window of no days is refused" "2" "$rc"
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[[ "$fail" -eq 0 ]]

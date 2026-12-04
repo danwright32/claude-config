@@ -71,6 +71,10 @@ if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null || ! declare -F ps_is_gh_pr_c
   named_whole || exit 0
   not_read "lib/merge-target.sh or lib/push-scope.sh is missing beside review-before-pr-gate.sh, so it cannot tell whether this command opens a pull request. Reinstall the hooks with claude-sync pull."
 fi
+if ! . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null || ! declare -F po_opening_words >/dev/null; then
+  named_whole || exit 0
+  not_read "lib/pr-opening.sh is missing beside review-before-pr-gate.sh, so it cannot read which branch this command opens a pull request on. Reinstall the hooks with claude-sync pull."
+fi
 if ps_reader_missing jq python3; then
   named_whole || exit 0
   refuse "Refusing to open the pull request: RECORD NOT READ: $(ps_reader_absent_why "neither jq nor python3 is on PATH" "review-before-pr-gate.sh reads the command with one of them, so it cannot tell an opening of a pull request from anything else." "jq or python3")"
@@ -95,37 +99,10 @@ ps_is_gh_pr_create "$command" || exit 0
 
 # The opening's own words: the repository, the branch and the base it names. One opening a
 # command, so each is judged against its own branch's reviews.
-creates=0; repo_flag=""; head_flag=""; base_flag=""
-while IFS= read -r seg; do
-  [ -n "$seg" ] || continue
-  case "$seg" in *pr*) ;; *) continue ;; esac
-  ps_runs_gh "$seg" pr create </dev/null || continue
-  creates=$((creates + 1))
-  [ "$creates" -eq 1 ] || continue
-  n="${#PS_RUN_ARGS[@]}"; i=0
-  while [ "$i" -lt "$n" ]; do
-    w="${PS_RUN_ARGS[$i]}"; next=""
-    [ $((i + 1)) -lt "$n" ] && next="${PS_RUN_ARGS[$((i + 1))]}"
-    case "$w" in
-      -R|--repo) repo_flag="$next" ;;
-      --repo=*) repo_flag="${w#--repo=}" ;;
-      -H|--head) head_flag="$next" ;;
-      --head=*) head_flag="${w#--head=}" ;;
-      -B|--base) base_flag="$next" ;;
-      --base=*) base_flag="${w#--base=}" ;;
-    esac
-    i=$((i + 1))
-  done
-done <<SEGMENTS
-$(mt_command_segments "$command")
-SEGMENTS
+po_opening_words "$command"
+creates="$PO_CREATES"; repo_flag="$PO_REPO"; head_flag="$PO_HEAD"; base_flag="$PO_BASE"
 [ "$creates" -le 1 ] \
   || not_read "this command opens $creates pull requests, and each is judged against its own branch's reviews. Open one pull request per command."
-repo_flag="${repo_flag//[\"\']/}"; head_flag="${head_flag//[\"\']/}"; base_flag="${base_flag//[\"\']/}"
-# gh takes the repository as owner/name, with or without the host in front, and the branch as
-# name or owner:name.
-repo_flag="${repo_flag#https://github.com/}"; repo_flag="${repo_flag#github.com/}"; repo_flag="${repo_flag%.git}"
-head_flag="${head_flag##*:}"
 
 # The folder the command runs in, then a checkout of the repository it names.
 dirs_out="$(ps_repo_dirs "$command" "$cwd" ps_is_gh_pr_create 2>&1)"; dirs_rc=$?

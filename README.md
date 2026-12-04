@@ -3821,6 +3821,19 @@ subagent dispatched (its call is in the subagent's transcript), a reviewer sent 
 after it reported, findings that were shown and not fixed, and the session's own reading of the
 diff, which has no running state. Tests: `payload/hooks/test-review-before-pr-gate.sh`.
 
+How often it would have held on a Mac's own history is counted by
+`python3 -I tools/review-before-pr-count.py --days 14`, read only, printing counts under fixed
+labels and never a word from a record. The counts come from the guard's own code: an opening is
+what `ps_is_gh_pr_create` reads as one, its branch is what `lib/pr-opening.sh` reads (the function
+the guard calls), and a review agent's state is what `lib/review-agents.py` reads from the record
+up to that opening. Before any record is read, records the script writes itself, with known
+answers, go through the same counting, and one wrong count stops the run. It counts the declared
+reviews the guard reads, which are zero by construction over history older than the line, and as
+an upper bound the agents with the word review in their description. For an agent still running at
+an opening it says whether it reported later, was stopped, or did neither by the end of the
+record, which is how an agent lost with a restarted session reads. The lessons review's state at a
+past opening is recorded nowhere and is not counted. Tests: `tools/test-review-before-pr-count.sh`.
+
 #### Scoring the review itself
 
 `tools/review-score.py` (claude-config#1355) measures how good the review is, not whether it ran:

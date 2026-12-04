@@ -246,6 +246,19 @@ check_not "R2 and it is not called still running" "STILL RUNNING" "$err"
 check_eq "the outcome verb reads a finished review's status" "finished	ok" "$(bash "$LIB" outcome --dir "$REPO" --sha "$HEAD_SHA" | cut -f1,2)"
 check_eq "and the outcome verb started nothing" "1" "$(calls)"
 
+# R6. Nothing put in front of the command, or in the hook's environment, passes a held opening:
+# not the push gate's override, and not the findings' own read key, which a push reads and an
+# opening does not.
+held_key="$(key_in "$err")"
+[ -n "$held_key" ] && ok || bad "R6 the refusal showed no read key to try in front of the opening"
+fire "$REPO" "SKIP_PR_REVIEW=1 $CREATE"
+check_eq "R6 the push gate's override in front of an opening does not pass it" "2" "$rc"
+fire "$REPO" "PR_REVIEW_READ=$held_key $CREATE"
+check_eq "R6 the findings' read key in front of an opening does not pass it" "2" "$rc"
+SKIP_PR_REVIEW=1 PR_REVIEW_READ="$held_key" SKIP_REVIEW_BEFORE_PR=1 fire "$REPO" "$CREATE"
+check_eq "R6 nor do they from the hook's own environment" "2" "$rc"
+check "R6 and the opening is still named as held for unread findings" "FINDINGS UNREAD: the lessons review" "$err"
+
 # Read at the push, with the key the push gate showed: the opening then goes through.
 pushed="$(python3 -c 'import json,sys; print(json.dumps({"session_id":"s1","cwd":sys.argv[1],"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push -u origin feat/sync"}}))' "$REPO" | bash "$PUSH_GATE" 2>&1)"
 pk="$(key_in "$pushed")"
@@ -401,6 +414,10 @@ cp "$DIR/lib/pr-review.sh" "$MISSING/lib/"; rm -f "$MISSING/lib/review-agents.py
 payload_of "$REPO" "$CREATE" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "R5 with lib/review-agents.py missing the opening is refused" "2" "$rc"
 check "R5 naming the file" "lib/review-agents.py is missing" "$(cat "$ERR")"
+cp "$DIR/lib/review-agents.py" "$MISSING/lib/"; rm -f "$MISSING/lib/pr-opening.sh"
+payload_of "$REPO" "$CREATE" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+check_eq "R5 with lib/pr-opening.sh missing the opening is refused" "2" "$rc"
+check "R5 naming the file" "lib/pr-opening.sh is missing" "$(cat "$ERR")"
 payload_of "$REPO" "echo hello" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "R5 and a command that opens nothing still passes there" "0" "$rc"
 

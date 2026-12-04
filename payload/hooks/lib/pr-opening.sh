@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#
+# lib/pr-opening.sh
+# The words of a command that opens a pull request: how many it opens, and the repository, the
+# branch and the base the first one names. Sourced by review-before-pr-gate.sh, which judges the
+# opening, and by tools/review-before-pr-count.py, which counts past openings by the same reading.
+#
+# The caller sources lib/merge-target.sh first (ps_runs_gh and mt_command_segments are read here).
+#
+# po_opening_words <command, in the segmented form ps_parse_payload gives>
+#   PO_CREATES  how many gh pr create calls the command makes
+#   PO_REPO     the repository the first names, as owner/name, or empty
+#   PO_HEAD     the branch the first names with --head, without any owner in front, or empty
+#   PO_BASE     the base the first names, or empty
+po_opening_words() {
+  local seg n i w next
+  PO_CREATES=0; PO_REPO=""; PO_HEAD=""; PO_BASE=""
+  while IFS= read -r seg; do
+    [ -n "$seg" ] || continue
+    case "$seg" in *pr*) ;; *) continue ;; esac
+    ps_runs_gh "$seg" pr create </dev/null || continue
+    PO_CREATES=$((PO_CREATES + 1))
+    [ "$PO_CREATES" -eq 1 ] || continue
+    n="${#PS_RUN_ARGS[@]}"; i=0
+    while [ "$i" -lt "$n" ]; do
+      w="${PS_RUN_ARGS[$i]}"; next=""
+      [ $((i + 1)) -lt "$n" ] && next="${PS_RUN_ARGS[$((i + 1))]}"
+      case "$w" in
+        -R|--repo) PO_REPO="$next" ;;
+        --repo=*) PO_REPO="${w#--repo=}" ;;
+        -H|--head) PO_HEAD="$next" ;;
+        --head=*) PO_HEAD="${w#--head=}" ;;
+        -B|--base) PO_BASE="$next" ;;
+        --base=*) PO_BASE="${w#--base=}" ;;
+      esac
+      i=$((i + 1))
+    done
+  done <<SEGMENTS
+$(mt_command_segments "$1")
+SEGMENTS
+  PO_REPO="${PO_REPO//[\"\']/}"; PO_HEAD="${PO_HEAD//[\"\']/}"; PO_BASE="${PO_BASE//[\"\']/}"
+  # gh takes the repository as owner/name, with or without the host in front, and the branch as
+  # name or owner:name.
+  PO_REPO="${PO_REPO#https://github.com/}"; PO_REPO="${PO_REPO#github.com/}"; PO_REPO="${PO_REPO%.git}"
+  PO_HEAD="${PO_HEAD##*:}"
+}
