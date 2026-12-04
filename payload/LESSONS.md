@@ -8196,6 +8196,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Never export or pass as an argument a value of unbounded size (commit message, diff, API body): pipe it or use a file, or every later exec fails.
 
 ## Building with AI
+- **L884. A change to what a proof, judge or guard decides gets an independent read before it merges, however small it looks, and the automatic push review does not count as that read. A quick patch made to answer a review finding is new unreviewed code of its own: it can replace one wrong assumption with another that the finding never tested. (Slate PR 5619, 2026-12-03: a push review found that the let through record took the last stored booking fence as the newest; the orchestrating session patched it in three lines to sort by the booking's commit time, the automatic review of that patch found nothing, and it merged within the hour. An independent read then showed a retried booking keeps its old commit time, so the patch could make a paid load run count an unproven time as explained.)**
+  (slate#5619, 2026-12-03)
+  NO CHECK: no script knows which files hold a proof, judge or guard, so a reader decides when the rule applies
+  SHORT: A change to what a proof, judge or guard decides gets an independent read before merge; a patch answering a review finding is new unreviewed code.
 - **L1042. A model writes a structured record's fields in the order asked and cannot revise one already written, so ask for the evidence and reasoning fields before the verdict field, and give the verdict a value that withdraws the record. Asked for the verdict first, or given no way out, it commits and then argues against itself, or invents a difference to fill a required field.**
   (PostRoll#1655, 2026-11-25)
   CHECK: danwright32/PostRoll:tests/test_flag_recommendation.py (partial)
