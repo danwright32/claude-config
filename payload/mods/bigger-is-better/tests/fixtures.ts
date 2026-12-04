@@ -32,6 +32,18 @@ export const TWO = {
   recommended: 'bigger',
 }
 
+/** Two versions whose bigger one promises a number where higher is better: a made up export of 100 rows a second. */
+export const HUNDRED = {
+  ...TWO,
+  bigger: { ...BIGGER, promises: { text: 'the export writes 100 rows a second', number: 100, unit: 'rows a second', direction: 'higher' } },
+}
+
+/** Two versions whose bigger one promises in words alone, with no number to compare. */
+export const WORDS_ONLY = {
+  ...TWO,
+  bigger: { ...BIGGER, promises: { text: 'the report opens without a visible wait' } },
+}
+
 /** The third shape: no bigger version, with why the asked one is already at its ceiling. */
 export const NONE = {
   kindOfWork: 'bug fix',
@@ -89,3 +101,10 @@ export const withPath = (offer: unknown, path: string, value: unknown): Record<s
   else at[last] = value
   return copy
 }
+
+// What the design rounds skill's reader prints for a settled design's how far record, one line
+// each. tests/test-bigger-is-better-design-rounds.sh fails when the real reader prints another line
+// for the same record, so each stays written out here whole.
+export const HOW_FAR_AMBITIOUS = '{"chose": "ambitious", "offer": "o1"}\n'
+export const HOW_FAR_EXPECTED = '{"chose": "expected", "offer": "o1"}\n'
+export const HOW_FAR_NONE = '{"none": "One confirmation line, with no further direction to take it in"}\n'

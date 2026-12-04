@@ -7565,8 +7565,9 @@ pieces turn the edits he keeps making into written rules, each one his to accept
   through `/no-ai-tells` before that question, so the sentence he accepts is the sentence written,
   word for word. On Accept a second question asks where the rule goes (the no-ai-tells skill, the Slack
   section of the global `CLAUDE.md`, or the project's own file), and the session makes that edit
-  itself. What checks the save depends on the place. The ask before saving mod asks him before a
-  save to a `CLAUDE.md`, an `AGENTS.md` or a memory file. It does not ask about a skill file, so
+  itself. What checks the save depends on the place. Nothing asks again before a save to a
+  `CLAUDE.md` or an `AGENTS.md`: the ask before saving mod asked there until its question was
+  switched off (#4336). It never asked about a skill file, so
   for the no-ai-tells skill the skill asks one more question of its own, showing the final sentence
   and the file's name, before the edit. `skills/draft-edit-review/decisions.py` keeps each answer,
   and the reader reads that file itself, so a kind he accepted or declined for good is left out
@@ -8887,13 +8888,49 @@ Every push and pull request also runs the suite on a Linux runner
 well as the code, and checks every tracked file for Python bytecode, so filtering by where the code
 lives would skip precisely the change that breaks it.
 
-CI runs the suites as four jobs side by side (claude-config#2463). A `deal` job splits the suites
-into parts of about equal measured time with `HOOK_TESTS_DEAL=4 bash payload/hooks/run-all-tests.sh`,
+CI runs the suites as several jobs side by side (claude-config#2463). A `deal` job splits the suites
+into parts of about equal measured time with `HOOK_TESTS_DEAL=auto bash payload/hooks/run-all-tests.sh`,
 each `parts` job runs one part (`HOOK_TESTS_DEALT`, `HOOK_TESTS_PART`, `HOOK_TESTS_PARTS`), and the
 `suite` job is the one check to wait on: green only when the deal and every part were, and it merges
 each part's timings into the cache the next deal reads. A part refuses outright when the deal does
 not cover exactly the suites the tree holds, so a new suite can never be run by no job.
 `gh workflow run tests.yml --ref <branch>` runs a branch with no pull request open.
+
+How many parts is worked out on each run (claude-config#4355): as many as keep the largest part
+within `HOOK_TESTS_DEAL_PART_SECONDS` of measured suite time, never more than
+`HOOK_TESTS_DEAL_MAX_PARTS`, both set on the deal step with the measurements behind them. The deal's
+line, in its log and on the run's summary page, ends by saying that every part is within the
+target, or else each limit that held: the floor, a suite that alone takes longer than the target,
+and `AT THE CAP`, when the cap leaves a part of several suites over it. It keeps taking parts while
+any part of several suites is over the target. `HOOK_TESTS_DEAL=<n>`
+still deals into exactly n parts. The fan in says on the summary page how long each job waited for a
+runner (`tools/ci-queue-wait.sh`), and warns by name of any job that waited more than a minute; it
+reports and never fails the run. A run whose tree already passed starts one part job, which says
+which run it stood on.
+
+Both settings rest on figures read from GitHub's records of green full runs, and are re-measured from
+them rather than edited to fit one run. Read only, for one run:
+
+    gh api "repos/danwright32/claude-config/actions/runs/<run>/jobs?per_page=100" \
+      --jq '.jobs[] | [.name, .created_at, .started_at, .completed_at] | @tsv'
+
+and the deal's line, `run-all-tests: dealt ...`, from the `deal` job's log
+(`gh api repos/danwright32/claude-config/actions/jobs/<deal job id>/logs`). The target is the time a
+run is aimed at, less the deal job, a part's steps around its suites and the fan in, times the dealt
+seconds the slowest part of each run carried per second of its suites step.
+
+The figures behind 745 and 16, read on 2026-12-03 from 24 green full runs (claude-config#4355):
+with four parts a green pull request run took a median 23.8 minutes at 474 suites, against about 10
+minutes a part at 284 suites when four was set on 2026-11-09. The aim is a green run near 9 minutes
+(540 seconds). The deal job took a median 16 seconds, a part's steps around its suites a median 28,
+the fan in a median 14, and each of the three waits for a runner 2 (at most 3), leaving about 476
+seconds for the slowest part's suites. The slowest part of each run carried a median 1.57 dealt
+seconds per second of its suites step (1.38 to 2.10), so 476 seconds holds about 745. The slowest
+single suite, `test-hook-coverage.sh`, was dealt at 576 seconds. Those runs dealt 8,600 to 11,600
+seconds in all, 12 to 16 parts at 745. GitHub's documentation gives 20 jobs at once for a Free
+account (the merge helper's `MWR_POOL_LIMIT`), yet 24 part jobs once ran at once with no wait, so
+the account's limit is not known; the cap of 16 leaves the deal and the fan in room under 20 for one
+run at a time.
 
 Each part also fails when a suite it ran took more than half the 1,200 second wall limit every suite
 is stopped at (claude-config#3575), naming the suite, its seconds and the ceiling, so the next suite
@@ -10451,7 +10488,11 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
 - **What a subagent starts with, by type** (claude-config#3389). `python3 -I tools/builder-load.py
   --since type` gives each agent type's starting load (the first request's input, cache read and
   cache write) as medians, whether the load grows back during a run, and how runs ended, counts
-  only; `--before-days N` measures the days before the builder type was written instead. It needs
+  only, from the first builder run on record; `--before-days N` measures the days before that run
+  instead. It never reads the builder type file's time, which moves whenever the sync rewrites the
+  file (#4017). When a run that could be an earlier builder run is on record, or no run of another
+  type comes before the first builder run, it prints START NOT KNOWN, measures nothing and exits 1,
+  naming the `--since` to pass to measure the runs on record anyway. It needs
   Python 3.11 or newer, and on an older one says so and exits 3 rather than report an empty window.
 - Tests: `hooks/test-context-size-notice.sh`, `tools/test-cache-usage.sh`,
   `tools/test-transcript-shares.sh`, `tools/test-builder-load.sh`.
@@ -10655,6 +10696,10 @@ again, or on any press on the item, the list, its pin, its Settings button or th
 an alert Dan ended stays away until one of the first two happens; what is remembered is kept in
 `notices.json` with the other notices. Whether a notification stays on screen until dismissed is
 the person's choice, never the app's: System Settings, Notifications, AccountLimits, Persistent.
+The app asks macOS for permission to notify each time it starts, before any notification is due,
+and macOS lists it there only once it has asked (#4261). macOS puts the question to the person only
+the first time; a refusal, or a question that cannot be asked, is said on standard error, and the
+list and the menu bar item carry on as before.
 
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
@@ -11597,6 +11642,25 @@ are in "An approved announcement is owed as a Slack draft until it is settled (#
 
 </td><td>
 
+**The question before a save is switched off (#4336; Dan, 2026-12-03: "I want to disable that. it's
+getting in the way and claude can just write to memory as needed").** The main session writes to the
+memory folder, a `MEMORY.md`, a `CLAUDE.md` and an `AGENTS.md` unasked, by Write, Edit or Bash, and
+the memory section no longer tells a session to send a save and then ask about it. Still asked
+about, as before: a write that names a `LESSONS.md` (a new or changed entry in
+`~/.claude/LESSONS.md` only in the durable lesson check's picker), a removal of lasting memory, and
+any command naming lasting memory where the write reader cannot name every file it writes, since
+the question is the only thing that stops a removal inside one: a command the reader could not
+read, a program whose own code names the file (Dan, 2026-12-03: "Keep asking on program code
+(Recommended)"; `python3 -c "import os; os.remove('CLAUDE.md')"` is asked about), a patch, a name
+handed over by xargs (`echo CLAUDE.md | xargs rm`), a script file handed the file, and a target
+the words cannot name beside a mention of it. A save the reader can name stays unasked: a Write,
+an Edit, a shell write to a path the words name, and a program read as only writing the files it
+names. A subagent's write of lasting memory is still refused and handed to the main session,
+which now saves it unasked. The code that asked is left in place, by his choice, behind one
+switch (rules.ts `askedAbout`). So the rest of this row
+describes the question as that code asks it where it is still reached, and as it would ask
+everywhere if Claude Code's environment set `ASK_BEFORE_SAVING_EVERYWHERE` to `1`, which nothing
+on either Mac does and the mod's tests of that code do (`tests/asking.ts`).
 Before anything reaches lasting memory (the memory folder, any `MEMORY.md`, `CLAUDE.md`, `AGENTS.md`
 or `LESSONS.md`, outside a temporary folder or inside a checkout there, which a session started in
 it loads) by Write, Edit or Bash (every write mod-kit's `$.modkit.writes` reads, a `cd` before it
@@ -11638,9 +11702,10 @@ managed settings file keeps it out of first place, so it reaches the system prom
 file is in place, as it has been on both Macs since 2026-10-07 (#876; "Setting up a new Mac"; the
 hook is listed in `tools/sec-default-bypassed-hooks.tsv`). Each save asks under its own id, so a
 press answers only the save it was drawn for; a second save waits behind the first. That id is
-handed out only in the save's refusal, so since #3293 the memory section tells every session to
-send a save before asking about it, and a question with no save id that names lasting memory (a
-file or the word) and offers For good or Just this session is refused before Dan reads it, since
+handed out only in the save's refusal, so from #3293 until #4336 the memory section told every
+session to send a save before asking about it (it now says only where a lesson entry is approved),
+and a question with no save id that names a `LESSONS.md` (before #4336, any lasting memory, a file
+or the word) and offers For good or Just this session is refused before Dan reads it, since
 his answer could approve nothing and he would be asked again. Another guard's picker, a subagent's
 and any other question about a memory file are left alone (counted 2026-11-21: 4 of 1,651 pickers
 with no id had that shape, each followed by the refused save and the same question). Each answer
@@ -12870,7 +12935,11 @@ needs Dan (#2766): a run started by a schedule, or dispatched by a cron (a bot s
 passed, was skipped or is still running, a run anyone dispatched whose name is not a deploy's and
 that ended the same way, any run a schedule, a dispatch or another workflow started that skipped
 (#3282), a deploy that passed for a merge the night's notes account
-for, and a milestone change made from any account gh is logged in to on the Mac are counted instead,
+for, a deploy a person's account dispatched that passed on a workflow whose own file holds a
+schedule trigger (a timer outside GitHub dispatching with a person's token looks the same to
+GitHub; the file is read raw from the default branch once a night per workflow, and a run whose
+file cannot be read stays listed, saying why), and a milestone change made from any account gh is
+logged in to on the Mac are counted instead,
 in one line it writes every time it runs, so a final report with no note of the check says it did
 not run. A failed, cancelled or timed out run is listed. An issue filed overnight is read whole,
 with its repository's open issues read once, and one with a milestone, a priority level, a
@@ -14036,28 +14105,142 @@ When Claude Code cuts the picker's hook after he answered, the
 mod reads its store and says, to him and to the session, whether his answer is recorded: one
 that is not is asked again, and nothing is built on it. Picker manners writes this picker onto
 an issue it names only when the issue is in the repository the session is working in, and says
-which issues it left off; every other picker is written as before. An offer is never removed
-from the store in this part, and Claude Code refuses a write past 4 MiB of store, which is
-about 1,700 to 3,300 offers; once full, every new offer is refused with the failure line
-(`docs/mods-design.md`, "What this part does not do"). The records are kept in
+which issues it left off; every other picker is written as before.
+Since #4179 a change is made under a pass, one a subject: a branch of a repository, one issue of
+it, or a checkout on no branch, read from git once for a checkout and its HEAD. More tools
+write one, for the main session only. `mcp__bigger-is-better__claim` binds an offer Dan picked a
+version on, in this session, to the branch about to change. `mcp__bigger-is-better__cover` names
+the phase issues of a milestone built under one pick. `mcp__bigger-is-better__exempt` takes its
+reason before the kind of work: `small mechanical edit`, whose files and changed lines are
+counted, or `notes or docs only`, which covers files read as docs and no other. The mod draws
+the line Dan sees for each itself, naming the offer or the reason. A pass from his answer is
+never replaced by one a tool wrote, and every write of a pass is on the store's version. A pass
+ends when the mod sees its pull request merge (it asks gh after a merge command), with its
+session on the default branch or a branch naming no issue, and after days unused, which for now
+is only logged (#4186). A watcher runs once each call has returned and costs the call nothing:
+it writes `would-have-held` to `events.jsonl` for a first change with no pass, reads git status
+after every command mod-kit's reader cannot call read only (a script, a tool, a git command
+that changes files) and logs each changed or new file with no pass once, as `unseen-change`,
+and logs a small edit that grows past 3 files or 30 changed lines. It refuses nothing; #4185
+turns the refusal on. What it still does not see is in `docs/mods-design.md`, "The watcher
+reads what a command changed (#4206)". At a session start,
+where no sweep has finished in the last day, the
+mod removes ended passes, passes their session left behind and offers no pass names, each
+`KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code allows;
+`decisions.jsonl` keeps every offer whole. The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value
 that is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
-The mod holds and refuses no edit. When it fails itself (its store unreadable, a record that
-cannot be written) the call goes ahead and a line says so to Dan every time, never once a
+Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
+`mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, the offer Dan
+picked a version on, or an exemption, and the mod draws the line he sees. The builder, whose
+worktree branch names no issue, makes one call first: the claim tool with the issue's number,
+which gives its branch a pass only under a dispatch its own main session recorded. With none it
+is told to stop and hand back both versions to the main session, and a subagent can put a pass
+on record no other way. A reviewer's throwaway branch is not judged, and is logged `not-judged`
+once a session: its shape is one constant in `hooks/agents.ts`, which the orchestrate skill's
+suite reads its brief against. Dispatch records `KEEP_DAYS` days old go at a session start.
+Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
+session that this Claude Code is too old for it to judge changes and which release it needs.
+After that line a claim, cover or exempt call is refused in a few words that point back to it,
+and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
+The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
+that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
 session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
 rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it
 from the top: the chip and up to six rows of the question (the line of labels, then the start
 of the version asked for) are above the top edge, the dialog says how many lines are above, and
 the bigger version, the recommendation and the answers stay in view.
+Since #4195 the mod logs the shape of each Artifact call and never a value: at the permission
+check, at the call and for its result, one `artifact-shape` line in `events.jsonl` with the
+action, each key and the type of its value, and whether the result carries a claude.ai link and
+a version id. It refuses and changes nothing (`docs/mods-design.md`, "The Artifact shape log").
+Since #4181 two more tools pass a job with no pick of Dan's, for the main session only. Each
+first writes the question it owes him to the store (`owed:<id>`) and reads it back, and where
+that record cannot be kept no pass is made. `mcp__bigger-is-better__urgent` takes `broken`, one
+sentence saying what is broken and for whom, and passes a patch at once. The deeper fix comes
+due when the mod sees the patch merge (its pass ended by a merge, or gh listing the branch's
+pull request as merged) or the is it live card says live, never on the session's word.
+`mcp__bigger-is-better__release` takes a stored offer's id and passes the version asked for
+only where nobody can answer: the session start said nobody is at the prompt, or scope modes
+says asleep or away (scope modes not loaded reads as home and awake). A release is a pass of
+kind `released` and a `released` line in `decisions.jsonl`, never a pick, and the offer stays
+pending. What is owed is listed to Dan at every session start in that repository until he
+answers, and noted for the morning report while he is asleep. A patch whose checkout has no
+GitHub remote is told to him once, then listed as one that never comes due by itself; any
+other failure to ask gh is said each time. A question that has come due
+also holds the turn's end, once per question in a chain of turn ends, where the start said
+somebody is at the prompt and scope modes says neither asleep nor away. The hold hands the
+session the question to ask under a `bigger-is-better-owed:<id>` source, in the mod's own
+words: leave it at the patch or build the deeper fix; keep what was built or build the bigger
+one next. Any other wording under that source is refused, and only a label Dan chose in the
+dialog is recorded. The hold is a `classic.Stop` hook, which runs only while the managed
+settings file keeps Claude Code's security default out of first place; without it the list at
+each start still stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away").
+Since #4182 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a
+bigger version came to, for the main session only: `label` (measured, estimated or after-ship),
+`measured`, `number`, `basis`, and with after-ship the `date` it can be measured. The mod reads
+what was promised from the stored offer, shows Dan one line with the two, and where both carry
+a number works out whether the promise was met. A short result, and one it cannot compare, is
+a question it owes him, asked in the mod's own words like the others: ship as is, keep going
+or fall back before the job ships, and keep it, keep going or roll it back after. Once the job
+has shipped, keeping going and rolling it back are each a new job: the session is told to make
+an offer for it and ask him before its first change, and his answer writes no pass. A hook on
+Bash holds a merge before it runs, only for a command read as merging a pull request and only
+where the store holds a live pass under a bigger pick in the repository the command runs in.
+It holds with no result on record, with a short or uncompared result Dan has not answered,
+after he chose Keep going, and where the pull request deletes a file the picked version did
+not name under what it removes (asked as allow the deletion or keep the files). A held merge
+draws mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, and a
+lookup that fails, a command that cannot be read and the mod's own failure pass the merge with
+a line to Dan. Once a merge has returned, the pull request's size is written to `events.jsonl`
+(`merge-size`) beside the size the picked version stated, for a released job and one picked as
+asked too. One past `GREW_TEST_BAR` (three times its lines or its files) is a `grew` line in
+`decisions.jsonl`, and nothing is held for size until #4186 sets the bar. Each session start
+in a repository lists the results due after shipping whose day has passed and the bigger picks
+whose pull request merged with no result, until one is recorded (`docs/mods-design.md`,
+"Results and the merge hold").
+Since #4184 the pairings Dan exempted are a list in the mod, `pairings.json`, each entry with
+the day he decided and its issue, changed only by a pull request after his answer and never
+written by the mod. An entry with no day or no issue makes the whole file unread, and an unread
+file exempts nothing. `mcp__bigger-is-better__pairing`, for the main session only, builds a job
+of a listed pairing as asked, with a line to Dan each time, or keeps a question for him about
+exempting a pairing or switching one back; a pass under a pairing stops passing once its entry
+is gone. The review is a script, run by hand or by a session Dan asks:
+`node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
+with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file:
+what followed each would have held line, picks by pairing, exemptions, every exempt pairing
+with the jobs it let through, questions unanswered, merges with no result and judgement time.
+A count nothing writes a line for yet prints as not measured, and a pairing with fewer picks
+than the test bar as not yet measured. The end of turn issue review carries one line about the
+guard, at most once a week and only when something needs Dan: errors, a mod that never started,
+questions unanswered for over a day, merges with no result, exemptions past their bar, a record
+file that could not be read. A clean week says nothing. The week restarts in
+`~/.claude-bigger-is-better/weekly-line.stamp` only once the review carrying the line went out,
+and a suite never reaches the real records: under a test run or a redirected spool nothing runs
+unless `CLAUDE_BIGGER_IS_BETTER_DIR` names a folder (`docs/mods-design.md`, "Reviews and exempt
+pairings").
 `tests/test-bigger-is-better-records.sh` runs the three shell calls (append, read, rotate) against
-a real shell and checks where the writes land.
+a real shell and checks where the writes land. `tests/test-bigger-is-better-review.sh` runs the
+review script and the weekly line against invented records.
+Since #4183 one more tool, `mcp__bigger-is-better__design`, binds the pick Dan made in a design's
+how far to go round (the `design-rounds` skill). That round is asked through the offer tool, the
+expected direction as the version asked for and the ambitious one as the bigger version, and the
+settled design records the offer and the direction he chose. The tool reads the record from the
+sealed file with the skill's own `design_file.py --how-far`, checks it against the pick the offer
+holds, and writes the pass with the claim tool's code, showing Dan the claim's line, so the build
+of a settled design is not asked for two versions again. It binds nothing when the file is not
+as `make-settled.py` wrote it, records no round, names an offer holding no pick of his in this
+session, or says one direction where the offer holds the other. `make-settled.py` warns when a
+design records neither a round nor a reason it had none, and #4185 turns that into a refusal.
+`tests/test-bigger-is-better-design-rounds.sh` runs the tool's reading against the real
+`make-settled.py` and `design_file.py`.
 
 </td><td>
 
-#4178
+#4178, #4179, #4180, #4181, #4182, #4183, #4184
 
 </td></tr>
 </tbody>

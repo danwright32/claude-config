@@ -1,0 +1,365 @@
+import { expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { lineOf } from '../hooks/records.ts'
+import { MIN_PICKS_TEST_BAR, NOT_WRITTEN_YET, dayStart, reviewLines, tally, weeklyLine, weeklySince, type Records, type Source } from '../hooks/review.ts'
+
+// Invented records: a made up app checked out at /w/app, its branches and its sessions. Every
+// expected line below is written out here and never taken from the code under test.
+
+const MIN = 60 * 1000
+const HOUR = 60 * MIN
+const DAY = 24 * HOUR
+const NOW = Date.UTC(2026, 11, 20, 15, 0, 0)
+const rec = (kind: string, at: number, session: string, rest: Record<string, unknown> = {}) => JSON.stringify(lineOf(kind, at, session, false, rest))
+const read = (lines: string[]): Source => ({ state: 'read', texts: [lines.join('\n') + '\n'] })
+const MISSING: Source = { state: 'missing' }
+
+const A = { kindOfWork: 'new feature', whatItIsFor: 'customer screen' }
+const B = { kindOfWork: 'upkeep', whatItIsFor: 'config and tooling' }
+const C = { kindOfWork: 'bug fix', whatItIsFor: 'background job' }
+const X = 'branch:/w/app#12-faster-report'
+const Y = 'branch:/w/app#13-export-rows'
+const Z = 'branch:/w/app#14-rename-helper'
+const W = 'branch:/w/app#15-tidy-imports'
+const V = 'branch:/w/app#16-new-banner'
+const U = 'branch:/w/app#17-night-job'
+const picked = (at: number, session: string, offer: string, pair: object, pick: string, recommended: string) => rec('picked', at, session, { offer, ...pair, picked: pick, recommended, label: 'a label', question: 'a question' })
+const would = (at: number, session: string, subject: string, ms: number, tool = 'Edit') => rec('would-have-held', at, session, { subject, tool, file: 'src/report.ts', why: 'no-pass', agent: null, ms })
+
+const DECISIONS = [
+  picked(NOW - 6 * DAY, 's0', 'oA4', A, 'bigger', 'bigger'),
+  picked(NOW - 6 * DAY + MIN, 's0', 'oA1', A, 'asked', 'bigger'),
+  picked(NOW - 6 * DAY + 2 * MIN, 's0', 'oA2', A, 'asked', 'asked'),
+  picked(NOW - 6 * DAY + 3 * MIN, 's0', 'oA5', A, 'bigger', 'asked'),
+  picked(NOW - 6 * DAY + 4 * MIN, 's0', 'oB1', B, 'asked', 'asked'),
+  picked(NOW - 6 * DAY + 5 * MIN, 's0', 'oB2', B, 'asked', 'asked'),
+  picked(NOW - 6 * DAY + 6 * MIN, 's0', 'oC1', C, 'none-bigger-confirmed', 'none-bigger'),
+  rec('declined', NOW - 6 * DAY + 7 * MIN, 's0', { offer: 'oC2', ...C, label: 'Look for a bigger version', question: 'a question' }),
+  // s1: held, then an offer, a pick and the claim.
+  rec('offered', NOW - 5 * DAY + MIN, 's1', { offer: 'oA3', ...A, recommended: 'bigger' }),
+  picked(NOW - 5 * DAY + 2 * MIN, 's1', 'oA3', A, 'bigger', 'bigger'),
+  rec('claimed', NOW - 5 * DAY + 3 * MIN, 's1', { offer: 'oA3', subject: X, picked: 'bigger', ...A, lasting: true }),
+  // s2: held, then a claim of the offer picked the day before.
+  rec('claimed', NOW - 4 * DAY + MIN, 's2', { offer: 'oA4', subject: Y, picked: 'bigger', ...A, lasting: true }),
+  // s3 and s4: held, then an exemption; the second one grew.
+  rec('exempt', NOW - 3 * DAY + MIN, 's3', { reason: 'small mechanical edit', why: 'renaming one helper', ...B, subject: Z, lasting: true }),
+  rec('exempt', NOW - 3 * DAY + MIN, 's4', { reason: 'small mechanical edit', why: 'tidying the imports', ...B, subject: W, lasting: true }),
+  // s6: held, then a release, whose answer afterwards is no pick.
+  rec('owed', NOW - 2 * DAY + MIN, 's6', { owed: 'q7', owedKind: 'released', offer: 'oR1', absent: 'away', subject: U, lasting: true }),
+  rec('released', NOW - 2 * DAY + MIN, 's6', { offer: 'oR1', owed: 'q7', absent: 'away', read: 'scope-modes', ...B, subject: U, lasting: true }),
+  rec('exempt', NOW - 2 * DAY, 's7', { reason: 'notes or docs only', why: 'the release notes', ...B, subject: 'branch:/w/app#18-notes', lasting: true }),
+  rec('exempt', NOW - 2 * DAY, 's8', { reason: 'urgent patch', why: 'Sign in fails for every agent.', kindOfWork: 'bug fix', subject: 'branch:/w/app#hotfix-signin', lasting: true, owed: 'q4' }),
+  rec('result', NOW - 3 * DAY, 's1', { offer: 'oA3', label: 'measured', verdict: 'met', shipped: false, ...A, subject: X }),
+  rec('result', NOW - 3 * DAY, 's2', { offer: 'oA4', label: 'after-ship', verdict: 'pending', shipped: false, ...A, subject: Y }),
+  rec('result', NOW - DAY, 's2', { offer: 'oA4', label: 'measured', verdict: 'short', shipped: true, ...A, subject: Y }),
+  rec('owed', NOW - 3 * DAY, 's2', { owed: 'q1', owedKind: 'worded', about: 'the short result for 13-export-rows in app', subject: Y, lasting: true }),
+  rec('owed', NOW - 3 * DAY, 's2', { owed: 'q2', owedKind: 'worded', about: 'another question', subject: Y, lasting: true }),
+  rec('owed-answered', NOW - 3 * DAY + MIN, 's2', { owed: 'q2', owedKind: 'worded', chose: 'keep', label: 'Keep it', question: 'a question', subject: Y }),
+  rec('owed', NOW - 2 * DAY, 's2', { owed: 'q3', owedKind: 'worded', about: 'a question taken back', subject: Y, lasting: true }),
+  rec('owed', NOW - 2 * DAY, 's8', { owed: 'q4', owedKind: 'urgent', broken: 'Sign in fails for every agent.', subject: 'branch:/w/app#hotfix-signin', lasting: true }),
+  rec('owed', NOW - HOUR, 's9', { owed: 'q5', owedKind: 'worded', about: 'a question asked an hour ago', subject: V, lasting: true }),
+  rec('owed', NOW - 4 * DAY, 's9', { owed: 'q6', owedKind: 'urgent', broken: 'The nightly job stopped.', subject: U, lasting: true }),
+  rec('owed-due', NOW - 3 * DAY, 's9', { owed: 'q6', by: 'merged', pr: 31, subject: U }),
+]
+
+const EVENTS = [
+  ...['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'].map((s, i) => rec('loaded', NOW - 6 * DAY - HOUR + i * MIN, s, { cwd: '/w/app' })),
+  rec('refused', NOW - 5 * DAY - 2 * MIN, 's1', { offer: 'oA3', agent: null, problem: 'the bigger version states no ceiling' }),
+  rec('refused', NOW - 5 * DAY - MIN, 's1', { offer: 'oA3', agent: null, problem: 'the size is not a number' }),
+  would(NOW - 5 * DAY, 's1', X, 12),
+  would(NOW - 5 * DAY + 30 * 1000, 's1', X, 14, 'Write'),
+  would(NOW - 4 * DAY, 's2', Y, 30),
+  would(NOW - 3 * DAY, 's3', Z, 8),
+  would(NOW - 3 * DAY, 's4', W, 300),
+  rec('exemption-crossed', NOW - 3 * DAY + 10 * MIN, 's4', { subject: W, reason: 'small mechanical edit', files: 4, lines: 51, bar: { files: 3, lines: 30 } }),
+  would(NOW - 2 * DAY, 's5', V, 20),
+  would(NOW - 2 * DAY, 's6', U, 16),
+  rec('refused', NOW - 2 * DAY, 's9', { offer: 'oZ9', agent: null, problem: 'a label outside the list' }),
+  rec('unseen-change', NOW - 2 * DAY, 's5', { subject: V, tool: 'Bash', why: 'no-pass', count: 3, made: 3, first: 'src/a.ts', files: ['src/a.ts'], agent: null, ms: 40 }),
+  rec('unseen-change', NOW - DAY, 's5', { subject: V, tool: 'Bash', why: 'no-pass', count: 4, made: 4, first: 'src/b.ts', files: ['src/b.ts'], agent: null, ms: 50 }),
+  rec('owed-withdrawn', NOW - DAY, 's2', { owed: 'q3', about: 'a question taken back', subject: Y }),
+  rec('result-missing', NOW - 2 * DAY, 's2', { offer: 'oA4', by: 'pass-ended', subject: Y, pr: 40 }),
+  rec('result-missing', NOW - DAY, 's0', { offer: 'oA5', by: 'github', subject: 'branch:/w/app#19-wide-table', pr: 41 }),
+]
+
+const ERRORS = [rec('error', NOW - 2 * DAY, 's3', { doing: 'write its loaded line', error: 'No space left on device' }), rec('error', NOW - DAY, 's4', { doing: 'read offer oA1', error: 'the store could not be read' })]
+
+const RECORDS: Records = { decisions: read(DECISIONS), events: read(EVENTS), errors: read(ERRORS) }
+const NONE_EXEMPT = { pairings: [] }
+const printed = (records: Records = RECORDS, pairings: Parameters<typeof tally>[1] = NONE_EXEMPT, since?: number) => reviewLines(tally(records, pairings, { now: NOW, ...(since !== undefined ? { since } : {}) }))
+
+test('the review says what it counted: each file by its lines, the days in US Eastern time, and the session starts', () => {
+  const out = printed()
+  expect(out[0]).toBe('Bigger is better review')
+  expect(out[1]).toBe(`Counted: ${DECISIONS.length} decisions lines, ${EVENTS.length} events lines, 2 errors lines from 2026-12-14 to 2026-12-20 (days in US Eastern time), in 10 sessions.`)
+  expect(out).toContain('The mod loaded in 10 session starts.')
+})
+
+test('a hold line nothing has written prints as not measured, never as zero', () => {
+  expect(NOT_WRITTEN_YET).toContain('held')
+  expect(printed()).toContain('  Held: not measured (nothing writes a hold line until the guard refuses a change).')
+  expect(printed().some(l => l.startsWith('  Held: 0'))).toBe(false)
+})
+
+test('what followed each would have held line is counted by the session and subject it was written for, once however many tools were held', () => {
+  const out = printed()
+  const from = out.indexOf('  Would have held, recording only: 6.')
+  expect(out.slice(from, from + 8)).toEqual([
+    '  Would have held, recording only: 6.',
+    '    then an offer and a pick before the claim (a catch): 1',
+    '    then a claim of an offer picked earlier (a late claim): 1',
+    '    then an exemption that stayed under its bar (a false hold): 1',
+    '    then an exemption that crossed its bar: 1',
+    '    then a release, an exempt pairing or a seeded pass: 1',
+    '    then a claim whose pick is not in these records: 0',
+    '    nothing followed in that session: 1',
+  ])
+})
+
+test('once a hold line is written, holds are counted by the same joins as the would have held lines', () => {
+  const held = (at: number, session: string, subject: string) => rec('held', at, session, { subject, tool: 'Edit', file: 'src/report.ts', why: 'no-pass', agent: null })
+  const events = [...EVENTS, held(NOW - 5 * DAY, 's1', X), held(NOW - 4 * DAY, 's2', Y), held(NOW - 2 * DAY, 's5', V)]
+  const out = printed({ ...RECORDS, events: read(events) })
+  const from = out.indexOf('  Held: 3.')
+  expect(out.slice(from, from + 8)).toEqual([
+    '  Held: 3.',
+    '    then an offer and a pick before the claim (a catch): 1',
+    '    then a claim of an offer picked earlier (a late claim): 1',
+    '    then an exemption that stayed under its bar (a false hold): 0',
+    '    then an exemption that crossed its bar: 0',
+    '    then a release, an exempt pairing or a seeded pass: 0',
+    '    then a claim whose pick is not in these records: 0',
+    '    nothing followed in that session: 1',
+  ])
+  expect(out.some(l => l.includes('not measured (nothing writes a hold line'))).toBe(false)
+})
+
+test('a claim whose offer has no pick in the records is counted apart, never as a catch', () => {
+  const decisions = DECISIONS.filter(l => !l.includes('"kind":"picked"') || !l.includes('"offer":"oA3"'))
+  const out = printed({ ...RECORDS, decisions: read(decisions) })
+  expect(out).toContain('    then an offer and a pick before the claim (a catch): 0')
+  expect(out).toContain('    then a claim whose pick is not in these records: 1')
+})
+
+test('a refused offer followed by an accepted one in its session is a catch at the offer, a run of refusals counted once, and a wrongly refused offer is not measured', () => {
+  const out = printed()
+  expect(out).toContain('  Offers refused: 3, in 2 runs. Followed by an accepted offer in that session (a catch): 1. Never followed: 1.')
+  expect(out).toContain('  Offers wrongly refused: not measured (no line records one).')
+})
+
+test('a pairing prints its picks, the recommendation against the pick, and what its bigger picks came to, the latest result of an offer standing', () => {
+  expect(printed()).toContain(
+    '  new feature, customer screen: 5 picks. Asked for 2, bigger 3, no bigger version confirmed 0. Followed the recommendation in 3 of 5 (bigger against it 1, asked for against it 1). Bigger picks: ceiling met 1, short 1, not judged 0, still pending 0, no result yet 1.',
+  )
+})
+
+test('a pairing with fewer picks than the test bar prints as not yet measured, and is not offered for exemption', () => {
+  expect(MIN_PICKS_TEST_BAR).toBe(5)
+  const out = printed()
+  expect(out).toContain('  upkeep, config and tooling: not yet measured (2 picks, under the test bar of 5).')
+  expect(out).toContain('  bug fix, background job: not yet measured (1 pick, under the test bar of 5). Refused a claim of no bigger version: 1.')
+  expect(out.filter(l => l.includes('To have Dan asked whether to exempt it'))).toEqual([
+    '  new feature, customer screen has 5 picks, at or over the test bar. To have Dan asked whether to exempt it: mcp__bigger-is-better__pairing {"kindOfWork":"new feature","whatItIsFor":"customer screen","asking":"exempt"}',
+  ])
+})
+
+test('a release, its answer afterwards and a seeded pass are left out of the picks', () => {
+  const before = tally(RECORDS, NONE_EXEMPT, { now: NOW }).pairs.map(p => [p.kindOfWork, p.whatItIsFor, p.asked, p.bigger, p.noneBigger])
+  const more = [
+    ...DECISIONS,
+    rec('released', NOW - DAY, 's6', { offer: 'oR2', owed: 'q8', absent: 'asleep', read: 'scope-modes', ...B, subject: U, lasting: true }),
+    rec('owed-answered', NOW - DAY + MIN, 's6', { owed: 'q7', owedKind: 'released', chose: 'bigger', label: 'Build the bigger one next', question: 'a question', subject: U, offer: 'oR1' }),
+    rec('seeded', NOW - DAY, 's6', { ...B, subject: U, passes: 4 }),
+  ]
+  const after = tally({ ...RECORDS, decisions: read(more) }, NONE_EXEMPT, { now: NOW }).pairs.map(p => [p.kindOfWork, p.whatItIsFor, p.asked, p.bigger, p.noneBigger])
+  expect(after).toEqual(before)
+  expect(before).toEqual([
+    ['new feature', 'customer screen', 2, 3, 0],
+    ['upkeep', 'config and tooling', 2, 0, 0],
+    ['bug fix', 'background job', 0, 0, 1],
+  ])
+  expect(printed({ ...RECORDS, decisions: read(more) })).toContain('  Left out of the picks: 2 releases, 1 seeded pass.')
+})
+
+test('a seeded pass nothing has written prints as not measured, never as zero', () => {
+  expect(NOT_WRITTEN_YET).toContain('seeded')
+  expect(printed()).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet).')
+})
+
+test('a pick written twice for one offer is one pick', () => {
+  const twice = [...DECISIONS, picked(NOW - DAY, 's0', 'oB1', B, 'asked', 'asked')]
+  expect(printed({ ...RECORDS, decisions: read(twice) })).toContain('  upkeep, config and tooling: not yet measured (2 picks, under the test bar of 5).')
+})
+
+test('an answer labeled outside the two lists is in no pairing, and is said', () => {
+  const odd = [...DECISIONS, picked(NOW - DAY, 's0', 'oQ1', { kindOfWork: 'the payroll export for a made up client', whatItIsFor: 'customer screen' }, 'asked', 'asked')]
+  const out = printed({ ...RECORDS, decisions: read(odd) })
+  expect(out).toContain('  1 answer carried a label outside the two lists, or no pick, and is in no pairing.')
+  expect(out.join('\n')).not.toContain('payroll')
+})
+
+test('exemptions are counted by reason, with those that crossed their bar', () => {
+  const out = printed()
+  expect(out).toContain('  By reason: small mechanical edit 2, notes or docs only 1, urgent patch 1.')
+  expect(out).toContain('  Crossed their bar: 1.')
+})
+
+test('an exemption whose reason is no short lower case label is counted as another reason, and its words are not printed', () => {
+  const odd = read([rec('exempt', NOW - DAY, 's1', { reason: 'Sign in fails for /w/app, see 12-faster-report', why: 'the release notes', ...B, subject: Z, lasting: true })])
+  const out = printed({ ...RECORDS, decisions: odd }).join('\n')
+  expect(out).toContain('  By reason: another reason 1.')
+  expect(out).not.toContain('Sign in fails')
+})
+
+test('with no entry in the pairings file the review says none is exempt', () => {
+  expect(printed()).toContain('  None is exempt.')
+})
+
+test('each exempt pairing prints with the day Dan decided, its issue, the jobs it let through since that day, and the call that asks him again', () => {
+  const paired = (at: number, pair: object) => rec('paired', at, 's5', { ...pair, decided: '2026-12-10', issue: 4300, subject: V, lasting: true })
+  const decisions = [...DECISIONS, paired(Date.UTC(2026, 11, 8, 15), B), paired(NOW - 3 * DAY, B), paired(NOW - DAY, B), paired(NOW - DAY, C)]
+  const out = printed({ ...RECORDS, decisions: read(decisions) }, { pairings: [{ kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', decided: '2026-12-10', issue: 4300 }] })
+  expect(out).toContain(
+    '  upkeep, config and tooling, decided 2026-12-10 (issue #4300): 2 jobs let through. To have Dan asked whether to switch it back: mcp__bigger-is-better__pairing {"kindOfWork":"upkeep","whatItIsFor":"config and tooling","asking":"switch back"}',
+  )
+  expect(out).toContain('  2 jobs went through under an exemption that is no longer in the file.')
+  expect(out).not.toContain('  None is exempt.')
+})
+
+test('a pairings file that does not read is said, and no pairing is printed as exempt', () => {
+  const out = printed(RECORDS, { unread: 'entry 1 has no "decided", the day Dan decided it' })
+  expect(out).toContain('  NOT READ: the pairings file does not read (entry 1 has no "decided", the day Dan decided it), so no pairing is exempt until it does.')
+  expect(out).not.toContain('  None is exempt.')
+})
+
+test('changes seen afterwards, questions owed, merges with no result, judgement time and errors each print their count', () => {
+  const out = printed()
+  expect(out).toContain('  Changes seen only afterwards: 2 times, 7 files.')
+  expect(out).toContain('  Questions owed to Dan and unanswered: 3 (2 for over a day), and 2 not yet due.')
+  expect(out).toContain('  Merges of a bigger pick with no result: 1.')
+  expect(out).toContain('  Judgement time: 9 timed calls, median 20 ms, 9 in 10 within 300 ms, longest 300 ms. A call is timed only where it wrote a would have held line or a change seen afterwards.')
+  expect(out).toContain("  Errors of the mod's own: 2.")
+})
+
+test('with no line carrying a time, judgement time prints as not measured', () => {
+  const untimed = EVENTS.filter(l => !l.includes('"ms":'))
+  expect(printed({ ...RECORDS, events: read(untimed) })).toContain('  Judgement time: not measured (no line in these records carries a time).')
+})
+
+test('a line that is not a record, or names no kind, time or session, is counted as unread and said', () => {
+  const torn = [...EVENTS, '{"v":1,"kind":"loaded","at":"2026-12-19T1', JSON.stringify({ v: 1, at: new Date(NOW).toISOString(), session: 's1' }), JSON.stringify({ v: 1, kind: 'loaded', at: 'yesterday', session: 's1' })]
+  const out = printed({ ...RECORDS, events: read(torn) })
+  expect(out).toContain('3 lines of the events file did not read as a record and were left out.')
+  expect(out).toContain('The mod loaded in 10 session starts.')
+})
+
+test('a line from a later format is counted for what this one knows, and said', () => {
+  const later = [...EVENTS, JSON.stringify({ ...lineOf('loaded', NOW - HOUR, 's9', false, { cwd: '/w/app' }), v: 2, more: 'a field a later format adds' })]
+  const out = printed({ ...RECORDS, events: read(later) })
+  expect(out).toContain('1 line came from a later format than this script reads, and was counted for what it knows.')
+  expect(out).toContain('The mod loaded in 11 session starts.')
+})
+
+test('a review since a day leaves out what was written before it, and still reads the pick behind a later claim', () => {
+  const out = printed(RECORDS, NONE_EXEMPT, NOW - 4 * DAY - HOUR)
+  expect(out[1]).toContain(', since 2026-12-16.')
+  expect(out).toContain('  Would have held, recording only: 5.')
+  expect(out).toContain('    then a claim of an offer picked earlier (a late claim): 1')
+  expect(out).toContain('  No pick is recorded.')
+  expect(out).toContain('  Offers refused: 1, in 1 run. Followed by an accepted offer in that session (a catch): 0. Never followed: 1.')
+})
+
+test('a day given to the review starts at midnight US Eastern, in winter and in summer, and a day that is none is no time', () => {
+  expect(dayStart('2026-12-03')).toBe(Date.UTC(2026, 11, 3, 5))
+  expect(dayStart('2026-07-04')).toBe(Date.UTC(2026, 6, 4, 4))
+  expect(dayStart('2026-03-08')).toBe(Date.UTC(2026, 2, 8, 5))
+  expect(dayStart('2026-11-01')).toBe(Date.UTC(2026, 10, 1, 4))
+  for (const none of ['2026-02-30', '2026-13-01', 'yesterday', '', '2026-1-5', '2026-12-03T00:00']) expect(dayStart(none)).toBe(undefined)
+})
+
+test('with no record file at all the review says the mod has never started on this Mac', () => {
+  expect(printed({ decisions: MISSING, events: MISSING, errors: MISSING })).toEqual(['Bigger is better review', 'No record file is in ~/.claude-bigger-is-better: the mod has never started on this Mac.'])
+})
+
+test('a file that cannot be read is said as not counted, never as zero lines', () => {
+  const out = printed({ ...RECORDS, decisions: { state: 'unreadable', why: 'EACCES' } })
+  expect(out).toContain('NOT COUNTED: the decisions file could not be read (EACCES), so every count that rests on it is missing below.')
+})
+
+test('the printed review holds no path, branch, session or words a record carried', () => {
+  const all = printed(RECORDS, { pairings: [{ kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', decided: '2026-12-10', issue: 4300 }] }).join('\n')
+  for (const held of ['/w/app', 'faster-report', 'hotfix', 'Sign in fails', 'renaming one helper', 'src/', 'oA3', 'q1', 'No space left', 'the size is not a number']) expect(all).not.toContain(held)
+  expect(/\bs[0-9]\b/.test(all)).toBe(false)
+})
+
+// ---- The weekly line ----
+
+const HEAD = 'Bigger is better guard, the last 7 days on this Mac: '
+const TAIL = ' Ask this session to run the review and go through these with you: node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs'
+const CLEAN: Records = {
+  decisions: read([picked(NOW - DAY, 's1', 'oA1', A, 'asked', 'asked'), rec('owed', NOW - HOUR, 's1', { owed: 'q1', owedKind: 'worded', about: 'a question asked an hour ago', subject: X, lasting: true })]),
+  events: read([rec('loaded', NOW - DAY, 's1', { cwd: '/w/app' }), would(NOW - DAY, 's1', X, 12)]),
+  errors: MISSING,
+}
+
+test('R13: a clean week prints no weekly line', () => {
+  expect(weeklyLine(CLEAN, NOW)).toBe(null)
+})
+
+test('R13: with no events file the weekly line says the mod never started', () => {
+  expect(weeklyLine({ decisions: MISSING, events: MISSING, errors: MISSING }, NOW)).toBe(
+    `${HEAD}the mod never started here: it has written no record of a session start, so nothing is offered or counted. Check it is installed with claude-sync status.${TAIL}`,
+  )
+})
+
+test('R13: with no session start recorded in the week the weekly line says so, however many were recorded before', () => {
+  const old: Records = { ...CLEAN, events: read([rec('loaded', NOW - 8 * DAY, 's1', { cwd: '/w/app' })]) }
+  expect(weeklyLine(old, NOW)).toBe(`${HEAD}the mod has recorded no session start in 7 days. If a session was started here in that time, it is not loading: check it is installed with claude-sync status.${TAIL}`)
+})
+
+test('a source handed over as lines already read counts as its text does', () => {
+  const lines = (list: string[]) => ({ state: 'read' as const, texts: [{ lines: list.map(l => JSON.parse(l) as Record<string, unknown>), unread: 0 }] })
+  expect(reviewLines(tally({ decisions: lines(DECISIONS), events: lines(EVENTS), errors: lines(ERRORS) }, NONE_EXEMPT, { now: NOW }))).toEqual(printed())
+})
+
+test('the weekly line counts errors, questions unanswered for over a day, merges with no result and exemptions over their bar', () => {
+  expect(weeklyLine(RECORDS, NOW)).toBe(
+    `${HEAD}2 errors of its own, kept in ~/.claude-bigger-is-better/errors.jsonl; 2 questions it owes you unanswered for over a day; 1 merge of a bigger pick with no result recorded; 1 exemption that grew past its bar.${TAIL}`,
+  )
+})
+
+test('each cause speaks by itself, and an error older than the week does not', () => {
+  const errors = (at: number) => read([rec('error', at, 's1', { doing: 'write its loaded line', error: 'No space left on device' })])
+  expect(weeklyLine({ ...CLEAN, errors: errors(NOW - DAY) }, NOW)).toBe(`${HEAD}1 error of its own, kept in ~/.claude-bigger-is-better/errors.jsonl.${TAIL}`)
+  expect(weeklyLine({ ...CLEAN, errors: errors(NOW - 8 * DAY) }, NOW)).toBe(null)
+  const owedOld = read([rec('owed', NOW - 2 * DAY, 's1', { owed: 'q1', owedKind: 'worded', about: 'a question', subject: X, lasting: true })])
+  expect(weeklyLine({ ...CLEAN, decisions: owedOld }, NOW)).toBe(`${HEAD}1 question it owes you unanswered for over a day.${TAIL}`)
+  const crossed = read([rec('loaded', NOW - DAY, 's1', { cwd: '/w/app' }), rec('exemption-crossed', NOW - DAY, 's1', { subject: W, reason: 'small mechanical edit', files: 4, lines: 51 })])
+  expect(weeklyLine({ ...CLEAN, events: crossed }, NOW)).toBe(`${HEAD}1 exemption that grew past its bar.${TAIL}`)
+  const merged = read([rec('loaded', NOW - DAY, 's1', { cwd: '/w/app' }), rec('result-missing', NOW - DAY, 's1', { offer: 'oA5', by: 'github', subject: X, pr: 41 })])
+  expect(weeklyLine({ ...CLEAN, events: merged }, NOW)).toBe(`${HEAD}1 merge of a bigger pick with no result recorded.${TAIL}`)
+})
+
+test('a weekly line later than a week after the last one covers the whole gap and says how many days, and a last one it cannot use leaves the week', () => {
+  const errors = (at: number) => read([rec('error', at, 's1', { doing: 'write its loaded line', error: 'No space left on device' })])
+  const gap = 'Bigger is better guard, the last 10 days on this Mac: '
+  expect(weeklyLine({ ...CLEAN, errors: errors(NOW - 9 * DAY) }, NOW, NOW - 10 * DAY + HOUR)).toBe(`${gap}1 error of its own, kept in ~/.claude-bigger-is-better/errors.jsonl.${TAIL}`)
+  expect(weeklyLine({ ...CLEAN, errors: errors(NOW - 11 * DAY) }, NOW, NOW - 10 * DAY + HOUR)).toBe(null)
+  const quiet: Records = { ...CLEAN, events: read([rec('loaded', NOW - 11 * DAY, 's1', { cwd: '/w/app' })]) }
+  expect(weeklyLine(quiet, NOW, NOW - 10 * DAY + HOUR)).toBe(`${gap}the mod has recorded no session start in 10 days. If a session was started here in that time, it is not loading: check it is installed with claude-sync status.${TAIL}`)
+  expect(weeklyLine({ ...CLEAN, errors: errors(NOW - 6 * DAY) }, NOW, NOW - 2 * DAY)).toBe(`${HEAD}1 error of its own, kept in ~/.claude-bigger-is-better/errors.jsonl.${TAIL}`)
+  for (const unusable of [NOW + DAY, Number.NaN, -1]) expect(weeklyLine({ ...CLEAN, errors: errors(NOW - 9 * DAY) }, NOW, unusable)).toBe(null)
+  expect(weeklySince(NOW, NOW - 10 * DAY)).toBe(NOW - 10 * DAY)
+  expect(weeklySince(NOW, NOW - DAY)).toBe(NOW - 7 * DAY)
+  expect(weeklySince(NOW)).toBe(NOW - 7 * DAY)
+})
+
+test('R13: a record file that cannot be read is said in the weekly line, never read as a clean week', () => {
+  expect(weeklyLine({ ...CLEAN, events: { state: 'unreadable', why: 'EACCES' } }, NOW)).toBe(`${HEAD}its events file could not be read (EACCES), so what rests on it is not counted.${TAIL}`)
+  expect(weeklyLine({ ...CLEAN, errors: { state: 'unreadable', why: 'EIO' } }, NOW)).toBe(`${HEAD}its errors file could not be read (EIO), so what rests on it is not counted.${TAIL}`)
+})
+
+test('the weekly line holds no path, branch or session of a record', () => {
+  const line = weeklyLine(RECORDS, NOW) ?? ''
+  for (const held of ['/w/app', 'faster-report', 'hotfix', 'oA5', 'No space left']) expect(line).not.toContain(held)
+})
