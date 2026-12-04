@@ -1246,6 +1246,16 @@ tx line "$TX" - shown "block=ag-toolu_R2,toolu_R2,completed,it quoted <task-noti
 reads feat/sync
 check_eq "own notice: a stop notice of a running reviewer quoted whole inside another's report holds" "3" "$jrc"
 check_eq "own notice: the reviewer whose notice was only quoted reads as running" "running" "$(state_in ag-toolu_R1)"
+QUOTED_STOP(){ printf '<task-notification>\n<task-id>%s</task-id>\n<status>stopped</status>\n</task-notification>' "$1"; }
+two_running
+tx line "$TX" - shown "block=ag-toolu_R2,toolu_R2,completed,it quoted $(QUOTED_STOP ag-toolu_Z9) and then $(QUOTED_STOP ag-toolu_R1) whole"
+reads feat/sync
+check_eq "own notice: the second of two notices quoted whole inside another's report is content too, and its reviewer reads as running" "running" "$(state_in ag-toolu_R1)"
+check_eq "own notice: and the report they are quoted in is still its own reviewer's" "" "$(state_in ag-toolu_R2)"
+two_running; tx line "$TX" - said "block=ag-toolu_R2,-,stopped,the words <task-notification> alone" "block=ag-toolu_R1,toolu_R1,completed,done"
+reads feat/sync
+check_eq "own notice: a block whose summary holds an opening tag alone ends at its own closing tag, so the report after it in the line is read" "" "$(state_in ag-toolu_R1)"
+check_eq "own notice: and the block itself is still its own reviewer's stop notice" "stopped" "$(state_in ag-toolu_R2)"
 # On a queue line too: a report queued for another reviewer that mentions a settled one is not a
 # report waiting for the settled one.
 reported_review; review_of toolu_R2; tx launched "$TX" toolu_R2

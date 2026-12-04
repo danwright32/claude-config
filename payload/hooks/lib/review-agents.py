@@ -197,6 +197,7 @@ NO_REPORT = ("killed", "stopped")
 # transcript line holds them on disk, where a line break inside the text is written \n. One
 # notice can name several tasks that way. And a task id, and a block's tool use id.
 NOTICE = re.compile(r"<task-notification>(?:\\[nrt]|\s)*((?:<task-id>[^<]*</task-id>(?:\\[nrt]|\s)*)+)")
+EDGE = re.compile(r"<(/?)task-notification>")
 TASK = re.compile(r"<task-id>([^<]*)</task-id>")
 USE = re.compile(r"<tool-use-id>([^<]*)</tool-use-id>")
 # How long a call not yet in the record is waited for, in seconds, a wait at a time.
@@ -250,17 +251,25 @@ def notices_in(text):
     """The task notifications a transcript line holds, each as (its task id, its tool use id or
     nothing, its status in lower case or nothing). A notification is a block whose opening tag is
     followed by its task id. One block can name several tasks, their task ids one after another
-    behind the opening tag: it is given once for each. It runs to the first closing tag after
-    that, and whatever sits inside it is that block's content, a quoted block included. Its tool
-    use id and status are the ones before its summary or result, so a tag those hold is never read
-    as the block's own."""
+    behind the opening tag: it is given once for each. It runs to the closing tag that pairs with
+    its opening tag, and whatever sits inside it is that block's content, the blocks quoted there
+    included. Its tool use id and status are the ones before its summary or result, so a tag
+    those hold is never read as the block's own."""
     found, at = [], 0
     while True:
         head = NOTICE.search(text, at)
         if head is None:
             return found
-        end = text.find("</task-notification>", head.end())
-        end = len(text) if end == -1 else end
+        # Its closing tag is the one that pairs with its opening tag, the blocks quoted inside it
+        # paired first. Where the tags do not pair (a result that holds an opening tag alone), it
+        # is the first closing tag, and with none the line's end.
+        depth, end, first = 1, len(text), -1
+        for tag in EDGE.finditer(text, head.end()):
+            depth += -1 if tag.group(1) else 1
+            first = tag.start() if tag.group(1) and first == -1 else first
+            if not depth:
+                break
+        end = tag.start() if not depth else first if first != -1 else end
         own = text[head.end():end]
         own = own[:min((own.find(tag) for tag in ("<summary>", "<result>") if tag in own), default=len(own))]
         use, status = USE.search(own), STATUS.search(own)
