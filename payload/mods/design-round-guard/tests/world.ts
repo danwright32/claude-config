@@ -202,6 +202,12 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     // #3620: what mod-kit's write reader answers, changed before the guard is given it (a mark
     // taken off a word, or put there as something other than the reader's own `true`).
     reading?: (reading: ReturnType<typeof commandWrites>) => unknown
+    // #3990: git answered as real git answered in a real repository. A test file cannot run a
+    // process, so tests/test-design-round-merge-routes.sh asks real git each question the guard
+    // puts and hands the answers in: `says` holds each by its whole command line (the words as
+    // JSON), and a question with no answer there is noted in `unanswered` and fails as git does.
+    // While set, every git process the guard or the branch reader runs is answered from it alone.
+    real?: { says: Record<string, { code: number; out: string; err: string }>; unanswered: string[] }
   } = { storeGetFails: false, storeSetFails: false, settingsRefuse: false }
   // Each time the guard asked design_file.py whether a text is sealed: how it ran it, and the text.
   const sealChecks: { argv: string[]; stdin: string }[] = []
@@ -231,8 +237,20 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   on('session.cwd', () => ({ value: at.cwd }) as never)
   on('session.id', () => ({ value: at.session }) as never)
   on('agent.list', () => ({ value: (init.agents ?? []).map(id => ({ id, description: 'a task', agentType: 'general-purpose' })) }) as never)
+  // #3990: what real git answered a command line (ctl.real), or that nothing was recorded for it.
+  const realSays = (argv: readonly string[]): { exitCode: number; stdout: string; stderr: string } => {
+    gitRuns.push(argv.join(' '))
+    const key = JSON.stringify(argv)
+    const said = ctl.real?.says[key]
+    if (said === undefined) {
+      ctl.real?.unanswered.push(key)
+      return { exitCode: 128, stdout: '', stderr: 'fatal: no answer from real git was recorded for this question\n' }
+    }
+    return { exitCode: said.code, stdout: said.out, stderr: said.err }
+  }
   // git, as mod-kit's branch reader asks it in a checkout.
   const git: Run = async argv => {
+    if (ctl.real) return realSays(argv.map(String))
     if (argv[0] !== 'git' || argv[1] !== '-C') throw new Error(`unexpected command: ${argv.join(' ')}`)
     gitRuns.push(argv.join(' '))
     const tree = String(argv[2])
@@ -249,6 +267,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   }
   on('process.run', async ($, e) => {
     const [cmd, ...args] = e.argv.map(String)
+    if (ctl.real && (cmd === 'git' || (cmd === '/usr/bin/env' && args.includes('git')))) return { value: { ...realSays(e.argv.map(String)), isStdoutTruncated: false, isStderrTruncated: false } } as never
     // git reading what a checkout or restore puts back (#1158): `git -C <tree> cat-file blob <from>:<path>`.
     if (cmd === 'git' && args[0] === '-C' && args[2] === 'cat-file' && args[3] === 'blob' && args.length === 5) {
       gitRuns.push(e.argv.join(' '))
@@ -268,9 +287,22 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     // folder and the question (`git -C <folder> --git-dir=<repository> --work-tree=<folder> <question>`),
     // and the answer is kept under the same words.
     const question = cmd === 'git' && args[0] === '-C' ? String(args.slice(2).find(a => !/^--(?:git-dir|work-tree)=/.test(a))) : ''
+    // #3990: a question put again reading only stored history (`/usr/bin/env
+    // GIT_GRAFT_FILE=/dev/null/none git --no-replace-objects -C <tree> <question>`) is answered
+    // under `<tree> stored <question>`, and where a test gave no such answer, as the checkout
+    // itself answers: a checkout with no graft and no replaced commit reads the same both ways.
+    if (cmd === '/usr/bin/env' && args[0] === 'GIT_GRAFT_FILE=/dev/null/none' && args[1] === 'git' && args[2] === '--no-replace-objects' && args[3] === '-C' && args[5] === 'merge-base') {
+      gitRuns.push(e.argv.join(' '))
+      const said = gitSays[`${args[4]} stored ${args.slice(5).join(' ')}`] ?? gitSays[`${args[4]} ${args.slice(5).join(' ')}`]
+      if (said === 'throws') throw new Error('spawn /usr/bin/env ENOENT')
+      if (typeof said === 'string' && said !== 'truncated') return ok(said)
+      return { value: { exitCode: typeof said === 'object' ? (said.code ?? 128) : 128, stdout: '', stderr: typeof said === 'object' ? `${said.fails}\n` : 'fatal: bad revision\n', isStdoutTruncated: false, isStderrTruncated: false } } as never
+    }
     // `config` is `git config --get alias.<word>` (#3990), which says nothing and exits 1 where
-    // git's settings hold no such alias (measured with git 2.51.1).
-    if (['rev-parse', 'diff', 'log', 'for-each-ref', 'ls-tree', 'merge-base', 'rev-list', 'config'].includes(question)) {
+    // git's settings hold no such alias (measured with git 2.51.1), and the same of a merge
+    // program or `merge.default` where the settings hold none. `check-attr` is asked only where
+    // a test gave the checkout a merge program, so a test answers it.
+    if (['rev-parse', 'diff', 'log', 'for-each-ref', 'ls-tree', 'merge-base', 'rev-list', 'config', 'check-attr'].includes(question)) {
       gitRuns.push(e.argv.join(' '))
       const said = gitSays[`${args[1]} ${args.slice(2).join(' ')}`]
       if (said === 'throws') throw new Error('spawn git ENOENT')
