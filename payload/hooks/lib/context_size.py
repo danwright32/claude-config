@@ -13,12 +13,16 @@ of its usage. Its WORK is that context minus the FLOOR of its stretch: the conte
 transcript's first request, or of its first request after its latest compaction. The floor is the
 fixed load every request carries (the rules, the tool list, the skills re-attached after a
 compaction, the summary), which a compaction cannot remove, so only the work above it is what the
-notice's remedy can change (L111). Once the last request of a builder (any subagent) or an
-orchestrator (a main session that has dispatched an agent or set a /goal) carries more than
-CONTEXT_LINE_TOKENS of work, it is told, once, to write down what it has decided and then restart
-or compact. Said once per BAND of the line (330K, 660K, 990K, ... of work), so one that carries on
-is told again a band later rather than on every call, and re-armed by a compaction, after which
-nothing sent is no work at all.
+notice's remedy can change (L111). Once the last request of a builder (any subagent) or of a main
+session carries more than CONTEXT_LINE_TOKENS of work, it is told, once, to write down what it has
+decided and then restart or compact. Every main session is told (#4414, Dan 2026-12-04, "Tell every
+main session"), except a headless one (claude -p, an SDK run) that is no orchestrator, which stays
+silent as it was before: one whose transcript's entrypoint starts "sdk", or names none yet. An
+orchestrator (a main session that has dispatched an agent or set a /goal) is sent to the compact
+tool, which queues a compact Dan can cancel; any other main session is told to leave compacting to
+Dan and never compacts itself. Said once per BAND of the line (330K, 660K, 990K, ... of work), so
+one that carries on is told again a band later rather than on every call, and re-armed by a
+compaction, after which nothing sent is no work at all.
 
   Default 330,000 of work, Dan's decision of 2026-11-05 ("maybe 330k of work?", then confirmed as
   330K of work, not of total context). Before #2283 the line was 200,000 of whole context, and on
@@ -100,8 +104,16 @@ def context_of(usage):
 def fresh_state():
     return {"v": STATE_VERSION, "offset": 0, "last_id": None, "last_ctx": 0,
             "first_ctx": 0, "requests": 0, "ctx_sum": 0, "compactions": 0, "last_pre": 0,
-            "stretch_requests": 0, "floor_ctx": 0,
+            "stretch_requests": 0, "floor_ctx": 0, "entrypoint": None,
             "orchestrator": False, "band_told": 0, "compactions_told": 0, "unreadable_told": False}
+
+
+def is_headless(state):
+    """A run nobody is at the prompt of: Claude Code writes its entrypoint on every assistant line,
+    sdk-cli for claude -p (measured on this Mac's transcripts, 2026-12-04) and cli at a terminal.
+    None, not read yet, is taken as headless: what a headless run was told before #4414 is nothing."""
+    ep = state.get("entrypoint")
+    return not isinstance(ep, str) or not ep or ep.startswith("sdk")
 
 
 def fresh_stretch():
@@ -189,6 +201,8 @@ def scan(state, data, is_main):
             usage = msg.get("usage")
             if not isinstance(usage, dict) or msg.get("model") == "<synthetic>":
                 continue
+            if isinstance(d.get("entrypoint"), str) and d["entrypoint"]:
+                state["entrypoint"] = d["entrypoint"]
             ctx = context_of(usage)
             mid = msg.get("id")
             same = mid is not None and mid == state["last_id"]
@@ -249,14 +263,39 @@ def note_place(payload):
     return r["note"], ""
 
 
+# What every context line notice opens with, so a reader of the conversation can find one.
+NOTICE_MARK = "Context line (claude-config#1960"
+
+
 def line_notice(state, line, is_main, payload=None):
     who = "this session's" if is_main else "this agent's"
     work = work_of(state["last_ctx"], state)
-    head = ("Context line (claude-config#1960, claude-config#2283): %s last request carried %s tokens of context, "
+    head = ("%s, claude-config#2283): %s last request carried %s tokens of context, "
             "%s of them work above %s (what every later request carries anyway), past the line of %s, and "
             "every request from here rereads all of it. "
-            % (who, "{:,}".format(state["last_ctx"]), "{:,}".format(work), floor_words(state, is_main),
-               "{:,}".format(line)))
+            % (NOTICE_MARK, who, "{:,}".format(state["last_ctx"]), "{:,}".format(work),
+               floor_words(state, is_main), "{:,}".format(line)))
+    if is_main and not state["orchestrator"]:
+        # No agent sent and no goal set: Dan is at the prompt, and compacting is his to choose (R9).
+        note, broken = note_place(payload or {})
+        ctx = head + (
+            "Before going on, write down what you have decided: put each decision that belongs to "
+            "an issue on that issue as a comment, and the rest in handoff.md in this session's notes "
+            "folder, at %s, where a restart of this Mac cannot clear it (claude-config#2490), "
+            "covering %s. Then tell Dan in one line that the session is past the context line and "
+            "where the note is, so he can compact (type /compact) or start a fresh session from the "
+            "note (claude-config#4414). Do not compact the session yourself or queue a compact: "
+            "whether and when is Dan's choice." % (note, WRITE_DOWN))
+        system = ("This session is past the context line: its last request carried %s tokens, "
+                  "%s of them above %s (the line is %s above it). It has been asked to write down "
+                  "what it has decided; you can then compact (/compact) or start a fresh session "
+                  "from its note, and nothing compacts it unless you do (claude-config#1960, #4414)."
+                  % ("{:,}".format(state["last_ctx"]), "{:,}".format(work),
+                     floor_words(state, is_main), "{:,}".format(line)))
+        if broken:
+            ctx += " But %s; tell Dan, and write the note where it will last." % broken
+            system += " Its notes folder: %s." % broken
+        return ctx, system
     if is_main:
         note, broken = note_place(payload or {})
         ctx = head + (
@@ -463,7 +502,7 @@ def decide(state_dir, key, path, is_main, payload=None):
     say = []
     if band == 0:
         state["band_told"] = 0
-    elif band > state["band_told"] and (not is_main or state["orchestrator"]):
+    elif band > state["band_told"] and (not is_main or state["orchestrator"] or not is_headless(state)):
         state["band_told"] = band
         say.append(line_notice(state, line, is_main, payload))
     step = state["compactions"] // every
