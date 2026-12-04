@@ -1,5 +1,6 @@
 import { expect, mock, type Engine } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { askEnv, asking } from './asking.ts'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { APPROVAL_MS } from '../hooks/rules.ts'
@@ -162,7 +163,8 @@ const world = (engine: Engine, on: On) => {
   const notes: string[] = []
   const ctl: { answer?: string; failing: boolean } = { failing: false }
   const clock = mock.clock(on)
-  mock.env(on, { HOME })
+  // The question is asked about every place only in a test written with `asking` (#4336).
+  mock.env(on, { HOME, ...askEnv() })
   on('process.run', ($, e) => {
     const [first, member, raw] = e.argv.map(String)
     if (first === '__modkit') {
@@ -262,7 +264,7 @@ for (const [seat, at, silent] of [
   ['beneath this mod at the check', '/beneath', false],
   ['beneath this mod at the check, drawing no blocked card,', '/beneath', true],
 ] as const)
-  test(`#3811: For good is not used up by a send another guard holds ${seat} so the command runs once that guard is settled and Dan is asked once`, withGuards, async ($, on) => {
+  asking(`#3811: For good is not used up by a send another guard holds ${seat} so the command runs once that guard is settled and Dan is asked once`, withGuards, async ($, on) => {
     const w = world($, on)
     await approved($, w)
     // The second guard holds the approved command the moment it is sent again.
@@ -286,7 +288,7 @@ for (const [seat, at, silent] of [
     expect(contextOf(held)).toContain("Dan's For good still stands until it lapses: send the same call again once what refused it is settled, and it is saved without asking him.")
   })
 
-test('#3811: an answer kept through a hold covers that command alone, and only until its time is up', withGuards, async ($, on) => {
+asking('#3811: an answer kept through a hold covers that command alone, and only until its time is up', withGuards, async ($, on) => {
   const w = world($, on)
   await approved($, w)
   // Held four minutes after he answered: the ten minutes run from his answer, never from the hold.
@@ -309,7 +311,7 @@ test('#3811: an answer kept through a hold covers that command alone, and only u
 
 // A refusal from above that nothing vouches for cannot be told from a command that ran and failed,
 // which may have written part of what it does. That answer stays used up, as a failed command's is.
-test('#3811: a send stopped above this mod by a guard that draws no blocked card still uses the answer up', withGuards, async ($, on) => {
+asking('#3811: a send stopped above this mod by a guard that draws no blocked card still uses the answer up', withGuards, async ($, on) => {
   const w = world($, on)
   await approved($, w)
   w.files['/above/holds'] = '1'
@@ -320,7 +322,7 @@ test('#3811: a send stopped above this mod by a guard that draws no blocked card
   expect(w.ran).toEqual([])
 })
 
-test('#3811: a command that ran and failed uses its answer up, though a mod drew a card titled as a blocked one under it', withGuards, async ($, on) => {
+asking('#3811: a command that ran and failed uses its answer up, though a mod drew a card titled as a blocked one under it', withGuards, async ($, on) => {
   const w = world($, on)
   await approved($, w)
   w.ctl.failing = true
@@ -365,7 +367,7 @@ test('#3811: Delete is not used up by a send another guard holds, so the removal
   expect(w.ran).toEqual([REMOVE.command])
 })
 
-test('#3811: the index line a For good covers is not used up by a send another guard holds, and is added once that guard is settled', withGuards, async ($, on) => {
+asking('#3811: the index line a For good covers is not used up by a send another guard holds, and is added once that guard is settled', withGuards, async ($, on) => {
   const w = world($, on)
   const MEMDIR = `${HOME}/.claude/projects/-Users-dan-Apps-slate/memory`
   const SHOWN = '~/.claude/projects/-Users-dan-Apps-slate/memory'
