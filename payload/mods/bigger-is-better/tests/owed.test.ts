@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, owed as owedFeature, readOwed, remotelessSaid } from '../hooks/owed.ts'
-import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, readPass } from '../hooks/passes.ts'
+import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, issueSubject, readPass } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { APP, HANDED, KIT, KIT_SCOPE_LIVE, T0, answered, ask, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
@@ -672,6 +672,23 @@ test('once GitHub answers for the patch again the question is an ordinary waitin
   expect(owedKept(w)[0]).toMatchObject({ v: 1, due: { by: 'merged', pr: 31 } })
 })
 
+test('a question tied to the issue its patch was dispatched for keeps the tie, under format 5, when its checkout is found to have no remote and when GitHub answers again', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const tie = { issue: 18, subject: issueSubject(APP, 18), at: iso(T0) }
+  w.store['owed:t1'] = { ...owedKept(w)[0], v: 5, dispatched: tie }
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  expect(owedKept(w)[0]).toMatchObject({ v: 5, kind: 'urgent', remoteless: { why: 'no-remote' }, dispatched: tie })
+  remoteIs(w, 'git@github.com:sam/app.git', '')
+  w.tctl.lists['hotfix-signin'] = []
+  await w.clock.advance(HOUR)
+  await again($, w, 's3')
+  expect(owedKept(w)[0]).toMatchObject({ v: 5, kind: 'urgent', dispatched: tie })
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  expect(w.events().filter(e => e.kind === 'owed-remote-found')).toMatchObject([{ owed: 't1' }])
+})
+
 test('a merge the guard saw makes a question marked as having no remote due, and it is then listed as due and held for like any other', KIT, async ($, on) => {
   const w = await app($, on)
   await tool($, URGENT, PATCH)
@@ -1058,7 +1075,11 @@ test('a stored question is read by the format that wrote it, field by field, and
   for (const [change, why] of [
     [{ v: 4 }, 'it does not say what a list calls it'],
     [{ v: 2 }, 'it is not a question another feature of the guard worded, the one kind this format holds'],
-    [{ v: 5 }, 'it was written under format 5, and this version of the guard reads only format 1, 2, 3, 4'],
+    [{ v: 5 }, 'it does not say which issue its patch was dispatched for'],
+    [{ v: 5, dispatched: { issue: 0, subject: issueSubject(APP, 18), at: good.at } }, 'it does not say which issue its patch was dispatched for'],
+    [{ v: 5, kind: 'released' }, 'it is not an urgent patch, the one kind this format holds'],
+    [{ v: 5, dispatched: { issue: 18, subject: issueSubject(APP, 18), at: good.at }, remoteless: { at: good.at } }, 'it does not say when and why GitHub could not be asked about it'],
+    [{ v: 6 }, 'it was written under format 6, and this version of the guard reads only format 1, 2, 3, 4, 5'],
     [{ v: undefined }, 'it names no format it was written under'],
     [{ id: 't9' }, 'it is kept under another id than its own'],
     [{ kind: 'pick' }, 'its kind is none a question has'],

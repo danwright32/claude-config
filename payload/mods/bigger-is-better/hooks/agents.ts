@@ -27,7 +27,7 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
-import { RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, type Owed } from './owed.ts'
+import { RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
 import { HANDED_FORMAT, HANDED_PREFIX, keepHanded, sweptHanded } from './handed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
@@ -391,21 +391,6 @@ export async function sweptDispatches($: EngineInterface): Promise<void> {
   }
 }
 
-/**
- * The issue another stored dispatch than `subject`'s was recorded for under urgent question `owed`,
- * or undefined where there is none. Throws where the store cannot be read, and where a dispatch
- * record does not read, since that record may be the patch's dispatch for another issue.
- */
-async function urgentIssueOtherThan($: EngineInterface, owed: string, subject: string): Promise<number | undefined> {
-  for (const key of (await $.store.keys()).filter(k => k.startsWith(DISPATCH_PREFIX))) {
-    const r = await readAt($, key)
-    const read = isFields(r.value) && typeof r.value.subject === 'string' ? readDispatch(r.value.subject, r.value) : { unread: 'it names no subject' }
-    if ('unread' in read) throw new Error(`the dispatch record ${key} does not read: ${read.unread}`)
-    if (read.dispatch.urgent?.owed === owed && read.dispatch.subject !== subject) return read.dispatch.issue
-  }
-  return undefined
-}
-
 // ---- The tools ----
 
 const asked = (s: Stored): string => versionOf(s).name.replace('you asked', 'Dan asked')
@@ -475,23 +460,31 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
       return refused($, 'dispatch', 'unknown-urgent', `No urgent patch is kept under question ${id}. Declare the patch with ${URGENT_TOOL} first, and dispatch under the question it names.`, { owed: id })
     if (o.session !== session)
       return refused($, 'dispatch', 'another-session', `The urgent patch under question ${id} was declared in another session, and a dispatch is for a patch this session declared. Declare it here with ${URGENT_TOOL}.`, { owed: id })
-    if (o.due !== undefined || o.answer !== undefined)
-      return refused($, 'dispatch', 'urgent-done', `The urgent patch under question ${id} has already merged or been settled with Dan, so there is no patch left to dispatch. A deeper fix is a new job: make the offer with ${OFFER_TOOL}.`, { owed: id })
-    let elsewhere: number | undefined
+    // The question itself holds which issue its patch is for, written by the first dispatch under
+    // it, and is read again for that write, so a patch settled since the read above is caught here.
+    let tie: Awaited<ReturnType<typeof urgentTied>>
     try {
-      elsewhere = await urgentIssueOtherThan($, id, name)
+      tie = await urgentTied($, id, name, issue)
     } catch (err) {
-      return { deny: `${await failed($, `read which issue the urgent patch under question ${id} is dispatched for`, 'nothing was dispatched', err)} Send the dispatch again, and if it fails again tell Dan.` }
+      return { deny: `${await failed($, `keep on question ${id} which issue its urgent patch is dispatched for`, 'nothing was dispatched', err)} Send the dispatch again, and if it fails again tell Dan.` }
     }
-    if (elsewhere !== undefined)
-      return refused($, 'dispatch', 'urgent-other-issue', `The urgent patch under question ${id} is already dispatched for issue #${elsewhere}, and one urgent patch is one issue's. For another issue, make the offer with ${OFFER_TOOL}, or declare its own urgent patch with ${URGENT_TOOL}.`, { owed: id, issue: elsewhere })
+    if ('gone' in tie)
+      return refused($, 'dispatch', 'urgent-done', `The urgent patch under question ${id} has already merged or been settled with Dan, so there is no patch left to dispatch. A deeper fix is a new job: make the offer with ${OFFER_TOOL}.`, { owed: id })
+    if ('other' in tie)
+      return refused(
+        $,
+        'dispatch',
+        'urgent-other-issue',
+        `The urgent patch under question ${id} is for issue #${tie.other}: the first dispatch under it named that issue, and one urgent patch is one issue's. For another issue, make the offer with ${OFFER_TOOL}, or declare its own urgent patch with ${URGENT_TOOL}.`,
+        { owed: id, issue: tie.other },
+      )
     const broken = o.broken
     to = {
       next: { ...common, kindOfWork: 'bug fix', urgent: { owed: id, broken } },
       line: `Dispatching an agent to patch what is broken, with no bigger version offered first: ${bare(broken)}. For ${where}. The deeper fix stays owed to you.`,
       record: { issue, subject: name, urgent: id, broken, kindOfWork: 'bug fix' },
-      // The question comes due on the declaring checkout's merge or on the agent branch's (owed.ts passDue and sought).
-      result: `${of} is recorded as dispatched for the urgent patch under question ${id}: patch what is broken (${bare(broken)}) and no more. Once the guard sees the agent's branch or ${o.shown} merge, the deeper fix comes due and the guard has Dan asked about question ${id}. ${first}`,
+      // A later claim on the agent's branch replaces the pass its merge is judged by, so that merge makes nothing due.
+      result: `${of} is recorded as dispatched for the urgent patch under question ${id}: patch what is broken (${bare(broken)}) and no more. Once the guard sees ${o.shown} merge, or the agent's branch merge while the pass its claim keeps there stands, the deeper fix comes due and the guard has Dan asked about question ${id}. A merge of that branch after it is claimed again, for another job or by another session, does not make it due: the patch then stays listed as waiting at each session start in ${base(o.main)} until Dan settles it. ${first}`,
     }
   } else if (route === 'pairing') {
     const p = input.pairing as { kindOfWork: KindOfWork; whatItIsFor: WhatItIsFor }

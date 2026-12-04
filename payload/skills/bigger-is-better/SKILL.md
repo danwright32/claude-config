@@ -298,7 +298,8 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
     builds the version he asked for and no more, and the bigger one waits as his picker. Once he
     is back nothing is dispatched under it, even before he has answered it: ask him first.
   - `urgent`, the id of the question kept for an urgent patch this session declared. The agent
-    builds the patch and no more; the deeper fix waits for his pick.
+    builds the patch and no more; the deeper fix waits for his pick. One patch is for one issue:
+    the first dispatch under it names the issue, and another issue needs its own patch or an offer.
   - `pairing`, only for a pairing the committed list of exempt pairings holds: `kindOfWork` and
     `whatItIsFor`. A pairing the list does not hold, or one taken out of it later, passes no
     agent, and a pairing never takes the place of his pick.

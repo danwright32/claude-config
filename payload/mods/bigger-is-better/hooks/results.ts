@@ -1071,7 +1071,7 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string)
       await failed(
         $,
         `read what ${many(handedUnread.count, 'agent branch', 'agent branches')} ${handedUnread.count === 1 ? 'is' : 'are'} built under before a merge`,
-        `a released job built on ${handedUnread.count === 1 ? 'it' : 'one of them'} is not sized at its merge`,
+        `a released job built on ${handedUnread.count === 1 ? 'it' : 'one of them'} is not sized at its merge, and this is said at each merge command until ${handedUnread.count === 1 ? 'the record reads' : 'the records read'}`,
         new Error(handedUnread.why),
       )
     const first = holds[0]

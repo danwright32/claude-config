@@ -195,7 +195,7 @@ async function takeAsk($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIs
   }
 }
 
-/** That a pairing is not in the committed list: what a build, a dispatch or a claim under such a pairing is refused with first. */
+/** That a pairing is not in the committed list, the first words of a refusal under such a pairing. */
 export const notExemptFact = (p: { kindOfWork: string; whatItIsFor: string }): string => `${pairingName(p)} jobs are not exempt: ${PAIRINGS_FILE} holds no entry for the pairing.`
 /** Why a job of a pairing the committed list does not hold is built under no pairing, and what the main session does instead. */
 export const notExemptSaid = (p: { kindOfWork: string; whatItIsFor: string }): string => `${notExemptFact(p)} Make the offer with ${OFFER_TOOL} and ask Dan.`

@@ -83,6 +83,12 @@ export const REMOTELESS_FORMAT = 3
  * that was recommended. This version of the guard reads it and writes none (#4375).
  */
 export const ASKED_FORMAT = 4
+/**
+ * The format of an urgent question once a dispatch under it named an issue: format 1's urgent
+ * question, with or without format 3's `remoteless`, and `dispatched`, the issue that first
+ * dispatch named. A later dispatch under the question for another issue is refused.
+ */
+export const DISPATCHED_FORMAT = 5
 
 /**
  * A question in the words of the feature that owes it: what a list calls it (`about`), the lines
@@ -99,10 +105,11 @@ export type Worded = { about: string; lines: string[]; header: string; options: 
  * the `offer` it is about. `remoteless` is there, under its own format, while the guard
  * holds that the patch's checkout has no GitHub remote and has said so to Dan. One built from parts
  * carries its `parts` and what a list calls it (`called`), and its answer names the wording number
- * Dan answered at and the answer the session recommended.
+ * Dan answered at and the answer the session recommended. An urgent one a dispatch named an issue
+ * for carries it in `dispatched`, under its own format.
  */
 export type Owed = {
-  v: 1 | 2 | 3 | 4
+  v: 1 | 2 | 3 | 4 | 5
   id: string
   kind: (typeof OWED_KINDS)[number] | 'worded'
   subject: string
@@ -127,6 +134,7 @@ export type Owed = {
   noted?: string
   answer?: { at: string; session: string; chose: string; wording?: number; recommended?: string }
   remoteless?: { at: string; why: Remoteless }
+  dispatched?: { issue: number; subject: string; at: string }
 }
 
 const isTime = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v))
@@ -307,6 +315,17 @@ const readOwed4: OwedReader = (id, x) => {
   return { owed }
 }
 
+// An urgent question as format 1 holds it, with or without format 3's `remoteless`, and the issue
+// the first dispatch under it named.
+const readOwed5: OwedReader = (id, x) => {
+  if (x.kind !== 'urgent') return { unread: 'it is not an urgent patch, the one kind this format holds' }
+  const read = x.remoteless === undefined ? readOwed1(id, x) : readOwed3(id, x)
+  if ('unread' in read) return read
+  const d = isFields(x.dispatched) ? x.dispatched : {}
+  if (!isCount(d.issue) || d.issue < 1 || !words(d.subject) || !isTime(d.at)) return { unread: 'it does not say which issue its patch was dispatched for' }
+  return { owed: { ...read.owed, v: 5, dispatched: { issue: d.issue, subject: d.subject, at: d.at } } }
+}
+
 // One reader a format. A question is judged by the reader of the format it names, so a rule a later
 // format adds cannot unread a question already written.
 const OWED_READERS: ReadonlyMap<number, OwedReader> = new Map<number, OwedReader>([
@@ -314,6 +333,7 @@ const OWED_READERS: ReadonlyMap<number, OwedReader> = new Map<number, OwedReader
   [2, readOwed2],
   [3, readOwed3],
   [4, readOwed4],
+  [5, readOwed5],
 ])
 
 /**
@@ -586,6 +606,33 @@ export async function questionAt($: EngineInterface, id: string): Promise<Owed |
 }
 
 /**
+ * Ties urgent question `id` to the issue a dispatch under it names. The first dispatch writes its
+ * issue onto the question, under DISPATCHED_FORMAT; a later one must name the same. Answers `tied`
+ * where the question is now tied to `subject`, `other` with the issue it is tied to where that is
+ * another, and `gone` where it is no longer an urgent question still waiting. Throws when the
+ * store fails or does not keep the write, and when what it holds as the question does not read.
+ */
+export async function urgentTied($: EngineInterface, id: string, subject: string, issue: number): Promise<{ tied: true } | { other: number } | { gone: true }> {
+  const at = iso(await $.clock.now())
+  let found: { tied: true } | { other: number } | { gone: true } = { gone: true }
+  const next = await changedOwed($, id, was => {
+    if (was.kind !== 'urgent' || was.due !== undefined || was.answer !== undefined) {
+      found = { gone: true }
+      return undefined
+    }
+    if (was.dispatched !== undefined) {
+      found = was.dispatched.subject === subject ? { tied: true } : { other: was.dispatched.issue }
+      return undefined
+    }
+    return { ...was, v: DISPATCHED_FORMAT, dispatched: { issue, subject, at } }
+  })
+  if (next === undefined) return found
+  if ((await owedAt($, id)).owed?.dispatched?.subject !== subject) throw new Error('the store did not keep it')
+  await event($, 'owed-dispatched', { owed: id, issue, subject })
+  return { tied: true }
+}
+
+/**
  * A question as a record keeps it, its text and its answers' labels: for one built from parts the
  * record text, which holds no words Dan typed, no reply and no reason for a recommendation; for an
  * older one the text it is asked in.
@@ -683,7 +730,16 @@ async function passDue($: EngineInterface, o: Owed): Promise<Owed> {
     const mergedSince = (p: Pass | undefined) => p?.ended?.why === 'merged' && Date.parse(p.ended.at) >= Date.parse(o.at)
     const pass = await passOf($, o.subject, o.lasting, o.session)
     if (mergedSince(pass)) return await markDue($, o, 'merged', pass?.ended?.pr)
-    for (const h of await handedUrgent($, o.id)) {
+    const records = await handedUrgent($, o.id)
+    // Said here once a check, and passed over where gh is asked about the same records after it.
+    if (records.unread)
+      await failed(
+        $,
+        `read ${many(records.unread, 'record')} of what an agent branch is built under, while looking for one built under the urgent patch for ${clip(o.shown)}`,
+        `if ${records.unread === 1 ? 'it is one' : 'one of them is'}, that branch's merge does not make the deeper fix after it due`,
+        new Error(records.why),
+      )
+    for (const h of records.handed) {
       const built = await passOf($, h.subject, h.lasting, h.session)
       if (urgentPassOf(built, h) && mergedSince(built)) return await markDue($, o, 'merged', built?.ended?.pr)
     }
@@ -741,9 +797,12 @@ export async function remotelessSaid($: EngineInterface, o: Owed, why: Remoteles
   }
   try {
     const at = iso(await $.clock.now())
-    const next = await changedOwed($, o.id, was =>
-      was.kind !== 'urgent' || was.remoteless !== undefined || was.due !== undefined || was.answer !== undefined ? undefined : { ...was, v: REMOTELESS_FORMAT, remoteless: { at, why } },
-    )
+    const next = await changedOwed($, o.id, was => {
+      if (was.kind !== 'urgent' || was.remoteless !== undefined || was.due !== undefined || was.answer !== undefined) return undefined
+      // Only the format that holds the issue a dispatch named keeps it.
+      if (was.dispatched !== undefined) return { ...was, v: DISPATCHED_FORMAT, remoteless: { at, why } }
+      return { ...was, v: REMOTELESS_FORMAT, remoteless: { at, why } }
+    })
     const back = (await owedAt($, o.id)).owed
     if (next === undefined) return back ?? o
     if (back?.remoteless?.at !== at) throw new Error('the store did not keep it')
@@ -763,6 +822,7 @@ async function remoteFound($: EngineInterface, o: Owed): Promise<Owed> {
     const next = await changedOwed($, o.id, was => {
       if (was.remoteless === undefined) return undefined
       const { remoteless: _said, ...rest } = was
+      if (was.dispatched !== undefined) return { ...rest, v: DISPATCHED_FORMAT }
       return { ...rest, v: OWED_FORMAT }
     })
     if (next === undefined) return (await owedAt($, o.id)).owed ?? o
@@ -805,7 +865,7 @@ async function sought($: EngineInterface, asked: Owed): Promise<Owed> {
       if (repo !== null && (await isLive($, repo, p.number))) return await markDue($, o, 'live', p.number)
     }
     // A branch an agent built the patch on, while its pass is still the one the claim kept.
-    for (const h of await handedUrgent($, o.id)) {
+    for (const h of (await handedUrgent($, o.id)).handed) {
       if (h.branch === null || !urgentPassOf(await passOf($, h.subject, h.lasting, h.session), h)) continue
       const b = await askAnyAccount(
         (argv, env) => $.process.run(argv, { cwd: h.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),

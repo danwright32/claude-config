@@ -361,7 +361,7 @@ test("a stored result names the format that wrote it and is read by that format'
 
 // ---- The merge hold ----
 
-test("a record of what an agent branch is built under that does not read is said once as the guard's own failure, and a merge under Dan's pick is still held", KIT, async ($, on) => {
+test("a record of what an agent branch is built under that does not read is said at each merge command as the guard's own failure, and a merge under Dan's pick is still held", KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   w.tctl.prs['34'] = pr()
@@ -379,7 +379,9 @@ test("a record of what an agent branch is built under that does not read is said
   const failures = w.logs.filter(l => l.startsWith(FAILED))
   expect(failures).toHaveLength(1)
   expect(failures[0]).toContain(`${FAILED}read what 1 agent branch is built under before a merge (`)
-  expect(failures[0]).toContain('so a released job built on it is not sized at its merge')
+  expect(failures[0]).toContain('so a released job built on it is not sized at its merge, and this is said at each merge command until the record reads')
+  expect((await merge($, w)).deny).toContain('holding this merge of pull request #34')
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([failures[0], failures[0]])
 })
 
 test('promised 100 and measured 40 hold the merge until the shortfall question is answered, and measured 110 does not', KIT, async ($, on) => {

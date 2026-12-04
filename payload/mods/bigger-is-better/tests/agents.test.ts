@@ -12,6 +12,7 @@ import {
   readDispatch,
 } from '../hooks/agents.ts'
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from '../hooks/offer.ts'
+import { readOwed } from '../hooks/owed.ts'
 import * as A from '../hooks/agents.ts'
 import { CLAIM_SCHEMA, EXEMPT_REASONS, KEEP_DAYS, PASS_KINDS, issueSubject } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
@@ -732,8 +733,11 @@ test('R8: a dispatch under an urgent patch this session declared passes its buil
   expect(dispatchesKept(w)[0]?.whatItIsFor).toBeUndefined()
   expect(w.logs).toEqual(['Dispatching an agent to patch what is broken, with no bigger version offered first: Sign in fails for every agent since the 2 PM deploy. For issue #18 in app. The deeper fix stays owed to you.'])
   expect(w.decisions().filter(l => l.kind === 'dispatched')[0]).toMatchObject({ issue: 18, urgent: 't1', broken: BROKEN, kindOfWork: 'bug fix' })
-  expect(said(r)).toContain("Once the guard sees the agent's branch or main in app merge, the deeper fix comes due and the guard has Dan asked about question t1.")
+  expect(said(r)).toContain(
+    "Once the guard sees main in app merge, or the agent's branch merge while the pass its claim keeps there stands, the deeper fix comes due and the guard has Dan asked about question t1. A merge of that branch after it is claimed again, for another job or by another session, does not make it due: the patch then stays listed as waiting at each session start in app until Dan settles it.",
+  )
   expect(said(r)).not.toContain("not the agent's branch")
+  expect(said(r)).not.toContain("Once the guard sees the agent's branch or main in app merge, the deeper fix comes due")
   w.logs.length = 0
   const c = await tool($, CLAIM, { issue: 18, path: WT_FILE }, BUILDER)
   expect(c.deny).toBeUndefined()
@@ -761,29 +765,45 @@ test('R8: an urgent dispatch names a patch this session declared that still wait
   expect(lines(w, 'dispatch-refused').map(l => l.why)).toEqual(['unknown-urgent', 'unknown-urgent', 'urgent-done'])
 })
 
-test('R8: one urgent patch is dispatched for one issue: the same question for another issue is refused, and the same issue again is not', KIT, async ($, on) => {
+test('R8: one urgent patch is dispatched for one issue: the first dispatch writes its issue onto the question under format 5, another issue is refused, and the same issue again is not', KIT, async ($, on) => {
   const w = await app($, on)
   await declared($)
   expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeUndefined()
+  expect(owedKept(w)[0]).toMatchObject({ v: 5, id: 't1', kind: 'urgent', broken: BROKEN, dispatched: { issue: 18, subject: issueSubject(APP, 18) } })
+  expect(readOwed('t1', owedKept(w)[0])).toMatchObject({ owed: { v: 5, dispatched: { issue: 18 } } })
   w.logs.length = 0
   const r = await tool($, DISPATCH, { issue: 19, urgent: 't1', path: APP })
-  expect(r.deny).toContain('The urgent patch under question t1 is already dispatched for issue #18')
+  expect(r.deny).toContain('The urgent patch under question t1 is for issue #18: the first dispatch under it named that issue, and one urgent patch is one issue')
   expect(dispatchesKept(w).map(d => d.issue)).toEqual([18])
   expect(w.logs).toEqual([])
   expect(lines(w, 'dispatch-refused').map(l => l.why)).toEqual(['urgent-other-issue'])
   expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeUndefined()
   expect(dispatchesKept(w).map(d => d.issue)).toEqual([18])
+  expect(owedKept(w)[0]).toMatchObject({ v: 5, dispatched: { issue: 18 } })
 })
 
-test('R8: an urgent dispatch is refused when a dispatch record does not read, since that record may hold the patch for another issue', KIT, async ($, on) => {
+test("R8: an urgent patch's tie to its issue is the question's own: it holds once every dispatch record is gone, and a dispatch record that does not read plays no part", KIT, async ($, on) => {
   const w = await app($, on)
   await declared($)
   w.store['dispatch:unreadable'] = { v: 9, subject: 'issue:/w/app#19' }
   w.logs.length = 0
+  expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeUndefined()
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  for (const key of Object.keys(w.store).filter(k => k.startsWith('dispatch:'))) delete w.store[key]
+  const r = await tool($, DISPATCH, { issue: 19, urgent: 't1', path: APP })
+  expect(r.deny).toContain('The urgent patch under question t1 is for issue #18')
+  expect(dispatchesKept(w)).toEqual([])
+})
+
+test('R8: an urgent question whose record does not read refuses the urgent dispatch, naming that one question, and dispatches nothing', KIT, async ($, on) => {
+  const w = await app($, on)
+  await declared($)
+  w.store['owed:t1'] = { ...owedKept(w)[0], v: 5 }
+  w.logs.length = 0
   const r = await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })
-  expect(r.deny).toContain(`${FAILED}read which issue the urgent patch under question t1 is dispatched for (the dispatch record dispatch:unreadable does not read: `)
+  expect(r.deny).toContain(`${FAILED}read question t1 (what the store holds as question t1 no longer reads as one: it does not say which issue its patch was dispatched for)`)
   expect(r.deny).toContain('nothing was dispatched')
-  expect(dispatchesKept(w)).toEqual([{ v: 9, subject: 'issue:/w/app#19' }])
+  expect(dispatchesKept(w)).toEqual([])
   expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
 })
 
@@ -836,6 +856,22 @@ test('R8: an agent branch merged for another job does not make the urgent patch 
   await w.call($, 'Bash', { command: 'gh pr merge 31 --squash' })
   await turnEnd($, w)
   expect(owedKept(w)[0]?.due).toBeUndefined()
+})
+
+test("R8: a record of what an agent branch is built under that does not read is said once a check as the guard's own failure, and the readable one still makes the patch due", KIT, async ($, on) => {
+  const w = await app($, on)
+  await urgentBuilt($)
+  w.store['handed:unreadable'] = { v: 9, subject: `${APP}@worktree-agent-a9` }
+  w.logs.length = 0
+  await turnEnd($, w)
+  const failures = w.logs.filter(l => l.startsWith(FAILED))
+  expect(failures).toHaveLength(1)
+  expect(failures[0]).toContain(`${FAILED}read 1 record of what an agent branch is built under, while looking for one built under the urgent patch for main in app (`)
+  expect(failures[0]).toContain("if it is one, that branch's merge does not make the deeper fix after it due")
+  w.tctl.prs['31'] = { number: 31, state: 'MERGED', headRefName: AGENT_BRANCH, closingIssuesReferences: [] }
+  await w.call($, 'Bash', { command: 'gh pr merge 31 --squash' })
+  await turnEnd($, w)
+  expect(owedKept(w)[0]).toMatchObject({ kind: 'urgent', id: 't1', due: { by: 'merged', pr: 31 } })
 })
 
 test('what an agent branch is built under is kept while its pass stands, at any age, and cleared out once the pass has ended and the record is old', KIT, async ($, on) => {

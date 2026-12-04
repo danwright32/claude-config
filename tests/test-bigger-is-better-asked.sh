@@ -65,11 +65,12 @@ READS|owed.ts|^const owed: Owed = \{ v: 1, id, kind: x\.kind|1|-|readOwed1
 READS|owed.ts|^v: 2,$|1|-|readOwed2
 READS|owed.ts|^return \{ owed: \{ \.\.\.read\.owed, v: 3, remoteless:|1|-|readOwed3
 READS|owed.ts|^const owed: Owed = \{ v: 4, id, kind: x\.kind|1|-|readOwed4
+READS|owed.ts|^return \{ owed: \{ \.\.\.read\.owed, v: 5, dispatched:|1|-|readOwed5
 READS|owed.ts|^worded: \{ about: said\.about, lines: lines\.filter\(words\), header: said\.header|1|-|readOwed2
 READS|owed.ts|^export type Worded = |1|-|the type of a question in format 2
 READS|owed.ts|^if \(o\.worded !== undefined\) return \{ question: o\.worded\.lines\.join|1|-|pickerOf asks a format 2 question as it is stored
 READS|offer.ts|^export type Picker = |1|-|the type of a picker
-READS|owed.ts|^v: 1 . 2 . 3 . 4$|1|-|the type of a stored question, whose format numbers are joined by bars
+READS|owed.ts|^v: 1 . 2 . 3 . 4 . 5$|1|-|the type of a stored question, whose format numbers are joined by bars
 READS|asked.ts|^header: string$|1|-|the constructor's parts
 READS|asked.ts|^const pickerFrom = \(header: string|1|-|the constructor's picker
 EOF

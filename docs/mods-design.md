@@ -8860,11 +8860,15 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
     builder. The claim writes a `released` pass for the version he asked for.
   - `urgent`: a patch the urgent tool declared, named by its question. The claim writes the
     urgent tool's own pass, an exemption whose reason is `urgent patch`, and is refused once the
-    question has come due, been answered or is gone. One patch is dispatched for one issue: the
-    same question named for another issue is refused, and so is any urgent dispatch while a
-    dispatch record does not read, as the guard's own failure, since that record may be the
-    patch's dispatch for another issue. The dispatch's result says the deeper fix comes due once
-    the guard sees the agent's branch or the declaring checkout merge.
+    question has come due, been answered or is gone. One patch is dispatched for one issue, and
+    the question itself holds which (Dan, 2026-12-04, "On the urgent question (Recommended)"):
+    the first dispatch under it writes its issue onto the question (`urgentTied`), a later one
+    for another issue is refused, and one for the same issue passes. Other dispatch records,
+    readable or not, play no part. A question whose record does not read refuses the urgent
+    dispatch as the guard's own failure, naming that question. The dispatch's result says the
+    deeper fix comes due once the guard sees the declaring checkout merge, or the agent's branch
+    merge while the pass its claim kept there stands, and that a merge of that branch after it is
+    claimed again makes nothing due, so the patch stays listed as waiting until Dan settles it.
   - `pairing`: a pairing `pairings.json` lists. The dispatch and the claim each read the
     committed file, so a pairing it does not list, or one taken out of it after the dispatch,
     passes no builder, in the pairing tool's own words, and a file that cannot be read passes
@@ -8873,6 +8877,12 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
   - `exempt`: a small mechanical edit or notes only, as before.
 - **The stored format.** A dispatch is written as format 2 and read by `readDispatch2`.
   Format 1's reader is unchanged, so a dispatch written before this reads and passes its builder.
+  An urgent question tied to its issue is rewritten under question format 5
+  (`DISPATCHED_FORMAT`, read by `readOwed5`): format 1's urgent question, with or without format
+  3's `remoteless`, and `dispatched`, the issue, its subject and when. Being marked as having no
+  remote, and GitHub answering again, keep it under format 5, the one format holding the tie.
+  The readers of formats 1 to 4 are unchanged, so a question stored under any of them still
+  reads, and an urgent one declared before this is tied by the first dispatch under it after.
 - **A kind of pass with no route.** `unrouted` returns each kind in `PASS_KINDS` that no route
   writes and `NEEDS_NO_ROUTE` does not name, and a test fails when it returns any. The one kind
   named is `predates-guard`: it is seeded for a job already under way when the guard began, never
@@ -8891,17 +8901,22 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
   when gh lists the branch's pull request as merged since the patch was declared (`sought`). A
   released job an agent built is sized at its merge against the version asked for, as the main
   session's own release is (`standing` in `hooks/results.ts`). A record that does not read
-  leaves out only its own job, which is released and so never held, and is said once at the merge
-  as the guard's own failure; every other job is still judged, so no merge hold is lost to it.
+  leaves out only its own job, which is released and so never held, and is said as the guard's
+  own failure at each merge command while it does not read, in one line per command that says
+  so; every other job is still judged, so no merge hold is lost to it. Looking for the records of
+  an urgent patch, one that does not read is passed over and said once a check, as the guard's
+  own failure, since if it is one of that patch's its branch's merge makes nothing due.
 - **What ends a record.** `sweptDispatches` clears the records beside a pass with the dispatch
   records: one is removed once it is `KEEP_DAYS` days old and its pass is gone, replaced or
   ended, and kept at any age while its pass stands. One that does not read is counted in the
   `dispatches-swept` line and stays.
 - **The review** counts a release and a dispatched agent's claim under it as one release, and an
   urgent patch handed to an agent as one patch.
-- **What this part does not see or stop.** An urgent question's tie to one issue is read from
-  the dispatch records, which go after `KEEP_DAYS` days, so a patch still waiting after that could
-  be dispatched for a second issue. gh is asked about an agent's branch only where the checkout
+- **What this part does not see or stop.** An urgent question is tied to its issue before the
+  dispatch record is written, so a dispatch that then fails leaves the question tied to that
+  issue: sending it again for the same issue passes, and another issue is refused. An urgent
+  question already dispatched by a version before this one is tied only by its first dispatch
+  after it. gh is asked about an agent's branch only where the checkout
   that declared the patch is on a branch, since `sought` asks nothing for a patch on none. A
   question comes due only at a start or a turn end, so in the turn the agent's branch merges a
   second urgent dispatch for the same issue still passes. A record is kept by subject, so a claim

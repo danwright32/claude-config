@@ -14273,7 +14273,8 @@ Since #4180 the main session puts a job it hands to an agent under his pick befo
 `mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, one of five
 routes, and the mod draws the line he sees (#4331): `offer`, an offer Dan picked a version on;
 `released`, an offer this session released, only while the release tool's own test says he is
-away; `urgent`, a patch the urgent tool declared, the patch only and for one issue; `pairing`,
+away; `urgent`, a patch the urgent tool declared, the patch only and for one issue, which the
+first dispatch under it writes onto the patch's own question (format 5); `pairing`,
 a pairing `pairings.json` lists; or `exempt`, a small mechanical edit or notes only. Under a
 release nothing is dispatched or built once he is back or has answered its question, and under
 a pairing nothing once its entry is gone. A dispatch is stored as format 2, and one written
