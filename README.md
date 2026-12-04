@@ -14318,7 +14318,16 @@ routed for every other, so no call of it reaches a mod either. A hook with a mat
 the part a route reads (`session.append{door=hook-context}`), and a hook hears a route unless the
 two name one field with different values, so a `session.append` hook with no door is reported for
 the doors it is passed over on, and a `state.get` hook that names no plugin is reported for the
-`engine` calls, while one that names its own mod as the plugin is not. A second list holds the
+`engine` calls, while one that names its own mod as the plugin is not. A hook registered on a
+pattern is read too (#4016): `'*'`, a namespace such as `'state.*'`, and a name or a namespace
+negated with a leading `!`. It is keyed by the pattern as it is written and reported once, on one
+line that names every listed call the pattern covers, since the hook goes on running for the rest;
+a pattern that covers no listed call is not reported. A hook on `'*'` is not held to
+`telemetry.log`, which Claude Code's documentation says `'*'` does not match, and a matcher's
+`{ plugin: '*' }` is read as every plugin, so such a `state.get` hook is reported for the `engine`
+calls (the documentation says it of the events that draw and press, and is silent on `state.get`
+and on what a negation or `'telemetry.*'` is handed, so each of those is read the way that reports
+the hook). A second list holds the
 routes passed over for some calls only (the Skill tool's
 `session.append{door=tool-message}` rows, `{door=note}` and a few engine reads made by the guard
 or the prepend and append tiers); a hook on one is reported too, saying "for some of its calls".
