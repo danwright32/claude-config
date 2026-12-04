@@ -56,8 +56,10 @@ back.
   paused for more than 5 minutes paid to write its whole conversation again. The value is `1h`,
   `5m` or `null`, which deletes the key from each Mac's `settings.json`; any other value refuses the
   file. A variable on a launch (`CLAUDE_CODE_PROMPT_CACHE_TTL`, `FORCE_PROMPT_CACHING_5M`) ranks
-  above the setting, so the headless launches that set `5m` (every one in this repository, which
-  `hooks/lib/headless-claude-config.py` requires) stay on 5 minutes. `subagentPromptCacheTtl` is
+  above the setting, so a headless launch that sets `5m` stays on 5 minutes.
+  `hooks/lib/headless-claude-config.py` makes every launch in this repository decide: `5m`, no
+  cache (`DISABLE_PROMPT_CACHING=1`), or a `# prompt-cache-ok: <reason>` comment, and a launch
+  excused that way takes the 1 hour setting. `subagentPromptCacheTtl` is
   refused by name: a subagent stays on the 5 minute cache. **Claude Code older than 2.1.242 ignores
   `promptCacheTtl`**, so on such a version the main conversation keeps the old default. A `/effort` pick on one Mac
   lasts until the next pull puts the shared level back; change the level here instead.

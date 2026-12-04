@@ -1297,8 +1297,10 @@ to write context it rarely reads back after five minutes. Claude Code ranks a va
 above the setting, measured on 2.1.336 before merge: a headless run with the setting at `1h` in its
 own `--settings` and `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` on the launch, as the lessons review runner
 launches, asked and wrote 5 minutes, and with the setting alone at `5m` or `1h` each run asked and
-wrote what the setting said. So the headless launches, which `hooks/lib/headless-claude-config.py`
-already makes choose a length on the launch, stay on 5 minutes. Claude Code older than 2.1.242
+wrote what the setting said. So a headless launch that sets `5m`, as
+`hooks/lib/headless-claude-config.py` makes each launch here decide, stays on 5 minutes; one that
+turns caching off writes nothing, and one excused by a `# prompt-cache-ok` comment now takes the
+1 hour setting. Claude Code older than 2.1.242
 ignores the key.
 
 Both are written in one pass, decided on the value rather than the bytes, because `settings.json` is
