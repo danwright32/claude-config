@@ -1006,12 +1006,14 @@ const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]
 // (rules.ts redirectApart) and the command read without it is one the guard judges: a move, a
 // word that may be an alias for one, a setting it holds, or a command it could not read. A git
 // command is read again without the redirect; one that begins with a redirect is read again as
-// text, past whatever runs the git command it goes on to name. Undefined where no redirect
-// stands there, and where the command behind it is none of those (`git 2>&1 status`). `g` is
-// mod-kit's git reading of the command, where its first word is git.
+// text wherever the words after it name git (rules.ts wordsNameGit), past whatever runs the git
+// command it goes on to name and into the text it hands a shell or an eval. Undefined where no
+// redirect stands there, and where the command behind it is none of those (`git 2>&1 status`).
+// `g` is mod-kit's git reading of the command, where its first word is git.
 const behindRedirect = async ($: EngineInterface, at: Where, c: Reread, g: KitGit | undefined, redirects = 0): Promise<string | undefined> => {
   const isGit = (c.words[0] ?? '').split('/').pop() === 'git'
-  const apart = isGit ? (g ? redirectApart(c.words, leadOf(c, g)) : undefined) : c.words.slice(1).some(w => w.split('/').pop() === 'git') ? redirectApart(c.words) : undefined
+  const began = isGit ? undefined : redirectApart(c.words)
+  const apart = isGit ? (g ? redirectApart(c.words, leadOf(c, g)) : undefined) : began !== undefined && wordsNameGit(began.rest.join(' ')) ? began : undefined
   if (apart === undefined) return undefined
   if (redirects >= REDIRECTS_APART_MAX) return apart.redirect
   let behind: readonly Reread[]

@@ -798,6 +798,60 @@ test('#3990: a command the reader cut in two at an input descriptor copied or cl
   expect([fetch.includes('runs before it in the same command'), fetch.includes(CUT)]).toEqual([true, false])
 })
 
+test('#3990: a command that begins with a redirect and hands a shell or an eval text that names git is read again without the redirect, and held where that text holds a move, while text that holds none runs as it did', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  lineWrites(w)
+  knows(w, 'origin/feat', C1)
+  w.gitSays[`/w/slate merge-base ${C1} ${TIP}`] = `${C2}\n`
+  w.gitSays[`/w/slate ${DIFF} ${C2} ${C1}`] = CSS
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const said = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
+  const APART = "before git's own command word"
+  const ran: string[] = []
+  for (const command of [
+    // The forms the third review of pull request 4353 ran.
+    "2>&1 sh -c 'git merge origin/feat'",
+    "> /tmp/x bash -lc 'git merge origin/feat'",
+    "2>&1 zsh -c 'git merge origin/feat'",
+    "< /dev/null sh -c 'git merge origin/feat'",
+    "2>&1 env sh -c 'git merge origin/feat'",
+    "2>&1 sh -c 'cd /w/slate && git merge origin/feat'",
+    "2>&1 bash -c 'git rebase origin/feat'",
+    "2>&1 eval 'git merge origin/feat'",
+    '2>&1 eval "git merge origin/feat"',
+    "2>/dev/null eval 'git merge origin/feat'",
+    "2>&1 builtin eval 'git merge origin/feat'",
+    "2>&1 command eval 'git merge origin/feat'",
+    // The merge's own redirect, which the shell opens, and so empties, before git runs.
+    "> .git/info/attributes sh -c 'git merge origin/main'",
+    "> .git/info/attributes bash -c 'git merge origin/main'",
+    "> .git/info/attributes eval 'git merge origin/main'",
+    // The same family: text rtk hands to a shell, a here string, and a word the guard does not know.
+    "2>&1 rtk err 'git merge origin/feat'",
+    "2>&1 bash -s <<< 'git merge origin/feat'",
+    "2>&1 sh -c 'git zz origin/feat'",
+    // A merge of the default branch there is held as one written `2>&1 git merge origin/main` is.
+    "2>&1 sh -c 'git merge origin/main'",
+  ]) {
+    const why = await said(command)
+    if (!why.includes(APART)) ran.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(ran).toEqual([])
+  expect(w.ran).toEqual([])
+  const alone = await said("2>&1 sh -c 'git merge origin/feat'")
+  expect([alone.includes("the command puts a redirect (2>&1) before git's own command word"), alone.includes('Nothing is asked of Dan for this.')]).toEqual([true, true])
+  // Text that holds no move runs behind such a redirect, as it did, and so does a command that
+  // names git only inside a word of another program's.
+  const runs = ["2>&1 sh -c 'git status'", "2>/dev/null bash -c 'git log -1'", "> /tmp/out.txt sh -c 'git status'", "2>&1 sh -c 'echo git'", "2>&1 eval 'git status'", "> /tmp/x grep -r 'git merge' .", '2>&1 ls /w/slate/.git/hooks']
+  const held: string[] = []
+  for (const command of runs) {
+    const why = await said(command)
+    if (why !== '') held.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(held).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 test('#3990: the two halves of a command cut at an input descriptor are put back together as the one command a shell runs, and a pair that is no such cut is left alone', () => {
   const cut = (...commands: string[][]) => cutAtDescriptor(commands.map(words => ({ words })), 0)
   expect(cut(['git', '<'], ['-', 'merge', 'origin/feat'])).toEqual({ words: ['git', 'merge', 'origin/feat'], redirect: '<&', said: 'git <&- merge origin/feat', last: 1 })
