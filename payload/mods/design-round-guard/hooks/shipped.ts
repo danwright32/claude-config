@@ -103,10 +103,10 @@ export const givesMergeProgram = (words: readonly string[], lead: number, env: r
 }
 
 /**
- * One file a command on the line writes: through a redirect, with the file's whole path where its
- * name can be placed on disk (rules.ts namesOneFile) and none where it cannot, or by the words of
- * a command that otherwise only reads (`own`, rules.ts readerWritesFile), whose file is not read
- * from them. `said` is the command, as a refusal quotes it.
+ * One file a command on the line writes, through a redirect or by the words of a command that
+ * otherwise only reads (`own`, rules.ts readerWrites): with the file's whole path where its name
+ * can be placed on disk (rules.ts namesOneFile) and none where it cannot. `said` is the command,
+ * as a refusal quotes it.
  */
 export type LineWrite = { said: string; path?: string; own?: true }
 
@@ -170,18 +170,16 @@ export const readInFiles = (stdout: string, tree: string, home: string): readonl
 const MAY_BE_GITS = 'a file git reads its settings or attributes from'
 
 /**
- * Why a merge's files are all asked about for what the line writes: a command writes a file by
- * its own words, a redirect names a file the guard cannot place, a file is one of git's by its
- * name (namedAsGits), or git says so: the file is inside a folder the checkout keeps its own
- * files in, or a setting reads it in. Undefined where no write is any of those, which is every
- * write to a log or a note. git is asked only where a write is left to ask about, and where it
- * cannot answer, or answers in a form the guard cannot read, the write may be such a file.
+ * Why a merge's files are all asked about for what the line writes: a write names a file the
+ * guard cannot place, a file is one of git's by its name (namedAsGits), or git says so: the file
+ * is inside a folder the checkout keeps its own files in, or a setting reads it in. Undefined
+ * where no write is any of those, which is every write to a log or a note. git is asked only
+ * where a write is left to ask about, and where it cannot answer, or answers in a form the guard
+ * cannot read, the write may be such a file.
  */
 export const writesGitsFile = async (ask: AskGit, writes: readonly LineWrite[], tree: string, home: string): Promise<string | undefined> => {
-  const own = writes.find(w => w.own)
-  if (own !== undefined) return `writes a file by its own words (\`${own.said}\`), which may be ${MAY_BE_GITS}`
   const unplaced = writes.find(w => w.path === undefined)
-  if (unplaced !== undefined) return `writes a file through a redirect whose name the guard could not read (\`${unplaced.said}\`), which may be ${MAY_BE_GITS}`
+  if (unplaced !== undefined) return `writes a file ${unplaced.own ? 'by its own words' : 'through a redirect'} whose name the guard could not read (\`${unplaced.said}\`), which may be ${MAY_BE_GITS}`
   const placed = writes as readonly (LineWrite & { path: string })[]
   const wrote = (w: LineWrite & { path: string }): string => `writes ${w.path} (\`${w.said}\`), a file git may read its settings or attributes from`
   const named = placed.find(w => namedAsGits(w.path))
@@ -218,6 +216,13 @@ export const mergeProgramSaid = (file: string, program: string): string =>
 export const mergeSettingsSaid = (said: string, given: string): string =>
   `The command ${given}, so the guard could not tell which merge program git would run for the files \`${said}\` brings in, and each one is asked about.`
 
+/**
+ * The way on a refusal gives where the files are asked about for what the line writes
+ * (writesGitsFile): the move as its own command has no such write to judge, so it is to be tried
+ * before anything is asked of Dan.
+ */
+export const lineWriteWay = (said: string): string => `Before asking Dan anything, run \`${said}\` as its own command, with no other command on its line: the guard then judges it without that write.`
+
 /** What a refusal says of files asked about because git could not say which merge program it would run. */
 export const mergeProgramUnread = (said: string, why: string): string =>
   `The guard could not read which merge program git would run for the files \`${said}\` brings in (${why}), so each one is asked about.`
@@ -251,7 +256,7 @@ export const stillAsked = async (ask: AskGit, q: { commit: string; tip: string; 
   if (stored.out.trim() !== q.shared) return every(graftedSaid(q.said))
   if (q.given !== undefined) return every(mergeSettingsSaid(q.said, q.given))
   const written = await writesGitsFile(ask, q.writes, q.tree, q.home)
-  if (written !== undefined) return every(mergeSettingsSaid(q.said, written))
+  if (written !== undefined) return every(`${mergeSettingsSaid(q.said, written)} ${lineWriteWay(q.said)}`)
   const unread = (why: string) => every(mergeProgramUnread(q.said, why))
   const set = await ask(MERGE_PROGRAMS_ASK)
   if (notSet(set)) return new Map()

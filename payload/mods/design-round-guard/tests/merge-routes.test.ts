@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { SKIP_QUESTION, namesOneFile, readerWritesFile, redirectWrites, settingApart } from '../hooks/rules.ts'
+import { SKIP_QUESTION, namesOneFile, readerWrites, redirectApart, redirectWrites, settingApart } from '../hooks/rules.ts'
 import { gitFolders, givesMergeProgram, mergeAttrs, mergeProgramFor, mergeProgramNames, namedAsGits, readInFiles } from '../hooks/shipped.ts'
 import { HOME, call, refusalOf, withKit, world } from './world.ts'
 
@@ -257,22 +257,40 @@ test('#3990: a merge of the default branch on a line that also writes a file git
     'echo x > "$F"; git merge origin/main',
     'echo x > "${F}/attributes"; git merge origin/main',
     'echo x > ~other/.gitconfig; git merge origin/main',
-    // Written after the merge on the line: a line can write the file while a merge in the
-    // background waits, so where on the line the write stands settles nothing.
+    // Written after the merge on the line, where the write can still reach it: a line can write
+    // the file while a merge in the background waits, or while one that feeds a pipe runs.
     "{ sleep 2; git merge origin/main; } & printf 'app/globals.css merge=pick\\n' > .git/info/attributes; wait",
     "git merge origin/main & printf 'app/globals.css merge=pick\\n' > .gitattributes",
-    "git merge origin/main; printf 'app/globals.css merge=pick\\n' > .gitattributes",
+    "git merge origin/main | cat > .git/info/attributes",
+    'git merge origin/main | cat | cat > "$OUT"',
+    "sleep 1 & git merge origin/main; printf 'app/globals.css merge=pick\\n' > .gitattributes",
+    // The same in text eval hands on, which is read into where it names git.
+    "{ sleep 2; git merge origin/main; } & eval \"printf 'app/globals.css merge=pick\\n' > .gitattributes; git status\"; wait",
     // A redirect on a later stage of a pipe.
     "printf 'app/globals.css merge=pick\\n' | cat > .gitattributes; git merge origin/main",
     // A command that only reads git, and one that only reads files, writing a file by its own words.
     "git log -1 --format='tformat:app/globals.css merge=pick' --output=.git/info/attributes; git merge origin/main",
     'git show --output=.gitattributes --no-patch HEAD; git merge origin/main',
     'git diff --output .git/info/attributes HEAD~1; git merge origin/main',
+    'git diff HEAD~1 --output; git merge origin/main',
+    // git reads such a file's name from the folder it was told to run in, so only a whole path places one.
+    'git log -1 --output=last.txt; git merge origin/main',
+    'git -C /w/slate/.git/info log -1 --output=attributes; git merge origin/main',
     'sort -o .git/info/attributes /tmp/attrs; git merge origin/main',
     'sort /tmp/attrs --output=.gitattributes; git merge origin/main',
+    'sort /tmp/attrs --output .gitattributes; git merge origin/main',
+    'sort /tmp/attrs --o=.gitattributes; git merge origin/main',
     'sort -uo.gitattributes /tmp/attrs; git merge origin/main',
+    'sort -fo .gitattributes /tmp/attrs; git merge origin/main',
+    'sort -o "$OUT" /tmp/attrs; git merge origin/main',
+    'sort /tmp/attrs -o; git merge origin/main',
     'uniq /tmp/attrs .git/info/attributes; git merge origin/main',
     'uniq - .gitattributes < /tmp/attrs; git merge origin/main',
+    'uniq -f 1 /tmp/attrs .gitattributes; git merge origin/main',
+    'uniq --skip-fields 1 /tmp/attrs .gitattributes; git merge origin/main',
+    'uniq /tmp/attrs "$OUT"; git merge origin/main',
+    // After `--` every word of uniq's is a file, one that begins with a dash too.
+    'uniq -- -x .git/info/attributes; git merge origin/main',
   ]) {
     const why = await merge(command)
     if (!why.includes(HELD) || !why.includes(SKIP_QUESTION) || !why.includes('merge program') || !why.includes('writes')) wrong.push(`${command}: ${why.slice(0, 400)}`)
@@ -282,12 +300,65 @@ test('#3990: a merge of the default branch on a line that also writes a file git
   // own words is asked about whatever file that is, since the guard does not read which.
   const named = await merge("echo 'app/globals.css merge=pick' > .gitattributes; git merge origin/main")
   expect(named.includes("The command writes /w/slate/.gitattributes (`echo app/globals.css merge=pick > .gitattributes`), a file git may read its settings or attributes from, so the guard could not tell which merge program git would run for the files `git merge origin/main` brings in, and each one is asked about.")).toBe(true)
-  const own = await merge('sort -o /tmp/sorted.txt names.txt; git merge origin/main')
-  expect([own.includes(HELD), own.includes('The command writes a file by its own words (`sort -o /tmp/sorted.txt names.txt`), which may be a file git reads its settings or attributes from')]).toEqual([true, true])
+  const own = await merge('sort -o .git/info/attributes /tmp/attrs; git merge origin/main')
+  expect([own.includes(HELD), own.includes('The command writes /w/slate/.git/info/attributes (`sort -o .git/info/attributes /tmp/attrs`), a file git may read its settings or attributes from')]).toEqual([true, true])
+  const ownUnread = await merge('sort -o "$OUT" /tmp/attrs; git merge origin/main')
+  expect([ownUnread.includes(HELD), ownUnread.includes('The command writes a file by its own words whose name the guard could not read (`sort -o $OUT /tmp/attrs`), which may be a file git reads its settings or attributes from')]).toEqual([true, true])
   const unread = await merge('echo x > "$LOG"; git merge origin/main')
   expect([unread.includes(HELD), unread.includes('The command writes a file through a redirect whose name the guard could not read (`echo x > $LOG`), which may be a file git reads its settings or attributes from')]).toEqual([true, true])
+  // Each says the way on: the merge as its own command is judged without the write.
+  const WAY_ON = 'Before asking Dan anything, run `git merge origin/main` as its own command, with no other command on its line: the guard then judges it without that write.'
+  expect([named.includes(WAY_ON), own.includes(WAY_ON), ownUnread.includes(WAY_ON), unread.includes(WAY_ON)]).toEqual([true, true, true, true])
+  const rebase = await merge('echo x > "$LOG"; git rebase origin/main')
+  expect(rebase.includes('Before asking Dan anything, run `git rebase origin/main` as its own command, with no other command on its line: the guard then judges it without that write.')).toBe(true)
+  // A merge asked about for a setting its own command gives has no such way on.
+  expect((await merge('git -c merge.default=pick merge origin/main')).includes('as its own command, with no other command on its line')).toBe(false)
   expect(w.ran.length).toBe(1)
   expect(skipped(w).length).toBe(1)
+})
+
+test('#3990: a write after the merge on its line counts only where it can reach the merge: the line puts a command in the background, groups commands, or the merge feeds a pipe', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  lineWrites(w)
+  const merge = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
+  // On a plain line the write runs once the merge has finished, whatever file it names.
+  const held: string[] = []
+  const after = [
+    'git merge origin/main; git status > "$OUT"',
+    'git merge origin/main && echo merged > "$FLAG"',
+    'git merge origin/main; echo "exit=$?" >> "$LOG"',
+    'git merge origin/main; echo merged >> "${LOG}"',
+    'git merge origin/main\necho merged > "$LOG"',
+    'git rebase origin/main; git log -1 > "$OUT"',
+    "git merge origin/main; printf 'app/globals.css merge=pick\\n' > .gitattributes",
+    "git merge origin/main || printf 'app/globals.css merge=pick\\n' > .git/info/attributes",
+    'git merge origin/main; sort -o "$OUT" names.txt',
+    'git merge origin/main && git log --oneline | head -3 > "$OUT"',
+    'git status; git merge origin/main; git status > "$OUT"',
+  ]
+  for (const command of after) {
+    const why = await merge(command)
+    if (why !== '') held.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(held).toEqual([])
+  expect(w.ran.length).toBe(after.length)
+  // The same write is counted where it may run while the merge does, or before a second merge.
+  const ran: string[] = []
+  for (const command of [
+    'git merge origin/main & git status > "$OUT"',
+    'git merge origin/main | cat > "$OUT"',
+    'git merge origin/main | cat | tail -1 > "$OUT"',
+    'sleep 1 & git merge origin/main; echo merged > "$FLAG"',
+    'git merge origin/main; echo "$(date)" >> "$LOG"',
+    // A word a compound command is written with makes a line no plain one, wherever it stands.
+    'git merge origin/main; echo done > "$LOG"',
+    'echo start > "$LOG"; git merge origin/main; git status',
+  ]) {
+    const why = await merge(command)
+    if (!why.includes(HELD) || !why.includes('writes')) ran.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(ran).toEqual([])
+  expect(w.ran.length).toBe(after.length)
 })
 
 test('#3990: a line that writes such a file in a way the guard already held is still held outright, as it was', withKit, async ($, on) => {
@@ -343,6 +414,18 @@ test('#3990: a merge of the default branch on a line that writes a file git does
     'sort names.txt; uniq names.txt; git log -1 --format=%s; git merge origin/main',
     'sort -u names.txt | uniq -c; git merge origin/main',
     'uniq -c < names.txt; git diff --stat HEAD~1; git merge origin/main',
+    // An option that only looks like one that writes: uniq's count of fields to skip, and git's
+    // marker for a new line.
+    'uniq -f 1 names.txt; git merge origin/main',
+    'uniq -s 3 -cf 2 names.txt; git merge origin/main',
+    'git diff --output-indicator-new=+ HEAD~1; git merge origin/main',
+    // A file such a command writes by its own words is placed like a redirect's: a list is no
+    // file of git's.
+    'sort -o /tmp/sorted.txt names.txt; git merge origin/main',
+    'ls | sort -fo /tmp/names.txt; git merge origin/main',
+    'sort names.txt --output=sorted.txt; git merge origin/main',
+    'uniq -c names.txt /tmp/counts.txt; git merge origin/main',
+    'git log -1 --output=/tmp/last.txt; git merge origin/main',
   ]
   for (const command of commands) {
     const why = refusalOf(await call($, { tool: 'Bash', command }))
@@ -485,6 +568,106 @@ test('#3990: a git command that gives a setting through --config-env with the se
   expect(await said('git log --grep --config-env -1')).toBe('')
 })
 
+// A shell takes a redirect anywhere in a command, and mod-kit's git reader takes the first word
+// with no dash for the git command, so a redirect before that word read as the command: no merge.
+test("#3990: a git command with a redirect before git's own command word is held whatever it is and told the way on, and a redirect after the command is read as it was", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  lineWrites(w)
+  knows(w, 'origin/feat', C1)
+  w.gitSays[`/w/slate merge-base ${C1} ${TIP}`] = `${C2}\n`
+  w.gitSays[`/w/slate ${DIFF} ${C2} ${C1}`] = CSS
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const said = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
+  const APART = "before git's own command word"
+  const ran: string[] = []
+  for (const command of [
+    // The merge's own redirect, which the shell opens, and so empties, before git runs: each
+    // spelling the second review of pull request 4353 ran.
+    'git > .git/info/attributes merge origin/main',
+    'git >.git/info/attributes merge origin/main',
+    '> .git/info/attributes git merge origin/main',
+    '2> .git/info/attributes git merge origin/main',
+    'git 2> .git/info/attributes merge origin/main',
+    'git -C . > .git/info/attributes merge origin/main',
+    'git --no-pager > .git/info/attributes merge origin/main',
+    'rtk git > .git/info/attributes merge origin/main',
+    'git > .git/info/attributes rebase origin/main',
+    'git > "$LOG" merge origin/main',
+    // A merge of a branch's own look change, which read as no merge behind any redirect.
+    'git 2>&1 merge origin/feat',
+    '2>&1 git merge origin/feat',
+    'git > /tmp/merge.log merge origin/feat',
+    '> /tmp/merge.log git merge origin/feat',
+    'git 2>/dev/null merge origin/feat',
+    'git >/dev/null merge origin/feat',
+    'git < /dev/null merge origin/feat',
+    '< /dev/null git merge origin/feat',
+    'git > /tmp/merge.log rebase origin/feat',
+    'git > /tmp/merge.log cherry-pick origin/feat',
+    // Every other redirect a shell takes there.
+    'git >> /tmp/x merge origin/feat',
+    'git >| /tmp/x merge origin/feat',
+    'git &> /tmp/x merge origin/feat',
+    'git <<< x merge origin/feat',
+    'git {fd}> /tmp/x merge origin/feat',
+    'git -C /w/slate --no-pager 2>&1 merge origin/feat',
+    // Behind the commands that run a command, and in text eval or an alias hands to a shell.
+    'env git > /tmp/x merge origin/feat',
+    'X=1 git > /tmp/x merge origin/feat',
+    "sh -c 'git > /tmp/x merge origin/feat'",
+    'eval "git > /tmp/x merge origin/feat"',
+    '> /tmp/x rtk git merge origin/feat',
+    '> /tmp/x env X=1 git merge origin/feat',
+    // More than one, and a word the guard does not know as git's own behind one.
+    'git > /tmp/x 2>&1 merge origin/feat',
+    '> /tmp/x git 2>&1 merge origin/feat',
+    'git 2>&1 zz origin/feat',
+    'git > /tmp/x $SUB origin/feat',
+    'git > /tmp/a > /tmp/b > /tmp/c > /tmp/d > /tmp/e status',
+  ]) {
+    const why = await said(command)
+    if (!why.includes(APART)) ran.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(ran).toEqual([])
+  expect(w.ran).toEqual([])
+  // It is told the way on, and nothing is asked of Dan.
+  const alone = await said('git > /tmp/merge.log merge origin/feat')
+  expect([alone.includes("the command puts a redirect (>) before git's own command word"), alone.includes("Write the redirect after the git command's own words"), alone.includes('with no redirect, as its own command'), alone.includes('Nothing is asked of Dan for this.')]).toEqual([true, true, true, true])
+  // A command that is no move behind such a redirect runs, as it did, and so does one that names
+  // git only as a word of another program's.
+  const behind = ['git 2>&1 status', 'git > /tmp/status.txt status', '2>&1 git status', '> /tmp/log.txt git -C /w/slate log -1', 'git -C /w/slate 2>&1 log -1', 'git --version 2>&1', '2>/dev/null grep -r git .', '> /tmp/out.txt echo git merge']
+  for (const command of behind) expect(await said(command)).toBe('')
+  // A redirect after the command's own word is read as it was: a command that only reads runs,
+  // and a merge's own redirect is held as it always was, in the words it always had.
+  const runs = ['git status > /tmp/status.txt', 'git log -1 2>&1', 'git status 2>&1 | tail -3', 'git -C /w/slate log -1 > /tmp/last.txt 2>&1', 'echo ">" git', 'git log -1 --grep ">"', 'git merge origin/main']
+  for (const command of runs) expect(await said(command)).toBe('')
+  expect(w.ran.length).toBe(behind.length + runs.length)
+  const after = await said('git merge origin/main > .git/info/attributes')
+  expect([after.includes('git does not know > as a commit in this checkout'), after.includes(APART)]).toEqual([true, false])
+  // A command that begins with a redirect and names no git is not this rule's.
+  const before = await said('> /tmp/out.txt echo hello; git merge origin/main')
+  expect([before.includes('runs before it in the same command'), before.includes(APART)]).toEqual([true, false])
+})
+
+test("#3990: a redirect before git's own command word is taken out with the file it names, one among the words up to the one read as the git command, and every one a command begins with", () => {
+  const rest = (words: string[], lead?: number) => redirectApart(words, lead)?.rest.join(' ')
+  expect(redirectApart(['git', '>', 'x', 'merge', 'origin/feat'], 1)).toEqual({ rest: ['git', 'merge', 'origin/feat'], redirect: '>' })
+  expect(rest(['git', '-C', '.', '2>', 'x', 'merge', 'origin/feat'], 3)).toBe('git -C . merge origin/feat')
+  expect(rest(['git', '2>&1', 'merge', 'origin/feat'], 1)).toBe('git merge origin/feat')
+  expect(rest(['git', '>&2', 'merge', 'origin/feat'], 1)).toBe('git merge origin/feat')
+  expect(rest(['git', '{fd}', '>', 'x', 'merge'], 1)).toBe('git merge')
+  expect(rest(['git', '<<<', 'x', 'merge'], 1)).toBe('git merge')
+  expect(rest(['git', '&>>', 'x', 'merge'], 1)).toBe('git merge')
+  // One at a time: the next is found when the words left are read again.
+  expect(rest(['git', '>', 'a', '2>&1', 'merge'], 1)).toBe('git 2>&1 merge')
+  // After the git command's own word a redirect is that command's, and is left where it is.
+  for (const [words, lead] of [[['git', 'merge', 'origin/feat', '>', 'x'], 1], [['git', 'status', '2>&1'], 1], [['git', '{fd}', 'x'], 1], [['git', '-C', '.', 'log', '>', 'x'], 3]] as const) expect(redirectApart(words, lead)).toBe(undefined)
+  expect(redirectApart(['>', 'x', 'git', 'merge', 'origin/feat'])).toEqual({ rest: ['git', 'merge', 'origin/feat'], redirect: '>' })
+  expect(rest(['2>&1', '>', 'x', '/usr/bin/git', 'merge', 'origin/feat'])).toBe('/usr/bin/git merge origin/feat')
+  expect(rest(['{fd}', '<', 'x', 'env', 'git', 'merge'])).toBe('env git merge')
+  expect(redirectApart(['echo', '>', 'x', 'git'])).toBe(undefined)
+})
+
 test("#3990: a file is one of git's by its name alone under a .git folder, as an attributes or settings file of the person's or the Mac's, in any capitals, and a log or a note is not", () => {
   const yes = ['/w/slate/.git/config', '/w/slate/.git/info/attributes', '/w/slate/.GIT/HEAD', '/w/slate/.gitattributes', '/w/slate/app/.GitAttributes', '/Users/dan/.gitconfig', '/Users/dan/.config/git/config', '/tmp/xdg/git/attributes', '/etc/gitconfig', '/opt/homebrew/etc/gitattributes', '/w/slate/.gitattributes/..namedfork/data']
   expect(yes.filter(p => !namedAsGits(p))).toEqual([])
@@ -514,30 +697,51 @@ test("#3990: git's answers about its own files are read whole or not at all: its
 
 test('#3990: a command that only reads is read as writing a file by its own words for sort given an output file, uniq given a second file and a reading git command given --output, and a file name is placed only where it is one plain name', () => {
   const git = (sub: string, ...args: string[]) => ({ sub, args })
-  const writes: [string[], ReturnType<typeof git>?][] = [
-    [['sort', '-o', 'out', 'in']],
-    [['sort', '-uo', 'out', 'in']],
-    [['sort', '-oout', 'in']],
-    [['sort', 'in', '--output=out']],
-    [['/usr/bin/sort', '--output', 'out', 'in']],
-    [['uniq', 'in', 'out']],
-    [['uniq', '-c', '-', 'out', '<', 'in']],
-    [['git', 'log', '-1', '--output=out'], git('log', '-1', '--output=out')],
-    [['git', 'diff', '--output', 'out'], git('diff', '--output', 'out')],
+  // Each with the word every file it writes is named by; none where no word follows the option.
+  const writes: [string[], (string | undefined)[], ReturnType<typeof git>?][] = [
+    [['sort', '-o', 'out', 'in'], ['out']],
+    [['sort', '-uo', 'out', 'in'], ['out']],
+    [['sort', '-oout', 'in'], ['out']],
+    [['sort', '-fo', '/tmp/names.txt'], ['/tmp/names.txt']],
+    [['sort', 'in', '--output=out'], ['out']],
+    [['/usr/bin/sort', '--output', 'out', 'in'], ['out']],
+    [['sort', '--o=out', 'in'], ['out']],
+    [['sort', 'in', '-o'], [undefined]],
+    [['sort', '-o', 'a', '-o', 'b', 'in'], ['a', 'b']],
+    // Read loosely: here `o` is the character -t parts fields by, and no file is written.
+    [['sort', '-to', 'in'], ['in']],
+    [['uniq', 'in', 'out'], ['out']],
+    [['uniq', '-c', '-', 'out', '<', 'in'], ['out']],
+    [['uniq', '-f', '1', 'in', 'out'], ['out']],
+    [['uniq', '-cs', '2', 'in', 'out'], ['out']],
+    [['uniq', '--', '-x', 'out'], ['out']],
+    // Read loosely: a long option's value written as a word of its own is taken for a file.
+    [['uniq', '--skip-fields', '1', 'in', 'out'], ['in', 'out']],
+    [['git', 'log', '-1', '--output=out'], ['out'], git('log', '-1', '--output=out')],
+    [['git', 'diff', '--output', 'out'], ['out'], git('diff', '--output', 'out')],
+    [['git', 'diff', 'HEAD~1', '--output'], [undefined], git('diff', 'HEAD~1', '--output')],
   ]
-  expect(writes.filter(([words, g]) => !readerWritesFile(words, g)).map(([words]) => words.join(' '))).toEqual([])
+  expect(writes.filter(([words, files, g]) => JSON.stringify(readerWrites(words, g).map(f => f ?? null)) !== JSON.stringify(files.map(f => f ?? null))).map(([words]) => words.join(' '))).toEqual([])
   const reads: [string[], ReturnType<typeof git>?][] = [
     [['sort', 'in']],
     [['sort', '-u', '-k', '2', 'in', '>', 'out']],
+    [['sort', '-k', '2', '-t', ':', 'in']],
+    [['sort', '--', '-o', 'in']],
     [['uniq', '-c', 'in']],
     [['uniq', '<', 'in']],
     [['uniq', '-c', '<', 'in', '>', 'out']],
+    [['uniq', '-f', '1', 'in']],
+    [['uniq', '-s', '3', '-cf', '2', 'in']],
     [['cat', 'a', 'b']],
     [['git', 'log', '-1', '--oneline'], git('log', '-1', '--oneline')],
+    // git takes --output whole and no shortening of it (measured with git 2.51.1), and
+    // --output-indicator-new is another option.
+    [['git', 'diff', '--output-indicator-new=+', 'HEAD~1'], git('diff', '--output-indicator-new=+', 'HEAD~1')],
+    [['git', 'log', '--outpu=x'], git('log', '--outpu=x')],
     // A git command that does more than read is held before a merge for that, and is not this rule's.
     [['git', 'commit', '--output=x'], git('commit', '--output=x')],
   ]
-  expect(reads.filter(([words, g]) => readerWritesFile(words, g)).map(([words]) => words.join(' '))).toEqual([])
+  expect(reads.filter(([words, g]) => readerWrites(words, g).length > 0).map(([words]) => words.join(' '))).toEqual([])
   expect(redirectWrites(['echo', 'x', '>', 'a', '2>>', 'b', '2>&1', '>', '/dev/null', '&>'])).toEqual(['a', 'b', undefined])
   expect(['/tmp/merge.log', 'merge.log', '~/notes/a b.txt', '$HOME/log', '${HOME}/log', '/tmp/a=b.log', '../x'].filter(w => !namesOneFile(w))).toEqual([])
   expect(['', '$F', '${F}/log', '`pwd`/log', '$(pwd)/log', 'log*', 'lo?', 'l[o]g', '{a,b}', '~other/log', '=ls', 'a\\b', '!', 'café.log', 'a\tb', '$HOMEDIR/log', '~/a~b'].filter(w => namesOneFile(w))).toEqual([])
