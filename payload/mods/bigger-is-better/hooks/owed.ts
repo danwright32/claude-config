@@ -1311,3 +1311,13 @@ export const owed = (on: On, tool: OffersTool) => {
     return { ...r, block: typeof r.block === 'string' && r.block ? `${r.block}\n\n${block}` : block }
   }).catch(() => cutPasses('a turn end is held only for a question this hook read as due, and a hold it could not read would cost a turn on a guess'))
 }
+
+/**
+ * The questions kept for the releases of an offer, as the store holds them now. Throws where a
+ * kept question does not read, since the one that does not may be this offer's release.
+ */
+export async function releasesOf($: EngineInterface, offer: string): Promise<Owed[]> {
+  const all = await allOwed($)
+  if (all.unread > 0) throw new Error(`${all.unread} of the questions kept do not read (${all.why})`)
+  return all.owed.filter(o => o.kind === 'released' && o.offer === offer)
+}

@@ -27,7 +27,7 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
-import { RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasedFrom, type Owed } from './owed.ts'
+import { RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, type Owed } from './owed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
 import { LIST_UNREAD, notExemptFact, notExemptSaid, pairingLine, underPickSaid } from './pairings.ts'
@@ -387,6 +387,21 @@ export async function sweptDispatches($: EngineInterface): Promise<void> {
   }
 }
 
+/**
+ * The issue another stored dispatch than `subject`'s was recorded for under urgent question `owed`,
+ * or undefined where there is none. Throws where the store cannot be read.
+ */
+async function urgentIssueOtherThan($: EngineInterface, owed: string, subject: string): Promise<number | undefined> {
+  for (const key of (await $.store.keys()).filter(k => k.startsWith(DISPATCH_PREFIX))) {
+    const r = await readAt($, key)
+    // A record that does not read is passed over: such a record stays in the store for good, so
+    // refusing on it would end the urgent route for every issue.
+    const read = isFields(r.value) && typeof r.value.subject === 'string' ? readDispatch(r.value.subject, r.value) : undefined
+    if (read !== undefined && 'dispatch' in read && read.dispatch.urgent?.owed === owed && read.dispatch.subject !== subject) return read.dispatch.issue
+  }
+  return undefined
+}
+
 // ---- The tools ----
 
 const asked = (s: Stored): string => versionOf(s).name.replace('you asked', 'Dan asked')
@@ -458,6 +473,14 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
       return refused($, 'dispatch', 'another-session', `The urgent patch under question ${id} was declared in another session, and a dispatch is for a patch this session declared. Declare it here with ${URGENT_TOOL}.`, { owed: id })
     if (o.due !== undefined || o.answer !== undefined)
       return refused($, 'dispatch', 'urgent-done', `The urgent patch under question ${id} has already merged or been settled with Dan, so there is no patch left to dispatch. A deeper fix is a new job: make the offer with ${OFFER_TOOL}.`, { owed: id })
+    let elsewhere: number | undefined
+    try {
+      elsewhere = await urgentIssueOtherThan($, id, name)
+    } catch (err) {
+      return { deny: `${await failed($, `read which issue the urgent patch under question ${id} is dispatched for`, 'nothing was dispatched', err)} Send the dispatch again, and if it fails again tell Dan.` }
+    }
+    if (elsewhere !== undefined)
+      return refused($, 'dispatch', 'urgent-other-issue', `The urgent patch under question ${id} is already dispatched for issue #${elsewhere}, and one urgent patch is one issue's. For another issue, make the offer with ${OFFER_TOOL}, or declare its own urgent patch with ${URGENT_TOOL}.`, { owed: id, issue: elsewhere })
     const broken = o.broken
     to = {
       next: { ...common, kindOfWork: 'bug fix', urgent: { owed: id, broken } },
@@ -502,12 +525,13 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
   } catch (err) {
     return { deny: `${await failed($, `keep the dispatch for issue #${issue}`, 'nothing was dispatched', err)} Send the dispatch again, and if it fails again tell Dan.` }
   }
+  // keepDispatch answers `standing` only to a dispatch that names no offer.
   if ('standing' in kept)
     return refused(
       $,
       'dispatch',
       'claimed',
-      `${of} is already dispatched under Dan's pick (offer ${kept.standing.offer}), and ${route === 'offer' ? 'an exemption' : NOT_HIS[route]} never replaces his answer. The agent builds under that dispatch.`,
+      `${of} is already dispatched under Dan's pick (offer ${kept.standing.offer}), and ${NOT_HIS[route as Exclude<RouteField, 'offer'>]} never replaces his answer. The agent builds under that dispatch.`,
       { subject: name },
     )
   const replaced = kept.replaced !== undefined ? { replaced: routeOf(kept.replaced) } : {}
@@ -543,21 +567,26 @@ async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | '
     if (s.session !== (await $.session.id()))
       return refused($, tool, 'another-session', `Offer ${id} was made in another session, and a dispatch under a release is for an offer this session made and released.`, { offer: id })
   }
+  // Answering a release's question writes the question, never the offer, which stays pending.
+  let releases: Owed[]
+  try {
+    releases = await releasesOf($, id)
+  } catch (err) {
+    return { deny: `${await failed($, `read whether offer ${id} was released`, nothing, err)} ${again}` }
+  }
+  if (!releases.length)
+    return tool === 'dispatch'
+      ? refused($, tool, 'not-released', `Offer ${id} was not released, so no question for Dan's return stands behind it. Release it with ${RELEASE_TOOL} while he is away, or ask him.`, { offer: id })
+      : refused($, tool, 'not-released', `The dispatch names the release of offer ${id}, and the guard keeps no question for Dan's return behind it. ${HAND_BACK} ${ROUTES_TOLD}`, { ...rest, offer: id })
+  if (releases.every(o => o.answer !== undefined))
+    return tool === 'dispatch'
+      ? refused($, tool, 'release-answered', `Dan has answered the question the release of offer ${id} kept, so nothing is dispatched under that release: make the offer for the job with ${OFFER_TOOL} and ask him.`, { offer: id })
+      : refused($, tool, 'release-answered', `Dan has answered the question the release of offer ${id} kept, so nothing is built under that release. ${HAND_BACK}`, { ...rest, offer: id })
   const who = await absence($)
   if (who.absent === null)
     return tool === 'dispatch'
       ? refused($, tool, 'at-the-prompt', `Dan is at the prompt, so nothing is dispatched under the release of offer ${id}: ask him with the call the offer tool handed over, and dispatch under his pick. What the guard read: ${who.read}.`, { offer: id, read: who.read })
-      : refused($, tool, 'back', `Dan is back at the prompt, so nothing is built under the release of offer ${id}: the main session asks him first. ${HAND_BACK}`, { ...rest, offer: id, read: who.read })
-  if (tool === 'dispatch') {
-    let from: Map<string, string>
-    try {
-      from = await releasedFrom($)
-    } catch (err) {
-      return { deny: `${await failed($, `read whether offer ${id} was released`, nothing, err)} ${again}` }
-    }
-    if (![...from.values()].includes(id))
-      return refused($, tool, 'not-released', `Offer ${id} was not released, so no question for Dan's return stands behind it. Release it with ${RELEASE_TOOL} while he is away, or ask him.`, { offer: id })
-  }
+      : refused($, tool, 'back', `The guard cannot see that Dan is away now (what it read: ${who.read}), so nothing is built under the release of offer ${id}: the main session asks him first. ${HAND_BACK}`, { ...rest, offer: id, read: who.read })
   return { stored: s, absent: who.absent, read: who.read }
 }
 

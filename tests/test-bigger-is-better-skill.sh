@@ -54,7 +54,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=15
+EXPECTED=16
 
 cat >"$TMP/run.mjs" <<'JS'
 import { existsSync, readFileSync } from 'node:fs'
@@ -207,6 +207,21 @@ const building = agentsStart === -1 ? '' : skill.slice(agentsStart, agentsEnd ==
     'the skill names the dispatch and claim tools, every field the dispatch tool takes, and a reviewer branch as the guard holds it',
     building !== '' && fields.size > 0 && tools.every(t => typeof t === 'string' && t.startsWith('mcp__')) && typeof A.REVIEWER_BRANCH_SHAPE === 'string' && refused.length === 0 && unnamed.length === 0,
     building === '' ? 'the skill has no "When an agent builds" section' : `written as code and not a field, a reason, a tool or the branch shape: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}`,
+  )
+}
+// The "Nobody at the prompt" bullet, up to the next bullet: a session nobody can answer dispatches
+// through the release route the dispatch tool takes, never on with nothing recorded.
+{
+  n++
+  const at = building.indexOf('- **Nobody at the prompt.**')
+  const next = at === -1 ? -1 : building.indexOf('\n- **', at + 1)
+  const bullet = at === -1 ? '' : building.slice(at, next === -1 ? undefined : next)
+  const routed = A.DISPATCH_ROUTES.some(r => r.field === 'released') && bullet.includes('`released`')
+  const unrecorded = /no dispatch recorded|no claim made/.test(bullet)
+  say(
+    'the skill sends a session with nobody at the prompt through the release route, never on with no dispatch recorded',
+    bullet !== '' && routed && !unrecorded,
+    bullet === '' ? 'the skill has no "Nobody at the prompt" bullet under "When an agent builds"' : `names the release route: ${routed}; says nothing is recorded: ${unrecorded}`,
   )
 }
 // "A visual design settled in design rounds" up to the next section, or the end: the part that

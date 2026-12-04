@@ -581,7 +581,8 @@ test('R9: once Dan is back a released offer dispatches nothing, even before he h
   w.tctl.place = undefined
   w.logs.length = 0
   const c = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
-  expect(c.deny).toContain('Dan is back at the prompt, so nothing is built under the release of offer o1')
+  expect(c.deny).toContain('The guard cannot see that Dan is away now (what it read: ')
+  expect(c.deny).toContain('scope modes says Dan is home and awake), so nothing is built under the release of offer o1')
   expect(c.deny).toContain(HAND_BACK)
   expect(builderPasses(w)).toEqual([])
   expect(w.logs).toEqual([])
@@ -609,6 +610,36 @@ test('R7: Dan answering a released offer after its dispatch moves no builder ont
   expect(c.deny).toContain('Dan answered offer o1 after this dispatch')
   expect(builderPasses(w)).toEqual([])
   expect(lines(w, 'claim-refused').map(l => l.why)).toEqual(['answered'])
+})
+
+test('R7: once Dan has answered the question a release kept, nothing is dispatched or claimed under that release, even with him away again', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await releasedAway($, w)
+  expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
+  w.store['owed:t1'] = { ...(w.store['owed:t1'] as object), answer: { at: '2026-12-02T15:00:00.000Z', session: 's1', chose: 'bigger' } }
+  w.logs.length = 0
+  const c = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(c.deny).toContain('Dan has answered the question the release of offer o1 kept')
+  expect(c.deny).toContain(HAND_BACK)
+  expect(builderPasses(w)).toEqual([])
+  const r = await tool($, DISPATCH, { issue: 16, released: 'o1', path: APP })
+  expect(r.deny).toContain('Dan has answered the question the release of offer o1 kept')
+  expect(dispatchesKept(w).map(d => d.issue)).toEqual([15])
+  expect(w.logs).toEqual([])
+  expect(lines(w, 'claim-refused').map(l => l.why)).toEqual(['release-answered'])
+  expect(lines(w, 'dispatch-refused').map(l => l.why)).toEqual(['release-answered'])
+})
+
+test('a builder under a release whose guard cannot read scope modes is told what was read, never that Dan is back', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await releasedAway($, w)
+  expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
+  w.tctl.scopeFails = true
+  const c = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(c.deny).toContain('scope modes could not answer')
+  expect(c.deny).not.toContain('Dan is back')
+  expect(builderPasses(w)).toEqual([])
+  expect(lines(w, 'claim-refused').map(l => l.why)).toEqual(['back'])
 })
 
 test('R12: a dispatch under a pairing the committed file lists passes its builder as asked, and Dan is shown a line', KIT, async ($, on) => {
@@ -711,6 +742,20 @@ test('R8: an urgent dispatch names a patch this session declared that still wait
   expect(lines(w, 'dispatch-refused').map(l => l.why)).toEqual(['unknown-urgent', 'unknown-urgent', 'urgent-done'])
 })
 
+test('R8: one urgent patch is dispatched for one issue: the same question for another issue is refused, and the same issue again is not', KIT, async ($, on) => {
+  const w = await app($, on)
+  await declared($)
+  expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeUndefined()
+  w.logs.length = 0
+  const r = await tool($, DISPATCH, { issue: 19, urgent: 't1', path: APP })
+  expect(r.deny).toContain('The urgent patch under question t1 is already dispatched for issue #18')
+  expect(dispatchesKept(w).map(d => d.issue)).toEqual([18])
+  expect(w.logs).toEqual([])
+  expect(lines(w, 'dispatch-refused').map(l => l.why)).toEqual(['urgent-other-issue'])
+  expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeUndefined()
+  expect(dispatchesKept(w).map(d => d.issue)).toEqual([18])
+})
+
 const KEPT_1 = { v: 1, subject: 'issue:/w/app#15', issue: 15, at: '2026-12-02T15:00:00.000Z', session: 's1', headless: false, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', offer: 'o1' }
 const KEPT_2 = { ...KEPT_1, v: 2 }
 
@@ -771,7 +816,6 @@ const ROUTE_SETUP: Record<string, ($: T$, w: TW) => Promise<object>> = {
 }
 
 test('R15: every kind of pass a builder can start under has a route in the dispatch tool, or is named as needing none, and a kind added with neither fails', () => {
-  expect(typeof A.unrouted).toBe('function')
   expect(A.unrouted(PASS_KINDS)).toEqual([])
   expect(A.unrouted([...PASS_KINDS, 'handed-over'])).toEqual(['handed-over'])
   expect(Object.keys(A.NEEDS_NO_ROUTE)).toEqual(['predates-guard'])
@@ -781,7 +825,7 @@ test('R15: every kind of pass a builder can start under has a route in the dispa
   expect(Object.keys(ROUTE_SETUP)).toEqual(A.DISPATCH_ROUTES.map(r => r.field))
 })
 
-for (const route of A.DISPATCH_ROUTES ?? [{ field: 'no list of routes', kind: 'none', fits: '' }])
+for (const route of A.DISPATCH_ROUTES)
   test(`R15: the ${route.field} route, driven through the dispatch tool and a builder claim, writes the kind of pass it is listed for (${route.kind})`, KIT_SCOPE_LIVE, async ($, on) => {
     const w = await app($, on)
     const setup = ROUTE_SETUP[route.field]

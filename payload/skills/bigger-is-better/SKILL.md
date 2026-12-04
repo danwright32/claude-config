@@ -321,11 +321,11 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
 - **A reviewer is not judged.** A branch named as the orchestrate skill names a reviewer's,
   `review/<pull request or issue number>-<round>-throwaway`, needs no dispatch and no claim. The
   guard judges no change on it and writes one line to its log for each such branch in a session.
-- **Nobody at the prompt.** The guard takes a dispatch only under an offer Dan answered or an
-  exemption. So a session in away or asleep mode, or a headless run, dispatches the builder once,
-  to build the version asked for, with no dispatch recorded and no claim made, until the guard's
-  release for those sessions exists (#4181). The builder's report carries the bigger version for
-  the report Dan reads on his return.
+- **Nobody at the prompt.** A session in away or asleep mode, or a headless run, makes the offer,
+  releases it, and dispatches the builder under `released`. The builder claims as any builder
+  does and builds the version asked for; the bigger version waits as a question for Dan's return.
+  Once he is back, or once he has answered that question, nothing more is dispatched or claimed
+  under the release: ask him.
 
 ## A visual design settled in design rounds
 

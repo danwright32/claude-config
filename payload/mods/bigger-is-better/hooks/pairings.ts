@@ -195,11 +195,11 @@ async function takeAsk($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIs
   }
 }
 
-/** That a pairing is not in the committed list. The dispatch tool and a dispatched agent's claim say the same. */
+/** That a pairing is not in the committed list: the fact every refusal of such a pairing starts with. */
 export const notExemptFact = (p: { kindOfWork: string; whatItIsFor: string }): string => `${pairingName(p)} jobs are not exempt: ${PAIRINGS_FILE} holds no entry for the pairing.`
 /** Why a job of a pairing the committed list does not hold is built under no pairing, and what the main session does instead. */
 export const notExemptSaid = (p: { kindOfWork: string; whatItIsFor: string }): string => `${notExemptFact(p)} Make the offer with ${OFFER_TOOL} and ask Dan.`
-/** Why a branch already built under Dan's pick is not moved onto a pairing. The dispatch tool says the same. */
+/** Why a branch already built under Dan's pick is not moved onto a pairing. */
 export const underPickSaid = (shown: string, standing: { offer?: string }): string =>
   `${shown} is already being built under ${standing.offer !== undefined ? `Dan's pick (offer ${standing.offer})` : "a pass from Dan's own answer"}, and an exempt pairing never replaces his answer. Carry on under that pass.`
 /** What the guard could not do, and what that leaves, when the list of exempt pairings does not read. */
