@@ -86,6 +86,35 @@ back in. Carry on with another round or settle here, promote this objection to a
 rule or apply it once, which variable the next round moves: each of those is a picker with
 the concrete candidates as its options, never a question at the end of a paragraph.
 
+## One round is how far to go
+
+Every design gets ONE round whose single variable is how far to go: the direction the request
+expects beside an ambitious one, the furthest this screen could realistically be taken (the
+`bigger-is-better` skill, "Find the ceiling"). Both are drawn whole in the switcher by the round's
+one builder, as any round's options are, and nothing differs between the two tabs but how far the
+design goes. Every other round goes on comparing one variable, as rule 2 says. Run it once
+structure is settled enough to draw both directions honestly, and before color.
+
+This round is the design job's two version question, asked once, with both versions on screen. So
+its question is the bigger is better guard's own picker, never the `<out>.picker.json` one, and it
+is the one round that puts up no picker of its tabs:
+
+1. Build the switcher with the two directions, and tell Dan it is open.
+2. Make the offer as the `bigger-is-better` skill says ("Making an offer"), with the expected
+   direction as the version asked for and the ambitious direction as the bigger version, each with
+   what BUILDING it takes: its size, risk, what it removes, its cost and its safety controls.
+3. Send the call the offer tool hands back, as it is. Dan answers "As asked", which is the
+   expected direction, or "Bigger", which is the ambitious one, and the guard records which.
+4. Carry the remaining rounds on from the direction he chose.
+
+Keep the offer's id, which the offer tool's answer names: the settled design records it, under
+"The deliverable" below, and that record is how the build that follows is not asked the two
+version question a second time.
+
+A design with no further direction to take it in (one confirmation line, a color changed to match
+its neighbors) has no such round. Its settled design records the reason instead, and the job gets
+its offer or its exemption from the `bigger-is-better` skill as any other job does.
+
 ## The tool
 
 `make-switcher.py` builds the switcher page so it is not rewritten, and quietly
@@ -436,6 +465,14 @@ committed fixture, never assembled by hand from the switcher:
 python3 ~/.claude/skills/design-rounds/make-settled.py settled.json <this session's scratchpad>/<name>.html
 ```
 
+Where the design had its how far to go round, bind Dan's answer to the branch next, before anything
+is written in the repository: call `mcp__bigger-is-better__design` with `design`, the file
+make-settled.py just wrote, and `path`, the absolute path it is about to be copied to. The guard
+reads the record from the sealed file, checks it against what Dan answered in the offer's own
+dialog, and binds his pick to the branch as a claim does, so the build is not asked for two versions
+again. It binds nothing, and says why, when the record and his answer disagree, when the offer was
+not answered in this session, or when the file is not as make-settled.py wrote it.
+
 then, as a command of its own:
 
 ```bash
@@ -464,6 +501,13 @@ sentence is on the page once (Dan, 2026-10-20, claude-config#1429), and the deci
 list, so a decision naming a number it does not hold is refused, naming the number, by
 `make-settled.py` and by `check-decision-map.py` (`UNLISTED`). Left out, a decision's number is shown
 alone, the PRD holds its sentence, and `make-settled.py` says which numbers it showed without one.
+A third records the how far to go round (claude-config#4183): `"howFar": {"offer": "<the offer's
+id>", "chose": "expected"}`, or `"ambitious"`, written from what Dan answered and never from which
+direction was recommended; or, for a design that had no such round, `"howFar": {"none": "<the
+reason>"}`. The page says it in one sentence above the decisions and carries it in a block of its
+own, which `design_file.py --how-far` prints. Left out, the design is still written, as one settled
+before the round existed is, and `make-settled.py` warns that it records neither a round nor a
+reason; a `"howFar"` that does not read is refused.
 The page follows the reader's light or dark scheme, and a decision's reason is its own sentence ahead
 of its owner (claude-config#1426), so a settled file written before then changes when regenerated,
 though nothing the score or `check-decision-map.py` reads does. The fixture

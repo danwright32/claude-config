@@ -188,6 +188,31 @@ briefs="$(section "## 3. Briefs")"
 check "#3542 a brief names only what is particular to its item" "$(text_has "$briefs" 'a brief names only what is particular to its item' 'section 3 does not limit a brief to its item')"
 check "#3542 a brief never restates a shared rule" "$(text_has "$briefs" 'never restates a shared rule' 'section 3 does not forbid restating a shared rule')"
 
+# claude-config#3974: on 2026-11-30 a restart of the personal MacBook emptied the scratchpad about
+# four and a half hours into a count whose finished results were held there, and it began again from
+# nothing. The rule keeps those results under the notes folder and lives once, in the agent rules;
+# the Scope rule and the brief's working folder part point at it. The keep rules' own numbers are
+# read from keep_rules.py, so the rule cannot drift from what the daily clean up does.
+check "#3974 agent rules keep a long count's finished results under the working folder, never the scratchpad" "$(has "$RULES" 'keeps the results it has finished, the part that costs hours to make again, in a folder under your working folder')"
+check "#3974 agent rules send only what a count can rebuild in minutes to the scratchpad" "$(has "$RULES" 'Only what it can rebuild in minutes')"
+check "#3974 agent rules have a count's usage text name its two folders apart" "$(has "$RULES" 'usage text names the two folders apart')"
+KEEP="${ORCHESTRATE_KEEP_RULES:-$DIR/../../hooks/lib/keep_rules.py}"
+quiet="$(sed -n 's/^QUIET_DAYS = \([0-9][0-9]*\).*/\1/p' "$KEEP" 2>/dev/null)"
+said_days="$(sed -n 's/.*has been written within the last \([0-9][0-9]*\) days.*/\1/p' "$RULES" 2>/dev/null)"
+said_days="${said_days%%$'\n'*}"
+check "#3974 agent rules state the clean up's quiet days as keep_rules.py sets them" "$([ -n "$quiet" ] && [ -n "$said_days" ] && [ "$quiet" = "$said_days" ] && echo ok || echo "keep_rules.py says ${quiet:-nothing}, the agent rules say ${said_days:-nothing}")"
+bulky="$(sed -n 's/^BULKY_BYTES = \([0-9][0-9 *]*\)$/\1/p' "$KEEP" 2>/dev/null)"
+[ -n "$bulky" ] && bulky=$(( bulky ))
+said_mb="$(sed -n 's/.*folder inside a working folder that takes \([0-9][0-9]*\) MB or more.*/\1/p' "$RULES" 2>/dev/null)"
+said_mb="${said_mb%%$'\n'*}"
+check "#3974 agent rules state the clean up's size floor as keep_rules.py sets it" "$([ -n "$bulky" ] && [ -n "$said_mb" ] && [ "$bulky" = "$(( said_mb * 1048576 ))" ] && echo ok || echo "keep_rules.py says ${bulky:-nothing} bytes, the agent rules say ${said_mb:-nothing} MB")"
+rules_scope="$(awk '$0 == "## Scope" { on = 1; next } on && /^## / { exit } on { print }' "$RULES" 2>/dev/null)"
+check "#3974 the Scope rule's scratchpad sentence points at the count exception" "$(text_has "$rules_scope" 'The one exception is the finished results of a long count' 'the Scope rule sends everything bulky to the scratchpad with no exception named')"
+check "#3974 the brief's working folder part points at the agent rules for a count's results" "$(text_has "$briefs" 'stay under the working folder whoever runs the count, as `agent-rules.md` says under Building' 'section 3 does not point at the count rule')"
+in_rules="$(grep -c -F -- 'Only what it can rebuild in minutes' "$RULES" 2>/dev/null)"
+in_skill="$(grep -c -F -- 'Only what it can rebuild in minutes' "$SKILL" 2>/dev/null)"
+check "#3974 the count rule lives once, in the agent rules" "$([ "$in_rules" = "1" ] && [ "$in_skill" = "0" ] && echo ok || echo "agent rules hold it ${in_rules:-no} times, the skill ${in_skill:-no} times")"
+
 # claude-config#2563: the merge command written in the skill and in the global rules must carry
 # every argument the helper's usage marks required, say it runs from inside a checkout, and say how
 # the merge method is chosen. Required is read from the helper's own usage line: a token outside [].
@@ -279,6 +304,27 @@ check "#3317 the script the skill names is there and executable" "$([ -x "$DIR/c
 check "#3932 a reviewer's worktree goes on a throwaway named branch, never a detached head" "$(holds "$briefs" 'on a throwaway named branch (`review/<pull request or issue number>-<round>-throwaway`), never a detached head' 'section 3 does not put a reviewer worktree on a throwaway named branch')"
 check "#3932 the rule gives its reason: the guard holds a test merge of main on a detached head" "$(holds "$briefs" 'The design round guard holds a test merge of main (`git merge --no-ff --no-commit origin/main`) on a detached head' 'section 3 gives no reason for the named branch')"
 check "#3932 the rule says the same merge goes through on a named branch" "$(holds "$briefs" 'lets the same merge through on a named branch' 'section 3 does not say the merge goes through on a named branch')"
+
+# claude-config#4180: a dispatched agent cannot ask Dan which of two versions to build, so an item
+# that builds something goes out twice, the builder's brief names the version he picked, and the
+# builder claims under the dispatch the session recorded before it changes anything.
+twice="$(section "### An item that builds something is dispatched twice")"
+check "#4180 the first dispatch hands back both versions, each with its size, risk and ceiling" "$(holds "$twice" 'hand back both versions of the job, the one asked for and the deeper one, each with its size, its risk and its ceiling' 'no first dispatch that hands back both versions')"
+check "#4180 the first dispatch builds nothing" "$(holds "$twice" 'It builds nothing' 'the first dispatch is not said to build nothing')"
+check "#4180 the build waits for the pick" "$(holds "$twice" "after Dan's pick" 'the second dispatch is not said to follow his pick')"
+check "#4180 the session records the dispatch before it sends the builder" "$(holds "$twice" 'Before sending the builder, record the dispatch with `mcp__bigger-is-better__dispatch`' 'no dispatch recorded before the builder is sent')"
+check "#4180 the skill says what nobody at the prompt means, in the bigger is better skill's words" "$(holds "$twice" '"Build as asked, save the offer"' 'the two step dispatch does not say what happens with nobody at the prompt')"
+check "#4180 with nobody at the prompt the item is dispatched once" "$(holds "$twice" 'is dispatched once, to build the version asked for' 'nobody at the prompt is not said to mean one dispatch')"
+check "#4180 the skill names the rule an agent works under, in the bigger is better skill's words" "$(holds "$twice" '"Agents propose, you pick"' 'the agents case is not named')"
+check "#4180 a brief has a named part for the picked version" "$(holds "$briefs" '8. For a `build` item only: the picked version, under the heading `PICKED VERSION`' 'section 3 has no part for the picked version')"
+check "#4180 the picked version part names the claim as the builder's first call" "$(holds "$briefs" 'mcp__bigger-is-better__claim' 'the picked version part does not name the claim')"
+check "#4180 agent rules: a builder claims before its first change" "$(has "$RULES" 'Before your first change, call `mcp__bigger-is-better__claim`')"
+check "#4180 agent rules: a refused claim means build nothing and hand back both versions" "$(has "$RULES" 'build nothing and hand back both versions')"
+check "#4180 agent rules: a builder builds the picked version and no other" "$(has "$RULES" 'Build that version and no other')"
+# The reviewer branch's shape has one home, the guard's own constant. The brief spells the same.
+shape="$(sed -n "s/^export const REVIEWER_BRANCH_SHAPE = '\(.*\)'\$/\1/p" "$DIR/../../mods/bigger-is-better/hooks/agents.ts" 2>/dev/null)"
+check "#4180 the guard holds the shape of a reviewer's branch" "$([ -n "$shape" ] && echo ok || echo "no REVIEWER_BRANCH_SHAPE in the bigger is better mod's hooks/agents.ts")"
+check "#4180 the brief spells a reviewer's branch as the guard holds it" "$([ -n "$shape" ] && holds "$briefs" "on a throwaway named branch (\`$shape\`)" "section 3 does not spell the reviewer branch as the guard holds it: $shape")"
 
 # claude-config#4011: one check on pull request 3728 failed on every head for four days while four
 # fix rounds and four reviews passed over it, because the push gates on the Mac run only a share of

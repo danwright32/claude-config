@@ -353,7 +353,7 @@ TOOLS
   printf '%s\n' "$tools" > "$WORK/tools.txt"
   check "the type has a tool list, so it does not inherit every connected server" \
     "$([ -n "$tools" ] && echo ok || echo "its frontmatter has no tools line")"
-  for want in Bash Read Edit Write Skill SubagentHandback mcp__area-check mcp__job-watcher; do
+  for want in Bash Read Edit Write Skill SubagentHandback mcp__area-check mcp__job-watcher mcp__bigger-is-better; do
     check "the tool list keeps $want" "$(grep -qx -- "$want" "$WORK/tools.txt" && echo ok || echo "it is not listed")"
   done
   strangers="$(strangers_of "$REAL")"
