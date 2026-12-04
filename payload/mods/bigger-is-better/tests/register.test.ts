@@ -5,6 +5,9 @@ import { KIT, start, world } from './world.ts'
 const FAILED = 'The bigger is better guard could not '
 
 const TOOLS = ['offer', 'dispatch', 'claim', 'cover', 'exempt', 'design']
+TOOLS.push('urgent', 'release')
+TOOLS.push('result')
+TOOLS.push('pairing')
 
 test('a session start registers each tool of the mod, undeferred, the offer tool with its fields in their order', KIT, async ($, on) => {
   const w = world($, on)

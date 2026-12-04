@@ -23,6 +23,15 @@
 #     hooks/agents.ts holds it.
 #   - "A visual design settled in design rounds" names the design tool as the mod registers it and
 #     every field it takes, and writes as code nothing else but the skill and the script it names.
+#   - "An urgent patch" names the urgent tool as the mod registers it and every field it takes, and
+#     "While Dan is away" the release tool and its fields; each writes as code nothing else but the
+#     offer tool and, for the urgent patch, the source the guard's own question is asked under,
+#     read from hooks/owed.ts.
+#   - "The result" names the result tool as the mod registers it, every field and every label it
+#     takes, read from hooks/results.ts, and the offer's field a deleted file is checked against;
+#     it writes as code nothing else.
+#   - "A better idea found mid-build" sends a session to the offer tool, and writes as code
+#     nothing else.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -45,10 +54,10 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=10
+EXPECTED=15
 
 cat >"$TMP/run.mjs" <<'JS'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 const [offerPath, skillPath, shownPath, passesPath, agentsPath] = process.argv.slice(2)
 const O = await import(offerPath)
 const K = await import(shownPath)
@@ -217,6 +226,85 @@ const D = await import(passesPath.replace(/passes\.ts$/, 'design.ts'))
     'the skill names the design tool as the mod registers it and every field it takes, and writes as code nothing else',
     settled !== '' && typeof D.DESIGN_TOOL === 'string' && D.DESIGN_TOOL.startsWith('mcp__') && fields.length > 0 && refused.length === 0 && unnamed.length === 0,
     settled === '' ? 'the skill has no "A visual design settled in design rounds" section' : `written as code and not a field, the tool or a named file: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}`,
+  )
+}
+// The two sections on a job that goes ahead with no pick of Dan's: each up to the next section.
+const W = await import(passesPath.replace(/passes\.ts$/, 'owed.ts'))
+const section = (title) => {
+  const at = skill.indexOf(`\n## ${title}\n`)
+  if (at === -1) return ''
+  const next = skill.indexOf('\n## ', at + 1)
+  return skill.slice(at, next === -1 ? undefined : next)
+}
+for (const [title, toolName, schema, more] of [
+  ['An urgent patch', W.URGENT_TOOL, W.URGENT_SCHEMA, ['metadata', `{"source": "${W.OWED_SOURCE}:"}`]],
+  ['While Dan is away', W.RELEASE_TOOL, W.RELEASE_SCHEMA, []],
+]) {
+  n++
+  const body = section(title)
+  const fields = Object.keys(schema?.properties ?? {})
+  const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([...fields, toolName, O.OFFER_TOOL, ...more])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = [toolName, ...fields, ...more].filter(f => !ticked.includes(f))
+  say(
+    `"${title}" names its tool as the mod registers it and every field it takes, and writes as code nothing else`,
+    body !== '' && typeof toolName === 'string' && toolName.startsWith('mcp__') && fields.length > 0 && typeof W.OWED_SOURCE === 'string' && refused.length === 0 && unnamed.length === 0,
+    body === '' ? `the skill has no "${title}" section` : `written as code and not a field, the tool or the offer tool: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}`,
+  )
+}
+// "The result": how what a job came to is put on record beside what its bigger version promised.
+const Z = await import(passesPath.replace(/passes\.ts$/, 'results.ts'))
+{
+  n++
+  const body = section('The result')
+  const fields = Object.keys(Z.RESULT_SCHEMA?.properties ?? {})
+  const labels = Z.RESULT_SCHEMA?.properties?.label?.enum ?? []
+  // The offer's field a deleted file is checked against, named as the offer tool takes it.
+  const removes = 'removes' in (O.OFFER_SCHEMA?.properties?.bigger?.properties ?? {}) ? ['removes'] : []
+  const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([...fields, ...labels, ...removes, Z.RESULT_TOOL])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = [Z.RESULT_TOOL, ...fields, ...labels, 'removes'].filter(f => !ticked.includes(f))
+  say(
+    '"The result" names the result tool as the mod registers it, every field and label it takes and the offer\'s removes, and writes as code nothing else',
+    body !== '' && typeof Z.RESULT_TOOL === 'string' && Z.RESULT_TOOL.startsWith('mcp__') && fields.length > 0 && labels.length > 0 && removes.length === 1 && refused.length === 0 && unnamed.length === 0,
+    body === '' ? 'the skill has no "The result" section' : `written as code and not a field, a label, the tool or the offer's removes: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; the offer tool takes removes for its bigger version: ${removes.length === 1}`,
+  )
+}
+// "An exempt pairing": the tool that builds under one or has Dan asked, the list, and the review.
+const G = await import(passesPath.replace(/passes\.ts$/, 'pairings.ts'))
+const V = await import(passesPath.replace(/passes\.ts$/, 'review.ts'))
+{
+  n++
+  const body = section('An exempt pairing')
+  const fields = Object.keys(G.PAIRING_SCHEMA?.properties ?? {})
+  const asks = G.PAIRING_SCHEMA?.properties?.asking?.enum ?? []
+  const scriptPath = passesPath.replace(/mods\/bigger-is-better\/hooks\/passes\.ts$/, 'hooks/lib/bigger-is-better-review.mjs')
+  const script = existsSync(scriptPath) ? readFileSync(scriptPath, 'utf8') : ''
+  // The command is the one the weekly line hands Dan, and it names the script where it is installed.
+  const command = typeof V.REVIEW_COMMAND === 'string' && V.REVIEW_COMMAND.endsWith(' ~/.claude/hooks/lib/bigger-is-better-review.mjs') ? [V.REVIEW_COMMAND] : []
+  const since = script.includes("'--since'") ? ['--since'] : []
+  const named = [V.PAIRING_TOOL, ...fields, ...asks, G.PAIRINGS_IN_REPO, ...command, ...since]
+  const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([...named, O.OFFER_TOOL])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = named.filter(f => !ticked.includes(f))
+  say(
+    '"An exempt pairing" names the pairing tool as the mod registers it, every field and ask it takes, the committed list and the review command, and writes as code nothing else',
+    body !== '' && typeof V.PAIRING_TOOL === 'string' && V.PAIRING_TOOL.startsWith('mcp__') && fields.length > 0 && asks.length > 0 && typeof G.PAIRINGS_IN_REPO === 'string' && command.length === 1 && since.length === 1 && refused.length === 0 && unnamed.length === 0,
+    body === '' ? 'the skill has no "An exempt pairing" section' : `written as code and not a field, an ask, the tool, the list or the review command: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; the review command reads from the mod: ${command.length === 1}; the script takes --since: ${since.length === 1}`,
+  )
+}
+{
+  n++
+  const body = section('A better idea found mid-build')
+  const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const refused = [...new Set(ticked.filter(t => t !== O.OFFER_TOOL))]
+  say(
+    '"A better idea found mid-build" sends a session to the offer tool, and writes as code nothing else',
+    body !== '' && ticked.includes(O.OFFER_TOOL) && refused.length === 0,
+    body === '' ? 'the skill has no "A better idea found mid-build" section' : `written as code and not the offer tool: ${JSON.stringify(refused)}; names the offer tool: ${ticked.includes(O.OFFER_TOOL)}`,
   )
 }
 console.log(`DONE\t${n}`)

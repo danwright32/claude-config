@@ -32,6 +32,18 @@ export const TWO = {
   recommended: 'bigger',
 }
 
+/** Two versions whose bigger one promises a number where higher is better: a made up export of 100 rows a second. */
+export const HUNDRED = {
+  ...TWO,
+  bigger: { ...BIGGER, promises: { text: 'the export writes 100 rows a second', number: 100, unit: 'rows a second', direction: 'higher' } },
+}
+
+/** Two versions whose bigger one promises in words alone, with no number to compare. */
+export const WORDS_ONLY = {
+  ...TWO,
+  bigger: { ...BIGGER, promises: { text: 'the report opens without a visible wait' } },
+}
+
 /** The third shape: no bigger version, with why the asked one is already at its ceiling. */
 export const NONE = {
   kindOfWork: 'bug fix',
