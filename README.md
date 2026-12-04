@@ -10466,14 +10466,17 @@ beside each subagent transcript. Each request is counted once, by its message id
 
 - **WEIGHTED and DAY.** Weighted units (input 1, 5 minute cache write 1.25, 1 hour write 2, cache
   read 0.1, output 5), requests, units per request, per prompt and per session, the split by token
-  type, and one row per kind for each day in Eastern time.
+  type, and one row per kind for each day in Eastern time. The weights are set by the tool,
+  not measured.
 - **WRITE and FINDING.** 1 hour cache writes by kind, and those no later request of the same
   transcript read within the hour. Any 1 hour write by a headless run or a subagent is printed as a
-  FINDING, since neither should ever ask for the 1 hour cache.
+  FINDING, since neither should ever ask for the 1 hour cache. The two cache lifetimes are the
+  platform's, not measured.
 - **LOSS.** Cached context lost between two requests of one transcript, by the pause before the
   later one (under 5 minutes, 5 to 60, over an hour) and by what changed in its `api-request`
   record (model, cache length asked, tool list, system prompt, a compaction, or nothing). The cutoff
-  for a lost pair is chosen from the measured spread of lost fractions and printed with it.
+  for a lost pair is chosen from the measured spread of lost fractions and printed with it. The
+  pause buckets are set by the tool, not measured.
 - **START.** The size of each part of a transcript's first request (system blocks, built in tools,
   connector tools, message blocks), from its `api-request-shape` and `api-request-blob` records,
   beside the tokens its usage says it sent.

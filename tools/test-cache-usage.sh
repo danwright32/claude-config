@@ -167,7 +167,8 @@ absent "counts only: no session id or project in the floor and stretch lines" $'
 
 # Cost by kind of session, 1 hour writes, cache losses and start size (claude-config#4408). The
 # fixtures are written in the real record shape (api-request, api-request-shape, api-request-blob
-# beside the assistant lines) with invented content. Three planted names must never reach --post:
+# beside the assistant lines) with invented content and invented numbers, not measured. Three
+# planted names must never reach --post:
 # a project folder (zebra-orchard), a connector (otterconnect) and a message marker.
 K="$WORK/projects-k"; AG="$WORK/agents"; mkdir -p "$AG"
 printf -- '---\nname: builder\n---\n' > "$AG/builder.md"
@@ -217,7 +218,7 @@ marker = "QUOKKA-MARKER-7731 " + "q" * 21                          # 40 characte
 tools = [("Read", 10), ("mcp__otterconnect__search", 20)]
 # Interactive k1: request a is written as TWO lines with one message id (counted once, the last
 # line's usage wins); b reads all of a; c asks the five minute cache 19 minutes later and loses
-# everything; d changes model 70 minutes later and loses all but 100.
+# everything; d changes model 70 minutes later and loses all but 100. Invented, not measured.
 write(os.path.join(proj, "k1.jsonl"), [
     user("k1", "2026-10-20T13:59:59Z", "p1", marker),
     shape("k1", "S1", "2026-10-20T14:00:00Z", ["a" * 100, "b" * 300], tools),
@@ -233,7 +234,8 @@ write(os.path.join(proj, "k1.jsonl"), [
     req("k1", "r4", "2026-10-20T15:30:00Z", "S1", [], model="m2"),
     asst("k1", "msg_k1d", "2026-10-20T15:30:02Z", u(5, 100, 1200, 0, 10), entry="cli"),
 ])
-# Headless k2, late on the 20th in Eastern time (already the 21st in UTC), writing the 1 hour cache.
+# Headless k2, late on the 20th in Eastern time (already the 21st in UTC), writing the 1 hour
+# cache. Invented, not measured.
 write(os.path.join(proj, "k2.jsonl"), [
     user("k2", "2026-10-21T02:59:59Z", "p9", "invented"),
     shape("k2", "S2", "2026-10-21T03:00:00Z", ["c" * 50], [("Read", 10)]),
@@ -246,7 +248,7 @@ def meta(name, t):
     with open(os.path.join(sub, name + ".meta.json"), "w") as fh:
         json.dump({"agentType": t, "description": "invented"}, fh)
 # Subagent s1, a type defined in the agents folder: its second request changes the tool list,
-# loses 50 of 1,000 (under the cutoff), and writes the 1 hour cache.
+# loses 50 of 1,000 (under the cutoff), and writes the 1 hour cache. Invented, not measured.
 write(os.path.join(sub, "agent-s1.jsonl"), [
     user("k1", "2026-10-20T14:04:59Z", "p1", marker, side=True),
     shape("k1", "T1", "2026-10-20T14:05:00Z", ["s" * 200], [("Read", 10)], agent="s1"),
@@ -275,7 +277,8 @@ PY
 runk(){ python3 "$TOOL" --root "$K" --rules "$R/CLAUDE.md" --agents "$AG" --now 2026-10-23T00:00:00Z --days 7 "$@" 2>&1; }
 out="$(runk)"; rc=$?
 [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: kinds run exit $rc"; echo "${out:0:2000}"; }
-# Weights: input 1, 5 minute write 1.25, 1 hour write 2, read 0.1, output 5.
+# Weights the tool sets, not measured: input 1, 5 minute write 1.25, 1 hour write 2, read 0.1,
+# output 5.
 check "weighted units per kind count a split message once (R4)" \
   $'WEIGHTED\tkind=cli\ttranscripts=1\trequests=4\tprompts=2\tunits=5928\tunits_per_request=1482\tunits_per_prompt=2964\tunits_per_session=5928' "$out"
 check "the split by token type, in tokens and in units" \
