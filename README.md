@@ -11986,12 +11986,15 @@ to a settings file, to a file git says a setting reads in, or to a name the guar
 where a file git writes by its own `--output` is placed only by its whole path; a write to any
 other file, such as a log or `sort -o /tmp/sorted.txt`, changes nothing; every command before
 the merge can reach it, and one after it only where the line puts a command in the background
-with `&`, where the merge feeds it through a pipe, where an `eval` or a word in front of a
-command was read through, or where the line is no plain one, holding a group, a subshell, a
-`$(...)` or a word a compound command is written with anywhere on it, `done` among them, so
-`git merge origin/main; git status > "$OUT"` runs and `git merge origin/main; echo done >
-"$LOG"` is asked about), and the refusal says which and that the merge, run as its own command
-with nothing else on its line, is judged without that write; a checkout whose record of where
+with `&`, where the merge feeds it through a pipe, where a command on the line does not stand
+where the reader lists it (one read out of a shell's text or an `eval`, or through a word in
+front of it, so `sh -c 'git merge origin/main' > .git/info/attributes` is asked about, as its
+redirect empties the file before the merge starts), or where the line is no plain one, holding a
+group, a subshell, a `$(...)` or a word a compound command is written with anywhere on it, `done`
+among them, so `git merge origin/main; git status > "$OUT"` runs and `git merge origin/main; echo
+done > "$LOG"` is asked about), and the refusal says first that the merge, run as its own command
+with nothing else on its line, is judged without the write the line makes, and then which; a
+checkout whose record of where
 the default branch stands
 was moved by hand is not detected, which Dan left open that day because closing it means asking
 the remote on every such merge (docs/mods-design.md, "What #3990 part 2 changed"); a cherry-pick,
@@ -12036,9 +12039,12 @@ read again without the redirect and the file it names, and held where what is le
 word that may be an alias for one, a setting the guard holds or a word it cannot read, or where
 more than four such redirects stand, told to write the redirect after the command's own words
 and to run a move with no redirect; a command that begins with a redirect and goes on to name
-git (`> file rtk git merge x`) is read again as text the same way, while `git 2>&1 status` and
-`>out git status` run, and such a line inside a script handed to `sh -c` is not read
-(docs/mods-design.md "Not closed, and known"); a git word
+git (`> file rtk git merge x`, and a shell or an eval handed the move as text, `2>&1 sh -c 'git
+merge x'`, `2>&1 eval 'git merge x'`) is read again as text the same way, and so is a git command
+mod-kit's reader cuts in two at an input descriptor copied or closed (`git <&- merge
+origin/feat`), put back together first and told to leave that redirect out, while `git 2>&1
+status`, `>out git status` and `git status <&-` run, and such a line inside a script handed to
+`sh -c` is not read (docs/mods-design.md "Not closed, and known"); a git word
 the guard does not know as git's own may be an alias, so it asks git for it in the checkout the
 command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
 stands for, through a second alias too, as that command written alone, while a word that is no

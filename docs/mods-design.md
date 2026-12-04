@@ -7282,7 +7282,15 @@ first, with the merge command itself an ordinary one, and each was run with real
   in a variable; a merge of the feature branch behind `2>&1`; beside them a line that writes a
   log file, one that sorts into a file of its own, and one that writes the attributes file only
   once the merge has finished, which must go on running; and the
-  two word `--config-env` on a merge of the default branch and of a branch. A rebase behind a
+  two word `--config-env` on a merge of the default branch and of a branch. Since fix round 5 it
+  also runs eight lines of the third review: the merge handed to `sh -c` with the shell's own
+  redirect into the attributes file, alone and after an `echo` of the attribute line; the same
+  shell with its output sent to a log file, which must go on running; a merge of the feature
+  branch behind `<&-`, and the merge's own redirect beside one; and a redirect before `sh -c` and
+  before `eval` handed a merge of the feature branch, and one into the attributes file before
+  `sh -c` handed the merge of the default branch. Those 17 rows were not run before the pull
+  request's own checks: the installed design round guard holds the suite for a session that has
+  no design round settled (119 rows ran at the round 4 head; 136 are expected). A rebase behind a
   redirect, a pipe out of the merge and a redirect to a variable's name after the merge are
   judged there by the guard's verdict alone, with no real run. It stages no
   settings file read in by another (`include.path`): no agent may write one into a repository
@@ -7307,17 +7315,25 @@ first, with the merge command itself an ordinary one, and each was run with real
   - A two word `--config-env` whose word a shell fills in (the second review's B2):
     `git --config-env$E user.name=X merge x` with `E` empty, the same with `${E}` or `"$E"`,
     `git $O user.name=X merge x` with `O=--config-env`, `git $(echo --config-env) ...`, the
-    same in backquotes, and `git $'--config-env' ...`. Each runs at this head, as on main, and
-    real git reads the setting (the review ran 30 such lines in bash, zsh and sh). It is one
+    same in backquotes, `git $'--config-env' ...`, and a brace expansion (`X=1 git
+    {--config-env,user.name=X} merge x`, which bash, zsh and sh each hand git as the two words,
+    the third review). Each runs at this head, as on main, and real git reads the setting (the
+    second review ran 30 such lines in bash, zsh and sh). It is one
     family with a value in git's own word, which "Seen and left" above records for main
     (`git $E merge x`). Left open in fix round 4 on a count: a rule that held a whole word the
     shell fills in where the git command's word stands would also hold `git "$@"` and `git
     $SUB ...`, and a text scan of this Mac's recorded commands found 8 such git commands among
-    55,662 (an estimate from a text scan, not the guard's reader), where the bar was none. An
-    option word with an expansion in its name (`--config-env$E`) was found 0 times.
+    56,229 (an estimate from a text scan, not the guard's reader, run 2026-12-04), where the bar
+    was none. An option word with an expansion in its name (`--config-env$E`) was found 0 times.
   - A redirect before git inside a script a shell is handed (`sh -c '> file git merge x'`):
     mod-kit's reader gives the `sh` command whole, so the guard reads no git command there.
     Runs at this head and on main. The same line typed without `sh -c` is held.
+  - A rebase stopped and taken on in the same line (`git rebase origin/main; echo ... >
+    .gitattributes; git rebase --continue`, the third review): the guard reads no `--continue`,
+    so the write between the two is judged as on a line with no move after it, and the line runs
+    at this head (fix round 2's head held it). The same steps as separate calls run too, since
+    each call is judged alone, so a rule for the one line would leave the separate calls as they
+    are.
   - A redirect into `.git` that changes what a name means (`git rev-parse <commit> >
     .git/refs/remotes/origin/main; git merge origin/main`): the files the guard read for the
     name as it stood are all asked about, and the files the rewritten name brings in are not
