@@ -3881,7 +3881,13 @@ view`, a command quoting those words) goes on to the libraries and is let go by 
 reading, and a payload holding a backslash and line break, which can split a word in two, is
 never answered at the first test. The letters alone would decide nothing, since every payload
 names the session's record, under a home folder whose name can hold gh, then a folder named
-projects. The first test is one pass over the payload, whatever its size.
+projects. The first test is one pass over the payload, whatever its size, and so is each cut the
+guard itself makes of the command: out of the payload where a library is missing, and out of the
+shared reading past the first test (removing a suffix there took 36.7 s at 216 KB, measured
+2026-12-04, and ran past the hook's 60 seconds at 467 KB). Past those the cost is the shared
+libraries' own reading, which the guard does not bound: measured on 2026-12-04, a command of
+1.4 MB written across a line break that opens nothing was answered in 2.3 s, and an opening with
+a body of 1.4 MB in 14.6 s.
 
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases

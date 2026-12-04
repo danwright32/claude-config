@@ -209,8 +209,21 @@ if ! parsed="$(ps_parse_payload "$payload" segmented)"; then
   led_cases="RECORD NOT READ"; ledger_bounded 2>/dev/null
   ps_unparsed_refuse "$payload" review-before-pr-gate.sh - "an opening of a pull request" '*gh*pr*' '*GH*pr*' '*Gh*pr*' '*gH*pr*'
 fi
-command="${parsed%%$'\x1f'*}"
-cwd="${parsed#*$'\x1f'}"
+# The command and the folder, either side of the first separator, from one match: taking them by
+# removing a suffix and a prefix is done by bash 3.2 in the square of the text's size (36.7 s at
+# 216 KB, against 0.03 s for the match, measured on 2026-12-04). A reading with no separator
+# gives the whole text for both, as removing nothing did.
+PARSED_SEP=$'\x1f'
+PARSED_PARTS="^([^${PARSED_SEP}]*)${PARSED_SEP}(.*)\$"
+cut_parsed() {   # sets command and cwd from parsed
+  local LC_ALL=C
+  if [[ "$parsed" =~ $PARSED_PARTS ]]; then
+    command="${BASH_REMATCH[1]}"; cwd="${BASH_REMATCH[2]}"
+  else
+    command="$parsed"; cwd="$parsed"
+  fi
+}
+cut_parsed
 # The shared reading knows gh by that spelling alone, so a gh written in another letter case is
 # written gh before it is asked: the shell would run the same program (see names_gh_pr).
 case "$command" in

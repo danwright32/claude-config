@@ -378,6 +378,11 @@ check "R3 naming the agent's id" "ag-toolu_R1" "$err"
 check_not "R3 and it is not called unread" "FINDINGS UNREAD" "$err"
 fire "$ELSEWHERE" "gh pr create --repo acme/widget --head feat/sync --base main --title T --body B"
 check_eq "R3 the same from another folder, by --head" "2" "$rc"
+# The command and its folder are cut apart byte by byte, so a command holding characters outside
+# ASCII (written here as their bytes) still gives its folder, whose branch is the one judged.
+fire "$REPO" $'gh pr create --title "caf\xc3\xa9 \xe2\x9c\x93 fix" --body-file body.md'
+check_eq "the cut: an opening whose title holds characters outside ASCII is still refused for its folder's branch" "2" "$rc"
+check "the cut: as still running, which needs the folder read right" "STILL RUNNING: the review agent \"Review of the sync fix\"" "$err"
 
 tx queued "$TX" toolu_R1
 fire "$REPO" "$CREATE"
@@ -960,6 +965,27 @@ wait "$bigpid" 2>/dev/null; rc=$?
 check_eq "N4 with a library missing, a command of 1.4 MB is cut out of its payload inside the hang ceiling" "0" "$big_ended"
 check_eq "N4 and passes, since its own text names no gh" "0" "$rc"
 cp "$DIR"/lib/*.sh "$MISSING/lib/"
+rm -f "$WORKDIR/big.json"
+# Past the first filter, the gate's own cut of the command out of the shared reading: a command of
+# 1.4 MB written across a backslash and line break, which the first filter never answers, and no
+# gh. Cut by removing a suffix, which bash 3.2 does in the square of the size, it took 36.7 s at
+# 216 KB on 2026-12-04 (over 1,500 s here), so it cannot end inside the hang ceiling on any Mac,
+# while one match takes seconds: the ceiling is the only clock, and only a hang reaches it.
+python3 - "$WORKDIR/big.json" "$TX" "$REPO" <<'PY'
+import json, sys
+filler = "echo a b \\\n" + "x y z " * 233000
+json.dump({"session_id": "s1", "transcript_path": sys.argv[2], "cwd": sys.argv[3], "hook_event_name": "PreToolUse",
+           "tool_name": "Bash", "tool_input": {"command": filler}, "tool_use_id": "toolu_big"}, open(sys.argv[1], "w"))
+PY
+# Its pid is kept and waited for below, and nothing is printed between its start and that wait.
+bash "$GATE" < "$WORKDIR/big.json" > "$OUT" 2> "$ERR" &
+bigpid=$!
+hang_wait '! kill -0 "$bigpid" 2>/dev/null'; big_ended=$?
+[ "$big_ended" -eq 0 ] || kill -9 "$bigpid" 2>/dev/null
+wait "$bigpid" 2>/dev/null; rc=$?
+check_eq "the cut: a command of 1.4 MB written across a line break, which goes past the first filter, is answered inside the hang ceiling" "0" "$big_ended"
+check_eq "the cut: and passes, since it names no gh" "0" "$rc"
+check_eq "the cut: in silence" "" "$(cat "$OUT" "$ERR")"
 rm -f "$WORKDIR/big.json"
 
 # F1. Neither jq nor python3: the same, by the command's own text.
