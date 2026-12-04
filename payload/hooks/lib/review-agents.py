@@ -436,7 +436,8 @@ def state_of(review):
         if review["waiting"] >= review["runs"]:
             return "unread"
         if review["stopped"]:
-            return "unread" if first_unread else "stopped"
+            # Any report still queued, the first or a later run's, is asked before the stop.
+            return "unread" if first_unread or review["waiting"] else "stopped"
         return "resumed"
     if launch == "foreground" or review["shown"]:
         return "settled"

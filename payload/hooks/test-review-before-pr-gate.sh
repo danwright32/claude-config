@@ -754,6 +754,19 @@ reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx 
 fire "$REPO" "$CREATE"
 check_eq "unread: a resumed run's report queued and not shown is not passed by a stop either" "2" "$rc"
 check "unread: as findings unread" "FINDINGS UNREAD: the review agent" "$err"
+# Nor where the reviewer was set running a second time before that report was shown, and the
+# second run was stopped: any report of a later run still queued is asked before the stop.
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1
+tx send "$TX" toolu_R1 2; tx sent "$TX" toolu_R1 2 resumed
+tx stop "$TX" toolu_R1; tx requeued "$TX" toolu_R1 - killed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
+fire "$REPO" "$CREATE"
+check_eq "unread: a later run's report still queued is not passed by a stop of the run after it" "2" "$rc"
+check "unread: as findings unread for that report" "FINDINGS UNREAD: the review agent" "$err"
+check_not "unread: and never said as stopped before it reported again" "was stopped before it reported again" "$out$err"
+tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "unread: once that report is shown, the stop of the run after it passes the opening" "0" "$rc"
+check "unread: said as stopped before it reported again" "was stopped before it reported again" "$out"
 # And for a first report still unread under a resumed run that was stopped.
 unread_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx stopped "$TX" toolu_R1
 fire "$REPO" "$CREATE"
