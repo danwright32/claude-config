@@ -263,11 +263,13 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   to change. The guard shows him a line naming the offer and the version he chose. On a branch
   that names an issue the claim lasts until the guard sees that branch's pull request merge. On any
   other branch, and in a checkout on no branch, it lasts for this session.
-- **One pick covers a milestone's phases.** Call `mcp__bigger-is-better__cover` with `offer`,
+- **One pick covers a milestone's phases.** Load `mcp__bigger-is-better__cover` with ToolSearch
+  first, since it is not shown at the session start, then call it with `offer`,
   `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch
   that names one of those issues is then built under that offer, in any session, until its pull
   request merges.
-- **The job is exempt.** Call `mcp__bigger-is-better__exempt` with `reason` first, then `why` in a
+- **The job is exempt.** Load `mcp__bigger-is-better__exempt` with ToolSearch first, then call it
+  with `reason` first, then `why` in a
   few words of your own, then `kindOfWork` and `whatItIsFor` from the lists an offer uses, and
   `path`. The guard shows Dan a line with your reason. The reason is one of two:
   - `small mechanical edit`: the guard counts the files and changed lines written under it, and
@@ -288,12 +290,13 @@ A dispatched agent cannot ask Dan anything, so the main session puts the agent's
 pick before sending it, and the agent claims under that record. Until the guard's refusal is turned
 on (#4185) it only records here too: a change an agent makes with no pass is written to its log.
 
-- **The main session records the dispatch.** Before sending a builder, call
-  `mcp__bigger-is-better__dispatch` with `issue`, the number of the issue the builder will work
+- **The main session records the dispatch.** Before sending a builder, load
+  `mcp__bigger-is-better__dispatch` with ToolSearch, then call it with `issue`, the number of the issue the builder will work
   on, `path`, the checkout of that issue's repository, and one of two:
   - `offer`, the id of the offer Dan picked a version on. The guard shows him a line naming the
     version the agent is sent to build. An offer he answered in another session is taken only
-    where his pick already covers that issue, through `mcp__bigger-is-better__cover`.
+    where his pick already covers that issue, through `mcp__bigger-is-better__cover` (loaded
+    with ToolSearch).
   - `exempt`, for a job that is exempt: `reason`, `why`, `kindOfWork` and `whatItIsFor`, as an
     exemption takes them. The guard shows him a line with your reason. An exemption never
     replaces a dispatch or a pass under his pick.
@@ -327,7 +330,8 @@ direction is the bigger one, and both are on screen when Dan answers the offer's
 offer in that round, as "Making an offer" says, and no second one for the same design.
 
 The settled design records the offer and the direction he chose. Once `make-settled.py` has written
-it, and before it is copied into the repository, call `mcp__bigger-is-better__design` with `design`,
+it, and before it is copied into the repository, load `mcp__bigger-is-better__design` with
+ToolSearch and call it with `design`,
 the absolute path of the file it wrote, and `path`, the absolute path the file is about to be copied
 to. The guard reads the record from the sealed file, checks it against the pick the offer holds,
 and binds that pick to the branch exactly as a claim does, showing Dan the same line. So the build
@@ -344,7 +348,7 @@ this tool.
 
 Something live is harming people now, so the patch does not wait on a picker.
 
-1. Call `mcp__bigger-is-better__urgent` with `broken`, one sentence saying what is broken and for
+1. Load `mcp__bigger-is-better__urgent` with ToolSearch, then call it with `broken`, one sentence saying what is broken and for
    whom, and `path`, the absolute path of a file or folder the patch is about to change. The guard
    first puts on record that the deeper fix is owed to Dan, then passes the patch, and shows him a
    line with your sentence. Only the main session calls it. On a branch already being built under
@@ -371,7 +375,7 @@ picker, and the job still goes ahead as it was asked for.
 
 1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it.
    Do not ask the picker.
-2. Call `mcp__bigger-is-better__release` with `offer`, the id the offer tool gave, and `path`, the
+2. Load `mcp__bigger-is-better__release` with ToolSearch, then call it with `offer`, the id the offer tool gave, and `path`, the
    absolute path of a file or folder the job is about to change. The guard reads for itself whether
    anybody can answer: the session start's own word on whether somebody is at the prompt, then
    scope modes for asleep and away. With Dan at the prompt it refuses, and you ask him.
@@ -430,8 +434,8 @@ the issue that records it. The guard reads that list and never writes it. It cha
 pull request made after his answer, and a pairing is exempt on a Mac once that change is installed
 there.
 
-- **Building a job of an exempt pairing.** In place of an offer, call
-  `mcp__bigger-is-better__pairing` with `kindOfWork`, `whatItIsFor` and `path`, the absolute path
+- **Building a job of an exempt pairing.** In place of an offer, load
+  `mcp__bigger-is-better__pairing` with ToolSearch, then call it with `kindOfWork`, `whatItIsFor` and `path`, the absolute path
   of a file or folder the job is about to change. Only the main session calls it. The guard checks
   the pairing against the list and shows Dan a line with the pairing, the day he decided and the
   issue. A pairing that is not on the list is refused: make the offer with

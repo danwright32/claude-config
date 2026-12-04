@@ -1208,7 +1208,7 @@ const mergeIn = (e: unknown): string | undefined => {
 
 /** The results feature: the result tool, and the hook that holds a merge for a job under a bigger pick and sizes its pull request once it has merged. */
 export const results = (on: On, tool: OffersTool) => {
-  tool({ name: 'result', description: RESULT_DESCRIPTION, inputSchema: RESULT_SCHEMA, isDeferred: false })
+  tool({ name: 'result', description: RESULT_DESCRIPTION, inputSchema: RESULT_SCHEMA })
 
   on('tool.call', { tool: RESULT_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

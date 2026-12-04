@@ -1080,9 +1080,9 @@ export const toolParts = { agentOf, clip, refusal, strangers, SUBAGENT } as cons
 
 /** The passes feature: the claim, cover and exempt tools, and the hook that answers each. */
 export const passes = (on: On, tool: OffersTool) => {
-  tool({ name: 'claim', description: CLAIM_DESCRIPTION, inputSchema: CLAIM_SCHEMA, isDeferred: false })
-  tool({ name: 'cover', description: COVER_DESCRIPTION, inputSchema: COVER_SCHEMA, isDeferred: false })
-  tool({ name: 'exempt', description: EXEMPT_DESCRIPTION, inputSchema: EXEMPT_SCHEMA, isDeferred: false })
+  tool({ name: 'claim', description: CLAIM_DESCRIPTION, inputSchema: CLAIM_SCHEMA })
+  tool({ name: 'cover', description: COVER_DESCRIPTION, inputSchema: COVER_SCHEMA })
+  tool({ name: 'exempt', description: EXEMPT_DESCRIPTION, inputSchema: EXEMPT_SCHEMA })
 
   on('tool.call', { tool: CLAIM_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

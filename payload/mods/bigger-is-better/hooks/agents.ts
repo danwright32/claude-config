@@ -447,7 +447,7 @@ const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId
 
 /** The agents feature: the dispatch tool, and the hook that answers a dispatched agent's claim. */
 export const agents = (on: On, tool: OffersTool) => {
-  tool({ name: 'dispatch', description: DISPATCH_DESCRIPTION, inputSchema: DISPATCH_SCHEMA, isDeferred: false })
+  tool({ name: 'dispatch', description: DISPATCH_DESCRIPTION, inputSchema: DISPATCH_SCHEMA })
 
   on('tool.call', { tool: DISPATCH_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

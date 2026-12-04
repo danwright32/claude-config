@@ -74,11 +74,11 @@ const RETURN_OPTIONS = [
 
 // ---- The tools ----
 
-test('a start registers the urgent and release tools beside the others, each seen without a search', KIT, async ($, on) => {
+test('a start registers the urgent and release tools beside the others, each to load through tool search', KIT, async ($, on) => {
   const w = await app($, on)
   expect(w.tools.map(t => t.name)).toContain('urgent')
   expect(w.tools.map(t => t.name)).toContain('release')
-  expect(w.tools.filter(t => ['urgent', 'release'].includes(t.name)).map(t => t.isDeferred)).toEqual([false, false])
+  expect(w.tools.filter(t => ['urgent', 'release'].includes(t.name)).map(t => t.isDeferred)).toEqual([true, true])
   expect(Object.keys(URGENT_SCHEMA.properties)).toEqual(['broken', 'path'])
   expect(URGENT_SCHEMA.required).toEqual(['broken', 'path'])
   expect(Object.keys(RELEASE_SCHEMA.properties)).toEqual(['offer', 'path'])

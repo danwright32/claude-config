@@ -25,5 +25,14 @@ export const GUARD_SAID = 'The bigger is better guard'
 
 export type Tool = Parameters<EngineInterface['tool']['register']>[0]
 
+/**
+ * The tools a session is shown in full at its start, because a refusal, a hold or a dispatch's
+ * answer tells the session to call one in the middle of a turn. Every other tool of the mod loads
+ * on demand through tool search, so a skill or a message that sends a session to one says to load
+ * it with ToolSearch first. The reason for each is in docs/mods-design.md, "Which tools load up
+ * front".
+ */
+export const UP_FRONT: ReadonlySet<string> = new Set(['offer', 'claim', 'result'])
+
 /** How a feature's function hands over a tool it offers, for the session start to register. */
 export type OffersTool = (tool: Tool) => void

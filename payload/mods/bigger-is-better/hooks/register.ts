@@ -6,7 +6,7 @@
 import type { Register } from 'claude-code'
 import { agents, sweptDispatches } from './agents.ts'
 import { design } from './design.ts'
-import type { Tool } from './feature.ts'
+import { UP_FRONT, type Tool } from './feature.ts'
 import { artifactShapes } from './artifact-shapes.ts'
 import { offer } from './offer.ts'
 import { listed, owed } from './owed.ts'
@@ -38,10 +38,11 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    // At every start, a headless one included.
+    // At every start, a headless one included. Whether a tool is shown up front is decided here,
+    // from UP_FRONT, so a feature cannot set it apart from that list.
     for (const offered of tools) {
       try {
-        await $.tool.register(offered)
+        await $.tool.register({ ...offered, isDeferred: !UP_FRONT.has(offered.name) })
       } catch (err) {
         await failed($, `register its ${offered.name} tool`, `this session has no ${offered.name} tool`, err)
       }

@@ -9,11 +9,15 @@ TOOLS.push('urgent', 'release')
 TOOLS.push('result')
 TOOLS.push('pairing')
 
-test('a session start registers each tool of the mod, undeferred, the offer tool with its fields in their order', KIT, async ($, on) => {
+// Approved by Dan on 2026-12-04, each by name (claude-config#4411).
+const LOADED_ON_DEMAND = ['dispatch', 'cover', 'exempt', 'design', 'urgent', 'release', 'pairing']
+
+test('a session start registers offer, claim and result in full and the seven others to load through tool search, the offer tool with its fields in their order', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
   expect(w.tools.map(t => t.name)).toEqual(TOOLS)
-  expect(w.tools.map(t => t.isDeferred)).toEqual(TOOLS.map(() => false))
+  expect(w.tools.map(t => [t.name, t.isDeferred])).toEqual(TOOLS.map(name => [name, LOADED_ON_DEMAND.includes(name)]))
+  expect(w.tools.filter(t => t.isDeferred === false).map(t => t.name)).toEqual(['offer', 'claim', 'result'])
   expect(Object.keys((w.tools[0]?.inputSchema as { properties: object }).properties)).toEqual(['kindOfWork', 'whatItIsFor', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
 })
 

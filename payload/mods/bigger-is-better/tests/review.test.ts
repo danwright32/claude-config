@@ -159,7 +159,7 @@ test('a pairing with fewer picks than the test bar prints as not yet measured, a
   expect(out).toContain('  upkeep, config and tooling: not yet measured (2 picks, under the test bar of 5).')
   expect(out).toContain('  bug fix, background job: not yet measured (1 pick, under the test bar of 5). Refused a claim of no bigger version: 1.')
   expect(out.filter(l => l.includes('To have Dan asked whether to exempt it'))).toEqual([
-    '  new feature, customer screen has 5 picks, at or over the test bar. To have Dan asked whether to exempt it: mcp__bigger-is-better__pairing {"kindOfWork":"new feature","whatItIsFor":"customer screen","asking":"exempt"}',
+    '  new feature, customer screen has 5 picks, at or over the test bar. To have Dan asked whether to exempt it: load mcp__bigger-is-better__pairing with ToolSearch, then call it with {"kindOfWork":"new feature","whatItIsFor":"customer screen","asking":"exempt"}',
   ])
 })
 
@@ -220,7 +220,7 @@ test('each exempt pairing prints with the day Dan decided, its issue, the jobs i
   const decisions = [...DECISIONS, paired(Date.UTC(2026, 11, 8, 15), B), paired(NOW - 3 * DAY, B), paired(NOW - DAY, B), paired(NOW - DAY, C)]
   const out = printed({ ...RECORDS, decisions: read(decisions) }, { pairings: [{ kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', decided: '2026-12-10', issue: 4300 }] })
   expect(out).toContain(
-    '  upkeep, config and tooling, decided 2026-12-10 (issue #4300): 2 jobs let through. To have Dan asked whether to switch it back: mcp__bigger-is-better__pairing {"kindOfWork":"upkeep","whatItIsFor":"config and tooling","asking":"switch back"}',
+    '  upkeep, config and tooling, decided 2026-12-10 (issue #4300): 2 jobs let through. To have Dan asked whether to switch it back: load mcp__bigger-is-better__pairing with ToolSearch, then call it with {"kindOfWork":"upkeep","whatItIsFor":"config and tooling","asking":"switch back"}',
   )
   expect(out).toContain('  2 jobs went through under an exemption that is no longer in the file.')
   expect(out).not.toContain('  None is exempt.')
