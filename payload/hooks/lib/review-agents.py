@@ -47,7 +47,8 @@ What each followed call is read as, from the shapes Claude Code writes:
   a notification whose status is killed or stopped   the notice of a run that was stopped: no report
   a TaskStop naming its agent id, answered as done   stopped before it reported
   the same, answered that no task by that id is there or running   gone: over, or lost to this session
-  a result in any other shape                      unreadable, until its report is queued or shown
+  a result in any other shape                      unreadable, until its report is queued or shown,
+                                                   or a stop's notice carrying the call's id is shown
   no result for the call yet, or async and none of those   running
 
 A report queued and not shown is asked before a stop. Claude Code answers a TaskStop of a finished
@@ -104,7 +105,8 @@ answered with any other error (a hook refused it), stopped nothing and ends noth
 a task's id (its own schema, and measured on 2026-12-04: naming a running task's own tool use id
 was answered "No task found with ID"), so a call the record holds no agent id for, one with no
 result line or a launch in an unknown shape that names none, is ended by no TaskStop. It ends
-when its result or its report is written, and each refusal for one says so.
+when its result or its report is written, and each refusal for one says so. It ends too when the
+notice of a stop that carries the call's id is shown, which says that call's run was stopped.
 
 A notification counts as shown on a line of type attachment or user, and as queued on a
 queue-operation line whose operation is enqueue.
@@ -416,7 +418,9 @@ class Reader:
                     # is queued, against the first run or against the runs sends started, and paid
                     # where it is shown.
                     if i in first:
-                        if shown and state_of(review) == "running":
+                        # It ends a launch in an unknown shape too: the notice names the call, so
+                        # it is this launch's run that was stopped, whatever its result looked like.
+                        if shown and state_of(review) in ("running", "odd"):
                             review["stopped"] = "stopped"
                     elif queued:
                         review["owed_later" if review["runs"] else "owed_first"] += 1

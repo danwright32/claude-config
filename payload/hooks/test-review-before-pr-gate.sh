@@ -693,6 +693,18 @@ check_eq "N2 a TaskStop naming the call's own id does not end a launch in an unk
 tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "N2 its report shown to the session does" "0" "$rc"
+# So does the notice of a stop that carries the call's id: it says that launch's run is over, as
+# it does for a launch read as running, and it is the one way on where the launch names no agent.
+for status in killed stopped; do
+  new_tx; review_of toolu_R1; tx odd "$TX" toolu_R1; tx queued "$TX" toolu_R1 "$status"
+  fire "$REPO" "$CREATE"
+  check_eq "odd launch: a $status notice carrying the call's id, queued and not shown, ends nothing" "2" "$rc"
+  check "odd launch: it is still a record not read ($status)" "RECORD NOT READ: the launch of the review agent" "$err"
+  tx shown "$TX" toolu_R1 "$status"
+  fire "$REPO" "$CREATE"
+  check_eq "odd launch: a $status notice carrying the call's id, shown, ends a launch in an unknown shape that names no agent" "0" "$rc"
+  check "odd launch: said as stopped before it reported, never held ($status)" "was stopped before it reported" "$out"
+done
 new_tx; review_of toolu_R1; tx oddid "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "N2 a launch in an unknown shape that names its agent refuses" "2" "$rc"
