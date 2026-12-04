@@ -570,7 +570,7 @@ test('#3990: a git command that gives a setting through --config-env with the se
 
 // A shell takes a redirect anywhere in a command, and mod-kit's git reader takes the first word
 // with no dash for the git command, so a redirect before that word read as the command: no merge.
-test("#3990: a git command with a redirect before git's own command word is held whatever it is and told the way on, and a redirect after the command is read as it was", withKit, async ($, on) => {
+test("#3990: a git command with a redirect before git's own command word is held where a move, a word that may be an alias, a word the guard cannot read or more redirects than it reads past stand behind it, and told the way on, while a command that is no move behind it, and a redirect after the command, are read as they were", withKit, async ($, on) => {
   const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
   lineWrites(w)
   knows(w, 'origin/feat', C1)
