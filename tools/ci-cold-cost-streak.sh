@@ -228,6 +228,7 @@ cold_share(){
 # The streak reads the newest LOOKBACK commits and stops at its answer; the walk goes on, as far as
 # DRIFT_LOOKBACK, until the second question has its runs. read_n and skipped are the streak's own.
 read_n=0; skipped=0; seen=""; trees=" "; idx=0
+n_ran_out=0; n_untouched=0; n_other=0
 shares=""; share_n=0; share_names=""; bare=0; bare_names=""; unread=0
 # Trees whose note the reader failed on: downloaded like a tree without a reading, and counted
 # toward the same bound, but named apart with what the reader said.
@@ -268,13 +269,28 @@ while read -r sha tree; do
     || { skip "run $run_id's download held ${got:-0} record(s) for $parts part(s)."; continue; }
   if streak_open; then
     read_n=$((read_n + 1))
-    if find "$d" -name unmeasured.tsv -type f -exec cat {} + | awk -F'\t' -v s="$SUITE" -v m="$MARKER" \
-        '$1 == s && index(substr($0, length($1) + 2), m) == 1 { f = 1 } END { exit !f }'; then
+    # The case has two unmeasured lines, and the red names the cause each tree's line gave: every
+    # sample ran out of the gate's seconds (#3406), or the reading was past its limit on a change
+    # that touched nothing the judgement read (#4054), which says main's own gate is past it.
+    kind="$(find "$d" -name unmeasured.tsv -type f -exec cat {} + | awk -F'\t' -v s="$SUITE" -v m="$MARKER" '
+      $1 == s && index(substr($0, length($1) + 2), m) == 1 && k == "" {
+        k = index($0, "this change touches nothing this judgement read") ? "untouched" : (index($0, "every judgement of this case ran out of the gate") ? "ran-out" : "other")
+      }
+      END { if (k != "") print k }')"
+    if [ -n "$kind" ]; then
       echo "  $short: unmeasured in run $run_id." >&2
       seen="$seen $short (run $run_id)"
+      case "$kind" in
+        ran-out) n_ran_out=$((n_ran_out + 1)) ;;
+        untouched) n_untouched=$((n_untouched + 1)) ;;
+        *) n_other=$((n_other + 1)) ;;
+      esac
       if [ "$read_n" -ge "$STREAK" ]; then
         streak=red
-        streak_why="it was unmeasured on each of main's last $STREAK readable trees:$seen. Every sample ran out of the gate's seconds on each, so whether the gate has grown past its limit is not known; read its step clock readings in those runs' logs (#3406)."
+        streak_why="it was unmeasured on each of main's last $STREAK readable trees:$seen."
+        [ "$n_ran_out" -eq 0 ] || streak_why="$streak_why On $n_ran_out of them every sample ran out of the gate's seconds, so whether the gate has grown past its limit is not known there; read its step clock readings in those runs' logs (#3406)."
+        [ "$n_untouched" -eq 0 ] || streak_why="$streak_why On $n_untouched of them the reading was past its limit on a change that touched nothing the judgement read, so the gate main already holds costs more than its limit allows, whichever change is judged; cut what judging the command costs, or have a later reference commit named (#4054)."
+        [ "$n_other" -eq 0 ] || streak_why="$streak_why On $n_other of them the line gave a reason this tool does not know; read it in those runs' records of unmeasured parts."
       fi
     else
       streak=green
