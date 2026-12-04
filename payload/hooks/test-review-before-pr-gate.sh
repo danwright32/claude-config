@@ -568,14 +568,39 @@ REVIEWS BRANCH: feat/sync,feat/other:|feat/sync feat/other
 REVIEWS BRANCH: feat/sync,feat/other;.|feat/sync feat/other
 REVIEWS BRANCH: `feat/sync`,`feat/other`;|feat/sync feat/other
 REVIEWS BRANCH: feat/sync!,feat/other|feat/sync feat/other
-REVIEWS BRANCH: feat/sync:,feat/other|feat/sync feat/other
 This agent REVIEWS BRANCH: feat/sync!,feat/other;.|feat/sync feat/other
+REVIEWS BRANCH: fix/x(y);|fix/x(y) fix/x
+REVIEWS BRANCH: fix/x(y);,z|fix/x(y) fix/x z
+This agent REVIEWS BRANCH: fix/x(y);.|fix/x(y) fix/x
 BARE_NAMES
+# A colon is a mark git refuses inside a branch's name, so a bare value with a colon before an
+# inside comma or bracket names no one branch: the line is unclear and holds every branch, the
+# ones its pieces spell included, rather than naming its pieces and passing every other branch.
+while IFS='|' read -r spelled asked; do
+  [ -n "$spelled" ] || continue
+  vague_brief "$spelled"
+  reads "$asked"
+  check_eq "a colon before an inside comma or bracket leaves the line unclear for every branch: [$spelled] for $asked" "4" "$jrc"
+  reads other/x
+  check_eq "and for a branch it does not spell: [$spelled]" "4" "$jrc"
+done <<'COLON_INSIDE'
+REVIEWS BRANCH: see:(above)|feat/sync
+REVIEWS BRANCH: PR:(#4358)|feat/sync
+REVIEWS BRANCH: branch:(tbd)|feat/sync
+REVIEWS BRANCH: TBD:,later|feat/sync
+REVIEWS BRANCH: ref:(n/a)|feat/sync
+REVIEWS BRANCH: x::,y|feat/sync
+REVIEWS BRANCH: feat/sync:,feat/other|feat/third
+REVIEWS BRANCH: feat/sync:,feat/other|feat/sync
+REVIEWS BRANCH: feat/a(b):,c|feat/a(b)
+COLON_INSIDE
 # Every name of a bare list is read as a single name is, with the marks a sentence puts after a
 # name taken off, wherever in the list the mark stands. The sweep makes every list of two and of
 # three names with every mark of one or two characters the single name rule takes off, after the
 # first, a middle, the last or every name, bare or in quotes, on the label's line and inside a
-# sentence, and asks it of each name and of a branch it does not name.
+# sentence, and asks it of each name and of a branch it does not name. A colon after a name that
+# is not the last is the one mark that stays inside, and on the label's line that list is unclear
+# for every branch.
 python3 - "$AGENTS" > "$WORKDIR/sweep.txt" 2>&1 <<'PY'
 import importlib.util, itertools, sys
 spec = importlib.util.spec_from_file_location("review_agents", sys.argv[1])
@@ -583,26 +608,31 @@ ra = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ra)
 marks = list(".,;:!)]")
 tails = marks + ["".join(p) for p in itertools.product(marks, repeat=2)]
-asked = wrong = 0
+asked = wrong = unclear = 0
 shown = []
 for names in (["feat/a", "fix/b"], ["feat/a", "fix/b", "rel/c"]):
     spots = [{i} for i in range(len(names))] + [set(range(len(names)))]
     for tail, quote, front, spot in itertools.product(tails, ("", "`", '"'), ("REVIEWS BRANCH: ", "This agent REVIEWS BRANCH: "), spots):
         brief = front + ",".join(quote + n + quote + (tail if i in spot else "") for i, n in enumerate(names))
+        # On the label's line, a colon after any name but the last stands inside the value, where
+        # git refuses it, so that list names no one branch and is unclear for every branch. Inside
+        # a sentence the label never makes a brief unclear, and each name is held as it is.
+        inside = front == "REVIEWS BRANCH: " and ":" in tail and bool(spot - {len(names) - 1})
+        unclear += inside
         for branch in names + ["other/x"]:
             asked += 1
-            want = "declared" if branch in names else None
+            want = "unclear" if inside else "declared" if branch in names else None
             got = ra.follows(brief, branch)
             if got != want:
                 wrong += 1
                 if len(shown) < 5:
                     shown.append("%s for %s: %s" % (brief, branch, got))
-print("asked %d wrong %d" % (asked, wrong))
+print("asked %d unclear lists %d wrong %d" % (asked, unclear, wrong))
 for line in shown:
     print(line)
 PY
 sweep="$(cat "$WORKDIR/sweep.txt")"
-check "every name of a bare list with a mark after any of its names holds as running, and no other branch is held" "asked 8400 wrong 0" "$sweep"
+check "every name of a bare list with a mark after any of its names holds as running, no other branch is held, and a colon inside leaves the list unclear" "asked 8400 unclear lists 210 wrong 0" "$sweep"
 vague_brief "REVIEWS BRANCH: a,b,c,d,e,f,g,h,i,j"
 reads other/x
 check_eq "a bare value with more commas than the reader makes names from names no one branch, and is unreadable for any" "4" "$jrc"

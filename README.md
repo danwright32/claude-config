@@ -3811,8 +3811,9 @@ each from a record it does not write:
   branch, `origin/` or `refs/heads/` in front of it, and a near form of the label's first word
   (`REVIEW BRANCH`, `REVIEWING BRANCH`, `REVIEWS_BRANCH`). A name that carries a mark (an opening
   bracket before it, round or square; a comma, semicolon, colon, exclamation mark or closing
-  bracket after it) is read as written and also with the mark taken off. The reading with the
-  marks off says whether the line names one branch. Behind a bracket in front, a bracket or a
+  bracket after it) is read as written and also with the mark taken off, and with only the marks
+  after it that are not brackets taken off, so `fix/x(y);` is also a review of `fix/x(y)`. The
+  reading with the marks off says whether the line names one branch. Behind a bracket in front, a bracket or a
   comma still inside it is a link or a list (`[feat/x](../tree/feat/x)`, `[feat/x,feat/y]`), and
   the word `branch` or `branch-name` inside round or square brackets is the line left unfilled,
   a model having changed the brackets of `<branch>` and kept the word, so each is an attempt
@@ -3822,12 +3823,16 @@ each from a record it does not write:
   whole in it, from its start or just after such a mark to its end or just before one: the whole
   value, and each name of `feat/x,feat/y`. Each of those names is read as a single name is, as
   written and with the marks after it taken off, wherever in the list the mark stands, so
-  `feat/x!,feat/y;` is a review of `feat/x` and of `feat/y`. No reading of the line is left out,
-  so no review it may declare passes in silence, and it is unclear for no other branch (the suite
-  makes 2,352 lists of two and three names, with every mark of one or two characters the single
-  name rule takes off after one name or every name, bare or quoted, on the label's line and
-  inside a sentence, and asks of each list every name in it and a branch it does not name, 8,400
-  questions in all). A value with more than 8
+  `feat/x!,feat/y;` is a review of `feat/x` and of `feat/y`. A colon is the one such mark that
+  stays inside the value when it comes before a comma or a bracket (`feat/x:,feat/y`,
+  `see:(above)`), and git refuses a colon in a branch's name, so that line names no one branch
+  and is unclear for every branch. Otherwise no reading of the line is left out, so no review it may
+  declare passes in silence, and it is unclear for no other branch (the suite makes 2,352 lists
+  of two and three names, with every mark of one or two characters the single name rule takes off
+  after one name or every name, bare or quoted, on the label's line and inside a sentence, and
+  asks of each list every name in it and a branch it does not name, 8,400 questions in all; the
+  210 lists on the label's line with a colon after a name that is not the last are unclear for
+  every branch asked, and the 210 such lists inside a sentence hold each name). A value with more than 8
   such marks is not read that way and names no one branch. The words anywhere else in a line are
   prose about the line, or ordinary English, and are not read, and neither is a line that begins
   with them in ordinary letters with no colon after them (`Review branch feat/x against main and
@@ -4021,10 +4026,11 @@ request):
   leaves the other unread. One whose text is that of a report still waiting is that report
   queued again, and its one showing ends it (the same count: 1 report queued while every counted
   run had one waiting, its text not one of theirs, and none queued again with the text of one
-  still waiting. Read by each block's text without the reader's state, 406 distinct reports with
-  no tool use id of their own were enqueued, 3 of them on two or more queue lines, and all 3
-  were shown on no line, so none was shown on one or more lines but fewer than it was enqueued
-  on). A stop's notice queued for the first
+  still waiting. Read by each block's text on the line as the reader reads it, without the
+  reader's state, and recounted at 1:34 PM ET on 2026-12-04 over 14 days, 10,511 records: 411
+  distinct reports with no tool use id of their own were enqueued, 3 of them on two or more
+  queue lines, and all 3 were shown on no line, so none was shown on one or more lines but fewer
+  than it was enqueued on). A stop's notice queued for the first
   run, naming the agent only or carrying the call's id, says that run is over before the notice
   is shown, so a report queued behind it is held the same way, whatever the notice's showing or
   a stop's answer says. Not held: the time between that run starting and its report being
@@ -4059,6 +4065,22 @@ measured on 2026-12-04 over 14 days of one Mac's records:
   summary or result, which for such a block is the whole block, so a call's id written in its
   words after the status is read as the block's own. Measured on 2026-12-04: all 8,677 queued notices that
   name a task hold a summary or a result.
+
+Two more an eighth independent review named on 2026-12-04 from made up records:
+
+- **A report queued again after it was shown, or queued a second time with a text that differs
+  from the first.** Each is read as the report of another run, waiting, so the reviewer holds as
+  FINDINGS UNREAD until that queue line is shown, and where Claude Code never shows it the
+  opening stays refused until Dan opens the pull request: it holds, and never passes. Not
+  measured as such: in the 1:34 PM count of 2026-12-04, the 3 reports queued on two or more
+  queue lines were shown on no line.
+- **A report whose own text holds a lone closing tag, with a stop's notice for another reviewer
+  after it on the same line, its own tags written before its task id.** The report's block ends
+  at that lone closing tag, so the stop's notice after it is read as that reviewer's own, its run
+  is ended as stopped, and the opening passes while it may be running. So does a notice written
+  into a block in a layout or letter case Claude Code does not write (`<Summary>` first, holding
+  a call's id). It is the class of the first entry above, tags that do not pair, in another
+  spelling, and it was not met for the same reason.
 
 Tests: `payload/hooks/test-review-before-pr-gate.sh`.
 

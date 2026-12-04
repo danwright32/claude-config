@@ -24,7 +24,8 @@ How a brief's lines are read:
     it, and a near form of the label's first word (REVIEW BRANCH, REVIEWING BRANCH,
     REVIEWS_BRANCH). A name that carries a mark (an opening bracket before it, round or square;
     a comma, semicolon, colon, exclamation mark or closing bracket after it) is read as written
-    and also with the mark taken off, since one name too many only holds. The reading with the
+    and also with the mark taken off, and with only the marks after it that are not brackets
+    taken off (fix/x(y); is also fix/x(y)), since one name too many only holds. The reading with the
     marks off says whether the line names one branch. Behind a bracket in front, a bracket or a
     comma still inside it is a link or a list, and the word branch (or branch-name) inside
     brackets is the line left unfilled, a model having changed the brackets of <branch> and kept
@@ -33,8 +34,10 @@ How a brief's lines are read:
     cannot say which. So it is read as a review of every name that stands whole in it, from its
     start or just after such a mark to its end or just before one: the whole value, and each
     name of feat/x,feat/y. Each of those names is read as a single name is, as written and with
-    the marks after it taken off, so feat/x!,feat/y; is a review of feat/x and of feat/y, and a
-    mark after a name in the list makes the line no less clear. It is unclear for no other
+    the marks after it taken off, so feat/x!,feat/y; is a review of feat/x and of feat/y. A colon
+    is the one such mark that stays inside the value when it comes before a comma or a bracket
+    (feat/x:,feat/y, see:(above)), and git refuses a colon in a name, so that line names no one
+    branch and is unclear for every branch. Otherwise it is unclear for no other
     branch. A value with more than 8 such marks
     is not read that way, and names no one branch.
   An attempt that names one branch declares a review of it. One that names none or more than one
@@ -126,7 +129,8 @@ notice's text is not that of a report still waiting: it is another run's, so the
 report leaves the other unread. One whose text is that of a report still waiting is that report
 queued again, and its one showing ends it (the same count: 1 queued while every counted run had
 one waiting, its text not one of theirs, and none queued again with the text of one still
-waiting; read by each block's text alone, of 406 distinct reports with no tool use id of their
+waiting; read by each block's text alone on the line as this reader reads it, recounted at 1:34 PM
+ET on 2026-12-04 over 14 days, 10,511 records: of 411 distinct reports with no tool use id of their
 own, 3 were enqueued on two or more queue lines and all 3 were shown on no line, so none was
 shown on one or more lines but fewer than it was enqueued on).
 The notice of a stop never ends a run whose report is queued and not shown.
@@ -305,8 +309,9 @@ def standing(value):
 
 
 def spellings(value):
-    """A name as written, and with the marks a sentence puts around a name taken off."""
-    return value.rstrip("."), value.lstrip("([").rstrip(".,;:!)]")
+    """A name as written, with the marks a sentence puts around a name taken off, and with only
+    the marks after it that are not brackets taken off, so fix/x(y); is also fix/x(y)."""
+    return value.rstrip("."), value.lstrip("([").rstrip(".,;:!)]"), value.rstrip(".,;:!")
 
 
 def every_name(value):
@@ -343,25 +348,24 @@ def declared(prompt):
             value = found.group(1) if found else ""
             # The name as written, and with the marks a sentence puts around a name taken off. The
             # second reading is the one that says whether the line names one branch.
-            written, bare = spellings(value)
+            written, bare, closed = spellings(value)
             # With no bracket in front, a comma or a bracket inside is part of a branch's own
-            # name or stands between names, and both readings are kept. A mark a sentence puts
-            # after a name, before the comma or bracket that ends it, says nothing of the line.
+            # name or stands between names, and both readings are kept. A colon left inside is a
+            # mark git refuses in a name, so such a line names no one branch.
             run = value[:1] not in ("(", "[") and 0 < len(LEFT_INSIDE.findall(bare)) <= MOST_MARKS
-            plain = re.sub(r"[.;:!]+(?=[\]\(\),])", "", bare) if run else bare
-            one = bool(bare.strip("_")) and not NOT_A_BRANCH.search(plain) and (run or not LEFT_INSIDE.search(bare)) \
+            one = bool(bare.strip("_")) and not NOT_A_BRANCH.search(bare) and (run or not LEFT_INSIDE.search(bare)) \
                 and not (value[:1] in ("(", "[") and PLACEHOLDER.match(bare))
             if not one:
                 unclear += 1
-            for v in ({written, bare} | (every_name(written) | every_name(bare) if run else set())) if one else {written}:
+            for v in ({written, bare, closed} | (every_name(written) | every_name(bare) if run else set())) if one else {written}:
                 if v.strip("_") and not NOT_A_BRANCH.search(v):
                     keep(v)
             continue
         for found in INSIDE.finditer(text):
-            value = found.group(1).lstrip("([").rstrip(".,;:!)]")
-            for v in every_name(value) if 0 < len(LEFT_INSIDE.findall(value)) <= MOST_MARKS else {value}:
-                if v.strip("_") and not NOT_A_BRANCH.search(v):
-                    keep(v)
+            for value in {found.group(1).lstrip("([").rstrip(".,;:!)]"), found.group(1).lstrip("([").rstrip(".,;:!")}:
+                for v in every_name(value) if 0 < len(LEFT_INSIDE.findall(value)) <= MOST_MARKS else {value}:
+                    if v.strip("_") and not NOT_A_BRANCH.search(v):
+                        keep(v)
     return frozenset(names), unclear
 
 
