@@ -630,6 +630,23 @@ test('R7: once Dan has answered the question a release kept, nothing is dispatch
   expect(lines(w, 'dispatch-refused').map(l => l.why)).toEqual(['release-answered'])
 })
 
+test('R7: an offer released again after Dan answered its first release dispatches and claims nothing, though the new release waits unanswered', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await releasedAway($, w)
+  expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
+  w.store['owed:t1'] = { ...(w.store['owed:t1'] as object), answer: { at: '2026-12-02T15:00:00.000Z', session: 's1', chose: 'bigger' } }
+  expect((await tool($, RELEASE, { offer: 'o1', path: APP }, { tool_use_id: 't2' })).deny).toBeUndefined()
+  expect(owedKept(w).filter(o => o.kind === 'released' && o.answer === undefined)).toHaveLength(1)
+  const c = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(c.deny).toContain('Dan has answered the question the release of offer o1 kept')
+  expect(builderPasses(w)).toEqual([])
+  const r = await tool($, DISPATCH, { issue: 16, released: 'o1', path: APP })
+  expect(r.deny).toContain('Dan has answered the question the release of offer o1 kept')
+  expect(dispatchesKept(w).map(d => d.issue)).toEqual([15])
+  expect(lines(w, 'claim-refused').map(l => l.why)).toEqual(['release-answered'])
+  expect(lines(w, 'dispatch-refused').map(l => l.why)).toEqual(['release-answered'])
+})
+
 test('a builder under a release whose guard cannot read scope modes is told what was read, never that Dan is back', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
   await releasedAway($, w)
@@ -676,6 +693,7 @@ test('R12: a pairing the committed file does not list, or one taken out of it af
   const c = await tool($, CLAIM, { issue: 16, path: WT_FILE }, BUILDER)
   expect(c.deny).toContain(NOT_LISTED)
   expect(c.deny).toContain(HAND_BACK)
+  expect(c.deny).toContain(A.ROUTES_TOLD)
   expect(builderPasses(w)).toEqual([])
   expect(w.logs).toEqual([])
   expect(lines(w, 'claim-refused').map(l => l.why)).toEqual(['not-exempt'])
@@ -714,7 +732,8 @@ test('R8: a dispatch under an urgent patch this session declared passes its buil
   expect(dispatchesKept(w)[0]?.whatItIsFor).toBeUndefined()
   expect(w.logs).toEqual(['Dispatching an agent to patch what is broken, with no bigger version offered first: Sign in fails for every agent since the 2 PM deploy. For issue #18 in app. The deeper fix stays owed to you.'])
   expect(w.decisions().filter(l => l.kind === 'dispatched')[0]).toMatchObject({ issue: 18, urgent: 't1', broken: BROKEN, kindOfWork: 'bug fix' })
-  expect(said(r)).toContain('main in app')
+  expect(said(r)).toContain("Once the guard sees the agent's branch or main in app merge, the deeper fix comes due and the guard has Dan asked about question t1.")
+  expect(said(r)).not.toContain("not the agent's branch")
   w.logs.length = 0
   const c = await tool($, CLAIM, { issue: 18, path: WT_FILE }, BUILDER)
   expect(c.deny).toBeUndefined()
@@ -754,6 +773,18 @@ test('R8: one urgent patch is dispatched for one issue: the same question for an
   expect(lines(w, 'dispatch-refused').map(l => l.why)).toEqual(['urgent-other-issue'])
   expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeUndefined()
   expect(dispatchesKept(w).map(d => d.issue)).toEqual([18])
+})
+
+test('R8: an urgent dispatch is refused when a dispatch record does not read, since that record may hold the patch for another issue', KIT, async ($, on) => {
+  const w = await app($, on)
+  await declared($)
+  w.store['dispatch:unreadable'] = { v: 9, subject: 'issue:/w/app#19' }
+  w.logs.length = 0
+  const r = await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })
+  expect(r.deny).toContain(`${FAILED}read which issue the urgent patch under question t1 is dispatched for (the dispatch record dispatch:unreadable does not read: `)
+  expect(r.deny).toContain('nothing was dispatched')
+  expect(dispatchesKept(w)).toEqual([{ v: 9, subject: 'issue:/w/app#19' }])
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
 })
 
 // ---- A dispatched agent's merge, judged as the main session's own ----

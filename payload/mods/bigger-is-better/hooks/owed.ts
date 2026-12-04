@@ -733,7 +733,7 @@ export async function remotelessSaid($: EngineInterface, o: Owed, why: Remoteles
   if (o.remoteless !== undefined) return o
   try {
     await $.ui.log(
-      `${GUARD_SAID} cannot ask GitHub whether the urgent patch for ${o.shown} merged: ${REMOTELESS_WHY[why](base(o.main))}. The deeper fix after it will never come due by itself, and this is said once. To settle it, tell the session to ask you about it.`,
+      `${GUARD_SAID} cannot ask GitHub whether the urgent patch for ${o.shown} merged: ${REMOTELESS_WHY[why](base(o.main))}. The deeper fix after it comes due only from a merge the guard sees itself, and this is said once. To settle it, tell the session to ask you about it.`,
     )
   } catch (err) {
     await failed($, `say that the checkout of an urgent patch has no GitHub remote (${clip(o.shown)})`, 'it is said the next time GitHub is asked', err)
@@ -769,7 +769,7 @@ async function remoteFound($: EngineInterface, o: Owed): Promise<Owed> {
     await event($, 'owed-remote-found', { owed: o.id, subject: o.subject })
     return next
   } catch (err) {
-    await failed($, `keep on question ${o.id} that GitHub answers for its checkout again`, 'it is still listed as one that will never come due by itself', err)
+    await failed($, `keep on question ${o.id} that GitHub answers for its checkout again`, 'it is still listed as one GitHub cannot be asked about', err)
     return o
   }
 }
@@ -923,7 +923,7 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
       const alone = remoteless.filter(o => !told.has(o.id))
       if (alone.length)
         await $.ui.log(
-          `${GUARD_SAID} cannot see ${many(alone.length, 'urgent patch', 'urgent patches')} merge in ${repo}, where the checkout has no GitHub remote: ${some(alone.map(o => named(o, now)))}. The deeper fix after ${alone.length === 1 ? 'it' : 'each'} will never come due by itself. To settle ${alone.length === 1 ? 'it' : 'one'}, tell the session to ask you about it.`,
+          `${GUARD_SAID} cannot ask GitHub about ${many(alone.length, 'urgent patch', 'urgent patches')} in ${repo}, where the checkout has no GitHub remote: ${some(alone.map(o => named(o, now)))}. The deeper fix after ${alone.length === 1 ? 'it' : 'each'} comes due only from a merge the guard sees itself. To settle ${alone.length === 1 ? 'it' : 'one'}, tell the session to ask you about it.`,
         )
       said = true
     }

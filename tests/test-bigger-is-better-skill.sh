@@ -20,7 +20,8 @@
 #     nothing else, and gives the small edit bar as hooks/passes.ts holds it.
 #   - "When an agent builds" names the dispatch and claim tools as the mod registers them and every
 #     field the dispatch tool takes, writes as code nothing else, and spells a reviewer's branch as
-#     hooks/agents.ts holds it.
+#     hooks/agents.ts holds it. Its "Nobody at the prompt" bullet sends a session nobody can answer
+#     through the release route the dispatch tool takes, never on with no dispatch recorded.
 #   - "A visual design settled in design rounds" names the design tool as the mod registers it and
 #     every field it takes, and writes as code nothing else but the skill and the script it names.
 #   - "An urgent patch" names the urgent tool as the mod registers it and every field it takes, and

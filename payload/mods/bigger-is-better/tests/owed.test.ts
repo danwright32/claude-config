@@ -447,11 +447,11 @@ const GH_NO_REMOTES = 'no git remotes found'
 const GH_NOT_GITHUB = 'none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`'
 const GH_SIGNED_OUT = 'To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.'
 // The lines as Dan reads them, written out here and never taken from the code under test.
-const SETTLE = 'The deeper fix after it will never come due by itself, and this is said once. To settle it, tell the session to ask you about it.'
+const SETTLE = 'The deeper fix after it comes due only from a merge the guard sees itself, and this is said once. To settle it, tell the session to ask you about it.'
 const NO_REMOTE_SAID = `The bigger is better guard cannot ask GitHub whether the urgent patch for hotfix-signin in app merged: git lists no remote for app. ${SETTLE}`
 const NOT_GITHUB_SAID = `The bigger is better guard cannot ask GitHub whether the urgent patch for hotfix-signin in app merged: gh finds no GitHub host among the remotes of app. ${SETTLE}`
 const NO_REMOTE_LISTED = (made: string) =>
-  `The bigger is better guard cannot see 1 urgent patch merge in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app (made ${made}). The deeper fix after it will never come due by itself. To settle it, tell the session to ask you about it.`
+  `The bigger is better guard cannot ask GitHub about 1 urgent patch in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app (made ${made}). The deeper fix after it comes due only from a merge the guard sees itself. To settle it, tell the session to ask you about it.`
 const ASK_FAILED = `${FAILED}ask GitHub whether an urgent patch merged`
 const MINUTES = 60 * 1000
 /** The app's checkout as git and gh answer for it: with no remote, or with one gh cannot use. */
@@ -718,7 +718,7 @@ test('a start lists what is due, what waits on a merge and what has no remote ea
   expect(w.logs.slice(before)).toEqual([
     'The bigger is better guard has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-mail in app (merged, made 1 hour ago). The session asks at the end of its first turn.',
     'The bigger is better guard is waiting to see 1 urgent patch merge in app: the patch for hotfix-signin in app (made 1 hour ago). The deeper fix is offered once it does. To settle one now, tell the session to ask you about it.',
-    'The bigger is better guard cannot see 2 urgent patches merge in app, where the checkout has no GitHub remote: the patch for hotfix-export in app (made 1 hour ago); the patch for hotfix-login in app (made 1 hour ago). The deeper fix after each will never come due by itself. To settle one, tell the session to ask you about it.',
+    'The bigger is better guard cannot ask GitHub about 2 urgent patches in app, where the checkout has no GitHub remote: the patch for hotfix-export in app (made 1 hour ago); the patch for hotfix-login in app (made 1 hour ago). The deeper fix after each comes due only from a merge the guard sees itself. To settle one, tell the session to ask you about it.',
   ])
   expect(w.events().filter(e => e.kind === 'owed-listed').at(-1)).toMatchObject({ due: 1, waiting: 1, remoteless: 2 })
 })

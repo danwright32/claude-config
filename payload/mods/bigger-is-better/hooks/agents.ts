@@ -393,15 +393,15 @@ export async function sweptDispatches($: EngineInterface): Promise<void> {
 
 /**
  * The issue another stored dispatch than `subject`'s was recorded for under urgent question `owed`,
- * or undefined where there is none. Throws where the store cannot be read.
+ * or undefined where there is none. Throws where the store cannot be read, and where a dispatch
+ * record does not read, since that record may be the patch's dispatch for another issue.
  */
 async function urgentIssueOtherThan($: EngineInterface, owed: string, subject: string): Promise<number | undefined> {
   for (const key of (await $.store.keys()).filter(k => k.startsWith(DISPATCH_PREFIX))) {
     const r = await readAt($, key)
-    // A record that does not read is passed over: such a record stays in the store for good, so
-    // refusing on it would end the urgent route for every issue.
-    const read = isFields(r.value) && typeof r.value.subject === 'string' ? readDispatch(r.value.subject, r.value) : undefined
-    if (read !== undefined && 'dispatch' in read && read.dispatch.urgent?.owed === owed && read.dispatch.subject !== subject) return read.dispatch.issue
+    const read = isFields(r.value) && typeof r.value.subject === 'string' ? readDispatch(r.value.subject, r.value) : { unread: 'it names no subject' }
+    if ('unread' in read) throw new Error(`the dispatch record ${key} does not read: ${read.unread}`)
+    if (read.dispatch.urgent?.owed === owed && read.dispatch.subject !== subject) return read.dispatch.issue
   }
   return undefined
 }
@@ -490,8 +490,8 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
       next: { ...common, kindOfWork: 'bug fix', urgent: { owed: id, broken } },
       line: `Dispatching an agent to patch what is broken, with no bigger version offered first: ${bare(broken)}. For ${where}. The deeper fix stays owed to you.`,
       record: { issue, subject: name, urgent: id, broken, kindOfWork: 'bug fix' },
-      // The question comes due on the declaring checkout's merge (owed.ts), which the agent's branch is not.
-      result: `${of} is recorded as dispatched for the urgent patch under question ${id}: patch what is broken (${bare(broken)}) and no more. The guard watches ${o.shown} for the merge that makes the deeper fix due, not the agent's branch, so once the agent's pull request merges, have Dan asked about question ${id}. ${first}`,
+      // The question comes due on the declaring checkout's merge or on the agent branch's (owed.ts passDue and sought).
+      result: `${of} is recorded as dispatched for the urgent patch under question ${id}: patch what is broken (${bare(broken)}) and no more. Once the guard sees the agent's branch or ${o.shown} merge, the deeper fix comes due and the guard has Dan asked about question ${id}. ${first}`,
     }
   } else if (route === 'pairing') {
     const p = input.pairing as { kindOfWork: KindOfWork; whatItIsFor: WhatItIsFor }
@@ -582,7 +582,8 @@ async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | '
     return tool === 'dispatch'
       ? refused($, tool, 'not-released', `Offer ${id} was not released, so no question for Dan's return stands behind it. Release it with ${RELEASE_TOOL} while he is away, or ask him.`, { offer: id })
       : refused($, tool, 'not-released', `The dispatch names the release of offer ${id}, and the guard keeps no question for Dan's return behind it. ${HAND_BACK} ${ROUTES_TOLD}`, { ...rest, offer: id })
-  if (releases.every(o => o.answer !== undefined))
+  // Any answered release refuses: releasing again after Dan answered writes a new, unanswered question.
+  if (releases.some(o => o.answer !== undefined))
     return tool === 'dispatch'
       ? refused($, tool, 'release-answered', `Dan has answered the question the release of offer ${id} kept, so nothing is dispatched under that release: make the offer for the job with ${OFFER_TOOL} and ask him.`, { offer: id })
       : refused($, tool, 'release-answered', `Dan has answered the question the release of offer ${id} kept, so nothing is built under that release. ${HAND_BACK}`, { ...rest, offer: id })
@@ -738,7 +739,7 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
       return { deny: `${await failed($, LIST_UNREAD.what, LIST_UNREAD.then, err)} Send the claim again, and if it fails again stop and say so in your report.` }
     }
     const entry = list.find(e => samePairing(e, p))
-    if (entry === undefined) return refused($, 'claim', 'not-exempt', `${notExemptFact(p)} ${HAND_BACK}`, { agent, issue, ...p })
+    if (entry === undefined) return refused($, 'claim', 'not-exempt', `${notExemptFact(p)} ${HAND_BACK} ${ROUTES_TOLD}`, { agent, issue, ...p })
     try {
       kept = await keepPass($, key, () => ({ ...start, kind: 'pairing', from: 'tool', kindOfWork: entry.kindOfWork, whatItIsFor: entry.whatItIsFor }))
     } catch (err) {

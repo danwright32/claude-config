@@ -8853,14 +8853,18 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
   - `offer`: an offer Dan picked a version on, as before. The claim writes a `claimed` pass.
   - `released`: an offer this session made and released with the release tool. It is dispatched
     and claimed only while `absence` in `hooks/owed.ts`, the release tool's own test, says he is
-    away, and only while the question the release kept is unanswered: answering writes the
-    question, never the offer, which stays pending, so the guard reads the question. Once he is
+    away, and only while no question a release of the offer kept carries an answer: answering
+    writes the question, never the offer, which stays pending, so the guard reads every release
+    question of the offer, and releasing it again after his answer does not reopen the route. Once he is
     back nothing is dispatched under the release, and a dispatch made while he was away passes no
     builder. The claim writes a `released` pass for the version he asked for.
   - `urgent`: a patch the urgent tool declared, named by its question. The claim writes the
     urgent tool's own pass, an exemption whose reason is `urgent patch`, and is refused once the
     question has come due, been answered or is gone. One patch is dispatched for one issue: the
-    same question named for another issue is refused.
+    same question named for another issue is refused, and so is any urgent dispatch while a
+    dispatch record does not read, as the guard's own failure, since that record may be the
+    patch's dispatch for another issue. The dispatch's result says the deeper fix comes due once
+    the guard sees the agent's branch or the declaring checkout merge.
   - `pairing`: a pairing `pairings.json` lists. The dispatch and the claim each read the
     committed file, so a pairing it does not list, or one taken out of it after the dispatch,
     passes no builder, in the pairing tool's own words, and a file that cannot be read passes
@@ -8886,7 +8890,9 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
   due when the agent's branch merges: when the guard sees the merge end that pass (`passDue`), or
   when gh lists the branch's pull request as merged since the patch was declared (`sought`). A
   released job an agent built is sized at its merge against the version asked for, as the main
-  session's own release is (`standing` in `hooks/results.ts`).
+  session's own release is (`standing` in `hooks/results.ts`). A record that does not read
+  leaves out only its own job, which is released and so never held, and is said once at the merge
+  as the guard's own failure; every other job is still judged, so no merge hold is lost to it.
 - **What ends a record.** `sweptDispatches` clears the records beside a pass with the dispatch
   records: one is removed once it is `KEEP_DAYS` days old and its pass is gone, replaced or
   ended, and kept at any age while its pass stands. One that does not read is counted in the
@@ -8896,8 +8902,14 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
 - **What this part does not see or stop.** An urgent question's tie to one issue is read from
   the dispatch records, which go after `KEEP_DAYS` days, so a patch still waiting after that could
   be dispatched for a second issue. gh is asked about an agent's branch only where the checkout
-  that declared the patch is on a branch, since `sought` asks nothing for a patch on none. The
-  orchestrate skill's dispatch step names only `offer`. The routes have been driven only through
+  that declared the patch is on a branch, since `sought` asks nothing for a patch on none. A
+  question comes due only at a start or a turn end, so in the turn the agent's branch merges a
+  second urgent dispatch for the same issue still passes. A record is kept by subject, so a claim
+  whose pass fails to be kept after the record was written, or another session's claim on the
+  same branch name, leaves the standing pass with no matching record, and its merge makes neither
+  judgment. gh's merged pull request for an agent's branch is compared with the time the patch was
+  declared, not the claim's, so an older pull request of the same branch name merged in between
+  can make the question due early. The orchestrate skill's dispatch step names only `offer`. The routes have been driven only through
   the mod's test kit, never by a real main session and builder.
 
 ### A settled design binds its pick (#4183), built 2026-12-03
@@ -9013,8 +9025,9 @@ due, and records only his own choice.
   rewritten, so no question is marked for a line that was not shown; a rewrite the store does
   not keep is the guard's own failure, said, and the line is said again the next time. From
   then on the same failure says nothing for that question, in any session, and each start
-  lists the patch on a line of its own as one that will never come due by itself, with how to
-  settle it. gh is still asked on the same schedule: once it answers, the question goes back
+  lists the patch on a line of its own as one GitHub cannot be asked about, whose deeper fix
+  comes due only from a merge the guard sees itself (the declaring checkout's, or the branch an
+  agent built the patch on), with how to settle it. gh is still asked on the same schedule: once it answers, the question goes back
   to format 1 and waits on a merge like any other (`owed-remote-found`). Every other failure
   is said as the guard's own failure each time it happens: a time out, a rate limit, words of
   gh's the guard does not know, remotes git could not list, and gh not signed in where the

@@ -1,7 +1,8 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { OWED_SOURCE, readOwed } from '../hooks/owed.ts'
-import { KEEP_DAYS } from '../hooks/passes.ts'
+import { handedKey } from '../hooks/handed.ts'
+import { KEEP_DAYS, passKey } from '../hooks/passes.ts'
 import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, results as resultsFeature } from '../hooks/results.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
 import { APP, KIT, KIT_SCOPE_LIVE, T0, answered, ask, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
@@ -359,6 +360,27 @@ test("a stored result names the format that wrote it and is read by that format'
 })
 
 // ---- The merge hold ----
+
+test("a record of what an agent branch is built under that does not read is said once as the guard's own failure, and a merge under Dan's pick is still held", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  await result($, FORTY)
+  // An agent's released pass on another branch, whose record of the offer it is built under does not read.
+  const agentSubject = `${APP}@worktree-agent-a1`
+  const mine = w.kept('pass:')[0] as Record<string, unknown>
+  const { offer: _o, picked: _p, ...rest } = mine
+  w.store[await passKey(agentSubject, false, String(mine.session))] = { ...rest, subject: agentSubject, kind: 'released', from: 'tool', agent: 'a1', lasting: false }
+  w.store[await handedKey(agentSubject)] = { v: 9, subject: agentSubject }
+  w.logs.length = 0
+  const held = await merge($, w)
+  expect(held.deny).toContain(`The bigger is better guard is holding this merge of pull request #34 (${SHOWN}), a job built under Dan's pick of the bigger version (offer o1).`)
+  expect(of(w.events(), 'merge-hold-unread')).toEqual([])
+  const failures = w.logs.filter(l => l.startsWith(FAILED))
+  expect(failures).toHaveLength(1)
+  expect(failures[0]).toContain(`${FAILED}read what 1 agent branch is built under before a merge (`)
+  expect(failures[0]).toContain('so a released job built on it is not sized at its merge')
+})
 
 test('promised 100 and measured 40 hold the merge until the shortfall question is answered, and measured 110 does not', KIT, async ($, on) => {
   const w = await app($, on)
@@ -837,7 +859,7 @@ const DUE_DAY_ENDS = new Date(2026, 11, 10).getTime()
 // The lines as Dan reads them, written out here and never taken from the code under test.
 const RESULT_DUE = `The bigger is better guard has 1 result due after shipping in app: ${SHOWN} (offer o1, due after 2026-12-09, promised the export writes 100 rows a second). Tell the session to measure each and record it with the result tool.`
 const NO_REMOTE_LISTED =
-  'The bigger is better guard cannot see 1 urgent patch merge in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app (made 1 hour ago). The deeper fix after it will never come due by itself. To settle it, tell the session to ask you about it.'
+  'The bigger is better guard cannot ask GitHub about 1 urgent patch in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app (made 1 hour ago). The deeper fix after it comes due only from a merge the guard sees itself. To settle it, tell the session to ask you about it.'
 const NO_REMOTE_ONCE = 'cannot ask GitHub whether the urgent patch for hotfix-signin in app merged'
 /** An urgent patch as the store holds it while it waits on a merge, made an hour before the result came due. */
 const patchWaiting = (main = APP) => ({
@@ -926,7 +948,7 @@ test('a question the results feature worded and a patch with no remote in one st
   const lines = w.logs.slice(before)
   expect(lines.filter(l => l.startsWith(`${FAILED}read`))).toEqual([])
   expect(lines.filter(l => l.includes('has 1 question waiting on you in app'))).toHaveLength(1)
-  expect(lines.filter(l => l.includes('cannot see 1 urgent patch merge in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app'))).toHaveLength(1)
+  expect(lines.filter(l => l.includes('cannot ask GitHub about 1 urgent patch in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app'))).toHaveLength(1)
   expect(of(w.events(), 'owed-listed').at(-1)).toMatchObject({ due: 1, waiting: 0, remoteless: 1 })
 })
 
