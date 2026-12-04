@@ -60,13 +60,16 @@ notice whose status is stopped is the same for a run ended by something other th
 queued in those records, none carrying a call's id). Neither is a report: queued it is nothing to
 read, so a stop answered as stopped ends the run with its own notice still queued, and shown it
 ends the run it is for, as stopped. A report (any other status) is still asked before the stop.
-  a SendMessage to its agent id after it had finished   resumed: running again, until that run reports
+  a SendMessage answered as having resumed it, or sent to its agent id after it had finished
+                                                   resumed: running again, until that run reports
 
-A reviewer that has finished is set running again by a message sent to it (SendMessage whose `to`
-is its agent id; measured on 2026-12-04 over 14 days of one Mac's session records, every one of
-771 sends to an agent the record launched named it by that id). A send starts a new run where it
-was answered without an error and either the answer names the agent as resumed (resumedAgentId or
-revivedAgentId, on 280 of those answers) or the record says the agent's last run had ended (its
+A reviewer that has finished is set running again by a message sent to it (SendMessage, whose
+`to` takes the agent's id or the name its Agent call gave; measured on 2026-12-04 over 14 days of
+one Mac's session records, every one of 771 sends to an agent the record launched named it by its
+id). Which agent a send set running is read from its answer, whatever its `to` held. A send starts
+a new run where it was answered without an error and either the answer names the agent as resumed
+(resumedAgentId or revivedAgentId, on 280 of those answers) or its `to` is the agent's id and the
+record says the agent's last run had ended (its
 report shown or queued, it ran in the foreground, or a TaskStop ended it). A send to an agent
 still running starts nothing (490 answers carried neither field), and neither does one not yet
 answered or answered with an error. The report of such a run is a task notification that names the
@@ -267,7 +270,8 @@ class Reader:
         self.reviews = {}
         # TaskStop calls not yet answered that name a followed agent: call id -> (agent id, reviews).
         self.stops = {}
-        # The same for SendMessage calls, which can set a finished agent running again.
+        # SendMessage calls not yet answered, which can set a finished agent running again: call
+        # id -> what the call's `to` held.
         self.sends = {}
         # Each followed call that has an agent id: agent id -> its reviews.
         self.agents = {}
@@ -277,10 +281,12 @@ class Reader:
         declares_one = self.hint(raw)
         ids = [i for i in reviews if i.encode() in raw]
         stops = bool(reviews) and b'"TaskStop"' in raw
+        # A send may name the agent by a name, so every send is read once an agent is followed.
+        sends = bool(self.agents) and b'"SendMessage"' in raw
         answers = any(i.encode() in raw for i in self.stops) or any(i.encode() in raw for i in self.sends)
-        # A send names the agent in its `to`, and a resumed run's report names it as its task id.
+        # A resumed run's report names the agent as its task id.
         named = [a for a in self.agents if a.encode() in raw]
-        if not (declares_one or ids or stops or answers or named):
+        if not (declares_one or ids or stops or sends or answers or named):
             return
         text = raw.decode("utf-8", "replace")
         try:
@@ -312,11 +318,10 @@ class Reader:
                     named_now = [reviews[i] for i in self.agents.get(task, ())] if isinstance(task, str) else []
                     if named_now:
                         self.stops[block["id"]] = (task, named_now)
-                elif block.get("name") == "SendMessage" and isinstance(block.get("id"), str):
+                elif block.get("name") == "SendMessage" and isinstance(block.get("id"), str) and self.agents:
+                    # Whom it set running is read from its answer, so each is kept until answered.
                     to = given.get("to")
-                    woken = [reviews[i] for i in self.agents.get(to, ())] if isinstance(to, str) else []
-                    if woken:
-                        self.sends[block["id"]] = (to, woken)
+                    self.sends[block["id"]] = to if isinstance(to, str) else ""
         elif kind == "user":
             for block in blocks(entry):
                 if block.get("type") != "tool_result":
@@ -331,17 +336,25 @@ class Reader:
                         review["stopped"] = review["stopped"] or end
                     continue
                 if block.get("tool_use_id") in self.sends:
-                    agent, woken = self.sends.pop(block["tool_use_id"])
+                    to = self.sends.pop(block["tool_use_id"])
                     if block.get("is_error"):
                         continue
                     result = entry.get("toolUseResult")
-                    says = isinstance(result, dict) and agent in (result.get("resumedAgentId"), result.get("revivedAgentId"))
-                    for review in woken:
-                        if says or over(review):
-                            # A new run: a stop answered before it stopped the run before it.
-                            review["runs"] += 1
-                            review["resumed"] = entry.get("timestamp")
-                            review["stopped"] = False
+                    # The agents the answer names as resumed, whatever the send's `to` held (the
+                    # tool takes an agent's id or its name), then the agent `to` names by id.
+                    woken = {}
+                    for key in ("resumedAgentId", "revivedAgentId") if isinstance(result, dict) else ():
+                        if isinstance(result.get(key), str) and result[key] in self.agents:
+                            woken[result[key]] = True
+                    if to in self.agents:
+                        woken.setdefault(to, False)
+                    for agent, says in woken.items():
+                        for review in (reviews[i] for i in self.agents[agent]):
+                            if says or over(review):
+                                # A new run: a stop answered before it stopped the run before it.
+                                review["runs"] += 1
+                                review["resumed"] = entry.get("timestamp")
+                                review["stopped"] = False
                     continue
                 review = reviews.get(block.get("tool_use_id"))
                 if review is None or review["launch"] != "asked":

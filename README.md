@@ -3820,9 +3820,11 @@ each from a record it does not write:
   UNREAD, which for an agent means only that: a report shown and not acted on holds nothing. One
   that ran in the foreground, whose notice was shown, or that a `TaskStop` ended while it was
   still running, holds nothing.
-  A reviewer that has finished and is then sent a message (`SendMessage` to its agent id) is
-  running again, and STILL RUNNING until the report of that run is shown: a send answered without
-  an error starts a run where the answer names the agent as resumed, or where the record says its
+  A reviewer that has finished and is then sent a message (`SendMessage`, naming it by its agent
+  id or by the name its call gave) is running again, and STILL RUNNING until the report of that
+  run is shown, or the run is stopped: a send answered without an error starts a run where the
+  answer names the agent as resumed, whatever the send's `to` held, or where the `to` is the
+  agent's id and the record says its
   last run had ended (measured 2026-12-04 over 14 days of one Mac's records: 280 of 771 sends to
   an agent the record launched were answered as having resumed it, and each such run's report
   named the agent's id as its task id). A send to an agent still running, one not yet answered

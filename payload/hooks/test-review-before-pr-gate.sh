@@ -827,6 +827,21 @@ check_eq "resumed: a send not yet answered changes nothing" "0" "$rc"
 reported_review; tx send "$TX" toolu_R1 1 ag-toolu_Z9; tx sent "$TX" toolu_R1 1 resumed ag-toolu_Z9
 fire "$REPO" "$CREATE"
 check_eq "resumed: a send to another agent changes nothing" "0" "$rc"
+# A message that names the reviewer by the name its Agent call gave, not by its id: the answer
+# names the agent it resumed, and that is what is read, whatever the message's `to` held.
+reported_review; tx send "$TX" toolu_R1 1 sync-reviewer; tx sent "$TX" toolu_R1 1 resumed
+fire "$REPO" "$CREATE"
+check_eq "resumed: a message naming the reviewer by a name, answered as having resumed its agent, holds the opening" "2" "$rc"
+check "resumed: as sent another message, by the answer's own word" "was sent another message" "$err"
+tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: until that run's report is shown" "0" "$rc"
+reported_review; tx send "$TX" toolu_R1 1 sync-reviewer; tx sent "$TX" toolu_R1 1 resumed ag-toolu_Z9
+fire "$REPO" "$CREATE"
+check_eq "resumed: a message by name answered as having resumed another agent changes nothing" "0" "$rc"
+reported_review; tx send "$TX" toolu_R1 1 sync-reviewer; tx sent "$TX" toolu_R1 1 error
+fire "$REPO" "$CREATE"
+check_eq "resumed: a message by name answered with an error changes nothing" "0" "$rc"
 running_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 queued
 fire "$REPO" "$CREATE"
 check "resumed: a send to a reviewer still on its first run leaves it as it was" "\"Review of the sync fix\", started at " "$err"
