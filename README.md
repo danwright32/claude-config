@@ -48,8 +48,18 @@ back.
   `**/claude-config-sync/payload/CLAUDE.md`, or the pull refuses the file. It is
   edited in the repo, never published back from a Mac, and a pull writes each value into
   `settings.json` (refusing the whole file, by name, if it holds any key not on the allowlist in
-  `claude-sync`, or a value Claude Code would not act on). Off is `false`, never a deletion; the one
-  deletion is that stated `null` under `env`. A `/effort` pick on one Mac
+  `claude-sync`, or a value Claude Code would not act on). Off is `false`, never a deletion; the
+  deletions are that stated `null` under `env` and a `null` `promptCacheTtl`. And `promptCacheTtl`,
+  `1h` since #4409: the prompt cache length of the main conversation, headless `claude -p` runs
+  included. Claude Code keeps the main conversation on the 1 hour cache only inside the plan's
+  included usage and drops to 5 minutes on usage credits unless this asks for `1h`, so a session
+  paused for more than 5 minutes paid to write its whole conversation again. The value is `1h`,
+  `5m` or `null`, which deletes the key from each Mac's `settings.json`; any other value refuses the
+  file. A variable on a launch (`CLAUDE_CODE_PROMPT_CACHE_TTL`, `FORCE_PROMPT_CACHING_5M`) ranks
+  above the setting, so the headless launches that set `5m` (every one in this repository, which
+  `hooks/lib/headless-claude-config.py` requires) stay on 5 minutes. `subagentPromptCacheTtl` is
+  refused by name: a subagent stays on the 5 minute cache. **Claude Code older than 2.1.242 ignores
+  `promptCacheTtl`**, so on such a version the main conversation keeps the old default. A `/effort` pick on one Mac
   lasts until the next pull puts the shared level back; change the level here instead.
   Because `settings.json` names an alias (`opus`), `claude-sync status` asks the claude command
   which full model that alias runs on this Mac (`claude -p --bare /model`, answered locally at no
