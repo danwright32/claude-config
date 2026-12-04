@@ -904,9 +904,9 @@ test("#3990: a redirect before git's own command word is taken out with the file
 })
 
 test("#3990: a file is one of git's by its name alone under a .git folder, as an attributes or settings file of the person's or the Mac's, in any capitals, and a log or a note is not", () => {
-  const yes = ['/w/slate/.git/config', '/w/slate/.git/info/attributes', '/w/slate/.GIT/HEAD', '/w/slate/.gitattributes', '/w/slate/app/.GitAttributes', '/Users/dan/.gitconfig', '/Users/dan/.config/git/config', '/tmp/xdg/git/attributes', '/etc/gitconfig', '/opt/homebrew/etc/gitattributes', '/w/slate/.gitattributes/..namedfork/data']
+  const yes = ['/w/slate/.git/config', '/w/slate/.git/info/attributes', '/w/slate/.GIT/HEAD', '/w/slate/.gitattributes', '/w/slate/app/.GitAttributes', '/srv/dan/.gitconfig', '/srv/dan/.config/git/config', '/tmp/xdg/git/attributes', '/etc/gitconfig', '/opt/homebrew/etc/gitattributes', '/w/slate/.gitattributes/..namedfork/data']
   expect(yes.filter(p => !namedAsGits(p))).toEqual([])
-  const no = ['/tmp/merge.log', '/w/slate/merge.log', '/w/slate/notes/git/log.txt', '/w/slate/docs/config', '/w/slate/gitattributes.md', '/w/store/slate.git/config', '/Users/dan/.config/git/ignore', '/w/slate/app/globals.css']
+  const no = ['/tmp/merge.log', '/w/slate/merge.log', '/w/slate/notes/git/log.txt', '/w/slate/docs/config', '/w/slate/gitattributes.md', '/w/store/slate.git/config', '/srv/dan/.config/git/ignore', '/w/slate/app/globals.css']
   expect(no.filter(p => namedAsGits(p))).toEqual([])
 })
 
