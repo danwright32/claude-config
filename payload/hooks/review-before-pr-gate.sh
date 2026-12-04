@@ -62,7 +62,9 @@
 # this session, ends the wait, and a TaskStop a hook refused, or one not yet answered, ends
 # nothing. Each refusal for an agent still running names the id to stop. A stop ends only a run
 # still going: an agent whose report is queued and not shown stays FINDINGS UNREAD whatever a
-# TaskStop answered, and its refusal names no stop. That report is shown when the turn ends; where
+# TaskStop answered, and its refusal names no stop. The notice a stop itself leaves queued is told
+# from a report by its status (killed) and holds nothing, so the stop a refusal names does pass
+# the opening. That report is shown when the turn ends; where
 # it was lost with a restart of the session, the way left is Dan opening the pull request from a
 # new session. TaskStop takes a task's id and never a call's
 # (measured 2026-12-04), so a call the record holds no agent id for (no result line, or a launch

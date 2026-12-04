@@ -435,10 +435,12 @@ def _ended(stamp, rid):
 
 
 def _stop(stamp, rid):
-    """A TaskStop naming the call's agent, and TaskStop's answer that it stopped it: two lines."""
+    """A TaskStop naming the call's agent, the notice the stop leaves queued (the call's id, the
+    status killed), and TaskStop's answer that it stopped it: three lines, as a record has them."""
     return "\n".join((
         _line("assistant", stamp, message={"role": "assistant", "content": [
             {"type": "tool_use", "id": "toolu_stop" + rid, "name": "TaskStop", "input": {"task_id": "ag-" + rid}}]}),
+        _line("queue-operation", stamp, operation="enqueue", content=_notice(rid).replace("completed", "killed")),
         _line("user", stamp, toolUseResult={"message": "Successfully stopped task: ag-" + rid, "task_id": "ag-" + rid},
               message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_stop" + rid, "content": "x"}]})))
 

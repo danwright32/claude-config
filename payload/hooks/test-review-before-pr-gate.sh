@@ -664,6 +664,7 @@ check "F3 the refusal for an agent still running names the stop that ends the wa
 # answered: the stop is the way out for an agent still running, never past a report nobody read.
 NOT_RUNNING='<tool_use_error>Task ag-toolu_R1 is not running (status: completed)</tool_use_error>'
 unread_review(){ running_review; tx queued "$TX" toolu_R1; }
+reported_review(){ running_review; tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1; }
 unread_review
 fire "$REPO" "$CREATE"
 check_eq "unread: a report queued and not shown holds the opening" "2" "$rc"
@@ -685,8 +686,70 @@ tx shown "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "unread: the report being shown ends it" "0" "$rc"
 check_eq "unread: in silence" "" "$out$err"
+# A stop the session made leaves a notice of its own beside it: queued, carrying the call's id,
+# its status killed (measured on 2026-12-04 over 14 days of one Mac's session records: 9 of 9
+# stops of an agent on its first run answered as stopped, 6 with the notice queued between the
+# call and its answer and 3 before the call). That notice is no report, so the stop the STILL
+# RUNNING refusal names passes the opening, as that refusal says.
+STOPPED_OK="Successfully stopped task: ag-toolu_R1 (Review of the sync fix)"
+running_review; tx stop "$TX" toolu_R1; tx queued "$TX" toolu_R1 killed
+fire "$REPO" "$CREATE"
+check_eq "stop: a stop not yet answered, its own notice queued, still holds" "2" "$rc"
+check "stop: as still running" "STILL RUNNING: the review agent" "$err"
+check_not "stop: the stop's own notice is never findings unread" "FINDINGS UNREAD" "$err"
+tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
+fire "$REPO" "$CREATE"
+check_eq "stop: a stop answered as stopped, its own notice queued and not shown, passes the opening" "0" "$rc"
+check "stop: said as stopped before it reported" "was stopped before it reported" "$out"
+check_not "stop: and nothing says findings are unread" "FINDINGS UNREAD" "$out$err"
+tx shown "$TX" toolu_R1 killed
+fire "$REPO" "$CREATE"
+check_eq "stop: and still passes once that notice is shown" "0" "$rc"
+check "stop: still said as stopped, since the notice of a stop is no report" "was stopped before it reported" "$out"
+running_review; tx queued "$TX" toolu_R1 killed; tx stop "$TX" toolu_R1; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
+fire "$REPO" "$CREATE"
+check_eq "stop: the same where the stop's notice is written before the call" "0" "$rc"
+check "stop: said as stopped there too" "was stopped before it reported" "$out"
+running_review; tx queued "$TX" toolu_R1 killed
+fire "$REPO" "$CREATE"
+check_eq "stop: a killed notice queued with no stop answered holds, as an agent not reported" "2" "$rc"
+check "stop: as still running, never as a report unread" "STILL RUNNING: the review agent" "$err"
+tx shown "$TX" toolu_R1 killed
+fire "$REPO" "$CREATE"
+check_eq "stop: and that notice shown ends the run as stopped" "0" "$rc"
+check "stop: said, never held" "was stopped before it reported" "$out"
+# A real report is still never passed by a stop, whatever the stop answered: the notice's status
+# says which it is.
+running_review; tx stop "$TX" toolu_R1; tx queued "$TX" toolu_R1 completed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
+fire "$REPO" "$CREATE"
+check_eq "stop: a report queued between a stop and its answer is not passed by that stop" "2" "$rc"
+check "stop: it is findings unread" "FINDINGS UNREAD: the review agent" "$err"
+running_review; tx queued "$TX" toolu_R1 failed; tx stopped "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "stop: nor is the notice of a run that failed" "2" "$rc"
+# A resumed reviewer stopped the same way: the stop's notice names the agent and not the call.
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
+tx stop "$TX" toolu_R1; tx requeued "$TX" toolu_R1 - killed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
+fire "$REPO" "$CREATE"
+check_eq "stop: a resumed reviewer stopped, the stop's own notice queued, passes the opening" "0" "$rc"
+check "stop: said as stopped before it reported again" "was stopped before it reported again" "$out"
+tx send "$TX" toolu_R1 2; tx sent "$TX" toolu_R1 2 resumed; tx reshown "$TX" toolu_R1 - killed
+fire "$REPO" "$CREATE"
+check_eq "stop: set running again after that stop, it holds though the stop's notice is then shown" "2" "$rc"
+check "stop: as sent another message" "was sent another message" "$err"
+tx requeued "$TX" toolu_R1 2; tx reshown "$TX" toolu_R1 2
+fire "$REPO" "$CREATE"
+check_eq "stop: until that run's own report is shown" "0" "$rc"
+check_eq "stop: in silence" "" "$out$err"
+# Stopped on its first run, asked again, stopped again: it never reported, and each notice shown
+# was a stop's, so the gate still says so.
+running_review; tx stop "$TX" toolu_R1; tx queued "$TX" toolu_R1 killed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"; tx shown "$TX" toolu_R1 killed
+tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
+tx stop "$TX" toolu_R1; tx requeued "$TX" toolu_R1 - killed; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"; tx reshown "$TX" toolu_R1 - killed
+fire "$REPO" "$CREATE"
+check_eq "stop: a reviewer stopped, asked again and stopped again holds nothing" "0" "$rc"
+check "stop: and is said as stopped before it reported, never passed in silence as reported" "was stopped before it reported" "$out"
 # The same for the report of a run a send started.
-reported_review(){ running_review; tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1; }
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1; tx stopped "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "unread: a resumed run's report queued and not shown is not passed by a stop either" "2" "$rc"

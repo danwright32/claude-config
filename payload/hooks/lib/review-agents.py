@@ -38,8 +38,9 @@ How a brief's lines are read:
 What each followed call is read as, from the shapes Claude Code writes:
   a result marked is_error                         never launched, ignored
   a result with status completed, not async        ran in the foreground, its result returned
-  async, its task notification shown to the session   reported, whatever status it ended with
+  async, its task notification shown to the session   reported, unless the notice says the run was stopped
   the notification queued and not shown            finished, report unread, whatever a TaskStop answered
+  a notification whose status is killed or stopped   the notice of a run that was stopped: no report
   a TaskStop naming its agent id, answered as done   stopped before it reported
   the same, answered that no task by that id is there or running   gone: over, or lost to this session
   a result in any other shape                      unreadable, until its report is queued or shown
@@ -49,6 +50,16 @@ A report queued and not shown is asked before a stop. Claude Code answers a Task
 agent with "is not running (status: completed)" (34 of 42 error answers measured on 2026-12-04),
 so a stop that outranked the queue would open the pull request with the report unread. The stop is
 the way out for an agent still running, and the refusal for an unread report names none.
+
+The notice a stop itself leaves is told from a report by its status, never by its place. Measured
+on 2026-12-04 over 14 days of one Mac's session records: each of 10 stops of an agent the record
+launched, answered as stopped, had a notice of its own queued when the answer was written, its
+status killed (9 carrying the call's id, 3 of those written before the TaskStop call; 1 naming the
+agent of a run a send had started), and no notice with that status belonged to anything else. A
+notice whose status is stopped is the same for a run ended by something other than TaskStop (6
+queued in those records, none carrying a call's id). Neither is a report: queued it is nothing to
+read, so a stop answered as stopped ends the run with its own notice still queued, and shown it
+ends the run it is for, as stopped. A report (any other status) is still asked before the stop.
   a SendMessage to its agent id after it had finished   resumed: running again, until that run reports
 
 A reviewer that has finished is set running again by a message sent to it (SendMessage whose `to`
@@ -120,6 +131,11 @@ INSIDE = re.compile(r"(?<![A-Za-z0-9])REVIEWS[ \t_]+BRANCH[ \t_]*:[ \t_]*(\S+)")
 # What a branch's name cannot hold, with < and >, which a brief quoting the line's pattern does.
 NOT_A_BRANCH = re.compile(r"[\s<>~^:?*\[\\]")
 REMOTE_FRONTS = ("refs/heads/", "refs/remotes/origin/", "remotes/origin/", "origin/")
+# The status a task notification gives the run it is for, and the two that say the run was stopped
+# and so carry no report: killed, the notice of a run the session's own TaskStop ended, and stopped,
+# the notice of a run ended by anything else.
+STATUS = re.compile(r"<status>([A-Za-z_]+)</status>")
+NO_REPORT = ("killed", "stopped")
 # How long a call not yet in the record is waited for, in seconds, a wait at a time.
 WAITS = (0.1, 0.2, 0.4, 0.8)
 
@@ -165,6 +181,16 @@ def not_there(text, task):
     error answers on 2026-12-04; the others were hook refusals, which say neither)."""
     name = re.escape(task)
     return re.search(r"No task found with ID: %s(?![A-Za-z0-9_-])|Task %s is not running" % (name, name), text) is not None
+
+
+def status_in(text, marker):
+    """The status of the task notification that holds this marker in a transcript line, lower
+    case, or nothing where it gives none."""
+    at = text.find(marker)
+    start = max(text.rfind("<task-notification>", 0, at), 0)
+    end = text.find("</task-notification>", at)
+    found = STATUS.search(text[start:end if end != -1 else len(text)])
+    return found.group(1).lower() if found else ""
 
 
 def declared(prompt):
@@ -346,6 +372,20 @@ class Reader:
                     touched += [i for i in self.agents[agent] if i not in first]
             for i in touched if shown or queued else ():
                 review = reviews[i]
+                marker = "<tool-use-id>%s</tool-use-id>" % i if i in first else "<task-id>%s</task-id>" % review["agent"]
+                if status_in(text, marker) in NO_REPORT:
+                    # The notice of a run that was stopped. Queued it is nothing to read. Shown it
+                    # ends the run it is for: one a send started, or the first where no stop's
+                    # answer has ended that already.
+                    if not shown:
+                        continue
+                    if i not in first and review["runs"]:
+                        review["runs"] -= 1
+                        if not review["runs"]:
+                            review["stopped"] = review["stopped"] or "stopped"
+                    elif state_of(review) == "running":
+                        review["stopped"] = "stopped"
+                    continue
                 if i in first and not review["shown"]:
                     # The report of the call's own run carries the call's id.
                     if shown:
@@ -366,9 +406,8 @@ class Reader:
                         review["requeued"] = entry.get("timestamp")
                 elif shown and i not in first and state_of(review) == "running":
                     # A notice for the agent that is not the call's own report, with its first run
-                    # read as running and no send behind it: that run is over, ended by something
-                    # that is not a TaskStop in this record (measured 2026-12-04: 5 such notices in
-                    # 14 days of one Mac's records, each with the status stopped).
+                    # read as running and no send behind it: that run is over, whatever status the
+                    # notice gives it, and it did not report as this call.
                     review["stopped"] = "stopped"
 
 

@@ -3841,7 +3841,15 @@ each from a record it does not write:
   a hook refused, or one not yet answered, ends nothing. A stop ends only a run still going: an
   agent whose report is queued and not shown stays FINDINGS UNREAD whatever `TaskStop` answered
   (Claude Code answers a stop of a finished agent with "is not running", which would otherwise
-  open the pull request with the report unread), and its refusal names no stop. That report is
+  open the pull request with the report unread), and its refusal names no stop. The notice a stop
+  itself leaves is told from a report by its status, never by its place: measured 2026-12-04
+  over 14 days of one Mac's records, each of 10 stops of an agent answered as stopped had a
+  notice of its own queued by the time of the answer, its status killed, 3 of them written
+  before the `TaskStop` call, and no notice with that status belonged to anything else. That
+  notice, and one whose status is stopped (a run ended by something other than `TaskStop`), is
+  no report: queued it holds nothing, so the stop a STILL RUNNING refusal names does pass the
+  opening, and shown it ends the run it is for as stopped. A report, of any other status, is
+  still asked before the stop. That report is
   shown when the turn ends, so the refusal says to end the turn and run the command again, and
   where the report was lost with a restart of the session, that Dan opens the pull request from
   a new session. `TaskStop` takes a task's id and never a
