@@ -256,7 +256,7 @@ export const register: Register = on => {
       if (!named.length) return r
       const said = owedLeftOff(named)
       $.ui.log(said)
-      return { ...r, context: [...(r.context ?? []), `${said} The dialog's result is as it came back; only the note on that issue is left out.`] }
+      return r.deny !== undefined ? r : { ...r, context: [...(r.context ?? []), `${said} The dialog's result is as it came back; only the note on that issue is left out.`] }
     }
     // #3321: a mod's own question he could not have read as written is on no issue, answered or
     // open: a checked box there would read as settled by him, and an open item in those words
