@@ -37,9 +37,12 @@ public actor Notifier {
   private(set) var memory: NoticeMemory
   /// The record as the file holds it, or nil when the file is another version's and is never written.
   private var written: NoticeRecord?
-  /// Why nothing more is shown in this run of the app, once a notice could not be shown.
+  /// Why nothing more is shown in this run of the app, once notifications were refused, could not be
+  /// asked about, or a notice could not be shown.
   private var silenced: String?
   private var lastWriteProblem: String?
+  /// The question asked when the notifier started, and nil until it starts.
+  private(set) var askingAtStart: Task<Void, Never>?
 
   public static func toStandardError(_ line: String) {
     FileHandle.standardError.write(Data("account limits: \(line)\n".utf8))
@@ -84,13 +87,36 @@ public actor Notifier {
     feed.yield(.interacted)
   }
 
-  /// Considers each thing handed over in turn, until its task is canceled.
+  /// Asks whether the person lets the app notify, then considers each thing handed over in turn,
+  /// until its task is canceled. The question is asked at the start, before any notice is due, so
+  /// macOS lists the app in its notification settings from its first run; it sends nothing itself.
+  /// Deciding does not wait for the answer, because the person may leave the question unanswered,
+  /// until a notice falls due: that notice waits for the answer, and so does what is offered after it.
   public func run() async {
+    let asking = Task { await askAtStart() }
+    askingAtStart = asking
+    defer { asking.cancel() }
     for await offer in offered {
       switch offer {
       case .facts(let facts): await consider(facts)
       case .interacted: await personInteracted()
       }
+    }
+  }
+
+  private func askAtStart() async {
+    // A question ended by the app quitting says nothing about whether the person allows notices.
+    guard let why = await whyNotAllowed(), !Task.isCancelled else { return }
+    silence(why)
+  }
+
+  /// Nil when the person lets the app notify, and otherwise what to say about it.
+  private func whyNotAllowed() async -> String? {
+    do {
+      if try await sender.mayNotify() { return nil }
+      return "notifications are not allowed for this app, so none is sent until it starts again; the list still says the problem"
+    } catch {
+      return "could not ask whether notifications are allowed (\(error.localizedDescription)), so none is sent until the app starts again"
     }
   }
 
@@ -127,13 +153,12 @@ public actor Notifier {
 
   /// Shows each notice, and returns those that were not shown.
   private func show(_ notices: [Notice]) async -> [Notice] {
-    do {
-      guard try await sender.mayNotify() else {
-        silence("notifications are not allowed for this app, so none is sent until it starts again; the list still says the problem")
-        return notices
-      }
-    } catch {
-      silence("could not ask whether notifications are allowed (\(error.localizedDescription)), so none is sent until the app starts again")
+    // The start's question is waited for rather than asked a second time alongside it, and once it is
+    // answered the question is asked again, since the answer can change while the app runs.
+    await askingAtStart?.value
+    if silenced != nil { return notices }
+    if let why = await whyNotAllowed() {
+      silence(why)
       return notices
     }
     for (index, notice) in notices.enumerated() {

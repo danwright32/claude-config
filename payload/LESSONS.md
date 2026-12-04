@@ -7688,6 +7688,10 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L846. A dependency install that exits 0 is not a working install: npm 11 skips every install script not listed in package.json's allowScripts and only warns, so commit that list and prove a clean install by building or starting the app, never by the unit tests passing.**
   (new-agent-onboarding#903, 2026-11-05)
   SHORT: npm 11 skips install scripts missing from allowScripts and only warns; commit the list and prove a clean install by building, not tests.
+- **L883. A lockfile is written by whichever npm each tool brings, so a bot and CI on different npm majors can disagree about one file. Declare the npm once in packageManager and make every job that installs packages stop when it is running another.**
+  (new-agent-onboarding#964, 2026-12-03)
+  NO CHECK: the check lives in each repo's own CI, and only new-agent-onboarding has one so far
+  SHORT: Dependabot and CI can run different npm majors over one lockfile; declare npm once in packageManager and stop any job running another.
 - **L826. A request timeout cleared when the response headers arrive leaves reading the body with no limit, so a server that answers then trickles holds the caller open; keep the timer running until the body is fully read.**
   (bidspoke#3089, 2026-10-30)
   SHORT: A request timeout cleared when headers arrive leaves the body read unbounded; keep the timer running until the body is fully read.
