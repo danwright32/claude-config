@@ -4015,11 +4015,12 @@ request):
   answered before it (counted 2026-12-04 over 14 days of one Mac's records, 10,430 of them,
   every `Agent` call followed: 25 such reports on 23 calls, each shown later in the same
   record). A second one queued while every counted run already has a report waiting is another
-  run's and is counted too, so the showing of one leaves the other unread (counted 2026-12-04
+  run's where its notice's text is not that of a report still waiting, and is counted too, so
+  the showing of one leaves the other unread. One whose text is that of a report still waiting
+  is that report queued again, and its one showing ends it (counted 2026-12-04
   over 10,432 records: 1 such report, not the text of one already queued; and of 515 distinct
   reports naming their task only, 13 were enqueued on two or more queue lines, 10 of them shown
-  on as many lines and 3 on none, so none was shown on fewer lines than it was enqueued on,
-  the one shape that count would have no way out of). A stop's notice queued for the first
+  on as many lines and 3 on none). A stop's notice queued for the first
   run, naming the agent only or carrying the call's id, says that run is over before the notice
   is shown, so a report queued behind it is held the same way, whatever the notice's showing or
   a stop's answer says. Not held: the time between that run starting and its report being

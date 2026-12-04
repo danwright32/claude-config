@@ -1209,6 +1209,30 @@ tx reshown "$TX" toolu_R1 - failed
 fire "$REPO" "$CREATE"
 check_eq "unsent report: the second of the two shown ends the hold" "0" "$rc"
 check_eq "unsent report: in silence after both were shown" "" "$out$err"
+# One report queued on two queue lines, its notice the same text on both, is one report: one
+# showing ends it. Two queued whose texts differ are two, and both must be shown.
+reported_review; tx requeued "$TX" toolu_R1 -; tx requeued "$TX" toolu_R1 -; tx reshown "$TX" toolu_R1 -
+fire "$REPO" "$CREATE"
+check_eq "unsent report: one report queued twice with the same text is ended by one showing" "0" "$rc"
+check_eq "unsent report: in silence after the one report queued twice was shown" "" "$out$err"
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
+tx requeued "$TX" toolu_R1 1; tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "unsent report: a resumed run's report queued twice with the same text is ended by one showing" "0" "$rc"
+unread_review; tx requeued "$TX" toolu_R1 -; tx requeued "$TX" toolu_R1 -; tx shown "$TX" toolu_R1; tx reshown "$TX" toolu_R1 -
+fire "$REPO" "$CREATE"
+check_eq "unsent report: under a first report, one report queued twice with the same text is ended by one showing" "0" "$rc"
+reported_review
+tx line "$TX" toolu_R1 queued "block=ag-toolu_R1,-,completed,The first findings"
+tx line "$TX" toolu_R1 queued "block=ag-toolu_R1,-,completed,The second findings"
+tx line "$TX" toolu_R1 queued "block=ag-toolu_R1,-,completed,The first findings"
+tx line "$TX" toolu_R1 shown "block=ag-toolu_R1,-,completed,The first findings"
+fire "$REPO" "$CREATE"
+check_eq "unsent report: two queued whose texts differ, the first queued again and shown, leave the second unread" "2" "$rc"
+check "unsent report: the second is findings unread" "FINDINGS UNREAD: the review agent" "$err"
+tx line "$TX" toolu_R1 shown "block=ag-toolu_R1,-,completed,The second findings"
+fire "$REPO" "$CREATE"
+check_eq "unsent report: and the second shown ends the hold" "0" "$rc"
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
 tx requeued "$TX" toolu_R1 1; tx requeued "$TX" toolu_R1 -; tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"

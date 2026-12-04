@@ -120,12 +120,13 @@ queued and not yet shown, which says the run is over before the notice is shown)
 of a run this record did not see start. It is counted as a run of its own with its report waiting, so the
 call holds as unread until that report is shown (counted on 2026-12-04 over 14 days of one Mac's
 session records with every Agent call followed: 25 such reports on 23 calls, each shown later in
-the same record). So is one queued while every counted run already has a report waiting: it is
-another run's, so the showing of one report leaves the other unread (counted the same day over
+the same record). So is one queued while every counted run already has a report waiting, where
+its notice's text is not that of a report still waiting: it is another run's, so the showing of
+one report leaves the other unread. One whose text is that of a report still waiting is that
+report queued again, and its one showing ends it (counted the same day over
 10,422 records: 1 such report, not the text of one already queued, and of 13 reports naming their
-task only that were enqueued on two or more queue lines none was shown on fewer lines than that,
-the one shape this count could not get out of). The notice of a stop never ends a run whose
-report is queued and not shown.
+task only that were enqueued on two or more queue lines none was shown on fewer lines than that).
+The notice of a stop never ends a run whose report is queued and not shown.
 
 A stop is read from TaskStop's ANSWER, never from the call alone: a TaskStop not yet answered, or
 answered with any other error (a hook refused it), stopped nothing and ends nothing. TaskStop takes
@@ -253,7 +254,8 @@ def not_there(text, task):
 
 def notices_in(text):
     """The task notifications a transcript line holds, each as (its task id, its tool use id or
-    nothing, its status in lower case or nothing). A notification is a block whose opening tag is
+    nothing, its status in lower case or nothing, the block's text from its opening tag to its
+    end, as the line holds it). A notification is a block whose opening tag is
     followed by its task id. One block can name several tasks, their task ids one after another
     behind the opening tag: it is given once for each. It runs to the closing tag that pairs with
     its opening tag, and whatever sits inside it is that block's content, the blocks quoted there
@@ -278,7 +280,7 @@ def notices_in(text):
         own = own[:min((own.find(tag) for tag in ("<summary>", "<result>") if tag in own), default=len(own))]
         use, status = USE.search(own), STATUS.search(own)
         for task in TASK.findall(head.group(1)):
-            found.append((task, use.group(1) if use else "", status.group(1).lower() if status else ""))
+            found.append((task, use.group(1) if use else "", status.group(1).lower() if status else "", text[head.start():end]))
         at = end
 
 
@@ -427,7 +429,7 @@ class Reader:
                                                 "started": entry.get("timestamp"), "launch": "asked", "chosen": chosen,
                                                 "agent": "", "queued": None, "shown": False, "stopped": False,
                                                 "runs": 0, "waiting": 0, "resumed": None, "requeued": None, "reports": 0,
-                                                "later": 0, "owed_first": 0, "owed_later": 0, "ending": False}
+                                                "later": 0, "owed_first": 0, "owed_later": 0, "ending": False, "texts": []}
                 elif block.get("name") == "TaskStop" and isinstance(block.get("id"), str):
                     task = given.get("task_id") or given.get("shell_id")
                     named_now = [reviews[i] for i in self.agents.get(task, ())] if isinstance(task, str) else []
@@ -499,14 +501,16 @@ class Reader:
             # mention and says nothing of that call. Each call takes one block of a line, the
             # first that is its own, and that block's status.
             here = notices_in(text) if (shown or queued) and (ids or named) else []
-            first = {use for _, use, _ in here if use in reviews}
-            status_of = {}
-            for _, use, status in here:
+            first = {use for _, use, _, _ in here if use in reviews}
+            status_of, text_of = {}, {}
+            for _, use, status, block in here:
                 if use in first:
                     status_of.setdefault(use, status)
-            for task, _, status in here:
+                    text_of.setdefault(use, block)
+            for task, _, status, block in here:
                 for i in self.agents.get(task, ()):
                     status_of.setdefault(i, status)
+                    text_of.setdefault(i, block)
             for i, status in status_of.items():
                 review = reviews[i]
                 if status in NO_REPORT:
@@ -543,6 +547,10 @@ class Reader:
                     # Else it was never seen queued and a counted run is open: it may be
                     # the first run's, so nothing is taken off, and a TaskStop's answer ends the wait.
                     continue
+                if queued and i not in first and text_of[i] in review["texts"]:
+                    # The notice's text is that of a report naming the agent still waiting: it is
+                    # that report queued again, and the one showing of it ends it.
+                    continue
                 if i in first and not review["shown"]:
                     # The report of the call's own run carries the call's id.
                     if shown:
@@ -559,13 +567,23 @@ class Reader:
                         review["waiting"] = max(0, review["waiting"] - 1)
                         review["reports"] += 1
                         review["later"] += 1
+                        # The showing takes off the waiting text it shows, or else the one queued
+                        # first, since a shown line may hold the notice in another form.
+                        texts = review["texts"]
+                        if text_of[i] in texts:
+                            texts.remove(text_of[i])
+                        elif texts:
+                            texts.pop(0)
+                        if not review["waiting"]:
+                            texts.clear()
                     else:
-                        # One queued while every counted run already has a report waiting is
-                        # another run's, which this record did not see start: it is counted, so
-                        # the showing of one leaves the other unread.
+                        # One queued while every counted run already has a report waiting, its
+                        # text not one of theirs, is another run's, which this record did not see
+                        # start: it is counted, so the showing of one leaves the other unread.
                         if review["waiting"] >= review["runs"]:
                             review["runs"] += 1
                         review["waiting"] += 1
+                        review["texts"].append(text_of[i])
                         review["requeued"] = entry.get("timestamp")
                 elif queued and i not in first and (state_of(review) in ("settled", "stopped", "unread") or (
                         state_of(review) == "running" and (review["owed_first"] or review["ending"]))):
@@ -577,6 +595,7 @@ class Reader:
                     # notice never passes a report queued behind it.
                     review["runs"] += 1
                     review["waiting"] += 1
+                    review["texts"].append(text_of[i])
                     review["requeued"] = entry.get("timestamp")
                 elif shown and i not in first and state_of(review) == "running":
                     # A notice for the agent that is not the call's own report, with its first run
