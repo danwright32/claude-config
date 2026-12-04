@@ -8274,6 +8274,22 @@ measured and set by #4186.
   And an issue the branch names when the pull request does not close it and this session never
   read that branch, since a branch's issues are read from a checkout that is on it. Such a pass
   stays until the idle ending is turned on.
+- **A merge waited on outlives its folder (#4407, a p0 patch built 2026-12-04).** The folder a
+  merge ran in can be removed before the merge is read (a worktree taken away once its branch
+  merged), and no program starts in a folder that is gone. So gh is always handed `--repo` with
+  the checkout's origin, and a merge found still open is kept with its pull request's number, its
+  repository and the main working tree its passes are under. It is asked about from its own
+  folder while `$.fs.exists` says that is there, and otherwise from `/`. An entry kept by an
+  earlier build, without those, takes its repository from a `--repo` in its words or from the
+  origin of the main tree of the checkout this session read at that folder; where it has no
+  number, no repository or no main tree it is dropped with a `merge-unread` line
+  (`why: folder-gone`). A merge that cannot be read is that merge's failure alone: a
+  `merge-unread` line (`why: read-failed`) each time, the entry asked again a minute on, the
+  other merges still asked, and the command's own judgment left as it was. Dan is told of it
+  once a session for each pull request, in words about that merge ("could not read whether pull
+  request N merged"), never as a change whose pass is not known. What the patch leaves to the
+  deeper fix: the other places the guard starts a program in a folder kept from earlier (the
+  owed feature's and the results feature's lookups run in a stored main tree).
 - **An exemption is a bounded pass.** Under `small mechanical edit` each write is counted: the
   files, and the lines the call's own input says it changes (the lines a Write writes, the longer
   side of an Edit, nothing for a command or a change found by git status). Past 3 files or 30
