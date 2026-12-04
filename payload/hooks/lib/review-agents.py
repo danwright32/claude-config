@@ -25,9 +25,10 @@ A notification counts as shown on a line of type attachment or user, and as queu
 queue-operation line whose operation is enqueue.
 
 stdout, one line per declared review that is not settled, tab separated:
-  running   <description> <agent id or empty> <started, ET>
+  running   <description> <agent id> <started, ET>
   unread    <description> <agent id> <finished, ET>
   stopped   <description> <agent id> <started, ET>      (said, never held)
+A field with nothing to say (an agent with no id yet, a time that was not recorded) holds a dash.
 Exit 0: nothing holds. Exit 3: at least one running or unread line. Exit 4: the record could not
 be read, with the reason alone on stdout. Exit 2: wrong arguments.
 """
@@ -151,7 +152,8 @@ def judge(path, branch):
             state, when, held = "unread", review["queued"], True
         else:
             state, when, held = "running", review["started"], True
-        lines.append("\t".join((state, review["description"], review["agent"], eastern(when))))
+        # A shell reader splitting on tabs loses an empty field, so each one holds a dash instead.
+        lines.append("\t".join(field or "-" for field in (state, review["description"], review["agent"], eastern(when))))
     if lines:
         sys.stdout.write("\n".join(lines) + "\n")
     sys.exit(HELD if held else 0)

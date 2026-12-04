@@ -207,6 +207,8 @@ case "$arc" in
 esac
 while IFS=$'\t' read -r a_state a_desc a_id a_when; do
   [ -n "$a_state" ] || continue
+  [ "$a_id" = - ] && a_id=""
+  [ "$a_when" = - ] && a_when=""
   case "$a_state" in
     running)
       hold "STILL RUNNING: the review agent \"$a_desc\"${a_when:+, started at $a_when,} has not reported${a_id:+ (agent id $a_id)}."

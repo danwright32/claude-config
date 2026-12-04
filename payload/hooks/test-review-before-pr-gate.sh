@@ -283,6 +283,8 @@ new_tx; review_of toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "R3 an opening in the same breath as the review's dispatch is refused" "2" "$rc"
 check "R3 as still running" "STILL RUNNING: the review agent \"Review of the sync fix\"" "$err"
+check "R3 saying when it started" "\"Review of the sync fix\", started at " "$err"
+check_not "R3 and naming no agent id where the agent has none yet" "(agent id" "$err"
 
 new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
 fire "$REPO" "$CREATE"
