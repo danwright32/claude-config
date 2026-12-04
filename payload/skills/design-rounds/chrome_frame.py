@@ -37,6 +37,9 @@ the same way (claude-config#1536), and several_chromes and chrome_names refuse b
 A screen that has no product page around it (claude-config#1393) is drawn by no_page(<kind>) instead:
 an email, a document or a new product, the three kinds Dan allowed by name on 2026-10-20, each frame
 then the round's drawing alone at its own size, with no margin around it. Any other kind is refused.
+A message code posts to Slack is the fourth (claude-config#3971), and the one kind that ships its own
+drawing: screens/slack.js and slack.css go ahead of the round's builder in each frame, as a shared
+screen's do, and slack_sender tells the drawing who the project's own CLAUDE.md says posts.
 
 A Claude Code mod's design is drawn in the shared terminal of screens/, which is itself the mod's chrome
 (claude-config#1413): shared_screen(<name>) gives it, and each frame is the terminal window alone, the
@@ -65,6 +68,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "score"))
 import headless_chrome  # noqa: E402
 import pngio  # noqa: E402
+import slack_app  # noqa: E402
 from design_file import NO_PAGE_KINDS, SCREEN_KINDS, no_page_kinds  # noqa: E402
 
 ID = re.compile(r"^#([A-Za-z][\w-]*)$")
@@ -164,9 +168,11 @@ def load_screen(asked, builder, builder_name):
     # First, so a misspelt screen is reported as that rather than as a builder using a screen
     # its spec never asked for, which would send somebody to add a field they already wrote.
     if asked and asked not in screens and asked not in NO_PAGE_KINDS:
+        # A kind that ships its own drawing is named once, among the kinds.
+        chromes = [name for name in screens if name not in NO_PAGE_KINDS]
         raise ChromeError('the spec asks for the screen "%s". A round is drawn in one of the shared screens that '
                           "ship with this tool (%s), or, with no product page around it, names its kind, one of: %s"
-                          % (asked, ", ".join(screens) if screens else "none", no_page_kinds()))
+                          % (asked, ", ".join(chromes) if chromes else "none", no_page_kinds()))
 
     code = code_only(builder)
     for name in screens:
@@ -181,7 +187,9 @@ def load_screen(asked, builder, builder_name):
                               'it. Add "screen": "%s" to the spec so it is on the page.'
                               % (builder_name, other, name, name))
 
-    if not asked or asked in NO_PAGE_KINDS:
+    # A kind with no product page around it has no shared screen, except one that ships its own
+    # drawing (the Slack message, claude-config#3971), which is read like any other.
+    if not asked or (asked in NO_PAGE_KINDS and asked not in screens):
         return "", ""
     script = _read_screen_file(os.path.join(SCREENS_DIR, asked + ".js"), "screen script")
     styles = _read_screen_file(os.path.join(SCREENS_DIR, asked + ".css"), "screen stylesheet")
@@ -204,6 +212,20 @@ def on_screen(screen_script, screen_styles, builder, styles):
     if not screen_script:
         return builder, styles
     return screen_script + "\n" + builder, screen_styles + "\n" + styles
+
+
+def slack_sender(chrome, spec, base):
+    """For a round or design of the slack kind: the line of script that tells the shared drawing who
+    the messages are sent as, to go after the drawing's own script, with the sentence saying where the
+    sender came from added to the line the page says about the kind (claude-config#3971). The app is
+    the project's own, read by slack_app.py from its CLAUDE.md; whatever would draw the wrong sender is
+    refused there."""
+    try:
+        app = slack_app.sender(spec, base)
+    except slack_app.Refused as err:
+        raise ChromeError(str(err))
+    chrome["line"] += " " + app["line"]
+    return "\nSlackMock.app = %s;\n" % script_text(json.dumps({"name": app["name"], "picture": app["picture"]}))
 
 
 def shared_screen(name, builder, builder_name):
@@ -591,7 +613,8 @@ def frame_document(chrome, builder, styles, variant, fixture=None, told_by_page=
     """The whole document for one option or frame: the captured chrome with the round drawn in it.
     told_by_page: the page around it calls the builder's screenShown each time it shows this frame, as
     the switcher does, rather than the frame calling it once as it loads."""
-    if chrome["kind"] == "screen":
+    # A shared screen, or a kind that ships its own drawing, goes ahead of the round's builder.
+    if chrome.get("script"):
         builder, styles = on_screen(chrome["script"], chrome["styles"], builder, styles)
     scripts = ""
     if fixture is not None:

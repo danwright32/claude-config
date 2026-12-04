@@ -60,7 +60,7 @@ THE DESIGN FILE carries three JSON blocks (<script type="application/json" id=".
                      "chrome"?: "edit", on every frame or none, for a design whose frames were captured
                      from different pages (claude-config#1474): the page that frame is drawn in, kept on
                      its row and said beside it; designFrameDocument(<id>) draws each in its own already
-                     "kind"?: "email" | "document" | "new-product", for a design drawn with no product
+                     "kind"?: "email" | "document" | "new-product" | "slack", for a design drawn with no product
                      page around it (claude-config#1393); recorded in the score and said in its report
                      | "terminal", for a Claude Code mod's screen drawn in the shared terminal
                      (claude-config#1413): its decisions are scored like any others, and its pictures
