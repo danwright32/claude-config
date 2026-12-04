@@ -2,8 +2,9 @@
 """The context line and the long session nudge (claude-config#1960, #1940), read from transcripts.
 
 Run by hooks/context-size-notice.sh on every PostToolUse, in the main session and in every
-subagent, with the hook payload on stdin. It reads ONLY usage fields and three kinds of marker from
-the transcript, never what anybody wrote (L222), and it reads each transcript once over its life:
+subagent, with the hook payload on stdin. It reads ONLY usage fields, the entrypoint Claude Code
+writes beside them, and three kinds of marker from the transcript, never what anybody wrote (L222),
+and it reads each transcript once over its life:
 the byte offset it has read to is kept per session and agent, and each run reads only what was
 appended since, so a call costs the same at request 10 as at request 7,000.
 
