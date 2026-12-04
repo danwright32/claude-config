@@ -138,13 +138,17 @@ notice of a stop that carries the call's id is shown, which says that call's run
 
 A notification counts as shown on a line of type attachment or user, and as queued on a
 queue-operation line whose operation is enqueue. Whom it is for is read from the block's OWN ids,
-on both kinds of line: the task id that follows the block's opening tag, and the tool use id
-before its summary or result. One notice can be for several tasks, and names each as a task id of
-its own, one after another behind the opening tag: it is each one's notice. A call's id or an
-agent's task id tag anywhere else in the line (after the block's status, in the summary or result
-of another task's notice, in a block quoted inside one, or outside every block) is a mention: it
+on both kinds of line: the task id that follows the block's opening tag, or the block's own tags
+written before it (any tag but a summary or a result), and the tool use id before its summary or
+result. One notice can be for several tasks, and names each as a task id of its own, one after
+another: it is each one's notice. A call's id or an agent's task id tag anywhere else in the line
+(in the summary or result of another task's notice, in a block quoted whole inside one where the
+tags pair, or outside every block) is a mention: it
 is a notice for nobody, and its line's status says nothing of that agent. A line that holds two
-blocks is read block by block, each for its own agents with its own status.
+blocks is read block by block, each for its own agents with its own status. Two shapes are not
+read right, and neither was met in the records: a block quoted in a report after a lone opening
+or closing tag, where the tags do not pair, is read as a notice of its own; and a block with no
+summary or result reads a call's id written after its status as its own.
 
 stdout, one line per declared review that is not settled, tab separated:
   running   <description> <agent id> <started, ET> <the Agent call's id> <what ends the wait>
@@ -200,8 +204,12 @@ STATUS = re.compile(r"<status>([A-Za-z_]+)</status>")
 NO_REPORT = ("killed", "stopped")
 # A notification block's opening tag and the task ids that follow it one after another, as a
 # transcript line holds them on disk, where a line break inside the text is written \n. One
-# notice can name several tasks that way. And a task id, and a block's tool use id.
-NOTICE = re.compile(r"<task-notification>(?:\\[nrt]|\s)*((?:<task-id>[^<]*</task-id>(?:\\[nrt]|\s)*)+)")
+# notice can name several tasks that way. Tags of the block's own with no tag inside them (a task
+# type, a status, a tool use id) may stand before the task ids; a summary or a result may not, so
+# a task id written in one is never the block's own. And a task id, and a block's tool use id.
+NOTICE = re.compile(r"<task-notification>(?:\\[nrt]|\s|<(?!summary>|result>|task-id>)(?P<tag>[A-Za-z][\w-]*)>[^<]*</(?P=tag)>)*"
+                    r"(?P<ids>(?:<task-id>[^<]*</task-id>(?:\\[nrt]|\s)*)+)")
+OPENING = "<task-notification>"
 EDGE = re.compile(r"<(/?)task-notification>")
 TASK = re.compile(r"<task-id>([^<]*)</task-id>")
 USE = re.compile(r"<tool-use-id>([^<]*)</tool-use-id>")
@@ -255,9 +263,9 @@ def not_there(text, task):
 def notices_in(text):
     """The task notifications a transcript line holds, each as (its task id, its tool use id or
     nothing, its status in lower case or nothing, the block's text from its opening tag to its
-    end, as the line holds it). A notification is a block whose opening tag is
-    followed by its task id. One block can name several tasks, their task ids one after another
-    behind the opening tag: it is given once for each. It runs to the closing tag that pairs with
+    end, as the line holds it). A notification is a block whose opening tag is followed by its
+    task id, or by tags of its own and then its task id, never a summary or a result first. One
+    block can name several tasks, their task ids one after another: it is given once for each. It runs to the closing tag that pairs with
     its opening tag, and whatever sits inside it is that block's content, the blocks quoted there
     included. Its tool use id and status are the ones before its summary or result, so a tag
     those hold is never read as the block's own."""
@@ -276,10 +284,10 @@ def notices_in(text):
             if not depth:
                 break
         end = tag.start() if not depth else first if first != -1 else end
-        own = text[head.end():end]
+        own = text[head.start() + len(OPENING):end]
         own = own[:min((own.find(tag) for tag in ("<summary>", "<result>") if tag in own), default=len(own))]
         use, status = USE.search(own), STATUS.search(own)
-        for task in TASK.findall(head.group(1)):
+        for task in TASK.findall(head.group("ids")):
             found.append((task, use.group(1) if use else "", status.group(1).lower() if status else "", text[head.start():end]))
         at = end
 

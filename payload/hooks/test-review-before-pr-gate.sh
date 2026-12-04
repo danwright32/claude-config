@@ -1331,6 +1331,31 @@ tx line "$TX" - shown "block=ag-toolu_R2,toolu_R2,completed,made up, see $R1_TAG
 reads feat/sync
 check_eq "own notice: that report shown settles both" "0" "$jrc"
 check_eq "own notice: with no line left" "" "$judged"
+# A block whose task id stands behind another tag of its own (a task type, a status, a tool use
+# id), not right behind the opening tag, is still that task's notice, with the status and tool
+# use id it holds before its summary. A task id inside a summary that comes first is a mention.
+LATE_ID(){ printf '<task-notification>\n<task-type>agent</task-type>\n<task-id>ag-toolu_R1</task-id>\n%s<status>%s</status>\n<summary>made up</summary>\n</task-notification>' "$1" "$2"; }
+reported_review; tx line "$TX" - queued "$(LATE_ID "" completed)"
+fire "$REPO" "$CREATE"
+check_eq "own notice: a later report with another tag before its task id, queued and not shown, holds the opening" "2" "$rc"
+check "own notice: as findings unread" "FINDINGS UNREAD: the review agent" "$err"
+tx line "$TX" - shown "$(LATE_ID "" completed)"
+fire "$REPO" "$CREATE"
+check_eq "own notice: and passes once that report is shown" "0" "$rc"
+running_review
+tx line "$TX" - queued "$(LATE_ID "<tool-use-id>toolu_R1</tool-use-id>"$'\n' completed)"
+tx line "$TX" - shown "$(LATE_ID "<tool-use-id>toolu_R1</tool-use-id>"$'\n' completed)"
+fire "$REPO" "$CREATE"
+check_eq "own notice: the first report with another tag before its task id, queued and shown, passes the opening" "0" "$rc"
+two_running
+tx line "$TX" - said "<task-notification>"$'\n'"<status>stopped</status>"$'\n'"<task-id>ag-toolu_R2</task-id>"$'\n'"<summary>made up</summary>"$'\n'"</task-notification>"
+reads feat/sync
+check_eq "own notice: a status before the task id is the block's own status" "stopped" "$(state_in ag-toolu_R2)"
+check_eq "own notice: and the other reviewer still runs" "running" "$(state_in ag-toolu_R1)"
+two_running
+tx line "$TX" - said "<task-notification>"$'\n'"<summary>see $R1_TAG</summary>"$'\n'"<status>stopped</status>"$'\n'"</task-notification>"
+reads feat/sync
+check_eq "own notice: a task id inside a summary that comes before any task id is a mention" "running" "$(state_in ag-toolu_R1)"
 # A line that holds two blocks: each is read for its own agent, with its own status.
 two_running; tx line "$TX" - said "block=ag-toolu_R1,toolu_R1,completed,done" "block=ag-toolu_R2,-,stopped,over"
 reads feat/sync

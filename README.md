@@ -3863,12 +3863,13 @@ each from a record it does not write:
   see. For the 3 agents not named first, no report of the first run was ever shown, and a later
   message was answered as having resumed each, so the notice was theirs too).
   Whom a notice is for is read from the notification block's OWN ids, on a queue line and on a
-  shown line alike: the task ids that follow the block's opening tag one after another (one
-  notice can name several tasks, and is each one's notice), and the tool use id before its
-  summary or result, with the status of that block. A call's id or an agent's task id anywhere
-  else in the line (after the block's status, in the summary or result of another task's notice,
-  in a block quoted inside one, or outside every block) is a mention: a notice for nobody, which
-  ends no run and is no report waiting. A line that holds two blocks is read block by block
+  shown line alike: the task ids that follow the block's opening tag one after another, or
+  follow the block's own tags written before them (a task type, a status, a tool use id: any
+  tag but a summary or a result), since one notice can name several tasks and is each one's
+  notice; and the tool use id before its summary or result, with the status of that block. A
+  call's id or an agent's task id anywhere else in the line (in the summary or result of another
+  task's notice, in a block quoted whole inside one where the tags pair, or outside every block)
+  is a mention: a notice for nobody, which ends no run and is no report waiting. A line that holds two blocks is read block by block
   (recounted 2026-12-04 over the same 10,432 records, 1,752 `Agent` calls followed: the reading
   by a tag anywhere in the line took 1,966 queue lines and 1,966 shown lines as a notice for a
   followed call, and the reading by a block's own ids takes every one of them for the same
@@ -4039,6 +4040,22 @@ request):
   Measured: in the 3 real notices with the status stopped the queue line came first and no
   message lay between it and the showing (0 of 3), and whether Claude Code can write the queue
   line after a message's answer is not established.
+
+Two more, in how a notification block is read, named with what a seventh independent review
+measured on 2026-12-04 over 14 days of one Mac's records:
+
+- **A block quoted inside another whose tags do not pair.** A block runs to the closing tag that
+  pairs with its opening tag, so a notice quoted whole inside a report is content. Where the
+  report's text also holds a lone opening or closing tag, the tags do not pair, the block ends
+  at its first closing tag, and a notice quoted after that point is read as a notice of its own:
+  a stop's notice of a running reviewer quoted there passes the opening. Reading such a block to
+  the line's end instead would make a real notice after it on the same line a notice for nobody,
+  which the suite pins as read. Measured: of 3,939 lines the reader takes for a followed call,
+  each holds one opening tag in its own text, so no quoted block was met.
+- **A block with no summary and no result.** Its tool use id and status are the ones before its
+  summary or result, which for such a block is the whole block, so a call's id written in its
+  words after the status is read as the block's own. Measured: all 8,677 queued notices that
+  name a task hold a summary or a result.
 
 Tests: `payload/hooks/test-review-before-pr-gate.sh`.
 
