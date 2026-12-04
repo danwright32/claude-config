@@ -8707,6 +8707,132 @@ stand in for gh that wrote down each call it was asked. The whole record is
   `changeType` (ADDED, MODIFIED, DELETED or RENAMED), and `files` held as many entries as
   `changedFiles` said in all 40, the largest being 56.
 
+### Reviews and exempt pairings (#4184), built 2026-12-03
+
+`hooks/review.ts`, `hooks/pairings.ts`, `hooks/pairings-file.ts`, `hooks/pairings-format-1.ts` and
+`pairings.json` in the mod, with `tests/review.test.ts` and `tests/pairings.test.ts`. Outside it,
+`payload/hooks/lib/bigger-is-better-review.mjs` and `payload/hooks/lib/bigger-is-better-weekly.sh`,
+with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
+[what was measured](#what-was-measured-of-the-reviews).
+
+- **The review is a script that prints tallies and writes no file.** It is run by hand, or by a
+  session Dan asks: `node --experimental-strip-types --no-warnings
+  ~/.claude/hooks/lib/bigger-is-better-review.mjs`, with `--since YYYY-MM-DD` to count from a day
+  on, days being US Eastern ones. It reads the three record files, every rotated events file
+  included, and hands them to `tally` and `reviewLines` in `hooks/review.ts`, a pure module the
+  mod's tests and the pairing tool count with too, so the script and the mod cannot count two
+  ways. It exits 1 when a record file or the pairings file could not be read, and 2 when it
+  could not start. Nothing it prints holds a path, a branch, a repository, a session or words a
+  record carried: a label is printed only where it is one from the mod's fixed lists.
+- **Every count is a join over lines the mod writes.** A catch at the first change is a hold
+  followed, in that session, by an offer and a pick before the claim; a late claim is a hold
+  followed by a claim of an offer picked earlier; a false hold is a hold followed by an
+  exemption that stayed under its bar; a catch at the offer is a refused offer followed by an
+  accepted one. Per pairing it counts picks of the version asked for against bigger, each
+  against the recommendation, and for bigger picks the ceilings met, short, not judged and still
+  pending. It also counts exemptions by reason, exemptions that crossed their bar, changes seen
+  only afterwards, questions owed to Dan and unanswered, merges of a bigger pick with no result,
+  and judgement time. Releases are counted apart from the picks.
+- **A count whose line nothing writes prints as not measured, never as zero.** Until the guard
+  refuses a change (#4185) no module writes a `held` line or a `seeded` one, so the review joins
+  from the would have held lines and says so, and prints holds and seeded passes as not
+  measured. A wrongly refused offer has no line at all and is always printed as not measured.
+  `tests/test-bigger-is-better-review.sh` fails when a module starts to name `held` or `seeded`
+  while `NOT_WRITTEN_YET` in `hooks/review.ts` still lists it, and when a kind the review counts
+  is written by no module.
+- **A pairing with few picks is not yet measured.** Under `MIN_PICKS_TEST_BAR` picks (5, a test
+  bar that only chooses what is printed, until #4186 sets the number) a pairing prints its count
+  and nothing else, and the review does not list it for exemption.
+- **Exempt pairings are a committed file, changed only by pull request**, never a value each
+  Mac keeps in the mod's store, so the list is the same on both Macs, visible and reversible
+  (R12). `pairings.json` holds `{"v":1,"pairings":[...]}`, each entry a kind of work, what
+  it is for, `decided` (the day Dan decided, YYYY-MM-DD) and `issue`. It ships empty.
+  `hooks/pairings-format-1.ts` imports nothing and is the one reader of format 1: an entry with
+  no day, a day that is none, no issue, a label outside the lists, a key it does not know or a
+  pairing listed twice makes the whole file unread, and an unread file exempts nothing (R12).
+  The mod never writes the file.
+- **`mcp__bigger-is-better__pairing`** has two uses, for the main session only. With `path` it
+  builds a job under an exempt pairing: the pairing is checked against the file, one that is
+  not there is refused, and one that is gets a pass of kind `pairing` for the branch, a line to
+  Dan naming the pairing, the day and the issue, and a `paired` line in `decisions.jsonl`. A
+  branch already under Dan's pick is refused, since an exemption never replaces his answer.
+  With `asking` (`exempt` or `switch back`) it keeps a question for Dan through `owe` in
+  `hooks/owed.ts`, worded by the mod with his picks for the pairing or the jobs it let through,
+  and hands the session the call that asks him. One question a pairing and an ask stands at a
+  time, kept by a pointer written over the version it was read at. His answer tells the session
+  to open the pull request, or that nothing changes. A list that cannot be read refuses both
+  uses and says to make the offer.
+- **A pass under a pairing stands only while its entry does.** `passFor` in `hooks/passes.ts`
+  asks `pairingStands` for a pass of kind `pairing`, so once the entry is taken out and that
+  change is installed the pass reads as ended. That one call is the whole change to
+  `hooks/passes.ts`. Under a pairing pass, a file that cannot be read is the guard's own failure
+  at the next change, said each time, never a silent pass (R13).
+- **Every review lists what is exempt.** Each entry prints with the day, the issue, how many
+  jobs went through under it and the call that has Dan asked whether to switch it back. Jobs
+  that went through under an entry no longer in the file are counted on a line of their own.
+- **The weekly line speaks only when something needs Dan.** `weeklyLine` in `hooks/review.ts`
+  answers nothing for a clean week. It speaks for a mod that never wrote a record of a session
+  start, for one that recorded none in the window, for a record file that could not be read,
+  for errors of the mod's own, for questions unanswered for over a day, for merges of a bigger
+  pick with no result and for exemptions past their bar. "Never started" is what keeps a silent
+  week meaning a healthy one (R13). The window is the last 7 days, or everything since the last
+  line where that went out longer ago, so nothing between two lines is dropped. A question
+  still unanswered is said every week until it is answered.
+- **The end of turn review carries the line, and the week starts only once it went out.**
+  `payload/hooks/feature-issue-review.sh` calls `bigger-is-better-weekly.sh line` once its
+  cooldown has passed and adds what that prints to the review. In the branch where the review
+  was delivered it calls `sent`, which writes the time into `weekly-line.stamp` beside the
+  records. A review whose reason could not be built starts no week, and the next one carries
+  the line. A line that could not be built (no node, a runner that failed) is said with why,
+  once a week. A records folder named by a path that is not absolute is said at each review,
+  since nowhere holds its stamp. The mod never reads or writes the stamp. The script borrows
+  `lineDue` and `stampTime` from area-check's `hooks/weekly.ts`, the same two the area check's
+  weekly line is timed by.
+- **A test run never reads or stamps the real records.** With `CLAUDE_SUITE_RUN_ID` or
+  `CLAUDE_ISSUE_SPOOL_DIR` set and no `CLAUDE_BIGGER_IS_BETTER_DIR`, the shell script does
+  nothing, and under `CLAUDE_SUITE_RUN_ID` the review script refuses to start.
+  `CLAUDE_BIGGER_IS_BETTER_NOW` sets the clock for a test.
+- **Engine calls the pinned types do not know**: none. The pairing tool reads its call's
+  `tool_use_id` and `agentId` through the cast the mod's other tools read theirs through.
+
+What this part leaves open, each for the phase named:
+
+- A job of an exempt pairing handed to a builder has no dispatch of its own: the dispatch tool
+  takes an offer or an exemption's reason. A pass is kept for a branch and the watcher looks a
+  change's pass up by its branch, so the main session can record the pairing pass by a path in
+  the builder's checkout once that exists. That route ran in no test and no session.
+- The two reviews, one month and three months after the guard refuses everywhere, are rows on
+  Dan's list made when #4185 ships. Each Mac runs the command above with `--since` set to the
+  day that shipped.
+
+### What was measured of the reviews
+
+Measured on Claude Code 2.1.335, in real sessions on a scripted stand-in model, in a scratch home
+and a scratch repository, with the end of turn review run by Claude Code as the repository's Stop
+hook from a scratch copy of the tree. The whole record is
+`payload/mods/bigger-is-better/tests/live-run-4184.txt`.
+
+- The pairing tool refused a job of a pairing that was not on the list, and said to make the
+  offer.
+- Both questions (exempt it or keep offering, switch it back or keep it exempt) drew whole in a
+  window 24 rows tall, and each answer told the session which pull request to open.
+- With the entry in the scratch copy's file, the tool recorded the pass, Dan's line was drawn,
+  and a write on that branch added no line. With the entry taken out again, the next session's
+  write on that branch was recorded as would have held, with the pass ended.
+- A turn's end with nothing for Dan carried no line of the guard's. After an exemption grew
+  past its bar the next review carried the weekly line and the stamp was written, and the
+  review after that carried none.
+- In a second scratch home where the mod was never loaded, the review said the mod never
+  started.
+- The review script, run over the records those sessions wrote, exited 0, and printed the
+  exempt pairing with its one job while the entry was in the file.
+- The review of an events file at the size the mod rotates at (4 MiB, 19,601 lines) took 86 to
+  91 ms as its own process in five runs, and the weekly line 90 to 95 ms.
+- Not run live: any pick, so every count by pairing, the not yet measured line and a pairing
+  listed for exemption; a rotated file; a file that cannot be read; a line that could not be
+  built; the review from a Mac's installed copy. Each ran only in the tests, on invented
+  records.
+
 ### What was measured on a Claude Code too old for the guard
 
 Measured on Claude Code 2.1.328 and 2.1.335, each installed into a folder made for the run. The
