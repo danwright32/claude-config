@@ -43,9 +43,8 @@ import sys
 import time
 
 TIMEOUT = float(os.environ.get("CLAUDE_ISSUE_MATCH_TIMEOUT") or 20)
-# The review hook's deadline, as epoch seconds (#4357): that hook has a 15 second limit, and its calls
-# here each waiting up to TIMEOUT took it past the limit, so no review started at all. Review mode
-# only; item mode keeps its own ITEM_TIMEOUT.
+# The review hook's deadline, as epoch seconds (#4357): that hook runs under a limit, and calls that
+# each wait up to TIMEOUT can outlast it. Set only by the review; item mode keeps its own ITEM_TIMEOUT.
 try:
     DEADLINE = float(os.environ.get("CLAUDE_ISSUE_MATCH_DEADLINE") or 0)
 except ValueError:

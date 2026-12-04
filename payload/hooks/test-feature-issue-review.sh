@@ -957,8 +957,8 @@ fi
 # ---------------------------------------------------------------------------
 # A review that runs out of time says so at the next prompt, and its steps are timed (#4357).
 # ---------------------------------------------------------------------------
-# Claude Code stops waiting for this hook at its limit and shows nothing, so on one Mac 1,764 turn
-# ends in a week started no review and nothing said so. The hook keeps a file while it runs
+# Claude Code stops waiting for this hook at its limit and shows nothing, so a turn end that started
+# no review looks like one with nothing to file. The hook keeps a file while it runs
 # (lib/review-timeout-marker.sh) and removes it when it ends inside its limit; one still there is a
 # run that was stopped, which sync-stuck-notice.sh says at the next prompt.
 . "$DIR/lib/hang-wait.sh"
@@ -1071,9 +1071,8 @@ PY
   && check "#4357 the marker's limit is the limit settings.hooks.json registers" ok \
   || check "#4357 the marker's limit is the limit settings.hooks.json registers" "registered [$t_reg], marker judges by [$RTM_LIMIT_SECONDS]"
 
-# The spool's keys are worked out once a run, not once for each of the reads that need them. Each
-# record's folder is keyed through git, so the cost grew with every folder records came from, three
-# times over (pending, has-findings, the held back count).
+# The spool's keys are worked out once a run, not once for each of the reads that need them, since
+# each record's folder is keyed through git and that cost grows with the folders records come from.
 K_PROJ="$(mktemp -d "$WORK/keysonce.XXXXXX")"
 mkdir -p "$WORK/git-count-bin"
 REAL_GIT="$(command -v git)"
@@ -1105,6 +1104,19 @@ grep -qF "$O_MARK" "$o_file" 2>/dev/null \
   && check "#4357 a review still shows a finding the project wrote under another key" ok \
   || check "#4357 a review still shows a finding the project wrote under another key" "file=[$o_file]"
 rm -f "$CLAUDE_ISSUE_SPOOL_DIR/0000000000bb.jsonl"
+
+# The exit trap never changes how the hook ends: a timing log too big to keep, whose trim cannot move
+# its file into place, leaves the review's answer and the hook's exit status as they were.
+L_PROJ="$(mktemp -d "$WORK/trim.XXXXXX")"
+mkdir -p "$WORK/no-mv-bin"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/no-mv-bin/mv"
+chmod +x "$WORK/no-mv-bin/mv"
+python3 -c 'import sys; open(sys.argv[1], "w").write(("y" * 99 + "\n") * 6000)' "$TIMING_LOG"
+l_out="$(PATH="$WORK/no-mv-bin:$PATH" timed_review "$L_PROJ" s4357trim 2>/dev/null)"; l_rc=$?
+[ "$l_rc" -eq 0 ] && holds "$(reason_of "$l_out")" "END OF TURN ISSUE REVIEW" \
+  && check "#4357 a timing log trim that cannot move its file leaves the hook's exit and answer as they were" ok \
+  || check "#4357 a timing log trim that cannot move its file leaves the hook's exit and answer as they were" "exit=$l_rc out=${l_out:0:200}"
+rm -f "$TIMING_LOG"
 
 # The open issue lookup never takes more than the time the review has left. Measured against the
 # same review with a gh that answers at once, so the load on the Mac cancels out.

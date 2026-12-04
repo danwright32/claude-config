@@ -4,7 +4,7 @@
 # what a run that did not finish left in it (claude-config#4357). Sourced, never run: by that hook,
 # which writes the file, and by sync-stuck-notice.sh, which says what was left at the session's next
 # prompt and removes it. One place for the path and the wording, so the writer and the reader cannot
-# drift apart. test-feature-issue-review.sh and test-sync-stuck-notice.sh drive both.
+# drift apart.
 #
 # Claude Code stops waiting for a Stop hook at the limit settings.hooks.json gives it and shows
 # nothing, so a review that ran out of time and a turn with nothing to file look the same. The hook

@@ -16,9 +16,9 @@ case "${BASH_SOURCE[0]}" in */*) _ps_dir="${BASH_SOURCE[0]%/*}" ;; *) _ps_dir=. 
 # with nothing to file look the same. The file lib/review-timeout-marker.sh names is rewritten as
 # each step starts and removed when the run ends inside its limit; sync-stuck-notice.sh says one that
 # is left at the session's next prompt. Every run also adds one line to the timing log in TMPDIR:
-# whole seconds a step from bash's own clock, so timing costs no process, or milliseconds when
-# CLAUDE_ISSUE_REVIEW_TIMING is set. The whole run is timed from a clock with milliseconds, since it
-# is what decides whether the run ended past its limit. Without the library nothing is marked.
+# whole seconds a step from bash's own clock, so timing a step starts no process, or milliseconds
+# when CLAUDE_ISSUE_REVIEW_TIMING is set. The whole run is timed in milliseconds where it can be,
+# since that decides whether the run ended past its limit. Without the library nothing is marked.
 RTM_FILE=""
 RTM_LIMIT_SECONDS=15
 if . "$_ps_dir/lib/review-timeout-marker.sh" 2>/dev/null; then
@@ -60,9 +60,12 @@ _rv_mark() { # _rv_mark <step>: ends the step running, if any, and starts <step>
 trap '_rv_sig=TERM; exit 143' TERM
 trap '_rv_sig=HUP; exit 129' HUP
 trap '_rv_sig=INT; exit 130' INT
+# The EXIT trap: nothing in it may change how the hook ends, since its answer has already been
+# printed, so errexit is off for the rest of the run and each command's failure is ignored.
 _rv_finish() {
+  set +e
   local in_step="$_rv_step" elapsed total_ms log size
-  rm -f ${render_stamp:+"$render_stamp"}
+  rm -f ${render_stamp:+"$render_stamp"} 2>/dev/null || true
   _rv_mark ""
   _rv_step="$in_step"
   _rv_ms
@@ -89,8 +92,8 @@ _rv_finish() {
   # Kept to its newest lines, so a log nobody reads cannot grow without end.
   size="$(wc -c < "$log" 2>/dev/null)" || size=0
   if [ "${size// /}" -gt 524288 ] 2>/dev/null; then
-    tail -n 2000 "$log" > "$log.$$" 2>/dev/null && mv -f "$log.$$" "$log" 2>/dev/null
-    rm -f "$log.$$" 2>/dev/null
+    tail -n 2000 "$log" > "$log.$$" 2>/dev/null && mv -f "$log.$$" "$log" 2>/dev/null || true
+    rm -f "$log.$$" 2>/dev/null || true
   fi
   return 0
 }
@@ -271,12 +274,10 @@ if [ $(( now - last )) -ge "$COOLDOWN_SECONDS" ] \
 fi
 
 # THE SPOOL'S KEYS ARE WORKED OUT ONCE A RUN (#4357), after the area check, which can spool a note
-# under this project's own key. Each read below would otherwise work them out again, and that is the
-# cost that grows: every record folder in a pending file not stamped with this project is keyed
-# through git, about 0.05 s a folder here, and three reads paid it three times, so a spool written
-# from 100 other folders took the hook past its 15 second limit with nothing else slow. Handed to
-# each read through CLAUDE_ISSUE_SPOOL_READ_KEYS; when they cannot be worked out here, each read works
-# them out itself as before.
+# under this project's own key. Working them out keys each record folder through git, a cost that
+# grows with the spool, and each read below would otherwise pay it again. They are handed to each read
+# through CLAUDE_ISSUE_SPOOL_READ_KEYS; when they cannot be worked out here, each read works them out
+# itself.
 _rv_mark spool_keys
 spool_keys=""
 if [ -f "$SPOOL_LIB" ] && [ -z "$spool_refused" ]; then
@@ -419,11 +420,10 @@ if [ -n "$pending" ]; then
   # OPEN: no gh, no network, no repo and the findings go out exactly as they were, because this is
   # a convenience on a review and losing it must never cost the review.
   #
-  # It is given a DEADLINE (#4357): each of its own calls may wait 20 seconds, longer than this whole
-  # hook may run, and a lookup that did not answer took the review past its limit, so no review
-  # started at all. It stops at the hook's start plus its limit, less MATCH_RESERVE_SECONDS for the
-  # steps after it, and the findings then say the open issues were not read. The reserve is a
-  # setting, not a measurement: those steps took under a second here at load 70 (#4357).
+  # It is given a DEADLINE (#4357): its own calls may each wait up to the matcher's TIMEOUT, which can
+  # be longer than this hook may run, and a review cut off at its limit starts nothing. It stops at
+  # the hook's start plus its limit, less MATCH_RESERVE_SECONDS, which is kept for the steps after it;
+  # the findings then say the open issues were not read. The reserve is a chosen setting.
   _rv_mark match_issues
   MATCH_RESERVE_SECONDS=4
   _matcher="$SELF_DIR/lib/match-open-issues.py"
