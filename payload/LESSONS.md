@@ -3320,6 +3320,15 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L886. An alert that decides whether a post is new by comparing its text must ignore every per occurrence id (a request id, trace id or hash), not only digits, or each occurrence reads as new and the repeat limit never holds.**
+  (slate#5648, 2026-12-04)
+  NO CHECK: each project's alert sender differs, so the Slate test is filed in #5648
+  SHORT: An alert deduped by its text must ignore per occurrence ids (request id, trace id, hash), not just digits, or every occurrence posts as new.
+
+- **L885. An alert cleared by one clean check posts afresh each time a fault comes and goes, so clear only after a quiet period longer than the firing window.**
+  (bidspoke#4422, 2026-12-04)
+  NO CHECK: the quiet period is a judgment about each alert, which no scan can read from code
+
 - **L882. A check judging a past decision must read the facts stored with that decision, never today's values, or a later legitimate change reads as a defect.** (slate#5525, 2026-12-01)
   NO CHECK: whether a read describes the past or the present is a judgment made per check
 
@@ -8196,6 +8205,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Never export or pass as an argument a value of unbounded size (commit message, diff, API body): pipe it or use a file, or every later exec fails.
 
 ## Building with AI
+- **L884. A change to what a proof, judge or guard decides gets an independent read before it merges, however small it looks, and the automatic push review does not count as that read. A quick patch made to answer a review finding is new unreviewed code of its own: it can replace one wrong assumption with another that the finding never tested. (Slate PR 5619, 2026-12-03: a push review found that the let through record took the last stored booking fence as the newest; the orchestrating session patched it in three lines to sort by the booking's commit time, the automatic review of that patch found nothing, and it merged within the hour. An independent read then showed a retried booking keeps its old commit time, so the patch could make a paid load run count an unproven time as explained.)**
+  (slate#5619, 2026-12-03)
+  NO CHECK: no script knows which files hold a proof, judge or guard, so a reader decides when the rule applies
+  SHORT: A change to what a proof, judge or guard decides gets an independent read before merge; a patch answering a review finding is new unreviewed code.
 - **L1042. A model writes a structured record's fields in the order asked and cannot revise one already written, so ask for the evidence and reasoning fields before the verdict field, and give the verdict a value that withdraws the record. Asked for the verdict first, or given no way out, it commits and then argues against itself, or invents a difference to fill a required field.**
   (PostRoll#1655, 2026-11-25)
   CHECK: danwright32/PostRoll:tests/test_flag_recommendation.py (partial)

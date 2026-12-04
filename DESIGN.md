@@ -919,6 +919,24 @@ The scan itself does not change. A sync asks for its refusal to be handed back i
 run, so the receiving half still runs, but that run commits nothing, pushes nothing (earlier runs'
 commits included), says it SENT NOTHING and exits non zero.
 
+### Ranking suites by a finer figure than whole seconds
+
+Considered for #4116 and rejected. The test runner times each suite with bash's `SECONDS`, whole
+seconds read off the clock at each end, so a suite of 1.0 to 1.9 seconds reads 1 or 2, and since
+every run rewrites the record the next run sorts by, it traded places with the quick suites on about
+one run in two (19 of 39 pairs of runs back to back on 2026-12-03). Timing in milliseconds would not
+stop that: two suites a few tenths of a second apart would trade places by ordinary noise instead, so
+a finer figure moves the boundary where the order flickers rather than removing it, and the Mac's
+bash 3.2 has no fine clock without a process per suite.
+
+What is done instead is a hold in `rank_figure`: a reading within one second of the recorded figure,
+the clock's own error, leaves the figure alone, and at a larger share the floor is the reading less
+one second, so a figure moves only on a reading two seconds or more away. The same run of 39 pairs
+then changed order once, from the empty store to the first record. The cost is that a change of up to
+just under two seconds can stand unrecorded, which no single reading could tell from no change; the
+figure decides only the launch order and the deal into CI parts, and every printed time and the cost
+ceiling read the run's own wall clock.
+
 ## Measured numbers
 
 Every threshold here is a multiple of something real, measured on the date given. None is a round
@@ -3237,6 +3255,24 @@ switch the global config off or say why they keep it, enforced by `hooks/test-he
 The same scan makes each headless launch choose its prompt cache lifetime (`DISABLE_PROMPT_CACHING=1`,
 `CLAUDE_CODE_PROMPT_CACHE_TTL=<lifetime>`, or a `# prompt-cache-ok: <reason>` comment), because on a
 subscription the default writes to the one hour cache at twice the input price (#1573, #1601).
+And it holds each launch to its tools (#4114): `--tools` on the launch, naming no tool or only Read,
+Grep and Glob, because a headless run that names none has a shell, and the lessons review, which
+also inherited the session's permission mode, ran a project's own script while reviewing it. Two
+other ways were looked at and not taken. Leaving the shell and relying on the permission mode: the
+push judge runs in the default mode, where its one attempt to run a script was refused for want of
+approval, but that rests on Claude Code judging every command a reviewer writes, so the shell stays
+one misjudged command away. A fixed list of shell commands the
+reviewer may run: rules of that kind match a command's opening words, whether `git -c`, `find -exec`
+or a `sed` script that writes get past them was not measured, and it did not need to be, because
+nothing the reviewers used a shell for needed one (README "The lessons review" has the counts). So the reviewer gets three tools that cannot run
+anything, the runner checks the tool list Claude Code reports back on every review, and this
+decision, unlike the other two, has no comment that excuses a launch. It holds each launch to its
+settings in the same way (#4114, Dan's pick of the bigger version on 2026-12-04, "Every headless
+launch here loads no project settings"): `--setting-sources` naming no source beyond `user`, since
+a headless run that names none loads the settings of the folder it starts in, and a project's
+`apiKeyHelper` was measured running in a launch shaped like the review's (2.1.336, 2026-12-04).
+`--restricted` would also drop the project's settings, but it drops the user's too, which the
+model check in claude-sync reads, so the narrower option was taken.
 
 **Every lesson in every session was reversed on 2026-09-24, in favour of a core and a checkpoint**
 (milestone 17, plan record on #560, recorded here by #565). Dan's decisions: "Small core,
