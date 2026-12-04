@@ -21,6 +21,10 @@
 #   - "When an agent builds" names the dispatch and claim tools as the mod registers them and every
 #     field the dispatch tool takes, writes as code nothing else, and spells a reviewer's branch as
 #     hooks/agents.ts holds it.
+#   - "An urgent patch" names the urgent tool as the mod registers it and every field it takes, and
+#     "While Dan is away" the release tool and its fields; each writes as code nothing else but the
+#     offer tool and, for the urgent patch, the source the guard's own question is asked under,
+#     read from hooks/owed.ts.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -43,7 +47,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=9
+EXPECTED=11
 
 cat >"$TMP/run.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
@@ -196,6 +200,31 @@ const building = agentsStart === -1 ? '' : skill.slice(agentsStart, agentsEnd ==
     'the skill names the dispatch and claim tools, every field the dispatch tool takes, and a reviewer branch as the guard holds it',
     building !== '' && fields.size > 0 && tools.every(t => typeof t === 'string' && t.startsWith('mcp__')) && typeof A.REVIEWER_BRANCH_SHAPE === 'string' && refused.length === 0 && unnamed.length === 0,
     building === '' ? 'the skill has no "When an agent builds" section' : `written as code and not a field, a reason, a tool or the branch shape: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}`,
+  )
+}
+// The two sections on a job that goes ahead with no pick of Dan's: each up to the next section.
+const W = await import(passesPath.replace(/passes\.ts$/, 'owed.ts'))
+const section = (title) => {
+  const at = skill.indexOf(`\n## ${title}\n`)
+  if (at === -1) return ''
+  const next = skill.indexOf('\n## ', at + 1)
+  return skill.slice(at, next === -1 ? undefined : next)
+}
+for (const [title, toolName, schema, more] of [
+  ['An urgent patch', W.URGENT_TOOL, W.URGENT_SCHEMA, ['metadata', `{"source": "${W.OWED_SOURCE}:"}`]],
+  ['While Dan is away', W.RELEASE_TOOL, W.RELEASE_SCHEMA, []],
+]) {
+  n++
+  const body = section(title)
+  const fields = Object.keys(schema?.properties ?? {})
+  const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([...fields, toolName, O.OFFER_TOOL, ...more])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = [toolName, ...fields, ...more].filter(f => !ticked.includes(f))
+  say(
+    `"${title}" names its tool as the mod registers it and every field it takes, and writes as code nothing else`,
+    body !== '' && typeof toolName === 'string' && toolName.startsWith('mcp__') && fields.length > 0 && typeof W.OWED_SOURCE === 'string' && refused.length === 0 && unnamed.length === 0,
+    body === '' ? `the skill has no "${title}" section` : `written as code and not a field, the tool or the offer tool: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}`,
   )
 }
 console.log(`DONE\t${n}`)

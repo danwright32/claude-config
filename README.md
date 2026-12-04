@@ -14081,12 +14081,34 @@ Since #4195 the mod logs the shape of each Artifact call and never a value: at t
 check, at the call and for its result, one `artifact-shape` line in `events.jsonl` with the
 action, each key and the type of its value, and whether the result carries a claude.ai link and
 a version id. It refuses and changes nothing (`docs/mods-design.md`, "The Artifact shape log").
+Since #4181 two more tools pass a job with no pick of Dan's, for the main session only. Each
+first writes the question it owes him to the store (`owed:<id>`) and reads it back, and where
+that record cannot be kept no pass is made. `mcp__bigger-is-better__urgent` takes `broken`, one
+sentence saying what is broken and for whom, and passes a patch at once. The deeper fix comes
+due when the mod sees the patch merge (its pass ended by a merge, or gh listing the branch's
+pull request as merged) or the is it live card says live, never on the session's word.
+`mcp__bigger-is-better__release` takes a stored offer's id and passes the version asked for
+only where nobody can answer: the session start said nobody is at the prompt, or scope modes
+says asleep or away (scope modes not loaded reads as home and awake). A release is a pass of
+kind `released` and a `released` line in `decisions.jsonl`, never a pick, and the offer stays
+pending. What is owed is listed to Dan at every session start in that repository until he
+answers, and noted for the morning report while he is asleep. A patch whose checkout has no
+GitHub remote is told to him once, then listed as one that never comes due by itself; any
+other failure to ask gh is said each time. A question that has come due
+also holds the turn's end, once per question in a chain of turn ends, where the start said
+somebody is at the prompt and scope modes says neither asleep nor away. The hold hands the
+session the question to ask under a `bigger-is-better-owed:<id>` source, in the mod's own
+words: leave it at the patch or build the deeper fix; keep what was built or build the bigger
+one next. Any other wording under that source is refused, and only a label Dan chose in the
+dialog is recorded. The hold is a `classic.Stop` hook, which runs only while the managed
+settings file keeps Claude Code's security default out of first place; without it the list at
+each start still stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away").
 `tests/test-bigger-is-better-records.sh` runs the three shell calls (append, read, rotate) against
 a real shell and checks where the writes land.
 
 </td><td>
 
-#4178, #4179, #4180
+#4178, #4179, #4180, #4181
 
 </td></tr>
 </tbody>
