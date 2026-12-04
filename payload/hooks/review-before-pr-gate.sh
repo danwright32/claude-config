@@ -78,13 +78,16 @@ payload="$(cat)"
 # JSON escape (a line break before gh is written \n there). A word written across a backslash and
 # line break is in the payload in two pieces, so a payload that holds that pair, by any way JSON
 # spells it, is not answered here (claude-config#3739).
+#
+# gh is taken in any letter case: on the file system a Mac ships with, which does not tell names
+# apart by case, GH and Gh run gh. And it is asked as ONE regular expression, read byte by byte,
+# never as a case pattern with two stars: bash tries the second star again from every gh, so a
+# payload naming gh many times with no pr after it took the square of its size (20 s at 1.4 MB,
+# against 0.14 s for this one pass, measured on bash 3.2).
+NAMES_GH_PR='([^A-Za-z0-9_]|\\[nrtbf]|\\u[0-9A-Fa-f]{4})[Gg][Hh][^A-Za-z0-9_].*pr'
 names_gh_pr() {   # $1 = text as the payload spells it
-  case "$1" in
-    *[!A-Za-z0-9_]gh[!A-Za-z0-9_]*pr*) return 0 ;;
-    *\\[nrtbf]gh[!A-Za-z0-9_]*pr*) return 0 ;;
-    *\\u[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]gh[!A-Za-z0-9_]*pr*) return 0 ;;
-  esac
-  return 1
+  local LC_ALL=C
+  [[ "$1" =~ $NAMES_GH_PR ]]
 }
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
@@ -95,14 +98,16 @@ esac
 # (a library or both readers missing)? By the command's own text, cut from the payload in bash:
 # the payload's other fields (the record's path, the folder, the call's description) name gh and
 # pr on calls that open nothing, the one that repairs the install among them. A command that
-# cannot be cut out is judged by the whole payload.
+# cannot be cut out is judged by the whole payload. What follows a command is taken from the same
+# match, never by removing a prefix, which bash does in the square of the text's size (7.4 s at
+# 56 KB, measured on bash 3.2).
 could_open() {
   local rest="$payload" v found=1
-  local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+  local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"(.*)$'
   while [[ "$rest" =~ $re ]]; do
     found=0
     v="${BASH_REMATCH[1]}"
-    rest="${rest#*"${BASH_REMATCH[0]}"}"
+    rest="${BASH_REMATCH[3]}"
     v="${v//'\\\n'/}"   # a word written across a backslash and line break, joined as the shell joins it
     case "$v" in *'\u000'[aA]*|*'\u005'[cC]*) return 0 ;; esac
     names_gh_pr "\"$v\"" && return 0
@@ -114,47 +119,75 @@ could_open() {
 
 # One line a refusal in a ledger beside the lessons review's (pr-opening-refusals.tsv in its state
 # folder), tab separated: when (seconds), the case or cases, the repository as GitHub names it,
-# the branch, the head. No word of the command and no path. Past LEDGER_BYTES the file is set
-# aside as one older file (.1, replacing the one before) and a new one begun, so the two together
-# stay under twice that size. Written in a shell of its own with every error dropped, after the
-# refusal is printed: a write that fails changes neither what the gate answered nor its exit.
+# the branch, the head. Only what RESOLVED is written: a repository once a checkout of it was
+# found, a branch and its head once the branch was found in that checkout, and a dash before
+# that, so no word of the command that named nothing goes in, and no path. Past LEDGER_BYTES the
+# file is set aside as one older file (.1, replacing the one before) and a new one begun, so the
+# two together stay under twice that size.
+#
+# The write runs in a shell of its own with every error dropped, after the refusal is printed,
+# and is stopped at LEDGER_SECONDS if it has not returned (a ledger that is a pipe nobody reads
+# never would): a write that fails or hangs changes neither what the gate answered nor its exit.
 LEDGER_BYTES=2000000
+LEDGER_SECONDS=5
 led_cases=""; led_repo=""; led_branch=""; led_head=""
-ledger_write() (
+ledger_write() {
   set +eu
   # The state folder's one home. Without it no line is written, and the gate answers as it did.
   . "$HOOK_DIR/lib/ai-review-common.sh" || true
-  [ -n "${AR_STATE_DIR:-}" ] || exit 0
-  file="$AR_STATE_DIR/pr-opening-refusals.tsv"
-  max="${REVIEW_BEFORE_PR_LEDGER_BYTES:-$LEDGER_BYTES}"
+  [ -n "${AR_STATE_DIR:-}" ] || return 0
+  local file="$AR_STATE_DIR/pr-opening-refusals.tsv" max="${REVIEW_BEFORE_PR_LEDGER_BYTES:-$LEDGER_BYTES}" repo branch
   case "$max" in ''|*[!0-9]*) max="$LEDGER_BYTES" ;; esac
   plain() { case "$1" in ''|*[!A-Za-z0-9._/@+=#-]*) printf -- '-' ;; *) printf '%s' "${1:0:200}" ;; esac; }
   repo="$(plain "$led_repo")"
   case "$repo" in */*/*|/*|.*) repo="-" ;; esac
-  mkdir -p "$AR_STATE_DIR" || exit 0
+  branch="$(plain "$led_branch")"
+  case "$branch" in /*|.*) branch="-" ;; esac
+  mkdir -p "$AR_STATE_DIR" || return 0
   if [ -f "$file" ] && [ "$(wc -c < "$file" | tr -d ' ')" -ge "$max" ]; then mv -f "$file" "$file.1"; fi
-  printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "${led_cases:-RECORD NOT READ}" "$repo" "$(plain "$led_branch")" "$(plain "$led_head")" >> "$file"
-) >/dev/null 2>&1 </dev/null
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "${led_cases:-RECORD NOT READ}" "$repo" "$branch" "$(plain "$led_head")" >> "$file"
+}
+# The write, bounded by a sleep this shell starts first: the writer ends that sleep when it
+# returns, and this shell waits for the sleep, so it goes on at once after a write that returned
+# and at the bound after one that did not, which it then stops. The writer is one process, so the
+# stop reaches whatever it is blocked in. Both are this shell's own children until it has waited
+# for them, so neither stop can reach another process, and this shell writes nothing between
+# their start and those waits. Called with its stderr dropped, so nothing bash says of a stopped
+# job reaches the refusal.
+ledger_bounded() {
+  local limit="${REVIEW_BEFORE_PR_LEDGER_SECONDS:-$LEDGER_SECONDS}" nap writer
+  case "$limit" in ''|*[!0-9]*) limit="$LEDGER_SECONDS" ;; esac
+  sleep "$limit" >/dev/null 2>&1 </dev/null &
+  nap=$!
+  ( ledger_write; kill "$nap" ) >/dev/null 2>&1 </dev/null &
+  writer=$!
+  wait "$nap"
+  kill -9 "$writer"
+  wait "$writer"
+  return 0
+}
 
-refuse() { printf '%s\n' "$1" >&2; ledger_write || :; exit 2; }
+refuse() { printf '%s\n' "$1" >&2; ledger_bounded 2>/dev/null; exit 2; }
 WHY="A fix pushed after a pull request opens starts every check again, so every review of a branch finishes before its pull request opens (claude-config#4358)."
 not_read() { led_cases="RECORD NOT READ"; refuse "Refusing to open the pull request: RECORD NOT READ: $1 Whether a review of this branch is still running or has unread findings is therefore not known, and a pull request is not opened unjudged. $WHY"; }
 
 # The libraries it reads through (merge-target.sh sources push-scope.sh). Missing, it cannot tell
 # an opening from anything else, so it refuses only what could be one, by its command's own text.
+# Where it cannot tell what the command is, the refusal is of the command, which may open nothing
+# (gh pr view is refused here too), never of an opening.
+not_told() { led_cases="RECORD NOT READ"; refuse "Refusing this command, which names gh and then pr: RECORD NOT READ: $1 It may open a pull request, and one is not opened unjudged. $WHY"; }
 if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null || ! declare -F ps_is_gh_pr_create >/dev/null \
   || ! declare -F mt_review_checkout >/dev/null || ! declare -F mt_command_segments >/dev/null; then
   could_open || exit 0
-  not_read "lib/merge-target.sh or lib/push-scope.sh is missing beside review-before-pr-gate.sh, so it cannot tell whether this command opens a pull request. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
+  not_told "lib/merge-target.sh or lib/push-scope.sh is missing beside review-before-pr-gate.sh, so it cannot tell whether this command opens a pull request. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
-if ! . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null || ! declare -F po_opening_words >/dev/null; then
+if ! . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null || ! declare -F po_opening_words >/dev/null || ! declare -F po_gh_lowered >/dev/null; then
   could_open || exit 0
-  not_read "lib/pr-opening.sh is missing beside review-before-pr-gate.sh, so it cannot read which branch this command opens a pull request on. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
+  not_told "lib/pr-opening.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so it cannot tell whether this command opens a pull request, or on which branch. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
 if ps_reader_missing jq python3; then
   could_open || exit 0
-  led_cases="RECORD NOT READ"
-  refuse "Refusing to open the pull request: RECORD NOT READ: $(ps_reader_absent_why "neither jq nor python3 is on PATH" "review-before-pr-gate.sh reads the command with one of them, so it cannot tell an opening of a pull request from anything else." "jq or python3")"
+  not_told "$(ps_reader_absent_why "neither jq nor python3 is on PATH" "review-before-pr-gate.sh reads the command with one of them, so it cannot tell an opening of a pull request from anything else." "jq or python3")"
 fi
 
 # Taken raw above so the commonest call leaves before anything loads, and cleaned here, before
@@ -167,11 +200,18 @@ if ! parsed="$(ps_parse_payload "$payload" segmented)"; then
   # Nothing read the call, so its words decide, gh standing as a word of its own as at the first
   # filter: the letters alone are in every payload.
   names_gh_pr "$(ps_payload_text "$payload")" || exit 0
-  led_cases="RECORD NOT READ"; ledger_write || :
-  ps_unparsed_refuse "$payload" review-before-pr-gate.sh - "an opening of a pull request" '*gh*pr*'
+  led_cases="RECORD NOT READ"; ledger_bounded 2>/dev/null
+  ps_unparsed_refuse "$payload" review-before-pr-gate.sh - "an opening of a pull request" '*gh*pr*' '*GH*pr*' '*Gh*pr*' '*gH*pr*'
 fi
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
+# The shared reading knows gh by that spelling alone, so a gh written in another letter case is
+# written gh before it is asked: the shell would run the same program (see names_gh_pr).
+case "$command" in
+  *G[Hh]*|*gH*)
+    command="$(po_gh_lowered "$command")" \
+      || not_read "this command names gh in another letter case and it could not be written out as gh (sed failed), so whether it opens a pull request could not be read. Write gh in lower case, then run the command again." ;;
+esac
 ps_is_gh_pr_create "$command" || exit 0
 
 # shellcheck source=lib/hook-notice.sh
@@ -186,7 +226,6 @@ ps_is_gh_pr_create "$command" || exit 0
 po_opening_words "$command"
 creates="$PO_CREATES"; repo_flag="$PO_REPO"; head_flag="$PO_HEAD"; base_flag="$PO_BASE"
 [ "$creates" -ge 1 ] || exit 0
-led_repo="$repo_flag"; led_branch="$head_flag"
 [ "$creates" -le 1 ] \
   || not_read "this command opens $creates pull requests, and each is judged against its own branch's reviews. Open one pull request per command."
 
@@ -206,7 +245,9 @@ fi
 top="$(git -C "$MT_REVIEW_DIR" rev-parse --show-toplevel 2>/dev/null)" \
   || not_read "$MT_REVIEW_DIR is not inside a git repository, so the branch this pull request opens on could not be read. Run gh pr create from the branch's own checkout, or name its repository with --repo."
 
-# The repository as GitHub names it, for the ledger: the one the command names, else origin's.
+# The repository as GitHub names it, for the ledger: the one the command names, now that a
+# checkout of it was found, else origin's.
+led_repo="$repo_flag"
 if [ -z "$led_repo" ]; then
   led_repo="$(git -C "$top" config --get remote.origin.url 2>/dev/null)" || led_repo=""
   led_repo="${led_repo%.git}"
@@ -215,6 +256,10 @@ fi
 
 if [ -n "$head_flag" ]; then
   branch="$head_flag"
+  # A word the shell expands is read here as written, so no fetch of it could help.
+  case "$branch" in
+    *'$'*|*'`'*) not_read "the command names its branch with a word the shell expands before gh sees it, and this gate reads the command as written, so the branch this pull request opens on could not be read. Write the branch's name out after --head, then run this gh pr create again." ;;
+  esac
   head="$(git -C "$top" rev-parse --verify -q "refs/heads/$branch^{commit}" 2>/dev/null)" \
     || head="$(git -C "$top" rev-parse --verify -q "refs/remotes/origin/$branch^{commit}" 2>/dev/null)" \
     || not_read "the branch $branch is not in the checkout at $top, as a local branch or as origin's, so the commit this pull request opens on could not be read. Fetch it there (git -C $top fetch origin $branch), then run this gh pr create again."

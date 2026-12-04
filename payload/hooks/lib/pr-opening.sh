@@ -13,6 +13,22 @@
 #   PO_REPO     the repository the first opening names, as owner/name, or empty
 #   PO_HEAD     the branch the first opening names with --head, without any owner in front, or empty
 #   PO_BASE     the base the first opening names, or empty
+#
+# po_gh_lowered <command>
+#   Prints the command with each gh that stands as a word of its own in another letter case (GH,
+#   Gh, gH) written gh, since the file system a Mac ships with runs gh for all of them and the
+#   shared reading knows only the one spelling. A word is what no letter, digit, _ . - touches,
+#   and a $ in front makes it a variable's name, which is left. The expression runs twice a line
+#   because one pass cannot rewrite two such words with a single character between them. Returns
+#   1, printing nothing, when sed fails.
+
+po_gh_lowered() {
+  local s='s/(^|[^A-Za-z0-9_.$-])(GH|Gh|gH)([^A-Za-z0-9_.-]|$)/\1gh\3/g' out
+  # A full stop on a last line of its own keeps the command's own final line breaks.
+  out="$(printf '%s\n.' "$1" | LC_ALL=C sed -E -e "$s" -e "$s")" || return 1
+  out="${out%.}"
+  printf '%s' "${out%$'\n'}"
+}
 
 # Does the gh pr create last read (PS_RUN_ARGS) only print: --help, -h or --dry-run standing as a
 # flag of its own? gh hands the word after a flag that takes a value to that flag, whatever it
@@ -21,10 +37,14 @@
 # before it cannot take it: nothing, a word that is no flag, a flag written with its value
 # (--title=T), or one of gh pr create's switches. Any other flag before it, any =value spelling of
 # the three, and a bare -- anywhere leave the call read as an opening, the reading that holds more.
+# So does any word the shell expands before gh sees it (one holding $ or a backquote): it can
+# become a flag that takes the next word, or the switch written off again, so only a call whose
+# every word is read as written can be one that only prints.
 po__only_prints() {
   local w prev="" hit=1
   for w in ${PS_RUN_ARGS[@]+"${PS_RUN_ARGS[@]}"}; do
     case "$w" in
+      *'$'*|*'`'*) return 1 ;;
       --|--help=*|--dry-run=*|-h=*) return 1 ;;
       --help|-h|--dry-run)
         case "$prev" in

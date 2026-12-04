@@ -219,6 +219,10 @@ OUT="$WORKDIR/out"; ERR="$WORKDIR/err"
 # The wait for a call not yet written to the record is a program here, never a real sleep.
 printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKEBIN/no-sleep"; chmod +x "$FAKEBIN/no-sleep"
 export REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/no-sleep"
+# How long a refusal's ledger write may take before the gate stops it: the hang ceiling here, so a
+# loaded Mac never loses a line a case reads. The one case of a write that never returns sets its own.
+export REVIEW_BEFORE_PR_LEDGER_SECONDS="$HANG_S"
+WHY_LINE="A fix pushed after a pull request opens starts every check again, so every review of a branch finishes before its pull request opens (claude-config#4358)."
 # A real session's record holds the call before its hooks run, so each call fired here is written
 # to the record it names first, unless NO_CALL_LINE is set.
 fire(){ # <cwd> <command> [transcript] -> sets rc, out (stdout), err (stderr)
@@ -676,11 +680,25 @@ for lib in pr-opening.sh merge-target.sh; do
       | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
     check_eq "F1 with lib/$lib missing, a command that opens nothing passes on a payload of the real shape: $c" "0" "$rc"
   done
-  for c in "$CREATE" $'cd /tmp\ngh pr create --fill' $'gh \\\n  pr create --fill' 'gh pr new --fill'; do
+  for c in "$CREATE" $'cd /tmp\ngh pr create --fill' $'gh \\\n  pr create --fill' 'gh pr new --fill' 'GH pr create --fill'; do
     payload_of "$REPO" "$c" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
     check_eq "F1 with lib/$lib missing, what could be an opening is still refused: $c" "2" "$rc"
   done
+  # N7. It cannot tell what the command is there, so the refusal is of the command: gh pr view
+  # opens nothing and is refused too, and is never told that an opening was refused.
+  payload_of "$REPO" "gh pr view 7" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "N7 with lib/$lib missing, a gh pr command that opens nothing is refused too" "2" "$rc"
+  check "N7 as this command, which it could not read" "Refusing this command, which names gh and then pr: RECORD NOT READ" "$(cat "$ERR")"
+  check_not "N7 and never as an opening" "Refusing to open the pull request" "$(cat "$ERR")"
 done
+# N7. A branch written as something the shell expands is read as written, so the next step is to
+# write its name out, never a fetch of the unexpanded word.
+new_tx
+# shellcheck disable=SC2016  # the command is text here, expanded by nothing
+fire "$REPO" 'gh pr create --head "$(git branch --show-current)" --title T --body B'
+check_eq "N7 an opening naming its branch by a command substitution is refused" "2" "$rc"
+check "N7 as a record not read, saying to write the name out" "Write the branch's name out after --head" "$err"
+check_not "N7 and naming no fetch of the unexpanded word" "fetch origin" "$err"
 cp "$DIR"/lib/*.sh "$MISSING/lib/"
 
 # F1. The early leave itself: a library that says it was loaded stands in for the real ones.
@@ -701,11 +719,57 @@ case "/$WORKDIR/" in
 esac
 for c in "gh pr view 7" "$CREATE" $'cd /tmp\ngh pr create --fill' $'cd /tmp\n\tgh pr create --fill' 'cd /tmp;gh pr create --fill' \
          '(gh pr create --fill)' '/opt/homebrew/bin/gh pr create --fill' "'gh' pr create --fill" '\gh pr create --fill' \
-         'GH_TOKEN=$(gh auth token -u someone) gh pr create --fill'; do
+         'GH_TOKEN=$(gh auth token -u someone) gh pr create --fill' \
+         'GH pr create --fill' 'Gh pr create --fill' '/opt/homebrew/bin/gH pr create --fill'; do
   rm -f "$WORKDIR/loaded"
   payload_of "$REPO" "$c" | bash "$SENT/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
   [ -e "$WORKDIR/loaded" ] && ok || bad "F1 a command naming gh as a word and then pr is not let go at the first filter: $c"
 done
+
+# N4. The first filter reads a payload once, however large. The size is set so that a filter
+# whose cost grows with the square of it (measured: 20 s at 1.4 MB, so over 1,000 s here) cannot
+# end inside the hang ceiling on any Mac, while one pass takes seconds: the ceiling is the only
+# clock, and only a hang reaches it.
+python3 - "$WORKDIR/big.json" "$TX" "$REPO" <<'PY'
+import json, sys
+filler = "echo gh is a word here and nothing else at all " * 240000
+json.dump({"session_id": "s1", "transcript_path": sys.argv[2], "cwd": sys.argv[3], "hook_event_name": "PreToolUse",
+           "tool_name": "Bash", "tool_input": {"command": filler}, "tool_use_id": "toolu_big"}, open(sys.argv[1], "w"))
+PY
+case "$(head -c 400 "$WORKDIR/big.json")" in
+  *projects*) ok ;;
+  *) bad "N4 the large payload does not hold pr before its command, as a real payload does in its record's path" ;;
+esac
+# Its pid is kept and waited for below, and nothing is printed between its start and that wait.
+bash "$GATE" < "$WORKDIR/big.json" > "$OUT" 2> "$ERR" &
+bigpid=$!
+hang_wait '! kill -0 "$bigpid" 2>/dev/null'; big_ended=$?
+[ "$big_ended" -eq 0 ] || kill -9 "$bigpid" 2>/dev/null
+wait "$bigpid" 2>/dev/null; rc=$?
+check_eq "N4 a payload of 11 MB naming gh 240,000 times and pr never after it is answered inside the hang ceiling" "0" "$big_ended"
+check_eq "N4 and passes, since it opens nothing" "0" "$rc"
+check_eq "N4 in silence" "" "$(cat "$OUT" "$ERR")"
+# N4. The same with a library missing, where the command is cut out of the payload in bash: a
+# command of 1.4 MB that names no gh, under a description that names gh and pr. Cutting it out by
+# removing a prefix took 7.4 s at 56 KB and grew with the square (over an hour here).
+python3 - "$WORKDIR/big.json" "$TX" "$REPO" <<'PY'
+import json, sys
+filler = "echo xx is a word here and nothing else at all " * 30000
+json.dump({"session_id": "s1", "transcript_path": sys.argv[2], "cwd": sys.argv[3], "hook_event_name": "PreToolUse",
+           "tool_name": "Bash", "tool_input": {"command": filler, "description": "List the folder before the gh pr step"},
+           "tool_use_id": "toolu_big"}, open(sys.argv[1], "w"))
+PY
+cp "$DIR"/lib/*.sh "$MISSING/lib/"; rm -f "$MISSING/lib/pr-opening.sh"
+# Its pid is kept and waited for below, and nothing is printed between its start and that wait.
+bash "$MISSING/review-before-pr-gate.sh" < "$WORKDIR/big.json" > "$OUT" 2> "$ERR" &
+bigpid=$!
+hang_wait '! kill -0 "$bigpid" 2>/dev/null'; big_ended=$?
+[ "$big_ended" -eq 0 ] || kill -9 "$bigpid" 2>/dev/null
+wait "$bigpid" 2>/dev/null; rc=$?
+check_eq "N4 with a library missing, a command of 1.4 MB is cut out of its payload inside the hang ceiling" "0" "$big_ended"
+check_eq "N4 and passes, since its own text names no gh" "0" "$rc"
+cp "$DIR"/lib/*.sh "$MISSING/lib/"
+rm -f "$WORKDIR/big.json"
 
 # F1. Neither jq nor python3: the same, by the command's own text.
 . "$DIR/lib/no-python-path.sh"
@@ -791,6 +855,23 @@ for c in 'gh pr create --title --help --body B' 'gh pr create --body --dry-run -
   check_eq "F4 an opening is still judged: $c" "2" "$rc"
   check "F4 as held for its review: $c" "STILL RUNNING: the lessons review" "$err"
 done
+# N3. A word the shell expands before gh sees it can be a flag that takes the next word, or the
+# switch written off again, so a call holding one is never read as only printing.
+# shellcheck disable=SC2016  # the commands are text here, expanded by nothing
+for c in 'X=--title; gh pr create --fill $X --dry-run' 'gh pr create --fill "$EXTRA" --help' \
+         'gh pr create --fill `echo --title` --dry-run' 'gh pr create --dry-run --fill ${OFF:-}' 'gh pr create $(cat flags) -h'; do
+  fire "$REPO" "$c"
+  check_eq "N3 a call with a word the shell expands is judged as an opening: $c" "2" "$rc"
+  check "N3 as held for its review: $c" "STILL RUNNING: the lessons review" "$err"
+done
+# N6. On the file system a Mac ships with, GH in any letter case runs gh, so it is read as gh.
+for c in 'GH pr create --fill' 'Gh pr new --title T --body B' 'true; gH pr create --fill'; do
+  fire "$REPO" "$c"
+  check_eq "N6 gh written in another letter case is judged as the opening it is: $c" "2" "$rc"
+  check "N6 as held for its review: $c" "STILL RUNNING: the lessons review" "$err"
+done
+fire "$REPO" 'GH pr create --help'
+check_eq "N6 and one that only prints still passes" "0" "$rc"
 rm -f "$WORKDIR/hold"; unset FAKE_CLAUDE_HOLD
 wait_final "$HEAD_SHA" || bad "the review the F4 cases started never finished"
 
@@ -815,9 +896,42 @@ check_not "F7 and no word of the command" "Sync fix" "$(cat "$LEDGER")"
 tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "F7 an opening that passes writes nothing" "1" "$(ledger_lines)"
+fire "$ELSEWHERE" 'gh pr create --repo acme/widget --head feat/sync --title "GH Actions fix" --body B'
+check_eq "N6 gh in capitals inside a title changes nothing about the branch read" "0" "$rc"
+# N5. Only what resolved is written: a --head word that names no branch of the checkout, a path
+# included, and a --repo word no checkout was found for, leave a dash.
 fire "$REPO" "gh pr create --head feat/never-made --title T --body B"
 check_eq "F7 a record not read is written with its own case" "RECORD NOT READ" "$(tail -n 1 "$LEDGER" | cut -f2)"
-check_eq "F7 and the branch the command named" "feat/never-made" "$(tail -n 1 "$LEDGER" | cut -f4)"
+check_eq "N5 with the repository, which resolved" "acme/widget" "$(tail -n 1 "$LEDGER" | cut -f3)"
+check_eq "N5 and a dash for the branch, since the word the command named resolved to none" "-" "$(tail -n 1 "$LEDGER" | cut -f4)"
+fire "$REPO" "gh pr create --head $HOME_SHAPE/widget --title T --body B"
+check_eq "N5 a --head word that is a path is refused" "2" "$rc"
+check_eq "N5 and leaves a dash for the branch" "-" "$(tail -n 1 "$LEDGER" | cut -f4)"
+check_not "N5 so the ledger holds no path under a home folder" "robin-knightley" "$(cat "$LEDGER")"
+fire "$ELSEWHERE" "gh pr create --repo acme/never-cloned --head feat/sync --title T --body B"
+check "N5 a repository with no checkout is refused" "RECORD NOT READ: no checkout of acme/never-cloned" "$err"
+check_eq "N5 and leaves a dash for the repository, which resolved to nothing" "-" "$(tail -n 1 "$LEDGER" | cut -f3)"
+# N5. A write that never returns (the ledger is a pipe nobody reads) is stopped at its bound: the
+# refusal is the same and the gate ends. The bound is one second here and the wait for the gate
+# is the hang ceiling, so load decides nothing.
+rm -f "$LEDGER" "$LEDGER.1"; mkfifo "$LEDGER"
+new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
+calln=$((calln + 1)); CALL="toolu_call$calln"; tx bash "$TX" "$CALL" "$CREATE"
+payload_of "$REPO" "$CREATE" > "$WORKDIR/p.json"
+# Its pid is kept and waited for below, and nothing is printed between its start and that wait.
+REVIEW_BEFORE_PR_LEDGER_SECONDS=1 bash "$GATE" < "$WORKDIR/p.json" > "$OUT" 2> "$ERR" &
+hungpid=$!
+hang_wait '! kill -0 "$hungpid" 2>/dev/null'; hung_ended=$?
+[ "$hung_ended" -eq 0 ] || kill -9 "$hungpid" 2>/dev/null
+wait "$hungpid" 2>/dev/null; rc=$?
+# Whatever is still held at the pipe is let go, so nothing of this case outlives it.
+python3 -c 'import os, sys; os.close(os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK))' "$LEDGER"
+rm -f "$LEDGER"
+check_eq "N5 with a ledger write that never returns the gate still ends" "0" "$hung_ended"
+check_eq "N5 as the refusal it was" "2" "$rc"
+check_eq "N5 in its own words" "Refusing to open the pull request for feat/sync: its review is not done." "$(head -n 1 "$ERR")"
+check_eq "N5 with nothing else on stderr after the refusal's last line" "$WHY_LINE" "$(tail -n 1 "$ERR")"
+tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
 # Two cases in one refusal are one line naming both.
 reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
 bash "$LIB" start --gate push --dir "$REPO" --sha "$HEAD_SHA" --branch feat/sync >/dev/null 2>&1

@@ -74,7 +74,7 @@ import time
 HELPER = r'''
 . "$1/lib/merge-target.sh" || exit 9
 . "$1/lib/pr-opening.sh" || exit 9
-for f in ps_is_gh_pr_create ps_parse_payload ps_clean_payload po_opening_words; do
+for f in ps_is_gh_pr_create ps_parse_payload ps_clean_payload po_opening_words po_gh_lowered; do
   declare -F "$f" >/dev/null || exit 9
 done
 printf 'ready\n'
@@ -82,6 +82,10 @@ while IFS= read -r line; do
   payload="$(ps_clean_payload "$line")"
   if ! parsed="$(ps_parse_payload "$payload" segmented 2>/dev/null)"; then printf 'unparsed\t0\t-\n'; continue; fi
   command="${parsed%%$'\x1f'*}"
+  # As the guard does: gh in another letter case is written gh before the shared reading is asked.
+  case "$command" in
+    *G[Hh]*|*gH*) command="$(po_gh_lowered "$command")" || { printf 'unparsed\t0\t-\n'; continue; } ;;
+  esac
   if ps_is_gh_pr_create "$command" </dev/null 2>/dev/null; then
     po_opening_words "$command" 2>/dev/null
     if [ "$PO_CREATES" -ge 1 ]; then printf 'opening\t%s\t%s\n' "$PO_CREATES" "${PO_HEAD:--}"; else printf 'prints\t0\t-\n'; fi
@@ -95,7 +99,7 @@ done
 # opening is written with, each standing as a word. Most commands hold the letters gh and pr inside
 # a path or another word, and one that lacks any of these as a word is no opening by the guard's
 # test either.
-MAY_OPEN = tuple(re.compile(r"(?<![A-Za-z0-9_])(?:%s)(?![A-Za-z0-9_])" % words) for words in ("gh", "pr", "create|new"))
+MAY_OPEN = tuple(re.compile(r"(?<![A-Za-z0-9_])(?:%s)(?![A-Za-z0-9_])" % words) for words in ("[Gg][Hh]", "pr", "create|new"))
 # The label's two words anywhere in a brief, and the same with the near forms of the first word
 # that the guard takes at a line's start. Counted beside what the guard reads from them.
 WORDS = re.compile(r"(?i)reviews[ \t*_`]*branch")
@@ -227,7 +231,7 @@ def count_record(path, ra, parser, counts):
                 described.feed(number, raw)
             except ra.Unreadable:
                 pass
-            if b'"Bash"' not in raw or b"gh" not in raw or b"pr" not in raw:
+            if b'"Bash"' not in raw or b"pr" not in raw or not any(gh in raw for gh in (b"gh", b"GH", b"Gh", b"gH")):
                 continue
             try:
                 entry = json.loads(raw.decode("utf-8", "replace"))
@@ -423,6 +427,10 @@ PLANTED = {
         _bash(8, 'echo "gh pr create --fill"'),
         _bash(8, "ls /Users/wright/projects && git log --grep create"),
         _bash(8, "gh pr create --help"),
+        # gh in capitals runs gh on a Mac's file system, and a word the shell expands may take
+        # the switch after it, so both are openings.
+        _bash(8, "GH pr create --head feat/a --title T --body B"),
+        _bash(8, "gh pr create --fill $EXTRA --dry-run"),
         _open(9, "feat/b"),
     ],
     # A declared review that never reports, its line in a near spelling, one that is stopped, an
@@ -485,8 +493,8 @@ PLANTED_LEDGER = [
 ]
 
 PLANTED_COUNTS = {
-    "records": 5, "records_unreadable": 0, "asked": 16,
-    "openings": 14, "openings_head": 12, "openings_no_head": 1, "openings_many": 1, "prints": 1, "unparsed": 0,
+    "records": 5, "records_unreadable": 0, "asked": 18,
+    "openings": 16, "openings_head": 13, "openings_no_head": 2, "openings_many": 1, "prints": 1, "unparsed": 0,
     "agent_calls": 8, "words_calls": 6, "near_calls": 1, "prose_calls": 2,
     "declared_calls": 5, "declared_unclear_calls": 1, "declared_lost": 3,
     "declared_running": 4, "declared_running_reported": 1, "declared_running_stopped": 1, "declared_running_lost": 2,
