@@ -4004,8 +4004,9 @@ an opening it says whether it reported later, was stopped, or did neither by the
 record (an agent lost with a restarted session reads that way, and so does a record that simply
 ends), and on a line of its own how many of those openings met an agent that had finished and
 was running again after a message. On another line it counts the openings, not held, met by an
-agent whose first run ended with no report of its own and whose later run, started by a message,
-had reported. The lessons review's state at a
+agent whose first run ended with no report of its own and whose later run had reported, whether
+a message of the record started that run or its report was queued with no message behind it.
+The lessons review's state at a
 past opening is recorded nowhere and is not counted from records. What the guard itself refused
 once installed is counted from its ledger, by case and for both halves, and a Mac with no ledger
 is said to have none (`--ledger` names another file). Tests: `tools/test-review-before-pr-count.sh`.

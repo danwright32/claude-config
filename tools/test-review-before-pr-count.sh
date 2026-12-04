@@ -57,7 +57,13 @@ def sent(rid):   # a message sent to the call's agent, and the answer that it wa
 def ended(rid):  # a notice shown for the call's agent that says it was stopped, and carries no call's id
     return line("attachment", attachment={"type": "queued_command",
         "prompt": "<task-notification>\n<task-id>ag-%s</task-id>\n<status>stopped</status>\n</task-notification>" % rid})
+def late(rid):   # a report naming the call's agent and no call, as one with no message behind it does
+    return "<task-notification>\n<task-id>ag-%s</task-id>\n<status>completed</status>\n</task-notification>" % rid
 rows = {
+  "unsent":  [agent("toolu_T5", "ELANDDESC review", "REVIEWS BRANCH: feat/KUDUBRANCH"), launched("toolu_T5"),
+              ended("toolu_T5"), line("queue-operation", operation="enqueue", content=late("toolu_T5")),
+              line("attachment", attachment={"type": "queued_command", "prompt": late("toolu_T5")}),
+              bash("gh pr create --head feat/KUDUBRANCH --title T --body B")],
   "ended":   [agent("toolu_T4", "GNUDESC review", "REVIEWS BRANCH: feat/TAPIRBRANCH"), launched("toolu_T4"),
               ended("toolu_T4"), sent("toolu_T4"), shown("toolu_T4", "toolu_sendtoolu_T4"),
               bash("gh pr create --head feat/TAPIRBRANCH --title T --body B")],
@@ -105,7 +111,7 @@ PY
 out="$(python3 -I "$TOOL" --hooks "$BROKEN" --records "$REC" --days 30 2>&1)"; rc=$?
 check_eq "planted rows that come out wrong exit 3" "3" "$rc"
 check "saying so" "PLANTED ROWS WRONG, so no record was read" "$out"
-check "naming the count that was wrong" "FINDINGS UNREAD: planted 2, counted 0" "$out"
+check "naming the count that was wrong" "FINDINGS UNREAD: planted 3, counted 0" "$out"
 check_not "and no record was read" "records changed in the last" "$out"
 check_not "nor any count of one printed" "main session records read" "$out"
 
@@ -148,10 +154,20 @@ check_eq "a count over a record with a reviewer stopped, resumed and reported ex
 check_eq "it reads the opening" "1" "$(count_of "$ended" "Bash calls the guard reads as opening a pull request")"
 check_eq "which the guard does not refuse as still running" "0" "$(count_of "$ended" "DECLARED: openings the guard would have refused as STILL RUNNING")"
 check_eq "so no agent is counted as neither reported nor stopped" "0" "$(count_of "$ended" "DECLARED:   the agent neither reported after that nor was stopped by the end of the record")"
-check_eq "it is counted as an opening met by an agent whose later run reported" "1" "$(count_of "$ended" "DECLARED: openings not held, met by an agent whose first run ended with no report of its own and whose later run, started by a message, had reported")"
-check_eq "and the same in the upper bound" "1" "$(count_of "$ended" "UPPER BOUND: openings met by such an agent whose first run ended with no report of its own and whose later run, started by a message, had reported (not held)")"
+check_eq "it is counted as an opening met by an agent whose later run reported" "1" "$(count_of "$ended" "DECLARED: openings not held, met by an agent whose first run ended with no report of its own and whose later run had reported")"
+check_eq "and the same in the upper bound" "1" "$(count_of "$ended" "UPPER BOUND: openings met by such an agent whose first run ended with no report of its own and whose later run had reported (not held)")"
 check_eq "where it is not an opening with an agent still running" "0" "$(count_of "$ended" "UPPER BOUND: openings with such an agent still running")"
 check_not "no word of that record's branch is printed" "TAPIRBRANCH" "$ended"
+# The same line counts a later run no message of the record started: its report was queued with
+# none behind it and then shown. The label names a later run, whatever started it.
+REC4="$WORK/records-unsent"; mkdir -p "$REC4/proj"
+python3 "$WORK/mk.py" "$REC4/proj/sess4.jsonl" unsent
+unsent="$(python3 -I "$TOOL" --records "$REC4" --days 30 --ledger "$NO_LEDGER" 2>&1)"; rc=$?
+check_eq "a count over a record with a reviewer stopped, then reporting with no message behind the report, exits 0" "0" "$rc"
+check_eq "its opening is counted as met by an agent whose later run reported, under a label that names no message" "1" "$(count_of "$unsent" "DECLARED: openings not held, met by an agent whose first run ended with no report of its own and whose later run had reported")"
+check_eq "and the same in the upper bound, under a label that names no message" "1" "$(count_of "$unsent" "UPPER BOUND: openings met by such an agent whose first run ended with no report of its own and whose later run had reported (not held)")"
+check_not "no label of the count says such a run was started by a message" "started by a message" "$unsent"
+check_not "no word of that record's branch is printed either" "KUDUBRANCH" "$unsent"
 check_not "nor of its branch" "NUMBATBRANCH" "$resumed"
 # Every line is the planted line, the window line, a number and a fixed label, or the closing line.
 fixed="^(planted rows: all [0-9]+ counts came out as planted|records changed in the last [0-9]+ days| *[0-9]+  [A-Za-z :,()'-]+|NOT COUNTED: the lessons review's state at a past opening, which no record holds \(see this file's header\)|RECORDED: no ledger of refusals is on this Mac, so the guard has refused nothing here or is not installed here)$"
