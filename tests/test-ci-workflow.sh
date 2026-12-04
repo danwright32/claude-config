@@ -231,20 +231,129 @@ grep -qE "^[[:space:]]*(.*\\|)?$runner(\\|.*)?\\)[[:space:]]+IMAGE=" "$DIR/run-o
 
 # Every other workflow too (#3297 added the daily mods-on-newest-claude-code.yml): the reasons above
 # hold for any file GitHub runs, and a second workflow is where an unpinned tag would go unread. Its
-# image is the one tests.yml runs on, which the container above reproduces.
+# image is the one tests.yml runs on, which the container above reproduces, or a numbered macOS image:
+# Xcode runs only on macOS, so a workflow that needs it has no Linux image to run on, and its
+# failures are reproduced on a Mac, never in the container. A macOS image carries its number for the
+# reason the Ubuntu one does, and only the plain macos-NN label is taken, so a larger or an Intel
+# runner never arrives under it.
+image_beside_tests(){ # image_beside_tests <workflow> <the image tests.yml names> -> ok, or why not
+  local r why
+  r="$(code_of "$1" | sed -n 's/^[[:space:]]*runs-on:[[:space:]]*//p' | sort -u)"
+  case "$r" in
+    macos-[0-9][0-9]) echo ok ;;
+    "$2") image_named "$1" ;;
+    *)
+      # Two images, a -latest one and no image at all are refused in image_named's own words.
+      why="$(image_named "$1")"
+      [ "$why" = ok ] && why="runs on '$r', a named Ubuntu image but not the one tests.yml names"
+      echo "$why; a workflow beside tests.yml runs on '$2', as tests.yml does, or on a numbered macOS image (macos-NN)" ;;
+  esac
+}
+# A hung job with no timeout-minutes holds its runner for GitHub's default of six hours. Read through
+# the reader test-claude-sync.sh holds every job's minutes with (#210), which also holds each above
+# its suite's own deadline; this asks only that there is one, in the file where the other rules are.
+. "$DIR/../payload/hooks/lib/workflow-job-timeout.sh"
+jobs_bounded(){ # jobs_bounded <workflow> -> ok, or each job with no timeout
+  local out="" n=0 _file job limit
+  while IFS="$(printf '\t')" read -r _file job limit; do
+    [ -n "$job" ] || continue
+    n=$((n + 1))
+    [ "$limit" != NONE ] || out="$out job $job has no timeout-minutes;"
+  done <<JOBS
+$(workflow_job_timeouts "$1")
+JOBS
+  if [ "$n" -eq 0 ]; then echo "no job was found, so nothing was checked"; return; fi
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+# With no concurrency group nothing is canceled or made to wait, so every push to a pull request
+# leaves the run before it holding a runner to its end.
+has_group(){ # has_group <workflow> -> ok, or why not
+  local g
+  g="$(code_of "$1" | awk '/^concurrency:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s' | sed -n 's/^[[:space:]]*group:[[:space:]]*//p')"
+  [ -n "$g" ] && echo ok || echo "no concurrency group, so a superseded run is never canceled or made to wait"
+}
+RULE_ACTIONS="#597 every action in it is pinned to a commit on a supported runtime"
+RULE_IMAGE="#597 its image is the one tests.yml names, or a numbered macOS image"
+RULE_TIMEOUT="#210 every job in it carries a timeout"
+RULE_GROUP="#594 it has a concurrency group"
+RULE_MAIN="#594 it never cancels a run on main"
+# One line per rule, "<rule>\t<ok, or why not>", so the real files and the fixtures below are judged
+# by the same rules and a fixture can be shown to break exactly one of them.
+beside_tests_rules(){ # beside_tests_rules <workflow> <the image tests.yml names>
+  local r
+  r="$(actions_pinned "$1")"; printf '%s\t%s\n' "$RULE_ACTIONS" "${r//$'\n'/ }"
+  r="$(image_beside_tests "$1" "$2")"; printf '%s\t%s\n' "$RULE_IMAGE" "${r//$'\n'/ }"
+  r="$(jobs_bounded "$1")"; printf '%s\t%s\n' "$RULE_TIMEOUT" "$r"
+  r="$(has_group "$1")"; printf '%s\t%s\n' "$RULE_GROUP" "$r"
+  r="$(main_not_cancelled "$1")"; printf '%s\t%s\n' "$RULE_MAIN" "$r"
+}
+
+# A macOS workflow right in every way, then the same file with one thing wrong at a time. Each must
+# be refused by the one rule it breaks and by no other, so accepting a macOS image is seen to change
+# the image rule alone.
+cat > "$TMPROOT/mac-ok.yml" <<'YML'
+name: fixture
+on:
+  pull_request:
+concurrency:
+  group: fixture-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: true
+YML
+only_refusal(){ # only_refusal <workflow> -> "<rule>\t<why>" when exactly one rule refuses it, else how many did
+  local bad n
+  bad="$(beside_tests_rules "$1" "$runner" 2>&1 | awk -F'\t' '$2 != "ok"')"
+  n="$(printf '%s\n' "$bad" | grep -c .)"
+  if [ "$n" -eq 1 ]; then printf '%s\n' "$bad"; else printf '%s rules refused it: %s\n' "$n" "$(printf '%s' "$bad" | tr '\n\t' ';:')"; fi
+}
+expect_refusal(){ # expect_refusal <check name> <workflow> <rule> <words its reason must hold>
+  local got; got="$(only_refusal "$2")"
+  case "$got" in
+    "$3$(printf '\t')"*"$4"*) check "$1" ok ;;
+    *) check "$1" "got: $got" ;;
+  esac
+}
+r="$(beside_tests_rules "$TMPROOT/mac-ok.yml" "$runner" 2>&1)"
+[ "$(grep -c "$(printf '\t')ok\$" <<< "$r")" -eq 5 ] && [ "$(grep -c . <<< "$r")" -eq 5 ] \
+  && check "#3981 a workflow on a numbered macOS image that keeps every other rule is accepted, by all five rules" ok \
+  || check "#3981 a workflow on a numbered macOS image that keeps every other rule is accepted, by all five rules" "got: $(tr '\n\t' ';:' <<< "$r")"
+sed 's/runs-on: macos-26/runs-on: macos-latest/' "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-latest.yml"
+expect_refusal "#3981 a job on macos-latest is still refused, as ubuntu-latest is" "$TMPROOT/mac-latest.yml" "$RULE_IMAGE" "GitHub moves to a new image"
+for img in macos macos-26-xlarge macos-26-intel mac-os-26; do
+  sed "s/runs-on: macos-26/runs-on: $img/" "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-named-$img.yml"
+  expect_refusal "#3981 a job on '$img', which is not a plain numbered macOS image, is refused" "$TMPROOT/mac-named-$img.yml" "$RULE_IMAGE" "numbered macOS image (macos-NN)"
+done
+{ cat "$TMPROOT/mac-ok.yml"; printf '  other:\n    runs-on: macos-15\n    timeout-minutes: 30\n    steps:\n      - run: true\n'; } > "$TMPROOT/mac-two.yml"
+expect_refusal "#3981 jobs on two macOS images are refused" "$TMPROOT/mac-two.yml" "$RULE_IMAGE" "different images"
+{ cat "$TMPROOT/mac-ok.yml"; printf '  other:\n    runs-on: %s\n    timeout-minutes: 30\n    steps:\n      - run: true\n' "$runner"; } > "$TMPROOT/mac-and-linux.yml"
+expect_refusal "#3981 a workflow with one job on macOS and one on Linux is refused" "$TMPROOT/mac-and-linux.yml" "$RULE_IMAGE" "different images"
+sed 's/runs-on: macos-26/runs-on: ubuntu-22.04/' "$TMPROOT/mac-ok.yml" > "$TMPROOT/other-ubuntu.yml"
+expect_refusal "#3981 a named Ubuntu image other than the one tests.yml names is still refused" "$TMPROOT/other-ubuntu.yml" "$RULE_IMAGE" "tests.yml"
+sed 's/checkout@[0-9a-f]* # v7.0.1/checkout@v7/' "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-tag.yml"
+expect_refusal "#3981 an action referenced by tag is still refused on a macOS workflow" "$TMPROOT/mac-tag.yml" "$RULE_ACTIONS" "not a full commit hash"
+sed '/timeout-minutes:/d' "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-no-timeout.yml"
+expect_refusal "#3981 a job with no timeout is still refused on a macOS workflow" "$TMPROOT/mac-no-timeout.yml" "$RULE_TIMEOUT" "job app has no timeout-minutes"
+sed '/^concurrency:/d; /^  group:/d; /^  cancel-in-progress:/d' "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-no-group.yml"
+expect_refusal "#3981 a workflow with no concurrency group is still refused on macOS" "$TMPROOT/mac-no-group.yml" "$RULE_GROUP" "no concurrency group"
+sed 's/cancel-in-progress: .*/cancel-in-progress: true/' "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-cancels.yml"
+expect_refusal "#3981 a macOS workflow that would cancel a run on main is refused" "$TMPROOT/mac-cancels.yml" "$RULE_MAIN" "plain true"
+
 others=0
 for wf in "$WORKFLOWS"/*.yml "$WORKFLOWS"/*.yaml; do
   [ -f "$wf" ] && [ "$wf" != "$REAL" ] || continue
   others=$((others + 1))
-  r="$(actions_pinned "$wf")"
-  [ "$r" = ok ] \
-    && check "#597 every action in ${wf##*/} is pinned to a commit on a supported runtime" ok \
-    || check "#597 every action in ${wf##*/} is pinned to a commit on a supported runtime" "$r"
-  r="$(image_named "$wf")"
-  img="$(code_of "$wf" | sed -n 's/^[[:space:]]*runs-on:[[:space:]]*//p' | sort -u)"
-  [ "$r" = ok ] && [ "$img" = "$runner" ] \
-    && check "#597 ${wf##*/} names its runner image, the one tests.yml runs on" ok \
-    || check "#597 ${wf##*/} names its runner image, the one tests.yml runs on" "${r#ok}${r:+ }runs on '$img', tests.yml on '$runner'"
+  while IFS="$(printf '\t')" read -r rule verdict; do
+    [ -n "$rule" ] || continue
+    check "$rule (${wf##*/})" "$verdict"
+  done <<RULES
+$(beside_tests_rules "$wf" "$runner")
+RULES
 done
 [ "$others" -ge 1 ] && check "#3297 the workflows beside tests.yml were found and read" ok \
   || check "#3297 the workflows beside tests.yml were found and read" "none found in $WORKFLOWS"
@@ -261,7 +370,6 @@ done
 # EVERY JOB THAT RUNS THE RUNNER is held to both, since #2463 split the suites across jobs: the
 # runner reads the limit of whichever job it is in (GITHUB_JOB), so a check on one named job would
 # go on passing while the job actually running the suites went unchecked (L220).
-. "$DIR/../payload/hooks/lib/workflow-job-timeout.sh"
 # shellcheck source=../payload/hooks/lib/whole-number.sh
 . "$DIR/../payload/hooks/lib/whole-number.sh"
 wf_job_block(){ # wf_job_block <workflow> <job> -> that job's lines, comments stripped
@@ -421,6 +529,102 @@ part_run "$FX/twice.tsv" 2 2
   || check "#2463 a suite dealt to two parts makes the part refuse, naming it, and run nothing" "rc=$part_rc, dup '$dup': $(tail -2 <<< "$part_out" | tr '\n' ' ')"
 
 # ---------------------------------------------------------------------------
+# #4355: the number of parts is worked out on each run from what the suites measured.
+# ---------------------------------------------------------------------------
+# A fixed number of parts lets each part grow with the suites (L315), so HOOK_TESTS_DEAL=auto deals
+# into as many parts as keep each under a target of measured seconds (HOOK_TESTS_DEAL_PART_SECONDS),
+# never more than a cap (HOOK_TESTS_DEAL_MAX_PARTS). The line it prints says every part is within
+# the target, or names each limit that held: a suite that alone takes longer than the target, which
+# no number of parts can bring under it, and the cap.
+auto_deal(){ # auto_deal <store> <target> <cap> [tree] -> the deal in auto_out, what it said in auto_said, exit in auto_rc
+  auto_out="$(HOOK_TESTS_ROOT="${4:-$FX}" HOOK_TESTS_TIMINGS="$1" HOOK_TESTS_DEAL=auto HOOK_TESTS_DEAL_PART_SECONDS="$2" \
+    HOOK_TESTS_DEAL_MAX_PARTS="$3" bash "$RUNNER" 2> "$TMPROOT/auto.said")"; auto_rc=$?
+  auto_said="$(cat "$TMPROOT/auto.said")"
+}
+# The parts used, the largest part's measured seconds, and how many lines and distinct suites, from
+# the deal itself, so no figure here is taken from the line the runner prints about it.
+auto_shape(){ # auto_shape -> "parts=<1 2 ..> max=<s> lines=<n> suites=<n>"
+  printf '%s\n' "$auto_out" | awk -F'\t' 'NF >= 4 { load[$1] += $3; lines++; if (!($2 in s)) { s[$2] = 1; u++ } }
+    END { m = 0; p = ""; for (i = 1; i in load; i++) { p = p (p == "" ? "" : " ") i; if (load[i] > m) m = load[i] }
+      for (k in load) n++; if (n != i - 1) p = p " and parts out of order"
+      printf "parts=%s max=%d lines=%d suites=%d", p, m, lines, u }'
+}
+# The fixture's costs, set above and not measured: a=100 b=60 c=50 d=10, 220 in all. Under a target
+# of 120 two parts carry 110 each.
+auto_deal "$FX/store" 120 8
+[ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 max=110 lines=4 suites=4" ] && grep -q 'within the 120s target' <<< "$auto_said" \
+  && check "#4355 the parts are as many as keep each within the target of measured seconds, and every suite is in one" ok \
+  || check "#4355 the parts are as many as keep each within the target of measured seconds, and every suite is in one" "rc=$auto_rc, $(auto_shape): $auto_said"
+# Four suites of 6 under a target of 9: the total says three parts, which deal 12, 6, 6, so the deal
+# takes a fourth rather than hand one part more than the target.
+mkdir -p "$FX/even"
+for s in a b c d; do printf '6\n' > "$FX/even/t%2Ftest-$s.sh"; done
+auto_deal "$FX/even" 9 8
+[ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 max=6 lines=4 suites=4" ] \
+  && check "#4355 a deal whose largest part is over the target takes one more part, until none is" ok \
+  || check "#4355 a deal whose largest part is over the target takes one more part, until none is" "rc=$auto_rc, $(auto_shape): $auto_said"
+# Under 70 the total asks for four parts, the cap allows two: two parts of 110, and the line says so.
+auto_deal "$FX/store" 70 2
+[ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 max=110 lines=4 suites=4" ] && grep -q 'AT THE CAP of 2 parts' <<< "$auto_said" \
+  && check "#4355 a deal never uses more parts than the cap, and says when the cap held it over the target" ok \
+  || check "#4355 a deal never uses more parts than the cap, and says when the cap held it over the target" "rc=$auto_rc, $(auto_shape): $auto_said"
+# Under 70 with room for eight: a's 100, set in the fixture, is a part of its own, and over the target however
+# many parts there are, so the deal stops at four and names it as the floor.
+auto_deal "$FX/store" 70 8
+[ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 max=100 lines=4 suites=4" ] && grep -q 't/test-a.sh alone takes 100s' <<< "$auto_said" \
+  && check "#4355 a suite that alone takes longer than the target is named as the floor, and gets no extra parts" ok \
+  || check "#4355 a suite that alone takes longer than the target is named as the floor, and gets no extra parts" "rc=$auto_rc, $(auto_shape): $auto_said"
+# A floor must not stop the deal while another part is still over the target. The fixture's costs,
+# set here and not measured: one suite of 2000 and ten of 400, under a target of 745. The total asks
+# for nine parts, which leaves the 2000 alone and two parts of 800; the deal goes on to eleven, every
+# 400 alone, and names only the floor. With a cap of ten one part of 800 is left, and the line says
+# both: the floor, and the cap holding a part of several suites over the target.
+FB="$TMPROOT/floor-tree"
+mkdir -p "$FB/t" "$FB/store"
+printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$FB/t/test-big.sh"; printf '2000\n' > "$FB/store/t%2Ftest-big.sh"
+for s in 01 02 03 04 05 06 07 08 09 10; do
+  printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$FB/t/test-s$s.sh"; printf '400\n' > "$FB/store/t%2Ftest-s$s.sh"
+done
+git -C "$FB" init -q && git -C "$FB" add t
+auto_deal "$FB/store" 745 16 "$FB"
+{ [ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 5 6 7 8 9 10 11 max=2000 lines=11 suites=11" ] \
+    && grep -q 't/test-big.sh alone takes 2000s' <<< "$auto_said" && ! grep -q 'AT THE CAP' <<< "$auto_said"; } \
+  && check "#4355 a suite alone over the target does not stop the deal while a part of several suites is still over it" ok \
+  || check "#4355 a suite alone over the target does not stop the deal while a part of several suites is still over it" "rc=$auto_rc, $(auto_shape): $auto_said"
+auto_deal "$FB/store" 745 10 "$FB"
+{ [ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 2 3 4 5 6 7 8 9 10 max=2000 lines=11 suites=11" ] \
+    && grep -q 't/test-big.sh alone takes 2000s' <<< "$auto_said" && grep -q 'AT THE CAP of 10 parts' <<< "$auto_said" && grep -q '800s' <<< "$auto_said"; } \
+  && check "#4355 at the cap with a floor too, the line names both the floor and the part of several suites still over the target" ok \
+  || check "#4355 at the cap with a floor too, the line names both the floor and the part of several suites still over the target" "rc=$auto_rc, $(auto_shape): $auto_said"
+
+# Nothing measured: each suite costs the one second stand in, so one part holds all four.
+auto_deal "" 120 8
+[ "$auto_rc" -eq 0 ] && [ "$(auto_shape)" = "parts=1 max=4 lines=4 suites=4" ] \
+  && check "#4355 a deal with nothing measured is one part holding every suite" ok \
+  || check "#4355 a deal with nothing measured is one part holding every suite" "rc=$auto_rc, $(auto_shape): $auto_said"
+# A target or a cap that is missing, zero or not a whole number deals nothing and says which.
+bad=""
+for args in "|8" "0|8" "12s|8" "120|" "120|0" "120|two"; do
+  auto_deal "$FX/store" "${args%%|*}" "${args#*|}"
+  { [ "$auto_rc" -ne 0 ] && [ -z "$auto_out" ] && grep -q 'HOOK_TESTS_DEAL_' <<< "$auto_said"; } || bad="$bad [$args: rc=$auto_rc]"
+done
+[ -z "$bad" ] \
+  && check "#4355 a missing, zero or broken target or cap is refused by name, and nothing is dealt" ok \
+  || check "#4355 a missing, zero or broken target or cap is refused by name, and nothing is dealt" "dealt anyway:$bad"
+# An auto deal is run like any other: each part it made runs exactly its own suites.
+auto_deal "$FX/store" 120 8
+printf '%s\n' "$auto_out" > "$FX/auto.tsv"
+ran_all=""
+for p in 1 2; do
+  part_run "$FX/auto.tsv" "$p" 2
+  [ "$part_rc" -eq 0 ] || ran_all="$ran_all part $p rc=$part_rc;"
+  ran_all="$ran_all$(grep -oE 'ok +test-[a-d]\.sh' <<< "$part_out" | awk '{ print $2 }' | tr '\n' ' ')"
+done
+[ "$(tr ' ' '\n' <<< "$ran_all" | grep . | sort | tr '\n' ' ')" = "test-a.sh test-b.sh test-c.sh test-d.sh " ] \
+  && check "#4355 the parts of an auto deal between them run every suite once" ok \
+  || check "#4355 the parts of an auto deal between them run every suite once" "ran: $ran_all"
+
+# ---------------------------------------------------------------------------
 # #3575: a part fails when a suite it ran cost more than half the wall limit every suite is stopped at.
 # ---------------------------------------------------------------------------
 # Two suites each took most of the 1,200 second limit on 2026-11-24 and were stopped there on a slow
@@ -560,6 +764,21 @@ else
   [ -z "$bad" ] \
     && check "#3406 the fan in is red when main's cold cost case was unmeasured too long, and only then" ok \
     || check "#3406 the fan in is red when main's cold cost case was unmeasured too long, and only then" "${bad# }"
+  # The second check over main's last runs (#3863): its red turns the fan in red as the streak's
+  # does, and where both are red both are said, so neither hides behind the other's exit.
+  bad=""
+  COLD_DRIFT=red COLD_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad 'red' passed;"
+  for cs in green unmeasured ""; do
+    COLD_DRIFT="$cs" COLD_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 || bad="$bad '$cs' failed;"
+  done
+  COLD_STREAK=red COLD_STREAK_WHY=why COLD_DRIFT=green COLD_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad a red streak passed beside a green second check;"
+  both="$(COLD_STREAK=red COLD_STREAK_WHY=the-streak-why COLD_DRIFT=red COLD_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" && bad="$bad both red passed;"
+  case "$both" in *the-streak-why*the-drift-why*) ;; *) bad="$bad with both red it said only: $(tr '\n' '|' <<< "$both" | cut -c1-300);" ;; esac
+  said="$(COLD_DRIFT=unmeasured COLD_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
+  case "$said" in *"::warning"*the-drift-why*) ;; *) bad="$bad an unmeasured second check is not a warning naming why;" ;; esac
+  [ -z "$bad" ] \
+    && check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" ok \
+    || check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" "${bad# }"
 fi
 deal_code="$(wf_job_block "$REAL" deal)"
 miss=""
@@ -572,6 +791,20 @@ for want in 'cold-streak:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cold-st
 done
 [ -z "$miss" ] && check "#3406 the deal job asks tools/ci-cold-cost-streak.sh on a push to main and hands its answer to the fan in" ok \
   || check "#3406 the deal job asks tools/ci-cold-cost-streak.sh on a push to main and hands its answer to the fan in" "${miss# }"
+# The second check's answer (#3863) takes the same road. The walk's exit status is handed to the
+# tool's settle mode, which words a walk that exited non zero or ran past its time and counts it;
+# the cases that run the step are below, with the cold reading's.
+miss=""
+for want in 'COLD_DRIFT:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cold-drift \}\}' 'COLD_DRIFT_WHY:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cold-drift-why \}\}'; do
+  grep -qE "$want" <<< "$venv" || miss="$miss the verdict has no $want;"
+done
+for want in 'cold-drift:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cold-drift \}\}' 'cold-drift-why:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cold-drift-why \}\}' \
+  'timeout 150 bash tools/ci-cold-cost-streak\.sh > "\$RUNNER_TEMP/cold-walk\.out"' \
+  'bash tools/ci-cold-cost-streak\.sh settle "\$RUNNER_TEMP/cold-walk\.out" "\$rc" > "\$RUNNER_TEMP/cold-streak\.out"'; do
+  grep -qE "$want" <<< "$deal_code" || miss="$miss the deal job has no $want;"
+done
+[ -z "$miss" ] && check "#3863 the deal job hands the second check's answer to the fan in, settled from the walk's answers and its exit status" ok \
+  || check "#3863 the deal job hands the second check's answer to the fan in, settled from the walk's answers and its exit status" "${miss# }"
 
 # The workflow: the parts' matrix comes from the deal job's own count, the part number reaches the
 # runner, and the job named `suite`, the check every merge reads (block-red-merge.sh and
@@ -596,6 +829,38 @@ grep -qE '^[[:space:]]+workflow_dispatch:' <<< "$triggers" \
 grep -qE 'HOOK_TESTS_DEAL:' <<< "$deal_job" \
   && check "#2463 the deal job deals with the runner itself" ok \
   || check "#2463 the deal job deals with the runner itself" "no HOOK_TESTS_DEAL in it"
+
+# #4355: the deal job deals by measured cost into as many parts as the target asks, up to the cap,
+# and the number of part jobs is read from the deal it made, never from a second setting.
+deal_setting(){ # deal_setting <name> -> its value in the deal job, comments stripped
+  awk -v k="$1" '{ l = $0; sub(/^[[:space:]]+/, "", l) } index(l, k ":") == 1 { v = substr(l, length(k) + 2); gsub(/[[:space:]]/, "", v); print v; exit }' <<< "$deal_job"
+}
+wf_target="$(deal_setting HOOK_TESTS_DEAL_PART_SECONDS)"; wf_cap="$(deal_setting HOOK_TESTS_DEAL_MAX_PARTS)"
+# Each read through the helper into a temporary, so a value that fails is still the one quoted.
+wf_target_n="$(whole_above_zero "$wf_target")" || wf_target_n=""
+wf_cap_n="$(whole_above_zero "$wf_cap")" || wf_cap_n=""
+{ [ "$(deal_setting HOOK_TESTS_DEAL)" = auto ] && [ -n "$wf_target_n" ] && [ -n "$wf_cap_n" ]; } \
+  && check "#4355 the deal job deals into parts worked out from the target ($wf_target s) up to the cap ($wf_cap)" ok \
+  || check "#4355 the deal job deals into parts worked out from the target up to the cap" "HOOK_TESTS_DEAL '$(deal_setting HOOK_TESTS_DEAL)', target '$wf_target', cap '$wf_cap'"
+# The cap is held under the one page of 100 the helpers read a run's jobs and artifacts in: a green
+# run uploads up to three artifacts per part (part-unmeasured, part-timings, part-cold-cost) and its
+# green-tree record, and merge-when-ready.sh looks for that record, and ci-cold-cost-streak.sh counts
+# part-unmeasured records against part jobs, in that one page. Each page size is read from the file.
+# The reads are the helper's of the run a reuse stood on ($from, in ut_follow_reuse) and the walk's of
+# each run that proved a tree ($run_id); a read of none is a page of 0, which fails.
+pages=""
+for fv in "$DIR/../payload/hooks/lib/merge-when-ready.sh|from" "$DIR/../tools/ci-cold-cost-streak.sh|run_id"; do
+  for what in jobs artifacts; do
+    pp="$(grep -oE "actions/runs/\\\$${fv#*|}/$what\\?per_page=[0-9]+" "${fv%|*}" | grep -oE '[0-9]+$' | sort -n)"
+    pp="${pp%%$'\n'*}"
+    pages="$pages ${pp:-0}"
+  done
+done
+least_page="$(tr ' ' '\n' <<< "$pages" | grep . | sort -n)"
+least_page="${least_page%%$'\n'*}"
+{ [ -n "$wf_cap_n" ] && [ "${least_page:-0}" -gt 0 ] && [ $(( wf_cap_n * 3 + 1 )) -le "$least_page" ]; } \
+  && check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read ($wf_cap parts, page $least_page)" ok \
+  || check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read" "cap '$wf_cap', pages read:$pages"
 
 # ---------------------------------------------------------------------------
 # #2690: a pull request run whose exact tree already passed reuses that run instead of running again,
@@ -730,6 +995,35 @@ else
     || check "#2690 a reuse helper that fails is a full run, whatever it printed" "output: $(tr '\n' ' ' <<< "$ro")"
 fi
 
+# The deal step, RUN with a runner that deals three parts: the matrix is the deal's own parts, the
+# summary page carries what the deal said, a deal past the cap is refused, and a run whose tree
+# already passed starts one part job, which says so.
+dbody="$(deal_step_body "$REAL" "Deal the suites into parts by what they measured")"
+if [ -z "$dbody" ]; then
+  check "#4355 the deal step was found to run" "no run body under 'Deal the suites into parts by what they measured'"
+else
+  DS="$TMPROOT/deal-step"; mkdir -p "$DS/payload/hooks" "$DS/tmp"
+  deal_step(){ # deal_step <parts the stub deals> <reused run, or empty> -> output in dso, summary in dss, exit in dsrc
+    printf '#!/usr/bin/env bash\nfor i in $(seq 1 %s); do printf "%%s\\tt/test-%%s.sh\\t5\\tmeasured\\n" "$i" "$i"; done\necho "run-all-tests: dealt %s suite(s) into %s part(s), as a stand in" >&2\n' "$1" "$1" "$1" > "$DS/payload/hooks/run-all-tests.sh"
+    : > "$DS/out"; : > "$DS/summary"
+    (cd "$DS" && GITHUB_OUTPUT="$DS/out" GITHUB_STEP_SUMMARY="$DS/summary" RUNNER_TEMP="$DS/tmp" HOOK_TESTS_DEAL=auto \
+      HOOK_TESTS_DEAL_PART_SECONDS=100 HOOK_TESTS_DEAL_MAX_PARTS=4 REUSED_RUN="$2" bash -e -o pipefail -c "$dbody" > "$DS/log" 2>&1); dsrc=$?
+    dso="$(cat "$DS/out")"; dss="$(cat "$DS/summary")"
+  }
+  deal_step 3 ""
+  { [ "$dsrc" -eq 0 ] && grep -qx 'count=3' <<< "$dso" && grep -qx 'parts=\[1,2,3\]' <<< "$dso" && grep -q 'dealt 3 suite(s) into 3 part(s)' <<< "$dss"; } \
+    && check "#4355 the deal step starts one part job per part the deal made, and puts what it said on the summary page" ok \
+    || check "#4355 the deal step starts one part job per part the deal made, and puts what it said on the summary page" "rc=$dsrc, output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200), summary: $dss"
+  deal_step 5 ""
+  { [ "$dsrc" -ne 0 ] && ! grep -q '^parts=' <<< "$dso"; } \
+    && check "#4355 a deal into more parts than the cap starts no part job" ok \
+    || check "#4355 a deal into more parts than the cap starts no part job" "rc=$dsrc, output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200)"
+  deal_step 3 41
+  { [ "$dsrc" -eq 0 ] && grep -qx 'count=1' <<< "$dso" && grep -qx 'parts=\[1\]' <<< "$dso" && grep -q 'run 41' "$DS/log"; } \
+    && check "#4355 a run whose tree already passed starts one part job, and says which run it stands on" ok \
+    || check "#4355 a run whose tree already passed starts one part job, and says which run it stands on" "rc=$dsrc, output: $(tr '\n' ' ' <<< "$dso" | cut -c1-200)"
+fi
+
 # A FULL green run records the tree it proved, last in the fan in so only a run whose every step
 # passed can upload it, and never from a run that itself reused (no chains of reuse).
 suite_steps="$(steps_of "$REAL" suite)"
@@ -768,6 +1062,25 @@ step_run_body(){ # step_run_body <workflow> <job> <step name> -> its run: body, 
     s && inrun { match($0, /^[[:space:]]*/); if ($0 !~ /^[[:space:]]*$/ && RLENGTH <= ind) { s = 0; inrun = 0; next } print substr($0, ind + 3) }
   ' <<< "$job"
 }
+# #4355: how long each job of a full run waited for a runner is said on the run's summary page, by
+# tools/ci-queue-wait.sh (tested in tools/test-ci-queue-wait.sh), from this attempt's jobs. It reads
+# the Actions API, so the fan in alone is granted actions: read, and it reports only: it continues on
+# an error, so GitHub's queue can never turn a run red.
+qw="$(step_lines "$REAL" suite "How long each job waited for a runner")"
+qbody="$(step_run_body "$REAL" suite "How long each job waited for a runner")"
+fanin_perms="$(wf_job_block "$REAL" suite | awk '/^    permissions:/ { s = 1; next } s && /^    [a-z-]+:/ { s = 0 } s')"
+miss=""
+grep -qE "if:.*$REUSED == ''" <<< "$qw" || miss="$miss it runs on a reuse too;"
+grep -qE 'continue-on-error:[[:space:]]*true' <<< "$qw" || miss="$miss it can fail the run;"
+grep -qE 'GH_TOKEN:[[:space:]]*\$\{\{ github\.token \}\}' <<< "$qw" || miss="$miss no token;"
+grep -qE 'actions/runs/\$RUN_ID/attempts/\$RUN_ATTEMPT/jobs\?per_page=100' <<< "$qbody" || miss="$miss it does not read this attempt's jobs;"
+grep -qE 'bash tools/ci-queue-wait\.sh' <<< "$qbody" || miss="$miss it does not run the tool;"
+grep -qE 'GITHUB_STEP_SUMMARY' <<< "$qbody" || miss="$miss nothing reaches the summary page;"
+grep -qE 'actions:[[:space:]]*read' <<< "$fanin_perms" || miss="$miss the fan in may not read the Actions API;"
+[ -z "$miss" ] \
+  && check "#4355 the fan in says on the summary page how long each job of a full run waited for a runner, and can never fail for it" ok \
+  || check "#4355 the fan in says on the summary page how long each job of a full run waited for a runner, and can never fail for it" "${miss# }"
+
 UPLOAD_STEP="Hand what this part did not test to the suite job"
 FETCH_STEP="Fetch what each part did not test"
 RESTORE_STEP="Restore what main's last run did not test"
@@ -811,6 +1124,165 @@ untested_wiring(){ # untested_wiring <workflow> -> ok, or each thing missing
     || out="$out the fan in runs the tool with no checkout before it;"
   [ -z "$out" ] && echo ok || echo "${out# }"
 }
+# THE COLD COST READING EACH PART KEEPS (#3863). tools/ci-cold-cost-streak.sh holds the cold cost
+# case over main's last nine runs, and a run's reading is in its part's log and nowhere else. So the
+# part that ran the drafts gate's suite keeps that one line and hands it on as part-cold-cost-<part>,
+# kept as long as the green record of the tree. The step's own script is run here on a log holding
+# the note and on one without it: a part with no note must hand on nothing, never an empty record.
+COLD_KEEP_STEP="Keep this part's cold cost reading"
+COLD_UPLOAD_STEP="Hand this part's cold cost reading to the check over main's last runs"
+cold_kept(){ # cold_kept <workflow> -> ok, or each thing missing
+  local out="" keep up body d s
+  keep="$(step_lines "$1" parts "$COLD_KEEP_STEP")"; up="$(step_lines "$1" parts "$COLD_UPLOAD_STEP")"
+  [ -n "$keep" ] || out="$out no part step keeps the cold reading;"
+  if [ -z "$up" ]; then out="$out no part step hands the cold reading on;"
+  else
+    grep -qE 'name:[[:space:]]*part-cold-cost-\$\{\{ matrix\.part \}\}' <<< "$up" && grep -qE 'path:[[:space:]]*\$\{\{ runner\.temp \}\}/cold-cost\.txt' <<< "$up" \
+      || out="$out the upload is not part-cold-cost-<part> of the kept line;"
+    grep -qE 'retention-days:[[:space:]]*7[[:space:]]*$' <<< "$up" || out="$out the reading is not kept the 7 days the tree's green record is;"
+    grep -qE 'if-no-files-found:[[:space:]]*ignore' <<< "$up" || out="$out a part with no reading does not pass over the upload quietly;"
+  fi
+  for s in "$keep" "$up"; do
+    [ -z "$s" ] && continue
+    grep -qE 'continue-on-error:[[:space:]]*true' <<< "$s" || out="$out a step of it can turn the part red;"
+    grep -qF "needs.deal.outputs.reused-run == ''" <<< "$s" || out="$out a step of it runs where no suite ran;"
+  done
+  body="$(step_run_body "$1" parts "$COLD_KEEP_STEP")"
+  if [ -n "$body" ]; then
+    d="$TMPROOT/cold-kept"; rm -rf "$d"; mkdir -p "$d/with" "$d/without"
+    printf '%s\n' "PASS test-a.sh" \
+      "          note: drafts gate on Linux, bash tests/test-claude-sync.sh from an empty cache: at 68.4 (10.66 s of processor time, unit 0.156 s, ceiling 80.0, samples 68.4) (#3167)" \
+      "          note: drafts gate phases on Linux, bash tests/test-claude-sync.sh cold (#3170): 6.884 s" > "$d/with/run-all-tests.log"
+    printf '%s\n' "PASS test-a.sh" "          note: drafts gate phases on Linux, bash tests/test-claude-sync.sh cold (#3170): 6.884 s" > "$d/without/run-all-tests.log"
+    RUNNER_TEMP="$d/with" bash -e -c "$body" > /dev/null 2>&1 || out="$out the keep step failed on a log holding the note;"
+    [ "$(cat "$d/with/cold-cost.txt" 2>/dev/null)" = "$(sed -n 2p "$d/with/run-all-tests.log")" ] \
+      || out="$out from a log holding the note it kept '$(head -c 200 "$d/with/cold-cost.txt" 2>&1)';"
+    RUNNER_TEMP="$d/without" bash -e -c "$body" > /dev/null 2>&1 || out="$out the keep step failed on a log without the note;"
+    [ ! -e "$d/without/cold-cost.txt" ] || out="$out from a log without the note it still left a record;"
+  else
+    [ -z "$keep" ] || out="$out the keep step has no run: | script to try;"
+  fi
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+r="$(cold_kept "$REAL")"
+[ "$r" = ok ] \
+  && check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" ok \
+  || check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" "$r"
+
+# THE SECOND CHECK, UNANSWERED TOO LONG (#3863). An unmeasured second answer leaves main green, so
+# the deal job counts the pushes to main in a row that had one, in a file the cache carries from
+# push to push, and the tool's settle mode answers red at its DRIFT_UNANSWERED setting. Held here:
+# the three steps are wired to one folder, in order, and the step's own script, run push after push
+# with a walk its clock stopped, goes red at the setting and not one push before.
+COLD_STEP="Was main's cold cost case measured lately"
+COLD_FETCH_STEP="Fetch how many pushes in a row the second cold cost check went unanswered"
+COLD_SAVE_STEP="Keep that count for the next push to main"
+cold_count_wiring(){ # cold_count_wiring <workflow> -> ok, or each thing missing
+  local out="" fetch save run s order
+  fetch="$(step_lines "$1" deal "$COLD_FETCH_STEP")"; save="$(step_lines "$1" deal "$COLD_SAVE_STEP")"; run="$(step_lines "$1" deal "$COLD_STEP")"
+  [ -n "$fetch" ] || out="$out no deal step fetches the count;"
+  [ -n "$save" ] || out="$out no deal step keeps the count;"
+  for s in "$fetch" "$save"; do
+    [ -z "$s" ] && continue
+    grep -qE 'continue-on-error:[[:space:]]*true' <<< "$s" || out="$out a cache step of the count can fail the deal job;"
+    grep -qF "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" <<< "$s" || out="$out a cache step of the count runs where the check does not;"
+    grep -qE 'path:[[:space:]]*~/\.cache/claude-config-cold-drift[[:space:]]*$' <<< "$s" || out="$out a cache step of the count names another folder;"
+  done
+  if [ -n "$fetch" ]; then
+    grep -qE 'uses:[[:space:]]*actions/cache/restore@' <<< "$fetch" && grep -qE 'restore-keys:[[:space:]]*claude-config-cold-drift-main-[[:space:]]*$' <<< "$fetch" \
+      || out="$out the fetch does not take the newest count main saved;"
+  fi
+  if [ -n "$save" ]; then
+    grep -qE 'uses:[[:space:]]*actions/cache/save@' <<< "$save" && grep -qE 'key:[[:space:]]*claude-config-cold-drift-main-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}[[:space:]]*$' <<< "$save" \
+      || out="$out the count is not saved under a key of its own run and attempt;"
+  fi
+  # shellcheck disable=SC2016
+  grep -qF 'STREAK_RECORD="$HOME/.cache/claude-config-cold-drift/unanswered.txt"' <<< "$run" || out="$out the step counts into a file the cache does not carry;"
+  # The deal job's steps by name, in order: the three must stand together, fetch, check, keep.
+  order="$(wf_job_block "$1" deal | sed -n 's/^      - name:[[:space:]]*//p' | grep -xF -A 2 -e "$COLD_FETCH_STEP" | tr '\n' '|')"
+  [ "$order" = "$COLD_FETCH_STEP|$COLD_STEP|$COLD_SAVE_STEP|" ] \
+    || out="$out the count is not fetched just before the check and kept just after it (from the fetch on, the steps are: $order);"
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+r="$(cold_count_wiring "$REAL")"
+[ "$r" = ok ] \
+  && check "#3863 the deal job fetches the count of unanswered pushes before the check and keeps it straight after, in one folder, and neither cache step can fail the job" ok \
+  || check "#3863 the deal job fetches the count of unanswered pushes before the check and keeps it straight after, in one folder, and neither cache step can fail the job" "$r"
+# The control: the same workflow with the step that keeps the count gone, which must be named.
+awk -v drop="$COLD_SAVE_STEP" '/^      - / { s = 0 } /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == drop) } !s' "$REAL" > "$TMPROOT/no-count-kept.yml"
+r="$(cold_count_wiring "$TMPROOT/no-count-kept.yml")"
+case "$r" in
+  "no deal step keeps the count;"*) check "#3863 a workflow that never keeps the count is refused, naming it" ok ;;
+  *) check "#3863 a workflow that never keeps the count is refused, naming it" "got: $r" ;;
+esac
+
+# The step's own script, as a push to main runs it: in a folder standing for the checkout, with the
+# real tool, a throwaway home for the folder the cache carries, and a `timeout` that stands for the
+# runner's. cold_push <name> <home> <the folder holding that timeout> [<checkout>]: one push; prints
+# what the step wrote to GITHUB_OUTPUT, then "exit <the step's code>".
+cold_body="$(step_run_body "$REAL" deal "$COLD_STEP")"
+COLD_TOOL="$DIR/../tools/ci-cold-cost-streak.sh"
+COLD_MAX="$(sed -n 's/^DRIFT_UNANSWERED=\([0-9][0-9]*\)$/\1/p' "$COLD_TOOL")"
+CP="$TMPROOT/cold-push"; mkdir -p "$CP/checkout/tools" "$CP/broken/tools" "$CP/past" "$CP/runs" "$CP/rt"
+cp "$COLD_TOOL" "$DIR/../tools/gate-cost-rows.py" "$CP/checkout/tools/"
+printf '#!/usr/bin/env bash\nexit 124\n' > "$CP/past/timeout"
+printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$CP/runs/timeout"
+printf '#!/usr/bin/env bash\n[ "${1:-}" = settle ] && exit 3\nexit 0\n' > "$CP/broken/tools/ci-cold-cost-streak.sh"
+chmod +x "$CP/past/timeout" "$CP/runs/timeout"
+cold_push(){
+  local rc
+  : > "$CP/out-$1"
+  ( cd "${4:-$CP/checkout}" && HOME="$2" RUNNER_TEMP="$CP/rt" GITHUB_OUTPUT="$CP/out-$1" PATH="$3:$PATH" STREAK_REPO="" bash -e -c "$cold_body" > /dev/null 2> "$CP/err-$1" ); rc=$?
+  cat "$CP/out-$1"; echo "exit $rc"
+}
+if [ -z "$cold_body" ] || ! [[ "$COLD_MAX" =~ ^[0-9]+$ ]] || [ "$COLD_MAX" -lt 2 ]; then
+  check "#3863 the step's script and the tool's setting can be read, so the count can be driven" "the step's script is $(grep -c . <<< "$cold_body") line(s) and the tool's DRIFT_UNANSWERED read as '$COLD_MAX'"
+else
+  bad=""; k=0
+  while [ "$k" -lt $((COLD_MAX - 1)) ]; do
+    k=$((k + 1))
+    got="$(cold_push past "$CP/home-past" "$CP/past")"
+    case "$got" in
+      "cold-streak=unmeasured"$'\n'"cold-streak-why=the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124)"*$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why=the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124)"*" That is $k push(es) to main in a row"*$'\n'"exit 0") ;;
+      *) bad="$bad push $k: $(tr '\n' '|' <<< "$got" | cut -c1-400);" ;;
+    esac
+  done
+  [ -z "$bad" ] \
+    && check "#3863 a walk the step's clock stopped is an unmeasured answer on each push up to one short of the setting, counted in the folder the cache carries" ok \
+    || check "#3863 a walk the step's clock stopped is an unmeasured answer on each push up to one short of the setting, counted in the folder the cache carries" "${bad# }"
+  got="$(cold_push past "$CP/home-past" "$CP/past")"
+  case "$got" in
+    "cold-streak=unmeasured"$'\n'*$'\n'"cold-drift=red"$'\n'"cold-drift-why=this check has given no green or red answer on $COLD_MAX pushes to main in a row"*"ran past the seconds the workflow gives it and was stopped (exit 124)"*$'\n'"exit 0")
+      check "#3863 and on the push that reaches the setting the step hands the fan in a red second answer, saying the walk ran past its seconds" ok ;;
+    *) check "#3863 and on the push that reaches the setting the step hands the fan in a red second answer, saying the walk ran past its seconds" "$(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+  esac
+  [ "$(sed -n 's/^unanswered-in-a-row=//p' "$CP/home-past/.cache/claude-config-cold-drift/unanswered.txt" 2> /dev/null)" = "$COLD_MAX" ] \
+    && check "#3863 the count is left in the folder the cache step saves" ok \
+    || check "#3863 the count is left in the folder the cache step saves" "the folder holds: $(ls "$CP/home-past/.cache/claude-config-cold-drift" 2>&1 | tr '\n' ' ')"
+  # A cache that handed nothing back: the folder is not there, and the count starts again.
+  rm -rf "$CP/home-past/.cache"
+  got="$(cold_push past "$CP/home-past" "$CP/past")"
+  case "$got" in
+    *$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why="*" That is 1 push(es) to main in a row"*"Nothing was kept from an earlier push"*$'\n'"exit 0")
+      check "#3863 where the cache handed back nothing the step starts the count at one and says nothing was kept" ok ;;
+    *) check "#3863 where the cache handed back nothing the step starts the count at one and says nothing was kept" "$(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+  esac
+  # A walk that ran and answered unmeasured (no repository is named here) is counted the same way.
+  cold_push runs "$CP/home-runs" "$CP/runs" > /dev/null
+  got="$(cold_push runs "$CP/home-runs" "$CP/runs")"
+  case "$got" in
+    "cold-streak=unmeasured"$'\n'"cold-streak-why=no repository was named"*$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why=no repository was named"*" That is 2 push(es) to main in a row"*$'\n'"exit 0")
+      check "#3863 a walk that ran and answered unmeasured is counted through the same step" ok ;;
+    *) check "#3863 a walk that ran and answered unmeasured is counted through the same step" "$(tr '\n' '|' <<< "$got" | cut -c1-500) stderr: $(tr '\n' '|' < "$CP/err-runs" | cut -c1-300)" ;;
+  esac
+  # The count itself failing: nothing counted this push, so the answer is red at once, in words.
+  got="$(cold_push broken "$CP/home-broken" "$CP/runs" "$CP/broken")"
+  case "$got" in
+    "cold-streak=unmeasured"$'\n'"cold-streak-why=the count of main's unanswered pushes itself exited 3 after a walk that exited 0"*$'\n'"cold-drift=red"$'\n'"cold-drift-why=the count of main's unanswered pushes itself exited 3 after a walk that exited 0, so this push was not counted"*$'\n'"exit 0")
+      check "#3863 a count that itself exits non zero is a red second answer at once, naming both exits, and the step still passes" ok ;;
+    *) check "#3863 a count that itself exits non zero is a red second answer at once, naming both exits, and the step still passes" "$(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+  esac
+fi
 r="$(untested_wiring "$REAL")"
 [ "$r" = ok ] \
   && check "#3312 every part records and hands on what it did not test, and the fan in says it, reporting only" ok \
@@ -961,6 +1433,129 @@ r="$(flaky_kept "$TMPROOT/flaky-green.yml")"
 r="$(flaky_kept "$REAL")"
 [ "$r" = ok ] && check "#3170 the real parts job keeps a flaky suite's first output as a download for 14 days at most" ok \
   || check "#3170 the real parts job keeps a flaky suite's first output as a download for 14 days at most" "$r"
+
+# ---------------------------------------------------------------------------
+# #3981: the account limits app is built and its Swift tests run on a Mac runner, for the pull
+# requests that can break them and for no others.
+# ---------------------------------------------------------------------------
+# tests.yml runs on Linux, where tests/test-account-limits-app.sh can only name the Swift tests
+# unmeasured, so this workflow is the one place GitHub runs them. block-red-merge.sh and
+# merge-when-ready.sh wait for every check a pull request HAS and for none by name, so a workflow
+# its paths alone start gates exactly the pull requests that touch them. Any trigger besides
+# pull_request would put its runs on commits no merge reads them for.
+APPWF="$WORKFLOWS/account-limits-app.yml"
+APP_STEP="The Swift tests, run and counted"
+app_triggers="$(code_of "$APPWF" 2>/dev/null | awk '/^on:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s')"
+r="$(sed -n 's/^  \([A-Za-z_]*\):.*$/\1/p' <<< "$app_triggers" | sort | tr '\n' ' ')"
+[ "$r" = "pull_request " ] \
+  && check "#3981 the app workflow runs on pull requests and on nothing else" ok \
+  || check "#3981 the app workflow runs on pull requests and on nothing else" "its triggers are: '$r'"
+# What starts it: the app, the helper the app starts, the fixtures its Swift tests decode, the two
+# suites it runs, and itself. A path left out is a change that can break the Swift tests with no
+# run to say so, and a skipped job reads as a passing one.
+app_paths="$(sed -n "s/^      - '\\(.*\\)'[[:space:]]*\$/\\1/p" <<< "$app_triggers" | sort)"
+want_paths="$(printf '%s\n' '.github/workflows/account-limits-app.yml' 'apps/account-limits/**' 'payload/mods/account-room/**' \
+  'tests/fixtures/account-limits-board/**' 'tests/test-account-limits-app-scan.sh' 'tests/test-account-limits-app.sh' | sort)"
+[ "$app_paths" = "$want_paths" ] \
+  && check "#3981 the app workflow starts on the app, its helper, its fixtures, its two suites and itself" ok \
+  || check "#3981 the app workflow starts on the app, its helper, its fixtures, its two suites and itself" "its paths are: $(tr '\n' ' ' <<< "$app_paths")"
+# The fixtures entry is held to what the app's own sources name, in both directions, so a second
+# fixtures folder the Swift tests come to read cannot stay out of the filter.
+named_fixtures="$(grep -rhoE 'tests/fixtures/[A-Za-z0-9_-]+' "$DIR/../apps/account-limits" 2>/dev/null | sort -u)"
+filter_fixtures="$(sed -n 's|^\(tests/fixtures/[A-Za-z0-9_-]*\)/\*\*$|\1|p' <<< "$app_paths" | sort -u)"
+[ -n "$named_fixtures" ] && [ "$named_fixtures" = "$filter_fixtures" ] \
+  && check "#3981 the fixtures the app's sources name are the fixtures that start the app workflow" ok \
+  || check "#3981 the fixtures the app's sources name are the fixtures that start the app workflow" "the sources name '$(tr '\n' ' ' <<< "$named_fixtures")', the filter '$(tr '\n' ' ' <<< "$filter_fixtures")'"
+
+# The step that judges the Swift tests, RUN with each thing the suite can say. On a Mac runner the
+# suite leaving them unmeasured, or printing no count of them, is a failure of the job: a green
+# there would say the tests passed when none ran.
+app_body="$(step_run_body "$APPWF" app "$APP_STEP" 2>/dev/null)"
+if [ -z "$app_body" ]; then
+  check "#3981 the step that judges the Swift tests was found to run" "no run body under '$APP_STEP' in ${APPWF##*/}"
+else
+  AS="$TMPROOT/app-step"; mkdir -p "$AS/tests" "$AS/rt"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$STUB_SAYS"\nexit "$STUB_RC"\n' > "$AS/tests/test-account-limits-app.sh"
+  app_step(){ # app_step <what the suite prints> <the suite's exit code> -> sets app_out and app_rc
+    app_out="$(cd "$AS" && STUB_SAYS="$1" STUB_RC="$2" RUNNER_TEMP="$AS/rt" bash -e -c "$app_body" 2>&1)"; app_rc=$?
+  }
+  app_step "$(printf 'Swift tests: 55 passed, 0 failed\nSUITE-RESULT passed=9 failed=0')" 0
+  { [ "$app_rc" -eq 0 ] && grep -q '^Swift tests: 55 passed, 0 failed$' <<< "$app_out"; } \
+    && check "#3981 the step is green when the suite passed and counted its Swift tests, and shows what it said" ok \
+    || check "#3981 the step is green when the suite passed and counted its Swift tests, and shows what it said" "rc=$app_rc: $(tail -3 <<< "$app_out" | tr '\n' ' ')"
+  app_step "$(printf 'SUITE-PART-UNMEASURED the Swift tests: there is no working Xcode at /nowhere\nSUITE-RESULT passed=2 failed=0')" 0
+  { [ "$app_rc" -ne 0 ] && grep -q 'left the Swift tests unmeasured' <<< "$app_out"; } \
+    && check "#3981 the step is red when the suite left the Swift tests unmeasured, though the suite itself passed" ok \
+    || check "#3981 the step is red when the suite left the Swift tests unmeasured, though the suite itself passed" "rc=$app_rc: $(tail -3 <<< "$app_out" | tr '\n' ' ')"
+  app_step "$(printf 'SUITE-DEADLINE-UNMEASURED stopped at its 1200s wall clock\n')" 0
+  { [ "$app_rc" -ne 0 ] && grep -q 'left the Swift tests unmeasured' <<< "$app_out"; } \
+    && check "#3981 the step is red when the suite was stopped at its wall clock as unmeasured" ok \
+    || check "#3981 the step is red when the suite was stopped at its wall clock as unmeasured" "rc=$app_rc: $(tail -3 <<< "$app_out" | tr '\n' ' ')"
+  app_step "SUITE-RESULT passed=2 failed=0" 0
+  { [ "$app_rc" -ne 0 ] && grep -q 'no count of the Swift tests' <<< "$app_out"; } \
+    && check "#3981 the step is red when the suite passed but printed no count of the Swift tests" ok \
+    || check "#3981 the step is red when the suite passed but printed no count of the Swift tests" "rc=$app_rc: $(tail -3 <<< "$app_out" | tr '\n' ' ')"
+  app_step "$(printf 'FAIL: no Swift test failed\nSwift tests: 54 passed, 1 failed\nSUITE-RESULT passed=8 failed=1')" 1
+  { [ "$app_rc" -ne 0 ] && grep -q '^Swift tests: 54 passed, 1 failed$' <<< "$app_out"; } \
+    && check "#3981 the step is red when the suite failed, and still shows what it said" ok \
+    || check "#3981 the step is red when the suite failed, and still shows what it said" "rc=$app_rc: $(tail -3 <<< "$app_out" | tr '\n' ' ')"
+fi
+# The count line the step looks for is the one the suite prints, read from the suite itself, so a
+# reworded line there fails here on any machine and not only on the Mac runner.
+grep -qF 'echo "Swift tests: $passed passed, $failed failed"' "$DIR/test-account-limits-app.sh" \
+  && check "#3981 the app suite prints the count line the step reads" ok \
+  || check "#3981 the app suite prints the count line the step reads" "tests/test-account-limits-app.sh no longer echoes 'Swift tests: N passed, N failed'"
+# A build that fails on the runner is read only from what the suite prints, so a failed xcodebuild
+# must show its errors even when the result bundle holds counts that are all zero, as it does when
+# the test bundle never compiled. The app suite runs here against stand ins for uname, xcodebuild and
+# xcrun that start nothing. The stub's log is longer than the tail the suite prints, so its error
+# line is seen once, from the distinct list, and its last line from the log's end.
+SB="$TMPROOT/app-suite-stubs"; mkdir -p "$SB"
+printf '#!/usr/bin/env bash\necho Darwin\n' > "$SB/uname"
+cat > "$SB/xcodebuild" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in
+  *" -version "*) echo "Xcode 0.0"; exit 0 ;;
+  *" -configuration Debug "*)
+    printf '    PRODUCT_BUNDLE_IDENTIFIER = stub.app.debug\n    ACCOUNT_LIMITS_RUNS_LOOKUPS = NO\n'; exit 0 ;;
+  *" -configuration Release "*)
+    printf '    PRODUCT_BUNDLE_IDENTIFIER = stub.app\n    ACCOUNT_LIMITS_RUNS_LOOKUPS = YES\n'; exit 0 ;;
+  *" test "*)
+    printf 'Stub.swift:3:9: error: the stub test bundle did not compile\nStub.swift:3:9: error: the stub test bundle did not compile\n'
+    for i in $(seq 1 25); do echo "stub log line $i"; done
+    echo "The stub log ends here"; exit 65 ;;
+esac
+exit 1
+STUB
+cat > "$SB/xcrun" <<'STUB'
+#!/usr/bin/env bash
+echo '{"failedTests":0,"finishTime":1,"passedTests":0,"result":"Failed"}'
+STUB
+chmod +x "$SB/uname" "$SB/xcodebuild" "$SB/xcrun"
+suite_out="$(PATH="$SB:$PATH" ACCOUNT_LIMITS_DERIVED_DATA="$TMPROOT/app-suite-dd" bash "$DIR/test-account-limits-app.sh" 2>&1)"; suite_rc=$?
+{ [ "$suite_rc" -ne 0 ] && [ "$(grep -c 'error: the stub test bundle did not compile' <<< "$suite_out")" = 1 ] \
+    && grep -q '^The stub log ends here$' <<< "$suite_out"; } \
+  && check "#4165 the app suite prints a failed build's distinct errors and the log's end, though the bundle counted zero" ok \
+  || check "#4165 the app suite prints a failed build's distinct errors and the log's end, though the bundle counted zero" "rc=$suite_rc: $(tail -6 <<< "$suite_out" | tr '\n' ' ')"
+app_job="$(wf_job_block "$APPWF" app 2>/dev/null)"
+grep -qE -- '-configuration Release .*CODE_SIGNING_ALLOWED=NO build|CODE_SIGNING_ALLOWED=NO .*-configuration Release' <<< "$(tr '\n' ' ' <<< "$app_job")" \
+  && check "#3981 the job builds the app in Release with signing off" ok \
+  || check "#3981 the job builds the app in Release with signing off" "no Release build with CODE_SIGNING_ALLOWED=NO in the app job"
+# The step is cut off later than the suite stops itself, so the suite's own message, which says
+# where it hung, is the one that reaches the log. The suite's limit is read from where it is set.
+app_step_min="$(step_lines "$APPWF" app "$APP_STEP" 2>/dev/null | sed -n 's/^[[:space:]]*timeout-minutes:[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' | sed -n 1p)"
+suite_wall="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$DIR/../payload/hooks/lib/suite-deadline.sh")"
+{ [ -n "$app_step_min" ] && [ -n "$suite_wall" ] && [ $((app_step_min * 60)) -gt "$suite_wall" ]; } \
+  && check "#3981 the step that runs the Swift tests outlasts the suite's own wall clock" ok \
+  || check "#3981 the step that runs the Swift tests outlasts the suite's own wall clock" "the step's limit is '${app_step_min}' minutes and the suite's wall clock '${suite_wall}' seconds"
+grep -qF 'bash tests/test-account-limits-app-scan.sh' <<< "$app_job" \
+  && check "#3981 the job runs the scan of the app folder too" ok \
+  || check "#3981 the job runs the scan of the app folder too" "the app job does not run tests/test-account-limits-app-scan.sh"
+# The Xcode is named by its version for the reason the image is: the image's default Xcode moves on
+# a date GitHub chooses, and a compiler that changed underneath is a red with no commit to blame.
+grep -qE '^[[:space:]]+DEVELOPER_DIR:[[:space:]]*/Applications/Xcode_[0-9][0-9.]*\.app/Contents/Developer[[:space:]]*$' <<< "$app_job" \
+  && check "#3981 the job names its Xcode by version, never the image's default" ok \
+  || check "#3981 the job names its Xcode by version, never the image's default" "no DEVELOPER_DIR naming /Applications/Xcode_<version>.app in the app job"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

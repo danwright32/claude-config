@@ -1,0 +1,260 @@
+#!/bin/bash
+# The bigger is better guard's record files (claude-config#4178), written, read and rotated by a REAL
+# /bin/sh on throwaway folders, with the folder rule and every shell call imported from
+# payload/mods/bigger-is-better/hooks/records.ts itself, never a copy. The mod's own tests run with no
+# shell, so they answer for these calls with a fake (tests/world.ts); this suite holds the calls to
+# what that fake assumes, and measures where the writes LAND rather than trusting the variable that
+# is meant to move them (L322, L528).
+#   - With CLAUDE_BIGGER_IS_BETTER_DIR's value handed in, every line lands in that folder and nothing
+#     is made under HOME; with none, the lines land in HOME's .claude-bigger-is-better; a value that
+#     is no absolute path gives no folder at all.
+#   - An append adds a line and never replaces the file, and a decisions file that cannot be written
+#     does not stop the errors file being written by its own call (L561).
+#   - The read hands back every line as it was written and changes nothing, reads a file not there
+#     yet as nothing, and fails on one it cannot read.
+#   - The rotation moves an events file over the bound aside whole, leaves one at or under the bound,
+#     never touches the decisions or errors file however big, and a name already taken or a rename
+#     that fails leaves the events file where it was, byte for byte.
+set -u
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$DIR/.." && pwd)"
+. "$ROOT/payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+pass=0; fail=0
+check(){   # $1 = name  $2 = "ok" or the evidence of failure
+  if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: $2"; fi
+}
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "FAIL: node is not installed, so the bigger is better guard's record calls could not be run"
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
+trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
+EXPECTED=15
+
+cat >"$TMP/run.mjs" <<'JS'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, chmodSync } from 'node:fs'
+const [recordsPath, base] = process.argv.slice(2)
+const R = await import(recordsPath)
+const { DECISIONS, EVENTS, ERRORS, ROTATE_BYTES, ROTATE_SCRIPT, appendArgv, lineOf, linesIn, readArgv, recordFolder, rotateArgv } = R
+const say = (name, ok, evidence) => console.log(ok ? `PASS\t${name}` : `FAIL\t${name}\t${evidence}`)
+const unmeasured = (name, why) => console.log(`UNMEASURED\t${name}\t${why}`)
+let n = 0
+let k = 0
+const home = () => {
+  const h = `${base}/h${k++}`
+  mkdirSync(h, { recursive: true })
+  return h
+}
+const run = (argv, input) => spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', ...(input === undefined ? {} : { input }) })
+// One line appended as the mod appends it: the folder from recordFolder, the call from appendArgv.
+const append = (h, set, file, rest) => {
+  const f = recordFolder(h, set)
+  if ('why' in f) return { why: f.why }
+  return { dir: f.dir, r: run(appendArgv(f.dir, file), JSON.stringify(lineOf('offered', Date.UTC(2026, 11, 2, 15, 0, 0), 's1', false, rest)) + '\n') }
+}
+// The rotation with a bound a test can reach without writing megabytes; the last check runs the mod's own.
+const rotate = (dir, stamp, max) => run(['/bin/sh', '-c', ROTATE_SCRIPT, 'bigger-is-better', dir, stamp, String(max)])
+// A file that is not there reads as a marker, and a line that is no JSON stays in the list as one,
+// so the check reading it fails by its own name with evidence, where a throw would end the run and
+// lose every verdict.
+const text = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '(no such file)')
+const lines = (file) => text(file).split('\n').filter(Boolean).map(l => {
+  try {
+    return JSON.parse(l)
+  } catch {
+    return { notJson: l.slice(0, 40) }
+  }
+})
+const tree = (d) => (existsSync(d) ? readdirSync(d, { recursive: true }).map(String).sort().join(',') : '(none)')
+const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
+
+// ---- Where the writes land ----
+{
+  n++
+  const h = home()
+  const proof = `${base}/proof${k}`
+  const files = [DECISIONS, EVENTS, ERRORS].map(file => append(h, proof, file, { offer: 'o1' }))
+  const landed = tree(proof)
+  const underHome = tree(h)
+  say('with the variable set, every line lands in the folder it names and nothing is made under HOME', files.every(f => f.r?.status === 0) && landed === 'decisions.jsonl,errors.jsonl,events.jsonl' && underHome === '', `landed=${landed} underHome=${underHome} status=${files.map(f => f.r?.status)}`)
+}
+{
+  n++
+  const h = home()
+  const a = append(h, undefined, DECISIONS, { offer: 'o1' })
+  const b = append(h, '', EVENTS, { offer: 'o1' })
+  const landed = tree(h)
+  say('with the variable unset or empty, the lines land in the folder beside ~/.claude', a.r?.status === 0 && b.r?.status === 0 && landed === '.claude-bigger-is-better,.claude-bigger-is-better/decisions.jsonl,.claude-bigger-is-better/events.jsonl', `landed=${landed}`)
+}
+{
+  n++
+  const h = home()
+  const a = append(h, 'proof-run', DECISIONS, { offer: 'o1' })
+  const b = append(h, '~/proof-run', DECISIONS, { offer: 'o1' })
+  const here = existsSync('proof-run') || existsSync('~')
+  say('a value that is no absolute path gives no folder, so nothing is written anywhere', a.why !== undefined && b.why !== undefined && tree(h) === '' && !here, `a=${JSON.stringify(a)} b=${JSON.stringify(b)} home=${tree(h)} cwd=${here}`)
+}
+{
+  n++
+  const h = home()
+  append(h, undefined, DECISIONS, { offer: 'o1' })
+  append(h, undefined, DECISIONS, { offer: 'o2' })
+  const got = lines(`${h}/.claude-bigger-is-better/${DECISIONS}`)
+  say('a second append adds a line and keeps the first, each carrying its version and whether the session was headless', got.length === 2 && got[0].offer === 'o1' && got[1].offer === 'o2' && got.every(l => l.v === 1 && l.headless === false && l.kind === 'offered'), JSON.stringify(got))
+}
+{
+  n++
+  if (isRoot) unmeasured('a decisions file that cannot be written does not stop the errors file', 'running as root, which no file mode refuses')
+  else {
+    const h = home()
+    const d = `${h}/.claude-bigger-is-better`
+    append(h, undefined, DECISIONS, { offer: 'o1' })
+    chmodSync(`${d}/${DECISIONS}`, 0o444)
+    const refused = append(h, undefined, DECISIONS, { offer: 'o2' })
+    const kept = append(h, undefined, ERRORS, { doing: 'write the decisions line', error: 'Permission denied' })
+    say('a decisions file that cannot be written fails its own append, and the errors file is still written by its own call', refused.r.status !== 0 && kept.r.status === 0 && lines(`${d}/${DECISIONS}`).length === 1 && lines(`${d}/${ERRORS}`).length === 1, `decisions=${refused.r.status} errors=${kept.r.status}`)
+  }
+}
+
+// ---- The read ----
+{
+  n++
+  const h = home()
+  const d = `${h}/.claude-bigger-is-better`
+  append(h, undefined, DECISIONS, { offer: 'o1' })
+  append(h, undefined, DECISIONS, { offer: 'o2' })
+  writeFileSync(`${d}/${DECISIONS}`, text(`${d}/${DECISIONS}`) + '{"v":1,"kind":"off\n')
+  const before = text(`${d}/${DECISIONS}`)
+  const r = run(readArgv(d, DECISIONS))
+  const got = linesIn(r.stdout)
+  say("the mod's own read hands back every line as it was written, oldest first, counts a half written one, and changes nothing", r.status === 0 && r.stdout === before && got.lines.length === 2 && got.lines[0].offer === 'o1' && got.lines[1].offer === 'o2' && got.unread === 1 && tree(d) === 'decisions.jsonl', `status=${r.status} got=${JSON.stringify(got)} tree=${tree(d)}`)
+}
+{
+  n++
+  const h = home()
+  const d = `${h}/.claude-bigger-is-better`
+  const none = run(readArgv(d, EVENTS))
+  const made = tree(h)
+  if (isRoot) unmeasured('a file that cannot be read fails its read', 'running as root, which no file mode refuses')
+  else {
+    append(h, undefined, EVENTS, { offer: 'o1' })
+    chmodSync(`${d}/${EVENTS}`, 0o000)
+    const refused = run(readArgv(d, EVENTS))
+    chmodSync(`${d}/${EVENTS}`, 0o644)
+    say('a file not there yet reads as nothing and makes no folder, and one that cannot be read fails saying why', none.status === 0 && none.stdout === '' && made === '' && refused.status !== 0 && refused.stdout === '' && refused.stderr.trim() !== '', `none=${none.status} "${none.stdout}" made=${made} refused=${refused.status} "${refused.stderr.trim()}"`)
+  }
+}
+
+// ---- The rotation ----
+const filled =(bytes) => 'x'.repeat(bytes - 1) + '\n'
+const seeded = () => {
+  const d = `${home()}/.claude-bigger-is-better`
+  mkdirSync(d, { recursive: true })
+  return d
+}
+{
+  n++
+  const d = seeded()
+  writeFileSync(`${d}/${EVENTS}`, filled(100))
+  const r = rotate(d, 'stamp', 100)
+  say('an events file at the bound is left where it is, and no folder is made for it', r.status === 0 && tree(d) === 'events.jsonl' && text(`${d}/${EVENTS}`) === filled(100), `status=${r.status} tree=${tree(d)} err=${r.stderr}`)
+}
+{
+  n++
+  const d = seeded()
+  const r = rotate(d, 'stamp', 100)
+  say('with no events file there is nothing to rotate, and nothing is made', r.status === 0 && tree(d) === '', `status=${r.status} tree=${tree(d)} err=${r.stderr}`)
+}
+{
+  n++
+  const d = seeded()
+  const body = filled(101)
+  writeFileSync(`${d}/${EVENTS}`, body)
+  const r = rotate(d, '2026-12-02T15-00-00-000Z-s1', 100)
+  const moved = `${d}/rotated/2026-12-02T15-00-00-000Z-s1.events.jsonl`
+  say('an events file one byte over the bound is moved aside whole, under the stamp', r.status === 0 && !existsSync(`${d}/${EVENTS}`) && existsSync(moved) && readFileSync(moved, 'utf8') === body, `status=${r.status} tree=${tree(d)} err=${r.stderr}`)
+}
+{
+  n++
+  const d = seeded()
+  writeFileSync(`${d}/${EVENTS}`, filled(500))
+  rotate(d, 'stamp', 100)
+  const h = d.slice(0, -'/.claude-bigger-is-better'.length)
+  append(h, undefined, EVENTS, { offer: 'after' })
+  const got = lines(`${d}/${EVENTS}`)
+  say('the first line written after a rotation begins a new events file', got.length === 1 && got[0].offer === 'after' && tree(d) === 'events.jsonl,rotated,rotated/stamp.events.jsonl', `tree=${tree(d)} got=${JSON.stringify(got)}`)
+}
+{
+  n++
+  const d = seeded()
+  const big = filled(5000)
+  for (const f of [DECISIONS, ERRORS, EVENTS]) writeFileSync(`${d}/${f}`, big)
+  const r = rotate(d, 'stamp', 100)
+  say('the decisions and errors files are never moved, however big', r.status === 0 && text(`${d}/${DECISIONS}`) === big && text(`${d}/${ERRORS}`) === big && tree(d) === 'decisions.jsonl,errors.jsonl,rotated,rotated/stamp.events.jsonl', `status=${r.status} tree=${tree(d)}`)
+}
+{
+  n++
+  const d = seeded()
+  const body = filled(500)
+  writeFileSync(`${d}/${EVENTS}`, body)
+  mkdirSync(`${d}/rotated`)
+  writeFileSync(`${d}/rotated/stamp.events.jsonl`, 'an earlier rotation\n')
+  const r = rotate(d, 'stamp', 100)
+  say('a name already taken is never written over: the rotation fails saying so and both files stay as they were', r.status === 1 && /already exists/.test(r.stderr) && text(`${d}/${EVENTS}`) === body && text(`${d}/rotated/stamp.events.jsonl`) === 'an earlier rotation\n', `status=${r.status} err=${r.stderr}`)
+}
+{
+  n++
+  if (isRoot) unmeasured('a rename that fails leaves the events file where it was', 'running as root, which no folder mode refuses')
+  else {
+    const d = seeded()
+    const body = filled(500)
+    writeFileSync(`${d}/${EVENTS}`, body)
+    mkdirSync(`${d}/rotated`)
+    chmodSync(`${d}/rotated`, 0o555)
+    const r = rotate(d, 'stamp', 100)
+    chmodSync(`${d}/rotated`, 0o755)
+    say('a rename that fails while the file is still too big fails saying why, and the file is where it was, byte for byte', r.status === 1 && r.stderr.trim() !== '' && text(`${d}/${EVENTS}`) === body && tree(d) === 'events.jsonl,rotated', `status=${r.status} err=${r.stderr} tree=${tree(d)}`)
+  }
+}
+{
+  n++
+  const d = seeded()
+  writeFileSync(`${d}/${EVENTS}`, filled(ROTATE_BYTES))
+  const under = run(rotateArgv(d, 'first'))
+  const stayed = tree(d) === 'events.jsonl'
+  writeFileSync(`${d}/${EVENTS}`, filled(ROTATE_BYTES + 1))
+  const over = run(rotateArgv(d, 'second'))
+  say("the mod's own call rotates at 4 MiB: a file of exactly that is left, and one byte more is moved", ROTATE_BYTES === 4 * 1024 * 1024 && under.status === 0 && stayed && over.status === 0 && tree(d) === 'rotated,rotated/second.events.jsonl', `bound=${ROTATE_BYTES} under=${under.status} stayed=${stayed} over=${over.status} tree=${tree(d)}`)
+}
+console.log(`DONE\t${n}`)
+JS
+
+out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-is-better/hooks/records.ts" "$TMP" 2>&1)"; rc=$?
+if [ "$rc" -ne 0 ]; then
+  check "the record calls ran under node" "exit=$rc out=$out"
+else
+  seen=0
+  while IFS=$'\t' read -r verdict name evidence; do
+    case "$verdict" in
+      PASS) seen=$((seen + 1)); check "$name" ok ;;
+      FAIL) seen=$((seen + 1)); check "$name" "$evidence" ;;
+      UNMEASURED) seen=$((seen + 1)); echo "SUITE-PART-UNMEASURED $name: $evidence" ;;
+    esac
+  done <<<"$out"
+  done_line="$(printf '%s\n' "$out" | grep -c "^DONE	$EXPECTED\$")"
+  # Judged by the count run against the count expected, so a check that never ran is a failure (L288).
+  [ "$seen" -eq "$EXPECTED" ] && [ "$done_line" -eq 1 ] && check "all $EXPECTED checks ran" ok || check "all $EXPECTED checks ran" "$seen ran: $out"
+fi
+
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

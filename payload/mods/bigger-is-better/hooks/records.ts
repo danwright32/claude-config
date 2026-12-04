@@ -1,0 +1,339 @@
+// The bigger is better guard's record files, and the one way any feature of the mod writes or reads
+// them: where they are kept, what every line carries, the shell calls that write, read and rotate
+// them, and the mod's own failure line. The first half is pure, so the mod's tests and the
+// repository's shell suite (tests/test-bigger-is-better-records.sh, which runs these scripts against a
+// real /bin/sh) read the same words the mod runs. The second half is what a feature calls.
+//
+// The files, in a folder beside ~/.claude and never inside it, so the sync never carries them and
+// no mod's store is touched by reading them:
+// - decisions.jsonl: every offer made and every choice Dan gave. Never rotated: it is what the
+//   reviews count from, and a few dozen lines a day stay small.
+// - events.jsonl: what the mod did that is no decision (loaded, an offer refused, a picker refused
+//   or left unanswered). Moved aside whole at a session start once it is over ROTATE_BYTES, into
+//   rotated/, and nothing is deleted.
+// - errors.jsonl: the mod's own failures, each written by a call of its own, so the failure of a
+//   write to one of the other two is still kept.
+
+import type { EngineInterface } from 'claude-code'
+import type {} from '../types/index.d.ts'
+import { GUARD_SAID, MOD } from './feature.ts'
+import { errorText } from './mod-kit/skew.ts'
+
+/** The variable that moves every record file, for a test or a proof run. The engine needs a variable's name written out where it is read, so overrideOf below spells this same name as a literal. */
+export const DIR_ENV = 'CLAUDE_BIGGER_IS_BETTER_DIR'
+const HOME_DIR = '.claude-bigger-is-better'
+export const DIR_SHOWN = `~/${HOME_DIR}`
+export const DECISIONS = 'decisions.jsonl'
+export const EVENTS = 'events.jsonl'
+export const ERRORS = 'errors.jsonl'
+
+/** The format every line is written in. A reader that meets a larger number reads what it knows and never refuses the file. */
+export const FORMAT = 1
+
+/**
+ * Where the files are kept (`dir`), and how a sentence names the folder (`shown`); or why it cannot
+ * be had. An empty value is unset, as a shell's ${VAR:-default} reads it. A value that is no
+ * absolute path is refused: never resolved against whatever folder the engine runs in, and never
+ * replaced by the real folder, so a proof run that set the variable wrongly fails and says why.
+ */
+export const recordFolder = (home: string, set: string | undefined): { dir: string; shown: string } | { why: string } => {
+  if (set) {
+    if (!set.startsWith('/')) return { why: `${DIR_ENV} names ${set}, which is not an absolute path` }
+    const dir = set.replace(/\/+$/, '') || '/'
+    return { dir, shown: dir }
+  }
+  if (!home) return { why: 'HOME is not set' }
+  return { dir: `${home}/${HOME_DIR}`, shown: DIR_SHOWN }
+}
+
+const OWN_KEYS = new Set(['v', 'kind', 'at', 'session', 'headless'])
+
+/**
+ * One line of a record file. Whatever the line is about comes after what every line carries
+ * (OWN_KEYS), and can never replace one of them. `headless` is null where the session's start never
+ * said, which is a different fact from false.
+ */
+export const lineOf = (kind: string, atMs: number, session: string, headless: boolean | null, rest: Record<string, unknown>): Record<string, unknown> => ({
+  v: FORMAT,
+  kind,
+  at: new Date(atMs).toISOString(),
+  session,
+  headless,
+  ...Object.fromEntries(Object.entries(rest).filter(([k]) => !OWN_KEYS.has(k))),
+})
+
+/** Appends its stdin to a file, making the folder first. Appended, never read and written whole, so two sessions writing at once cannot lose each other's lines. */
+export const APPEND_SCRIPT = 'mkdir -p "$1" && cat >> "$2"'
+
+/** The call that appends one line, handed on stdin, to `file` in `dir`. */
+export const appendArgv = (dir: string, file: string): string[] => ['/bin/sh', '-c', APPEND_SCRIPT, MOD, dir, `${dir}/${file}`]
+
+/** The events file is moved aside at a session start once it is over this many bytes. */
+export const ROTATE_BYTES = 4 * 1024 * 1024
+
+/** The name a rotation gives the file it moves aside: the time and the session, so two can never share one. */
+export const rotationStamp = (atMs: number, session: string): string =>
+  `${new Date(atMs).toISOString().replace(/[:.]/g, '-')}-${session.replace(/[^A-Za-z0-9-]/g, '-')}`
+
+/**
+ * The rotation, one sh call. Arguments: the folder, the stamp and the size. The events file is
+ * renamed whole into rotated/<stamp>.events.jsonl, so nothing is copied and nothing deleted, and a
+ * line being appended as it moves lands in one file or the other. A file another session moved
+ * first is no error; a rename that fails while the file is still too big is, and leaves it where
+ * it was. The decisions and errors files are never named here.
+ */
+export const ROTATE_SCRIPT = [
+  'd=$1; stamp=$2; max=$3',
+  'f=$d/events.jsonl; r=$d/rotated',
+  'big() { [ -f "$f" ] && [ "$(($(wc -c < "$f")))" -gt "$max" ]; }',
+  'big || exit 0',
+  'mkdir -p "$r" || exit 1',
+  'to=$r/$stamp.events.jsonl',
+  'if [ -e "$to" ]; then echo "$to already exists, so the events file was left where it is" >&2; exit 1; fi',
+  'if e=$(mv "$f" "$to" 2>&1); then exit 0; fi',
+  'if big; then echo "$e" >&2; exit 1; fi',
+  'exit 0',
+].join('\n')
+
+/** The call that rotates the events file in `dir`. */
+export const rotateArgv = (dir: string, stamp: string): string[] => ['/bin/sh', '-c', ROTATE_SCRIPT, MOD, dir, stamp, String(ROTATE_BYTES)]
+
+/** Prints a record file whole, and nothing where there is none yet. */
+export const READ_SCRIPT = 'if [ -e "$1" ]; then cat "$1"; fi'
+
+/** The call that prints `file` in `dir`. */
+export const readArgv = (dir: string, file: string): string[] => ['/bin/sh', '-c', READ_SCRIPT, MOD, `${dir}/${file}`]
+
+export type Lines = { lines: Record<string, unknown>[]; unread: number }
+
+/**
+ * The lines of a record file's text, oldest first, each as it was written. A line that is not one
+ * JSON object is counted in `unread` and never dropped unseen. A line in a larger format than
+ * FORMAT is handed over like any other, for its reader to take what it knows.
+ */
+export const linesIn = (text: string): Lines => {
+  const lines: Record<string, unknown>[] = []
+  let unread = 0
+  for (const raw of text.split('\n')) {
+    if (!raw.trim()) continue
+    let v: unknown
+    try {
+      v = JSON.parse(raw)
+    } catch {
+      v = undefined
+    }
+    if (typeof v === 'object' && v !== null && !Array.isArray(v)) lines.push(v as Record<string, unknown>)
+    else unread++
+  }
+  return { lines, unread }
+}
+
+// ---- What a feature calls ----
+//
+// A feature writes a line with `event` (the events file) or `logged` (the decisions file), reads
+// one of the files with `readRecords`, and reports a failure of the mod's own with `failed`. A
+// feature never runs a shell call against the folder itself: the folder, the format of a line and
+// the failure line would then each have a second home.
+//
+// Everything here that takes `$` is a function declaration: past an import, the engine follows `$`
+// into a function declaration and into nothing else, so one written as a const fails the load.
+
+const APPEND_MS = 5_000
+const READ_MS = 10_000
+const ROTATE_MS = 30_000
+// The engine lists what a module keeps from the words of its reference, so the plugin is spelled out here.
+const headlessRef = { plugin: 'bigger-is-better', key: 'headless' } as const
+const toldRef = { plugin: 'bigger-is-better', key: 'tooOldTold' } as const
+
+const msg = (err: unknown) => errorText(err, MOD)
+const firstLine = (s: string) => s.trim().split('\n')[0] ?? ''
+
+async function homeOf($: EngineInterface) {
+  return (await $.env.get('HOME')) ?? ''
+}
+// Read on every use, so every write of one run agrees. The engine needs the variable's name
+// written out here, so it is the literal spelling of DIR_ENV.
+async function overrideOf($: EngineInterface) {
+  return (await $.env.get('CLAUDE_BIGGER_IS_BETTER_DIR')) ?? undefined
+}
+async function folderOf($: EngineInterface) {
+  const f = recordFolder(await homeOf($), await overrideOf($))
+  if ('why' in f) throw new Error(`${f.why}, so the record has nowhere to go`)
+  return f
+}
+// How a sentence names the folder; never throws. A folder that cannot be had is named as it was set.
+async function shownOf($: EngineInterface): Promise<string> {
+  try {
+    const set = await overrideOf($)
+    const f = recordFolder(await homeOf($), set)
+    return 'why' in f ? set || DIR_SHOWN : f.shown
+  } catch {
+    return DIR_SHOWN
+  }
+}
+
+/** Whether the session's start said nobody is at the prompt; null where no start has said. */
+export async function headlessOf($: EngineInterface): Promise<boolean | null> {
+  try {
+    return (await $.state.get(headlessRef)).value ?? null
+  } catch {
+    return null
+  }
+}
+/** Keeps what a session start said about anybody being at the prompt, for every line written after it. */
+export async function keepHeadless($: EngineInterface, isInteractive: boolean | undefined): Promise<void> {
+  await $.state.set(headlessRef, isInteractive === true ? false : isInteractive === false ? true : null)
+}
+async function lineFor($: EngineInterface, kind: string, rest: Record<string, unknown>) {
+  return lineOf(kind, await $.clock.now(), await $.session.id(), await headlessOf($), rest)
+}
+
+async function append($: EngineInterface, file: string, record: Record<string, unknown>) {
+  const { dir } = await folderOf($)
+  const r = await $.process.run(appendArgv(dir, file), { stdin: JSON.stringify(record) + '\n', timeoutMs: APPEND_MS })
+  if (r.exitCode !== 0) throw new Error(`the record could not be written: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+}
+
+/**
+ * Every line of one of the record files (DECISIONS, EVENTS or ERRORS), as linesIn reads them. A
+ * file not there yet is no lines. It throws when the file cannot be read, or holds more than one
+ * call can hand back: half a record read as all of it is a wrong answer.
+ */
+export async function readRecords($: EngineInterface, file: string): Promise<Lines> {
+  const { dir } = await folderOf($)
+  const r = await $.process.run(readArgv(dir, file), { timeoutMs: READ_MS })
+  if (r.exitCode !== 0) throw new Error(`${file} could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  if (r.isStdoutTruncated) throw new Error(`${file} holds more than could be read whole`)
+  return linesIn(r.stdout)
+}
+
+// The errors file's line for one failure, by a write of its own. Never throws. It answers the
+// words saying where the error went, for the line Dan reads.
+async function keepError($: EngineInterface, doing: string, error: string): Promise<string> {
+  const where = `${await shownOf($)}/${ERRORS}`
+  try {
+    await append($, ERRORS, await lineFor($, 'error', { doing, error }))
+    return `the error is kept in ${where}`
+  } catch (again) {
+    const why = msg(again)
+    try {
+      await $.ui.log(`${MOD}: an error could not be kept in ${where} (${why}); it was: ${error}`, { to: 'debug' })
+    } catch {
+      // Nothing more can be said.
+    }
+    return `the error could not be kept in ${where} either${why === error ? ', for the same reason' : ` (${why})`}`
+  }
+}
+
+/**
+ * What a feature throws where this Claude Code is older than the first release that does what the
+ * feature asked of it. `running` is the release this session is on and `needs` the first that does.
+ */
+export class TooOld extends Error {
+  readonly running: string
+  readonly needs: string
+  constructor(running: string, needs: string) {
+    super(`this Claude Code is ${running}, older than the ${needs} the guard needs`)
+    this.name = 'TooOld'
+    this.running = running
+    this.needs = needs
+  }
+}
+
+/** The line a session is told, once, where its Claude Code is too old for the guard. `where` says where the error went. */
+export const tooOldLine = (running: string, needs: string, where: string): string =>
+  `${GUARD_SAID} cannot judge changes in this session: this Claude Code is ${running}, too old for it, and the guard needs ${needs} or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; ${where}.`
+
+/** What a call is answered once its session has been told that line. */
+export const TOLD_BEFORE = `${GUARD_SAID} recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.`
+
+// Whether this is the first telling in this session. The session told is kept by its id and
+// written at the version it was read at, so two failures at the same moment tell one line between
+// them. A session whose state cannot be read or written is told again: a line said twice costs
+// less than one never said.
+async function firstTelling($: EngineInterface): Promise<boolean> {
+  try {
+    const session = await $.session.id()
+    const held = await $.state.get(toldRef)
+    if (held.value === session) return false
+    return (await $.state.set(toldRef, session, { ifVersion: held.version })).isSet
+  } catch {
+    return true
+  }
+}
+
+// A Claude Code too old, said once a session: the release does not change under a session, so a
+// second telling says nothing the first did not. Never throws. It answers what the caller hands
+// on to whoever called it.
+async function tooOld($: EngineInterface, err: TooOld): Promise<string> {
+  if (!(await firstTelling($))) return TOLD_BEFORE
+  const where = await keepError($, 'judge changes on this Claude Code', err.message)
+  await event($, 'too-old', { running: err.running, needs: err.needs })
+  const said = tooOldLine(err.running, err.needs, where)
+  try {
+    await $.ui.log(said)
+  } catch {
+    // Nothing more can be said.
+  }
+  return said
+}
+
+/**
+ * The mod's own failure: kept in the errors file and said to Dan, every time it happens and never
+ * once a session, since a guard that broke on the second job is as broken as on the first. `doing`
+ * completes "could not", and `so` says what that means. Each step is caught on its own, so nothing
+ * here can reach the call. It answers the line it said. One failure is said once a session
+ * instead, in a line of its own: a Claude Code too old for what was asked of it (`TooOld`).
+ */
+export async function failed($: EngineInterface, doing: string, so: string, err: unknown): Promise<string> {
+  if (err instanceof TooOld) return tooOld($, err)
+  let error = 'a failure that could not be read'
+  try {
+    error = msg(err)
+  } catch {
+    // The line below still says what failed.
+  }
+  const where = await keepError($, doing, error)
+  const said = `${GUARD_SAID} could not ${doing} (${error}), so ${so}; ${where}.`
+  try {
+    await $.ui.log(said)
+  } catch {
+    // Nothing more can be said.
+  }
+  return said
+}
+
+/**
+ * One line appended to `file`, and whether it was written. A line whose write fails is a failure
+ * of its own, said through `failed` with `doing` and `so`: whatever the line was about stands.
+ * Never throws.
+ */
+export async function logged($: EngineInterface, file: string, kind: string, rest: Record<string, unknown>, doing: string, so: string): Promise<boolean> {
+  try {
+    await append($, file, await lineFor($, kind, rest))
+    return true
+  } catch (err) {
+    await failed($, doing, so, err)
+    return false
+  }
+}
+/** One line appended to the events file: what the mod did that is no decision. Never throws. */
+export async function event($: EngineInterface, kind: string, rest: Record<string, unknown>): Promise<void> {
+  await logged($, EVENTS, kind, rest, `write its ${kind} line`, `the line is missing from ${EVENTS} and nothing else changed`)
+}
+
+async function rotate($: EngineInterface) {
+  const { dir } = await folderOf($)
+  const r = await $.process.run(rotateArgv(dir, rotationStamp(await $.clock.now(), await $.session.id())), { timeoutMs: ROTATE_MS })
+  if (r.exitCode !== 0) throw new Error(firstLine(r.stderr) || `the rotation exited ${r.exitCode}`)
+}
+
+/** The record files' own part of a session start: the line saying the mod loaded, then the rotation. */
+export async function opened($: EngineInterface, cwd: string): Promise<void> {
+  await event($, 'loaded', { cwd })
+  try {
+    await rotate($)
+  } catch (err) {
+    await failed($, 'rotate its events file', 'the file stays where it was and nothing was lost', err)
+  }
+}

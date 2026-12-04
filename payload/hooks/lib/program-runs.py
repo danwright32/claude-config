@@ -131,6 +131,13 @@ GO_EMBED = re.compile(r"^//go:embed\s+(.+)$", re.M)
 NATIVE_WALK = 5000
 NATIVE_FILES = 2000
 
+# The longest word read as the name of a file that starts with a dash (dash_file).
+DASH_NAME_MAX = 1024
+# A redirection that feeds a program a file on its input (`<`, `0<`), with or without the name glued on.
+FEEDS = re.compile(r"0?<(?![<>&])")
+# The text before a word glued to such a redirection (pattern_bare): a `<` that ends no longer
+# operator, with no descriptor in front of it but 0. Digits that end a word are that word's.
+FED_GLUED = re.compile(r"(?:(?<![<\d])|(?<![^\s;&|(])0+|[^\s;&|(<\d]\d+)<\Z")
 # A word that may be a file pattern (claude-config#3251), how many files one pattern is expanded to,
 # and how many directory entries its walk looks at. Past either the pattern is unread: refused where
 # typed, left alone in a script on disk.
@@ -1184,7 +1191,15 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             starts. Told by what stands right around it: a quote on either side, or no such word
             in the text at all (a value a variable carried), is not bare. A word after a package
             script's name counts as bare however it was typed: the package manager adds it to the
-            script's command for a shell to read, quoted by some and not by others."""
+            script's command for a shell to read, quoted by some and not by others.
+
+            A word glued to the `<` that feeds a program is bare too (claude-config#3600): the
+            shell fills in `<?.sh` as it does `< ?.sh`, zsh feeding the program every match and
+            bash the file where there is one (measured with stand in scripts), and the command
+            is read once more with a space each side of its redirections (the gate's
+            judge_unglued), where the pattern is a word of its own. Only a `<` or `0<` of the
+            input: a here string, a heredoc's end word and another descriptor's redirection
+            feed it no file the pattern matches."""
             handed = self.shell.get("handed")
             if handed and word in handed[-1]:
                 return True
@@ -1192,11 +1207,11 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             for m in re.finditer(re.escape(word), text):
                 before = text[m.start() - 1] if m.start() else " "
                 after = text[m.end()] if m.end() < len(text) else " "
-                if before in " \t\n;&|(" and after in " \t\n;&|)<>":
+                if after in " \t\n;&|)<>" and (before in " \t\n;&|(" or FED_GLUED.search(text[:m.start()])):
                     return True
             return False
 
-        def patterned(self, words, d, runner=False):
+        def patterned(self, words, d, runner=False, arguments=False):
             """(words with each pattern among them replaced by the files it matches, the reason a
             pattern could not be expanded or None). The shell replaces an unquoted pattern with its
             matches before the program starts, and a runner handed a quoted one expands it itself,
@@ -1209,15 +1224,18 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             "$root/.../repo-files.sh" "$root" '*.md'` had CLAUDE.md read as a script bash may run.
             A pattern is a word holding * ? [ or { that
             names no file as it stands; an option, a word holding a variable and a pattern matching
-            nothing stay as written, as the shell leaves a pattern with no match. So does a word
+            nothing stay as written, as the shell leaves a pattern with no match. A word starting
+            with a dash is an option only where the program still reads its own (dash_pattern, for
+            which arguments says what it says to dash_named, claude-config#3600). So does a word
             holding white space or a parenthesis, which is code or text a program is handed
             (`x[0] = f(*a)`, `SELECT * FROM t`) far more often than a path, and would otherwise
             have the folder listed, and a typed command refused in a very large one, for nothing."""
             if not any(PATTERN_CHARS.search(w) for w in words[1:]):
                 return words, None
+            dashed = self.dash_pattern(words, d, arguments)
             out = [words[0]]
-            for w in words[1:]:
-                if w[:1] in "-+" or not PATTERN_CHARS.search(w) or re.search(r"[$`<>\s()]", w) \
+            for i, w in enumerate(words[1:], 1):
+                if (w[:1] in "-+" and i not in dashed) or not PATTERN_CHARS.search(w) or re.search(r"[$`<>\s()]", w) \
                         or self.is_file(self.resolve(w, d)) or not (runner or self.pattern_bare(w)):
                     out.append(w)
                     continue
@@ -1231,6 +1249,162 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
                         return words, why
                 out.extend(got or [w])
             return out, None
+
+        def feeds_next(self, word):
+            """Whether word is a redirection that feeds the program the file the next word names."""
+            m = self.sw.REDIRECT_WORD.match(word)
+            return bool(m and not m.group(1) and FEEDS.match(word))
+
+        def fed_patterned(self, words, d, runner, arguments):
+            """words once for each match, after the first, of a pattern that follows `<`, with
+            that match alone in the pattern's place. zsh feeds the program every match in turn
+            (measured with stand in scripts: `bash < -?.sh` ran each file the pattern names),
+            and once a pattern is filled in only its first match stands where a fed file is
+            looked for: the rest read as the program's options or arguments. So each later
+            match is read as the one file fed, which the first already is."""
+            for i, w in enumerate(words[1:], 1):
+                if PATTERN_CHARS.search(w) and self.feeds_next(words[i - 1]):
+                    for found in self.patterned([words[0], words[i - 1], w], d, runner, arguments)[0][3:]:
+                        yield words[:i] + [found] + words[i + 1:]
+
+        # ---- A file whose name starts with a dash (#3600) -----------------------------------------
+        #
+        # Measured on main at e4cf5e9919 on 2026-11-25, with stand in scripts that only wrote a
+        # marker: `bash -- -sends.sh` and `bash - -sends.sh` ran the file named -sends.sh, as sh,
+        # zsh, dash and ksh did, and so did `bash < -sends.sh`, `source -- -sends.sh` (bash, sh
+        # and zsh), `ruby -- -post.rb`, `perl -- -post.pl`, `bun -- -post.js` and `deno run --
+        # -post.js`; a script that runs the file it is handed ran one named so (`bash runs.sh
+        # -sends.sh`, where runs.sh is `bash -- "$1"`). Each passed where the file posts: every
+        # word starting with a dash was taken for an option and never read as a file, and
+        # `source -- sends.sh` read the word -- for the file, so no file at all. (`python3 --
+        # -post.py` is read since #3539, by py_own_reading in lib/py-file-runs.py.)
+
+        def dash_file(self, word, d, lone=True):
+            """Whether word starts with a dash and names a file to read in the folder d: the
+            words - and -- too, each a name a file can have. lone False leaves out a dash alone,
+            for a place where the program takes one for its input."""
+            return word[:1] == "-" and (lone or word != "-") and len(word) <= DASH_NAME_MAX \
+                and "\0" not in word and "\n" not in word and self.is_file(self.resolve(word, d))
+
+        def dash_named(self, words, d, arguments=False):
+            """words with ./ put in front of each word that starts with a dash, names a file on
+            disk, and stands where the program reads no option of its own; words itself where
+            there is none. Such a word is a file the program runs or is handed, and spelled
+            with ./ the gate's readers take it for one. The caller (the gate's every_file)
+            reads the words so first and then as they were written, so this can only refuse
+            more.
+
+            A program reads no option of its own after `--`, after a lone `-` (which ends a
+            shell's options as -- does, and is the code on its input for the rest, whose
+            arguments follow), or after the word in its script's place by the gate's table of
+            options (operands), every word after which is the script's argument. arguments says
+            every word here is an argument already, of code given by an option or of a package
+            a launcher runs. A file fed on the input by a redirection is a file wherever it
+            stands. A word before those places is an option whatever file shares its name:
+            `bash -x calm.sh` runs calm.sh and reads no file named -x.
+
+            The words -- and - past those places are files too. A shell ran the file named -
+            in its script's place (`bash -- -`, `bash - -`), and ruby, perl, node and python3
+            read their input there (measured 2026-12-01), so a dash alone in the script's
+            place is a file for a shell only; among a script's arguments, or fed with <, it is
+            one for every program."""
+            out = None
+            for i, at, lone in self.dash_places(words, arguments):
+                if self.dash_file(words[i][at:], d, lone):
+                    out = out or list(words)
+                    out[i] = words[i][:at] + "./" + words[i][at:]
+            return out or words
+
+        def dash_places(self, words, arguments=False):
+            """Each place among words where a word that starts with a dash is no option of the
+            program's (dash_named): (where the word is, where the name starts in it, whether a
+            dash alone is a file there)."""
+            slot = None if arguments else self.operands(words)[0]
+            shell = self.family(os.path.basename(words[0])) == "shell"
+            # past: the script's place is behind, so every word left is an argument.
+            over, past, fed = arguments, arguments, False
+            for i, w in enumerate(words[1:], 1):
+                m = self.sw.REDIRECT_WORD.match(w)
+                if m:
+                    feeds = bool(FEEDS.match(w))
+                    if feeds and m.group(1):
+                        yield i, m.start(1), True
+                    fed = feeds and not m.group(1)
+                elif fed or over:
+                    yield i, 0, fed or past or shell
+                    past, fed = past or not fed, False
+                elif w in ("--", "-") or w == slot:
+                    over = True
+                    past = w != "--" and (w == slot or not shell)
+
+        def dash_pattern(self, words, d, arguments):
+            """The places among words where a word that starts with a dash is a file pattern
+            the shell fills in (patterned): where the program reads no option of its own
+            (dash_places), in a folder holding a name that starts with a dash. A folder holding
+            none has nothing such a pattern matches, so an option that only looks like one
+            (`--include=*.py`) costs one listing and is never refused for the folder's size."""
+            if not any(w[:1] == "-" and PATTERN_CHARS.search(w) for w in words[1:]):
+                return ()
+            try:
+                if not any(n.startswith("-") for n in os.listdir(self.resolve(".", d))):
+                    return ()
+            except OSError:
+                return ()
+            return {i for i, at, _ in self.dash_places(words, arguments) if not at}
+
+        def sourced_pattern(self, words, d, read):
+            """The reason a file `source` or `.` is handed by a pattern posts, or None
+            (claude-config#3600): `source pos*.sh` and `source -- -pos*.sh` ran the file the
+            pattern names in bash and zsh (measured 2026-12-01), and no pattern there was
+            read. The shell fills the pattern in before the builtin starts; the first match is
+            the file it reads and the rest its arguments, and every match is read (read), so
+            more is read than runs. The pattern is the first word, or the one after --, and it
+            is expanded as one handed to any other program is (patterned). A name that starts
+            with a dash can stand in either place: zsh's source reads no option, so it ran the
+            file `source -pos*.sh` names (measured), which bash refuses as an option."""
+            at = 2 if len(words) > 2 and words[1] == "--" else 1
+            more, unread = self.patterned([words[0], words[at]], d, False, True)
+            if unread:
+                return unread
+            for n, found in enumerate(more[1:] if more[1:] != [words[at]] else ()):
+                reason = read("./" + found if found.startswith("-") else found)
+                if reason and n:
+                    # Not the file the builtin reads: it stays refused, as a check not made.
+                    return self.unseen_run(
+                        f"{reason}; {words[0]} runs the first file the pattern matches and hands it the "
+                        "rest, this one among them, and the gate did not check whether the first runs "
+                        "what it is handed")
+                if reason:
+                    return reason
+            return None
+
+        def source_past_dashes(self, words, text, judge):
+            """The reason `source -- FILE` or `. -- FILE` posts, or None (claude-config#3600).
+            bash, sh and zsh take the word after -- for the file whatever it starts with
+            (measured 2026-11-25), and the gate read the word -- as the file, so nothing. The
+            command is spelled again without the --, with ./ in front of a name that starts
+            with a dash, from its words as written (py_respelled in lib/py-file-runs.py, which
+            uses a spelling only once the gate's reader gives back the words it was built for),
+            and that text is judged as the command itself is (judge). Where no spelling reads
+            back, what it sources is refused as unread where typed. The caller reads the
+            command as written afterwards, as before, so this can only refuse more."""
+            if len(words) < 3 or words[1] != "--":
+                return None
+
+            def spell(ws):
+                if len(ws) < 3 or ws[1] != "--":
+                    return None
+                dashed = ws[2].lstrip("'\"").startswith("-")
+                return ws[:1] + [("./" if dashed else "") + ws[2]] + ws[3:]
+
+            again = self.py_respelled(text, spell(words), spell)
+            if again is None:
+                return self.unread_typed(
+                    f"{words[0]} is handed -- and then the file it runs, which the gate cannot spell out as a "
+                    "command it reads, so that file is not read and whether it posts cannot be checked "
+                    f"(claude-config#3600). Name the file right after {words[0]}, with ./ in front of a name "
+                    "that starts with a dash")
+            return judge(again)
 
         @staticmethod
         def braces(word):

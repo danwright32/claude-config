@@ -344,6 +344,25 @@ for d in "$dir"/*/; do
       *) echo "check-mod-shared-parts: $name's $at waits on real time ($what), which a busy Mac stretches toward the 10,000 ms of real time Claude Code gives each hook and the test clock never moves: move the time the mod sees with mock.clock(on) and clock.advance, and wait on the condition itself, never a time (L290)." ;;
     esac
   done <<< "$waits"
+  # uncounted patterns (#3924): a file that imports counted() hands every pattern it runs through
+  # it, so its tests count the steps each takes, which the Mac's load cannot move as it moves a time.
+  # A pattern run without it is work no count sees. Read by ts_source.py uncounted-patterns, whose
+  # last line lists the files under the rule; exit 1 is a file it could not read.
+  uncounted="$(python3 -I "$TS_SOURCE" uncounted-patterns "${d%/}")"; rc=$?
+  if [ "$rc" -gt 1 ] || [[ "$uncounted" != *$'counted\t'* ]]; then
+    failed=1
+    echo "check-mod-shared-parts: $name could not be read for patterns run without counted() (the reader exited $rc), so it was not checked."
+  fi
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    at="${h%%$'\t'*}"; what="${h#*$'\t'}"
+    [ "$at" = counted ] && continue
+    failed=1
+    case "$what" in
+      'cannot be read:'*) echo "check-mod-shared-parts: $name's $at $what, so whether it runs a pattern without counted() was not checked." ;;
+      *) echo "check-mod-shared-parts: $name's $at $what, so no test counts the steps it takes: write it on counted(...) where it runs, as every other pattern in that file is." ;;
+    esac
+  done <<< "$uncounted"
   [ "$name" = mod-kit ] && continue
   [ -d "$d/hooks" ] || continue
   sd="$stripped/$name/"

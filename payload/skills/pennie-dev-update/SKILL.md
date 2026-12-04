@@ -52,7 +52,7 @@ or, worse, resolves to whatever repo happens to be nearby.
 
 **Every repo is read as the GitHub account the registry names for it (`account`), whichever account
 gh has active** (claude-config#1182). Dan runs sessions under different GitHub accounts at once, and
-on the personal MacBook the active one is danwright32, which GitHub answers 404 for the work organisation's
+on the personal MacBook the active one is danwright32, which GitHub answers 404 for the work organization's
 private repos. `gather.js` takes the named account's token from gh's own store and hands it to each
 call in that call's environment only, the way the merge helper does. **Never switch the active
 account** (`gh auth switch`): other sessions are using it.
@@ -120,7 +120,7 @@ in this skill. The one reader gives it back with `node ~/.claude/hooks/lib/dev-u
 channel`, which refuses a channel name such as `#updates` and asks for the id.
 
 **Every repo in the registry is treated identically, apart from its first appearance.** There is no
-per-repo behaviour of any kind. A product's first appearance (its repo has no `lastEnd` in state)
+per-repo behavior of any kind. A product's first appearance (its repo has no `lastEnd` in state)
 introduces it in general and never lists its changes one by one; every run after that is the
 recurring update, exactly as for PET. Section 2, "First appearance", says how.
 
@@ -147,7 +147,7 @@ Having no `lastEnd` makes its next run its first appearance, which introduces th
 (section 2) and then behaves exactly like PET forever after.
 
 An entry needs `name`, `repo` and `account`, the GitHub account that can see the repo
-(`dwright-pennie` for the work organisation's). Give it `changelogFrom` from the day its pull requests
+(`dwright-pennie` for the work organization's). Give it `changelogFrom` from the day its pull requests
 carry changelog records (section 3), and `deployRecord` with `deployRecordFrom` only if it has a
 verified deploy record (section 4): a name read by hand and passed with `--live`, or one of the
 records `gather.js` reads from GitHub itself, measured against the repo's real merges first.
@@ -348,7 +348,7 @@ fix, the first-pay reschedule rule, terminated reps leaving phantom rows, every 
 change, the Achieve weekend cutoff, and PET noticing a rep became a manager.
 
 The reason is structural and applies to Slate too: **these are data pipelines with a thin board
-on top.** Most manager-visible behaviour lives in `scripts/` and `lib/`. Anything that changes
+on top.** Most manager-visible behavior lives in `scripts/` and `lib/`. Anything that changes
 what number appears or what Slack says is manager-visible, and most of that is pipeline code.
 
 So: read every title. No mechanical shortcut is trustworthy.
@@ -608,7 +608,7 @@ headings back to state.
 **What to cut**
 - **Justification.** "Rankings now run on three components" stays. "Reliability sat near 100%
   and was separating nobody" goes.
-- **Methodology numbers.** 319 rep-months modelled, 82 of 100 reps on a stale goal: cut.
+- **Methodology numbers.** 319 rep-months modeled, 82 of 100 reps on a stale goal: cut.
 - **Impact numbers stay.** 44 units lost, 4 to 5 points of inflation, 60 to 92 reversed
   payments. The test: a number quantifying an error in *their* numbers earns its place, a
   number describing *how it was validated* does not.
@@ -707,7 +707,7 @@ at the top). Two categories:
 
 - **Defects**: something currently wrong they could bump into. Wrong or missing data, a
   control that does nothing, a misleading message, a page that contradicts itself.
-- **Rough edges**: unfinished behaviour they would call a gap. No empty state, no undo, no
+- **Rough edges**: unfinished behavior they would call a gap. No empty state, no undo, no
   loading state, an unverified layout, accessibility defects such as a missing skip link or
   an invisible focus ring.
 
@@ -764,7 +764,7 @@ A non zero exit is gh's own: the edit did not happen, so report it as failed, ne
 ### Report it
 
 Print exactly what changed, one line per issue, old and new priority. A silent bulk mutation of
-the backlog is not acceptable even when authorised.
+the backlog is not acceptable even when authorized.
 
 ---
 
@@ -857,7 +857,7 @@ files in the session scratchpad.
 
 ## 11. Announcements for agents
 
-A change labelled `changelog/announce` also owes agents a post, written in its pull request under
+A change labeled `changelog/announce` also owes agents a post, written in its pull request under
 `## Announcement` and approved word for word by Dan at merge. Once the change is live the post is
 saved as a Slack draft in the repo's announcements channel and Dan sends it; this skill sends
 nothing, and saves a draft only when Dan picks "Draft it now" below. What it does is the safety net

@@ -719,6 +719,21 @@ suite_seconds(){   # suite_seconds <suite path> -> whole seconds (the ranked fig
   printf '%s' "$_rec_sec"
 }
 
+# The figure the launch order compares, at the resolution a figure can be trusted to
+# (claude-config#3674). A suite's time is whole seconds read off the clock at each end of its run, so
+# one that takes a fraction of a second reads 0 or 1 by where a second boundary falls, and every run
+# writes the record the next run sorts by: two such suites would trade places from run to run. 0 and
+# 1 are the same reading and compare equal; 2 needs more than a whole second of running and is a real
+# difference. Equal figures go by file size, then by path, so suites that each take under a second
+# launch the same way every time. A suite taking between one and two seconds is not held: it reads 1
+# or 2, so it ties with those suites on one run and leads them on the next, and only a figure that
+# itself held still across runs could stop that. The check naming a wrong lead compares through this
+# too, so it agrees with the order.
+rank_key(){   # rank_key <whole seconds> -> sets _rank_key
+  _rank_key="$1"
+  [ "$1" -gt 1 ] || _rank_key=0
+}
+
 # The line printed the moment each suite finishes (claude-config#1979). The report below waits for
 # every suite and is sorted, so until it the runner said nothing for the whole run, about 15 minutes
 # on a quiet Mac (as #1979 reported it, 2026-10-31): run in the background, the job watcher called
@@ -1104,9 +1119,29 @@ _part_seconds(){ # _part_seconds <suite path> -> sets _sec to its measured secon
   case "$_v" in ''|*[!0-9]*) return 0 ;; esac
   _sec="$_v"
 }
+# HOW MANY PARTS, worked out on each run (claude-config#4355). A fixed number of parts lets each part
+# grow with the suites, so HOOK_TESTS_DEAL=auto deals into as many parts as keep the largest within
+# HOOK_TESTS_DEAL_PART_SECONDS of measured cost, the same unit the deal is made in (L296), and never
+# into more than HOOK_TESTS_DEAL_MAX_PARTS. It starts from the total over the target, and takes one
+# more part while any part holding more than one suite is still over the target. A part can stay
+# over the target in two ways, and the line it prints names each that holds: a suite that alone costs
+# more than the target, which no number of parts brings under it (the floor), and the cap, which
+# leaves a part of several suites over it. A number still deals into exactly that many parts.
+_deal_target=0; _deal_cap=0
+if [ "${HOOK_TESTS_DEAL:-}" = auto ]; then
+  if ! _deal_target="$(whole_above_zero "${HOOK_TESTS_DEAL_PART_SECONDS:-}")"; then
+    echo "run-all-tests: HOOK_TESTS_DEAL=auto needs HOOK_TESTS_DEAL_PART_SECONDS, the measured seconds one part may carry, as a positive whole number (got '${HOOK_TESTS_DEAL_PART_SECONDS:-}'). Refusing rather than guessing how many jobs the suites go to." >&2
+    exit 1
+  fi
+  if ! _deal_cap="$(whole_above_zero "${HOOK_TESTS_DEAL_MAX_PARTS:-}")"; then
+    echo "run-all-tests: HOOK_TESTS_DEAL=auto needs HOOK_TESTS_DEAL_MAX_PARTS, the most parts a run may use, as a positive whole number (got '${HOOK_TESTS_DEAL_MAX_PARTS:-}'). Refusing rather than guessing how many jobs the suites go to." >&2
+    exit 1
+  fi
+  HOOK_TESTS_DEAL=1
+fi
 if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
   if _wn_got="$(whole_above_zero "$HOOK_TESTS_DEAL")"; then HOOK_TESTS_DEAL="$_wn_got"; else
-    echo "run-all-tests: HOOK_TESTS_DEAL='$HOOK_TESTS_DEAL' is not a positive whole number of parts. Refusing rather than guessing how many jobs the suites go to." >&2
+    echo "run-all-tests: HOOK_TESTS_DEAL='$HOOK_TESTS_DEAL' is neither auto nor a positive whole number of parts. Refusing rather than guessing how many jobs the suites go to." >&2
     exit 1
   fi
   if [ "${#suites[@]}" -lt "$HOOK_TESTS_DEAL" ]; then
@@ -1116,7 +1151,25 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
   for s in "${suites[@]}"; do
     _part_rel "$s"; _part_seconds "$s"
     printf '%s\t%s\n' "$_rel" "$_sec"
-  done | awk -F'\t' -v n="$HOOK_TESTS_DEAL" '
+  done | awk -F'\t' -v n="$HOOK_TESTS_DEAL" -v target="$_deal_target" -v cap="$_deal_cap" '
+    # Longest first into the part with the least so far; ties by part number. Sets load[], where[]
+    # and count[]; sets multi to the largest part holding more than one suite (0 for none) and alone
+    # to the largest holding one (0 for none); returns the largest part.
+    function deal(parts,   i, p, s, best, top) {
+      for (p = 1; p <= parts; p++) { load[p] = 0; count[p] = 0 }
+      for (i = 1; i <= NR; i++) {
+        s = ord[i]; best = 1
+        for (p = 2; p <= parts; p++) if (load[p] < load[best]) best = p
+        load[best] += cost[s]; count[best]++; where[s] = best
+      }
+      top = 1; multi = 0; alone = 0
+      for (p = 1; p <= parts; p++) {
+        if (load[p] > load[top]) top = p
+        if (count[p] > 1) { if (!multi || load[p] > load[multi]) multi = p }
+        else if (!alone || load[p] > load[alone]) alone = p
+      }
+      return top
+    }
     { path[NR] = $1; sec[NR] = $2; if ($2 != "") { m[++k] = $2 + 0 } }
     END {
       # The median of what was measured, the stand in for a suite with no record (one second when
@@ -1132,17 +1185,34 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
         a = ord[i]; b = ord[j]
         if (cost[b] > cost[a] || (cost[b] == cost[a] && path[b] < path[a])) { ord[i] = b; ord[j] = a }
       }
-      for (p = 1; p <= n; p++) load[p] = 0
+      held = ""
+      if (target > 0) {
+        total = 0
+        for (i = 1; i <= NR; i++) total += cost[i]
+        n = int((total + target - 1) / target)
+        if (n > cap) n = cap
+        if (n > NR) n = NR
+        if (n < 1) n = 1
+        top = deal(n)
+        while (multi && load[multi] > target && n < cap && n < NR) top = deal(++n)
+        if (load[top] <= target) held = sprintf(" The largest part is %ds, within the %ds target per part.", load[top], target)
+        else {
+          if (alone && load[alone] > target) {
+            for (i = 1; i <= NR; i++) if (where[i] == alone) floorpath = path[i]
+            held = sprintf(" The floor: %s alone takes %ds, over the %ds target per part, so no number of parts brings it under.", floorpath, load[alone], target)
+          }
+          if (multi && load[multi] > target)
+            held = held sprintf(" AT THE CAP of %d parts: the largest part holding more than one suite is %ds, over the %ds target per part.", cap, load[multi], target)
+        }
+      } else deal(n)
       for (i = 1; i <= NR; i++) {
-        s = ord[i]; best = 1
-        for (p = 2; p <= n; p++) if (load[p] < load[best]) best = p
-        load[best] += cost[s]
-        printf "%d\t%s\t%d\t%s\n", best, path[s], cost[s], how[s]
+        s = ord[i]
+        printf "%d\t%s\t%d\t%s\n", where[s], path[s], cost[s], how[s]
         if (how[s] == "measured") measured++
       }
       line = ""
       for (p = 1; p <= n; p++) line = line sprintf(" part %d %ds;", p, load[p])
-      printf "run-all-tests: dealt %d suite(s) into %d part(s) by measured wall clock for %d of them, the median %ds for the rest:%s\n", NR, n, measured + 0, med, line > "/dev/stderr"
+      printf "run-all-tests: dealt %d suite(s) into %d part(s) by measured wall clock for %d of them, the median %ds for the rest:%s%s\n", NR, n, measured + 0, med, line, held > "/dev/stderr"
     }'
   exit $?
 fi
@@ -1712,11 +1782,11 @@ LIVECOPY
     i=0
     for suite in "${suites[@]}"; do
       _sec="$(suite_seconds "$suite")"
-      if [ -n "$_sec" ]; then _have=1; else _have=0; _sec=0; fi
+      if [ -n "$_sec" ]; then _have=1; rank_key "$_sec"; _sec="$_rank_key"; else _have=0; _sec=0; fi
       printf '%s	%s	%s	%s	%s\n' \
         "$_have" "$_sec" "$(wc -c < "$suite" | tr -d ' ')" "$i" "$suite"
       i=$((i + 1))
-    done | sort -t "$(printf '\t')" -k1,1nr -k2,2nr -k3,3nr
+    done | sort -t "$(printf '\t')" -k1,1nr -k2,2nr -k3,3nr -k5,5
   )"
   _timed="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" '$1 == 1' | grep -c . || true)"
   echo "run-all-tests: launch order from measured wall clock for ${_timed:-0} of $ran suite(s), file size for the rest"
@@ -2437,8 +2507,8 @@ echo
 # by its share finished there sooner than suites it would outlast in any other lane, and comparing
 # wall clocks named a correct lead as wrong: in this run that is what made the next one lead with
 # something else. The figure is what the next run will order by, so this says the lead was wrong
-# exactly when the next run will lead with another suite. Strictly more, so a tie, settled by size,
-# is not called wrong; and a lead with no figure at all is not judged.
+# exactly when the next run will lead with another suite. Strictly more as rank_key compares, so a
+# tie, settled by size and path, is not called wrong; and a lead with no figure at all is not judged.
 if [ -n "${launch_order:-}" ] && [ -n "${rank_now[*]+set}" ]; then
   _lead_i="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NR == 1 { print $4 }')"
   _lead_first="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NR == 1 { print $5 }')"
@@ -2450,7 +2520,8 @@ if [ -n "${launch_order:-}" ] && [ -n "${rank_now[*]+set}" ]; then
     _lf="${rank_now[$_li]:-}"
     case "$_lf:$_lead_top" in
       *[!0-9:]*|:*|*:) ;;
-      *) if [ "$_lf" -gt "$_lead_top" ]; then _lead_top="$_lf"; _lead_slowest="${suite##*/}"; fi ;;
+      *) rank_key "$_lead_top"; _lk_top="$_rank_key"; rank_key "$_lf"
+        if [ "$_rank_key" -gt "$_lk_top" ]; then _lead_top="$_lf"; _lead_slowest="${suite##*/}"; fi ;;
     esac
     _li=$((_li + 1))
   done
