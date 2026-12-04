@@ -3640,6 +3640,49 @@ rounds on one pull request (#804). It also starts with no MCP servers (`--strict
 `--mcp-config`), since a review of a diff calls none of them and loading every connected one cost
 startup on each review (#956).
 
+The reviewer reads and never runs (#4114). Its tools are Read, Grep and Glob and nothing else
+(`--tools Read,Grep,Glob`). With none named it had Claude Code's default set, a shell included,
+under the session's permission mode, and it ran what it was reading: of 1,365 reviews from
+2026-11-30 to 2026-12-03, 135 called a shell, 278 calls in all, among them one project's run script
+with a made up step name, this repository's suites and its push scanners. Of those 278 calls, 193
+began with grep, 25 with sed and 5 with ls, reading the three tools do. 17 began with git, and
+`git show <rev>:<path>` or `git diff` is reading the three tools cannot do: the reviewer now has
+the diff it is handed and the files as they stand, and no older version of a file. The first event of the reviewer's stream lists the tools it was offered. When any lies beyond
+the three, the runner stops the reviewer there, before its first answer, and the review ends as an
+error that names the tools and the Claude Code version (`extra_tools` in the stored review), so a
+Claude Code that stops honoring `--tools` is said by name and never reviewed past. Every stored
+review records what the reviewer was offered as `tools`, or `unmeasured` when its stream named
+none. The other headless runs the hooks start, the push judge and the findings harvest, are given
+no tool at all (`--tools ""`), and `hooks/test-headless-claude-config.sh` fails on any headless
+launch it finds whose own arguments name no tools, name one beyond the three, or name them in a
+value the scan cannot read in full. `--tools` takes a list, so one word among them that the scan
+cannot read (a variable, a substitution, a word after an array filled in more than one place) may
+be the one that names the shell, and the launch fails for it wherever among the tools it sits. No
+comment excuses a launch from that.
+
+Nor does any headless run load a project's settings (#4114). With no `--setting-sources` a
+headless run reads the `.claude/settings.json` and `settings.local.json` of the folder it starts
+in, which for the review is the checkout it reviews, and settings can name a program Claude Code
+runs itself and set its environment. Measured on Claude Code 2.1.336 (2026-12-04, a throwaway home
+and project, a local stand in for the model): a project's `apiKeyHelper` ran and its env block
+reached the process in a launch shaped like the review's, and `--setting-sources user` stopped
+both while the user's own settings still loaded. So the review, the findings harvest, the lesson
+tagger, claude-sync's model check and the review's option probe pass `--setting-sources user`, and
+the push judge, which runs from an empty folder and wants no settings at all, passes
+`--setting-sources ""` with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` keeping the rules out. The same
+scan fails on a launch that gives no `--setting-sources`, names `project` or `local` in it, or
+gives it a value the scan cannot read. The Grep tool was measured passing ripgrep no config file
+(a `RIPGREP_CONFIG_PATH` whose `--pre` script runs under plain ripgrep never ran under Grep).
+
+What the scan does not see. It reads the list or command as written: an argv extended after it is
+built (`+ ["Bash"]`, `.append`, `.insert`, a shell `args[3]=Bash`, a launch through `xargs`) is
+read as the literal shows it, and only the review has a stop at run time for tools it was not
+meant to have. It finds launches by the shapes it knows, so a shell array written across lines, a
+wrapper function, a `shell=True` string, `shlex.split`, or a claude found through `shutil.which`
+or a path variable is not found at all. And it reads `payload/`, `tools/` and `claude-sync`: the
+engine suites under `tests/` start claude in a scratch home and a scratch project they make
+themselves, mostly with `--setting-sources project`, and are not held to it.
+
 A branch over the cap first leaves out the files proven to need no reading (claude-config#583): a
 file `.gitattributes` marks generated at both the base and the head (so a branch cannot excuse its
 own file by adding the mark), a data file (json, csv, xml, txt and the like) under a `fixtures`
@@ -7407,6 +7450,58 @@ those 173 records the fixtures file above held 15 on 2026-11-28. The per run sam
 were read from GitHub's logs and are not in the repository, and issue #3406 holds their totals
 only, so the replay cannot be redone from the repository alone.
 
+Four cost cases are held to a reference gate, not to a number of units (#4054, #4328): one lesson,
+three lessons, the short budget case and the cold check of `bash tests/test-claude-sync.sh`. The
+suite unpacks the tree of one fixed commit (`cost_reference commit` in
+`payload/hooks/test-slack-drafts-only-gate.sh`) and, right after each case's own readings, has that
+commit's gate judge the same line from an empty cache on the same machine. The case fails when its
+least reading is more than its share over the reference gate's least reading: 16.5 percent for one
+lesson and the short budget case, 13 for three lessons, 11 for the cold check. Why: over 431 attempts
+of the tests workflow from 2026-11-27 to 2026-12-03 the same gate work read up to 30 percent apart in
+yardstick units by the runner's processor, 27 of the 31 reds on these four cases fell on three of
+seven processor models, and the gate's real cost had risen about 15 percent in those six days as
+`claude-sync` grew, which put a fixed number of units inside the readings of the fast processors.
+The shares are the old limits over the middle first reading of every runner at that commit, so one
+lesson and three lessons are held where they were at the middle runner and the short budget case a
+little tighter. The cold check is one point looser for a single run (11 against 10.0), so that the
+check over main's last runs, which holds the first reading's share of the printed limit, stays
+where it stood. By processor the trade is larger: where a processor read high the share lets up to
+13 points more rise pass than the old limit did, and where it read low it catches up to 17 points
+more.
+Two things follow from the rule. A reading past its limit on a change that touches nothing the
+judgement read, and nothing in the gate's own code, is not held against that change: the case prints
+it as an unmeasured part, with the reading, and the next change that does touch one of those files
+is the one that fails. And accepting a dearer gate means naming a later commit in `cost_reference`,
+which is a decision about the limit as changing a number of units was. Each such record still
+prints what the old limit in units would have said ("by the unit limit alone"), and
+`python3 tools/gate-cost-rows.py verdicts <saved logs>` counts the two side by side; a log that
+holds no cost record, or a record that prints no ceiling, is named and makes it exit 1, so a run
+cut short is never missing unseen.
+What counts as touching: the suite lists every path that differs from the commit the change is
+compared with, without rename detection (so a moved file's old path is listed) and with a NUL
+after each name (so no name is quoted). A branch is compared with the commit it left main at. On
+main itself the change is the whole push, and only the push's event says where it began, so with
+no such event (a checkout of main on a Mac, a run started by hand) there is no list and a reading
+past its limit fails. The change is held when a listed path is one a question of the judgement
+named, as it was asked or as its real path, or holds one, or is the gate's script, its Python file
+or anything under its `lib` folder in the checkout, whether or not the gate loads that file. The
+suite names the gate's folder to every case, because the short budget case judges a copy of the
+gate that lives in a temporary folder, where no listed path can be. A question that cannot be read
+as a path holds the reading too: one of a kind that names no one path (a module looked for in a
+list of folders, say), or a path written from the directory the judgement ran in where the
+judgement does not say which directory that was.
+Where no checkout holds the commit, or its tree will not unpack, there is no reference tree: each
+case is held to its limit in units, and the suite prints one `SUITE-PART-UNMEASURED #4054` line
+saying which of the two it was, which a passing run shows. The parts job of the tests workflow
+checks out the whole history so the commit is there, and `tests/test-ci-workflow.sh` holds that.
+The reference gate is handed a phase log of its own wherever the case's gate is handed one, since
+timing its phases is work the gate does only when asked.
+It costs each run of the suite more cold judgements: reference readings for each of the four cases
+(two at least, and a third after each later reading still past its limit; none where there is no
+reference tree), the slowed copy's own readings of the gate that must fail against the gate itself,
+a second count of how often
+`claude-sync` is read, and real judgements of a made script of 4,000 commands.
+
 Some CI runners still read a few cost cases over their limits with the gate unchanged (#3170: 4 of
 127 runs from 2026-11-20 to 2026-11-21), and the logs could not say why: they held each case's
 reading in units, but the yardstick and the seconds only for one case, and only the least yardstick
@@ -8520,11 +8615,21 @@ because it decides how many processes start.
 
 Where each suite's measured wall clock is kept between runs, one small file per suite, keyed on the
 suite's path inside the repo, as `<seconds> <checks> <share>`: the seconds are its time at the
-smallest share of the budget it has been measured at, and the share is that number of slots. It is
+smallest share of the budget it has been measured at, and the share is that number of slots, and a
+new reading within one second of the seconds leaves them as they are (#4116). It is
 what the launch order is built from. Set it to empty to turn the
 record off, so a run reads nothing and writes nothing. Deliberately outside the config directory: a
 duration measured on this machine is not configuration, and mirroring it would make the other Mac
 order its runs by numbers from hardware it does not have.
+
+</td></tr>
+<tr><td><code>HOOK_TESTS_SUITE_SECONDS</code></td><td>unset</td><td>
+
+Set for tests only: a directory holding a file per suite, named as that suite's record is, whose whole
+number of seconds the runner reads as the suite's time in place of the clock (#4116). A suite with no
+file there is timed by the clock. A fixture suite that does nothing can read either of two whole
+seconds by where a second boundary falls (that follows from the clock, not measured), and more on a
+loaded Mac, so a test of how readings become records sets them here. A folder that is not there, or a file that is not a whole number, is refused.
 
 </td></tr>
 <tr><td><code>HOOK_TESTS_FLAKY_OUTPUT</code></td><td><code>~/.cache/claude-config/flaky-suite-output</code></td><td>
@@ -8658,11 +8763,30 @@ on the 18 core Mac, measured 2026-11-20 and 2026-11-21. Ranked by its last wall 
 lane 1 on the next run, was recorded as slow, and led again on the one after, alternating through
 nine runs in a row (#2589) at a cost of about 5 minutes of every other run at a budget of 12. So a
 time measured at a larger share than the recorded one does not replace it. It only keeps it within
-what it proves: more slots never make a suite slower, so the figure is at least the new time, and
-`s` slots cannot make it more than `s/r` times quicker than `r`, so the figure is at most the new
-time times that ratio. The floor catches a suite that got slower, and the ceiling lets one that got
+what it proves: more slots never make a suite slower, so the figure is at least the new time, read
+as one second less than its reading, and `s` slots cannot make it more than `s/r` times quicker than
+`r`, so the figure is at most the new time, read as one second more than its reading, times that
+ratio. The floor catches a suite that got slower, and the ceiling lets one that got
 quicker give lane 1 up rather than holding it on an old figure. The line naming a wrong lead
 compares the same figures, so a lead that finished early because it had lane 1 is not called wrong.
+
+A suite's time is whole seconds read off the clock at each end of its run, so a reading can be one
+second more or less than what the suite took: one that takes 0.0 to 0.9 seconds reads 0 or 1, and one
+that takes 1.0 to 1.9 reads 1 or 2, by where a second boundary falls. Two rules keep that from moving
+the order on an unchanged tree. The launch order compares 0 and 1 as equal, so suites under a second
+go by file size and then path (#3674). And a reading within one second of the recorded figure leaves
+the figure where it is, at every level and at any share, so a figure moves only on a reading two
+seconds or more away (#4116). Before that, a suite of one to two seconds traded places with the quick
+suites on about one run in two: the order changed in 19 of 39 pairs of runs back to back on
+2026-12-03, and in 1 of 39 with the hold, that one being the first run after an empty store. The
+floor a larger share sets is likewise one second less than its reading.
+
+What the hold never records is a change that keeps a suite within one second either side of its
+figure: up to just under two seconds, which is the clock's own error on any one reading, so no
+reading could tell it from no change. A change past that is recorded on the first run that reads two
+seconds away. The figure decides only the launch order and the deal into CI parts. Every time the
+run prints, and the cost ceiling on a CI part, read what this run measured, so a held figure never
+hides a slow suite.
 
 A suite nobody has measured yet, which means a first run or a newly added suite, falls back to
 file size and follows the measured ones. Size is a heuristic and bytes are not seconds, so the
