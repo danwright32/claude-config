@@ -11979,12 +11979,19 @@ or a replaced commit's parents (the shared commit is asked for again reading onl
 and the two must match), where a merge program is named for the file (`merge.<name>.driver`, by
 the file's `merge` attribute or by `merge.default`), where the command gives merge settings of
 its own or changes which attributes git reads (`core.attributesFile`, `attr.tree`,
-`core.ignoreCase`, `--attr-source`), or where a command anywhere on the same line may write a
-file git reads its settings or attributes from (a redirect into `.git`, to a `.gitattributes`
-or to a settings file, to a file git says a setting reads in, or to a name the guard cannot
-read; `sort -o`, `uniq` with a second file and a reading git command's `--output`, whatever
-file they name; a redirect to any other file, such as a log, changes nothing), and the refusal
-says which; a checkout whose record of where
+`core.ignoreCase`, `--attr-source`), or where a command on the same line that can reach the
+merge may write a file git reads its settings or attributes from (a redirect, `sort -o`, `uniq`
+with a second file or a reading git command's `--output`, into `.git`, to a `.gitattributes` or
+to a settings file, to a file git says a setting reads in, or to a name the guard cannot read,
+where a file git writes by its own `--output` is placed only by its whole path; a write to any
+other file, such as a log or `sort -o /tmp/sorted.txt`, changes nothing; every command before
+the merge can reach it, and one after it only where the line puts a command in the background
+with `&`, where the merge feeds it through a pipe, where an `eval` or a word in front of a
+command was read through, or where the line is no plain one, holding a group, a subshell, a
+`$(...)` or a word a compound command is written with anywhere on it, `done` among them, so
+`git merge origin/main; git status > "$OUT"` runs and `git merge origin/main; echo done >
+"$LOG"` is asked about), and the refusal says which and that the merge, run as its own command
+with nothing else on its line, is judged without that write; a checkout whose record of where
 the default branch stands
 was moved by hand is not detected, which Dan left open that day because closing it means asking
 the remote on every such merge (docs/mods-design.md, "What #3990 part 2 changed"); a cherry-pick,
@@ -12022,7 +12029,16 @@ substitution begins the word or sits inside it (`eval "c$(echo ommand) git merge
 whether that word starts a command of the text or stands behind a
 further word that runs it (`eval "noglob $(echo git merge x)"`), and so is text that names git
 in a command begun with a redirect (`eval ">out git merge x"`), while `eval "$(ssh-agent -s)"`
-and every substitution that names no git run; a git word
+and every substitution that names no git run; since #3990 part 2 a git command with a redirect
+written before its own command word (`git > .git/info/attributes merge origin/main`,
+`git 2>&1 merge origin/feat`), where mod-kit's reader takes the redirect for the git command, is
+read again without the redirect and the file it names, and held where what is left is a move, a
+word that may be an alias for one, a setting the guard holds or a word it cannot read, or where
+more than four such redirects stand, told to write the redirect after the command's own words
+and to run a move with no redirect; a command that begins with a redirect and goes on to name
+git (`> file rtk git merge x`) is read again as text the same way, while `git 2>&1 status` and
+`>out git status` run, and such a line inside a script handed to `sh -c` is not read
+(docs/mods-design.md "Not closed, and known"); a git word
 the guard does not know as git's own may be an alias, so it asks git for it in the checkout the
 command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
 stands for, through a second alias too, as that command written alone, while a word that is no
@@ -12060,7 +12076,9 @@ docs/mods-design.md by the forms measured, and nothing beyond those forms was me
 a git command holds after `--attr-source` written with its value as a second
 word, for the values the design record names (#4338; a value that begins with a dash is read
 past; the same spelling of `--config-env` holds the git command whatever it is since #3990 part
-2, told to write the setting in one word, #4120);
+2, told to write the setting in one word, #4120, for the word as written: one a shell fills in,
+such as `--config-env$E` with `E` empty, `$O` holding `--config-env` or `$(echo --config-env)`,
+still runs, docs/mods-design.md "Not closed, and known");
 the whole command behind a word in front of it that zsh takes as a setting and mod-kit's
 reader takes for the command (`FOO+=x git merge x`, #4149; `é=1 git merge x`;
 `1=x git merge x`; in the plain command and in text eval or rtk runs), and behind
