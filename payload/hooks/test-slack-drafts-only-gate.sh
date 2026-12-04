@@ -2018,11 +2018,11 @@ PY
   # seconds and, as "reference", the reference gate's readings taken after it, in order. The tree's
   # three readings in the first two are run 47220272296's own (2026-12-03, three lessons, the red
   # this rule is for); every reference reading is made up, since no run had taken one.
-  replay_ref() {  # <percent> <the changed list's lines after the checkout, or none> <the judgements, a JSON list>
+  replay_ref() {  # <percent> <the changed list's lines after the checkout, or none> <the judgements, a JSON list> [<the checkout>]
     local d
     d="$(mktemp -d "$T/replay.XXXXXX")" && mkdir "$d/cache" || { echo "no folder to replay in"; return; }
     printf '%s\n' "$3" > "$d/judgements.json"
-    [ "$2" = none ] || printf '%s\n%s\n' "$(cd "$DIR/.." && pwd)" "$2" > "$d/changed.txt"
+    [ "$2" = none ] || printf '%s\n%s\n' "${4:-$(cd "$DIR/.." && pwd)}" "$2" > "$d/changed.txt"
     env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING -u SLACK_GATE_COST_SAMPLES -u SLACK_GATE_COST_ATTEMPTS \
       ${1:+SLACK_GATE_COST_OVER_REFERENCE="$1"} SLACK_GATE_COST_REFERENCE_HOOK="$HOOK" SLACK_GATE_COST_LABEL=replay-reference SLACK_GATE_COST_LOG="$d/cost.log" \
       SLACK_GATE_COST_REPLAY="$d/judgements.json" SLACK_GATE_CACHE_DIR="$d/cache" SLACK_GATE_COST_CHANGED="$([ "$2" = none ] || echo "$d/changed.txt")" \
@@ -2056,6 +2056,15 @@ PY
   answers "replayed, the same reading on a change under a folder the judgement asked the presence of, where git cannot say the folder stood before, fails (#4054)" \
     "judging it took at least 6.2 s*past 6.0*" \
     "$(replay_ref 13 "0123abc"$'\n'"hooks/notes.md" "[$(rr 6.151 "5.30, 5.35" "\"$here_root/claude-sync\", [\"isdir\", \"$here_root/hooks\"]"), $(rr 6.164 5.31), $(rr 6.354 5.33)]")"
+  # Git's own word that a folder stood before, on this checkout and the commit it is compared with:
+  # the two folders asked about are this suite's own and the one above it.
+  if [ -n "$REPO" ] && [ -n "$cost_base" ]; then
+    answers "replayed, the same reading on a change under folders the judgement asked the presence and the listing of, which git says stood in the commit compared with, is not held against that change (#4054)" \
+      "unmeasured: this change touches nothing this judgement read (1 files read, 1 paths changed against ${cost_base:0:9})*not held against this change*" \
+      "$(replay_ref 13 "$cost_base"$'\n'"payload/hooks/a-made-note.md" "[$(rr 6.151 "5.30, 5.35" "\"$REPO/claude-sync\", [\"isdir\", \"$REPO/payload/hooks\"], [\"listdir\", \"$REPO/payload\"]"), $(rr 6.164 5.31), $(rr 6.354 5.33)]" "$REPO")"
+  else
+    echo "SUITE-PART-UNMEASURED #4054: no checkout beside this suite with a commit to compare it with, so git's word that a folder stood before was not asked for"
+  fi
   answers "replayed, the same reading on a change to a file the judgement read fails (#4054)" \
     "judging it took at least 6.2 s*past 6.0*" \
     "$(replay_ref 13 "0123abc"$'\n'"README.md"$'\n'"claude-sync" "[$(rr 6.151 "5.30, 5.35" "\"$here_root/claude-sync\", \"$here_root/tests/lib.sh\""), $(rr 6.164 5.31), $(rr 6.354 5.33)]")"
