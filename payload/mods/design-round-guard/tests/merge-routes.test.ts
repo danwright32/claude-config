@@ -214,7 +214,7 @@ const lineWrites = (w: World) => {
 const SETTINGS = "printf '[merge]\\n\\tdefault = pick\\n[merge \"pick\"]\\n\\tdriver = sh /tmp/pick.sh %%A\\n'"
 
 test('#3990: a merge of the default branch on a line that also writes a file git reads its settings or attributes from is asked about, whatever writes it and wherever on the line', withKit, async ($, on) => {
-  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' }, agents: ['agent-a1'] })
   lineWrites(w)
   const merge = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
   // The control: the checkout's settings hold no merge program, and the merge alone runs unasked.
@@ -307,10 +307,23 @@ test('#3990: a merge of the default branch on a line that also writes a file git
   const unread = await merge('echo x > "$LOG"; git merge origin/main')
   expect([unread.includes(HELD), unread.includes('The command writes a file through a redirect whose name the guard could not read (`echo x > $LOG`), which may be a file git reads its settings or attributes from')]).toEqual([true, true])
   // Each says the way on: the merge as its own command is judged without the write.
-  const WAY_ON = 'Before asking Dan anything, run `git merge origin/main` as its own command, with no other command on its line: the guard then judges it without that write.'
+  const WAY_ON = 'Before asking Dan anything, run `git merge origin/main` as its own command, with no other command on its line: the guard then judges it without the write this line makes.'
   expect([named.includes(WAY_ON), own.includes(WAY_ON), ownUnread.includes(WAY_ON), unread.includes(WAY_ON)]).toEqual([true, true, true, true])
   const rebase = await merge('echo x > "$LOG"; git rebase origin/main')
-  expect(rebase.includes('Before asking Dan anything, run `git rebase origin/main` as its own command, with no other command on its line: the guard then judges it without that write.')).toBe(true)
+  expect(rebase.includes('Before asking Dan anything, run `git rebase origin/main` as its own command, with no other command on its line: the guard then judges it without the write this line makes.')).toBe(true)
+  // It stands where a reader meets it first: before the two ways on that ask Dan, which are for
+  // a merge held then too, and once. The reason stays among the reasons, after them.
+  const TWO_WAYS = 'If it is held then too, Dan decides the look, so take one of these two ways on and no other.'
+  for (const why of [named, own, ownUnread, unread, rebase]) {
+    const at = why.indexOf('Before asking Dan anything, ')
+    expect([at > 0, at < why.indexOf(TWO_WAYS), why.indexOf(TWO_WAYS) < why.indexOf('The command writes'), why.indexOf('Before asking Dan anything, ', at + 1)]).toEqual([true, true, true, -1])
+  }
+  // A subagent, which never asks Dan, is told it before it is told to stop and report.
+  const agent = refusalOf(await call($, { tool: 'Bash', command: 'echo x > "$LOG"; git merge origin/main', agentId: 'agent-a1' }))
+  expect([agent.includes('A subagent never asks Dan'), agent.includes(WAY_ON), agent.indexOf(WAY_ON) < agent.indexOf('If it is held then too, stop this change and report it'), agent.indexOf('stop this change and report it') < agent.indexOf('The command writes')]).toEqual([true, true, true, true])
+  // A refusal with no such way on reads as it did.
+  const plain = await merge('git -c merge.default=pick merge origin/main')
+  expect([plain.includes('nor his word to skip one. Dan decides the look, so take one of these two ways on and no other.'), plain.includes('If it is held then too')]).toEqual([true, false])
   // A merge asked about for a setting its own command gives has no such way on.
   expect((await merge('git -c merge.default=pick merge origin/main')).includes('as its own command, with no other command on its line')).toBe(false)
   expect(w.ran.length).toBe(1)

@@ -4833,6 +4833,27 @@ const leaveIt = (files: readonly string[]) =>
 // as unreadPutBack gives it, so the session is told why the whole file was judged.
 const unreadSaid = (unread: readonly string[]) => (unread.length ? `${unread.join(' ')} ` : '')
 
+/**
+ * The words a reason ends with where it gives a way on that is to be tried before Dan is asked
+ * anything (shipped.ts lineWriteWay): the way runs from these words to the reason's end.
+ */
+export const TRY_FIRST = 'Before asking Dan anything, '
+// A refusal's reasons with each such way taken out and given apart, once each, so the refusal
+// says it before the ways that ask Dan, where a reader meets it first.
+const triedFirst = (unread: readonly string[]): { reasons: string[]; ways: string[] } => {
+  const reasons: string[] = []
+  const ways: string[] = []
+  for (const u of unread) {
+    const at = u.indexOf(TRY_FIRST)
+    if (at < 0) reasons.push(u)
+    else {
+      if (at > 0) reasons.push(u.slice(0, at).trimEnd())
+      if (!ways.includes(u.slice(at))) ways.push(u.slice(at))
+    }
+  }
+  return { reasons, ways }
+}
+
 /** One file a git checkout or restore puts back that could not be read, and why (#1158). */
 export const unreadPutBack = (file: string, why: string): string =>
   `The design round guard could not read what git puts back in ${file} (${why}), so it judged the whole file as a look change rather than the lines it changes.`
@@ -5953,10 +5974,11 @@ const heldAs = (files: readonly string[], unrecorded?: string): string =>
 const AS_UNRECORDED = 'as leaving the look unchanged, but its automatic pass could not be recorded'
 
 /** What the main session reads when a look changing edit is refused: the files, and the two ways on (plan point 3). */
-export const refusal = (id: string, files: readonly string[], subjects: readonly DesignRoundSubject[], unread: readonly string[] = [], unrecorded?: string): string => {
+export const refusal = (id: string, files: readonly string[], subjects: readonly DesignRoundSubject[], given: readonly string[] = [], unrecorded?: string): string => {
   const s = named(subjects)
+  const { reasons: unread, ways } = triedFirst(given)
   return (
-    `Blocked: ${heldAs(files, unrecorded)}, and ${s} has no design round Dan has settled, nor his word to skip one. Dan decides the look, so take one of these two ways on and no other. ` +
+    `Blocked: ${heldAs(files, unrecorded)}, and ${s} has no design round Dan has settled, nor his word to skip one. ${ways.length ? `${ways.join(' ')} If it is held then too, ` : ''}Dan decides the look, so take one of these two ways on and no other. ` +
     `1. Start /design-rounds; once Dan answers ${SETTLED_YES} to its closing question, "${SETTLED_QUESTION}", asked with metadata {"source": "${SETTLED_SOURCE}", "call": "${id}", "contract": ${CONTRACT}}, look changing edits on ${s} go through. ` +
     `2. Ask Dan one AskUserQuestion, with metadata {"source": "${SKIP_SOURCE}:${id}", "onScreen": "${ON_SCREEN_HINT}", "contract": ${CONTRACT}} and the question "${SKIP_QUESTION}"; the guard words the question and its answers itself, leading with your sentence and naming the file after it, and only his own choice of ${SKIP_YES} lets look changing edits on ${s} go ahead without a round, or his ${NOT_LOOK}, when the look does not change, lets this one edit through. ` +
     unreadSaid(unread) +
@@ -5968,17 +5990,19 @@ export const refusal = (id: string, files: readonly string[], subjects: readonly
 /** What a check with no call id reads ($.tool.check): the call would be refused, and making it says how to go on. */
 export const checked = (files: readonly string[], subjects: readonly DesignRoundSubject[], unread: readonly string[] = [], unrecorded?: string): string =>
   `Blocked: ${heldAs(files, unrecorded)}, and ${named(subjects)} has no design round Dan has settled, nor his word to skip one. ` +
-  unreadSaid(unread) +
+  unreadSaid([...triedFirst(unread).ways, ...triedFirst(unread).reasons]) +
   `Making the call itself is refused with the two ways on: /design-rounds, or asking Dan "${SKIP_QUESTION}". ${ROUND_FILES}`
 
 /** What a subagent reads: refused like the main session, never asking Dan itself (plan point 2). */
 export const agentRefusal = (files: readonly string[], subjects: readonly DesignRoundSubject[], id: string, unread: readonly string[] = [], unrecorded?: string): string => {
   const sentence = 'one plain sentence saying what on screen the change alters (which control or area, on which screen), or that nothing visible changes'
+  const { reasons, ways } = triedFirst(unread)
   return (
     `Blocked: ${heldAs(files, unrecorded)}, and ${named(subjects)} has no design round Dan has settled, nor his word to skip one. A subagent never asks Dan. ` +
-    unreadSaid(unread) +
-    `Stop this change and report it to the main session as waiting on Dan, with this line word for word: "${SKIP_SOURCE}:${id}", and ${sentence}, which the main session's question to Dan leads with. ` +
+    (ways.length ? `${ways.join(' ')} If it is held then too, stop` : `${unreadSaid(reasons)}Stop`) +
+    ` this change and report it to the main session as waiting on Dan, with this line word for word: "${SKIP_SOURCE}:${id}", and ${sentence}, which the main session's question to Dan leads with. ` +
     `The main session starts /design-rounds or asks Dan "${SKIP_QUESTION}", and once he answers, the change can be made again. ` +
+    (ways.length ? unreadSaid(reasons) : '') +
     `${ROUND_FILES} ` +
     leaveIt(files)
   )

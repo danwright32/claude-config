@@ -19,7 +19,7 @@
 //     asked about where a command anywhere on the line may write such a file.
 // Callers can rely on this: every question put to git changes nothing, none is put unless a file is
 // about to go unasked, and a file is left unasked only where every answer was read and said so.
-import { listed, resolvePath, settingShape, settingsGiven } from './rules.ts'
+import { TRY_FIRST, listed, resolvePath, settingShape, settingsGiven } from './rules.ts'
 
 /**
  * git run so that it reads only stored history: no replaced commit (`--no-replace-objects`) and no
@@ -219,9 +219,10 @@ export const mergeSettingsSaid = (said: string, given: string): string =>
 /**
  * The way on a refusal gives where the files are asked about for what the line writes
  * (writesGitsFile): the move as its own command has no such write to judge, so it is to be tried
- * before anything is asked of Dan.
+ * before anything is asked of Dan. It opens with the words a refusal finds it by (rules.ts
+ * TRY_FIRST), which says it before the ways that ask him.
  */
-export const lineWriteWay = (said: string): string => `Before asking Dan anything, run \`${said}\` as its own command, with no other command on its line: the guard then judges it without that write.`
+export const lineWriteWay = (said: string): string => `${TRY_FIRST}run \`${said}\` as its own command, with no other command on its line: the guard then judges it without the write this line makes.`
 
 /** What a refusal says of files asked about because git could not say which merge program it would run. */
 export const mergeProgramUnread = (said: string, why: string): string =>
