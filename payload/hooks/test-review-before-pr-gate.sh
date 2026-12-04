@@ -463,6 +463,8 @@ REVIEWS BRANCH: (feat/sync)
 REVIEWS BRANCH: 'feat/sync',
 REVIEWS BRANCH: "feat/sync";
 REVIEWS BRANCH: (`feat/sync`).
+REVIEWS BRANCH: [feat/sync]
+REVIEWS BRANCH: [`feat/sync`].
 SPELLED
 new_tx; review_line toolu_R1 '**REVIEWS BRANCH:** `origin/fix/other`.'; tx launched "$TX" toolu_R1
 fire "$REPO" "$CREATE"
@@ -482,6 +484,15 @@ reads feat/sync
 check_eq "and with the mark taken off" "3" "$jrc"
 reads other/x
 check_eq "and holds no other branch" "0" "$jrc"
+# A name inside square brackets is read as one inside round ones is.
+vague_brief "REVIEWS BRANCH: [feat/sync]"
+reads feat/sync
+check_eq "a name inside square brackets on the label's line is read with the brackets taken off" "3" "$jrc"
+reads other/x
+check_eq "and makes the brief unclear for no other branch" "0" "$jrc"
+vague_brief "This agent REVIEWS BRANCH: [feat/sync]."
+reads feat/sync
+check_eq "the same inside a sentence" "3" "$jrc"
 
 # N1. A line that BEGINS with the label and names no one branch is an attempt at the line that
 # cannot be read: the brief may be a review of this branch, so it is never read as no review. It

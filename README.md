@@ -3810,8 +3810,8 @@ each from a record it does not write:
   backticks, quotes, bold marks, a list, quote or heading mark in front, a full stop after the
   branch, `origin/` or `refs/heads/` in front of it, and a near form of the label's first word
   (`REVIEW BRANCH`, `REVIEWING BRANCH`, `REVIEWS_BRANCH`). A name that carries a mark (an opening
-  bracket before it; a comma, semicolon, colon, exclamation mark or closing bracket after it) is
-  read as written and also with the mark taken off. The words anywhere else in a line are
+  bracket before it, round or square; a comma, semicolon, colon, exclamation mark or closing
+  bracket after it) is read as written and also with the mark taken off. The words anywhere else in a line are
   prose about the line, or ordinary English, and are not read, and neither is a line that begins
   with them in ordinary letters with no colon after them (`Review branch feat/x against main and
   report.` is a sentence), with one exception that can only ever hold one branch: `REVIEWS BRANCH` in capitals, a colon and a name inside a sentence is read as a review
@@ -3932,8 +3932,33 @@ or made by a command substitution, a backslash inside the word gh, `gh api` or c
 pulls endpoint, `hub pull-request`, a script or another program that runs gh, a gh alias. One
 cost of reading `GH` as gh: a word of the command that is itself gh in another letter case is
 read as `gh` wherever it stands, so a branch named exactly `GH` after `--head` is read as `gh`
-and refused when the checkout holds no such branch. Tests:
-`payload/hooks/test-review-before-pr-gate.sh`.
+and refused when the checkout holds no such branch.
+
+Three more it does not see, named with what an independent review measured on 2026-12-04 over 14
+days of one Mac's records (10,318 records, 1,727 `Agent` calls, 586 openings of one pull
+request):
+
+- **A message to a finished reviewer that is not answered yet.** A send starts a run only once
+  it is answered, so an opening made in the same response as the message passes. For an `Agent`
+  call the rule is the other way round (no result yet is running). Measured: 0 openings.
+- **A reviewer's line the reader does not take as the line.** Read as no review, in silence: a
+  sentence with no colon and not in capitals (`Reviewing branch feat/x against main.`), the
+  label in the plural (`REVIEWS BRANCHES: feat/x, feat/y`), a name in curly brackets, and a name
+  with a slash or a bar after it, which is read as a branch of that longer name. Read as an
+  attempt that names no one branch, which refuses every opening while that agent has not
+  reported: words after the branch (`REVIEWS BRANCH: feat/x (head 0123abc)`, a comment after
+  it), the label in capitals with no colon, a heading in capitals that begins with the label's
+  words, and an English sentence that begins `Review branch:`. Measured: of the 1,727 calls, 11
+  held the label's words, 10 read as a review, 1 as prose, and none was unclear or held only a
+  near form.
+- **A reviewer set running again by something this session did not send.** The reader counts a
+  later run from the answer to a `SendMessage` in the session's own record. Measured: 31
+  notices were shown that named a followed agent and not its call with no counted run open. 5
+  said the agent was stopped, which the reader reads now, and 26 were reports for an agent it
+  read as settled. 19 of the 31 followed no message to the agent at all, so an agent can be
+  running again with nothing in the record that says so until its report arrives.
+
+Tests: `payload/hooks/test-review-before-pr-gate.sh`.
 
 How often it would have held on a Mac's own history is counted by
 `python3 -I tools/review-before-pr-count.py --days 14`, read only, printing counts under fixed
