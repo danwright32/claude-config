@@ -118,14 +118,17 @@ A report queued that names the agent and not the call, with no counted run open 
 call's first run over (settled, stopped, its own report still queued, or a stop's notice for it
 queued and not yet shown, which says the run is over before the notice is shown), is the report
 of a run this record did not see start. It is counted as a run of its own with its report waiting, so the
-call holds as unread until that report is shown (counted on 2026-12-04 over 14 days of one Mac's
-session records with every Agent call followed: 25 such reports on 23 calls, each shown later in
-the same record). So is one queued while every counted run already has a report waiting, where
-its notice's text is not that of a report still waiting: it is another run's, so the showing of
-one report leaves the other unread. One whose text is that of a report still waiting is that
-report queued again, and its one showing ends it (counted the same day over
-10,422 records: 1 such report, not the text of one already queued, and of 13 reports naming their
-task only that were enqueued on two or more queue lines none was shown on fewer lines than that).
+call holds as unread until that report is shown (counted at 12:37 PM ET on 2026-12-04 over 14
+days of one Mac's session records, 10,499 of them, with every Agent call followed: of 312 reports
+naming the agent only that were queued, 25 on 23 calls were such reports, each shown later in the
+same record). So is one queued while every counted run already has a report waiting, where its
+notice's text is not that of a report still waiting: it is another run's, so the showing of one
+report leaves the other unread. One whose text is that of a report still waiting is that report
+queued again, and its one showing ends it (the same count: 1 queued while every counted run had
+one waiting, its text not one of theirs, and none queued again with the text of one still
+waiting; read by each block's text alone, of 406 distinct reports with no tool use id of their
+own, 3 were enqueued on two or more queue lines and all 3 were shown on no line, so none was
+shown on one or more lines but fewer than it was enqueued on).
 The notice of a stop never ends a run whose report is queued and not shown.
 
 A stop is read from TaskStop's ANSWER, never from the call alone: a TaskStop not yet answered, or

@@ -3857,8 +3857,9 @@ each from a record it does not write:
   (counted 2026-12-04 over 14 days of one Mac's records, 10,430 of them: read without the
   reader, 3 notices with the status stopped named an agent the same record launched and carried
   no tool use id, each queued and then shown, none named by a `TaskStop`. The reader itself, with
-  every `Agent` call followed, ended 5 first runs on 2 notices of a stop, recounted the same day
-  over 10,432 records: one of the two names 2 agents and the other 3, as task ids one after
+  every `Agent` call followed, ended 5 first runs on 2 notices of a stop, recounted at 12:37 PM
+  ET the same day over 14 days, 10,499 records and 1,771 `Agent` calls (the 12:37 PM count):
+  one of the two names 2 agents and the other 3, as task ids one after
   another behind the block's opening tag, which a count of one task id for each notice does not
   see. For the 3 agents not named first, no report of the first run was ever shown, and a later
   message was answered as having resumed each, so the notice was theirs too).
@@ -3870,11 +3871,10 @@ each from a record it does not write:
   call's id or an agent's task id anywhere else in the line (in the summary or result of another
   task's notice, in a block quoted whole inside one where the tags pair, or outside every block)
   is a mention: a notice for nobody, which ends no run and is no report waiting. A line that holds two blocks is read block by block
-  (recounted 2026-12-04 over the same 10,432 records, 1,752 `Agent` calls followed: the reading
-  by a tag anywhere in the line took 1,966 queue lines and 1,966 shown lines as a notice for a
-  followed call, and the reading by a block's own ids takes every one of them for the same
-  call, so in those records no line only mentioned an agent; 1,930 of the shown ones are
-  attachment lines and 36 are user lines of plain text).
+  (in the 12:37 PM count: 1,988 queue lines and 1,988 shown lines held a followed call's id or
+  its agent's task id tag somewhere, and the reading by a block's own ids takes every one of
+  them for a followed call, so in those records no line only mentioned an agent; 1,955 of the
+  shown ones are attachment lines and 33 are user lines of plain text).
   Which run a stop's notice is for is settled where it is QUEUED, not where it is shown: one
   that names the agent and not the call belongs to the run going at its queue line, since a
   message answered before it is shown starts another run. Queued with no counted run open (one
@@ -4013,15 +4013,18 @@ request):
   31 notices shown that named a followed agent and not its call with no counted run open, 19 of
   them after no message to the agent at all. What the reader does see is the end of such a run:
   its report, queued, holds as FINDINGS UNREAD until it is shown, whatever was shown or
-  answered before it (counted 2026-12-04 over 14 days of one Mac's records, 10,430 of them,
-  every `Agent` call followed: 25 such reports on 23 calls, each shown later in the same
-  record). A second one queued while every counted run already has a report waiting is another
-  run's where its notice's text is not that of a report still waiting, and is counted too, so
-  the showing of one leaves the other unread. One whose text is that of a report still waiting
-  is that report queued again, and its one showing ends it (counted 2026-12-04
-  over 10,432 records: 1 such report, not the text of one already queued; and of 515 distinct
-  reports naming their task only, 13 were enqueued on two or more queue lines, 10 of them shown
-  on as many lines and 3 on none). A stop's notice queued for the first
+  answered before it (in the 12:37 PM count of 2026-12-04, 10,499 records, every `Agent` call
+  followed: of 312 reports naming the agent only that were queued, 25 on 23 calls came with no
+  counted run open and the first run over, each shown later in the same record). A second one
+  queued while every counted run already has a report waiting is another run's where its
+  notice's text is not that of a report still waiting, and is counted too, so the showing of one
+  leaves the other unread. One whose text is that of a report still waiting is that report
+  queued again, and its one showing ends it (the same count: 1 report queued while every counted
+  run had one waiting, its text not one of theirs, and none queued again with the text of one
+  still waiting. Read by each block's text without the reader's state, 406 distinct reports with
+  no tool use id of their own were enqueued, 3 of them on two or more queue lines, and all 3
+  were shown on no line, so none was shown on one or more lines but fewer than it was enqueued
+  on). A stop's notice queued for the first
   run, naming the agent only or carrying the call's id, says that run is over before the notice
   is shown, so a report queued behind it is held the same way, whatever the notice's showing or
   a stop's answer says. Not held: the time between that run starting and its report being
