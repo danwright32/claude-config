@@ -58,6 +58,10 @@ touch -t 202601010000 "$REC/other/old.jsonl"                             # far o
 printf 'not a record\n' > "$REC/proj/notes.txt"
 sums(){ find "$REC" -type f -exec shasum {} + | sort -k2; find "$REC" | sort; }
 before="$(sums)"
+# The hooks folder it reads its libraries from is the installed one on a Mac, which is mirrored to
+# the other: loading a library must leave nothing there, a compiled copy included.
+LIBS="$WORK/hooks-own"; mkdir -p "$LIBS"; cp -R "$HOOKS/lib" "$LIBS/lib"; rm -rf "$LIBS/lib/__pycache__"
+libs_before="$(find "$LIBS" | sort)"
 
 echo "the count: planted rows first"
 out="$(python3 -I "$TOOL" --planted-only 2>&1)"; rc=$?
@@ -100,8 +104,9 @@ odd="$(grep -v -E "$fixed" <<< "$out")"
 check_eq "every line printed is a count under a fixed label" "" "$odd"
 check_eq "nothing it read was changed, and nothing was added beside it" "$before" "$(sums)"
 
-out="$(python3 -I "$TOOL" --records "$REC" --days 100000 2>&1)"
+out="$(python3 -I "$TOOL" --hooks "$LIBS" --records "$REC" --days 100000 2>&1)"
 check_eq "a wider window reads the older record too" "2" "$(count_of "$out" "main session records read")"
+check_eq "and loading the guard's libraries left nothing in their folder" "$libs_before" "$(find "$LIBS" | sort)"
 
 echo "the count: what stops it"
 EMPTY="$WORK/hooks-empty"; mkdir -p "$EMPTY/lib"

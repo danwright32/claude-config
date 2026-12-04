@@ -124,6 +124,8 @@ def load_reader(hooks):
     if spec is None or not os.path.isfile(path):
         fail(2, "%s is missing, so the guard's own reading is not there to count with" % path)
     module = importlib.util.module_from_spec(spec)
+    # Loading it would otherwise leave a compiled copy beside it, in a folder this script only reads.
+    sys.dont_write_bytecode = True
     spec.loader.exec_module(module)
     return module
 
