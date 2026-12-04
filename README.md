@@ -7438,9 +7438,13 @@ after each name (so no name is quoted). A branch is compared with the commit it 
 main itself the change is the whole push, and only the push's event says where it began, so with
 no such event (a checkout of main on a Mac, a run started by hand) there is no list and a reading
 past its limit fails. The change is held when a listed path is one a question of the judgement
-named, as it was asked or as its real path, or holds one, or lies under the gate's folder in the
-checkout. The suite names that folder to every case, because the short budget case judges a copy
-of the gate that lives in a temporary folder, where no listed path can be.
+named, as it was asked or as its real path, or holds one, or is the gate's script, its Python file
+or anything under its `lib` folder in the checkout, whether or not the gate loads that file. The
+suite names the gate's folder to every case, because the short budget case judges a copy of the
+gate that lives in a temporary folder, where no listed path can be. A question that cannot be read
+as a path holds the reading too: one of a kind that names no one path (a module looked for in a
+list of folders, say), or a path written from the directory the judgement ran in where the
+judgement does not say which directory that was.
 Where no checkout holds the commit, or its tree will not unpack, there is no reference tree: each
 case is held to its limit in units, and the suite prints one `SUITE-PART-UNMEASURED #4054` line
 saying which of the two it was, which a passing run shows. The parts job of the tests workflow

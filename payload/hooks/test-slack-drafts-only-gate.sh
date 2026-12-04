@@ -1873,8 +1873,9 @@ if filled_here and ratio <= ceiling:
 # the judgement read is the gate's own record, the one its cache stands on: every question it asked
 # of the file system, kept with the judgement. So the case answers unmeasured, with the reading,
 # only where a kept judgement of this case says what it read, none of those paths is a changed one
-# or holds or sits under one, and nothing under the gate's own folder changed. Anything it cannot
-# show (no list, no kept judgement, a list it cannot read) fails as every reading past a limit does.
+# or holds or sits under one, and the change is not the gate's script, its Python file or anything
+# under its lib folder. Anything it cannot show (no list, no kept judgement, a list it cannot read,
+# a question it cannot read as a path) fails as every reading past a limit does.
 # THE GATE'S OWN FOLDER is the one in the checkout, which SLACK_GATE_COST_GATE_DIR names: the gate
 # judged can be a copy of it somewhere no changed path can be, and the folder of that copy says
 # nothing about what the change did to the code it was copied from. A copy outside the checkout
@@ -1897,10 +1898,48 @@ def untouched():
     # The same paths as they are written under the checkout as it was named, for a question about
     # a path that is a link: the link is what changed, and its real path is the file it leads to.
     written = set(changed) | set(os.path.normpath(os.path.join(rows[0], c)) for c in names)
+    def paths_asked(questions):
+        """[(the kind of question, the path it is about)] for one judgement's questions, each as a
+        kept judgement holds it (the kind, its arguments, its answer), or None where one of them
+        cannot be read as a path.
+        A question about a path is one of the kinds named here, and its first argument is the path;
+        a question about the first bytes of a file carries their number after it. A path written
+        from the directory the judgement ran in is read under the one directory its own getcwd
+        question answered. A question of the environment, of that directory or of a user's home
+        names no path. Any other question (another kind, an argument that is no text, more
+        arguments than the kind takes, a path from a directory the judgement did not name) is
+        about a path this cannot name, so no change can be shown to leave it alone."""
+        ran_in = set(q[2][1] for q in questions
+                     if q[0] == "getcwd" and len(q) > 2 and isinstance(q[2], list) and len(q[2]) == 2
+                     and q[2][0] == "ok" and isinstance(q[2][1], str) and q[2][1].startswith("/"))
+        got = []
+        for q in questions:
+            kind, args = q[0], q[1]
+            if kind in ("env", "getcwd", "home"):
+                continue
+            if kind not in ("isfile", "isdir", "exists", "lexists", "islink", "realpath", "listdir", "dirsplit", "glob", "read", "head"):
+                return None
+            if not isinstance(args, list) or not args or not isinstance(args[0], str):
+                return None
+            if len(args) > 1 and not (kind == "head" and len(args) == 2 and type(args[1]) is int):
+                return None
+            asked = args[0]
+            if not asked.startswith("/"):
+                if len(ran_in) != 1:
+                    return None
+                asked = os.path.join(next(iter(ran_in)), asked)
+            got.append((kind, asked))
+        return got
     reads = None
     if replay is not None:
-        # A replayed read is a path, taken as a file read, or a pair of the question and its path.
-        reads = [("read", r) if isinstance(r, str) else tuple(r) for r in replay_reads or []]
+        # A replayed read is a path, taken as a file read; a pair of the kind of question and its
+        # path; or a question as a kept judgement holds it, with its arguments in a list. Each is
+        # turned into the last, so one reader reads a replayed judgement and a kept one.
+        try:
+            reads = paths_asked([["read", [r]] if isinstance(r, str) else [r[0], [r[1]]] + list(r[2:]) if isinstance(r[1], str) else list(r)
+                                 for r in replay_reads or []])
+        except (KeyError, TypeError, IndexError):
+            return None
     else:
         for d in tree_caches:
             try:
@@ -1911,8 +1950,10 @@ def untouched():
                 try:
                     with open(os.path.join(d, n)) as f:
                         entry = json.load(f)
-                    asked = [(q[0], a) for q in entry["reads"] for a in q[1] if isinstance(a, str) and a.startswith("/")]
+                    asked = paths_asked(entry["reads"])
                 except (OSError, ValueError, KeyError, TypeError, IndexError):
+                    return None
+                if asked is None:
                     return None
                 reads = (reads or []) + asked
     if not reads:
@@ -2161,15 +2202,6 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
   answers "replayed, the same reading on a change under a folder the judgement asked the presence of, where git cannot say the folder stood before, fails (#4054)" \
     "judging it took at least 6.2 s*past 6.0*" \
     "$(replay_ref 13 "0123abc"$'\n'"hooks/notes.md" "[$(rr 6.151 "5.30, 5.35" "\"$here_root/claude-sync\", [\"isdir\", \"$here_root/hooks\"]"), $(rr 6.164 5.31), $(rr 6.354 5.33)]")"
-  # Git's own word that a folder stood before, on this checkout and the commit it is compared with:
-  # the two folders asked about are this suite's own and the one above it.
-  if [ -n "$REPO" ] && [ -n "$cost_base" ]; then
-    answers "replayed, the same reading on a change under folders the judgement asked the presence and the listing of, which git says stood in the commit compared with, is not held against that change (#4054)" \
-      "unmeasured: this change touches nothing this judgement read (1 files read, 1 paths changed against ${cost_base:0:9})*not held against this change*" \
-      "$(replay_ref 13 "$cost_base"$'\n'"payload/hooks/a-made-note.md" "[$(rr 6.151 "5.30, 5.35" "\"$REPO/claude-sync\", [\"isdir\", \"$REPO/payload/hooks\"], [\"listdir\", \"$REPO/payload\"]"), $(rr 6.164 5.31), $(rr 6.354 5.33)]" "$REPO")"
-  else
-    echo "SUITE-PART-UNMEASURED #4054: no checkout beside this suite with a commit to compare it with, so git's word that a folder stood before was not asked for"
-  fi
   answers "replayed, the same reading on a change to a file the judgement read fails (#4054)" \
     "judging it took at least 6.2 s*past 6.0*" \
     "$(replay_ref 13 "0123abc"$'\n'"README.md"$'\n'"claude-sync" "[$(rr 6.151 "5.30, 5.35" "\"$here_root/claude-sync\", \"$here_root/tests/lib.sh\""), $(rr 6.164 5.31), $(rr 6.354 5.33)]")"
@@ -2222,6 +2254,27 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
   answers "replayed, the same reading on a new file matching a pattern the judgement asked, its wildcard partway through a folder's name, fails (#4054)" \
     "judging it took at least 6.2 s*past 6.0*" \
     "$(replay_ref 13 "0123abc"$'\n'"tests/moved/new-file.sh" "[$(rr 6.151 "5.30, 5.35" "\"$here_root/claude-sync\", [\"glob\", \"$here_root/tests/mov*/*.sh\"]"), $(rr 6.164 5.31), $(rr 6.354 5.33)]")"
+  # A question that cannot be read as a path holds the reading, since no change can be shown to
+  # leave it alone: a kind of question that names no one path, an argument that is no text, and a
+  # path written from the directory the judgement ran in where it does not say which that was.
+  # Where it does say, the path is read under that directory. Every real judgement holds one such
+  # read, of the name CPython gives source that came from no file.
+  asked_past() { printf '[%s, %s, %s]' "$(rr 6.151 "5.30, 5.35" "\"$here_root/claude-sync\", $1")" "$(rr 6.164 5.31)" "$(rr 6.354 5.33)"; }
+  answers "replayed, the same reading where the judgement asked a question that names no one path, a module looked for in a list of folders, fails (#4054)" \
+    "judging it took at least 6.2 s*past 6.0*" \
+    "$(replay_ref 13 "0123abc"$'\n'"tests/helper.py" "$(asked_past "[\"pathfinder\", [\"helper\", [\"$here_root/tests\"]]]")")"
+  answers "replayed, the same reading where a question about a file names it by something that is no text fails (#4054)" \
+    "judging it took at least 6.2 s*past 6.0*" \
+    "$(replay_ref 13 "0123abc"$'\n'"README.md" "$(asked_past "[\"isfile\", [7]]")")"
+  answers "replayed, the same reading where the judgement read a path written from the directory it ran in, and does not say which directory that was, fails (#4054)" \
+    "judging it took at least 6.2 s*past 6.0*" \
+    "$(replay_ref 13 "0123abc"$'\n'"tests/lib.sh" "$(asked_past "[\"read\", \"tests/lib.sh\"]")")"
+  answers "replayed, the same reading on a change to a file the judgement read by a path written from the directory it ran in, which it names, fails (#4054)" \
+    "judging it took at least 6.2 s*past 6.0*" \
+    "$(replay_ref 13 "0123abc"$'\n'"tests/lib.sh" "$(asked_past "[\"getcwd\", [], [\"ok\", \"$here_root\"]], [\"read\", \"tests/lib.sh\"]")")"
+  answers "replayed, a judgement that read a path written from the directory it ran in, which it names, and asked of the environment and of a user's home, is not held against a change elsewhere (#4054)" \
+    "unmeasured: this change touches nothing this judgement read (2 files read, 1 paths changed against 0123abc)*not held against this change*" \
+    "$(replay_ref 13 "0123abc"$'\n'"README.md" "$(asked_past "[\"getcwd\", [], [\"ok\", \"$here_root\"]], [\"read\", [\"<unknown>\"], [\"raise\", \"FileNotFoundError\", 2]], [\"env\", [\"HOME\"], [\"ok\", \"/Users/someone\"]], [\"home\", [\"\"], [\"ok\", \"/Users/someone\"]]")")"
   # The list itself, made by the suite's own commands in a made repository: a file renamed away, a
   # name git prints in quotes, a link, and a push to main of several commits.
   probe="$T/probe"
@@ -2255,11 +2308,25 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
     answers "the same list on a judgement that asked about none of its paths is not held against that change (#4054)" \
       "unmeasured: this change touches nothing this judgement read*against ${probe_a:0:9})*not held against this change*" \
       "$(replay_ref 13 "@$T/probe-list.txt" "$(probe_past "\"$probe/stay.txt\"")")"
+    # Git's own word that a folder stood before, asked of the made repository, so it is asked on
+    # every run, in a checkout or not: its first commit holds tests, and tests/moved came in its
+    # second.
+    answers "replayed, the same reading on a change under folders the judgement asked the presence and the listing of, which git says stood in the commit compared with, is not held against that change (#4054)" \
+      "unmeasured: this change touches nothing this judgement read (1 files read, 1 paths changed against ${probe_a:0:9})*not held against this change*" \
+      "$(replay_ref 13 "$probe_a"$'\n'"tests/a-made-note.md" "$(probe_past "\"$probe/stay.txt\", [\"isdir\", \"$probe/tests\"], [\"listdir\", \"$probe\"]")" "$probe")"
+    answers "replayed, the same reading on a change under a folder the judgement asked the presence of, which git says did not stand in the commit compared with, fails (#4054)" \
+      "judging it took at least 6.2 s*past 6.0*" \
+      "$(replay_ref 13 "$probe_a"$'\n'"tests/moved/a-made-note.md" "$(probe_past "\"$probe/stay.txt\", [\"isdir\", \"$probe/tests/moved\"]")" "$probe")"
     # On main itself the change is the whole push. The made repository's main holds three commits
     # and its origin/main is the last, as after a push of the last two.
     printf '{"before": "%s", "after": "%s"}\n' "$probe_a" "$probe_c" > "$T/probe-push.json"
     printf '{"before": "%s", "after": "%s"}\n' "$probe_a" "$probe_b" > "$T/probe-push-other.json"
     printf '{"before": "0000000000000000000000000000000000000000", "after": "%s"}\n' "$probe_c" > "$T/probe-push-new.json"
+    # A forced push: the event names, as before, a commit main no longer descends from (here one
+    # made beside main, on no branch), or one this checkout does not hold at all.
+    probe_side="$(pg commit-tree "$probe_a^{tree}" -p "$probe_a" -m side 2>/dev/null)"
+    printf '{"before": "%s", "after": "%s"}\n' "$probe_side" "$probe_c" > "$T/probe-push-forced.json"
+    printf '{"before": "0123456789abcdef0123456789abcdef01234567", "after": "%s"}\n' "$probe_c" > "$T/probe-push-gone.json"
     check "on main, a push of several commits is compared with the commit before the push, as its event names it (#4054)" \
       "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push.json" cost_base_of "$probe")"; [ "$got" = "$probe_a" ] && echo ok || echo "compared with '${got:0:9}', and the push began after ${probe_a:0:9}")"
     check "on main, with no push event to say where the push began, there is no commit to compare with, so no list (#4054)" \
@@ -2270,6 +2337,14 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
       "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push-new.json" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}'")"
     check "on main, an event of another kind than a push gives no commit to compare with (#4054)" \
       "$(got="$(GITHUB_EVENT_NAME=workflow_dispatch GITHUB_EVENT_PATH="$T/probe-push.json" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}'")"
+    # The forced push is only a test of the rule while its commit is one the made repository
+    # holds and main does not descend from, so that is checked before the rule is.
+    check "the made repository holds a commit beside main, which main does not descend from (#4054)" \
+      "$(if [ "${#probe_side}" = 40 ] && pg cat-file -e "$probe_side^{commit}" 2>/dev/null && ! pg merge-base --is-ancestor "$probe_side" "$probe_c" 2>/dev/null; then echo ok; else echo "git made '${probe_side:0:9}' and main is at ${probe_c:0:9}"; fi)"
+    check "on main, a forced push, whose event names a commit main no longer descends from, gives no commit to compare with (#4054)" \
+      "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push-forced.json" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}', which main at ${probe_c:0:9} does not descend from")"
+    check "on main, a push event that names a commit this checkout does not hold gives no commit to compare with (#4054)" \
+      "$(got="$(GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/probe-push-gone.json" cost_base_of "$probe")"; [ -z "$got" ] && echo ok || echo "compared with '${got:0:9}', which the made repository does not hold")"
     # A branch that left main is compared with where it left, whatever event is in the air.
     if echo four > "$probe/four.txt" && pg add four.txt && pg commit -q -m four; then
       check "a branch ahead of main is compared with the commit it left main at (#4054)" \
