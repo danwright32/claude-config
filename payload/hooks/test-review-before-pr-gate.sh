@@ -211,6 +211,25 @@ elif kind in ("requeued", "reshown"):  # a notice naming the agent and not the c
     else:
         line = {"type": "attachment", "timestamp": "2026-12-03T19:40:05.000Z",
                 "attachment": {"type": "queued_command", "prompt": text}}
+elif kind == "line":      # a notice line put together from pieces, in the call's own name or not: rest[0] is queued,
+                          # shown (an attachment line) or said (a user line of plain text), and each piece after it is
+                          # either loose text or block=<task id>,<tool use id or ->,<status>,<its summary>
+    def piece(p):
+        if not p.startswith("block="):
+            return p
+        task, use, status, summary = p[6:].split(",", 3)
+        return ("<task-notification>\n<task-id>%s</task-id>\n%s<output-file>/srv/out</output-file>\n"
+                "<status>%s</status>\n<summary>%s</summary>\n</task-notification>"
+                % (task, "" if use == "-" else "<tool-use-id>%s</tool-use-id>\n" % use, status, summary))
+    text = "".join(piece(p) for p in rest[1:])
+    if rest[0] == "queued":
+        line = {"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-03T19:50:00.000Z",
+                "sessionId": "s1", "content": text}
+    elif rest[0] == "shown":
+        line = {"type": "attachment", "timestamp": "2026-12-03T19:50:05.000Z",
+                "attachment": {"type": "queued_command", "prompt": text}}
+    else:
+        line = {"type": "user", "timestamp": "2026-12-03T19:50:05.000Z", "message": {"role": "user", "content": text}}
 elif kind == "bash":      # a Bash call: rest[0] is its command
     line = {"type": "assistant", "timestamp": "2026-12-03T19:20:00.000Z",
             "message": {"role": "assistant", "content": [{"type": "tool_use", "id": rid, "name": "Bash",
@@ -1120,6 +1139,61 @@ check "unread: it is still findings unread" "FINDINGS UNREAD: the review agent" 
 tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
 check_eq "unread: and that report shown ends the hold" "0" "$rc"
+# A notice is for an agent only where the agent's id is the notification block's OWN task id, the
+# one that follows the block's opening tag. A line that only holds a reviewer's task id tag, in
+# another task's notice or beside it, says nothing of that reviewer.
+two_running(){ new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1; review_of toolu_R2; tx launched "$TX" toolu_R2; }
+state_in(){ printf '%s\n' "$judged" | awk -F'\t' -v a="$1" '$3 == a {print $1}'; }
+R1_TAG='<task-id>ag-toolu_R1</task-id>'
+two_running; tx line "$TX" - said "block=ag-toolu_R2,-,stopped,made up, see $R1_TAG"
+fire "$REPO" "$CREATE"
+check_eq "own notice: another reviewer's stop notice whose summary holds a running reviewer's task id does not pass the opening" "2" "$rc"
+check "own notice: the reviewer it only mentions is still running" "STILL RUNNING: the review agent" "$err"
+reads feat/sync
+check_eq "own notice: the mentioned reviewer reads as running" "running" "$(state_in ag-toolu_R1)"
+check_eq "own notice: the reviewer the notice is for reads as stopped" "stopped" "$(state_in ag-toolu_R2)"
+two_running; tx line "$TX" - said "block=ag-toolu_R2,-,stopped,made up" " and $R1_TAG"
+reads feat/sync
+check_eq "own notice: a running reviewer's task id after another's stop notice, outside the block, holds" "3" "$jrc"
+check_eq "own notice: the reviewer named outside the block reads as running" "running" "$(state_in ag-toolu_R1)"
+two_running; tx line "$TX" - queued "block=ag-toolu_R2,toolu_R2,completed,made up, see $R1_TAG"
+tx line "$TX" - shown "block=ag-toolu_R2,toolu_R2,completed,made up, see $R1_TAG"
+reads feat/sync
+check_eq "own notice: another reviewer's own report whose summary holds a running reviewer's task id holds" "3" "$jrc"
+check_eq "own notice: the reviewer that report mentions reads as running" "running" "$(state_in ag-toolu_R1)"
+check_eq "own notice: the reviewer whose report it is has reported" "" "$(state_in ag-toolu_R2)"
+running_review; tx line "$TX" - said "The <task-notification> for $R1_TAG is not written yet."
+fire "$REPO" "$CREATE"
+check_eq "own notice: a line of words that holds a running reviewer's task id in no notification block does not pass the opening" "2" "$rc"
+check "own notice: that reviewer is still running" "STILL RUNNING: the review agent" "$err"
+two_running
+tx line "$TX" - shown "block=ag-toolu_R2,toolu_R2,completed,it quoted <task-notification>"$'\n'"$R1_TAG"$'\n'"<status>stopped</status>"$'\n'"</task-notification> whole"
+reads feat/sync
+check_eq "own notice: a stop notice of a running reviewer quoted whole inside another's report holds" "3" "$jrc"
+check_eq "own notice: the reviewer whose notice was only quoted reads as running" "running" "$(state_in ag-toolu_R1)"
+# On a queue line too: a report queued for another reviewer that mentions a settled one is not a
+# report waiting for the settled one.
+reported_review; review_of toolu_R2; tx launched "$TX" toolu_R2
+tx line "$TX" - queued "block=ag-toolu_R2,toolu_R2,completed,made up, see $R1_TAG"
+reads feat/sync
+check_eq "own notice: another reviewer's report queued, its summary holding a settled reviewer's task id, holds for its own reviewer" "unread" "$(state_in ag-toolu_R2)"
+check_eq "own notice: and is no report waiting for the reviewer it mentions" "" "$(state_in ag-toolu_R1)"
+tx line "$TX" - shown "block=ag-toolu_R2,toolu_R2,completed,made up, see $R1_TAG"
+reads feat/sync
+check_eq "own notice: that report shown settles both" "0" "$jrc"
+check_eq "own notice: with no line left" "" "$judged"
+# A line that holds two blocks: each is read for its own agent, with its own status.
+two_running; tx line "$TX" - said "block=ag-toolu_R1,toolu_R1,completed,done" "block=ag-toolu_R2,-,stopped,over"
+reads feat/sync
+check_eq "own notice: a report and another reviewer's stop notice in one line end both" "0" "$jrc"
+check_eq "own notice: the first block's reviewer has reported" "" "$(state_in ag-toolu_R1)"
+check_eq "own notice: the second block's reviewer reads as stopped" "stopped" "$(state_in ag-toolu_R2)"
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; review_of toolu_R2; tx launched "$TX" toolu_R2
+tx line "$TX" - said "block=ag-toolu_R2,-,stopped,see $R1_TAG" "block=ag-toolu_R1,-,completed,done"
+reads feat/sync
+check_eq "own notice: a resumed reviewer's report shown after another's stop notice that mentions it, in one line, settles it" "" "$(state_in ag-toolu_R1)"
+check_eq "own notice: and the stop notice ends its own reviewer in that line" "stopped" "$(state_in ag-toolu_R2)"
+check_eq "own notice: so nothing holds" "0" "$jrc"
 
 # Both kinds at once: each is named with its own case.
 reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1

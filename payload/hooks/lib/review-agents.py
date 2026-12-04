@@ -119,7 +119,12 @@ when its result or its report is written, and each refusal for one says so. It e
 notice of a stop that carries the call's id is shown, which says that call's run was stopped.
 
 A notification counts as shown on a line of type attachment or user, and as queued on a
-queue-operation line whose operation is enqueue.
+queue-operation line whose operation is enqueue. Whom it is for is read from the block's OWN ids,
+on both kinds of line: the task id that follows the block's opening tag, and the tool use id
+before its summary or result. A call's id or an agent's task id tag anywhere else in the line (in
+the summary or result of another task's notice, in a block quoted inside one, or outside every
+block) is a mention: it is a notice for nobody, and its line's status says nothing of that agent.
+A line that holds two blocks is read block by block, each for its own agent with its own status.
 
 stdout, one line per declared review that is not settled, tab separated:
   running   <description> <agent id> <started, ET> <the Agent call's id> <what ends the wait>
@@ -170,6 +175,10 @@ REMOTE_FRONTS = ("refs/heads/", "refs/remotes/origin/", "remotes/origin/", "orig
 # the notice of a run ended by anything else.
 STATUS = re.compile(r"<status>([A-Za-z_]+)</status>")
 NO_REPORT = ("killed", "stopped")
+# A notification block's opening tag and the task id that follows it, as a transcript line holds
+# them on disk, where a line break inside the text is written \n. And a block's tool use id.
+NOTICE = re.compile(r"<task-notification>(?:\\[nrt]|\s)*<task-id>([^<]*)</task-id>")
+USE = re.compile(r"<tool-use-id>([^<]*)</tool-use-id>")
 # How long a call not yet in the record is waited for, in seconds, a wait at a time.
 WAITS = (0.1, 0.2, 0.4, 0.8)
 
@@ -217,14 +226,24 @@ def not_there(text, task):
     return re.search(r"No task found with ID: %s(?![A-Za-z0-9_-])|Task %s is not running" % (name, name), text) is not None
 
 
-def status_in(text, marker):
-    """The status of the task notification that holds this marker in a transcript line, lower
-    case, or nothing where it gives none."""
-    at = text.find(marker)
-    start = max(text.rfind("<task-notification>", 0, at), 0)
-    end = text.find("</task-notification>", at)
-    found = STATUS.search(text[start:end if end != -1 else len(text)])
-    return found.group(1).lower() if found else ""
+def notices_in(text):
+    """The task notifications a transcript line holds, each as (its task id, its tool use id or
+    nothing, its status in lower case or nothing). A notification is a block whose opening tag is
+    followed by its task id. It runs to the first closing tag after that, and whatever sits inside
+    it is that block's content, a quoted block included. Its tool use id and status are the ones
+    before its summary or result, so a tag those hold is never read as the block's own."""
+    found, at = [], 0
+    while True:
+        head = NOTICE.search(text, at)
+        if head is None:
+            return found
+        end = text.find("</task-notification>", head.end())
+        end = len(text) if end == -1 else end
+        own = text[head.end():end]
+        own = own[:min((own.find(tag) for tag in ("<summary>", "<result>") if tag in own), default=len(own))]
+        use, status = USE.search(own), STATUS.search(own)
+        found.append((head.group(1), use.group(1) if use else "", status.group(1).lower() if status else ""))
+        at = end
 
 
 def declared(prompt):
@@ -412,15 +431,23 @@ class Reader:
         if "task-notification" in text:
             shown = kind in ("attachment", "user")
             queued = kind == "queue-operation" and entry.get("operation") == "enqueue"
-            touched = [i for i in ids if "<tool-use-id>%s</tool-use-id>" % i in text]
-            first = set(touched)
-            for agent in named:
-                if "<task-id>%s</task-id>" % agent in text:
-                    touched += [i for i in self.agents[agent] if i not in first]
-            for i in touched if shown or queued else ():
+            # A notice is for a followed call where a block of the line carries the call's id as
+            # its own tool use id, or else names the call's agent as its own task id. A tag that
+            # sits anywhere else in the line, in another task's block or outside every block, is a
+            # mention and says nothing of that call. Each call takes one block of a line, the
+            # first that is its own, and that block's status.
+            here = notices_in(text) if (shown or queued) and (ids or named) else []
+            first = {use for _, use, _ in here if use in reviews}
+            status_of = {}
+            for _, use, status in here:
+                if use in first:
+                    status_of.setdefault(use, status)
+            for task, _, status in here:
+                for i in self.agents.get(task, ()):
+                    status_of.setdefault(i, status)
+            for i, status in status_of.items():
                 review = reviews[i]
-                marker = "<tool-use-id>%s</tool-use-id>" % i if i in first else "<task-id>%s</task-id>" % review["agent"]
-                if status_in(text, marker) in NO_REPORT:
+                if status in NO_REPORT:
                     # The notice of a run that was stopped. Queued it is nothing to read. Shown it
                     # ends the run it is for. One that carries the call's id is the first run's.
                     # One that names the agent only is for the run going when it was QUEUED, and a
