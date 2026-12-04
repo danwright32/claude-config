@@ -8551,7 +8551,7 @@ def main():
 if __name__ == "__main__":
     # One judgement is one short process that keeps nearly all it builds until it exits, so the cycle
     # collector walks the same objects over and over for little: off, judging the claude-sync suite
-    # took about 2 percent less processor time and peaked about 44 MB higher (#4328).
+    # took about 4 percent less processor time and peaked about 37 MB higher (#4328).
     gc.disable()
     PHASE_TIMES = phase_times()
     main()
