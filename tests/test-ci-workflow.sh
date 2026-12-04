@@ -851,11 +851,13 @@ wf_cap_n="$(whole_above_zero "$wf_cap")" || wf_cap_n=""
 pages=""
 for fv in "$DIR/../payload/hooks/lib/merge-when-ready.sh|from" "$DIR/../tools/ci-cold-cost-streak.sh|run_id"; do
   for what in jobs artifacts; do
-    pp="$(grep -oE "actions/runs/\\\$${fv#*|}/$what\\?per_page=[0-9]+" "${fv%|*}" | grep -oE '[0-9]+$' | sort -n | head -1)"
+    pp="$(grep -oE "actions/runs/\\\$${fv#*|}/$what\\?per_page=[0-9]+" "${fv%|*}" | grep -oE '[0-9]+$' | sort -n)"
+    pp="${pp%%$'\n'*}"
     pages="$pages ${pp:-0}"
   done
 done
-least_page="$(tr ' ' '\n' <<< "$pages" | grep . | sort -n | head -1)"
+least_page="$(tr ' ' '\n' <<< "$pages" | grep . | sort -n)"
+least_page="${least_page%%$'\n'*}"
 { [ -n "$wf_cap_n" ] && [ "${least_page:-0}" -gt 0 ] && [ $(( wf_cap_n * 3 + 1 )) -le "$least_page" ]; } \
   && check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read ($wf_cap parts, page $least_page)" ok \
   || check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read" "cap '$wf_cap', pages read:$pages"

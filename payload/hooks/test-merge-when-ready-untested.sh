@@ -759,7 +759,7 @@ check "#3312 each part of it, the ones not run here too" "    test-a.sh: no Chro
 . "$DIR/lib/whole-number.sh"
 UT_REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
 if [ -n "$UT_REPO" ]; then
-  UT_CAP_RAW="$(sed 's/[[:space:]]#.*$//' "$UT_REPO/.github/workflows/tests.yml" 2>/dev/null | awk '{ l = $0; sub(/^[[:space:]]+/, "", l) } index(l, "HOOK_TESTS_DEAL_MAX_PARTS:") == 1 { v = l; sub(/^[^:]*:[[:space:]]*/, "", v); print v; exit }')"
+  UT_CAP_RAW="$(awk '{ sub(/[[:space:]]#.*$/, ""); l = $0; sub(/^[[:space:]]+/, "", l) } index(l, "HOOK_TESTS_DEAL_MAX_PARTS:") == 1 { v = l; sub(/^[^:]*:[[:space:]]*/, "", v); print v; exit }' "$UT_REPO/.github/workflows/tests.yml" 2>/dev/null)"
   if ! UT_CAP="$(whole_above_zero "$UT_CAP_RAW")"; then
     check_eq "#4355 the workflow's cap on parts is read" "a whole number above zero" "'$UT_CAP_RAW'"; UT_CAP=4
   fi

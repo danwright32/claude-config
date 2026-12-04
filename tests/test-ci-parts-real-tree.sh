@@ -33,7 +33,7 @@ fi
 
 # The deal job's own settings, never restated (claude-config#4355): it deals into as many parts as
 # keep each under a target of measured seconds, up to a cap.
-setting(){ sed 's/[[:space:]]#.*$//' "$WF" | awk -v k="$1" '{ l = $0; sub(/^[[:space:]]+/, "", l) } index(l, k ":") == 1 { v = substr(l, length(k) + 2); gsub(/[[:space:]]/, "", v); print v; exit }'; }
+setting(){ awk -v k="$1" '{ sub(/[[:space:]]#.*$/, ""); l = $0; sub(/^[[:space:]]+/, "", l) } index(l, k ":") == 1 { v = substr(l, length(k) + 2); gsub(/[[:space:]]/, "", v); print v; exit }' "$WF"; }
 # shellcheck source=../payload/hooks/lib/whole-number.sh
 . "$ROOT/payload/hooks/lib/whole-number.sh"
 mode="$(setting HOOK_TESTS_DEAL)"; target="$(setting HOOK_TESTS_DEAL_PART_SECONDS)"; cap="$(setting HOOK_TESTS_DEAL_MAX_PARTS)"
