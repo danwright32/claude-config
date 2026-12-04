@@ -6803,9 +6803,10 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     or on main. They run after a command that is no read as they do alone. What each brings in
     was not measured.
   - `--config-env` and its value written as two words (`git --config-env alias.zz=ZZ zz x`).
-    Closed in this guard on 2026-12-03: any git command with a bare `--config-env` among the
-    words before what the reader takes for the git command is held, whatever it is ("What #3990
-    part 2 changed", below), so every form in this point that names one there is held now. A
+    Closed in this guard on 2026-12-03 for the word as written: any git command with a bare
+    `--config-env` among the words before what the reader takes for the git command is held,
+    whatever it is ("What #3990 part 2 changed", below), so every form in this point that names
+    one there is held now, and one whose word a shell fills in is not. A
     form where a two word `--attr-source` stands first and the reader takes its value for the
     command is not, and stays with #4338. The rest of this point is the record of what ran
     before that:
@@ -7140,13 +7141,48 @@ first, with the merge command itself an ordinary one, and each was run with real
   merge, because a line can write the file while a merge it put in the background waits
   (`{ sleep 2; git merge origin/main; } & printf ... > .git/info/attributes; wait` ran unasked
   in the guard's test engine).
-  A command that only reads and writes a file by its own words is read the same way, whatever
-  file it names: `sort -o`, `uniq` given a second file, and a reading git command given
-  `--output`
+  A write after the merge counts only where it can reach the merge (fix round 4, the second
+  review's B3). On a plain line (`plainLine`, the reading a restore already has, with a
+  `${NAME}` taken for the plain value it is) that puts nothing in the background, a command
+  that runs only once the merge has finished (`runsAfter`) cannot, so `git merge origin/main;
+  git status > "$OUT"` and `git merge origin/main && echo merged > "$FLAG"` run as they did
+  before this closure. Every write still counts where the line holds a `&` that puts a command
+  in the background, where the merge feeds a pipe (`git merge origin/main | cat >
+  .git/info/attributes`), and where the line is no plain one: a group, a subshell, a `$(...)`,
+  or a word a compound command is written with anywhere on it, so `git merge origin/main; echo
+  done > "$LOG"` is still asked about, for the word `done`.
+  A command that only reads and writes a file by its own words is read the same way: `sort -o`,
+  `uniq` given a second file, and a reading git command given `--output`
   (`git log -1 --format='tformat:app/globals.css merge=pick' --output=.git/info/attributes`).
+  The file is read from the command's words (`readerWrites`) and placed as a redirect's is, so
+  `sort -o /tmp/sorted.txt names.txt; git merge origin/main` runs. The reading is loose toward
+  more files and never fewer: a letter `o` in a group of sort's short options is taken for
+  `-o`, and every word of uniq's after its first file is taken for the one it writes. After
+  `--` every word of uniq's is a file (`uniq -- -x .git/info/attributes; git merge origin/main`
+  ran unasked until fix round 4). git takes `--output` whole and no shortening of it (measured
+  with git 2.51.1: `--outpu=` is refused by log, diff and show), so `--output-indicator-new` is
+  no write. A file git writes this way is placed only by a whole path, since git reads another
+  from the folder it was told to run in.
   What already held such a line outright still does, and is not changed: a command that does
   more than read before the merge (`cp`, `mv`, `tee`, `git config`), a redirect on a group or a
   subshell, and the merge's own redirect, whose words the guard takes for commits.
+- **A move behind a redirect written before git's own command word is held (fix round 4, the
+  second review's B1 and N1).** A shell takes a redirect anywhere in a command, and mod-kit's
+  git reader takes the first word with no dash for the git command. So `git >
+  .git/info/attributes merge origin/main` read as a command named `>`: no merge, and it ran,
+  with the redirect emptying the attributes file before git read it. `git 2>&1 merge
+  origin/feat` ran the same way, at this head and on main. The guard now takes such a redirect
+  out, with the file it names (`redirectApart`), reads the command again without it
+  (`behindRedirect`), and holds the command where what it reads is one it judges: a move, a
+  word that may be an alias for one, a setting it holds, a word that is no plain word, or more
+  than four such redirects. A command that begins with a redirect and goes on to name git (`>
+  file git merge x`) is read again as text, past whatever runs the git command (`rtk`, `env`).
+  A command that is no move behind the redirect runs as it did (`git 2>&1 status`, and `>out
+  git status`, which a test from #3990 part 1 already required). The refusal says to write the
+  redirect after the command's own words, and to run a move with no redirect at all, since a
+  move's own redirect is still held as it always was. Nothing is asked of Dan. mod-kit's reader
+  is not changed (pull request 3737 holds it), and the mod's tests fail if a change there makes
+  the reader hand on other words for these lines.
 - **`--config-env` with its setting as a word of its own holds the command (Dan, 2026-12-03, the
   same pick; #4120).** git takes `git --config-env <name>=<variable> merge x`, and mod-kit's git
   reader, which lacks that option, takes the setting for the git command, so the command read as
@@ -7158,6 +7194,8 @@ first, with the merge command itself an ordinary one, and each was run with real
   to be trusted. mod-kit's own list is not changed, so no other mod moves; #4120's first question
   (whether to add the option there) stays open. `--attr-source` with its value as a word of its
   own is the same fault, is #4338, and is not touched here.
+  The hold is for the word as written. Where a shell fills the word in, the command still runs
+  (the second review's B2, left open in fix round 4 and listed under "Not closed, and known").
 - **Where it cannot tell, it asks**, as #3279 does: git failing, timing out, or answering any of
   these questions in a form the guard cannot read leaves the file asked about, never unasked.
 - **A file kept asked about says why.** The refusal carries one sentence for it (the two answers
@@ -7166,6 +7204,10 @@ first, with the merge command itself an ordinary one, and each was run with real
   say), and the guard's log has a line beginning "design-round-guard: still asked about". A file
   Dan has already
   answered for on the branch's issue passes as any look change there does.
+  Where the reason is a write on the line, the sentence ends with the way on (`lineWriteWay`):
+  before asking Dan anything, run the merge as its own command, with no other command on its
+  line, and the guard judges it without that write. Until fix round 4 the refusal gave only its
+  two standing ways on, a design round or Dan's word, for a merge that runs unasked alone.
 - **Asked only when a file is about to go unasked.** A merge that brings no look changing file, or
   none the default branch holds, costs nothing more. An ordinary merge of the default branch costs
   two more reads of git (the second shared commit and the list of merge programs), and in a
@@ -7191,18 +7233,47 @@ first, with the merge command itself an ordinary one, and each was run with real
   written through a redirect before a merge and before a rebase, from a here document, after a
   `cd`, by `git log --output`, `sort -o` and `uniq`, while a merge in the background waits, and
   by the merge's own redirect in a checkout whose attributes keep the look file from a default
-  merge program; beside them a line that writes a log file, which must go on running; and the
-  two word `--config-env` on a merge of the default branch and of a branch. It stages no
+  merge program, written after the merge's words and, since fix round 4, before the word
+  `merge`, before `git`, after `-C .` and `--no-pager`, as a redirect of errors and to a name
+  in a variable; a merge of the feature branch behind `2>&1`; beside them a line that writes a
+  log file, one that sorts into a file of its own, and one that writes the attributes file only
+  once the merge has finished, which must go on running; and the
+  two word `--config-env` on a merge of the default branch and of a branch. A rebase behind a
+  redirect, a pipe out of the merge and a redirect to a variable's name after the merge are
+  judged there by the guard's verdict alone, with no real run. It stages no
   settings file read in by another (`include.path`): no agent may write one into a repository
   (`hooks/no-verify-gate.sh`), so that form is covered in the mod's tests alone.
 - **Not closed, and known.**
   - A file reached through a link. The guard places a redirect's file by the path as written and
     follows no symbolic or hard link, as nowhere else in its reading of a write, so a link made
     by an earlier command, from a name that reads as a log to one of git's files, is not seen.
-    The link has to be made first, by a command of its own.
-  - A command that does more than read, written after the merge on a line that puts the merge in
-    the background (`{ sleep 2; git merge origin/main; } & cp <file> .git/info/attributes`): only
-    what stands before a move holds it. Open before this change, for every move.
+    Such a link has to be made first, by a command of its own, except the ones macOS keeps:
+    `/tmp`, `/var` and `/etc` are standing links to folders under `/private`. git answers with
+    the folder under `/private`, and a setting names a file as it was typed, so a file inside a
+    checkout's own folders whose name gives nothing away (a worktree of a repository with no
+    working folder, kept under `/tmp`), or a file a setting reads in, written by its other
+    spelling, compares unequal and is not seen. Read in the code, not measured.
+  - A command that does more than read, written after the merge on a line where it can still
+    reach the merge: the merge put in the background (`{ sleep 2; git merge origin/main; } & cp
+    <file> .git/info/attributes`), or the merge feeding it through a pipe (`git merge
+    origin/main | tee .git/info/attributes`, where tee opens, and so empties, the file as the
+    merge starts; not run on real git). An `eval` whose text names no git is such a command:
+    its text is read for a write only where it names git as a word. Only what stands before a
+    move holds it. Open before this change, for every move.
+  - A two word `--config-env` whose word a shell fills in (the second review's B2):
+    `git --config-env$E user.name=X merge x` with `E` empty, the same with `${E}` or `"$E"`,
+    `git $O user.name=X merge x` with `O=--config-env`, `git $(echo --config-env) ...`, the
+    same in backquotes, and `git $'--config-env' ...`. Each runs at this head, as on main, and
+    real git reads the setting (the review ran 30 such lines in bash, zsh and sh). It is one
+    family with a value in git's own word, which "Seen and left" above records for main
+    (`git $E merge x`). Left open in fix round 4 on a count: a rule that held a whole word the
+    shell fills in where the git command's word stands would also hold `git "$@"` and `git
+    $SUB ...`, and a text scan of this Mac's recorded commands found 8 such git commands among
+    55,662 (an estimate from a text scan, not the guard's reader), where the bar was none. An
+    option word with an expansion in its name (`--config-env$E`) was found 0 times.
+  - A redirect before git inside a script a shell is handed (`sh -c '> file git merge x'`):
+    mod-kit's reader gives the `sh` command whole, so the guard reads no git command there.
+    Runs at this head and on main. The same line typed without `sh -c` is held.
   - A redirect into `.git` that changes what a name means (`git rev-parse <commit> >
     .git/refs/remotes/origin/main; git merge origin/main`): the files the guard read for the
     name as it stood are all asked about, and the files the rewritten name brings in are not

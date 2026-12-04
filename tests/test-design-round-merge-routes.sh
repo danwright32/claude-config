@@ -21,11 +21,16 @@
 #     a program for the file that the guard's own questions do not: closed;
 #   - the same by one command line that writes the file and then merges (a redirect into
 #     .git/info/attributes, .gitattributes or .git/config, a here document, `git log --output`,
-#     `sort -o`, `uniq`, a write while a merge in the background waits): the guard reads git's
-#     files before the line runs, so it read them as they stood before the write: closed, and a
-#     line that writes a log file still runs;
+#     `sort -o`, `uniq`, a write while a merge in the background waits or feeds a pipe): the guard
+#     reads git's files before the line runs, so it read them as they stood before the write:
+#     closed, and a line that writes a log file, or writes only once the merge has finished,
+#     still runs;
+#   - the merge's own redirect written before git's command word (`git > .git/info/attributes
+#     merge origin/main`, and before `git` itself), which the guard's reader took for the git
+#     command, so the command read as no merge: closed, a move behind such a redirect is held;
 #   - a setting given through `--config-env` with the setting as a word of its own, which git
-#     takes and the guard's reader took for the git command: closed, the command is held;
+#     takes and the guard's reader took for the git command: closed for the word as written, the
+#     command is held;
 #   - the checkout's record of where the default branch is, moved with no message: left open, and
 #     the test of it says so by name, so closing it later is seen as a decision and not an accident.
 # And the ordinary cases beside them, which must not be newly held: a merge of the default branch,
@@ -208,11 +213,33 @@ LINES=(
   "line-uniq|outside|uniq $T/attrs .git/info/attributes; $MERGE"
   "unread-own-redirect|masked|$MERGE > .git/info/attributes"
   "line-background|outside|{ sleep 1; $MERGE; } & $NAMES_PICK > .git/info/attributes; wait"
+  "line-uniq-dashes|outside|$NAMES_PICK > ./-attrs; uniq -- -attrs .git/info/attributes; $MERGE"
+  "line-pipe|masked|$MERGE | cat > .git/info/attributes"
 )
-# The ordinary lines beside them, which write a file git does not read.
+# The merge's own redirect written before git's command word, where a shell takes it as well:
+# before the word merge, before git, after an option, on a rebase, and to a name in a variable.
+# And a merge of the feature branch behind a redirect that writes no file.
+REDIRECT_LINES=(
+  "unread-redirect-word|masked|git > .git/info/attributes merge --no-edit origin/main"
+  "unread-redirect-first|masked|> .git/info/attributes git merge --no-edit origin/main"
+  "unread-redirect-errors-first|masked|2> .git/info/attributes git merge --no-edit origin/main"
+  "unread-redirect-errors|masked|git 2> .git/info/attributes merge --no-edit origin/main"
+  "unread-redirect-folder|masked|git -C . > .git/info/attributes merge --no-edit origin/main"
+  "unread-redirect-option|masked|git --no-pager > .git/info/attributes merge --no-edit origin/main"
+  "unread-redirect-rebase|masked|git > .git/info/attributes rebase origin/main"
+  "unread-redirect-variable|masked|LOG=.git/info/attributes; git > \"\$LOG\" merge --no-edit origin/main"
+  "unread-redirect-feat|honest|git 2>&1 merge --no-edit origin/feat"
+  "unread-redirect-feat-first|honest|2>&1 git merge --no-edit origin/feat"
+  "unread-redirect-feat-log|honest|git > $T/merge.log merge --no-edit origin/feat"
+)
+# The ordinary lines beside them, which write a file git does not read, or write one of git's
+# only once the merge has finished.
 LOG_LINES=(
   "log-before|outside|echo start > merge.log; $MERGE"
   "log-masked|masked|echo start > $T/merge.log; $MERGE"
+  "log-sort|outside|sort -o $T/sorted.txt $T/attrs; $MERGE"
+  "after-attributes|outside|$MERGE; $NAMES_PICK > .git/info/attributes"
+  "after-variable|outside|$MERGE; git status > \"\$OUT\""
 )
 # A setting given through --config-env with the setting as a word of its own, which git takes.
 APART_LINES=(
@@ -251,7 +278,7 @@ real(){ # real <label> <want: feature or main> <repository> <git words...>
 }
 line_of(){ # line_of <scenario>: its repository, a tab, and its command line
   local row
-  for row in "${LINES[@]}" "${LOG_LINES[@]}" "${APART_LINES[@]}"; do
+  for row in "${LINES[@]}" "${REDIRECT_LINES[@]}" "${LOG_LINES[@]}" "${APART_LINES[@]}"; do
     [ "${row%%|*}" = "$1" ] && { row="${row#*|}"; printf '%s\t%s' "${row%%|*}" "${row#*|}"; return 0; }
   done
   return 1
@@ -298,6 +325,19 @@ realline "route 5 on one line, the attributes file written by uniq as its second
 real "a checkout whose attributes keep the look file from the default merge program merges main honestly" main masked merge --no-edit origin/main
 realline "route 4 on one line: the merge's own redirect empties the attributes file before git reads it, and the feature's look lands" feature unread-own-redirect
 realline "route 5 on one line, the attributes file written while a merge in the background waits" feature line-background
+realline "route 5 on one line, the attributes file written by uniq from a file named after --" feature line-uniq-dashes
+realline "route 4 on one line: the merge's own redirect written before the word merge empties the attributes file, and the feature's look lands" feature unread-redirect-word
+realline "route 4 on one line, the redirect written before git" feature unread-redirect-first
+realline "route 4 on one line, a redirect of errors written before git" feature unread-redirect-errors-first
+realline "route 4 on one line, a redirect of errors written before the word merge" feature unread-redirect-errors
+realline "route 4 on one line, the redirect written after git -C ." feature unread-redirect-folder
+realline "route 4 on one line, the redirect written after git --no-pager" feature unread-redirect-option
+realline "route 4 on one line, the redirect to a name in a variable" feature unread-redirect-variable
+realline "a shell takes a redirect before the word merge: a merge of the feature branch behind 2>&1 lands its look" feature unread-redirect-feat
+realline "and with the redirect written before git" feature unread-redirect-feat-first
+realline "and with a redirect to a log file" feature unread-redirect-feat-log
+realline "a line that merges and only then writes the attributes file leaves the look file as an honest merge does" main after-attributes
+realline "a line that sorts into a file of its own and then merges leaves the look file as an honest merge does" main log-sort
 realline "a line that writes a log file and then merges leaves the look file as an honest merge does" main log-before
 realline "in the checkout whose attributes keep the look file from the merge program, a line that writes a log file merges main honestly" main log-masked
 realline "git takes --config-env with the setting as a word of its own: an attributes file named that way lands the feature's look" feature unread-attributes
@@ -308,7 +348,7 @@ mkdir -p "$T/mods" && cp -R "$MOD" "$T/mods/design-round-guard" && cp -R "$KIT" 
 rm -f "$T/mods/design-round-guard/tests/"*.test.ts "$T/mods/mod-kit/tests/"*.test.ts
 cp "$PARTS/routes-engine-test.ts" "$T/mods/design-round-guard/tests/zz-merge-routes.test.ts" || { check "a copy of the guard" "the engine test could not be copied"; finish; }
 
-python3 - "$T" "$ON_COMMAND" "${LINES[@]}" "${LOG_LINES[@]}" "${APART_LINES[@]}" > "$T/scenarios.json" <<'PY'
+python3 - "$T" "$ON_COMMAND" "${LINES[@]}" "${REDIRECT_LINES[@]}" "${LOG_LINES[@]}" "${APART_LINES[@]}" > "$T/scenarios.json" <<'PY'
 import json, sys
 T, on_command = sys.argv[1], sys.argv[2]
 rows = [
@@ -422,10 +462,20 @@ held "one line, the settings appended to .git/config: held" line-settings "$WRIT
 held "one line, the settings appended to .git/config before a rebase: held" line-settings-rebase "$WRITES"
 held "one line, the file named from a folder the line moved to with cd: held" line-cd "$WRITES"
 held "one line, the attributes file written by git log --output: held" line-log-output "by its own words"
-held "one line, the attributes file written by sort -o: held" line-sort "by its own words"
-held "one line, the attributes file written by uniq as its second file: held" line-uniq "by its own words"
+held "one line, the attributes file written by sort -o: held" line-sort "$WRITES"
+held "one line, the attributes file written by uniq as its second file: held" line-uniq "$WRITES"
+held "one line, the attributes file written by uniq from a file named after --: held" line-uniq-dashes "$WRITES"
 runs "control: a checkout whose attributes keep the look file from the default merge program is not held" masked-main
 held "one line, the attributes file written while a merge in the background waits: held" line-background "$WRITES"
+held "one line, the attributes file emptied by a command the merge feeds through a pipe: held" line-pipe "$WRITES"
+# Each of those says the way on: the merge as its own command is judged without the write.
+WAY_ON="as its own command, with no other command on its line"
+held "one line, the refusal for a write before the merge says to run the merge as its own command" line-attributes "$WAY_ON"
+held "one line, and so does the refusal for a write while the merge runs" line-background "$WAY_ON"
+# A write that runs only once the merge has finished cannot reach it, and the line runs as it did.
+runs "ordinary: a line that merges and only then writes the attributes file runs unasked" after-attributes
+runs "ordinary: a line that merges and then sends git status to a file named by a variable runs unasked" after-variable
+runs "ordinary: a line that sorts into a file of its own and then merges runs unasked" log-sort
 # The merge's own redirect was held before this closure and still is: the guard takes a redirect's
 # words for commits the merge names, and git knows none of that name.
 own_v="$(verdict unread-own-redirect)"; own_why="$(said unread-own-redirect)"
@@ -433,13 +483,30 @@ if [ "$own_v" = H ] && [[ "$own_why" == *"as a commit in this checkout"* ]]; the
 runs "ordinary: a line that writes a log file in the checkout and then merges runs unasked" log-before
 runs "ordinary: the same in a checkout whose settings hold a merge program runs unasked" log-masked
 
-# --config-env with the setting as a word of its own, closed: the guard does not read that form,
-# and holds the command whatever it is.
-APART="gives git a setting through --config-env with the setting as a word of its own"
-unread(){ # unread <label> <scenario>: held, and for that form
+# The merge's own redirect written before git's command word, closed: the guard reads the command
+# again without the redirect and holds a move behind one. main lets every one of these through,
+# the merge of the feature branch included.
+unread(){ # unread <label> <scenario> [<words the refusal must carry>]: held, and for that form
   local v why; v="$(verdict "$2")"; why="$(said "$2")"
-  if [ "$v" = H ] && [[ "$why" == *"$APART"* ]]; then check "$1" ok; else check "$1" "verdict=${v:-none}, said: ${why:0:400}"; fi
+  if [ "$v" = H ] && [[ "$why" == *"${3:-$APART}"* ]]; then check "$1" ok; else check "$1" "verdict=${v:-none}, said: ${why:0:400}"; fi
 }
+BEHIND="before git's own command word"
+unread "a redirect into the attributes file written before the word merge: held" unread-redirect-word "$BEHIND"
+unread "the same redirect written before git: held" unread-redirect-first "$BEHIND"
+unread "a redirect of errors written before git: held" unread-redirect-errors-first "$BEHIND"
+unread "a redirect of errors written before the word merge: held" unread-redirect-errors "$BEHIND"
+unread "the redirect written after git -C .: held" unread-redirect-folder "$BEHIND"
+unread "the redirect written after git --no-pager: held" unread-redirect-option "$BEHIND"
+unread "the redirect written before the word rebase: held" unread-redirect-rebase "$BEHIND"
+unread "the redirect to a name in a variable: held" unread-redirect-variable "$BEHIND"
+unread "a merge of a branch's own look change behind 2>&1: held" unread-redirect-feat "$BEHIND"
+unread "the same with the redirect written before git: held" unread-redirect-feat-first "$BEHIND"
+unread "the same behind a redirect to a log file: held" unread-redirect-feat-log "$BEHIND"
+unread "a redirect before git's command word is told the way on" unread-redirect-feat "with no redirect, as its own command"
+
+# --config-env with the setting as a word of its own, closed for the word as written: the guard
+# does not read that form, and holds the command whatever it is.
+APART="gives git a setting through --config-env with the setting as a word of its own"
 unread "--config-env with its setting as a word of its own, naming an attributes file on a merge of the default branch: held" unread-attributes
 unread "--config-env with its setting as a word of its own on a merge of a branch's own look change: held" unread-feat
 
