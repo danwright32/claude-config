@@ -540,15 +540,18 @@ pc_messages() {
 }
 
 # ---- one judge call ----
-# Runs the model isolated: an empty working directory and only `local` setting sources, so it does
-# NOT inherit the user's hooks, CLAUDE.md memory, skills or MCP servers (those otherwise hijack the
-# result). Keychain auth still works (no --bare).
+# Runs the model isolated: an empty working directory and no settings file at all
+# (`--setting-sources ""`), so it does NOT inherit the user's hooks, CLAUDE.md memory, skills or MCP
+# servers (those otherwise hijack the result), nor any project's settings, which can name a program
+# Claude Code runs itself (claude-config#4114). Keychain auth still works (no --bare).
 #
 # Measured, not assumed (claude-config#540, Claude Code 2.1.281, 2026-09-23): the same call from an
 # empty directory took 14,802 input tokens with `--setting-sources local` and 56,808 without it, and
 # asked whether its context held the line "L1001." it answered ABSENT with the flag and quoted the
-# lesson without it. So the flag already keeps the global CLAUDE.md and the lessons index out, and
-# each launch below carries the marker the headless launch guard reads instead of a second switch.
+# lesson without it. `local` read nothing from that empty directory, which `""` now says on the
+# launch itself (measured on 2.1.336, 2026-12-04: from an empty folder both loaded no settings file
+# and made their request). The global CLAUDE.md is kept out by CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 on
+# the launch rather than by the setting source.
 #
 # No tool at all (--tools "", claude-config#4114): the judge answers from the rubric and the input
 # it is handed, and the input is a push's own text, so nothing in it may be able to ask for a
@@ -580,15 +583,13 @@ pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubri
   # estimated at 16.8M input units a week against 20.7M (PR #1602). Exported in the subshell so it
   # reaches claude through `timeout` too; read by Claude Code 2.1.309 itself (checked in its binary).
   if [ -n "$tbin" ]; then
-    # claude-mds-ok: --setting-sources local keeps the global config out, measured above (#540).
-    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; cd "$jtmp" && "$tbin" "$2" \
+    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; cd "$jtmp" && "$tbin" "$2" \
       claude -p --model "$1" --output-format json --tools "" \
-        --strict-mcp-config --setting-sources local --system-prompt "$3" ) 2>/dev/null )"
+        --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>/dev/null )"
   else
-    # claude-mds-ok: --setting-sources local keeps the global config out, measured above (#540).
-    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; cd "$jtmp" && \
+    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; cd "$jtmp" && \
       claude -p --model "$1" --output-format json --tools "" \
-        --strict-mcp-config --setting-sources local --system-prompt "$3" ) 2>/dev/null )"
+        --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>/dev/null )"
   fi
   status=$?
   PC_JUDGE_END="$(date +%s)"

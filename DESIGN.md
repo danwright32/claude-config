@@ -3248,7 +3248,13 @@ reviewer may run: rules of that kind match a command's opening words, whether `g
 or a `sed` script that writes get past them was not measured, and it did not need to be, because
 nothing the reviewers used a shell for needed one (README "The lessons review" has the counts). So the reviewer gets three tools that cannot run
 anything, the runner checks the tool list Claude Code reports back on every review, and this
-decision, unlike the other two, has no comment that excuses a launch.
+decision, unlike the other two, has no comment that excuses a launch. It holds each launch to its
+settings in the same way (#4114, Dan's pick of the bigger version on 2026-12-04, "Every headless
+launch here loads no project settings"): `--setting-sources` naming no source beyond `user`, since
+a headless run that names none loads the settings of the folder it starts in, and a project's
+`apiKeyHelper` was measured running in a launch shaped like the review's (2.1.336, 2026-12-04).
+`--restricted` would also drop the project's settings, but it drops the user's too, which the
+model check in claude-sync reads, so the narrower option was taken.
 
 **Every lesson in every session was reversed on 2026-09-24, in favour of a core and a checkpoint**
 (milestone 17, plan record on #560, recorded here by #565). Dan's decisions: "Small core,

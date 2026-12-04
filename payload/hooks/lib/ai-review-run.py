@@ -12,7 +12,8 @@ diff and writes the answer where ai-review-nudge.sh will find it on a later prom
 It runs EXACTLY `env -u CLAUDECODE CLAUDE_CODE_PROMPT_CACHE_TTL=5m CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 claude -p
 <message> --append-system-prompt-file <lessons file> --exclude-dynamic-system-prompt-sections --output-format
 stream-json --verbose --include-partial-messages --model <model> --settings {"disableAllHooks":true}
---strict-mcp-config --disable-slash-commands --tools Read,Grep,Glob --disallowedTools ReportFindings`
+--strict-mcp-config --disable-slash-commands --tools Read,Grep,Glob --setting-sources user
+--disallowedTools ReportFindings`
 with the diff on stdin (each part is explained where the command is built), reading the review from
 the stream's result event (THE STREAM, below). The reviewer reads and never runs: its tools are the
 three named, and a run whose stream says it was offered any other is stopped there (run_stream,
@@ -1100,7 +1101,8 @@ def probe_lessons_option(claude, timeout):
     # The rules are kept out on the launch all the same (CLAUDE_CODE_DISABLE_CLAUDE_MDS=1).
     # prompt-cache-ok: nothing is cached at any lifetime, since claude refuses the missing file before it starts and /model is answered locally.
     cmd =["env", "-u", "CLAUDECODE", "-u", "ANTHROPIC_MODEL", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1",
-           claude, "-p", "--bare", "--tools", "", "--no-session-persistence", LESSONS_OPTION, missing, "/model"]
+           claude, "-p", "--bare", "--tools", "", "--setting-sources", "user", "--no-session-persistence",
+           LESSONS_OPTION, missing, "/model"]
     try:
         rc, _got, err, timed_out = run_stream(cmd, subprocess.DEVNULL, timeout, lambda: None)
     except OSError as e:
@@ -1306,6 +1308,11 @@ def main(argv):
                # holds every headless launch to it can read it (lib/headless-claude-config.py),
                # and tools_named reads these same words back for the check on what was offered.
                "--tools", "Read,Grep,Glob",
+               # And it loads no settings of the checkout it reviews: a project's settings can name
+               # a program Claude Code runs itself (an apiKeyHelper ran from one in a launch shaped
+               # like this, measured on 2.1.336, 2026-12-04) and set its environment. The user's
+               # own settings still load.
+               "--setting-sources", "user",
                "--disallowedTools", "ReportFindings"]
         # The turn (STARTS IN TURN, above), taken last, right before claude starts, so nothing
         # between the wait and the request delays the reviews behind this one.

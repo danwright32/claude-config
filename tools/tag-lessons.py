@@ -13,7 +13,8 @@ The plan's rule: anything no PR review can see (design, operate) stays in the co
 
 The reader is `claude -p` with hooks off (--settings disableAllHooks; a headless claude otherwise runs
 Dan's global hooks, and on 2026-09-24 the end of turn review replaced a reviewer's answer) and with
-no tool (--tools ""), since it answers from the lessons in its prompt. A lesson
+no tool (--tools ""), since it answers from the lessons in its prompt, and with only the user's own
+settings (--setting-sources user). A lesson
 missing from an answer is asked again once in a batch of its own; still missing, two different
 tags, or a tag outside the three is a REFUSAL naming the lesson, never a default, because a default
 here decides whether a lesson loads (L517, L113, L340).
@@ -77,6 +78,9 @@ def ask(model, batch, timeout):
     cmd = ["env", "-u", "CLAUDECODE", "CLAUDE_CODE_PROMPT_CACHE_TTL=5m",
            "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "claude", "-p",
            PROMPT + body, "--model", model, "--settings", '{"disableAllHooks":true}',
+           # Only the user's own settings, never those of the folder it is run from, which can
+           # name a program Claude Code runs itself (claude-config#4114).
+           "--setting-sources", "user",
            # The reader answers from the lessons in its prompt, so it is given no tool at all.
            "--tools", ""]
     try:

@@ -41,6 +41,17 @@ elsewhere among the arguments is taken for what its place says it is, another op
 prompt, so a launch that builds an option out of one is not caught here. No comment excuses a
 launch from this one: a launch that must run a command is a change to this file, made on purpose.
 
+SETTINGS (claude-config#4114). A headless run that does not say which settings it loads reads the
+.claude/settings.json and settings.local.json of whatever folder it starts in, and those can name a
+program Claude Code runs itself and set its environment: measured on Claude Code 2.1.336
+(2026-12-04), a project's apiKeyHelper ran and its env block reached the process in a launch shaped
+like the lessons review's, and --setting-sources user stopped both. So each launch must also give
+--setting-sources, among its own arguments, with a value naming no source beyond SAFE_SOURCES: `user`
+for one that keeps the user's own settings, or "" for one that loads none. Every --setting-sources
+on the launch is read, one word each, and it is read the way --tools is: a value the scan cannot
+read, another option or nothing after it is not a decision. No comment excuses a launch from this
+one either.
+
 Launches are FOUND by scanning, never listed by hand (L96), and by what runs rather than one
 spelling (L247, claude-config#1681). In shell, on a line that is not a comment: a program that is
 claude, named bare or by its path, or a variable the file sets from something naming claude
@@ -54,7 +65,8 @@ quoted items on a line. Test suites (`test-*`) are skipped: their stubs and fixt
 launches, and a suite must never reach the real model (L2).
 
 Usage: headless-claude-config.py <file-or-dir>...
-Exit 0 every launch decides both and names no tool beyond the reading ones; 1 at least one does not
+Exit 0 every launch decides both, names no tool beyond the reading ones and loads no project's
+settings; 1 at least one does not
 (each named as path:line, once per missing decision); 3 no launch found at all, which is refused rather than passed, because a scan that
 stopped matching would otherwise report every tree clean (L98); 2 bad usage.
 """
@@ -114,7 +126,13 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__"}
 
 # The tools a headless launch may name: the three that read and cannot run, write or send.
 READ_ONLY_TOOLS = ("Read", "Grep", "Glob")
-TOOLS_WORD = re.compile(r"(?<![\w-])--tools(?![\w-])(=?)")
+# The settings a headless launch may load: the user's own. The project and local sources are the
+# settings of whatever folder the launch starts in.
+SAFE_SOURCES = ("user",)
+# The options every launch is read for, and whether each takes a list (every word up to the next
+# option) or a single word.
+TAKES_LIST = {"--tools": True, "--setting-sources": False}
+OPTION_WORDS = {name: re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])(=?)") for name in TAKES_LIST}
 NEXT_OPTION = re.compile(r"\s--?[A-Za-z]")
 # An array expanded whole, with the quotes it is usually written in.
 ARRAY_USE = re.compile(r"\"?\$\{([A-Za-z_]\w*)\[[@*]\]\}\"?")
@@ -128,6 +146,10 @@ TOOLS_WHY =("A headless run reads what it is handed and never runs it (claude-co
              '--tools on the launch: --tools "" for a run that answers from its input alone, or only '
              + ", ".join(READ_ONLY_TOOLS[:-1]) + " and " + READ_ONLY_TOOLS[-1]
              + " for one that reads files.")
+SOURCES_WHY = ("A headless run loads no project's settings (claude-config#4114): a project's "
+               ".claude/settings.json and settings.local.json can name a program Claude Code runs "
+               "itself, such as an apiKeyHelper, and set its environment. Put --setting-sources user "
+               'on the launch to load only your own settings, or --setting-sources "" to load none.')
 
 
 def shell_word(text, i, target):
@@ -169,10 +191,11 @@ def shell_word(text, i, target):
     return "".join(out), j
 
 
-def shell_words(text):
+def shell_words(text, limit=None):
     """The words of a stretch of one shell command, or None when any of them cannot be read. A
     redirection is taken out with the word it reads from or writes to and the words go on after
-    it: `--tools Read 2>/dev/null Bash` hands claude both."""
+    it: `--tools Read 2>/dev/null Bash` hands claude both. With limit, only that many words are
+    read, so a word past them that cannot be read does not count."""
     words, i, n = [], 0, len(text)
     while i < n:
         if text[i] in " \t\n":
@@ -189,62 +212,83 @@ def shell_words(text):
             return None
         if not redirection:
             words.append(got[0])
+            if limit is not None and len(words) >= limit:
+                break
         i = got[1]
     return words
 
 
-def shell_tool_values(text):
-    """What every --tools in a shell launch's arguments names: one list of words per --tools, or
-    None for one whose words cannot all be read. The option takes a list, so its words run to the
-    next option, and one that cannot be read makes the whole value unreadable wherever it sits
-    among them: it may be the one that names the shell."""
-    values = []
-    for m in TOOLS_WORD.finditer(text):
-        rest = text[m.end():]
-        if not m.group(1) and rest[:1] not in (" ", "\t"):
-            values.append(None)
-            continue
-        end = NEXT_OPTION.search(rest)
-        values.append(shell_words(rest[:end.start()] if end else rest) or None)
-    return values
+def shell_option_values(text):
+    """What every option in TAKES_LIST is given in a shell launch's arguments: for each, one list
+    of words per time it is given, or None for one whose words cannot all be read. --tools takes a
+    list, so its words run to the next option, and one that cannot be read makes the whole value
+    unreadable wherever it sits among them: it may be the one that names the shell.
+    --setting-sources takes one word, and a value that is another option is no value at all."""
+    found = {}
+    for name, takes_list in TAKES_LIST.items():
+        values = found[name] = []
+        for m in OPTION_WORDS[name].finditer(text):
+            rest = text[m.end():]
+            if not m.group(1) and rest[:1] not in (" ", "\t"):
+                values.append(None)
+            elif takes_list:
+                end = NEXT_OPTION.search(rest)
+                values.append(shell_words(rest[:end.start()] if end else rest) or None)
+            elif m.group(1):
+                got = shell_word(rest, 0, target=False) if rest[:1] not in ("", " ", "\t") else ("", 0)
+                values.append([got[0]] if got else None)
+            else:
+                words = shell_words(rest, limit=1)
+                values.append(words if words and not words[0].startswith("-") else None)
+    return found
 
 
 def _plain(item):
     return isinstance(item, ast.Constant) and isinstance(item.value, str)
 
 
-def _spells_tools(item):
+def _spells(item, name):
     """Whether an item that is not a plain string holds the option's name, as an f-string or a
-    string joined to a name does: a --tools whose value nobody can read."""
-    return any((_plain(n) and "--tools" in n.value) or (isinstance(n, ast.Name) and "--tools" in n.id)
+    string joined to a name does: an option whose value nobody can read."""
+    return any((_plain(n) and name in n.value) or (isinstance(n, ast.Name) and name in n.id)
                for n in ast.walk(item))
 
 
-def python_tool_values(items):
+def python_option_values(items):
     """The same for a Python argv, from the items after claude: the string items following each
-    "--tools" or "--tools=...", up to the next option. An item that is not a plain string cannot be
-    read, and one anywhere among them makes the whole value unreadable, as in shell."""
-    values = []
-    for k, item in enumerate(items):
-        if not _plain(item):
-            if _spells_tools(item):
-                values.append(None)
-            continue
-        if item.value == "--tools":
-            words = []
-        elif item.value.startswith("--tools="):
-            words = [item.value[len("--tools="):]]
-        else:
-            continue
-        for e in items[k + 1:]:
-            if not _plain(e):
-                words = None
-                break
-            if e.value.startswith("-") and words:
-                break
-            words.append(e.value)
-        values.append(words or None)
-    return values
+    "--tools" or "--tools=...", up to the next option, and the one item following each
+    "--setting-sources" or the value after "--setting-sources=". An item that is not a plain string
+    cannot be read, and one anywhere among a list's items makes the whole value unreadable, as in
+    shell."""
+    found = {}
+    for name, takes_list in TAKES_LIST.items():
+        values = found[name] = []
+        for k, item in enumerate(items):
+            if not _plain(item):
+                if _spells(item, name):
+                    values.append(None)
+                continue
+            if item.value == name:
+                words = []
+            elif item.value.startswith(name + "="):
+                words = [item.value[len(name) + 1:]]
+            else:
+                continue
+            if not takes_list:
+                if not words:
+                    nxt = items[k + 1] if k + 1 < len(items) else None
+                    words = [nxt.value] if nxt is not None and _plain(nxt) and not nxt.value.startswith("-") else None
+                values.append(words)
+                continue
+            for e in items[k + 1:]:
+                if not _plain(e):
+                    words = None
+                    break
+                if e.value.startswith("-") and words:
+                    break
+                words.append(e.value)
+            values.append(words or None)
+    return found
 
 
 LINE_ITEM = re.compile(r"""(['"])(.*?)\1|[\[\]()]|[^\s,\[\]()]+""")
@@ -252,7 +296,7 @@ LINE_ITEM = re.compile(r"""(['"])(.*?)\1|[\[\]()]|[^\s,\[\]()]+""")
 
 def line_items(rest):
     """(items, closed) for the rest of one line of a Python file that will not parse. items are in
-    the form python_tool_values reads: a quoted item as its string, anything else as a name. closed
+    the form python_option_values reads: a quoted item as its string, anything else as a name. closed
     says the list the launch sits in ends on this line. Where it does not, its later items are on
     lines this reading never sees, and a comment's brackets close nothing. Nor is a line with a
     backslash on it ever closed: an escaped quote moves where every later string on it ends, so a
@@ -275,12 +319,13 @@ def line_items(rest):
     return items, False
 
 
-def line_tool_values(rest):
-    """What a launch in a Python file that will not parse names with --tools, from the rest of its
-    line. A list still open at the end of the line may name more tools on a later one, so it adds a
-    value that cannot be read."""
+def line_option_values(rest):
+    """What a launch in a Python file that will not parse gives each option, from the rest of its
+    line. A list still open at the end of the line may give an option again on a later one, so it
+    adds a value that cannot be read to each."""
     items, closed = line_items(rest)
-    return python_tool_values(items) + ([] if closed else [None])
+    return {name: values + ([] if closed else [None])
+            for name, values in python_option_values(items).items()}
 
 
 def tools_fault(values):
@@ -302,6 +347,30 @@ def tools_fault(values):
         return (f"names a tool beyond the three that only read ({', '.join(more)}), so it can run "
                 "or change what it was only meant to read. " + TOOLS_WHY)
     return None
+
+
+def sources_fault(values):
+    """None when the launch loads no project's settings, else what is wrong, as the words that
+    follow "this headless claude launch". Every --setting-sources on the launch is held to it."""
+    if not values:
+        return ("loads the settings of whatever project it is started in, since it does not say "
+                "which settings it loads. " + SOURCES_WHY)
+    if any(v is None for v in values):
+        return ("names its setting sources in a value this scan cannot read (a variable, an "
+                "expression or a substitution, another option or nothing after --setting-sources, or "
+                "a list that runs past its line in a Python file that will not parse), so whether "
+                "it loads a project's settings is not known. Write the value out as a plain word. "
+                + SOURCES_WHY)
+    more = sorted({s.strip() for v in values for word in v for s in word.split(",")
+                   if s.strip() and s.strip() not in SAFE_SOURCES})
+    if more:
+        return (f"loads project or local settings ({', '.join(more)}), the settings of whatever "
+                "folder it is started in. " + SOURCES_WHY)
+    return None
+
+
+# Each option every launch is read for, with what is wrong with what it was given.
+FAULTS = (("--tools", tools_fault), ("--setting-sources", sources_fault))
 
 
 def kind_of(path):
@@ -411,11 +480,12 @@ def arrays_written_out(rest, array_words):
 
 
 def shell_launches(lines):
-    """(line, column, tools) of every launch in a shell file, one per line at most: where the
+    """(line, column, options) of every launch in a shell file, one per line at most: where the
     program runs that is claude, by name, by path, or through a variable the file sets from
     something naming claude, with -p or --print (or an array holding either) after it in the same
-    command. tools is what its arguments name with --tools (shell_tool_values), read from the rest
-    of the command with every array of the file that it expands written out in place."""
+    command. options is what its arguments give each option the scan reads (shell_option_values),
+    read from the rest of the command with every array of the file that it expands written out in
+    place."""
     code = ["" if is_comment(line) else code_part(line) for line in lines]
     # The functions that find claude: a body, up to the closing brace at the start of a line, that
     # looks claude up. A variable set from one of them holds claude as surely as one set directly.
@@ -467,7 +537,7 @@ def shell_launches(lines):
             elif end:
                 rest = rest[:end.start()]
             if PRINT_WORD.search(rest) or (expands and expands.search(rest)):
-                found.append((i, m.start(), shell_tool_values(arrays_written_out(rest, array_words))))
+                found.append((i, m.start(), shell_option_values(arrays_written_out(rest, array_words))))
                 break
     return found
 
@@ -483,18 +553,18 @@ def _is_claude_item(node):
 
 
 def python_launches(text, lines):
-    """(line, column, tools) of every launch in a Python file: a list or tuple with claude as an
-    item and "-p" or "--print" after it. A string is never one, whatever it quotes. tools is what
-    the items after claude name with --tools (python_tool_values). A file that will not parse is
-    read line by line for the two words as adjacent quoted items instead, and the rest of that
-    line item by item (line_tool_values), so a list that runs on to a later line reads as one
-    whose tools cannot be read: a loud false failure, never a silent pass."""
+    """(line, column, options) of every launch in a Python file: a list or tuple with claude as an
+    item and "-p" or "--print" after it. A string is never one, whatever it quotes. options is
+    what the items after claude give each option the scan reads (python_option_values). A file
+    that will not parse is read line by line for the two words as adjacent quoted items instead,
+    and the rest of that line item by item (line_option_values), so a list that runs on to a later
+    line reads as one whose options cannot be read: a loud false failure, never a silent pass."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tree = ast.parse(text)
     except (SyntaxError, ValueError):
-        return [(i, m.start(), line_tool_values(line[m.end():]))
+        return [(i, m.start(), line_option_values(line[m.end():]))
                 for i, line in enumerate(lines) if not is_comment(line)
                 for m in [PY_LAUNCH.search(line)] if m]
     found = {}
@@ -508,7 +578,7 @@ def python_launches(text, lines):
                 i = item.lineno - 1
                 # The parser's column counts bytes; the decision reads the line as text.
                 col = len(lines[i].encode("utf-8")[:item.col_offset].decode("utf-8", "ignore"))
-                found.setdefault((i, col), python_tool_values(items[k + 1:]))
+                found.setdefault((i, col), python_option_values(items[k + 1:]))
                 break
     return [(i, col, tools) for (i, col), tools in sorted(found.items())]
 
@@ -519,7 +589,7 @@ def main(argv):
         return 2
     checked = 0
     bad = {name: [] for name, _, _, _ in DECISIONS}
-    bad_tools = []
+    bad_options = {name: [] for name, _ in FAULTS}
     for path in files_under(argv):
         kind = kind_of(path)
         if kind is None:
@@ -537,15 +607,16 @@ def main(argv):
         lines = text.splitlines()
         launches = shell_launches(lines) if kind == "shell" else python_launches(text, lines)
         spans = python_statements(text) or [] if kind == "python" and launches else None
-        for i, col, tools in launches:
+        for i, col, options in launches:
             checked += 1
             start = statement_start(lines, i, kind, spans)
             for name, switched, marker_re, _ in DECISIONS:
                 if not decides(lines, start, i, col, switched, marker_re):
                     bad[name].append(f"{path}:{i + 1}")
-            fault = tools_fault(tools)
-            if fault:
-                bad_tools.append(f"{path}:{i + 1}: this headless claude launch {fault}")
+            for name, fault_of in FAULTS:
+                fault = fault_of(options[name])
+                if fault:
+                    bad_options[name].append(f"{path}:{i + 1}: this headless claude launch {fault}")
     if checked == 0:
         print("headless-claude-config: found no headless claude launch at all in "
               + " ".join(argv) + ", so there was nothing to check. Refusing to call that a pass: "
@@ -554,14 +625,16 @@ def main(argv):
     for name, _, _, message in DECISIONS:
         for where in bad[name]:
             print(f"{where}: {message}")
-    for line in bad_tools:
-        print(line)
+    for name, _ in FAULTS:
+        for line in bad_options[name]:
+            print(line)
     print(f"headless-claude-config: checked {checked} headless claude launches, "
           + ", ".join(f"{len(bad[name])} without a decision about {name}"
                       for name, _, _, _ in DECISIONS)
-          + f", {len(bad_tools)} that can use a tool beyond {', '.join(READ_ONLY_TOOLS[:-1])} and "
-          + f"{READ_ONLY_TOOLS[-1]}.")
-    return 1 if any(bad.values()) or bad_tools else 0
+          + f", {len(bad_options['--tools'])} that can use a tool beyond "
+          + f"{', '.join(READ_ONLY_TOOLS[:-1])} and {READ_ONLY_TOOLS[-1]}, "
+          + f"{len(bad_options['--setting-sources'])} that load a project's settings.")
+    return 1 if any(bad.values()) or any(bad_options.values()) else 0
 
 
 if __name__ == "__main__":

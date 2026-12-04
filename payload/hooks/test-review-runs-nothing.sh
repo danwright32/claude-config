@@ -142,6 +142,7 @@ review launch
 b="$(body_of launch)"
 is "a review cannot start a project script: the project's run script was not run" "not run" "$(marker)"
 is "the launch names the reviewer's tools once, and they are the three that only read" "Read,Grep,Glob" "$(arg_after --tools)"
+is "the launch loads the user's settings once, and no project's" "user" "$(arg_after --setting-sources)"
 check "the review still produces its finding" "add subtracts its arguments" "$b"
 check "and ends as a review" "status=ok" "$b"
 check "the stored review records the tools the reviewer was offered" "tools=Glob,Grep,Read" "$b"
