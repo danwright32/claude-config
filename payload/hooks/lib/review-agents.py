@@ -104,8 +104,9 @@ first run is read as running and no send has started a run, says that run is ove
 stopped before it reported, though no TaskStop in the record ended it.
 
 A report queued that names the agent and not the call, with no run a send started open and the
-call's first run over (settled, stopped, or its own report still queued), is the report of a run
-this record did not see start. It is counted as a run of its own with its report waiting, so the
+call's first run over (settled, stopped, its own report still queued, or a stop's notice for it
+queued and not yet shown, which says the run is over before the notice is shown), is the report
+of a run this record did not see start. It is counted as a run of its own with its report waiting, so the
 call holds as unread until that report is shown (counted on 2026-12-04 over 14 days of one Mac's
 session records with every Agent call followed: 25 such reports on 23 calls, each shown later in
 the same record). So is one queued while every counted run already has a report waiting: it is
@@ -377,7 +378,7 @@ class Reader:
                                                 "started": entry.get("timestamp"), "launch": "asked", "chosen": chosen,
                                                 "agent": "", "queued": None, "shown": False, "stopped": False,
                                                 "runs": 0, "waiting": 0, "resumed": None, "requeued": None, "reports": 0,
-                                                "later": 0, "owed_first": 0, "owed_later": 0}
+                                                "later": 0, "owed_first": 0, "owed_later": 0, "ending": False}
                 elif block.get("name") == "TaskStop" and isinstance(block.get("id"), str):
                     task = given.get("task_id") or given.get("shell_id")
                     named_now = [reviews[i] for i in self.agents.get(task, ())] if isinstance(task, str) else []
@@ -469,7 +470,9 @@ class Reader:
                     if i in first:
                         # It ends a launch in an unknown shape too: the notice names the call, so
                         # it is this launch's run that was stopped, whatever its result looked like.
-                        if shown and state_of(review) in ("running", "odd"):
+                        if queued:
+                            review["ending"] = True
+                        elif state_of(review) in ("running", "odd"):
                             review["stopped"] = "stopped"
                     elif queued:
                         review["owed_later" if review["runs"] else "owed_first"] += 1
@@ -515,11 +518,14 @@ class Reader:
                             review["runs"] += 1
                         review["waiting"] += 1
                         review["requeued"] = entry.get("timestamp")
-                elif queued and i not in first and state_of(review) in ("settled", "stopped", "unread"):
+                elif queued and i not in first and (state_of(review) in ("settled", "stopped", "unread") or (
+                        state_of(review) == "running" and (review["owed_first"] or review["ending"]))):
                     # A report naming the agent, queued with no run a send started open and the
                     # call's first run over: something this record does not hold set the agent
                     # running again, and that run's report is unread. It is counted as a run of
-                    # its own, which its showing ends.
+                    # its own, which its showing ends. A stop's notice queued for the first run
+                    # says that run is over before the notice is shown, so the showing of the
+                    # notice never passes a report queued behind it.
                     review["runs"] += 1
                     review["waiting"] += 1
                     review["requeued"] = entry.get("timestamp")

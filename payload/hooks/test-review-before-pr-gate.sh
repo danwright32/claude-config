@@ -1148,6 +1148,34 @@ check "unsent report: it is findings unread, not sent another message" "FINDINGS
 tx reshown "$TX" toolu_R1 -
 fire "$REPO" "$CREATE"
 check_eq "unsent report: and it shown ends the hold" "0" "$rc"
+# A stop's notice queued for the call's first run says that run is over, so a report queued after
+# it with no message behind it is another run's: the showing of the stop's notice does not pass it.
+running_review; tx requeued "$TX" toolu_R1 - stopped; tx requeued "$TX" toolu_R1 -
+fire "$REPO" "$CREATE"
+check_eq "unsent report: one queued after a stop notice was queued for the first run holds the opening" "2" "$rc"
+check "unsent report: as findings unread, with the stop notice and the report both queued" "FINDINGS UNREAD: the review agent" "$err"
+tx reshown "$TX" toolu_R1 - stopped
+fire "$REPO" "$CREATE"
+check_eq "unsent report: the stop notice shown does not pass a report queued after it and not shown" "2" "$rc"
+check "unsent report: which is findings unread after the stop notice is shown" "FINDINGS UNREAD: the review agent" "$err"
+check_not "unsent report: and nothing says the agent was stopped while that report is unread" "was stopped before it reported" "$out$err"
+tx reshown "$TX" toolu_R1 -
+fire "$REPO" "$CREATE"
+check_eq "unsent report: that report shown ends the hold the stop notice left" "0" "$rc"
+# The same where the notice queued is the one the session's own stop leaves, which carries the
+# call's id: the stop's answer does not pass a report queued after that notice.
+running_review; tx queued "$TX" toolu_R1 killed; tx requeued "$TX" toolu_R1 -; tx stop "$TX" toolu_R1; tx stopsaid "$TX" toolu_R1 ok "$STOPPED_OK"
+fire "$REPO" "$CREATE"
+check_eq "unsent report: one queued after the notice of the session's own stop was queued is not passed by that stop's answer" "2" "$rc"
+check "unsent report: it is findings unread after the stop was answered" "FINDINGS UNREAD: the review agent" "$err"
+tx reshown "$TX" toolu_R1 -
+fire "$REPO" "$CREATE"
+check_eq "unsent report: and that report shown ends the hold after the stop" "0" "$rc"
+# With no stop's notice queued, a report queued while the first run is read as running is left
+# as it was: the run holds as still running.
+running_review; tx requeued "$TX" toolu_R1 -
+fire "$REPO" "$CREATE"
+check "unsent report: one queued while the first run is read as running, no stop notice queued, holds as still running" "STILL RUNNING: the review agent" "$err"
 # The notice of a stop never ends a run whose report is queued and not shown.
 reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1
 tx requeued "$TX" toolu_R1 - stopped; tx reshown "$TX" toolu_R1 - stopped
