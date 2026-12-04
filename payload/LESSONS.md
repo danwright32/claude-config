@@ -3320,6 +3320,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L885. An alert cleared by one clean check posts afresh each time a fault comes and goes, so clear only after a quiet period longer than the firing window.**
+  (bidspoke#4422, 2026-12-04)
+  NO CHECK: the quiet period is a judgment about each alert, which no scan can read from code
+
 - **L882. A check judging a past decision must read the facts stored with that decision, never today's values, or a later legitimate change reads as a defect.** (slate#5525, 2026-12-01)
   NO CHECK: whether a read describes the past or the present is a judgment made per check
 
