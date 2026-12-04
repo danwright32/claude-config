@@ -46,6 +46,7 @@ def bash(command):
         "input": {"command": command}}]})
 rows = {
   "running": [agent("toolu_T1", "ZEBRADESC check", "REVIEWS BRANCH: feat/QUAGGABRANCH"), launched("toolu_T1"),
+              agent("toolu_T2", "YAKDESC build", "Never write the words REVIEWS BRANCH in a builder's brief."), launched("toolu_T2"),
               bash("gh pr create --head feat/QUAGGABRANCH --title OKAPITITLE --body B")],
   "plain":   [bash("gh pr create --head feat/plain --title T --body B")],
 }[sys.argv[2]]
@@ -95,6 +96,11 @@ check_eq "it counts the opening by the guard's own test" "1" "$(count_of "$out" 
 check_eq "it counts the declared review still running at the opening" "1" "$(count_of "$out" "DECLARED: openings the guard would have refused as STILL RUNNING")"
 check_eq "and that it never reported by the end of the record" "1" "$(count_of "$out" "DECLARED:   the agent never reported and was never stopped by the end of the record")"
 check_eq "an agent not described as a review is not in the upper bound" "0" "$(count_of "$out" "UPPER BOUND: openings with such an agent still running")"
+check_eq "it counts every Agent call" "2" "$(count_of "$out" "Agent calls in those records")"
+check_eq "and the briefs that hold the words anywhere" "2" "$(count_of "$out" "Agent calls whose brief holds the words REVIEWS BRANCH anywhere, in any letter case")"
+check_eq "a brief that holds the words as prose is one the guard reads no review from" "1" "$(count_of "$out" "  of the two, briefs the guard reads no review from (the words are prose there, not a line that begins with them)")"
+check_eq "so it is not counted as a declared review" "1" "$(count_of "$out" "DECLARED: Agent calls whose brief the guard reads a review from (a line that begins with the label, or the label, a colon and a name inside a sentence)")"
+check_eq "and makes no opening one the guard cannot read" "0" "$(count_of "$out" "DECLARED: openings the guard would have refused as RECORD NOT READ (a launch or a line it cannot read)")"
 check "it says what it did not count" "NOT COUNTED: the lessons review's state at a past opening" "$out"
 check_not "no word of a recorded command is printed" "OKAPITITLE" "$out"
 check_not "nor of a branch" "QUAGGABRANCH" "$out"

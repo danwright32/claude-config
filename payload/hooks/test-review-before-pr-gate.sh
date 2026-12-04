@@ -162,20 +162,28 @@ elif kind == "error":
     line = result("Error: refused", err=True)
 elif kind == "odd":
     line = result(None)
+elif kind == "oddid":     # a launch in a shape the reader does not know, which names its agent
+    line = result({"status": "launched_some_new_way", "agentId": "ag-" + rid})
 elif kind == "queued":
     line = {"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-03T19:12:00.000Z",
             "sessionId": "s1", "content": notice(*rest)}
 elif kind == "shown":
     line = {"type": "attachment", "timestamp": "2026-12-03T19:12:05.000Z",
             "attachment": {"type": "queued_command", "prompt": notice(*rest)}}
-elif kind == "stopped":
+elif kind in ("stop", "stopped"):  # a TaskStop call naming rest[0], or the call's agent
     line = {"type": "assistant", "timestamp": "2026-12-03T19:05:00.000Z",
             "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_stop" + rid,
-                        "name": "TaskStop", "input": {"task_id": "ag-" + rid}}]}}
-elif kind == "stopcall":  # a TaskStop naming the Agent call's own tool use id
-    line = {"type": "assistant", "timestamp": "2026-12-03T19:05:00.000Z",
-            "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_stopc" + rid,
-                        "name": "TaskStop", "input": {"task_id": rid}}]}}
+                        "name": "TaskStop", "input": {"task_id": rest[0] if rest else "ag-" + rid}}]}}
+    if kind == "stopped":  # and TaskStop's answer that it stopped the agent
+        open(path, "a").write(json.dumps(line) + "\n")
+        kind, rest = "stopsaid", ["ok", "Successfully stopped task: ag-%s (Review of the sync fix)" % rid]
+if kind == "stopsaid":    # TaskStop's answer to that call: rest = ok or error, then its text
+    block = {"type": "tool_result", "tool_use_id": "toolu_stop" + rid, "content": rest[1]}
+    if rest[0] == "error":
+        block["is_error"] = True
+    line = {"type": "user", "timestamp": "2026-12-03T19:05:01.000Z",
+            "toolUseResult": "Error: " + rest[1] if rest[0] == "error" else {"message": rest[1], "task_id": "ag-" + rid},
+            "message": {"role": "user", "content": [block]}}
 elif kind == "bash":      # a Bash call: rest[0] is its command
     line = {"type": "assistant", "timestamp": "2026-12-03T19:20:00.000Z",
             "message": {"role": "assistant", "content": [{"type": "tool_use", "id": rid, "name": "Bash",
@@ -400,60 +408,184 @@ REVIEWS BRANCH: 'feat/sync'
 reviews branch: feat/sync
 Reviews Branch: Feat/Sync
 REVIEWS  BRANCH : feat/sync
+## REVIEWS BRANCH: feat/sync
+### **Reviews branch:** `feat/sync`
+- **REVIEWS BRANCH:** `feat/sync`.
+REVIEW BRANCH: feat/sync
+REVIEWING BRANCH: feat/sync
+REVIEWS_BRANCH: feat/sync
+- **Review branch:** feat/sync
 SPELLED
 new_tx; review_line toolu_R1 '**REVIEWS BRANCH:** `origin/fix/other`.'; tx launched "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "F2 a near spelling that names another branch does not hold this one" "0" "$rc"
 
-# F2. The words on a line that names no branch: the brief may be a review of this branch, so it is
-# never read as no review. It refuses in its own words while that agent has not reported.
+# What the reader alone answers for a branch, from the record as it stands: its exit is the answer
+# (0 nothing holds, 3 a review holds, 4 the record could not be read).
+reads(){ judged="$(python3 "$AGENTS" judge --transcript "$TX" --branch "$1")"; jrc=$?; }
+vague_brief(){ new_tx; tx agent "$TX" toolu_U1 "Look over the sync fix" "Read the rules first." "$@"; tx launched "$TX" toolu_U1; }
+
+# N1. A line that BEGINS with the label and names no one branch is an attempt at the line that
+# cannot be read: the brief may be a review of this branch, so it is never read as no review. It
+# refuses in its own words while that agent has not reported, whatever branch is opened.
 while IFS= read -r spelled; do
   [ -n "$spelled" ] || continue
-  new_tx; tx agent "$TX" toolu_U1 "Look over the sync fix" "Read the rules first." "$spelled"; tx launched "$TX" toolu_U1
+  vague_brief "$spelled"
   fire "$REPO" "$CREATE"
-  check_eq "F2 a running agent whose brief holds the words as [$spelled] refuses the opening" "2" "$rc"
-  check "F2 as a record not read, naming the agent: [$spelled]" "RECORD NOT READ: the brief of the agent \"Look over the sync fix\"" "$err"
-  check_not "F2 and not as a review still running: [$spelled]" "STILL RUNNING" "$err"
-  check "F2 saying how the line is written: [$spelled]" "REVIEWS BRANCH: <branch>" "$err"
-  check "F2 and the way out for an agent that will never report: [$spelled]" "TaskStop naming ag-toolu_U1" "$err"
+  check_eq "N1 a running agent whose brief has the line [$spelled] refuses the opening" "2" "$rc"
+  check "N1 as a record not read, naming the agent: [$spelled]" "RECORD NOT READ: the brief of the agent \"Look over the sync fix\"" "$err"
+  check_not "N1 and not as a review still running: [$spelled]" "STILL RUNNING" "$err"
+  check "N1 saying how the line is written: [$spelled]" "REVIEWS BRANCH: <branch>" "$err"
+  check "N1 and the way out for an agent that will never report: [$spelled]" "TaskStop naming ag-toolu_U1" "$err"
+  reads other/x
+  check_eq "N1 and it refuses the opening of any other branch too: [$spelled]" "4" "$jrc"
 done <<'UNCLEAR'
 REVIEWS BRANCH: feat/sync (the sync fix)
-This agent REVIEWS BRANCH: feat/sync
-The line REVIEWS BRANCH: feat/sync is what a reviewer's brief carries.
+REVIEWS BRANCH: feat/sync and feat/y
 REVIEWS BRANCH: <branch>
 REVIEWS BRANCH feat/sync
 REVIEWS BRANCH:
+## REVIEWS BRANCH
+- **REVIEW BRANCH:** <branch>
+Reviewing branch feat/sync against main.
 UNCLEAR
-new_tx; tx agent "$TX" toolu_U1 "Look over the sync fix" "This agent REVIEWS BRANCH: feat/sync"; tx launched "$TX" toolu_U1
+vague_brief "REVIEWS BRANCH: <branch>"
 tx queued "$TX" toolu_U1; tx shown "$TX" toolu_U1
 fire "$REPO" "$CREATE"
-check_eq "F2 an agent with such a line that has reported holds nothing" "0" "$rc"
-new_tx; tx agent "$TX" toolu_U1 "Look over the sync fix" "This agent REVIEWS BRANCH: feat/sync"; tx launched "$TX" toolu_U1
+check_eq "N1 an agent with such a line that has reported holds nothing" "0" "$rc"
+vague_brief "REVIEWS BRANCH: <branch>"
 tx stopped "$TX" toolu_U1
 fire "$REPO" "$CREATE"
-check_eq "F2 nor does one that was stopped" "0" "$rc"
+check_eq "N1 nor does one that was stopped" "0" "$rc"
+
+# N1. The words anywhere else in a line are prose about the line, or ordinary English, and are not
+# read: a brief that only talks about the line holds no opening, of this branch or another.
+while IFS= read -r spelled; do
+  [ -n "$spelled" ] || continue
+  vague_brief "$spelled"
+  fire "$REPO" "$CREATE"
+  check_eq "N1 a running agent whose brief holds the words in a sentence [$spelled] holds no opening" "0" "$rc"
+  check_eq "N1 in silence: [$spelled]" "" "$out$err"
+  reads other/x
+  check_eq "N1 nor the opening of another branch: [$spelled]" "0" "$jrc"
+done <<'PROSE'
+Never quote the words REVIEWS BRANCH in a brief that is not a reviewer's.
+Its line was REVIEWS BRANCH: <branch> before.
+She reviews branch protection rules before every merge.
+The reviewer reviews branches one at a time.
+Then it reviews branch: feat/sync
+A finding said the REVIEW BRANCH: feat/sync spelling passed in silence.
+Reviews branches one at a time.
+PROSE
+
+# N1. The one exception: the label in capitals, a colon and a name inside a sentence is read as a
+# review of THAT name, so the spelling never passes in silence, and it holds no other branch.
+while IFS= read -r spelled; do
+  [ -n "$spelled" ] || continue
+  vague_brief "$spelled"
+  fire "$REPO" "$CREATE"
+  check_eq "N1 the label, a colon and this branch inside a sentence [$spelled] holds its opening" "2" "$rc"
+  check "N1 as a review still running: [$spelled]" "STILL RUNNING: the review agent \"Look over the sync fix\"" "$err"
+  check_not "N1 never as a record not read: [$spelled]" "RECORD NOT READ" "$err"
+  reads other/x
+  check_eq "N1 and holds the opening of no other branch: [$spelled]" "0" "$jrc"
+done <<'INSIDE'
+This agent REVIEWS BRANCH: feat/sync
+The line REVIEWS BRANCH: feat/sync is what a reviewer's brief carries.
+The reviewer's brief carried "REVIEWS BRANCH: `feat/sync`" on a line of its own.
+Its brief said **REVIEWS BRANCH:** origin/feat/sync, and nothing more.
+INSIDE
+
+# N1. A good line of its own beside prose about the line: a review of the one branch it names.
+vague_brief "REVIEWS BRANCH: feat/sync" "Its line was REVIEWS BRANCH: <branch> before." "Never write the words REVIEWS BRANCH in a builder's brief."
+reads feat/sync
+check_eq "N1 a good line beside prose about the line holds its own branch" "3" "$jrc"
+reads other/x
+check_eq "N1 and no other" "0" "$jrc"
+# A line that begins with the label and cannot be read is not excused by a good line beside it.
+vague_brief "REVIEWS BRANCH: feat/sync" "REVIEWS BRANCH: <the second branch>"
+reads other/x
+check_eq "N1 an unreadable line of its own beside a good one still refuses every opening" "4" "$jrc"
 new_tx; tx agent "$TX" toolu_B1 "Build the sync fix" "Build on branch feat/sync." "Report when the build is done."; tx launched "$TX" toolu_B1
 fire "$REPO" "$CREATE"
 check_eq "a running agent whose brief does not hold the words declares no review" "0" "$rc"
 
-# F3. An Agent call the session's record holds no result for, and a launch in a shape the reader
-# does not know, are both ended by a TaskStop naming the Agent call's own id, and each refusal
-# says so.
+# N2. A stop is read from TaskStop's ANSWER, never from the call alone. TaskStop takes a task's id
+# and answers a call's own id with an error (measured 2026-12-04), so naming one ends nothing.
+NO_TASK='<tool_use_error>No task found with ID: %s. Background agents running or waiting: ag-toolu_Z9 (Another agent)</tool_use_error>'
+running_review(){ new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1; }
+running_review; tx stop "$TX" toolu_R1 toolu_R1
+# shellcheck disable=SC2059  # the answer's text is the format, as Claude Code writes it
+tx stopsaid "$TX" toolu_R1 error "$(printf "$NO_TASK" toolu_R1)"
+fire "$REPO" "$CREATE"
+check_eq "N2 a TaskStop naming the Agent call's own id does not end a review whose agent has its own id" "2" "$rc"
+check "N2 it is still running" "STILL RUNNING: the review agent \"Review of the sync fix\"" "$err"
+running_review; tx stop "$TX" toolu_R1
+tx stopsaid "$TX" toolu_R1 error 'PreToolUse:TaskStop hook error: [command hook]: failed; blocking because onFailure is "block"'
+fire "$REPO" "$CREATE"
+check_eq "N2 a TaskStop of its agent id that was refused, and stopped nothing, ends nothing" "2" "$rc"
+running_review; tx stop "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "N2 a TaskStop of its agent id not yet answered ends nothing" "2" "$rc"
+tx stopsaid "$TX" toolu_R1 ok "Successfully stopped task: ag-toolu_R1 (Review of the sync fix)"
+fire "$REPO" "$CREATE"
+check_eq "N2 and ends the wait once TaskStop has answered that it stopped the agent" "0" "$rc"
+check "N2 said as stopped" "was stopped before it reported" "$out"
+running_review; tx stop "$TX" toolu_R1
+# shellcheck disable=SC2059
+tx stopsaid "$TX" toolu_R1 error "$(printf "$NO_TASK" ag-toolu_R1)"
+fire "$REPO" "$CREATE"
+check_eq "N2 TaskStop answering that no task has the agent's id ends the wait: it is lost to this session" "0" "$rc"
+check "N2 said as what TaskStop answered, never as stopped" "TaskStop answered that no task by its id is running in this session" "$out"
+check_not "N2 never as stopped" "was stopped before it reported" "$out"
+running_review; tx stop "$TX" toolu_R1
+tx stopsaid "$TX" toolu_R1 error '<tool_use_error>Task ag-toolu_R1 is not running (status: completed)</tool_use_error>'
+fire "$REPO" "$CREATE"
+check_eq "N2 TaskStop answering that the agent is not running ends the wait" "0" "$rc"
+check "N2 said as what TaskStop answered" "TaskStop answered that no task by its id is running in this session" "$out"
+running_review; tx stop "$TX" toolu_R1 ag-toolu_Z9
+tx stopsaid "$TX" toolu_R1 ok "Successfully stopped task: ag-toolu_Z9 (Another agent)"
+fire "$REPO" "$CREATE"
+check_eq "N2 a TaskStop naming another agent ends nothing" "2" "$rc"
+new_tx; tx stopped "$TX" toolu_R1; review_of toolu_R1; tx launched "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "N2 a TaskStop written before the Agent call ends nothing" "2" "$rc"
+
+# N2. The two records that hold no agent id for the call: no TaskStop can name them, so each
+# refusal says what does end the wait, and names no TaskStop.
 new_tx; review_of toolu_R1
 fire "$REPO" "$CREATE"
-check_eq "F3 a declared Agent call with no result line holds the opening" "2" "$rc"
-check "F3 and the refusal names the call's own id as the way to end it" "TaskStop naming toolu_R1" "$err"
-tx stopcall "$TX" toolu_R1
+check_eq "N2 a declared Agent call with no result line holds the opening" "2" "$rc"
+check_not "N2 and the refusal names no TaskStop of the call's own id" "TaskStop naming toolu_R1" "$err"
+check "N2 it says why no TaskStop ends it" "TaskStop takes a task's id, never a call's" "$err"
+check "N2 what ends it" "the call's result or the agent's report is written to this session's record" "$err"
+check "N2 and the way out when neither ever will be" "from a new session" "$err"
+tx stop "$TX" toolu_R1 toolu_R1
+# shellcheck disable=SC2059
+tx stopsaid "$TX" toolu_R1 error "$(printf "$NO_TASK" toolu_R1)"
 fire "$REPO" "$CREATE"
-check_eq "F3 a TaskStop naming the Agent call's own id ends a call with no result line" "0" "$rc"
-check "F3 and the gate says it never reported" "was stopped before it reported" "$out"
+check_eq "N2 a TaskStop naming the call's own id does not end a call with no result line" "2" "$rc"
 new_tx; review_of toolu_R1; tx odd "$TX" toolu_R1
 fire "$REPO" "$CREATE"
-check_eq "F3 a launch in a shape the gate does not know refuses" "2" "$rc"
-check "F3 and the refusal names the way out" "TaskStop naming toolu_R1" "$err"
-tx stopcall "$TX" toolu_R1
+check_eq "N2 a launch in a shape the gate does not know refuses" "2" "$rc"
+check "N2 as a record not read" "RECORD NOT READ: the launch of the review agent" "$err"
+check_not "N2 naming no TaskStop of the call's own id" "TaskStop naming toolu_R1" "$err"
+check "N2 and the way out that exists" "from a new session" "$err"
+tx stop "$TX" toolu_R1 toolu_R1
+# shellcheck disable=SC2059
+tx stopsaid "$TX" toolu_R1 error "$(printf "$NO_TASK" toolu_R1)"
 fire "$REPO" "$CREATE"
-check_eq "F3 a TaskStop naming the Agent call's own id ends a launch in an unknown shape" "0" "$rc"
+check_eq "N2 a TaskStop naming the call's own id does not end a launch in an unknown shape" "2" "$rc"
+tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "N2 its report shown to the session does" "0" "$rc"
+new_tx; review_of toolu_R1; tx oddid "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "N2 a launch in an unknown shape that names its agent refuses" "2" "$rc"
+check "N2 and names the TaskStop of that agent as the way out" "TaskStop naming ag-toolu_R1" "$err"
+tx stopped "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "N2 which ends it once answered" "0" "$rc"
 new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1; tx queued "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check "F3 the refusal for a report not yet shown names the way out too" "TaskStop naming ag-toolu_R1" "$err"

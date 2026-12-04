@@ -42,8 +42,9 @@
 #   STILL RUNNING      refused: a review has not finished
 #   FINDINGS UNREAD    refused: a review finished and what it found has not been read
 #   RECORD NOT READ    refused: this hook could not read what it judges by (the transcript, which
-#                      must hold the call being judged; a brief holding the words REVIEWS BRANCH
-#                      on a line that names no one branch, while that agent has not reported; the
+#                      must hold the call being judged; a brief with a line that BEGINS with the
+#                      label and names no one branch, while that agent has not reported (the
+#                      words anywhere else in a line are prose and are not read); the
 #                      lessons review's files; which branch or repository the command names; a
 #                      command opening more than one pull request). It is never called one of the
 #                      two cases.
@@ -54,8 +55,14 @@
 # step where there is one.
 #
 # There is no override. A review agent that will never report (the session was restarted under it)
-# is ended with a TaskStop naming its agent id, or the id of its Agent call where the record holds
-# no agent id for it, which this hook reads as stopped. Each refusal names the id to stop.
+# is ended with a TaskStop naming its agent id, read from TaskStop's ANSWER and never from the call
+# alone: an answer that it stopped the agent, or that no task by that id is there or running in
+# this session, ends the wait, and a TaskStop a hook refused, or one not yet answered, ends
+# nothing. Each refusal names the id to stop. TaskStop takes a task's id and never a call's
+# (measured 2026-12-04), so a call the record holds no agent id for (no result line, or a launch
+# in a shape the reader does not know that names none) is ended by nothing a session can call: it
+# ends when its result or its report is written to the record, and where neither ever will be the
+# refusal says the one way left, which is Dan opening the pull request from a new session.
 
 set -uo pipefail
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
@@ -292,23 +299,25 @@ case "$arc" in
   4) not_read "${agents%$'\n'}." ;;
   *) not_read "lib/review-agents.py ended with exit $arc, which is none of its answers, so the review agents this session declared for $branch could not be read. What it said: ${agents:0:400}" ;;
 esac
-while IFS=$'\t' read -r a_state a_desc a_id a_when a_call; do
+while IFS=$'\t' read -r a_state a_desc a_id a_when a_call a_way; do
   [ -n "$a_state" ] || continue
   [ "$a_id" = - ] && a_id=""
   [ "$a_when" = - ] && a_when=""
-  # What a TaskStop names to end the wait: the agent's id, or the Agent call's own where the
-  # record holds no id for it. The reader takes either.
-  a_stop="${a_id:-$a_call}"
+  # a_way is the reader's own sentence on what ends the wait for an agent that will never report:
+  # a TaskStop of its agent id, or, where the record holds no id for it, nothing a session calls.
   case "$a_state" in
     running)
-      if [ -n "$a_id" ]; then a_named=" (agent id $a_id)"; else a_named=" (the record holds no agent id for it; its Agent call is $a_call)"; fi
-      hold "STILL RUNNING: the review agent \"$a_desc\"${a_when:+, started at $a_when,} has not reported$a_named. If it will never report, end the wait with TaskStop naming $a_stop."
-      todo "For a review agent still running: wait for its report, which arrives in this session as a task notification, fix what it finds with new commits, then run this gh pr create again. If the agent is gone and will never report (the session was restarted under it), stop it with the TaskStop its line above names: a stop made after its start ends this wait." ;;
+      if [ -n "$a_id" ]; then a_named=" (agent id $a_id)"; else a_named=" (the record holds no agent id for it)"; fi
+      hold "STILL RUNNING: the review agent \"$a_desc\"${a_when:+, started at $a_when,} has not reported$a_named. $a_way."
+      todo "For a review agent still running: wait for its report, which arrives in this session as a task notification, fix what it finds with new commits, then run this gh pr create again. What ends the wait for an agent that will never report (the session was restarted under it) is on its own line above." ;;
     unread)
-      hold "FINDINGS UNREAD: the review agent \"$a_desc\" finished${a_when:+ at $a_when} and its report has not been shown to this session yet${a_id:+ (agent id $a_id)}. If no report arrives, end the wait with TaskStop naming $a_stop."
+      hold "FINDINGS UNREAD: the review agent \"$a_desc\" finished${a_when:+ at $a_when} and its report has not been shown to this session yet${a_id:+ (agent id $a_id)}. $a_way."
       todo "For a review agent that has finished: read its report, which is queued for this session and arrives with this refusal or just after it, fix what it found with new commits, then run this gh pr create again." ;;
     stopped)
       said+="${said:+ }The review agent \"$a_desc\"${a_id:+ ($a_id)} was stopped before it reported, so the pull request was not held for it." ;;
+    gone)
+      said+="${said:+ }The review agent \"$a_desc\"${a_id:+ ($a_id)} had not reported, and TaskStop answered that no task by its id is running in this session, so the pull request was not held for it." ;;
+    *) not_read "lib/review-agents.py answered about the review agent \"$a_desc\" with the word '$a_state', which is none of its answers, so whether that agent holds $branch could not be read. Reinstall the hooks with claude-sync pull, so the gate and its reader are of one version." ;;
   esac
 done <<< "$agents"
 

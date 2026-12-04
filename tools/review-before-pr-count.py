@@ -28,8 +28,10 @@ label, and no record is read.
 WHAT IT COUNTS, at each opening in a main session's record:
   declared reviews   Agent calls whose brief carries `REVIEWS BRANCH: <branch>` for the opening's
                      branch, in any spelling the guard reads as that line: what the guard reads. A
-                     brief holding the words on a line that names no one branch is counted apart,
-                     since the guard refuses every opening while that agent has not reported. A
+                     brief with a line that begins with the label and names no one branch is
+                     counted apart, since the guard refuses every opening while that agent has not
+                     reported. Briefs that hold the words anywhere are counted too, with how many
+                     of them the guard reads no review from, since there the words are prose. A
                      record written before that line existed holds none, so over older history
                      these are zero by construction.
   described reviews  Agent calls with the word review in their description, whatever branch they
@@ -94,6 +96,10 @@ done
 # a path or another word, and one that lacks any of these as a word is no opening by the guard's
 # test either.
 MAY_OPEN = tuple(re.compile(r"(?<![A-Za-z0-9_])(?:%s)(?![A-Za-z0-9_])" % words) for words in ("gh", "pr", "create|new"))
+# The label's two words anywhere in a brief, and the same with the near forms of the first word
+# that the guard takes at a line's start. Counted beside what the guard reads from them.
+WORDS = re.compile(r"(?i)reviews[ \t*_`]*branch")
+NEAR_WORDS = re.compile(r"(?i)review(?:s|ing)?[ \t*_`]*branch")
 
 LABELS = (
     ("records", "main session records read"),
@@ -105,8 +111,12 @@ LABELS = (
     ("openings_many", "  opening more than one pull request in a command (the guard refuses: RECORD NOT READ)"),
     ("prints", "Bash calls that are gh pr create and only print (--help, -h, --dry-run), which the guard lets go"),
     ("unparsed", "Bash calls naming gh and pr that the guard's parser could not read"),
-    ("declared_calls", "DECLARED: Agent calls whose brief holds the words REVIEWS BRANCH"),
-    ("declared_unclear_calls", "DECLARED:   with a line holding the words that names no one branch"),
+    ("agent_calls", "Agent calls in those records"),
+    ("words_calls", "Agent calls whose brief holds the words REVIEWS BRANCH anywhere, in any letter case"),
+    ("near_calls", "Agent calls whose brief holds only a near form of them (REVIEW BRANCH, REVIEWING BRANCH)"),
+    ("prose_calls", "  of the two, briefs the guard reads no review from (the words are prose there, not a line that begins with them)"),
+    ("declared_calls", "DECLARED: Agent calls whose brief the guard reads a review from (a line that begins with the label, or the label, a colon and a name inside a sentence)"),
+    ("declared_unclear_calls", "DECLARED:   with a line that begins with the label and names no one branch"),
     ("declared_lost", "DECLARED:   launched in the background, never reported or stopped by the end of the record"),
     ("declared_running", "DECLARED: openings the guard would have refused as STILL RUNNING"),
     ("declared_running_reported", "DECLARED:   the agent reported later in the record"),
@@ -114,7 +124,7 @@ LABELS = (
     ("declared_running_lost", "DECLARED:   the agent never reported and was never stopped by the end of the record"),
     ("declared_unread", "DECLARED: openings the guard would have refused as FINDINGS UNREAD"),
     ("declared_not_read", "DECLARED: openings the guard would have refused as RECORD NOT READ (a launch or a line it cannot read)"),
-    ("declared_vague", "DECLARED:   for an agent not yet reported whose brief holds the words on a line naming no one branch"),
+    ("declared_vague", "DECLARED:   for an agent not yet reported whose brief has a line that begins with the label and names no one branch"),
     ("declared_no_head_held", "DECLARED: openings naming no branch with a declared review of any branch running or unread (not judged)"),
     ("described_calls", "UPPER BOUND: Agent calls with the word review in their description"),
     ("described_lost", "UPPER BOUND:   launched in the background, never reported or stopped by the end of the record"),
@@ -186,8 +196,18 @@ def count_record(path, ra, parser, counts):
         names, unclear = ra.declared(prompt)
         return (names, unclear) if names or unclear else None
 
+    def every(prompt, description):
+        # Asked of every Agent call: whether its brief holds the words at all, and whether the
+        # guard reads a review from them.
+        counts["agent_calls"] += 1
+        if NEAR_WORDS.search(prompt):
+            counts["words_calls" if WORDS.search(prompt) else "near_calls"] += 1
+            if brief(prompt, description) is None:
+                counts["prose_calls"] += 1
+        return "review" in description.lower()
+
     declared = ra.Reader(brief, ra.declares, "a record")
-    described = ra.Reader(lambda prompt, description: "review" in description.lower(), lambda raw: b'"Agent"' in raw, "a record")
+    described = ra.Reader(every, lambda raw: b'"Agent"' in raw, "a record")
     declared_broken = False
     waited = []  # (which reading, the ids running at one opening)
     try:
@@ -361,8 +381,22 @@ def _shown(stamp, rid):
 
 
 def _stop(stamp, rid):
-    return _line("assistant", stamp, message={"role": "assistant", "content": [
-        {"type": "tool_use", "id": "toolu_stop" + rid, "name": "TaskStop", "input": {"task_id": "ag-" + rid}}]})
+    """A TaskStop naming the call's agent, and TaskStop's answer that it stopped it: two lines."""
+    return "\n".join((
+        _line("assistant", stamp, message={"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_stop" + rid, "name": "TaskStop", "input": {"task_id": "ag-" + rid}}]}),
+        _line("user", stamp, toolUseResult={"message": "Successfully stopped task: ag-" + rid, "task_id": "ag-" + rid},
+              message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_stop" + rid, "content": "x"}]})))
+
+
+def _stop_refused(stamp, rid):
+    """A TaskStop naming the call's own tool use id, which stops nothing, and its error answer."""
+    return "\n".join((
+        _line("assistant", stamp, message={"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_stopc" + rid, "name": "TaskStop", "input": {"task_id": rid}}]}),
+        _line("user", stamp, toolUseResult="Error: No task found with ID: " + rid,
+              message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_stopc" + rid, "is_error": True,
+                                                    "content": "<tool_use_error>No task found with ID: %s</tool_use_error>" % rid}]})))
 
 
 def _bash(stamp, command):
@@ -400,6 +434,7 @@ PLANTED = {
         _open(3, "feat/c"),
         _agent(4, "toolu_P3", "Check of d", "REVIEWS BRANCH: feat/d"),
         _launched(5, "toolu_P3"),
+        _stop_refused(6, "toolu_P3"),
         _open(6, "feat/d"),
         _stop(7, "toolu_P3"),
         _open(8, "feat/d"),
@@ -413,12 +448,27 @@ PLANTED = {
         '{"type":"assistant","message": REVIEWS BRANCH: feat/e',
         _open(2, "feat/e"),
     ],
-    # An agent still running whose brief holds the words inside a sentence: the guard cannot tell
-    # which branch it reviews, so an opening of any branch is one it cannot read.
+    # An agent still running whose brief has a line that begins with the label and names no
+    # branch: the guard cannot tell which branch it reviews, so an opening of any branch is one it
+    # cannot read.
     "d.jsonl": [
-        _agent(1, "toolu_P5", "Look at f", "This agent REVIEWS BRANCH: feat/f"),
+        _agent(1, "toolu_P5", "Look at f", "REVIEWS BRANCH: <branch>"),
         _launched(2, "toolu_P5"),
         _open(3, "feat/g"),
+    ],
+    # Briefs that hold the words as prose, which the guard does not read, and one that holds the
+    # label, a colon and a name inside a sentence, which it reads as a review of that name only.
+    "e.jsonl": [
+        _agent(1, "toolu_P6", "Build of h", "Never write the words REVIEWS BRANCH in a builder's brief.",
+               "Its line was REVIEWS BRANCH: <branch> before."),
+        _launched(2, "toolu_P6"),
+        _open(3, "feat/h"),
+        _agent(4, "toolu_P7", "Look at j", "This agent REVIEWS BRANCH: feat/j"),
+        _launched(5, "toolu_P7"),
+        _open(6, "feat/j"),
+        _open(7, "feat/k"),
+        _agent(8, "toolu_P8", "Build of i", "She will review branch protection rules."),
+        _launched(9, "toolu_P8"),
     ],
 }
 
@@ -435,10 +485,11 @@ PLANTED_LEDGER = [
 ]
 
 PLANTED_COUNTS = {
-    "records": 4, "records_unreadable": 0, "asked": 13,
-    "openings": 11, "openings_head": 9, "openings_no_head": 1, "openings_many": 1, "prints": 1, "unparsed": 0,
-    "declared_calls": 4, "declared_unclear_calls": 1, "declared_lost": 2,
-    "declared_running": 3, "declared_running_reported": 1, "declared_running_stopped": 1, "declared_running_lost": 1,
+    "records": 5, "records_unreadable": 0, "asked": 16,
+    "openings": 14, "openings_head": 12, "openings_no_head": 1, "openings_many": 1, "prints": 1, "unparsed": 0,
+    "agent_calls": 8, "words_calls": 6, "near_calls": 1, "prose_calls": 2,
+    "declared_calls": 5, "declared_unclear_calls": 1, "declared_lost": 3,
+    "declared_running": 4, "declared_running_reported": 1, "declared_running_stopped": 1, "declared_running_lost": 2,
     "declared_unread": 1, "declared_not_read": 2, "declared_vague": 1, "declared_no_head_held": 1,
     "described_calls": 1, "described_lost": 1,
     "described_running": 1, "described_running_reported": 0, "described_running_stopped": 0, "described_running_lost": 1,
