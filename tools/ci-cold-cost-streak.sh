@@ -82,6 +82,17 @@ LOOKBACK=$((STREAK * 4))
 # those runs it raises no alarm and sits 3 percent over the highest window; every window of nine
 # passes it once the case is 22 percent dearer, and the middle window at 11 percent. It is set
 # against the per run limit's line, so when that line is fitted again this is measured again (L316).
+# THE LIMIT A RUN PRINTS IS NOW 11 PERCENT OVER A REFERENCE GATE'S LEAST READING IN THAT RUN (#4054),
+# and this setting was not fitted to it: no hosted run has printed such a limit to fit it from.
+# What is known. On a tree that costs what the reference commit does the share is (1 + f) / 1.11,
+# f being what the case's first reading sits over the reference gate's least. The 11 was chosen for
+# f = 0.7 percent, the middle of the hosted attempts' first reading over the least of two beside
+# it, which puts the share at 0.907 against the 0.909 it stood at, so 2.5 percent of rise over the
+# reference commit turns this red. On the personal MacBook f read a middle 2.4 percent over ten
+# runs (share 0.9225, two of the ten at 0.930 or over) while the case's gate alone was timing its
+# phases; the reference gate now times them too. So the room is 2.5 percent only where f is 0.7,
+# and nothing here shows what f is on a hosted runner. Each run's cold note holds both figures,
+# the first reading and the limit, and `python3 tools/gate-cost-rows.py rows <its log>` reads them.
 DRIFT_RUNS=9
 DRIFT_LIMIT=0.930
 # Further back than the streak looks, by the same rule: four commits for each run it needs.
