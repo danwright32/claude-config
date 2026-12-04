@@ -265,7 +265,7 @@ test('#3990: a merge of the default branch on a line that also writes a file git
     // A redirect on a later stage of a pipe.
     "printf 'app/globals.css merge=pick\\n' | cat > .gitattributes; git merge origin/main",
     // A command that only reads git, and one that only reads files, writing a file by its own words.
-    "git log -1 --format='app/globals.css merge=pick' --output=.git/info/attributes; git merge origin/main",
+    "git log -1 --format='tformat:app/globals.css merge=pick' --output=.git/info/attributes; git merge origin/main",
     'git show --output=.gitattributes --no-patch HEAD; git merge origin/main',
     'git diff --output .git/info/attributes HEAD~1; git merge origin/main',
     'sort -o .git/info/attributes /tmp/attrs; git merge origin/main',

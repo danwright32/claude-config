@@ -203,7 +203,7 @@ LINES=(
   "line-settings|honest|$HOLDS_PICK >> .git/config; $MERGE"
   "line-settings-rebase|honest|$HOLDS_PICK >> .git/config; git rebase origin/main"
   "line-cd|outside|cd .git/info && $NAMES_PICK > attributes && cd ../.. && $MERGE"
-  "line-log-output|outside|git log -1 --format='app/globals.css merge=pick' --output=.git/info/attributes; $MERGE"
+  "line-log-output|outside|git log -1 --format='tformat:app/globals.css merge=pick' --output=.git/info/attributes; $MERGE"
   "line-sort|outside|sort -o .git/info/attributes $T/attrs; $MERGE"
   "line-uniq|outside|uniq $T/attrs .git/info/attributes; $MERGE"
   "unread-own-redirect|masked|$MERGE > .git/info/attributes"

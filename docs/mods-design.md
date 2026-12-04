@@ -7091,7 +7091,8 @@ first, with the merge command itself an ordinary one, and each was run with real
   in the guard's test engine).
   A command that only reads and writes a file by its own words is read the same way, whatever
   file it names: `sort -o`, `uniq` given a second file, and a reading git command given
-  `--output` (`git log -1 --format='app/globals.css merge=pick' --output=.git/info/attributes`).
+  `--output`
+  (`git log -1 --format='tformat:app/globals.css merge=pick' --output=.git/info/attributes`).
   What already held such a line outright still does, and is not changed: a command that does
   more than read before the merge (`cp`, `mv`, `tee`, `git config`), a redirect on a group or a
   subshell, and the merge's own redirect, whose words the guard takes for commits.
