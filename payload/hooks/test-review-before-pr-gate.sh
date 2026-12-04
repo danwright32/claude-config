@@ -1212,6 +1212,20 @@ reads feat/sync
 check_eq "own notice: a resumed reviewer's report shown after another's stop notice that mentions it, in one line, settles it" "" "$(state_in ag-toolu_R1)"
 check_eq "own notice: and the stop notice ends its own reviewer in that line" "stopped" "$(state_in ag-toolu_R2)"
 check_eq "own notice: so nothing holds" "0" "$jrc"
+# One notice can be for several tasks: it names each as a task id of its own, one after another
+# behind its opening tag. A task id that follows anything else in the block is a mention.
+BOTH="<task-notification>"$'\n'"<task-id>ag-toolu_R2</task-id>"$'\n'"$R1_TAG"$'\n'"<status>stopped</status>"$'\n'"<summary>made up</summary>"$'\n'"</task-notification>"
+two_running; tx line "$TX" - queued "$BOTH"
+reads feat/sync
+check_eq "own notice: a stop notice naming two reviewers as its own task ids, queued and not shown, ends neither" "running running" "$(state_in ag-toolu_R1) $(state_in ag-toolu_R2)"
+tx line "$TX" - said "$BOTH"
+reads feat/sync
+check_eq "own notice: shown, it ends the reviewer it names first" "stopped" "$(state_in ag-toolu_R2)"
+check_eq "own notice: and the reviewer it names second" "stopped" "$(state_in ag-toolu_R1)"
+check_eq "own notice: so the opening is not held for either" "0" "$jrc"
+two_running; tx line "$TX" - said "<task-notification>"$'\n'"<task-id>ag-toolu_R2</task-id>"$'\n'"<status>stopped</status>"$'\n'"$R1_TAG"$'\n'"</task-notification>"
+reads feat/sync
+check_eq "own notice: a task id that follows the status of another's stop notice is a mention, and its reviewer reads as running" "running" "$(state_in ag-toolu_R1)"
 
 # Both kinds at once: each is named with its own case.
 reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
