@@ -200,10 +200,11 @@ elif kind == "sent":      # its answer: rest[1] is resumed, queued, plain or err
     elif rest[1] == "error":
         block["is_error"] = True
         line["toolUseResult"] = "Error: x"
-elif kind in ("requeued", "reshown"):  # the report of a resumed run: rest[0] is the send it carries, or -
+elif kind in ("requeued", "reshown"):  # a notice naming the agent and not the call: rest[0] is the send it carries, or -; rest[1] its status
     use = "" if rest[0] == "-" else "<tool-use-id>toolu_send%s%s</tool-use-id>\n" % (rest[0], rid)
     text = ("<task-notification>\n<task-id>ag-%s</task-id>\n%s<output-file>/tmp/out</output-file>\n"
-            "<status>completed</status>\n<summary>Agent done</summary>\n</task-notification>" % (rid, use))
+            "<status>%s</status>\n<summary>Agent done</summary>\n</task-notification>"
+            % (rid, use, rest[1] if len(rest) > 1 else "completed"))
     if kind == "requeued":
         line = {"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-03T19:40:00.000Z",
                 "sessionId": "s1", "content": text}
@@ -799,6 +800,57 @@ check_eq "resumed: a reviewer that ran in the foreground and is then resumed hol
 tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
 fire "$REPO" "$CREATE"
 check_eq "resumed: until its report is shown" "0" "$rc"
+# A reviewer whose first run ended with no report of its own, then set running again by a message:
+# the report of that run settles the call, since it is the agent's report and it was shown.
+running_review; tx stopped "$TX" toolu_R1; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: a reviewer stopped, then resumed, with that run's report queued holds as unread" "2" "$rc"
+check "resumed: as findings unread after the stop and the resume" "FINDINGS UNREAD: the review agent" "$err"
+tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: a reviewer stopped, then resumed, passes once the resumed run's report is shown" "0" "$rc"
+check_eq "resumed: in silence after the stop, the resume and the report" "" "$out$err"
+running_review; tx stop "$TX" toolu_R1; tx stopsaid "$TX" toolu_R1 error "$NOT_RUNNING"
+tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: the same where the stop was answered not running" "0" "$rc"
+check_eq "resumed: in silence there too" "" "$out$err"
+# The same where nothing in the record ended the first run: it is read as running when the send is
+# answered as resumed, and the resumed run's report is the agent's report.
+running_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
+fire "$REPO" "$CREATE"
+check_eq "resumed: a reviewer read as on its first run and answered as resumed holds the opening" "2" "$rc"
+tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: a first run read as running, resumed, passes once the resumed run's report is shown" "0" "$rc"
+check_eq "resumed: in silence after the report" "" "$out$err"
+tx send "$TX" toolu_R1 2; tx sent "$TX" toolu_R1 2 plain
+fire "$REPO" "$CREATE"
+check_eq "resumed: and a message after that report, answered in a shape naming no resume, holds again" "2" "$rc"
+# A first report queued and never shown is still unread after a later run's report was shown.
+unread_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: a first report queued and never shown still holds after a later report was shown" "2" "$rc"
+check "resumed: as findings unread for the first report" "FINDINGS UNREAD: the review agent" "$err"
+# A notice shown for the agent that is not the call's own report, while its first run is read as
+# running and no message has set it running again, says that run is over: the session did not
+# stop it with TaskStop, so no stop is in the record.
+running_review; tx requeued "$TX" toolu_R1 - stopped
+fire "$REPO" "$CREATE"
+check_eq "ended: a notice naming the agent, queued and not shown, ends nothing" "2" "$rc"
+check "ended: it is still running" "STILL RUNNING: the review agent" "$err"
+tx reshown "$TX" toolu_R1 - stopped
+fire "$REPO" "$CREATE"
+check_eq "ended: a shown notice naming the agent while its first run is read as running ends that run" "0" "$rc"
+check "ended: said as stopped, never held" "was stopped before it reported" "$out"
+tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
+fire "$REPO" "$CREATE"
+check_eq "ended: a message after that notice sets it running again" "2" "$rc"
+check "ended: as sent another message" "was sent another message" "$err"
+tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "ended: and that run's report being shown settles it" "0" "$rc"
+check_eq "ended: in silence" "" "$out$err"
 
 # Both kinds at once: each is named with its own case.
 reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1

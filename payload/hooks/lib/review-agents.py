@@ -63,6 +63,13 @@ agent's id as its task id and does not carry the Agent call's id (271 of 271 sho
 queue line of its own), so runs are counted: each one shown ends one run, and a reviewer resumed
 twice before the first of those reports was shown is held until the second. A stop is read as of
 when it was answered: it ends the run going then, and a send answered after it starts another.
+Once the report of such a run is shown and none is left open, the call is settled, whatever its
+first run came to: a reviewer stopped and then asked again has reported. Its first report queued
+and not shown still holds.
+
+A notice shown for the agent (its id as the task id) that does not carry the call's id, while its
+first run is read as running and no send has started a run, says that run is over: it is read as
+stopped before it reported, though no TaskStop in the record ended it.
 
 A stop is read from TaskStop's ANSWER, never from the call alone: a TaskStop not yet answered, or
 answered with any other error (a hook refused it), stopped nothing and ends nothing. TaskStop takes
@@ -272,7 +279,8 @@ class Reader:
                         reviews[block["id"]] = {"description": one_line(given.get("description")) or "(no description)",
                                                 "started": entry.get("timestamp"), "launch": "asked", "chosen": chosen,
                                                 "agent": "", "queued": None, "shown": False, "stopped": False,
-                                                "runs": 0, "waiting": 0, "resumed": None, "requeued": None, "reports": 0}
+                                                "runs": 0, "waiting": 0, "resumed": None, "requeued": None, "reports": 0,
+                                                "later": 0}
                 elif block.get("name") == "TaskStop" and isinstance(block.get("id"), str):
                     task = given.get("task_id") or given.get("shell_id")
                     named_now = [reviews[i] for i in self.agents.get(task, ())] if isinstance(task, str) else []
@@ -352,9 +360,16 @@ class Reader:
                         review["runs"] -= 1
                         review["waiting"] = max(0, review["waiting"] - 1)
                         review["reports"] += 1
+                        review["later"] += 1
                     else:
                         review["waiting"] = min(review["runs"], review["waiting"] + 1)
                         review["requeued"] = entry.get("timestamp")
+                elif shown and i not in first and state_of(review) == "running":
+                    # A notice for the agent that is not the call's own report, with its first run
+                    # read as running and no send behind it: that run is over, ended by something
+                    # that is not a TaskStop in this record (measured 2026-12-04: 5 such notices in
+                    # 14 days of one Mac's records, each with the status stopped).
+                    review["stopped"] = "stopped"
 
 
 def over(review):
@@ -363,14 +378,15 @@ def over(review):
     cannot pass a resumed reviewer in silence."""
     if review["runs"]:
         return False
-    return bool(review["launch"] == "foreground" or review["shown"] or review["queued"] or review["stopped"])
+    return bool(review["launch"] == "foreground" or review["shown"] or review["queued"] or review["stopped"] or review["later"])
 
 
 def state_of(review):
     """What a followed call is, as the table above reads it: settled (never launched, ran in the
-    foreground, or reported), stopped (which a TaskStop answered as stopped or as gone: the
-    call's "stopped" says which), odd, unread, running, or resumed (set running again by a send
-    after it had finished, and not reported since). Only unread, running and resumed hold."""
+    foreground, or reported, on its own run or on a run a send started), stopped (which a TaskStop
+    answered as stopped or as gone, or a notice showed as over: the call's "stopped" says which),
+    odd, unread, running, or resumed (set running again by a send after it had finished, and not
+    reported since). Only unread, running and resumed hold."""
     launch = review["launch"]
     if launch == "error":
         return "settled"
@@ -387,6 +403,10 @@ def state_of(review):
         return "settled"
     if first_unread:
         return "unread"
+    if review["later"]:
+        # The report of a run a send started was shown and no such run is open: the agent has
+        # reported, whatever its first run came to.
+        return "settled"
     if review["stopped"]:
         return "stopped"
     if launch == "odd":

@@ -54,7 +54,13 @@ def sent(rid):   # a message sent to the call's agent, and the answer that it wa
             "input": {"to": "ag-" + rid, "message": "MARMOTMESSAGE"}}]}),
         line("user", toolUseResult={"success": True, "message": "x", "pin": None, "resumedAgentId": "ag-" + rid, "revivedAgentId": "ag-" + rid},
             message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_send" + rid, "content": "x"}]})))
+def ended(rid):  # a notice shown for the call's agent that says it was stopped, and carries no call's id
+    return line("attachment", attachment={"type": "queued_command",
+        "prompt": "<task-notification>\n<task-id>ag-%s</task-id>\n<status>stopped</status>\n</task-notification>" % rid})
 rows = {
+  "ended":   [agent("toolu_T4", "GNUDESC review", "REVIEWS BRANCH: feat/TAPIRBRANCH"), launched("toolu_T4"),
+              ended("toolu_T4"), sent("toolu_T4"), shown("toolu_T4", "toolu_sendtoolu_T4"),
+              bash("gh pr create --head feat/TAPIRBRANCH --title T --body B")],
   "resumed": [agent("toolu_T3", "IBEXDESC review", "REVIEWS BRANCH: feat/NUMBATBRANCH"), launched("toolu_T3"),
               shown("toolu_T3", "toolu_T3"), sent("toolu_T3"),
               bash("gh pr create --head feat/NUMBATBRANCH --title T --body B"),
@@ -109,7 +115,7 @@ check_eq "a count over the records exits 0" "0" "$rc"
 check_eq "it reads the main session's record, and neither the subagent's nor the old one" "1" "$(count_of "$out" "main session records read")"
 check_eq "it counts the opening by the guard's own test" "1" "$(count_of "$out" "Bash calls the guard reads as opening a pull request")"
 check_eq "it counts the declared review still running at the opening" "1" "$(count_of "$out" "DECLARED: openings the guard would have refused as STILL RUNNING")"
-check_eq "and that it never reported by the end of the record" "1" "$(count_of "$out" "DECLARED:   the agent never reported and was never stopped by the end of the record")"
+check_eq "and that it neither reported nor was stopped by the end of the record" "1" "$(count_of "$out" "DECLARED:   the agent neither reported after that nor was stopped by the end of the record")"
 check_eq "an agent not described as a review is not in the upper bound" "0" "$(count_of "$out" "UPPER BOUND: openings with such an agent still running")"
 check_eq "it counts every Agent call" "2" "$(count_of "$out" "Agent calls in those records")"
 check_eq "and the briefs that hold the words anywhere" "2" "$(count_of "$out" "Agent calls whose brief holds the words REVIEWS BRANCH anywhere, in any letter case")"
@@ -133,6 +139,19 @@ check_eq "counted as a resumed reviewer" "1" "$(count_of "$resumed" "DECLARED:  
 check_eq "that reported later in the record" "1" "$(count_of "$resumed" "DECLARED:   the agent reported later in the record")"
 check_eq "and the same in the upper bound, its description holding the word review" "1" "$(count_of "$resumed" "UPPER BOUND:   it had finished and was running again after a message sent to it")"
 check_not "no word of a message sent to an agent is printed" "MARMOTMESSAGE" "$resumed"
+# A reviewer whose first run a notice showed as stopped, then sent a message, whose later run
+# reported: the guard does not hold the opening, and the count says what the agent was.
+REC3="$WORK/records-ended"; mkdir -p "$REC3/proj"
+python3 "$WORK/mk.py" "$REC3/proj/sess3.jsonl" ended
+ended="$(python3 -I "$TOOL" --records "$REC3" --days 30 --ledger "$NO_LEDGER" 2>&1)"; rc=$?
+check_eq "a count over a record with a reviewer stopped, resumed and reported exits 0" "0" "$rc"
+check_eq "it reads the opening" "1" "$(count_of "$ended" "Bash calls the guard reads as opening a pull request")"
+check_eq "which the guard does not refuse as still running" "0" "$(count_of "$ended" "DECLARED: openings the guard would have refused as STILL RUNNING")"
+check_eq "so no agent is counted as neither reported nor stopped" "0" "$(count_of "$ended" "DECLARED:   the agent neither reported after that nor was stopped by the end of the record")"
+check_eq "it is counted as an opening met by an agent whose later run reported" "1" "$(count_of "$ended" "DECLARED: openings not held, met by an agent whose first run ended with no report of its own and whose later run, started by a message, had reported")"
+check_eq "and the same in the upper bound" "1" "$(count_of "$ended" "UPPER BOUND: openings met by such an agent whose first run ended with no report of its own and whose later run, started by a message, had reported (not held)")"
+check_eq "where it is not an opening with an agent still running" "0" "$(count_of "$ended" "UPPER BOUND: openings with such an agent still running")"
+check_not "no word of that record's branch is printed" "TAPIRBRANCH" "$ended"
 check_not "nor of its branch" "NUMBATBRANCH" "$resumed"
 # Every line is the planted line, the window line, a number and a fixed label, or the closing line.
 fixed="^(planted rows: all [0-9]+ counts came out as planted|records changed in the last [0-9]+ days| *[0-9]+  [A-Za-z :,()'-]+|NOT COUNTED: the lessons review's state at a past opening, which no record holds \(see this file's header\)|RECORDED: no ledger of refusals is on this Mac, so the guard has refused nothing here or is not installed here)$"

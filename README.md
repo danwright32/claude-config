@@ -3827,7 +3827,14 @@ each from a record it does not write:
   an agent the record launched were answered as having resumed it, and each such run's report
   named the agent's id as its task id). A send to an agent still running, one not yet answered
   and one answered with an error start nothing, and runs are counted, so a reviewer resumed twice
-  is held until both reports are shown.
+  is held until both reports are shown. Once the report of such a run is shown and none is left
+  open, the agent has reported, whatever its first run came to: a reviewer that was stopped,
+  then asked again, holds nothing after that report, and only its first report queued and not
+  shown still does. A notice shown for the agent that is not its call's own report, while its
+  first run is read as running and no message has set it running again, says that run is over:
+  it is read as stopped before it reported, and said so, though the session made no `TaskStop`
+  (measured 2026-12-04 over 14 days of one Mac's records: 5 such notices, each with the status
+  stopped).
   A stop is read from `TaskStop`'s answer, never from the call alone: the stop names the agent's
   id, and the answer must say that it stopped the agent, or that no task by that id is there or
   running in this session (the agent is over, or was lost with a restarted session). A `TaskStop`
@@ -3928,8 +3935,11 @@ briefs that hold the label's words anywhere with how many of them the guard read
 (the words are prose there), and as an upper bound the agents with the word review in their
 description. For an agent still running at
 an opening it says whether it reported later, was stopped, or did neither by the end of the
-record, which is how an agent lost with a restarted session reads, and on a line of its own how
-many of those openings met an agent that had finished and was running again after a message. The lessons review's state at a
+record (an agent lost with a restarted session reads that way, and so does a record that simply
+ends), and on a line of its own how many of those openings met an agent that had finished and
+was running again after a message. On another line it counts the openings, not held, met by an
+agent whose first run ended with no report of its own and whose later run, started by a message,
+had reported. The lessons review's state at a
 past opening is recorded nowhere and is not counted from records. What the guard itself refused
 once installed is counted from its ledger, by case and for both halves, and a Mac with no ledger
 is said to have none (`--ledger` names another file). Tests: `tools/test-review-before-pr-count.sh`.
