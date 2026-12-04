@@ -361,6 +361,61 @@ test('#3990: a write after the merge on its line counts only where it can reach 
   expect(w.ran.length).toBe(after.length)
 })
 
+test("#3990: a write listed after the merge is left out only where every command stands where the reader lists it: the redirect of a shell handed the merge as text is opened before the merge runs, and is counted", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  lineWrites(w)
+  const merge = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
+  const ran: string[] = []
+  for (const command of [
+    // The 21 forms the third review of pull request 4353 ran: the reader lists the merge, read
+    // from the shell's text, before the shell whose redirect the call's own shell opens first.
+    "sh -c 'git merge origin/main' > .git/info/attributes",
+    'bash -c "git merge origin/main" > .gitattributes',
+    'bash -lc "git merge origin/main" > .gitattributes',
+    "zsh -c 'git merge origin/main' > .gitattributes",
+    "sh -c 'git merge origin/main' > \"$LOG\"",
+    "sh -c 'git merge origin/main' 2> .gitattributes",
+    "sh > .gitattributes -c 'git merge origin/main'",
+    "bash -c 'git merge origin/main' >> .git/config",
+    "sh -c 'git rebase origin/main' > .gitattributes",
+    "sh -c 'git merge origin/main' > .gitattributes; echo ok",
+    "sh -c 'git merge origin/main; echo x' > .gitattributes",
+    "sh -c 'git merge origin/main' >> .gitattributes",
+    "bash <<'EOF' > .gitattributes\ngit merge origin/main\nEOF",
+    "bash -s <<< 'git merge origin/main' > .gitattributes",
+    "env sh -c 'git merge origin/main' > .gitattributes",
+    "nice bash -c 'git merge origin/main' > .gitattributes",
+    "bash -c 'git merge origin/main' > .gitattributes 2>&1",
+    "bash -c 'cd /w/slate && git merge origin/main' > .git/info/attributes",
+    // What the shell prints before the merge lands in the file before git reads it.
+    'sh -c \'echo "app/globals.css merge=pick"; git merge origin/main\' > .gitattributes',
+    'bash -c \'echo "* merge=pick"; git rebase origin/main\' > .git/info/attributes',
+    "sh -c 'git merge origin/main' > .git/info/attributes",
+  ]) {
+    const why = await merge(command)
+    if (!why.includes(HELD) || !why.includes(SKIP_QUESTION) || !why.includes('merge program') || !why.includes('writes')) ran.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(ran).toEqual([])
+  expect(w.ran).toEqual([])
+  // The refusal names the shell's redirect as the write, and the way on.
+  const named = await merge("sh -c 'git merge origin/main' > .git/info/attributes")
+  expect(named.includes('The command writes /w/slate/.git/info/attributes (`sh > .git/info/attributes`), a file git may read its settings or attributes from')).toBe(true)
+  expect(named.includes('run `git merge origin/main` as its own command, with no other command on its line')).toBe(true)
+  // The same shell with its output sent to a file that is none of git's runs, as it always did.
+  const logs = ["sh -c 'git merge origin/main' > /tmp/merge.log", "bash -c 'git merge origin/main' 2> /tmp/merge.err", "sh -c 'git merge origin/main' > /tmp/merge.log; echo ok"]
+  for (const command of logs) expect(await merge(command)).toBe('')
+  expect(w.ran.length).toBe(logs.length)
+  // A merge behind a word the reader looks past is listed with that mark too, so a later write
+  // to a name the guard cannot place is asked about there, where the plain line runs.
+  for (const command of ['rtk git merge origin/main && echo merged > "$FLAG"', 'env git merge origin/main; git status > "$OUT"', "sh -c 'git merge origin/main'; echo x > \"$OUT\""]) {
+    const why = await merge(command)
+    expect([command, why.includes(HELD), why.includes('writes')]).toEqual([command, true, true])
+  }
+  expect(await merge('git merge origin/main && echo merged > "$FLAG"')).toBe('')
+  expect(await merge('rtk git merge origin/main && echo merged > /tmp/merged.flag')).toBe('')
+  expect(w.ran.length).toBe(logs.length + 2)
+})
+
 test('#3990: a line that writes such a file in a way the guard already held is still held outright, as it was', withKit, async ($, on) => {
   const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
   lineWrites(w)

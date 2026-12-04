@@ -4979,6 +4979,18 @@ export const groupsNothing = (command: string, read: readonly ReadCommand[]): bo
 }
 
 /**
+ * Whether every command of a line stands where mod-kit's reader lists it (#3990), so the order of
+ * the list is the order the commands start in: each carries only marks that say nothing of where
+ * it runs (SAYS_NO_PLACE), or the folder the guard's own reading of the line places it in. A
+ * command the reader took from a shell's text, a here document or a here string is listed before
+ * the shell that runs it, and the shell the call runs in opens that shell's own redirect before
+ * either starts (`sh -c 'git merge x' > file`), so the list's order is not theirs. The reader's
+ * mark for such a command (`behind`) also stands on one behind a word it only looked past (`rtk`,
+ * `env`), which is read as one of them, and so is a command with a mark this rule has not read.
+ */
+export const listedAsRun = (read: readonly ReadCommand[]): boolean => read.every(c => Object.keys(c).every(mark => SAYS_NO_PLACE.has(mark) || mark === 'folder'))
+
+/**
  * Which of a plain line's commands (plainLine), by their place in it, run only once its last
  * restore has finished (#3280), given the commands in order (cd left out) and the place of that
  * restore: one after it that nothing is piped into, or that is piped from a command which itself

@@ -137,6 +137,7 @@ import {
   indexSource,
   wholeRestoreSource,
   plainLine,
+  listedAsRun,
   runsAfter,
   holdsAsFile,
   restoredSaid,
@@ -1106,8 +1107,10 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
   // The writes that can reach the move at `i`: every one before it, and of those after it all but
   // the ones a plain line (rules.ts plainLine) with nothing in the background runs only once that
   // move has finished (rules.ts runsAfter). A line is read as plain only where each command is
-  // one mod-kit read from the call's own text, with a `${NAME}` taken for the plain value it is.
-  const sequence = typed.length === commands.length && commands.every((c, k) => c === typed[k]) && plainLine(command.replace(/\$\{\w+\}/g, '$'), typed) && !BACKGROUND.test(command)
+  // one mod-kit read from the call's own text, with a `${NAME}` taken for the plain value it is,
+  // and only where each stands where the reader lists it (rules.ts listedAsRun): a shell handed
+  // the move as text is listed after it, and its own redirect is opened before the move starts.
+  const sequence = typed.length === commands.length && commands.every((c, k) => c === typed[k]) && listedAsRun(typed) && plainLine(command.replace(/\$\{\w+\}/g, '$'), typed) && !BACKGROUND.test(command)
   const reaching = (i: number): readonly LineWrite[] => {
     const later = sequence ? runsAfter(commands, i) : undefined
     return later ? written.filter(w => !later.has(w.at)) : written
