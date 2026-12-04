@@ -10146,10 +10146,31 @@ not exist yet sets `"screen"` to `email`, `document` or `new-product`, where a m
 width and records `"kind"` in the `design-frames` block; the score reads it, records it in the score
 file and says it in its report, and scores the frames like any others, so the close gate needs nothing
 new. The three kinds live in one list, `NO_PAGE_KINDS` in `design_file.py`, which all three read. Any
-other kind is refused naming the three, and a kind beside a captured chrome is refused rather than
+other kind is refused naming the allowed ones, and a kind beside a captured chrome is refused rather than
 either winning. `test-make-switcher.sh`, `test-make-settled.sh`, `test-design-score.sh` and
 `test-score-adapters.sh` (an email scored end to end in Chrome, at 100% and then with its heading
 changed) hold it.
+
+**A message code posts to Slack is the fourth kind, and the one that ships its own drawing** (#3971,
+#4343; Dan, 2026-12-03: "Both"). A round sets `"screen"` to `slack`, with a `"width"` like the other
+kinds, and each option's document carries `screens/slack.js` and `screens/slack.css` ahead of the
+round's builder, as the terminal is carried, so two rounds cannot differ in how Slack is drawn. The
+builder calls `SlackMock.channel` with the channel's name and the payload the code sends, and the
+drawing shows it on Slack's light and dark themes, light above dark: text in Slack's markup (bold,
+italic, struck, code, a code block, links, quoted lines, mentions, list lines as sent), or blocks,
+the types counted in use on both MacBooks on 2026-12-03 (header, section with fields, context,
+actions with buttons, divider, rich text and table). A block, element or field it does not draw is
+left out and named in a strip under the message, once for the option. The sender is the app that
+really posts: `slack_app.py` reads its name and picture from a "Slack apps" heading in the CLAUDE.md
+(or AGENTS.md) of the checkout the spec names in `"project"`, carries the picture in the page, and
+gives a project that records none a stand in, which the switcher says in its line about the kind. It
+refuses, writing nothing, a round naming no project, a project folder that is not there or holds
+neither file, several recorded apps with none chosen in `"app"`, an app that is not recorded, and a
+picture that is missing, outside the project, not a picture or over 512 KB. `make-settled.py` takes
+the kind the same way. `test-slack-round.sh` holds it, measuring the drawing in the hidden Chrome,
+and `example-slack/` is a working round. The `slack-alerts` skill says when such a round is run:
+before a change that adds or rewords a message code posts to Slack merges. Nothing holds that rule
+yet beyond the sentence; the guard is the fourth part of #3971 and is not built.
 
 **A mod's design is settled in the shared terminal** (#1413). A Claude Code mod's rounds are drawn in
 the shared terminal (`"screen": "terminal"`), which is itself a mod's chrome, and so is its settled
