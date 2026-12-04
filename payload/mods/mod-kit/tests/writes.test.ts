@@ -911,7 +911,7 @@ describe('writes: the value of a known option a tool reads is no file it writes 
     expect(words('python3 -m http.server --bind 127.0.0.1')).toEqual([])
     expect(words('python3 -m http.server 8000 --bind 127.0.0.1 --directory site')).toEqual([['8000']])
     expect(words('python3 -m http.server -b 127.0.0.1 -d site 8000')).toEqual([['8000']])
-    // With an update flag, so the run hands its files on (#2823) and only -n and -p's values are read.
+    // A test runner is handed every word (#4332), and only -n and -p's values are read.
     expect(words('python3 -m pytest --snapshot-update -n 4 -p no:cacheprovider tests/test_app.py')).toEqual([['tests/test_app.py']])
     expect(words('python3 -m unittest -s tests -k parse')).toEqual([])
     expect(words('python3 -m ruff check --config ruff.toml app')).toEqual([['check', 'app']])
@@ -919,7 +919,7 @@ describe('writes: the value of a known option a tool reads is no file it writes 
   test('a tool run through npx: tsc -p, vitest --config and --root, prettier --stdin-filepath, eslint -c', () => {
     expect(words('npx tsc -p tsconfig.json')).toEqual([])
     expect(words('npx tsc --project tools/tsconfig.json --noEmit')).toEqual([])
-    // With -u, so the run hands its words on (#2823) and only --config and --root's values are read.
+    // A test runner is handed every word (#4332), and only --config and --root's values are read.
     expect(words('npx vitest run -u --config vitest.config.ts --root app')).toEqual([['run']])
     expect(words('npx prettier --stdin-filepath app/page.tsx')).toEqual([])
     expect(words('npx eslint -c eslint.config.js --fix app/page.tsx')).toEqual([['app/page.tsx']])
@@ -1004,12 +1004,14 @@ describe("writes: a known tool's mode that changes no file it is handed hands no
 // the run may write, so the area check held it for a source file under one of those folders. A test
 // runner changes the files it is handed only when a flag says so: vitest -u or --update, jest -u or
 // --updateSnapshot, a pytest snapshot plugin's update flag, bun test -u or --update-snapshots. Without
-// one it hands on only the file an output option of its own writes. `bun test` is bun's runner,
-// never a script file named test, and `node --test` runs each operand as a test file, none of them
-// another's arguments; each is read as a tool run, by the same write forms.
-describe('writes: a test runner hands on the files it is handed only when a flag updates them (#2823)', () => {
-  const words = (command: string) => (read(command).runs ?? []).map(r => r.args.map(a => a.word))
-  test('a test runner handed paths and no update flag hands none on', () => {
+// one it changes only the file an output option of its own writes. Since #4332 a test runner's run is
+// handed every word, as every runner's is, and that reading is kept beside it in `tests`, for a guard
+// that keeps #2823's exemption (the area check; Dan, #4332: "Keep #2823's exemption"). `bun test` is
+// bun's runner, never a script file named test, and `node --test` runs each operand as a test file,
+// none of them another's arguments; each is read as a tool run, by the same write forms.
+describe("writes: a test runner's tests are the files it is handed only when a flag updates them (#2823)", () => {
+  const words = (command: string) => (read(command).runs ?? []).map(r => r.tests?.map(a => a.word) ?? r.args.map(a => `(no tests) ${a.word}`))
+  test('a test runner handed paths and no update flag changes none of them', () => {
     for (const command of [
       'npx vitest run tests/a tests/b src/x.test.ts | grep -v ok | tail',
       'npx vitest tests/a.test.ts',
@@ -1021,7 +1023,7 @@ describe('writes: a test runner hands on the files it is handed only when a flag
       'node --test tests/a.test.mjs tests/b',
       'node --import tsx --test tests/a.test.ts tests/b.test.ts',
     ])
-      expect({ command, words: words(command) }).toEqual({ command, words: [] })
+      expect({ command, words: words(command) }).toEqual({ command, words: [[]] })
   })
   test('an update flag hands every path on, and an output option hands on the file it writes', () => {
     expect(words('npx vitest run -u tests/a')).toEqual([['run', 'tests/a']])
@@ -1044,11 +1046,11 @@ describe('writes: a test runner hands on the files it is handed only when a flag
     expect(words('npx vitest run $FLAGS tests/a')).toEqual([['run', '$FLAGS', 'tests/a']])
     expect(words('bun test "$@"')).toEqual([['$@']])
   })
-  test('a script file run by bun or node is still read as one, its words its own arguments', () => {
-    expect(words('bun ./test tests/a')).toEqual([['tests/a']])
-    expect(words('bun run.ts out.ts')).toEqual([['out.ts']])
-    expect(words('node tests/a.test.mjs out.ts')).toEqual([['out.ts']])
-    expect(words('node build.mjs --test out.ts')).toEqual([['out.ts']])
+  test('a script file run by bun or node is still read as one, its words its own arguments, with no tests', () => {
+    expect(words('bun ./test tests/a')).toEqual([['(no tests) tests/a']])
+    expect(words('bun run.ts out.ts')).toEqual([['(no tests) out.ts']])
+    expect(words('node tests/a.test.mjs out.ts')).toEqual([['(no tests) out.ts']])
+    expect(words('node build.mjs --test out.ts')).toEqual([['(no tests) out.ts']])
   })
 })
 
@@ -1075,6 +1077,31 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
     expect(shape('python3 -m pytest -n 4 -p no:cacheprovider tests/test_app.py').map(r => r[2])).toEqual([['tests/test_app.py']])
     expect(shape('python3 -m pytest tests/a --junitxml=r.xml').map(r => r[2])).toEqual([['tests/a', 'r.xml']])
   })
+  test('a test runner, npx vitest or jest, bun test or node --test, is handed every word, as a module is (Dan, #4332: include them now)', () => {
+    expect(shape('npx vitest run tests/a src/x.test.ts')).toEqual([['a tool run through npx', 'vitest', ['run', 'tests/a', 'src/x.test.ts']]])
+    expect(shape('npx jest tests/ src/lib')).toEqual([['a tool run through npx', 'jest', ['tests/', 'src/lib']]])
+    expect(shape('bun test tests/a tests/b')).toEqual([['the test runner bun test', 'bun test', ['tests/a', 'tests/b']]])
+    expect(shape('node --test tests/a.test.mjs tests/b')).toEqual([['the test runner node --test', 'node --test', ['tests/a.test.mjs', 'tests/b']]])
+    // A value an option only reads is still no word it is handed (#1726): node's --import loads a module.
+    expect(shape('node --import tsx --test tests/a.test.ts').map(r => r[2])).toEqual([['tests/a.test.ts']])
+    expect(shape('npx vitest run --config vitest.config.ts --root app tests/a').map(r => r[2])).toEqual([['run', 'tests/a']])
+    // An option whose name holds a dot, written with =, gives its value as every option does.
+    expect(shape('npx vitest run --outputFile.junit=r.xml tests/a').map(r => r[2])).toEqual([['run', 'r.xml', 'tests/a']])
+  })
+  test("a test runner's run carries #2823's reading in tests, what it changes by its own flags, and no other run does", () => {
+    const tests = (command: string) => runs(command).map(r => r.tests?.map(a => a.word) ?? null)
+    expect(tests('npx vitest run tests/a')).toEqual([[]])
+    expect(tests('npx vitest run -u tests/a')).toEqual([['run', 'tests/a']])
+    expect(tests('npx jest tests/ --outputFile out.json')).toEqual([['out.json']])
+    expect(tests('python3 -m pytest tests/a -q')).toEqual([[]])
+    expect(tests('python3 -m pytest --snapshot-update tests/a')).toEqual([['tests/a']])
+    expect(tests('python3 -m pytest tests/a --junitxml=r.xml')).toEqual([['r.xml']])
+    expect(tests('python3 -m unittest tests/a.py')).toEqual([[]])
+    expect(tests('bun test --update-snapshots tests/a')).toEqual([['tests/a']])
+    expect(tests('node --test --test-reporter-destination=out.txt tests/a')).toEqual([['out.txt']])
+    for (const command of ['python3 -m http.server 8000', 'python3 -m mytool tests/a', 'npx prettier --write app.ts', 'npx tsx gen.ts tests/a', 'python3 gen.py tests/a', 'deno test tests/a.ts'])
+      expect({ command, tests: tests(command) }).toEqual({ command, tests: [null] })
+  })
   test('an awk or sed program file is a run, handed the files it reads', () => {
     expect(runs('awk -f gen.awk app.txt')).toEqual([{ what: 'an awk program file', script: 'gen.awk', path: `${CWD}/gen.awk`, args: [{ word: 'app.txt', path: `${CWD}/app.txt` }] }])
     for (const command of ['gawk --file=gen.awk app.txt', 'awk -fgen.awk app.txt', 'mawk -v n=1 -f gen.awk app.txt'])
@@ -1100,6 +1127,8 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
       ['builtin source gen.sh app/page.tsx', 'a script file run with source'],
       ['timeout 60 awk -f gen.awk app.txt', 'an awk program file'],
       ['env FOO=1 deno run gen.ts app/page.tsx', 'a deno script file'],
+      ['nohup npx vitest run tests/a', 'a tool run through npx'],
+      ['timeout 60 bun test tests/a', 'the test runner bun test'],
     ])
       expect({ command, what: runs(command).map(r => r.what) }).toEqual({ command, what: [what] })
   })
@@ -1134,6 +1163,14 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
     expect(quiet.map(([name, r]) => `${name}: ${r.example}`)).toEqual([])
     expect(Object.keys(RUNNERS).length).toBeGreaterThanOrEqual(40)
     for (const [name, r] of Object.entries(RUNNERS)) expect([name, r.why.trim().length >= 10, r.starts.length > 0]).toEqual([name, true, true])
+  })
+  test('the test runners are on the one list, each read by its example as a run carrying tests', () => {
+    const testRunners = Object.entries(RUNNERS).filter(([, r]) => r.starts.includes('a test runner')).map(([name]) => name).sort()
+    expect(testRunners).toEqual(['bun test', 'jest', 'node --test', 'pytest', 'unittest', 'vitest'])
+    for (const name of testRunners) {
+      const example = `${(RUNNERS[name] as { example: string }).example} tests/a`
+      expect({ name, example, tests: runs(example).map(r => r.tests !== undefined) }).toEqual({ name, example, tests: [true] })
+    }
   })
 })
 

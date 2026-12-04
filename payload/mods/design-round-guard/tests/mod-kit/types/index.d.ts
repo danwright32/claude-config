@@ -725,8 +725,16 @@ export type ModKitWrites = {
    * name, give no run at all (writes.ts READ_ONLY; docs/mods-design.md "The programs that only
    * read"). A guard reading a script's own text by this reader leaves such a run out: the rule is
    * for a command as typed.
+   * `tests`, on a test runner's run only (a test runner on writes.ts RUNNERS: npx vitest or jest,
+   * python -m pytest or unittest, bun test, node --test), is #2823's reading of it: the words its own
+   * flags say it changes, given as `args` gives them. Without such a flag that is only an output
+   * option's value (`--junitxml=r.xml`), so often none; with a flag that updates what it is handed
+   * (`vitest -u`), or a word that may become one, every word `args` holds. `args` itself holds every
+   * word, as every runner's does (#4332), since a test's own code can write any file. A guard that
+   * keeps #2823's exemption judges `tests` in place of `args`: the area check (Dan, #4332: "Keep
+   * #2823's exemption").
    */
-  runs?: { what: string; script: string; path?: string; tool?: true; unknown?: true; why?: string; remedy?: string; args: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true }[]; env?: string[] }[]
+  runs?: { what: string; script: string; path?: string; tool?: true; unknown?: true; why?: string; remedy?: string; args: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true }[]; tests?: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true }[]; env?: string[] }[]
   /**
    * The files a redirect sends standard output into (#1976), present when there are any: `>`, `>>`,
    * `>|`, `1>`, `&>`, `&>>` and `>& file`, each also in `files`, its `word`, `path` and `folder` as

@@ -798,16 +798,23 @@ const READ_BY_RULE: ReadonlySet<string> = new Set(['printf', 'npx', ...RUNS_TEXT
 //   a module               python's -m, whatever the module (Dan, #4332: "Every module")
 //   a program file         awk's or sed's -f, a program in a file this reader cannot read
 //   a tool                 a tool run through npx, or by deno, its own code unread
-//   a test runner          bun's or node's (#2823), whose tests are the code it runs
+//   a test runner          the test files it finds under what it is handed, keyed by the name its run
+//                          is given (`script`: vitest, pytest, bun test). Its run is handed every word,
+//                          as a module's is (Dan, #4332: "Include them now"), and carries `tests`, the
+//                          words it changes by its own flags (#2823), read from `flags` here
 //   text                   text the shell runs now or later, read as commands where it can be
 //   the command after it   a wrapper: commands.ts reads the command it runs as that command
 // tests/test-runners-listed.sh fails when a runner named in program.ts, commands.ts or the tables
 // above is missing here, and when an example, handed a file, is read as only reading. A program no
 // list here names is read as one the reader does not know (#3323), which also hands on its words.
 type Starts = 'a script file' | 'a sourced script file' | 'a module' | 'a program file' | 'a tool' | 'a test runner' | 'text' | 'the command after it'
-type Runner = { starts: readonly Starts[]; example: string; why: string }
+// A test runner's flags (#2823), from each runner's own documentation: `edits`, a flag that makes it
+// rewrite what it is handed (vitest -u); `outputs`, an option whose value is a file it writes.
+type Flags = { edits: ReadonlySet<string>; outputs: ReadonlySet<string> }
+type Runner = { starts: readonly Starts[]; example: string; why: string; flags?: Flags }
 const shellRunner = (name: string): Runner => ({ starts: ['a script file'], example: `${name} gen.sh`, why: `${name} runs the script file it is given; its -c text is read as the commands it runs` })
 const wrapper = (example: string, why: string): Runner => ({ starts: ['the command after it'], example, why })
+const testRun = (example: string, why: string, edits: readonly string[], outputs: readonly string[]): Runner => ({ starts: ['a test runner'], example, why, flags: { edits: new Set(edits), outputs: new Set(outputs) } })
 export const RUNNERS: Readonly<Record<string, Runner>> = {
   sh: shellRunner('sh'),
   bash: shellRunner('bash'),
@@ -817,9 +824,17 @@ export const RUNNERS: Readonly<Record<string, Runner>> = {
   source: { starts: ['a sourced script file'], example: 'source gen.sh', why: 'the shell itself runs every command of the file it is given' },
   '.': { starts: ['a sourced script file'], example: '. ./gen.sh', why: 'the shell itself runs every command of the file it is given, as source does' },
   python: { starts: ['a script file', 'a module'], example: 'python3 -m pytest', why: 'python runs a script file, or with -m any module, whose code is not read here' },
-  node: { starts: ['a script file', 'a test runner'], example: 'node gen.js', why: 'node runs a script file, or with --test each test file it is given' },
-  nodejs: { starts: ['a script file', 'a test runner'], example: 'nodejs gen.js', why: 'the name some systems give node, run the same way' },
-  bun: { starts: ['a script file', 'a test runner'], example: 'bun gen.ts', why: 'bun runs a script file, or with test each test file it finds' },
+  node: { starts: ['a script file'], example: 'node gen.js', why: 'node runs a script file; with --test it is the test runner node --test' },
+  nodejs: { starts: ['a script file'], example: 'nodejs gen.js', why: 'the name some systems give node, run the same way' },
+  bun: { starts: ['a script file'], example: 'bun gen.ts', why: 'bun runs a script file; with test it is the test runner bun test' },
+  vitest: testRun('npx vitest run', 'vitest runs each test file it finds under what it is handed; with -u it rewrites their snapshots', ['-u', '--update'], ['--outputFile', '--coverage.reportsDirectory']),
+  jest: testRun('npx jest', 'jest runs each test file it finds under what it is handed; with -u it rewrites their snapshots, with --init writes its config', ['-u', '--updateSnapshot', '--init'], ['--outputFile', '--coverageDirectory', '--cacheDirectory']),
+  // pytest-cov's --cov-report=xml:<file> names its file after a kind, so it is not read here.
+  pytest: testRun('python3 -m pytest', 'pytest runs each test file it finds under what it is handed; a snapshot plugin\'s flag rewrites them', ['--snapshot-update', '--force-regen', '--regen-all', '--inline-snapshot'], ['--basetemp', '--junitxml', '--junit-xml', '--log-file', '--resultlog', '--report-log', '--html', '--json-report-file']),
+  unittest: testRun('python3 -m unittest', 'unittest runs the tests in each file or module it is handed', [], []),
+  'bun test': testRun('bun test', 'bun\'s test runner runs each test file it finds under what it is handed; with -u it rewrites their snapshots', ['-u', '--update-snapshots'], ['--coverage-dir', '--reporter-outfile']),
+  // --test-update-snapshots writes a separate <test>.snapshot file, never a test it is handed.
+  'node --test': testRun('node --test', 'node\'s test runner runs each test file it is handed, or finds under a folder', [], ['--test-reporter-destination']),
   deno: { starts: ['a script file', 'a tool'], example: 'deno run gen.ts', why: 'deno runs a script file (run, serve, or the file alone), and its other commands (test, task) run code it reads from files' },
   ruby: { starts: ['a script file'], example: 'ruby gen.rb', why: 'ruby runs the script file it is given' },
   perl: { starts: ['a script file'], example: 'perl gen.pl', why: 'perl runs the script file it is given' },
@@ -1091,8 +1106,11 @@ const isAddress = (w: string) => /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(w)
 // this Mac, only the measured option and its other spelling. An option whose value the tool writes
 // (tsc --outDir, eslint -o, pytest --basetemp) is never listed, so its value is still handed on. A
 // script file's own options are not known, and on this Mac they carry the files it writes (--out,
-// --out-html, --out-tsv, --log, --results-dir), so none is skipped for a script.
+// --out-html, --out-tsv, --log, --results-dir), so none is skipped for a script. node --test's run
+// starts at node's own options (testRunner), so those that take a module to load, a name or a number
+// are listed, from `node --help` (v26).
 const TOOL_READS: ReadonlyMap<string, ReadonlySet<string>> = new Map(Object.entries({
+  'node --test': new Set(['--import', '-r', '--require', '--loader', '--experimental-loader', '--env-file', '--test-reporter', '--test-name-pattern', '--test-skip-pattern', '--test-concurrency', '--test-timeout']),
   tsc: new Set(['-p', '--project']),
   vitest: new Set(['-c', '--config', '-r', '--root']),
   prettier: new Set(['--stdin-filepath']),
@@ -1112,25 +1130,21 @@ const TOOL_READS: ReadonlyMap<string, ReadonlySet<string>> = new Map(Object.entr
 // eslint 28, none with --fix. ruff is not listed: `fix = true` in its config makes `ruff check` fix
 // with no flag, so its flags alone cannot say it writes nothing; nor is black, run once.
 //
-// A test runner (#2823) is handed the tests to run, and rewrites them only when told to update their
-// snapshots: vitest -u or --update, jest -u or --updateSnapshot (--init writes its config), bun test
-// -u or --update-snapshots. node --test's --test-update-snapshots writes a separate <test>.snapshot
-// file, never a test it is handed. pytest and unittest, run as python modules, are read as every
-// module is since #4332 (Dan: "Every module"), handed every word. Each writes a report through an
-// option of its own (`outputs`; vitest's per reporter --outputFile.junit is --outputFile's). What a run with no
-// such flag still writes, named here because it is not read: a snapshot that does not exist yet
-// (into a __snapshots__ file, or an empty toMatchInlineSnapshot() filled in inside the test file
-// whose call an edit put there), a file the test's own code writes, and an update a config sets
-// (vitest's `update`, inline-snapshot's default flags). Before this, `npx vitest run <tests>` was held
-// for every file under a test folder it named, while `pytest <tests>`, `pnpm vitest` and `bunx
-// vitest` were never read as writing at all; the 14 day sweep is in the pull request closing #2823.
-const TOOL_EDITS: ReadonlyMap<string, { edits: ReadonlySet<string>; outputs: ReadonlySet<string> }> = new Map(Object.entries({
+// A test runner (#2823, RUNNERS) is handed the tests to run, and rewrites them only when told to
+// update their snapshots; each writes a report through an option of its own (vitest's per reporter
+// --outputFile.junit is --outputFile's). Since #4332 its run is handed every word, as every runner's
+// is, since a test's own code can write any file; what its flags alone say it changes is kept
+// beside that, in `tests`, for a guard that keeps #2823's exemption (the area check; Dan, #4332:
+// "Keep #2823's exemption"). What a run with no such flag still writes, named here because `tests`
+// does not give it: a snapshot that does not exist yet (into a __snapshots__ file, or an empty
+// toMatchInlineSnapshot() filled in inside the test file whose call an edit put there), a file the
+// test's own code writes, and an update a config sets (vitest's `update`, inline-snapshot's default
+// flags). Before #2823, `npx vitest run <tests>` was held for every file under a test folder it named,
+// while `pytest <tests>`, `pnpm vitest` and `bunx vitest` were never read as writing at all; the 14
+// day sweep is in the pull request closing #2823.
+const TOOL_EDITS: ReadonlyMap<string, Flags> = new Map(Object.entries({
   prettier: { edits: new Set(['--write', '-w']), outputs: new Set(['--cache-location']) },
   eslint: { edits: new Set(['--fix', '--init']), outputs: new Set(['-o', '--output-file', '--cache-location', '--cache-file']) },
-  vitest: { edits: new Set(['-u', '--update']), outputs: new Set(['--outputFile', '--coverage.reportsDirectory']) },
-  jest: { edits: new Set(['-u', '--updateSnapshot', '--init']), outputs: new Set(['--outputFile', '--coverageDirectory', '--cacheDirectory']) },
-  'bun test': { edits: new Set(['-u', '--update-snapshots']), outputs: new Set(['--coverage-dir', '--reporter-outfile']) },
-  'node --test': { edits: new Set(), outputs: new Set(['--test-reporter-destination']) },
 }))
 // Whether an option is one a tool writes a file through, vitest's per reporter form included.
 const isOutput = (outputs: ReadonlySet<string>, name: string) => outputs.has(name) || (name.includes('.') && outputs.has(name.slice(0, name.indexOf('.'))))
@@ -1162,11 +1176,15 @@ const mayHoldFlag = (w: string) => /[$`\s]/.test(withoutSubstitutions(w))
 const toolArgs = (name: string, args: readonly string[]): string[] => {
   const tool = toolName(name)
   const modes = TOOL_EDITS.get(tool)
-  if (!modes) return scriptArgs(args, TOOL_READS.get(tool))
+  return modes ? byFlags(modes, args, TOOL_READS.get(tool)) : scriptArgs(args, TOOL_READS.get(tool))
+}
+// The words a tool changes by its flags alone: its output options' values, or with an edit flag, or a
+// word that may become one, every word but the values it only reads (`reads`).
+const byFlags = (modes: Flags, args: readonly string[], reads: ReadonlySet<string> | undefined): string[] => {
   const short = [...modes.edits].filter(e => /^-[A-Za-z]$/.test(e)).map(e => e.slice(1))
   // An edit flag, written alone, with a value (--write=true), or in a cluster of short flags (-uw).
   const edits = (a: string) => modes.edits.has(a.split('=')[0] as string) || (/^-[A-Za-z]{2,}$/.test(a) && short.some(l => a.includes(l)))
-  if (args.some(a => edits(a) || mayHoldFlag(a))) return scriptArgs(args, TOOL_READS.get(tool))
+  if (args.some(a => edits(a) || mayHoldFlag(a))) return scriptArgs(args, reads)
   const out: string[] = []
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string
@@ -1179,8 +1197,9 @@ const toolArgs = (name: string, args: readonly string[]): string[] => {
   return scriptArgs(out)
 }
 // Each word a script is handed that may name a file (#1586): an option is none, and one written
-// --name=value gives its value; - is standard input; an address or another machine's path is none.
-// `reads` is a known tool's options whose value is the next word and is only read (#1726).
+// --name=value gives its value (a name may hold a dot: vitest's --outputFile.junit=r.xml); - is
+// standard input; an address or another machine's path is none. `reads` is a known tool's options
+// whose value is the next word and is only read (#1726).
 const scriptArgs = (args: readonly string[], reads: ReadonlySet<string> = new Set()): string[] => {
   const out: string[] = []
   for (let i = 0; i < args.length; i++) {
@@ -1189,7 +1208,7 @@ const scriptArgs = (args: readonly string[], reads: ReadonlySet<string> = new Se
       i++
       continue
     }
-    const value = /^--?[A-Za-z][\w-]*=(.*)$/.exec(a)?.[1]
+    const value = /^--?[A-Za-z][\w.-]*=(.*)$/.exec(a)?.[1]
     const w = value ?? a
     if (!w || w === '-' || (value === undefined && a.startsWith('-')) || isAddress(w) || isRemote(w)) continue
     out.push(w)
@@ -2019,13 +2038,18 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     // with no file of its own. So is bun's or node's test runner (#2823), and a tool of deno's
     // (#4332). A module is handed every word but an option's value it only reads (#1726), whatever
     // the module: no module is taken to change only what a flag tells it to (Dan, #4332: "Every
-    // module").
+    // module"). So is a test runner on RUNNERS (Dan, #4332: "Include them now"), whose run also
+    // carries `tests`, what its flags alone say it changes (#2823).
     const pyModule = startsAs(args[0], 'a module') ? readProgram(args, undefined).module : undefined
     const tool = runner ?? pyModule ?? (deno && 'tool' in deno ? { name: deno.tool, args: deno.args } : name === 'npx' ? npxTool(args) : undefined)
     if (tool) {
-      const handed = handedOf(pyModule ? scriptArgs(args.slice(tool.args), TOOL_READS.get(tool.name)) : toolArgs(tool.name, args.slice(tool.args)))
+      const named = toolName(tool.name)
+      const flags = deno ? undefined : own(RUNNERS, named)?.flags
+      const words = args.slice(tool.args)
+      const handed = handedOf(pyModule || flags ? scriptArgs(words, TOOL_READS.get(named)) : toolArgs(tool.name, words))
+      const tests = flags ? { tests: handedOf(byFlags(flags, words, TOOL_READS.get(named))) } : {}
       const what = runner ? `the test runner ${tool.name}` : pyModule ? `a ${name} module run with -m` : deno ? 'a tool deno runs' : 'a tool run through npx'
-      if (handed.length) runs.push({ what, script: tool.name, tool: true, args: handed, ...ranWith })
+      if (handed.length) runs.push({ what, script: tool.name, tool: true, args: handed, ...tests, ...ranWith })
     }
     // #3478: a script file, a module, a tool, a test runner and a command xargs hands its words to
     // change files this reader gives no write or change for, whatever each is handed.

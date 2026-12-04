@@ -494,7 +494,9 @@ export const shellTargets = (w: ModKitWrites, home?: string): ShellTarget[] => {
     if (spoolNote(r, home)) continue
     const run: ShellRun = { what: r.what, ...(r.path ? { path: r.path } : {}), ...(r.tool ? { tool: true as const } : {}) }
     const keyOnly = spoolKeyOnly(r, home)
-    for (const [i, a] of r.args.entries()) {
+    // A test runner's run is judged by what its own flags say it changes (`tests`, #2823), never by
+    // every word it is handed, which mod-kit gives since #4332 (Dan, #4332: "Keep #2823's exemption").
+    for (const [i, a] of (r.tests ?? r.args).entries()) {
       if (keyOnly && i === 1) continue
       const literal = a.path ? undefined : quotedName(r, a)
       if (a.path) add({ word: a.word, path: a.path, runs: [run] })

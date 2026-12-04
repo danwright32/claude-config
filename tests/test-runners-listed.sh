@@ -38,7 +38,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-runners-listed.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=10
+EXPECTED=11
 
 cat >"$TMP/read.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
@@ -87,13 +87,14 @@ const interpretersIn = src => {
   return out
 }
 // The names writes.ts runs a tool or a test runner by: in the line that reads npx's tool, and in
-// testRunner's body.
+// testRunner's body, both the program it checks for and the name it gives the run (`bun test`),
+// which is the key a test runner's flags are found by on the list.
 const toolsIn = src => {
   const line = src.split('\n').find(l => l.includes('npxTool(args)') && l.includes('const tool ='))
   const at = src.indexOf('const testRunner = ')
   if (!line || at < 0) return null
   const body = src.slice(at, src.indexOf('\n}\n', at))
-  return [...`${line}\n${body}`.matchAll(/\bname === '([^']+)'/g)].map(x => x[1])
+  return [...`${line}\n${body}`.matchAll(/\bname(?: ===|:) '([^']+)'/g)].map(x => x[1])
 }
 
 const placesOf = ({ writes, commands, program }) => ({
@@ -116,8 +117,9 @@ const found = missingFrom(real)
 
 say('the one list of runners is in writes.ts, each entry with what it starts, an example and a reason', Object.keys(list).length > 0 && Object.values(list).every(r => r.starts?.length > 0 && typeof r.example === 'string' && typeof r.why === 'string' && r.why.trim().length >= 10), `${Object.keys(list).length} entries`)
 say('every place the reader names runners in is found and read', found.lost.length === 0, `not found or empty: ${found.lost.join(', ')}`)
-// 44 names were read out of the three files on 2026-12-04, when this was written; fewer is a broken scan.
-say('the scan finds the runners the reader names', found.names.length >= 44 && ['bash', 'python', 'nodejs', 'gsed', 'mawk', 'deno', 'sudo', 'xargs', 'eval', 'source', '.', 'builtin', 'npx', 'bun'].every(x => found.names.includes(x)), `${found.names.length} names found: ${found.names.join(' ')}`)
+// 46 names were read out of the three files on 2026-12-04, once the names testRunner gives a run were
+// read too; fewer is a broken scan.
+say('the scan finds the runners the reader names', found.names.length >= 46 && ['bash', 'python', 'nodejs', 'gsed', 'mawk', 'deno', 'sudo', 'xargs', 'eval', 'source', '.', 'builtin', 'npx', 'bun', 'bun test', 'node --test'].every(x => found.names.includes(x)), `${found.names.length} names found: ${found.names.join(' ')}`)
 // Each name the scan reads out of a pattern is one program.ts itself takes for an interpreter.
 const notKind = (interpretersIn(real.program) ?? []).filter(x => kindOf(x) === undefined)
 say("each name read out of program.ts's patterns is one it recognizes", notKind.length === 0, `not recognized: ${notKind.join(', ')}`)
@@ -145,6 +147,7 @@ const control = (name, place, changed, word) => {
 control('control: a wrapper added to commands.ts alone is caught', 'commands', real.commands.replace("  ['nohup', {}],\n", "  ['nohup', {}],\n  ['fakewrap', {}],\n"), 'fakewrap')
 control("control: an interpreter added to program.ts's patterns alone is caught", 'program', real.program.replace("  [/^deno$/, 'deno'],\n", "  [/^deno$/, 'deno'],\n  [/^(?:fakelang|fakelang2)$/, 'node'],\n"), 'fakelang2')
 control("control: a word that runs text added to writes.ts alone is caught", 'writes', real.writes.replace("const RUNS_TEXT = new Set(['eval', 'source', '.'])", "const RUNS_TEXT = new Set(['eval', 'source', '.', 'fakeword'])"), 'fakeword')
+control("control: a test runner's run named in testRunner and not on the list is caught", 'writes', real.writes.replace("{ name: 'bun test', args:", "{ name: 'bun faketest', args:"), 'bun faketest')
 console.log(`DONE\t${n}`)
 JS
 
