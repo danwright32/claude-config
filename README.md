@@ -3840,8 +3840,9 @@ each from a record it does not write:
   A stop is read from `TaskStop`'s answer, never from the call alone: the stop names the agent's
   id, and the answer must say that it stopped the agent, or that no task by that id is there or
   running in this session (the agent is over, or was lost with a restarted session). A `TaskStop`
-  a hook refused, or one not yet answered, ends nothing. A stop ends only a run still going: an
-  agent whose report is queued and not shown stays FINDINGS UNREAD whatever `TaskStop` answered
+  a hook refused, or one not yet answered, ends nothing. A stop ends the hold only for an agent
+  that has not reported: one whose report is queued and not shown, its first or a later run's,
+  stays FINDINGS UNREAD whatever `TaskStop` answered
   (Claude Code answers a stop of a finished agent with "is not running", which would otherwise
   open the pull request with the report unread), and its refusal names no stop. The notice a stop
   itself leaves is told from a report by its status, never by its place: measured 2026-12-04
@@ -3851,8 +3852,10 @@ each from a record it does not write:
   notice, and one whose status is stopped (a run ended by something other than `TaskStop`), is
   no report: queued it holds nothing, so the stop a STILL RUNNING refusal names does pass the
   opening, and shown it ends the run it is for as stopped. A report, of any other status, is
-  still asked before the stop. That report is
-  shown when the turn ends, so the refusal says to end the turn and run the command again, and
+  still asked before the stop. The refusal says that report is
+  shown when the turn ends (not measured as such: counted on 2026-12-04, 0 of 1,727 agents in 14
+  days of one Mac's records ended a record with a report queued and never shown), so to end the
+  turn and run the command again, and
   where the report was lost with a restart of the session, that Dan opens the pull request from
   a new session. `TaskStop` takes a task's id and never a
   call's (measured 2026-12-04: naming a running task's own tool use id was answered "No task
