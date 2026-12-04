@@ -910,6 +910,13 @@ test("#3990: a file is one of git's by its name alone under a .git folder, as an
   expect(no.filter(p => namedAsGits(p))).toEqual([])
 })
 
+test('#3990: a .git folder is named only as a whole path part, at the start, in the middle or at the end, in any capitals', () => {
+  const yes = ['.git', '.git/', '.git/x', '/.git', 'a/.git', 'a/.git/', '/srv/w/.git', '/srv/w/.GIT/config', '/srv/w/.Git/objects/ab']
+  expect(yes.filter(p => !namedAsGits(p))).toEqual([])
+  const no = ['', '/', 'git', '.gitx', 'x.git', 'a/.gitx/b', 'a/x.git/b', '/srv/w/.github/x', '/srv/w/.git.bak/x', '/srv/w/..git/x', '/srv/w/.git x/y', '/srv/w/ .git/y', '/srv/w/x\n.git/y', '/srv/w/.git\nx/y', '/srv/w/.gi/t']
+  expect(no.filter(p => namedAsGits(p))).toEqual([])
+})
+
 test("#3990: git's answers about its own files are read whole or not at all: its two folders, and the files its settings read in", () => {
   expect(gitFolders('/w/slate/.git\n/w/slate/.git\n')).toEqual(['/w/slate/.git', '/w/slate/.git'])
   for (const unread of ['', '/w/slate/.git\n', '.git\n.git\n', '/a\n/b\n/c\n', '/a\n/b']) expect(gitFolders(unread)).toBe(undefined)

@@ -131,7 +131,7 @@ export const READ_IN_ASK: readonly string[] = ['config', '-z', '--get-regexp', '
 export const namedAsGits = (path: string): boolean => {
   const parts = path.toLowerCase().split('/')
   const name = parts[parts.length - 1] as string
-  return parts.includes('.git') || parts.includes('..namedfork') || ['.gitattributes', 'gitattributes', '.gitconfig', 'gitconfig'].includes(name) || (parts[parts.length - 2] === 'git' && (name === 'config' || name === 'attributes'))
+  return /(^|\/)\.git(\/|$)/.test(path.toLowerCase()) || parts.includes('..namedfork') || ['.gitattributes', 'gitattributes', '.gitconfig', 'gitconfig'].includes(name) || (parts[parts.length - 2] === 'git' && (name === 'config' || name === 'attributes'))
 }
 
 /** The two folders in what GIT_FOLDERS_ASK prints, one whole path a line. Undefined where the answer is anything else. */
