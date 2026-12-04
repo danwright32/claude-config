@@ -27,8 +27,11 @@ label, and no record is read.
 
 WHAT IT COUNTS, at each opening in a main session's record:
   declared reviews   Agent calls whose brief carries `REVIEWS BRANCH: <branch>` for the opening's
-                     branch: what the guard reads. A record written before that line existed holds
-                     none, so over older history these are zero by construction.
+                     branch, in any spelling the guard reads as that line: what the guard reads. A
+                     brief holding the words on a line that names no one branch is counted apart,
+                     since the guard refuses every opening while that agent has not reported. A
+                     record written before that line existed holds none, so over older history
+                     these are zero by construction.
   described reviews  Agent calls with the word review in their description, whatever branch they
                      were for. The guard does not read these. They are an upper bound on what a
                      session that had written the line would have met.
@@ -41,7 +44,14 @@ WHAT IT CANNOT COUNT. The state of the lessons review at a past opening is recor
 review's files are keyed by commit, and no record says which commit a past opening stood on. So
 the lessons review half of the guard is not counted here, and the output says so.
 
---records  the folder holding one folder a project, each with one .jsonl a main session
+WHAT THE GUARD RECORDED. Once the guard is installed it writes one line a refusal to a ledger
+(pr-opening-refusals.tsv in the lessons review's state folder, and one older file beside it). The
+lines in the window are counted by case, both halves of the guard included, and a Mac with no
+ledger is said to have none, which is not the same answer as a ledger with nothing in the window.
+
+--ledger   the guard's ledger of refusals (default: pr-opening-refusals.tsv in AI_REVIEW_STATE_DIR,
+           or in ~/.claude/state/ai-review).
+--records the folder holding one folder a project, each with one .jsonl a main session
            (default ~/.claude/projects). Records of subagents sit a level deeper and are not read,
            as the guard reads only the session's own transcript.
 --hooks    the hooks folder whose lib/ the reading comes from (default: payload/hooks beside this
@@ -72,7 +82,7 @@ while IFS= read -r line; do
   command="${parsed%%$'\x1f'*}"
   if ps_is_gh_pr_create "$command" </dev/null 2>/dev/null; then
     po_opening_words "$command" 2>/dev/null
-    printf 'opening\t%s\t%s\n' "$PO_CREATES" "${PO_HEAD:--}"
+    if [ "$PO_CREATES" -ge 1 ]; then printf 'opening\t%s\t%s\n' "$PO_CREATES" "${PO_HEAD:--}"; else printf 'prints\t0\t-\n'; fi
   else
     printf 'other\t0\t-\n'
   fi
@@ -93,8 +103,10 @@ LABELS = (
     ("openings_head", "  naming the branch with --head"),
     ("openings_no_head", "  naming no branch (the guard reads the folder's, which a record does not hold)"),
     ("openings_many", "  opening more than one pull request in a command (the guard refuses: RECORD NOT READ)"),
+    ("prints", "Bash calls that are gh pr create and only print (--help, -h, --dry-run), which the guard lets go"),
     ("unparsed", "Bash calls naming gh and pr that the guard's parser could not read"),
-    ("declared_calls", "DECLARED: Agent calls carrying the line REVIEWS BRANCH"),
+    ("declared_calls", "DECLARED: Agent calls whose brief holds the words REVIEWS BRANCH"),
+    ("declared_unclear_calls", "DECLARED:   with a line holding the words that names no one branch"),
     ("declared_lost", "DECLARED:   launched in the background, never reported or stopped by the end of the record"),
     ("declared_running", "DECLARED: openings the guard would have refused as STILL RUNNING"),
     ("declared_running_reported", "DECLARED:   the agent reported later in the record"),
@@ -102,6 +114,7 @@ LABELS = (
     ("declared_running_lost", "DECLARED:   the agent never reported and was never stopped by the end of the record"),
     ("declared_unread", "DECLARED: openings the guard would have refused as FINDINGS UNREAD"),
     ("declared_not_read", "DECLARED: openings the guard would have refused as RECORD NOT READ (a launch or a line it cannot read)"),
+    ("declared_vague", "DECLARED:   for an agent not yet reported whose brief holds the words on a line naming no one branch"),
     ("declared_no_head_held", "DECLARED: openings naming no branch with a declared review of any branch running or unread (not judged)"),
     ("described_calls", "UPPER BOUND: Agent calls with the word review in their description"),
     ("described_lost", "UPPER BOUND:   launched in the background, never reported or stopped by the end of the record"),
@@ -110,7 +123,14 @@ LABELS = (
     ("described_running_stopped", "UPPER BOUND:   it was stopped later in the record"),
     ("described_running_lost", "UPPER BOUND:   it never reported and was never stopped by the end of the record"),
     ("described_unread", "UPPER BOUND: openings with such an agent finished and its report not yet shown"),
+    ("ledger_refusals", "RECORDED: refusals the guard wrote to its ledger in those days"),
+    ("ledger_running", "RECORDED:   as STILL RUNNING"),
+    ("ledger_unread", "RECORDED:   as FINDINGS UNREAD"),
+    ("ledger_not_read", "RECORDED:   as RECORD NOT READ"),
+    ("ledger_unreadable", "RECORDED: ledger lines that could not be read"),
 )
+# The ledger's cases as the guard writes them, each to its count. One refusal can name two.
+LEDGER_CASES = {"STILL RUNNING": "ledger_running", "FINDINGS UNREAD": "ledger_unread", "RECORD NOT READ": "ledger_not_read"}
 
 
 def fail(code, why):
@@ -144,7 +164,7 @@ class Parser:
         self.proc.stdin.write(payload.encode("utf-8", "replace") + b"\n")
         self.proc.stdin.flush()
         answer = self.proc.stdout.readline().decode("utf-8", "replace").rstrip("\n").split("\t")
-        if len(answer) != 3 or answer[0] not in ("opening", "other", "unparsed") or not answer[1].isdigit():
+        if len(answer) != 3 or answer[0] not in ("opening", "prints", "other", "unparsed") or not answer[1].isdigit():
             fail(2, "the guard's parser stopped answering, so the count was not finished and nothing it printed can be used")
         return answer[0], int(answer[1]), answer[2]
 
@@ -161,8 +181,13 @@ def worst(states):
 
 
 def count_record(path, ra, parser, counts):
-    declared = ra.Reader(lambda prompt, description: frozenset(ra.MARK.findall(prompt)), ra.MARK_BYTES, "a record")
-    described = ra.Reader(lambda prompt, description: "review" in description.lower(), b'"Agent"', "a record")
+    def brief(prompt, description):
+        # The guard's own reading of a brief: the names it declares, and its lines naming none.
+        names, unclear = ra.declared(prompt)
+        return (names, unclear) if names or unclear else None
+
+    declared = ra.Reader(brief, ra.declares, "a record")
+    described = ra.Reader(lambda prompt, description: "review" in description.lower(), lambda raw: b'"Agent"' in raw, "a record")
     declared_broken = False
     waited = []  # (which reading, the ids running at one opening)
     try:
@@ -201,6 +226,8 @@ def count_record(path, ra, parser, counts):
                 kind, creates, head = parser.ask(command, entry.get("cwd") if isinstance(entry.get("cwd"), str) else "/")
                 if kind == "unparsed":
                     counts["unparsed"] += 1
+                if kind == "prints":
+                    counts["prints"] += 1
                 if kind != "opening":
                     continue
                 counts["openings"] += 1
@@ -210,10 +237,20 @@ def count_record(path, ra, parser, counts):
                 counts["openings_head" if head != "-" else "openings_no_head"] += 1
                 for name, reader in (("declared", declared), ("described", described)):
                     followed = reader.reviews
+                    vague = False
                     if name == "declared" and head != "-":
-                        followed = {i: r for i, r in followed.items() if head in r["chosen"]}
+                        # As the guard follows them: a brief declared for this branch, and one
+                        # with a line naming no branch, which it cannot read while that agent
+                        # has not reported.
+                        mine = {i: r for i, r in followed.items() if head.lower() in r["chosen"][0]}
+                        vague = any(r["chosen"][1] and ra.state_of(r) in ("running", "unread", "odd")
+                                    for i, r in followed.items() if i not in mine)
+                        followed = mine
                     states = {i: ra.state_of(r) for i, r in followed.items()}
                     what = worst(states.values())
+                    if vague:
+                        counts["declared_vague"] += 1
+                        what = "odd"
                     if name == "declared" and declared_broken:
                         what = "odd"
                     if name == "declared" and head == "-":
@@ -240,6 +277,33 @@ def count_record(path, ra, parser, counts):
         counts[name + "_calls"] += len(reader.reviews)
         counts[name + "_lost"] += sum(1 for r in reader.reviews.values()
                                       if r["launch"] == "background" and ra.state_of(r) in ("running", "unread"))
+    counts["declared_unclear_calls"] += sum(1 for r in declared.reviews.values() if r["chosen"][1])
+
+
+def count_ledger(paths, since, counts):
+    """The guard's own ledger of refusals: one line each, counted by case. Returns whether any
+    ledger file was there, because no file and a file with no line in the window are not the same
+    answer."""
+    found = False
+    for path in paths:
+        try:
+            handle = open(path, "rb")
+        except OSError:
+            continue
+        found = True
+        with handle:
+            for raw in handle:
+                fields = raw.decode("utf-8", "replace").rstrip("\n").split("\t")
+                cases = fields[1].split(",") if len(fields) == 5 else []
+                if not fields[0].isdigit() or not cases or any(case not in LEDGER_CASES for case in cases):
+                    counts["ledger_unreadable"] += 1
+                    continue
+                if int(fields[0]) < since:
+                    continue
+                counts["ledger_refusals"] += 1
+                for case in cases:
+                    counts[LEDGER_CASES[case]] += 1
+    return found
 
 
 def count_folder(records, since, ra, parser):
@@ -324,12 +388,14 @@ PLANTED = {
         _bash(8, "gh pr view 5 --json state"),
         _bash(8, 'echo "gh pr create --fill"'),
         _bash(8, "ls /Users/wright/projects && git log --grep create"),
+        _bash(8, "gh pr create --help"),
         _open(9, "feat/b"),
     ],
-    # A declared review that never reports, one that is stopped, an agent only described as a
-    # review that never reports, an opening naming no branch, and two openings in one command.
+    # A declared review that never reports, its line in a near spelling, one that is stopped, an
+    # agent only described as a review that never reports, an opening naming no branch, and two
+    # openings in one command.
     "b.jsonl": [
-        _agent(1, "toolu_P2", "Check of c", "REVIEWS BRANCH: feat/c"),
+        _agent(1, "toolu_P2", "Check of c", "**REVIEWS BRANCH:** `origin/feat/c`."),
         _launched(2, "toolu_P2"),
         _open(3, "feat/c"),
         _agent(4, "toolu_P3", "Check of d", "REVIEWS BRANCH: feat/d"),
@@ -347,17 +413,37 @@ PLANTED = {
         '{"type":"assistant","message": REVIEWS BRANCH: feat/e',
         _open(2, "feat/e"),
     ],
+    # An agent still running whose brief holds the words inside a sentence: the guard cannot tell
+    # which branch it reviews, so an opening of any branch is one it cannot read.
+    "d.jsonl": [
+        _agent(1, "toolu_P5", "Look at f", "This agent REVIEWS BRANCH: feat/f"),
+        _launched(2, "toolu_P5"),
+        _open(3, "feat/g"),
+    ],
 }
 
+# The guard's ledger as it writes it: three refusals in the window, one of them naming two cases,
+# one before the window, and two lines that are not the ledger's.
+PLANTED_LEDGER_SINCE = 1000
+PLANTED_LEDGER = [
+    "2000\tSTILL RUNNING\tacme/widget\tfeat/a\t0123abc",
+    "2001\tFINDINGS UNREAD,STILL RUNNING\tacme/widget\tfeat/a\t0123abc",
+    "2002\tRECORD NOT READ\t-\t-\t-",
+    "999\tSTILL RUNNING\tacme/widget\tfeat/a\t0123abc",
+    "2003\tSOMETHING ELSE\tacme/widget\tfeat/a\t0123abc",
+    "not a line of the ledger",
+]
+
 PLANTED_COUNTS = {
-    "records": 3, "records_unreadable": 0, "asked": 11,
-    "openings": 10, "openings_head": 8, "openings_no_head": 1, "openings_many": 1, "unparsed": 0,
-    "declared_calls": 3, "declared_lost": 1,
+    "records": 4, "records_unreadable": 0, "asked": 13,
+    "openings": 11, "openings_head": 9, "openings_no_head": 1, "openings_many": 1, "prints": 1, "unparsed": 0,
+    "declared_calls": 4, "declared_unclear_calls": 1, "declared_lost": 2,
     "declared_running": 3, "declared_running_reported": 1, "declared_running_stopped": 1, "declared_running_lost": 1,
-    "declared_unread": 1, "declared_not_read": 1, "declared_no_head_held": 1,
+    "declared_unread": 1, "declared_not_read": 2, "declared_vague": 1, "declared_no_head_held": 1,
     "described_calls": 1, "described_lost": 1,
     "described_running": 1, "described_running_reported": 0, "described_running_stopped": 0, "described_running_lost": 1,
     "described_unread": 0,
+    "ledger_refusals": 3, "ledger_running": 2, "ledger_unread": 1, "ledger_not_read": 1, "ledger_unreadable": 2,
 }
 
 
@@ -369,6 +455,10 @@ def planted_rows(ra, parser):
             with open(os.path.join(root, "planted", name), "w", encoding="utf-8") as out:
                 out.write("\n".join(lines) + "\n")
         counts = count_folder(root, 0, ra, parser)
+        ledger = os.path.join(root, "ledger.tsv")
+        with open(ledger, "w", encoding="utf-8") as out:
+            out.write("\n".join(PLANTED_LEDGER) + "\n")
+        count_ledger([ledger + ".1", ledger], PLANTED_LEDGER_SINCE, counts)
     return ["%s: planted %d, counted %d" % (label, PLANTED_COUNTS[key], counts[key])
             for key, label in LABELS if counts[key] != PLANTED_COUNTS[key]]
 
@@ -380,6 +470,8 @@ def main():
     ap.add_argument("--records", default=os.path.expanduser("~/.claude/projects"))
     ap.add_argument("--hooks", default=os.path.join(os.path.dirname(here), "payload", "hooks"))
     ap.add_argument("--planted-only", action="store_true")
+    ap.add_argument("--ledger", default=os.path.join(
+        os.environ.get("AI_REVIEW_STATE_DIR") or os.path.expanduser("~/.claude/state/ai-review"), "pr-opening-refusals.tsv"))
     args = ap.parse_args()
     if args.days < 1:
         fail(2, "--days takes a whole number of days, 1 or more")
@@ -396,11 +488,17 @@ def main():
     if args.planted_only:
         parser.close()
         return
-    counts = count_folder(args.records, time.time() - args.days * 86400, ra, parser)
+    since = time.time() - args.days * 86400
+    counts = count_folder(args.records, since, ra, parser)
     parser.close()
+    ledger_there = count_ledger([args.ledger + ".1", args.ledger], since, counts)
     sys.stdout.write("records changed in the last %d days\n" % args.days)
     for key, label in LABELS:
+        if key.startswith("ledger_") and not ledger_there:
+            continue
         sys.stdout.write("%7d  %s\n" % (counts[key], label))
+    if not ledger_there:
+        sys.stdout.write("RECORDED: no ledger of refusals is on this Mac, so the guard has refused nothing here or is not installed here\n")
     sys.stdout.write("NOT COUNTED: the lessons review's state at a past opening, which no record holds (see this file's header)\n")
 
 

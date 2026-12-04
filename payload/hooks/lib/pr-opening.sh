@@ -8,17 +8,42 @@
 # The caller sources lib/merge-target.sh first (ps_runs_gh and mt_command_segments are read here).
 #
 # po_opening_words <command, in the segmented form ps_parse_payload gives>
-#   PO_CREATES  how many gh pr create calls the command makes
-#   PO_REPO     the repository the first names, as owner/name, or empty
-#   PO_HEAD     the branch the first names with --head, without any owner in front, or empty
-#   PO_BASE     the base the first names, or empty
+#   PO_CREATES  how many gh pr create calls of the command open a pull request
+#   PO_PRINTS   how many only print (--help, -h or --dry-run) and open nothing
+#   PO_REPO     the repository the first opening names, as owner/name, or empty
+#   PO_HEAD     the branch the first opening names with --head, without any owner in front, or empty
+#   PO_BASE     the base the first opening names, or empty
+
+# Does the gh pr create last read (PS_RUN_ARGS) only print: --help, -h or --dry-run standing as a
+# flag of its own? gh hands the word after a flag that takes a value to that flag, whatever it
+# looks like (`--title --help` opens a pull request titled --help), and the last spelling of a
+# switch wins (`--dry-run --dry-run=false` opens one). So the word counts only where what stands
+# before it cannot take it: nothing, a word that is no flag, a flag written with its value
+# (--title=T), or one of gh pr create's switches. Any other flag before it, any =value spelling of
+# the three, and a bare -- anywhere leave the call read as an opening, the reading that holds more.
+po__only_prints() {
+  local w prev="" hit=1
+  for w in ${PS_RUN_ARGS[@]+"${PS_RUN_ARGS[@]}"}; do
+    case "$w" in
+      --|--help=*|--dry-run=*|-h=*) return 1 ;;
+      --help|-h|--dry-run)
+        case "$prev" in
+          ''|[!-]*|--*=*|-d|--draft|-f|--fill|--fill-first|--fill-verbose|--no-maintainer-edit|-w|--web|-e|--editor|--help|-h|--dry-run) hit=0 ;;
+        esac ;;
+    esac
+    prev="$w"
+  done
+  return "$hit"
+}
+
 po_opening_words() {
   local seg n i w next
-  PO_CREATES=0; PO_REPO=""; PO_HEAD=""; PO_BASE=""
+  PO_CREATES=0; PO_PRINTS=0; PO_REPO=""; PO_HEAD=""; PO_BASE=""
   while IFS= read -r seg; do
     [ -n "$seg" ] || continue
     case "$seg" in *pr*) ;; *) continue ;; esac
     ps_runs_gh "$seg" pr create </dev/null || continue
+    if po__only_prints; then PO_PRINTS=$((PO_PRINTS + 1)); continue; fi
     PO_CREATES=$((PO_CREATES + 1))
     [ "$PO_CREATES" -eq 1 ] || continue
     n="${#PS_RUN_ARGS[@]}"; i=0

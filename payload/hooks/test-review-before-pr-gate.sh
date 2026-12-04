@@ -62,7 +62,7 @@ if [ -n "${FAKE_CLAUDE_HOLD:-}" ]; then
   while [ -e "$FAKE_CLAUDE_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
 fi
 if [ -n "${FAKE_CLAUDE_OUT:-}" ]; then printf '%s\n' "$FAKE_CLAUDE_OUT"; exit 0; fi
-printf 'App/Sync.swift:3: deleteEvent still swallows the error createEvent now reports (L215). Should be: report it the same way. [severity: major]\n'
+printf 'engine/sync.py:3: delete_event still swallows the error create_event now reports (L215). Should be: report it the same way. [severity: major]\n'
 EOS
 chmod +x "$FAKEBIN/claude"
 cat > "$FAKEBIN/gh" <<'EOS'
@@ -98,12 +98,12 @@ calls(){ if [ -f "$FAKE_LOG/calls" ]; then grep -c . "$FAKE_LOG/calls"; else ech
 ORIGIN="$WORKDIR/origin.git"
 git init -q --bare "$ORIGIN"
 REPO="$WORKDIR/repo"
-mkdir -p "$REPO/App"
+mkdir -p "$REPO/engine"
 git init -q "$REPO"
 G(){ git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
 G symbolic-ref HEAD refs/heads/main
-printf 'func createEvent() {}\nfunc deleteEvent() {}\n' > "$REPO/App/Sync.swift"
-G add App/Sync.swift
+printf 'def create_event():\n    pass\ndef delete_event():\n    pass\n' > "$REPO/engine/sync.py"
+G add engine/sync.py
 G commit -q -m seed
 G remote add origin https://github.com/acme/widget.git
 G config url."$ORIGIN".insteadOf https://github.com/acme/widget.git
@@ -111,7 +111,7 @@ G push -q -u origin main 2>/dev/null
 git -C "$ORIGIN" symbolic-ref HEAD refs/heads/main
 G remote set-head origin main 2>/dev/null || true
 G checkout -q -b feat/sync
-printf 'func createEvent() throws {}\nfunc deleteEvent() {}\n' > "$REPO/App/Sync.swift"
+printf 'def create_event():\n    raise OSError\ndef delete_event():\n    pass\n' > "$REPO/engine/sync.py"
 G commit -q -am "one"
 HEAD_SHA="$(G rev-parse HEAD)"
 # A second folder of the same repository standing on another branch, as an orchestrating session's
@@ -172,26 +172,56 @@ elif kind == "stopped":
     line = {"type": "assistant", "timestamp": "2026-12-03T19:05:00.000Z",
             "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_stop" + rid,
                         "name": "TaskStop", "input": {"task_id": "ag-" + rid}}]}}
+elif kind == "stopcall":  # a TaskStop naming the Agent call's own tool use id
+    line = {"type": "assistant", "timestamp": "2026-12-03T19:05:00.000Z",
+            "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_stopc" + rid,
+                        "name": "TaskStop", "input": {"task_id": rid}}]}}
+elif kind == "bash":      # a Bash call: rest[0] is its command
+    line = {"type": "assistant", "timestamp": "2026-12-03T19:20:00.000Z",
+            "message": {"role": "assistant", "content": [{"type": "tool_use", "id": rid, "name": "Bash",
+                        "input": {"command": rest[0]}}]}}
 elif kind == "raw":       # rest[0] is written as it is
     open(path, "a").write(rest[0] + "\n"); sys.exit(0)
 open(path, "a").write(json.dumps(line) + "\n")
 PY
 tx(){ python3 "$WORKDIR/tx.py" "$@"; }
-TX="$WORKDIR/session.jsonl"
+# The record sits where a real one does, under a home folder and then .claude/projects, and the
+# login is an invented one that holds the letters gh, as a real login can: those letters and the
+# word projects are then in every payload, whatever the command (claude-config#4358).
+HOME_SHAPE="$WORKDIR/Users/robin-knightley"
+TX="$HOME_SHAPE/.claude/projects/-Users-robin-knightley-Apps-widget/0f9d2c1e-5a4b-4c3d-9e8f-7a6b5c4d3e2f.jsonl"
+mkdir -p "${TX%/*}"
 new_tx(){ : > "$TX"; printf '{"type":"user","timestamp":"2026-12-03T18:59:00.000Z","message":{"role":"user","content":"go"}}\n' >> "$TX"; }
-review_of(){ tx agent "$TX" "$1" "Review of the sync fix" "Read the rules first." "REVIEWS BRANCH: ${2:-feat/sync}" "Read the diff and report."; }
+review_line(){ tx agent "$TX" "$1" "Review of the sync fix" "Read the rules first." "$2" "Read the diff and report."; }
+review_of(){ review_line "$1" "REVIEWS BRANCH: ${2:-feat/sync}"; }
 
-payload_of(){ # <cwd> <command> [transcript, or - for none]
-  python3 -c 'import json,sys
+# The payload carries the id of the call being judged, as a real one does. PAYLOAD_DESC and
+# PAYLOAD_AGENT add the call's description and a subagent's id.
+CALL="toolu_call0"; calln=0
+payload_of(){ # <cwd> <command> [transcript, or - for none] [tool use id, or - for none]
+  python3 -c 'import json,os,sys
 d={"session_id":"s1","cwd":sys.argv[1],"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":sys.argv[2]}}
 if sys.argv[3] != "-": d["transcript_path"]=sys.argv[3]
-print(json.dumps(d))' "$1" "$2" "${3:-$TX}"
+if sys.argv[4] != "-": d["tool_use_id"]=sys.argv[4]
+if os.environ.get("PAYLOAD_DESC"): d["tool_input"]["description"]=os.environ["PAYLOAD_DESC"]
+if os.environ.get("PAYLOAD_AGENT"): d["agent_id"]=os.environ["PAYLOAD_AGENT"]
+print(json.dumps(d))' "$1" "$2" "${3:-$TX}" "${4:-$CALL}"
 }
 OUT="$WORKDIR/out"; ERR="$WORKDIR/err"
+# The wait for a call not yet written to the record is a program here, never a real sleep.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKEBIN/no-sleep"; chmod +x "$FAKEBIN/no-sleep"
+export REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/no-sleep"
+# A real session's record holds the call before its hooks run, so each call fired here is written
+# to the record it names first, unless NO_CALL_LINE is set.
 fire(){ # <cwd> <command> [transcript] -> sets rc, out (stdout), err (stderr)
+  calln=$((calln + 1)); CALL="toolu_call$calln"
+  local t="${3:-$TX}"
+  if [ -f "$t" ] && [ -z "${NO_CALL_LINE:-}" ]; then tx bash "$t" "$CALL" "$2"; fi
   payload_of "$@" | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
   out="$(cat "$OUT")"; err="$(cat "$ERR")"
 }
+LEDGER="$AI_REVIEW_STATE_DIR/pr-opening-refusals.tsv"
+ledger_lines(){ if [ -f "$LEDGER" ]; then grep -c . "$LEDGER"; else echo 0; fi; }
 CREATE='gh pr create --title "Sync fix" --body-file body.md'
 clean_review(){ # a finished lessons review of the head with nothing found
   FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" start --gate push --dir "$REPO" --sha "$HEAD_SHA" --branch feat/sync >/dev/null 2>&1
@@ -240,7 +270,7 @@ wait_final "$HEAD_SHA" || bad "the review never finished"
 fire "$REPO" "$CREATE"
 check_eq "R2 an opening whose review has findings nobody read is refused" "2" "$rc"
 check "R2 it names the case" "FINDINGS UNREAD: the lessons review" "$err"
-check "R2 it names the finding itself" "deleteEvent still swallows" "$err"
+check "R2 it names the finding itself" "delete_event still swallows" "$err"
 check "R2 it says where findings are read" "push the branch" "$err"
 check_not "R2 and it is not called still running" "STILL RUNNING" "$err"
 check_eq "the outcome verb reads a finished review's status" "finished	ok" "$(bash "$LIB" outcome --dir "$REPO" --sha "$HEAD_SHA" | cut -f1,2)"
@@ -345,9 +375,91 @@ new_tx; review_of toolu_R1 fix/other; tx launched "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "R3 a review of another branch does not hold this branch's opening" "0" "$rc"
 
-new_tx; tx agent "$TX" toolu_B1 "Build the sync fix" "Build on branch feat/sync." "The line REVIEWS BRANCH: feat/sync is what a reviewer's brief carries."; tx launched "$TX" toolu_B1
+# F2. The line is written by a model, so a near spelling of it is read as the line it is.
+while IFS= read -r spelled; do
+  [ -n "$spelled" ] || continue
+  new_tx; review_line toolu_R1 "$spelled"; tx launched "$TX" toolu_R1
+  fire "$REPO" "$CREATE"
+  check_eq "F2 a running reviewer whose brief spells the line as [$spelled] holds the opening" "2" "$rc"
+  check "F2 as still running: [$spelled]" "STILL RUNNING: the review agent \"Review of the sync fix\"" "$err"
+done <<'SPELLED'
+REVIEWS BRANCH: feat/sync.
+`REVIEWS BRANCH: feat/sync`
+REVIEWS BRANCH:feat/sync
+**REVIEWS BRANCH:** feat/sync
+**REVIEWS BRANCH**: `feat/sync`
+__REVIEWS BRANCH:__ feat/sync
+- REVIEWS BRANCH: feat/sync
+* REVIEWS BRANCH: feat/sync
+> REVIEWS BRANCH: feat/sync
+  3. REVIEWS BRANCH: feat/sync
+REVIEWS BRANCH: origin/feat/sync
+REVIEWS BRANCH: refs/heads/feat/sync
+REVIEWS BRANCH: "feat/sync"
+REVIEWS BRANCH: 'feat/sync'
+reviews branch: feat/sync
+Reviews Branch: Feat/Sync
+REVIEWS  BRANCH : feat/sync
+SPELLED
+new_tx; review_line toolu_R1 '**REVIEWS BRANCH:** `origin/fix/other`.'; tx launched "$TX" toolu_R1
 fire "$REPO" "$CREATE"
-check_eq "a brief that only mentions the line inside a sentence declares no review" "0" "$rc"
+check_eq "F2 a near spelling that names another branch does not hold this one" "0" "$rc"
+
+# F2. The words on a line that names no branch: the brief may be a review of this branch, so it is
+# never read as no review. It refuses in its own words while that agent has not reported.
+while IFS= read -r spelled; do
+  [ -n "$spelled" ] || continue
+  new_tx; tx agent "$TX" toolu_U1 "Look over the sync fix" "Read the rules first." "$spelled"; tx launched "$TX" toolu_U1
+  fire "$REPO" "$CREATE"
+  check_eq "F2 a running agent whose brief holds the words as [$spelled] refuses the opening" "2" "$rc"
+  check "F2 as a record not read, naming the agent: [$spelled]" "RECORD NOT READ: the brief of the agent \"Look over the sync fix\"" "$err"
+  check_not "F2 and not as a review still running: [$spelled]" "STILL RUNNING" "$err"
+  check "F2 saying how the line is written: [$spelled]" "REVIEWS BRANCH: <branch>" "$err"
+  check "F2 and the way out for an agent that will never report: [$spelled]" "TaskStop naming ag-toolu_U1" "$err"
+done <<'UNCLEAR'
+REVIEWS BRANCH: feat/sync (the sync fix)
+This agent REVIEWS BRANCH: feat/sync
+The line REVIEWS BRANCH: feat/sync is what a reviewer's brief carries.
+REVIEWS BRANCH: <branch>
+REVIEWS BRANCH feat/sync
+REVIEWS BRANCH:
+UNCLEAR
+new_tx; tx agent "$TX" toolu_U1 "Look over the sync fix" "This agent REVIEWS BRANCH: feat/sync"; tx launched "$TX" toolu_U1
+tx queued "$TX" toolu_U1; tx shown "$TX" toolu_U1
+fire "$REPO" "$CREATE"
+check_eq "F2 an agent with such a line that has reported holds nothing" "0" "$rc"
+new_tx; tx agent "$TX" toolu_U1 "Look over the sync fix" "This agent REVIEWS BRANCH: feat/sync"; tx launched "$TX" toolu_U1
+tx stopped "$TX" toolu_U1
+fire "$REPO" "$CREATE"
+check_eq "F2 nor does one that was stopped" "0" "$rc"
+new_tx; tx agent "$TX" toolu_B1 "Build the sync fix" "Build on branch feat/sync." "Report when the build is done."; tx launched "$TX" toolu_B1
+fire "$REPO" "$CREATE"
+check_eq "a running agent whose brief does not hold the words declares no review" "0" "$rc"
+
+# F3. An Agent call the session's record holds no result for, and a launch in a shape the reader
+# does not know, are both ended by a TaskStop naming the Agent call's own id, and each refusal
+# says so.
+new_tx; review_of toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "F3 a declared Agent call with no result line holds the opening" "2" "$rc"
+check "F3 and the refusal names the call's own id as the way to end it" "TaskStop naming toolu_R1" "$err"
+tx stopcall "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "F3 a TaskStop naming the Agent call's own id ends a call with no result line" "0" "$rc"
+check "F3 and the gate says it never reported" "was stopped before it reported" "$out"
+new_tx; review_of toolu_R1; tx odd "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "F3 a launch in a shape the gate does not know refuses" "2" "$rc"
+check "F3 and the refusal names the way out" "TaskStop naming toolu_R1" "$err"
+tx stopcall "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "F3 a TaskStop naming the Agent call's own id ends a launch in an unknown shape" "0" "$rc"
+new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1; tx queued "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check "F3 the refusal for a report not yet shown names the way out too" "TaskStop naming ag-toolu_R1" "$err"
+new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check "F3 and so does the refusal for an agent still running" "TaskStop naming ag-toolu_R1" "$err"
 
 new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1; tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
 review_of toolu_R2; tx launched "$TX" toolu_R2
@@ -418,8 +530,183 @@ cp "$DIR/lib/review-agents.py" "$MISSING/lib/"; rm -f "$MISSING/lib/pr-opening.s
 payload_of "$REPO" "$CREATE" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "R5 with lib/pr-opening.sh missing the opening is refused" "2" "$rc"
 check "R5 naming the file" "lib/pr-opening.sh is missing" "$(cat "$ERR")"
-payload_of "$REPO" "echo hello" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
-check_eq "R5 and a command that opens nothing still passes there" "0" "$rc"
+# F1. With a library missing only what could be an opening is refused, judged by the command's own
+# text: the record's path, the folder and the call's description decide nothing, so the command
+# that repairs the install is never refused, whatever is said about it.
+case "$(payload_of "$REPO" "echo hello")" in
+  *gh*pr*) ok ;;
+  *) bad "F1 the fixture's payload does not hold gh before pr outside its command, so it is not the shape a real payload has" ;;
+esac
+for lib in pr-opening.sh merge-target.sh; do
+  cp "$DIR"/lib/*.sh "$MISSING/lib/"; rm -f "$MISSING/lib/$lib"
+  for c in "echo hello" "ls -la" "$HOME_SHAPE/claude-config-sync/claude-sync pull" $'git status \\\n  --short'; do
+    PAYLOAD_DESC="Reinstall the hooks so the gh pr gate reads again" payload_of "$REPO" "$c" \
+      | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+    check_eq "F1 with lib/$lib missing, a command that opens nothing passes on a payload of the real shape: $c" "0" "$rc"
+  done
+  for c in "$CREATE" $'cd /tmp\ngh pr create --fill' $'gh \\\n  pr create --fill' 'gh pr new --fill'; do
+    payload_of "$REPO" "$c" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+    check_eq "F1 with lib/$lib missing, what could be an opening is still refused: $c" "2" "$rc"
+  done
+done
+cp "$DIR"/lib/*.sh "$MISSING/lib/"
+
+# F1. The early leave itself: a library that says it was loaded stands in for the real ones.
+SENT="$WORKDIR/hooks-sentinel"; mkdir -p "$SENT/lib"; cp "$GATE" "$SENT/"
+printf ': > "%s"\nreturn 1\n' "$WORKDIR/loaded" > "$SENT/lib/merge-target.sh"
+case "/$WORKDIR/" in
+  *[!A-Za-z0-9_]gh[!A-Za-z0-9_]*)
+    # This run's own scratch folder has a folder named gh in its path, which no payload of a real
+    # session holds, so the early leave cannot be measured from it.
+    echo "UNMEASURED: F1 the early leave, because this run's scratch folder $WORKDIR holds gh as a word of its own" ;;
+  *)
+    for c in "echo hello" "ls -la" "git push origin feat/sync" "$HOME_SHAPE/claude-config-sync/claude-sync pull"; do
+      rm -f "$WORKDIR/loaded"
+      payload_of "$REPO" "$c" | bash "$SENT/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+      check_eq "F1 on a payload of the real shape a command naming no gh passes: $c" "0" "$rc"
+      [ ! -e "$WORKDIR/loaded" ] && ok || bad "F1 on a payload of the real shape the gate leaves before any library is loaded: $c"
+    done ;;
+esac
+for c in "gh pr view 7" "$CREATE" $'cd /tmp\ngh pr create --fill' $'cd /tmp\n\tgh pr create --fill' 'cd /tmp;gh pr create --fill' \
+         '(gh pr create --fill)' '/opt/homebrew/bin/gh pr create --fill' "'gh' pr create --fill" '\gh pr create --fill' \
+         'GH_TOKEN=$(gh auth token -u someone) gh pr create --fill'; do
+  rm -f "$WORKDIR/loaded"
+  payload_of "$REPO" "$c" | bash "$SENT/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+  [ -e "$WORKDIR/loaded" ] && ok || bad "F1 a command naming gh as a word and then pr is not let go at the first filter: $c"
+done
+
+# F1. Neither jq nor python3: the same, by the command's own text.
+. "$DIR/lib/no-python-path.sh"
+NOPY="$WORKDIR/nopy-bin"; npp_build_bin "$NOPY"
+if npp_reaches_python3 "$NOPY" || PATH="$NOPY" "$NOPY/bash" -c 'command -v jq' >/dev/null 2>&1; then
+  bad "F1 the bare path still reaches python3 or jq, so the case without them was not made"
+else
+  PAYLOAD_DESC="List the folder before the gh pr step" payload_of "$REPO" "ls -la" > "$WORKDIR/p.json"
+  PATH="$NOPY" "$NOPY/bash" "$GATE" < "$WORKDIR/p.json" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "F1 with neither jq nor python3, a command that opens nothing passes on a payload of the real shape" "0" "$rc"
+  payload_of "$REPO" "$CREATE" > "$WORKDIR/p.json"
+  PATH="$NOPY" "$NOPY/bash" "$GATE" < "$WORKDIR/p.json" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "F1 with neither jq nor python3, an opening is refused" "2" "$rc"
+  check "F1 saying which tools are missing" "neither jq nor python3" "$(cat "$ERR")"
+fi
+
+# F6. git missing is said as git missing, never as a folder outside a repository.
+NOGIT="$WORKDIR/nogit-bin"; npp_build_bin "$NOGIT" python3 jq; rm -f "$NOGIT/git"
+if PATH="$NOGIT" "$NOGIT/bash" -c 'command -v git' >/dev/null 2>&1 || ! PATH="$NOGIT" "$NOGIT/bash" -c 'command -v python3' >/dev/null 2>&1; then
+  bad "F6 the bare path still reaches git, or reaches no python3, so the case without git was not made"
+else
+  new_tx; tx bash "$TX" "$CALL" "$CREATE"
+  payload_of "$REPO" "$CREATE" > "$WORKDIR/p.json"
+  PATH="$NOGIT" "$NOGIT/bash" "$GATE" < "$WORKDIR/p.json" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "F6 with git missing an opening is refused" "2" "$rc"
+  check "F6 saying git is what is missing" "RECORD NOT READ: git is not on PATH" "$(cat "$ERR")"
+  check_not "F6 and not that the folder is outside a repository" "not inside a git repository" "$(cat "$ERR")"
+fi
+
+# F6. The record the payload names must be the one holding the call being judged: an empty file,
+# or another session's record, is the wrong file, never a session with no review agents.
+new_tx
+EMPTY="$WORKDIR/empty.jsonl"; : > "$EMPTY"
+NO_CALL_LINE=1 fire "$REPO" "$CREATE" "$EMPTY"
+check_eq "F6 an empty record refuses the opening" "2" "$rc"
+check "F6 as a record that does not hold this call" "RECORD NOT READ: the session's transcript $EMPTY does not hold this call" "$err"
+NO_CALL_LINE=1 fire "$REPO" "$CREATE"
+check_eq "F6 a record that does not hold the call being judged refuses the opening" "2" "$rc"
+check "F6 naming the call" "does not hold this call ($CALL)" "$err"
+check "F6 and saying what to do next" "run this gh pr create again" "$err"
+calln=$((calln + 1)); CALL="toolu_call$calln"
+payload_of "$REPO" "$CREATE" "$TX" - | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
+check_eq "F6 a payload carrying no tool use id refuses the opening" "2" "$rc"
+check "F6 saying so" "RECORD NOT READ: the hook payload carries no tool_use_id" "$(cat "$ERR")"
+# A call written to the record while the gate waits for it is found: the wait is the program below.
+new_tx; calln=$((calln + 1)); CALL="toolu_call$calln"
+: > "$WORKDIR/late.jsonl"; tx bash "$WORKDIR/late.jsonl" "$CALL" "$CREATE"
+printf '#!/usr/bin/env bash\nprintf waited >> "%s"\ncat "%s" >> "%s"\n: > "%s"\n' "$WORKDIR/waits" "$WORKDIR/late.jsonl" "$TX" "$WORKDIR/late.jsonl" > "$FAKEBIN/late-writer"
+chmod +x "$FAKEBIN/late-writer"
+payload_of "$REPO" "$CREATE" | REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/late-writer" bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
+check_eq "F6 a call written to the record while the gate waits for it is found" "0" "$rc"
+check_eq "F6 after one wait" "waited" "$(cat "$WORKDIR/waits" 2>/dev/null)"
+# A subagent's call is in the agent's own record, beside the session's.
+new_tx; calln=$((calln + 1)); CALL="toolu_call$calln"
+mkdir -p "${TX%.jsonl}/subagents"
+tx bash "${TX%.jsonl}/subagents/agent-a1b2c3.jsonl" "$CALL" "$CREATE"
+PAYLOAD_AGENT=a1b2c3 payload_of "$REPO" "$CREATE" | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
+check_eq "F6 a subagent's opening is found in the agent's own record" "0" "$rc"
+PAYLOAD_AGENT=zz9 payload_of "$REPO" "$CREATE" | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
+check_eq "F6 a subagent whose own record does not hold the call is refused" "2" "$rc"
+check "F6 naming the agent's record" "RECORD NOT READ: the record of the agent zz9" "$(cat "$ERR")"
+rm -rf "${TX%.jsonl}"
+
+# ===========================================================================================
+# 4b. F4. A gh pr create that opens nothing leaves before the reviews are asked.
+# ===========================================================================================
+reset_state; new_tx
+: > "$WORKDIR/hold"
+export FAKE_CLAUDE_HOLD="$WORKDIR/hold"
+for c in 'gh pr create --help' 'gh pr create -h' 'gh pr create --dry-run --fill' 'gh pr new --title T --body B --dry-run' \
+         'gh pr create --title=T --help' 'gh pr create --draft --dry-run' 'gh pr create --help && echo done'; do
+  fire "$REPO" "$c"
+  check_eq "F4 a gh pr create that opens nothing passes: $c" "0" "$rc"
+  check_eq "F4 in silence: $c" "" "$out$err"
+done
+check_eq "F4 and none of them starts a review" "0" "$(calls)"
+check_eq "F4 nor writes a line to the ledger" "0" "$(ledger_lines)"
+# The same words standing where gh reads them as another flag's value, or switched off, open one.
+for c in 'gh pr create --title --help --body B' 'gh pr create --body --dry-run --title T' 'gh pr create --fill --dry-run=false' \
+         'gh pr create --dry-run --dry-run=false --fill' 'gh pr create -t -h -b B' 'gh pr create --fill -- --help' \
+         'gh pr create --help && gh pr create --fill'; do
+  fire "$REPO" "$c"
+  check_eq "F4 an opening is still judged: $c" "2" "$rc"
+  check "F4 as held for its review: $c" "STILL RUNNING: the lessons review" "$err"
+done
+rm -f "$WORKDIR/hold"; unset FAKE_CLAUDE_HOLD
+wait_final "$HEAD_SHA" || bad "the review the F4 cases started never finished"
+
+# ===========================================================================================
+# 4c. F7. Each refusal leaves one line in a ledger, and a write that fails changes nothing.
+# ===========================================================================================
+reset_state; clean_review
+new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "F7 a held opening is refused" "2" "$rc"
+check_eq "F7 and leaves one line in the ledger" "1" "$(ledger_lines)"
+l_when=""; l_case=""; l_repo=""; l_branch=""; l_head=""; l_more=""
+[ -f "$LEDGER" ] && { IFS=$'\t' read -r l_when l_case l_repo l_branch l_head l_more < "$LEDGER" || true; }
+case "$l_when" in ''|*[!0-9]*) bad "F7 the line begins with the time in seconds (got '$l_when')" ;; *) ok ;; esac
+check_eq "F7 then the case" "STILL RUNNING" "$l_case"
+check_eq "F7 the repository by its name on GitHub, never a folder" "acme/widget" "$l_repo"
+check_eq "F7 the branch" "feat/sync" "$l_branch"
+check_eq "F7 the head" "$HEAD_SHA" "$l_head"
+check_eq "F7 and nothing after it" "" "${l_more:-}"
+check_not "F7 the ledger holds no path under the suite's folders" "$WORKDIR" "$(cat "$LEDGER")"
+check_not "F7 and no word of the command" "Sync fix" "$(cat "$LEDGER")"
+tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "F7 an opening that passes writes nothing" "1" "$(ledger_lines)"
+fire "$REPO" "gh pr create --head feat/never-made --title T --body B"
+check_eq "F7 a record not read is written with its own case" "RECORD NOT READ" "$(tail -n 1 "$LEDGER" | cut -f2)"
+check_eq "F7 and the branch the command named" "feat/never-made" "$(tail -n 1 "$LEDGER" | cut -f4)"
+# Two cases in one refusal are one line naming both.
+reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1
+bash "$LIB" start --gate push --dir "$REPO" --sha "$HEAD_SHA" --branch feat/sync >/dev/null 2>&1
+wait_final "$HEAD_SHA" || bad "the review never finished"
+fire "$REPO" "$CREATE"
+check_eq "F7 two cases in one refusal are one line" "1" "$(ledger_lines)"
+check_eq "F7 naming both" "FINDINGS UNREAD,STILL RUNNING" "$(cut -f2 "$LEDGER")"
+# The ledger rolls once at its size, keeping the lines before as one older file.
+printf 'old\n' > "$LEDGER"
+REVIEW_BEFORE_PR_LEDGER_BYTES=3 fire "$REPO" "$CREATE"
+check_eq "F7 a ledger past its size is set aside as one older file" "old" "$(cat "$LEDGER.1" 2>/dev/null)"
+check_eq "F7 and the new line starts the next" "1" "$(ledger_lines)"
+# A ledger that cannot be written: the refusal is the same, with nothing added to it.
+rm -rf "$LEDGER" "$LEDGER.1"; mkdir -p "$LEDGER"
+fire "$REPO" "$CREATE"
+check_eq "F7 with a ledger that cannot be written the opening is still refused" "2" "$rc"
+check_eq "F7 in its own words first" "Refusing to open the pull request for feat/sync: its review is not done." "${err%%$'\n'*}"
+check_not "F7 with nothing about the ledger added" "pr-opening-refusals" "$err"
+check_not "F7 and no error of the write" "s a directory" "$err"
+check_eq "F7 and nothing on stdout" "" "$out"
+rmdir "$LEDGER" 2>/dev/null || true
 
 # ===========================================================================================
 # 5. The reader by itself: its exit code is the answer.

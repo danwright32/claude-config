@@ -62,6 +62,8 @@ before="$(sums)"
 # the other: loading a library must leave nothing there, a compiled copy included.
 LIBS="$WORK/hooks-own"; mkdir -p "$LIBS"; cp -R "$HOOKS/lib" "$LIBS/lib"; rm -rf "$LIBS/lib/__pycache__"
 libs_before="$(find "$LIBS" | sort)"
+# No run here reads this Mac's own ledger of refusals: each names one in the throwaway folder.
+NO_LEDGER="$WORK/no-such-ledger.tsv"
 
 echo "the count: planted rows first"
 out="$(python3 -I "$TOOL" --planted-only 2>&1)"; rc=$?
@@ -86,7 +88,7 @@ check_not "and no record was read" "records changed in the last" "$out"
 check_not "nor any count of one printed" "main session records read" "$out"
 
 echo "the count: what it reads, and what it prints"
-out="$(python3 -I "$TOOL" --records "$REC" --days 30 2>&1)"; rc=$?
+out="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$NO_LEDGER" 2>&1)"; rc=$?
 check_eq "a count over the records exits 0" "0" "$rc"
 check_eq "it reads the main session's record, and neither the subagent's nor the old one" "1" "$(count_of "$out" "main session records read")"
 check_eq "it counts the opening by the guard's own test" "1" "$(count_of "$out" "Bash calls the guard reads as opening a pull request")"
@@ -99,14 +101,37 @@ check_not "nor of a branch" "QUAGGABRANCH" "$out"
 check_not "nor of a description" "ZEBRADESC" "$out"
 check_not "nor a path of a record" "sess1" "$out"
 # Every line is the planted line, the window line, a number and a fixed label, or the closing line.
-fixed="^(planted rows: all [0-9]+ counts came out as planted|records changed in the last [0-9]+ days| *[0-9]+  [A-Za-z :,()'-]+|NOT COUNTED: the lessons review's state at a past opening, which no record holds \(see this file's header\))$"
+fixed="^(planted rows: all [0-9]+ counts came out as planted|records changed in the last [0-9]+ days| *[0-9]+  [A-Za-z :,()'-]+|NOT COUNTED: the lessons review's state at a past opening, which no record holds \(see this file's header\)|RECORDED: no ledger of refusals is on this Mac, so the guard has refused nothing here or is not installed here)$"
 odd="$(grep -v -E "$fixed" <<< "$out")"
 check_eq "every line printed is a count under a fixed label" "" "$odd"
 check_eq "nothing it read was changed, and nothing was added beside it" "$before" "$(sums)"
+check "with no ledger of refusals it says there is none" "RECORDED: no ledger of refusals is on this Mac" "$out"
+check_eq "and prints no count of refusals, which would read as none refused" "" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
 
-out="$(python3 -I "$TOOL" --hooks "$LIBS" --records "$REC" --days 100000 2>&1)"
+out="$(python3 -I "$TOOL" --hooks "$LIBS" --records "$REC" --days 100000 --ledger "$NO_LEDGER" 2>&1)"
 check_eq "a wider window reads the older record too" "2" "$(count_of "$out" "main session records read")"
 check_eq "and loading the guard's libraries left nothing in their folder" "$libs_before" "$(find "$LIBS" | sort)"
+
+echo "the count: the guard's own ledger of refusals"
+now="$(date +%s)"
+LED="$WORK/state/pr-opening-refusals.tsv"; mkdir -p "$WORK/state"
+printf '%s\tSTILL RUNNING\tacme/widget\tfeat/QUAGGABRANCH\t0123abc\n' "$((now - 3600))" > "$LED"
+printf '%s\tFINDINGS UNREAD,STILL RUNNING\tacme/widget\tfeat/QUAGGABRANCH\t0123abc\n' "$((now - 1800))" >> "$LED"
+printf '%s\tRECORD NOT READ\t-\t-\t-\n' "$((now - 100 * 86400))" >> "$LED"
+printf '%s\tRECORD NOT READ\t-\t-\t-\n' "$((now - 7200))" > "$LED.1"
+led_before="$(shasum "$LED" "$LED.1")"
+out="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$LED" 2>&1)"; rc=$?
+check_eq "a count with a ledger exits 0" "0" "$rc"
+check_eq "it counts the refusals in the window, the older file's among them" "3" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
+check_eq "by case: still running, where one refusal named two" "2" "$(count_of "$out" "RECORDED:   as STILL RUNNING")"
+check_eq "by case: findings unread" "1" "$(count_of "$out" "RECORDED:   as FINDINGS UNREAD")"
+check_eq "by case: record not read, and not the one before the window" "1" "$(count_of "$out" "RECORDED:   as RECORD NOT READ")"
+check_not "no branch from the ledger is printed" "QUAGGABRANCH" "$out"
+check_not "and it does not say there is no ledger" "no ledger of refusals" "$out"
+check_eq "every line printed is still a count under a fixed label" "" "$(grep -v -E "$fixed" <<< "$out")"
+check_eq "and the ledger was not changed" "$led_before" "$(shasum "$LED" "$LED.1")"
+out="$(AI_REVIEW_STATE_DIR="$WORK/state" python3 -I "$TOOL" --records "$REC" --days 30 2>&1)"
+check_eq "with no --ledger it reads the one in the lessons review's state folder" "3" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
 
 echo "the count: what stops it"
 EMPTY="$WORK/hooks-empty"; mkdir -p "$EMPTY/lib"

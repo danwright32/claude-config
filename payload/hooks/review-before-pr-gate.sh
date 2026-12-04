@@ -50,33 +50,89 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat)"
 
-# It runs before EVERY Bash command, so the commonest case leaves before anything is loaded. The
-# group word pr alone, never the action: `gh pr new` is gh pr create. A word written across a
-# backslash and line break is in the payload in two pieces, so a payload that holds that pair, by
-# any way JSON spells it, is not answered here (claude-config#3739).
-named_whole() { case "$payload" in *gh*pr*) return 0 ;; esac; return 1; }
+# It runs before EVERY Bash command, so the commonest case leaves before anything is loaded: a
+# payload that does not hold gh as a word of its own and the group word pr after it. Never the
+# action: `gh pr new` is gh pr create. The letters alone decide nothing, because every payload
+# names the session's record, under a home folder whose name can hold gh and then a folder named
+# projects. What stands before gh in the payload is a character no word holds, or the end of a
+# JSON escape (a line break before gh is written \n there). A word written across a backslash and
+# line break is in the payload in two pieces, so a payload that holds that pair, by any way JSON
+# spells it, is not answered here (claude-config#3739).
+names_gh_pr() {   # $1 = text as the payload spells it
+  case "$1" in
+    *[!A-Za-z0-9_]gh[!A-Za-z0-9_]*pr*) return 0 ;;
+    *\\[nrtbf]gh[!A-Za-z0-9_]*pr*) return 0 ;;
+    *\\u[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]gh[!A-Za-z0-9_]*pr*) return 0 ;;
+  esac
+  return 1
+}
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) named_whole || exit 0 ;;
+  *) names_gh_pr "$payload" || exit 0 ;;
 esac
 
-refuse() { printf '%s\n' "$1" >&2; exit 2; }
+# Could this call open a pull request, asked where nothing can read the command as the shell would
+# (a library or both readers missing)? By the command's own text, cut from the payload in bash:
+# the payload's other fields (the record's path, the folder, the call's description) name gh and
+# pr on calls that open nothing, the one that repairs the install among them. A command that
+# cannot be cut out is judged by the whole payload.
+could_open() {
+  local rest="$payload" v found=1
+  local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+  while [[ "$rest" =~ $re ]]; do
+    found=0
+    v="${BASH_REMATCH[1]}"
+    rest="${rest#*"${BASH_REMATCH[0]}"}"
+    v="${v//'\\\n'/}"   # a word written across a backslash and line break, joined as the shell joins it
+    case "$v" in *'\u000'[aA]*|*'\u005'[cC]*) return 0 ;; esac
+    names_gh_pr "\"$v\"" && return 0
+  done
+  [ "$found" -eq 0 ] && return 1
+  case "$payload" in *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) return 0 ;; esac
+  names_gh_pr "$payload"
+}
+
+# One line a refusal in a ledger beside the lessons review's (pr-opening-refusals.tsv in its state
+# folder), tab separated: when (seconds), the case or cases, the repository as GitHub names it,
+# the branch, the head. No word of the command and no path. Past LEDGER_BYTES the file is set
+# aside as one older file (.1, replacing the one before) and a new one begun, so the two together
+# stay under twice that size. Written in a shell of its own with every error dropped, after the
+# refusal is printed: a write that fails changes neither what the gate answered nor its exit.
+LEDGER_BYTES=2000000
+led_cases=""; led_repo=""; led_branch=""; led_head=""
+ledger_write() (
+  set +eu
+  . "$HOOK_DIR/lib/ai-review-common.sh" || exit 0
+  [ -n "${AR_STATE_DIR:-}" ] || exit 0
+  file="$AR_STATE_DIR/pr-opening-refusals.tsv"
+  max="${REVIEW_BEFORE_PR_LEDGER_BYTES:-$LEDGER_BYTES}"
+  case "$max" in ''|*[!0-9]*) max="$LEDGER_BYTES" ;; esac
+  plain() { case "$1" in ''|*[!A-Za-z0-9._/@+=#-]*) printf -- '-' ;; *) printf '%s' "${1:0:200}" ;; esac; }
+  repo="$(plain "$led_repo")"
+  case "$repo" in */*/*|/*|.*) repo="-" ;; esac
+  mkdir -p "$AR_STATE_DIR" || exit 0
+  if [ -f "$file" ] && [ "$(wc -c < "$file" | tr -d ' ')" -ge "$max" ]; then mv -f "$file" "$file.1"; fi
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "${led_cases:-RECORD NOT READ}" "$repo" "$(plain "$led_branch")" "$(plain "$led_head")" >> "$file"
+) >/dev/null 2>&1 </dev/null
+
+refuse() { printf '%s\n' "$1" >&2; ledger_write || :; exit 2; }
 WHY="A fix pushed after a pull request opens starts every check again, so every review of a branch finishes before its pull request opens (claude-config#4358)."
-not_read() { refuse "Refusing to open the pull request: RECORD NOT READ: $1 Whether a review of this branch is still running or has unread findings is therefore not known, and a pull request is not opened unjudged. $WHY"; }
+not_read() { led_cases="RECORD NOT READ"; refuse "Refusing to open the pull request: RECORD NOT READ: $1 Whether a review of this branch is still running or has unread findings is therefore not known, and a pull request is not opened unjudged. $WHY"; }
 
 # The libraries it reads through (merge-target.sh sources push-scope.sh). Missing, it cannot tell
-# an opening from anything else, so it refuses only what could be one, by the cheap filter above.
+# an opening from anything else, so it refuses only what could be one, by its command's own text.
 if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null || ! declare -F ps_is_gh_pr_create >/dev/null \
   || ! declare -F mt_review_checkout >/dev/null || ! declare -F mt_command_segments >/dev/null; then
-  named_whole || exit 0
-  not_read "lib/merge-target.sh or lib/push-scope.sh is missing beside review-before-pr-gate.sh, so it cannot tell whether this command opens a pull request. Reinstall the hooks with claude-sync pull."
+  could_open || exit 0
+  not_read "lib/merge-target.sh or lib/push-scope.sh is missing beside review-before-pr-gate.sh, so it cannot tell whether this command opens a pull request. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
 if ! . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null || ! declare -F po_opening_words >/dev/null; then
-  named_whole || exit 0
-  not_read "lib/pr-opening.sh is missing beside review-before-pr-gate.sh, so it cannot read which branch this command opens a pull request on. Reinstall the hooks with claude-sync pull."
+  could_open || exit 0
+  not_read "lib/pr-opening.sh is missing beside review-before-pr-gate.sh, so it cannot read which branch this command opens a pull request on. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
 if ps_reader_missing jq python3; then
-  named_whole || exit 0
+  could_open || exit 0
+  led_cases="RECORD NOT READ"
   refuse "Refusing to open the pull request: RECORD NOT READ: $(ps_reader_absent_why "neither jq nor python3 is on PATH" "review-before-pr-gate.sh reads the command with one of them, so it cannot tell an opening of a pull request from anything else." "jq or python3")"
 fi
 
@@ -86,8 +142,13 @@ payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
 ps_both_readings "$payload" 60
-parsed="$(ps_parse_payload "$payload" segmented)" \
-  || ps_unparsed_refuse "$payload" review-before-pr-gate.sh - "an opening of a pull request" '*gh*pr*'
+if ! parsed="$(ps_parse_payload "$payload" segmented)"; then
+  # Nothing read the call, so its words decide, gh standing as a word of its own as at the first
+  # filter: the letters alone are in every payload.
+  names_gh_pr "$(ps_payload_text "$payload")" || exit 0
+  led_cases="RECORD NOT READ"; ledger_write || :
+  ps_unparsed_refuse "$payload" review-before-pr-gate.sh - "an opening of a pull request" '*gh*pr*'
+fi
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 ps_is_gh_pr_create "$command" || exit 0
@@ -98,24 +159,38 @@ ps_is_gh_pr_create "$command" || exit 0
   printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
 
 # The opening's own words: the repository, the branch and the base it names. One opening a
-# command, so each is judged against its own branch's reviews.
+# command, so each is judged against its own branch's reviews. A gh pr create that only prints
+# (--help, -h, --dry-run) opens nothing and is not counted, so a command made of those alone
+# leaves here, before any review is asked or started.
 po_opening_words "$command"
 creates="$PO_CREATES"; repo_flag="$PO_REPO"; head_flag="$PO_HEAD"; base_flag="$PO_BASE"
+[ "$creates" -ge 1 ] || exit 0
+led_repo="$repo_flag"; led_branch="$head_flag"
 [ "$creates" -le 1 ] \
   || not_read "this command opens $creates pull requests, and each is judged against its own branch's reviews. Open one pull request per command."
+
+command -v git >/dev/null 2>&1 \
+  || not_read "git is not on PATH, so the branch this pull request opens on could not be read. Put git on PATH, then run this gh pr create again."
 
 # The folder the command runs in, then a checkout of the repository it names.
 dirs_out="$(ps_repo_dirs "$command" "$cwd" ps_is_gh_pr_create 2>&1)"; dirs_rc=$?
 case "$dirs_rc" in
   0) run_dir="${dirs_out%%$'\n'*}" ;;
   1) run_dir="$cwd" ;;
-  *) not_read "the folder this command opens the pull request from could not be told (${dirs_out%$'\n'})." ;;
+  *) not_read "the folder this command opens the pull request from could not be told (${dirs_out%$'\n'}). Run this gh pr create by itself, from the branch's own checkout." ;;
 esac
 if ! mt_review_checkout "$run_dir" "$repo_flag" ""; then
   not_read "no checkout of $repo_flag is known on this Mac, so the branch this pull request opens on could not be read. Run gh pr create from a checkout of $repo_flag."
 fi
 top="$(git -C "$MT_REVIEW_DIR" rev-parse --show-toplevel 2>/dev/null)" \
   || not_read "$MT_REVIEW_DIR is not inside a git repository, so the branch this pull request opens on could not be read. Run gh pr create from the branch's own checkout, or name its repository with --repo."
+
+# The repository as GitHub names it, for the ledger: the one the command names, else origin's.
+if [ -z "$led_repo" ]; then
+  led_repo="$(git -C "$top" config --get remote.origin.url 2>/dev/null)" || led_repo=""
+  led_repo="${led_repo%.git}"
+  case "$led_repo" in *github.com[:/]*) led_repo="${led_repo##*github.com[:/]}" ;; *) led_repo="" ;; esac
+fi
 
 if [ -n "$head_flag" ]; then
   branch="$head_flag"
@@ -124,10 +199,11 @@ if [ -n "$head_flag" ]; then
     || not_read "the branch $branch is not in the checkout at $top, as a local branch or as origin's, so the commit this pull request opens on could not be read. Fetch it there (git -C $top fetch origin $branch), then run this gh pr create again."
 else
   branch="$(git -C "$top" symbolic-ref --quiet --short HEAD 2>/dev/null)" \
-    || not_read "the checkout at $top is on no branch and the command names none with --head, so the branch this pull request opens on could not be read."
+    || not_read "the checkout at $top is on no branch and the command names none with --head, so the branch this pull request opens on could not be read. Name the branch with --head, or run this gh pr create from a folder standing on it."
   head="$(git -C "$top" rev-parse --verify -q HEAD 2>/dev/null)" \
     || not_read "the checkout at $top has no commit, so there is nothing a review could have read."
 fi
+led_branch="$branch"; led_head="$head"
 short="${head:0:7}"
 label="$(basename "$top")"
 
@@ -137,6 +213,26 @@ next=""        # what to do, one sentence a kind of hold
 said=""        # reviews that ended without reporting: said, never held
 hold() { held+="${held:+$'\n'}$1"; }
 todo() { case "$next" in *"$1"*) ;; *) next+="${next:+ }$1" ;; esac; }
+
+# Where a push of the branch is one the push gate holds, and so reads findings at: a folder
+# standing on the branch. The push gate judges a push by its folder's own head, so the same push
+# from a folder on another branch reads nothing.
+push_from() {
+  local line dir="" found=""
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree "*) dir="${line#worktree }" ;;
+      "branch refs/heads/$branch") found="$dir" ;;
+    esac
+  done <<WORKTREES
+$(git -C "$top" worktree list --porcelain 2>/dev/null)
+WORKTREES
+  if [ -n "$found" ]; then
+    printf 'from the folder standing on it, git -C %s push origin HEAD:%s' "$found" "$branch"
+  else
+    printf 'from a folder standing on it (no folder on this Mac stands on %s now, and the push gate reads findings only for a push made from one, so check the branch out in a worktree first)' "$branch"
+  fi
+}
 
 # --- the lessons review of the head ---
 [ -f "$HOOK_DIR/lib/pr-review.sh" ] \
@@ -164,11 +260,11 @@ case "$vrc" in
     if [ "$r_status" = ok ]; then
       hold "FINDINGS UNREAD: the lessons review of $label $branch at $short finished with findings no push or merge has read."
       detail="What the push gate says of this head, the findings and their read key included:"$'\n'"$verdict"
-      todo "Fix each lessons review finding that is real and commit, then push the branch: a push is where a new head's review is waited for and where findings are read, by the read key shown above in front of the push command. Run this gh pr create again once that push has gone through."
+      todo "Fix each lessons review finding that is real and commit, then push the branch $(push_from): a push is where a new head's review is waited for and where findings are read, by the read key shown above in front of the push command. Run this gh pr create again once that push has gone through."
     else
       said+="${said:+ }The lessons review of $label $branch at $short did not finish as a review (it is recorded as $r_status), which is neither still running nor unread findings, so the pull request was not held for it. The merge gate will ask for it again."
     fi ;;
-  *) not_read "lib/pr-review.sh answered the question about $label $branch at $short with exit $vrc, which is none of its answers. What it said: ${verdict:0:600}" ;;
+  *) not_read "lib/pr-review.sh answered the question about $label $branch at $short with exit $vrc, which is none of its answers, so this gate has no next step to name. What it said: ${verdict:0:600}" ;;
 esac
 
 # --- the review agents this session declared for the branch ---
@@ -182,16 +278,20 @@ case "$arc" in
   4) not_read "${agents%$'\n'}." ;;
   *) not_read "lib/review-agents.py ended with exit $arc, which is none of its answers, so the review agents this session declared for $branch could not be read. What it said: ${agents:0:400}" ;;
 esac
-while IFS=$'\t' read -r a_state a_desc a_id a_when; do
+while IFS=$'\t' read -r a_state a_desc a_id a_when a_call; do
   [ -n "$a_state" ] || continue
   [ "$a_id" = - ] && a_id=""
   [ "$a_when" = - ] && a_when=""
+  # What a TaskStop names to end the wait: the agent's id, or the Agent call's own where the
+  # record holds no id for it. The reader takes either.
+  a_stop="${a_id:-$a_call}"
   case "$a_state" in
     running)
-      hold "STILL RUNNING: the review agent \"$a_desc\"${a_when:+, started at $a_when,} has not reported${a_id:+ (agent id $a_id)}."
-      todo "For a review agent still running: wait for its report, which arrives in this session as a task notification, fix what it finds with new commits, then run this gh pr create again. If the agent is gone and will never report (the session was restarted under it), stop it with TaskStop and its agent id: a stop made after its start ends this wait." ;;
+      if [ -n "$a_id" ]; then a_named=" (agent id $a_id)"; else a_named=" (the record holds no agent id for it; its Agent call is $a_call)"; fi
+      hold "STILL RUNNING: the review agent \"$a_desc\"${a_when:+, started at $a_when,} has not reported$a_named. If it will never report, end the wait with TaskStop naming $a_stop."
+      todo "For a review agent still running: wait for its report, which arrives in this session as a task notification, fix what it finds with new commits, then run this gh pr create again. If the agent is gone and will never report (the session was restarted under it), stop it with the TaskStop its line above names: a stop made after its start ends this wait." ;;
     unread)
-      hold "FINDINGS UNREAD: the review agent \"$a_desc\" finished${a_when:+ at $a_when} and its report has not been shown to this session yet${a_id:+ (agent id $a_id)}."
+      hold "FINDINGS UNREAD: the review agent \"$a_desc\" finished${a_when:+ at $a_when} and its report has not been shown to this session yet${a_id:+ (agent id $a_id)}. If no report arrives, end the wait with TaskStop naming $a_stop."
       todo "For a review agent that has finished: read its report, which is queued for this session and arrives with this refusal or just after it, fix what it found with new commits, then run this gh pr create again." ;;
     stopped)
       said+="${said:+ }The review agent \"$a_desc\"${a_id:+ ($a_id)} was stopped before it reported, so the pull request was not held for it." ;;
@@ -199,6 +299,8 @@ while IFS=$'\t' read -r a_state a_desc a_id a_when; do
 done <<< "$agents"
 
 if [ -n "$held" ]; then
+  case "$held" in *"FINDINGS UNREAD: "*) led_cases="FINDINGS UNREAD" ;; esac
+  case "$held" in *"STILL RUNNING: "*) led_cases="${led_cases:+$led_cases,}STILL RUNNING" ;; esac
   refuse "Refusing to open the pull request for $branch: its review is not done.
 $held${detail:+
 $detail}
