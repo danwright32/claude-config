@@ -184,6 +184,32 @@ if kind == "stopsaid":    # TaskStop's answer to that call: rest = ok or error, 
     line = {"type": "user", "timestamp": "2026-12-03T19:05:01.000Z",
             "toolUseResult": "Error: " + rest[1] if rest[0] == "error" else {"message": rest[1], "task_id": "ag-" + rid},
             "message": {"role": "user", "content": [block]}}
+elif kind == "send":      # a SendMessage call, the rest[0]th of this record: to rest[1], or the call's agent
+    line = {"type": "assistant", "timestamp": "2026-12-03T19:30:00.000Z",
+            "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_send%s%s" % (rest[0], rid),
+                        "name": "SendMessage", "input": {"to": rest[1] if len(rest) > 1 else "ag-" + rid,
+                                                         "message": "Check the new head again and report."}}]}}
+elif kind == "sent":      # its answer: rest[1] is resumed, queued, plain or error; rest[2] the agent it names
+    block = {"type": "tool_result", "tool_use_id": "toolu_send%s%s" % (rest[0], rid), "content": "x"}
+    line = {"type": "user", "timestamp": "2026-12-03T19:30:01.000Z", "message": {"role": "user", "content": [block]}}
+    woke = rest[2] if len(rest) > 2 else "ag-" + rid
+    if rest[1] == "resumed":
+        line["toolUseResult"] = {"success": True, "message": "x", "pin": None, "resumedAgentId": woke, "revivedAgentId": woke}
+    elif rest[1] == "queued":
+        line["toolUseResult"] = {"success": True, "message": "x", "pin": None}
+    elif rest[1] == "error":
+        block["is_error"] = True
+        line["toolUseResult"] = "Error: x"
+elif kind in ("requeued", "reshown"):  # the report of a resumed run: rest[0] is the send it carries, or -
+    use = "" if rest[0] == "-" else "<tool-use-id>toolu_send%s%s</tool-use-id>\n" % (rest[0], rid)
+    text = ("<task-notification>\n<task-id>ag-%s</task-id>\n%s<output-file>/tmp/out</output-file>\n"
+            "<status>completed</status>\n<summary>Agent done</summary>\n</task-notification>" % (rid, use))
+    if kind == "requeued":
+        line = {"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-03T19:40:00.000Z",
+                "sessionId": "s1", "content": text}
+    else:
+        line = {"type": "attachment", "timestamp": "2026-12-03T19:40:05.000Z",
+                "attachment": {"type": "queued_command", "prompt": text}}
 elif kind == "bash":      # a Bash call: rest[0] is its command
     line = {"type": "assistant", "timestamp": "2026-12-03T19:20:00.000Z",
             "message": {"role": "assistant", "content": [{"type": "tool_use", "id": rid, "name": "Bash",
@@ -604,6 +630,92 @@ fire "$REPO" "$CREATE"
 check_eq "R3 a second review still running holds the opening after the first was shown" "2" "$rc"
 check "naming the one still running" "ag-toolu_R2" "$err"
 check_not "and not the one already shown" "ag-toolu_R1" "$err"
+
+# A reviewer that reported and is then sent a message is running again, until the report of that
+# run is shown. The shapes are the ones measured on 2026-12-04 over 14 days of one Mac's session
+# records: 280 answers to a send named the agent as resumed (resumedAgentId), and the report of a
+# resumed run named the agent's id as its task id and never the first call's id (271 of 271).
+reported_review(){ running_review; tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1; }
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
+fire "$REPO" "$CREATE"
+check_eq "resumed: a reviewer sent a message after it reported holds the opening" "2" "$rc"
+check "resumed: as still running, saying it was sent a message" "STILL RUNNING: the review agent \"Review of the sync fix\" was sent another message" "$err"
+check "resumed: and that it has not reported since" "has not reported since (agent id ag-toolu_R1)" "$err"
+check "resumed: and the stop that ends the wait" "TaskStop naming ag-toolu_R1" "$err"
+tx requeued "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: its new report queued and not shown holds the opening" "2" "$rc"
+check "resumed: as findings unread" "FINDINGS UNREAD: the review agent \"Review of the sync fix\"" "$err"
+check_not "resumed: and no longer as still running" "STILL RUNNING" "$err"
+tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: an opening after the resumed run's report was shown goes through" "0" "$rc"
+check_eq "resumed: in silence" "" "$out$err"
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 plain
+fire "$REPO" "$CREATE"
+check_eq "resumed: an answer in a shape that names no resumed agent still holds, the report having been shown before the send" "2" "$rc"
+tx reshown "$TX" toolu_R1 -
+fire "$REPO" "$CREATE"
+check_eq "resumed: and a report that carries no call's id ends the wait by the agent's id alone" "0" "$rc"
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 error
+fire "$REPO" "$CREATE"
+check_eq "resumed: a send that was answered with an error resumed nothing, and holds nothing" "0" "$rc"
+check_eq "resumed: in silence after the error" "" "$out$err"
+reported_review; tx send "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: a send not yet answered changes nothing" "0" "$rc"
+reported_review; tx send "$TX" toolu_R1 1 ag-toolu_Z9; tx sent "$TX" toolu_R1 1 resumed ag-toolu_Z9
+fire "$REPO" "$CREATE"
+check_eq "resumed: a send to another agent changes nothing" "0" "$rc"
+running_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 queued
+fire "$REPO" "$CREATE"
+check "resumed: a send to a reviewer still on its first run leaves it as it was" "\"Review of the sync fix\", started at " "$err"
+tx queued "$TX" toolu_R1; tx shown "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "resumed: and its one report ends the wait" "0" "$rc"
+# Two resumes in a row, each after the report before it.
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
+tx send "$TX" toolu_R1 2; tx sent "$TX" toolu_R1 2 resumed
+fire "$REPO" "$CREATE"
+check_eq "resumed: a second resume after the first run reported holds again" "2" "$rc"
+check "resumed: as still running the second time" "was sent another message" "$err"
+tx requeued "$TX" toolu_R1 2; tx reshown "$TX" toolu_R1 2
+fire "$REPO" "$CREATE"
+check_eq "resumed: and passes once the second run reported" "0" "$rc"
+# Resumed a second time while the first resumed run's report was queued and not shown: that report
+# being shown ends one run, and the other is still going.
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx requeued "$TX" toolu_R1 1
+tx send "$TX" toolu_R1 2; tx sent "$TX" toolu_R1 2 resumed; tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: one report shown for two resumed runs still holds" "2" "$rc"
+check "resumed: as still running" "STILL RUNNING: the review agent" "$err"
+tx requeued "$TX" toolu_R1 2; tx reshown "$TX" toolu_R1 2
+fire "$REPO" "$CREATE"
+check_eq "resumed: and the second report ends it" "0" "$rc"
+# Sent while the first report was queued and not shown: the first report being shown does not end
+# the run the send started.
+running_review; tx queued "$TX" toolu_R1; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx shown "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "resumed: a reviewer resumed before its first report was shown holds after that report is shown" "2" "$rc"
+check "resumed: as still running after the first report" "was sent another message" "$err"
+tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: until the resumed run's own report is shown" "0" "$rc"
+# A stop is read as now: one answered after the resume ends that run, one before it ends nothing.
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx stopped "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "resumed: a resumed reviewer stopped by its id does not hold the opening" "0" "$rc"
+check "resumed: and the gate says it was stopped before it reported again" "was stopped before it reported again" "$out"
+running_review; tx stopped "$TX" toolu_R1; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
+fire "$REPO" "$CREATE"
+check_eq "resumed: a reviewer stopped and then resumed by a send holds the opening" "2" "$rc"
+check "resumed: as still running after the stop" "was sent another message" "$err"
+new_tx; review_of toolu_R1; tx foreground "$TX" toolu_R1; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed
+fire "$REPO" "$CREATE"
+check_eq "resumed: a reviewer that ran in the foreground and is then resumed holds the opening" "2" "$rc"
+tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: until its report is shown" "0" "$rc"
 
 # Both kinds at once: each is named with its own case.
 reset_state; new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1

@@ -28,7 +28,9 @@
 #     field), so a reviewer's brief carries the line `REVIEWS BRANCH: <branch>` and the reader
 #     takes only that, read past the marks a model puts around it. An agent is held for only while
 #     it has not reported: FINDINGS UNREAD, for an agent, is a report queued and not yet shown to
-#     the session, and a report shown and not acted on holds nothing. Whether it has reported is
+#     the session, and a report shown and not acted on holds nothing. A reviewer that had finished
+#     and is then sent a message is running again, until the report of that run is shown (the
+#     reader's header has the rule and what it was measured from). Whether it has reported is
 #     read from the shapes measured the same day over 1,643 Agent calls: 1,580 launched in the
 #     background, 48 ran in the foreground, 15 never launched, and 1,569 of the background ones
 #     had their task notification shown to the session.
@@ -351,17 +353,26 @@ while IFS=$'\t' read -r a_state a_desc a_id a_when a_call a_way; do
   # a_way is the reader's own sentence on what ends the wait for an agent that will never report:
   # a TaskStop of its agent id, or, where the record holds no id for it, nothing a session calls.
   case "$a_state" in
-    running)
+    running|resumed)
       if [ -n "$a_id" ]; then a_named=" (agent id $a_id)"; else a_named=" (the record holds no agent id for it)"; fi
-      hold "STILL RUNNING: the review agent \"$a_desc\"${a_when:+, started at $a_when,} has not reported$a_named. $a_way."
+      if [ "$a_state" = resumed ]; then
+        # A reviewer that had finished and was then sent a message is running again.
+        hold "STILL RUNNING: the review agent \"$a_desc\" was sent another message${a_when:+ at $a_when} after it had finished, which set it running again, and it has not reported since$a_named. $a_way."
+      else
+        hold "STILL RUNNING: the review agent \"$a_desc\"${a_when:+, started at $a_when,} has not reported$a_named. $a_way."
+      fi
       todo "For a review agent still running: wait for its report, which arrives in this session as a task notification, fix what it finds with new commits, then run this gh pr create again. What ends the wait for an agent that will never report (the session was restarted under it) is on its own line above." ;;
     unread)
       hold "FINDINGS UNREAD: the review agent \"$a_desc\" finished${a_when:+ at $a_when} and its report has not been shown to this session yet${a_id:+ (agent id $a_id)}. $a_way."
       todo "For a review agent that has finished: read its report, which is queued for this session and arrives with this refusal or just after it, fix what it found with new commits, then run this gh pr create again." ;;
-    stopped)
-      said+="${said:+ }The review agent \"$a_desc\"${a_id:+ ($a_id)} was stopped before it reported, so the pull request was not held for it." ;;
-    gone)
-      said+="${said:+ }The review agent \"$a_desc\"${a_id:+ ($a_id)} had not reported, and TaskStop answered that no task by its id is running in this session, so the pull request was not held for it." ;;
+    stopped|gone)
+      # The reader's last field is the word again where the run that ended was one a send started.
+      a_again=""; [ "$a_way" = again ] && a_again=" again"
+      if [ "$a_state" = stopped ]; then
+        said+="${said:+ }The review agent \"$a_desc\"${a_id:+ ($a_id)} was stopped before it reported$a_again, so the pull request was not held for it."
+      else
+        said+="${said:+ }The review agent \"$a_desc\"${a_id:+ ($a_id)} had not reported$a_again, and TaskStop answered that no task by its id is running in this session, so the pull request was not held for it."
+      fi ;;
     *) not_read "lib/review-agents.py answered about the review agent \"$a_desc\" with the word '$a_state', which is none of its answers, so whether that agent holds $branch could not be read. Reinstall the hooks with claude-sync pull, so the gate and its reader are of one version." ;;
   esac
 done <<< "$agents"

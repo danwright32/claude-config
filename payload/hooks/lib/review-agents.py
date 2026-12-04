@@ -40,6 +40,20 @@ What each followed call is read as, from the shapes Claude Code writes:
   a result in any other shape                      unreadable, until its report is shown
   async, the notification queued and not shown     finished, report unread
   no result for the call yet, or async and none of those   running
+  a SendMessage to its agent id after it had finished   resumed: running again, until that run reports
+
+A reviewer that has finished is set running again by a message sent to it (SendMessage whose `to`
+is its agent id; measured on 2026-12-04 over 14 days of one Mac's session records, every one of
+771 sends to an agent the record launched named it by that id). A send starts a new run where it
+was answered without an error and either the answer names the agent as resumed (resumedAgentId or
+revivedAgentId, on 280 of those answers) or the record says the agent's last run had ended (its
+report shown or queued, it ran in the foreground, or a TaskStop ended it). A send to an agent
+still running starts nothing (490 answers carried neither field), and neither does one not yet
+answered or answered with an error. The report of such a run is a task notification that names the
+agent's id as its task id and does not carry the Agent call's id (271 of 271 shown, each after a
+queue line of its own), so runs are counted: each one shown ends one run, and a reviewer resumed
+twice before the first of those reports was shown is held until the second. A stop is read as of
+when it was answered: it ends the run going then, and a send answered after it starts another.
 
 A stop is read from TaskStop's ANSWER, never from the call alone: a TaskStop not yet answered, or
 answered with any other error (a hook refused it), stopped nothing and ends nothing. TaskStop takes
@@ -53,11 +67,14 @@ queue-operation line whose operation is enqueue.
 
 stdout, one line per declared review that is not settled, tab separated:
   running   <description> <agent id> <started, ET> <the Agent call's id> <what ends the wait>
+  resumed   <description> <agent id> <sent the message, ET> <the Agent call's id> <what ends the wait>
   unread    <description> <agent id> <finished, ET> <the Agent call's id> <what ends the wait>
   stopped   <description> <agent id> <started, ET> <the Agent call's id> -     (said, never held)
   gone      <description> <agent id> <started, ET> <the Agent call's id> -     (said, never held)
 A field with nothing to say (an agent with no id yet, a time that was not recorded) holds a dash.
-Exit 0: nothing holds. Exit 3: at least one running or unread line. Exit 4: the record could not
+The last field of a stopped or gone line is the word again where the run that ended was one a send
+had started.
+Exit 0: nothing holds. Exit 3: at least one running, resumed or unread line. Exit 4: the record could not
 be read, with the reason alone on stdout. Exit 2: wrong arguments.
 """
 import argparse
@@ -194,7 +211,8 @@ class Reader:
     chooses(prompt, description) says whether an Agent call is one to follow, and what it answers
     is kept as the call's "chosen". hint(raw) says whether a line could make such a call. The
     guard follows the calls declared for one branch (read_reviews); tools/review-before-pr-count.py
-    feeds past records through the same reading to count what the guard would have read.
+    feeds past records through the same reading to count what the guard would have read, and
+    reads each call's "reports", the reports shown for it so far, to tell a later report from none.
     """
 
     def __init__(self, chooses, hint, label):
@@ -202,14 +220,20 @@ class Reader:
         self.reviews = {}
         # TaskStop calls not yet answered that name a followed agent: call id -> (agent id, reviews).
         self.stops = {}
+        # The same for SendMessage calls, which can set a finished agent running again.
+        self.sends = {}
+        # Each followed call that has an agent id: agent id -> its reviews.
+        self.agents = {}
 
     def feed(self, number, raw):
         reviews = self.reviews
         declares_one = self.hint(raw)
         ids = [i for i in reviews if i.encode() in raw]
         stops = bool(reviews) and b'"TaskStop"' in raw
-        answers = bool(self.stops) and any(i.encode() in raw for i in self.stops)
-        if not (declares_one or ids or stops or answers):
+        answers = any(i.encode() in raw for i in self.stops) or any(i.encode() in raw for i in self.sends)
+        # A send names the agent in its `to`, and a resumed run's report names it as its task id.
+        named = [a for a in self.agents if a.encode() in raw]
+        if not (declares_one or ids or stops or answers or named):
             return
         text = raw.decode("utf-8", "replace")
         try:
@@ -233,24 +257,43 @@ class Reader:
                     if chosen:
                         reviews[block["id"]] = {"description": one_line(given.get("description")) or "(no description)",
                                                 "started": entry.get("timestamp"), "launch": "asked", "chosen": chosen,
-                                                "agent": "", "queued": None, "shown": False, "stopped": False}
+                                                "agent": "", "queued": None, "shown": False, "stopped": False,
+                                                "runs": 0, "waiting": 0, "resumed": None, "requeued": None, "reports": 0}
                 elif block.get("name") == "TaskStop" and isinstance(block.get("id"), str):
                     task = given.get("task_id") or given.get("shell_id")
-                    named = [review for review in reviews.values() if review["agent"] and review["agent"] == task]
-                    if named:
-                        self.stops[block["id"]] = (task, named)
+                    named_now = [reviews[i] for i in self.agents.get(task, ())] if isinstance(task, str) else []
+                    if named_now:
+                        self.stops[block["id"]] = (task, named_now)
+                elif block.get("name") == "SendMessage" and isinstance(block.get("id"), str):
+                    to = given.get("to")
+                    woken = [reviews[i] for i in self.agents.get(to, ())] if isinstance(to, str) else []
+                    if woken:
+                        self.sends[block["id"]] = (to, woken)
         elif kind == "user":
             for block in blocks(entry):
                 if block.get("type") != "tool_result":
                     continue
                 if block.get("tool_use_id") in self.stops:
-                    task, named = self.stops.pop(block["tool_use_id"])
+                    task, named_now = self.stops.pop(block["tool_use_id"])
                     if not block.get("is_error"):
                         end = "stopped"
                     else:
                         end = "gone" if not_there(said(block), task) else None
-                    for review in named:
+                    for review in named_now:
                         review["stopped"] = review["stopped"] or end
+                    continue
+                if block.get("tool_use_id") in self.sends:
+                    agent, woken = self.sends.pop(block["tool_use_id"])
+                    if block.get("is_error"):
+                        continue
+                    result = entry.get("toolUseResult")
+                    says = isinstance(result, dict) and agent in (result.get("resumedAgentId"), result.get("revivedAgentId"))
+                    for review in woken:
+                        if says or over(review):
+                            # A new run: a stop answered before it stopped the run before it.
+                            review["runs"] += 1
+                            review["resumed"] = entry.get("timestamp")
+                            review["stopped"] = False
                     continue
                 review = reviews.get(block.get("tool_use_id"))
                 if review is None or review["launch"] != "asked":
@@ -259,31 +302,69 @@ class Reader:
                 agent = result.get("agentId") if isinstance(result, dict) and isinstance(result.get("agentId"), str) else ""
                 if block.get("is_error"):
                     review["launch"] = "error"
-                elif isinstance(result, dict) and (result.get("isAsync") is True or result.get("status") == "async_launched"):
+                    continue
+                if isinstance(result, dict) and (result.get("isAsync") is True or result.get("status") == "async_launched"):
                     review["launch"] = "background"
-                    review["agent"] = agent
                 elif isinstance(result, dict) and result.get("status") == "completed":
                     review["launch"] = "foreground"
                 else:
-                    # Its agent's id is kept where the shape names one, so a real stop can end it.
                     review["launch"] = "odd"
-                    review["agent"] = agent
+                # Its agent's id is kept wherever the shape names one, so a real stop can end it and
+                # a send to it is seen.
+                review["agent"] = agent
+                if agent:
+                    self.agents.setdefault(agent, []).append(block["tool_use_id"])
         if "task-notification" in text:
-            for i in ids:
-                if "<tool-use-id>%s</tool-use-id>" % i not in text:
-                    continue
-                if kind in ("attachment", "user"):
-                    reviews[i]["shown"] = True
-                elif kind == "queue-operation" and entry.get("operation") == "enqueue":
-                    reviews[i]["queued"] = entry.get("timestamp")
+            shown = kind in ("attachment", "user")
+            queued = kind == "queue-operation" and entry.get("operation") == "enqueue"
+            touched = [i for i in ids if "<tool-use-id>%s</tool-use-id>" % i in text]
+            first = set(touched)
+            for agent in named:
+                if "<task-id>%s</task-id>" % agent in text:
+                    touched += [i for i in self.agents[agent] if i not in first]
+            for i in touched if shown or queued else ():
+                review = reviews[i]
+                if i in first and not review["shown"]:
+                    # The report of the call's own run carries the call's id.
+                    if shown:
+                        review["shown"] = True
+                        review["reports"] += 1
+                    else:
+                        review["queued"] = entry.get("timestamp")
+                elif review["runs"]:
+                    # The report of a run a send started names the agent as its task, and not the
+                    # call (measured 2026-12-04: 271 of 271 shown, each after its own queue line).
+                    if shown:
+                        review["runs"] -= 1
+                        review["waiting"] = max(0, review["waiting"] - 1)
+                        review["reports"] += 1
+                    else:
+                        review["waiting"] = min(review["runs"], review["waiting"] + 1)
+                        review["requeued"] = entry.get("timestamp")
+
+
+def over(review):
+    """Does the record say this agent's last run had ended when a message was sent to it? Asked
+    where the send's answer does not name the agent as resumed, so a later shape of that answer
+    cannot pass a resumed reviewer in silence."""
+    if review["runs"]:
+        return False
+    return bool(review["launch"] == "foreground" or review["shown"] or review["queued"] or review["stopped"])
 
 
 def state_of(review):
     """What a followed call is, as the table above reads it: settled (never launched, ran in the
     foreground, or reported), stopped (which a TaskStop answered as stopped or as gone: the
-    call's "stopped" says which), odd, unread or running. Only unread and running hold."""
+    call's "stopped" says which), odd, unread, running, or resumed (set running again by a send
+    after it had finished, and not reported since). Only unread, running and resumed hold."""
     launch = review["launch"]
-    if launch in ("error", "foreground") or review["shown"]:
+    if launch == "error":
+        return "settled"
+    if review["runs"]:
+        if review["waiting"] >= review["runs"]:
+            return "unread"
+        return "stopped" if review["stopped"] else "resumed"
+    if launch == "foreground" or review["shown"]:
         return "settled"
     if review["stopped"]:
         return "stopped"
@@ -384,17 +465,23 @@ def judge(path, branch, call=None, agent=None):
             way_out = ("Nothing this session can call ends this wait: TaskStop takes a task's id, never a call's, and the record holds no agent id for this call (%s). It ends when the call's result or the agent's report is written to this session's record. If neither ever will be (the session was restarted under the call), this session cannot open the pull request: report that to Dan, who can open it from a new session, whose record does not hold the call"
                        % call_id)
         if state != "stopped" and review["chosen"] == "unclear":
-            unreadable("the brief of the agent \"%s\" has a line that begins with the words REVIEWS BRANCH, or a near spelling of them, and does not read as REVIEWS BRANCH: <branch>, naming one branch with nothing after it, so whether it reviews %s cannot be told, and it has not reported. Wait for its report, then run this gh pr create again. %s"
-                       % (review["description"], branch, way_out))
+            waits = "it was sent another message after it had finished and has not reported since" if state == "resumed" else "it has not reported"
+            unreadable("the brief of the agent \"%s\" has a line that begins with the words REVIEWS BRANCH, or a near spelling of them, and does not read as REVIEWS BRANCH: <branch>, naming one branch with nothing after it, so whether it reviews %s cannot be told, and %s. Wait for its report, then run this gh pr create again. %s"
+                       % (review["description"], branch, waits, way_out))
         if state == "odd":
             unreadable("the launch of the review agent \"%s\" is recorded in the session's transcript %s in a shape this gate does not know, so whether it is still running cannot be told. Wait for its report, then run this gh pr create again. %s"
                        % (review["description"], path, way_out))
-        when = review["queued"] if state == "unread" else review["started"]
+        again = bool(review["runs"])
+        if state == "unread":
+            when = review["requeued"] if again else review["queued"]
+        else:
+            when = review["resumed"] if again else review["started"]
         held = held or state != "stopped"
         word = review["stopped"] if state == "stopped" else state
         # A shell reader splitting on tabs loses an empty field, so each one holds a dash instead.
+        # A stop's last field says whether the run it ended was one a send had started.
         lines.append("\t".join(field or "-" for field in (word, review["description"], review["agent"], eastern(when), call_id,
-                                                          "" if state == "stopped" else way_out)))
+                                                          ("again" if again else "") if state == "stopped" else way_out)))
     if lines:
         sys.stdout.write("\n".join(lines) + "\n")
     sys.exit(HELD if held else 0)

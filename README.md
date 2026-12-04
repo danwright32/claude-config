@@ -3815,6 +3815,14 @@ each from a record it does not write:
   is STILL RUNNING. One whose notice is queued and not yet shown to the session is FINDINGS
   UNREAD, which for an agent means only that: a report shown and not acted on holds nothing. One
   that ran in the foreground, whose notice was shown, or that a `TaskStop` ended, holds nothing.
+  A reviewer that has finished and is then sent a message (`SendMessage` to its agent id) is
+  running again, and STILL RUNNING until the report of that run is shown: a send answered without
+  an error starts a run where the answer names the agent as resumed, or where the record says its
+  last run had ended (measured 2026-12-04 over 14 days of one Mac's records: 280 of 771 sends to
+  an agent the record launched were answered as having resumed it, and each such run's report
+  named the agent's id as its task id). A send to an agent still running, one not yet answered
+  and one answered with an error start nothing, and runs are counted, so a reviewer resumed twice
+  is held until both reports are shown.
   A stop is read from `TaskStop`'s answer, never from the call alone: the stop names the agent's
   id, and the answer must say that it stopped the agent, or that no task by that id is there or
   running in this session (the agent is over, or was lost with a restarted session). A `TaskStop`
@@ -3876,10 +3884,9 @@ stay under 4 MB (a line is about 125 bytes, so each file holds about 16,000 refu
 made before the command could be read (the hook's time limit, a payload no reader takes) leaves
 Claude Code's words or the shared reader's, and a line only in the second case.
 
-What it does not see, by construction: a reviewer dispatched without the line, a reviewer a
-subagent dispatched (its call is in the subagent's transcript), a reviewer sent a later message
-after it reported, findings that were shown and not fixed, and the session's own reading of the
-diff, which has no running state. Nor an opening the shared reader `ps_is_gh_pr_create` does not
+What it does not see: a reviewer dispatched without the line, a reviewer a subagent dispatched
+(its call is in the subagent's transcript), findings that were shown and not fixed, and the
+session's own reading of the diff, which has no running state. Nor an opening the shared reader `ps_is_gh_pr_create` does not
 read as one, which no gate that reads an opening sees: gh or one of its words held in a variable
 or made by a command substitution, a backslash inside the word gh, `gh api` or curl writing to the
 pulls endpoint, `hub pull-request`, a script or another program that runs gh, a gh alias. One
@@ -3900,7 +3907,8 @@ briefs that hold the label's words anywhere with how many of them the guard read
 (the words are prose there), and as an upper bound the agents with the word review in their
 description. For an agent still running at
 an opening it says whether it reported later, was stopped, or did neither by the end of the
-record, which is how an agent lost with a restarted session reads. The lessons review's state at a
+record, which is how an agent lost with a restarted session reads, and on a line of its own how
+many of those openings met an agent that had finished and was running again after a message. The lessons review's state at a
 past opening is recorded nowhere and is not counted from records. What the guard itself refused
 once installed is counted from its ledger, by case and for both halves, and a Mac with no ledger
 is said to have none (`--ledger` names another file). Tests: `tools/test-review-before-pr-count.sh`.

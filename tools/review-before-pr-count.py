@@ -40,7 +40,9 @@ WHAT IT COUNTS, at each opening in a main session's record:
 For each, whether one was still running, or finished with its report not yet shown, and for one
 still running whether it reported later in the record, was stopped later, or did neither by the
 end of the record (an agent lost with a restarted session reads this way, and so does a record
-that simply ends).
+that simply ends). An agent that had finished and was set running again by a message sent to it is
+still running by the guard's reading, and the openings met by one are counted on a line of their
+own under the still running ones.
 
 WHAT IT CANNOT COUNT. The state of the lessons review at a past opening is recorded nowhere: the
 review's files are keyed by commit, and no record says which commit a past opening stood on. So
@@ -126,6 +128,7 @@ LABELS = (
     ("declared_running_reported", "DECLARED:   the agent reported later in the record"),
     ("declared_running_stopped", "DECLARED:   the agent was stopped later in the record"),
     ("declared_running_lost", "DECLARED:   the agent never reported and was never stopped by the end of the record"),
+    ("declared_running_resumed", "DECLARED:   the agent had finished and was running again after a message sent to it"),
     ("declared_unread", "DECLARED: openings the guard would have refused as FINDINGS UNREAD"),
     ("declared_not_read", "DECLARED: openings the guard would have refused as RECORD NOT READ (a launch or a line it cannot read)"),
     ("declared_vague", "DECLARED:   for an agent not yet reported whose brief has a line that begins with the label and names no one branch"),
@@ -136,6 +139,7 @@ LABELS = (
     ("described_running_reported", "UPPER BOUND:   it reported later in the record"),
     ("described_running_stopped", "UPPER BOUND:   it was stopped later in the record"),
     ("described_running_lost", "UPPER BOUND:   it never reported and was never stopped by the end of the record"),
+    ("described_running_resumed", "UPPER BOUND:   it had finished and was running again after a message sent to it"),
     ("described_unread", "UPPER BOUND: openings with such an agent finished and its report not yet shown"),
     ("ledger_refusals", "RECORDED: refusals the guard wrote to its ledger in those days"),
     ("ledger_running", "RECORDED:   as STILL RUNNING"),
@@ -188,9 +192,11 @@ class Parser:
 
 
 def worst(states):
-    for state in ("odd", "running", "unread"):
+    """The case the guard would name for these states. A reviewer set running again by a message
+    is refused as still running, like one on its first run."""
+    for state, case in (("odd", "odd"), ("running", "running"), ("resumed", "running"), ("unread", "unread")):
         if state in states:
-            return state
+            return case
     return "none"
 
 
@@ -267,7 +273,7 @@ def count_record(path, ra, parser, counts):
                         # with a line naming no branch, which it cannot read while that agent
                         # has not reported.
                         mine = {i: r for i, r in followed.items() if head.lower() in r["chosen"][0]}
-                        vague = any(r["chosen"][1] and ra.state_of(r) in ("running", "unread", "odd")
+                        vague = any(r["chosen"][1] and ra.state_of(r) in ("running", "resumed", "unread", "odd")
                                     for i, r in followed.items() if i not in mine)
                         followed = mine
                     states = {i: ra.state_of(r) for i, r in followed.items()}
@@ -286,12 +292,17 @@ def count_record(path, ra, parser, counts):
                             counts["declared_not_read"] += 1
                     elif what == "running":
                         counts[name + "_running"] += 1
-                        waited.append((name, reader, [i for i, s in states.items() if s == "running"]))
+                        if "resumed" in states.values():
+                            counts[name + "_running_resumed"] += 1
+                        # Each agent running now, with the reports shown for it so far: one more
+                        # by the end of the record is a report of the run going at this opening.
+                        waited.append((name, reader, [(i, followed[i]["reports"]) for i, s in states.items()
+                                                      if s in ("running", "resumed")]))
                     elif what == "unread":
                         counts[name + "_unread"] += 1
     for name, reader, ids in waited:
-        ends = {ra.state_of(reader.reviews[i]) for i in ids}
-        if ends & {"running", "unread", "odd"}:
+        ends = {"settled" if reader.reviews[i]["reports"] > reports else ra.state_of(reader.reviews[i]) for i, reports in ids}
+        if ends & {"running", "resumed", "unread", "odd"}:
             counts[name + "_running_lost"] += 1
         elif "stopped" in ends:
             counts[name + "_running_stopped"] += 1
@@ -300,7 +311,7 @@ def count_record(path, ra, parser, counts):
     for name, reader in (("declared", declared), ("described", described)):
         counts[name + "_calls"] += len(reader.reviews)
         counts[name + "_lost"] += sum(1 for r in reader.reviews.values()
-                                      if r["launch"] == "background" and ra.state_of(r) in ("running", "unread"))
+                                      if r["launch"] == "background" and not r["reports"] and ra.state_of(r) in ("running", "unread"))
     counts["declared_unclear_calls"] += sum(1 for r in declared.reviews.values() if r["chosen"][1])
 
 
@@ -382,6 +393,29 @@ def _queued(stamp, rid):
 
 def _shown(stamp, rid):
     return _line("attachment", stamp, attachment={"type": "queued_command", "prompt": _notice(rid)})
+
+
+def _send(stamp, rid):
+    """A message sent to the call's agent, and the answer that it was resumed: two lines."""
+    return "\n".join((
+        _line("assistant", stamp, message={"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_send" + rid, "name": "SendMessage", "input": {"to": "ag-" + rid, "message": "x"}}]}),
+        _line("user", stamp, toolUseResult={"success": True, "message": "x", "pin": None,
+                                            "resumedAgentId": "ag-" + rid, "revivedAgentId": "ag-" + rid},
+              message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_send" + rid, "content": "x"}]})))
+
+
+def _again(rid):
+    """The report of a run a send started: the agent as its task id, the send as its call."""
+    return "<task-notification>\n<task-id>ag-%s</task-id>\n<tool-use-id>toolu_send%s</tool-use-id>\n</task-notification>" % (rid, rid)
+
+
+def _requeued(stamp, rid):
+    return _line("queue-operation", stamp, operation="enqueue", content=_again(rid))
+
+
+def _reshown(stamp, rid):
+    return _line("attachment", stamp, attachment={"type": "queued_command", "prompt": _again(rid)})
 
 
 def _stop(stamp, rid):
@@ -479,6 +513,26 @@ PLANTED = {
         _agent(8, "toolu_P8", "Build of i", "She will review branch protection rules."),
         _launched(9, "toolu_P8"),
     ],
+    # A declared review of feat/m that reported and was then sent a message: running again at the
+    # first opening, its new report unread at the second, shown by the third. And an agent only
+    # described as a review, resumed the same way, which never reports again.
+    "f.jsonl": [
+        _agent(1, "toolu_P9", "Check of m", "REVIEWS BRANCH: feat/m"),
+        _launched(2, "toolu_P9"),
+        _queued(3, "toolu_P9"),
+        _shown(4, "toolu_P9"),
+        _send(5, "toolu_P9"),
+        _open(6, "feat/m"),
+        _requeued(7, "toolu_P9"),
+        _open(8, "feat/m"),
+        _reshown(9, "toolu_P9"),
+        _open(10, "feat/m"),
+        _agent(11, "toolu_PA", "Code review of n", "Read the diff."),
+        _launched(12, "toolu_PA"),
+        _shown(13, "toolu_PA"),
+        _send(14, "toolu_PA"),
+        _open(15, "feat/n"),
+    ],
 }
 
 # The guard's ledger as it writes it: three refusals in the window, one of them naming two cases,
@@ -494,14 +548,16 @@ PLANTED_LEDGER = [
 ]
 
 PLANTED_COUNTS = {
-    "records": 5, "records_unreadable": 0, "asked": 18,
-    "openings": 16, "openings_head": 13, "openings_no_head": 2, "openings_many": 1, "prints": 1, "unparsed": 0,
-    "agent_calls": 8, "words_calls": 6, "near_calls": 1, "prose_calls": 2,
-    "declared_calls": 5, "declared_unclear_calls": 1, "declared_lost": 3,
-    "declared_running": 4, "declared_running_reported": 1, "declared_running_stopped": 1, "declared_running_lost": 2,
-    "declared_unread": 1, "declared_not_read": 2, "declared_vague": 1, "declared_no_head_held": 1,
-    "described_calls": 1, "described_lost": 1,
-    "described_running": 1, "described_running_reported": 0, "described_running_stopped": 0, "described_running_lost": 1,
+    "records": 6, "records_unreadable": 0, "asked": 22,
+    "openings": 20, "openings_head": 17, "openings_no_head": 2, "openings_many": 1, "prints": 1, "unparsed": 0,
+    "agent_calls": 10, "words_calls": 7, "near_calls": 1, "prose_calls": 2,
+    "declared_calls": 6, "declared_unclear_calls": 1, "declared_lost": 3,
+    "declared_running": 5, "declared_running_reported": 2, "declared_running_stopped": 1, "declared_running_lost": 2,
+    "declared_running_resumed": 1,
+    "declared_unread": 2, "declared_not_read": 2, "declared_vague": 1, "declared_no_head_held": 1,
+    "described_calls": 2, "described_lost": 1,
+    "described_running": 2, "described_running_reported": 0, "described_running_stopped": 0, "described_running_lost": 2,
+    "described_running_resumed": 1,
     "described_unread": 0,
     "ledger_refusals": 3, "ledger_running": 2, "ledger_unread": 1, "ledger_not_read": 1, "ledger_unreadable": 2,
 }

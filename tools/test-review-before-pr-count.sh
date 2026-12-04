@@ -44,7 +44,22 @@ def launched(rid):
 def bash(command):
     return line("assistant", cwd="/", message={"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_b", "name": "Bash",
         "input": {"command": command}}]})
+def notice(rid, use):
+    return "<task-notification>\n<task-id>ag-%s</task-id>\n<tool-use-id>%s</tool-use-id>\n</task-notification>" % (rid, use)
+def shown(rid, use):
+    return line("attachment", attachment={"type": "queued_command", "prompt": notice(rid, use)})
+def sent(rid):   # a message sent to the call's agent, and the answer that it was resumed: two lines
+    return "\n".join((
+        line("assistant", message={"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_send" + rid, "name": "SendMessage",
+            "input": {"to": "ag-" + rid, "message": "MARMOTMESSAGE"}}]}),
+        line("user", toolUseResult={"success": True, "message": "x", "pin": None, "resumedAgentId": "ag-" + rid, "revivedAgentId": "ag-" + rid},
+            message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_send" + rid, "content": "x"}]})))
 rows = {
+  "resumed": [agent("toolu_T3", "IBEXDESC review", "REVIEWS BRANCH: feat/NUMBATBRANCH"), launched("toolu_T3"),
+              shown("toolu_T3", "toolu_T3"), sent("toolu_T3"),
+              bash("gh pr create --head feat/NUMBATBRANCH --title T --body B"),
+              shown("toolu_T3", "toolu_sendtoolu_T3"),
+              bash("gh pr create --head feat/NUMBATBRANCH --title T --body B")],
   "running": [agent("toolu_T1", "ZEBRADESC check", "REVIEWS BRANCH: feat/QUAGGABRANCH"), launched("toolu_T1"),
               agent("toolu_T2", "YAKDESC build", "Never write the words REVIEWS BRANCH in a builder's brief."), launched("toolu_T2"),
               bash("gh pr create --head feat/QUAGGABRANCH --title OKAPITITLE --body B")],
@@ -77,14 +92,14 @@ BROKEN="$WORK/hooks-broken"; mkdir -p "$BROKEN"; cp -R "$HOOKS/lib" "$BROKEN/lib
 python3 - "$BROKEN/lib/review-agents.py" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
-old = 'elif kind == "queue-operation" and entry.get("operation") == "enqueue":'
+old = 'queued = kind == "queue-operation" and entry.get("operation") == "enqueue"'
 assert s.count(old) == 1
-open(p, "w").write(s.replace(old, 'elif False:'))
+open(p, "w").write(s.replace(old, 'queued = False'))
 PY
 out="$(python3 -I "$TOOL" --hooks "$BROKEN" --records "$REC" --days 30 2>&1)"; rc=$?
 check_eq "planted rows that come out wrong exit 3" "3" "$rc"
 check "saying so" "PLANTED ROWS WRONG, so no record was read" "$out"
-check "naming the count that was wrong" "FINDINGS UNREAD: planted 1, counted 0" "$out"
+check "naming the count that was wrong" "FINDINGS UNREAD: planted 2, counted 0" "$out"
 check_not "and no record was read" "records changed in the last" "$out"
 check_not "nor any count of one printed" "main session records read" "$out"
 
@@ -106,6 +121,19 @@ check_not "no word of a recorded command is printed" "OKAPITITLE" "$out"
 check_not "nor of a branch" "QUAGGABRANCH" "$out"
 check_not "nor of a description" "ZEBRADESC" "$out"
 check_not "nor a path of a record" "sess1" "$out"
+# A reviewer that reported and was then sent a message is running again: the first opening is one
+# the guard refuses, and the second, after that run's report was shown, is not.
+REC2="$WORK/records-resumed"; mkdir -p "$REC2/proj"
+python3 "$WORK/mk.py" "$REC2/proj/sess2.jsonl" resumed
+resumed="$(python3 -I "$TOOL" --records "$REC2" --days 30 --ledger "$NO_LEDGER" 2>&1)"; rc=$?
+check_eq "a count over a record with a resumed reviewer exits 0" "0" "$rc"
+check_eq "it reads both openings" "2" "$(count_of "$resumed" "Bash calls the guard reads as opening a pull request")"
+check_eq "the opening made while the resumed reviewer had not reported again is one the guard refuses" "1" "$(count_of "$resumed" "DECLARED: openings the guard would have refused as STILL RUNNING")"
+check_eq "counted as a resumed reviewer" "1" "$(count_of "$resumed" "DECLARED:   the agent had finished and was running again after a message sent to it")"
+check_eq "that reported later in the record" "1" "$(count_of "$resumed" "DECLARED:   the agent reported later in the record")"
+check_eq "and the same in the upper bound, its description holding the word review" "1" "$(count_of "$resumed" "UPPER BOUND:   it had finished and was running again after a message sent to it")"
+check_not "no word of a message sent to an agent is printed" "MARMOTMESSAGE" "$resumed"
+check_not "nor of its branch" "NUMBATBRANCH" "$resumed"
 # Every line is the planted line, the window line, a number and a fixed label, or the closing line.
 fixed="^(planted rows: all [0-9]+ counts came out as planted|records changed in the last [0-9]+ days| *[0-9]+  [A-Za-z :,()'-]+|NOT COUNTED: the lessons review's state at a past opening, which no record holds \(see this file's header\)|RECORDED: no ledger of refusals is on this Mac, so the guard has refused nothing here or is not installed here)$"
 odd="$(grep -v -E "$fixed" <<< "$out")"
