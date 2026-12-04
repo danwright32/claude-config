@@ -19,8 +19,8 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type StoredPick } from './offer-format-1.ts'
 import { OFFER_TOOL, storedOffer, type Stored } from './offer.ts'
 import { EXEMPT_TOOL, claimFor, toolParts } from './passes.ts'
-import { DECISIONS, event, failed, logged } from './records.ts'
-import { ran } from './step.ts'
+import { DECISIONS, event, logged } from './records.ts'
+import { ran, step } from './step.ts'
 
 const { agentOf, clip, refusal, strangers, SUBAGENT } = toolParts
 
@@ -144,12 +144,9 @@ async function takeDesign($: EngineInterface, input: Record<string, unknown>, ag
   const design = input.design as string
   const shown = clip(design)
 
-  let read: Read
-  try {
-    read = await recordIn($, design)
-  } catch (err) {
-    return { deny: `${await failed($, 'read the settled design', 'nothing was bound', err)} Send it again, and if it fails again tell Dan.` }
-  }
+  const readStep = await step($, 'read the settled design', 'nothing was bound', () => recordIn($, design))
+  if ('said' in readStep) return { deny: `${readStep.said} Send it again, and if it fails again tell Dan.` }
+  const read: Read = readStep.value
   if ('noFile' in read) return refused($, 'no-file', `${shown} holds no file. ${NOTHING} Send the path make-settled.py wrote the settled design to.`)
   if ('notSealed' in read) return refused($, 'not-sealed', `${shown} is not a settled design as make-settled.py wrote it: ${clip(read.notSealed, WHY_MAX)}. ${NOTHING} ${AGAIN}`)
   if ('noRecord' in read)
@@ -165,12 +162,9 @@ async function takeDesign($: EngineInterface, input: Record<string, unknown>, ag
 
   const id = record.offer
   const want = PICK_OF[record.chose]
-  let stored: Stored | undefined
-  try {
-    stored = await storedOffer($, id)
-  } catch (err) {
-    return { deny: `${await failed($, `read offer ${id}`, 'nothing was bound', err)} Send it again, and if it fails again tell Dan.` }
-  }
+  const storedStep = await step($, `read offer ${id}`, 'nothing was bound', () => storedOffer($, id))
+  if ('said' in storedStep) return { deny: `${storedStep.said} Send it again, and if it fails again tell Dan.` }
+  const stored: Stored | undefined = storedStep.value
   // An offer with no pick of his is refused by the claim below, in the claim's own words.
   if (stored?.state === 'picked' && stored.picked !== undefined && stored.picked.picked !== want)
     return refused(

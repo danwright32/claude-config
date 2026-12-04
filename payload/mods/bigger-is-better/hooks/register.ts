@@ -12,8 +12,9 @@ import { offer } from './offer.ts'
 import { listed, owed } from './owed.ts'
 import { pairings } from './pairings.ts'
 import { passes, swept } from './passes.ts'
-import { failed, keepHeadless, opened } from './records.ts'
+import { keepHeadless, opened } from './records.ts'
 import { results, resultsWaiting } from './results.ts'
+import { step } from './step.ts'
 import { watcher } from './watcher.ts'
 
 export const register: Register = on => {
@@ -40,17 +41,9 @@ export const register: Register = on => {
     const r = await next(e)
     // At every start, a headless one included.
     for (const offered of tools) {
-      try {
-        await $.tool.register(offered)
-      } catch (err) {
-        await failed($, `register its ${offered.name} tool`, `this session has no ${offered.name} tool`, err)
-      }
+      await step($, `register its ${offered.name} tool`, `this session has no ${offered.name} tool`, () => $.tool.register(offered))
     }
-    try {
-      await keepHeadless($, e.isInteractive)
-    } catch (err) {
-      await failed($, 'keep whether anybody is at the prompt', 'its lines for this session say that is not known', err)
-    }
+    await step($, 'keep whether anybody is at the prompt', 'its lines for this session say that is not known', () => keepHeadless($, e.isInteractive))
     // Off the start's own path, one call after another, so their lines are written in order. A
     // feature with work of its own at a start adds its call under the record files', as a function
     // that never throws: the engine follows `$` only into a function named where it is called, so

@@ -44,7 +44,8 @@ import {
   type StoredPick,
   type Version,
 } from './offer-format-1.ts'
-import { DECISIONS, event, failed, headlessOf, logged, readRecords } from './records.ts'
+import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
+import { fault, step } from './step.ts'
 
 // The lists of the format a new offer is taken under, for the tool's schema and for whoever reads
 // the tool from outside.
@@ -370,13 +371,11 @@ const declinedMeans = (id: string): string =>
 // the line and the store cannot say two things. Answers whether it was written; never throws.
 const decisionLine = async ($: EngineInterface, s: Stored): Promise<boolean> => {
   const rest: Record<string, unknown> = { offer: s.id, kindOfWork: s.offer.kindOfWork, whatItIsFor: s.offer.whatItIsFor }
-  try {
+  const worded = await step($, `word the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`, async () => {
     if (s.state === 'picked' && s.picked !== undefined) Object.assign(rest, { picked: s.picked.picked, recommended: s.picked.recommended })
     Object.assign(rest, { label: chose(s), question: pickerOf(s.offer).question })
-  } catch (err) {
-    await failed($, `word the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`, err)
-    return false
-  }
+  })
+  if ('said' in worded) return false
   return logged($, DECISIONS, s.state === 'declined' ? 'declined' : 'picked', rest, `write the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`)
 }
 
@@ -402,17 +401,17 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
     return { deny: refusal }
   }
   const offer = readOffer(input)
-  try {
+  const storing = await step($, 'store the offer', 'nothing was stored', async (): Promise<{ deny: string } | undefined> => {
     const before = await storedOffer($, id)
     if (before !== undefined && before.state !== 'pending') return { deny: `${answered(before)} Nothing was changed${before.state === 'declined' ? `: ${declinedMeans(id)}` : '. A new job gets a new offer.'}` }
     const kept: Stored = { v: STORED_FORMAT, id, state: 'pending', at: iso(await $.clock.now()), session: await $.session.id(), headless: await headlessOf($), agent, offer }
     await $.store.set(keyOf(id), kept)
     const back = await storedOffer($, id)
     if (back === undefined || back.state !== 'pending') throw new Error('the store did not keep it')
-  } catch (err) {
-    const said = await failed($, 'store the offer', 'nothing was stored', err)
-    return { deny: `${said} Send the offer again, and if it fails again tell Dan.` }
-  }
+    return undefined
+  })
+  if ('said' in storing) return { deny: `${storing.said} Send the offer again, and if it fails again tell Dan.` }
+  if (storing.value !== undefined) return storing.value
   const picker = pickerOf(offer)
   await logged(
     $,
@@ -488,8 +487,7 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
       return say(`Dan typed "${clipped(chosen)}" instead of choosing, so nothing is recorded, and ${parts.still}; mod-kit could not tell him so (${msg(err)}). Tell him that in one line, answer what he said, then ${parts.again}.`)
     }
   }
-  let kept: Stored
-  try {
+  const recorded = await step($, `record Dan's choice on offer ${id}`, `his choice of ${chosen} is not recorded`, async () => {
     // The dialog answers with the question it drew. Other words there mean he read something the
     // mod did not word, and that choice is not one of this offer.
     if (typeof shown === 'string' && shown !== own.question) throw new Error('the dialog answered for other words than the guard sent')
@@ -504,11 +502,11 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
     const back = await storedOffer($, id)
     if (back?.state !== next.state) throw new Error(`the store did not keep it: read back, the offer is ${back === undefined ? 'gone' : `still ${back.state}`}`)
     if (chose(back) !== chosen) throw new Error(`the store did not keep it: read back, the offer holds ${chose(back)}`)
-    kept = back
-  } catch (err) {
-    const said = await failed($, `record Dan's choice on offer ${id}`, `his choice of ${chosen} is not recorded`, err)
-    return say(`${said} Dan chose ${chosen}, and it is not recorded as his pick. Tell him so in one line; then, where the offer still waits, ask him again with the same call: AskUserQuestion with ${call}`)
-  }
+    return back
+  })
+  if ('said' in recorded)
+    return say(`${recorded.said} Dan chose ${chosen}, and it is not recorded as his pick. Tell him so in one line; then, where the offer still waits, ask him again with the same call: AskUserQuestion with ${call}`)
+  const kept: Stored = recorded.value
   await decisionLine($, kept)
   return say(builds(kept))
 }
@@ -530,16 +528,13 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
   const say = (text: string): R => ({ ...r, context: [...(r.context ?? []), text] })
   const cut = new Error(cutWhy(next.error))
   const neither = 'start on neither version on the strength of this answer. Tell Dan so in one line'
-  let s: Stored | undefined
-  try {
-    s = await storedOffer($, id)
-  } catch {
-    const said = await failed($, `record Dan's answer on offer ${id}`, 'whether his answer is recorded is not known', cut)
-    return say(`${said} So ${neither}, then send the same call again: an offer still waiting is asked again, and one already answered is refused naming his answer.`)
-  }
+  // A read that fails is said as the cut it follows, which is what left his answer unrecorded.
+  const read = await step($, `record Dan's answer on offer ${id}`, 'whether his answer is recorded is not known', () => storedOffer($, id).catch(() => Promise.reject(cut)))
+  if ('said' in read) return say(`${read.said} So ${neither}, then send the same call again: an offer still waiting is asked again, and one already answered is refused naming his answer.`)
+  const s: Stored | undefined = read.value
   if (s === undefined || s.state === 'pending') {
     await event($, 'unanswered', { offer: id, why: 'hook-cut' })
-    const said = await failed($, `record Dan's answer on offer ${id}`, 'his answer is not recorded', cut)
+    const said = await fault($, `record Dan's answer on offer ${id}`, 'his answer is not recorded', cut)
     const again = s === undefined ? `make the offer again with ${OFFER_TOOL}` : `ask him again with the same call: AskUserQuestion with ${JSON.stringify(askInput(id, pickerOf(s.offer)))}`
     return say(`${said} So ${neither}, then ${again}`)
   }
@@ -548,7 +543,7 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
   const shown = out.questions?.[0]?.question
   const gave = out.answers?.[typeof shown === 'string' ? shown : own] ?? out.answers?.[own]
   if (gave !== chose(s)) {
-    const said = await failed($, `record Dan's answer on offer ${id}`, 'his answer in this dialog is not recorded', cut)
+    const said = await fault($, `record Dan's answer on offer ${id}`, 'his answer in this dialog is not recorded', cut)
     return say(`${said} For the store holds ${chose(s)} for offer ${id}, and this dialog answered ${typeof gave === 'string' && gave.trim() ? clipped(gave) : 'nothing the guard can read'}. So ${neither}, with both answers, and build what he then says.`)
   }
   let line: string
@@ -558,7 +553,7 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
   } catch {
     line = `his choice stands in the guard's store, and whether ${DECISIONS} holds its line could not be read`
   }
-  const said = await failed($, `finish answering after Dan's choice on offer ${id}`, line, cut)
+  const said = await fault($, `finish answering after Dan's choice on offer ${id}`, line, cut)
   return say(`${said} ${builds(s)}`)
 }
 
@@ -589,16 +584,14 @@ export const offer = (on: On, tool: OffersTool) => {
       await event($, 'picker-refused', { offer: id, why: 'subagent' })
       return { deny: 'Only the main session asks Dan which version to build. Stop, and hand both versions and the offer id back to the main session in your report.' }
     }
-    let ready: Ready | Unready
-    try {
-      ready = await readied($, e as unknown as Record<string, unknown>, id)
-    } catch (err) {
+    const checked = await step($, `check the picker for offer ${id}`, 'the picker went ahead unchecked and its answer is not recorded', () => readied($, e as unknown as Record<string, unknown>, id))
+    if ('said' in checked) {
       // The mod's own failure never holds the dialog: it goes ahead as it was sent, and says so.
-      const said = await failed($, `check the picker for offer ${id}`, 'the picker went ahead unchecked and its answer is not recorded', err)
       const r = await next(e)
       if (r.deny !== undefined || r.isError) return r
-      return { ...r, context: [...(r.context ?? []), `${said} Whatever Dan answered here is not recorded as his pick. Tell him so in one line, and make the offer again with ${OFFER_TOOL}.`] }
+      return { ...r, context: [...(r.context ?? []), `${checked.said} Whatever Dan answered here is not recorded as his pick. Tell him so in one line, and make the offer again with ${OFFER_TOOL}.`] }
     }
+    const ready: Ready | Unready = checked.value
     if ('deny' in ready) {
       await event($, 'picker-refused', { offer: id, why: ready.why })
       return { deny: ready.deny }

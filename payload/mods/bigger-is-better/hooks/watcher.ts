@@ -35,8 +35,8 @@ import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { isFields } from './offer-format-1.ts'
 import { GIT_MS, changedLines, counted, endPasses, isDocs, passFor, stamped, subjectAt, subjectsRead, tidy, type Subject } from './passes.ts'
-import { event, failed } from './records.ts'
-import { ran, step } from './step.ts'
+import { event } from './records.ts'
+import { fault, ran, step } from './step.ts'
 import { LISTED_MAX, keepListed, listedOf, readsAfter, statusFiles, statusRun } from './unseen.ts'
 
 // ---- What a call names ----
@@ -252,7 +252,7 @@ async function mergeRead($: EngineInterface, at: Asked, cwd: string, main: strin
   // No branch read by this session and the branches not being readable end the same passes, so the second is said.
   if ('unread' in read) {
     await event($, 'branch-issues-unread', { pr: x.number, branch: x.headRefName, error: readable(read.unread) })
-    await failed($, `read which issues the branch of pull request ${x.number} names`, 'a pass for an issue that branch names and the pull request does not close still passes', read.unread)
+    await fault($, `read which issues the branch of pull request ${x.number} names`, 'a pass for an issue that branch names and the pull request does not close still passes', read.unread)
   }
   return 'done'
 }
@@ -267,7 +267,7 @@ async function unreadSaid($: EngineInterface, at: Asked, so: string, err: unknow
   } catch {
     // Not knowing whether it was said, it is said again rather than left unsaid.
   }
-  await failed($, `read whether pull request ${at.pr} merged`, so, err)
+  await fault($, `read whether pull request ${at.pr} merged`, so, err)
 }
 
 // Where gh is run for a merge and what main working tree its passes are under. Its own folder while

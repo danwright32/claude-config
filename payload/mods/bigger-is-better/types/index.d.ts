@@ -45,6 +45,21 @@ export type BiggerIsBetterListed = Record<string, string[]>
  * The line is said once to a session, and a session with another id is told again.
  */
 export type BiggerIsBetterTooOldTold = string | null
+/**
+ * Where the Bash tool's shell finds each program the engine could not start by name, by the
+ * program's name, as an absolute path: found once, then used for the rest of the session.
+ */
+export type BiggerIsBetterProgramsFound = Record<string, string>
+/**
+ * The folders a program of the guard was to run in that were gone, told to Dan in the session
+ * named: each is said once a session.
+ */
+export type BiggerIsBetterGoneTold = { session: string; folders: string[] }
+/**
+ * The folders a program of the guard fell back from because they were gone, each logged once as a
+ * `folder-gone` events line.
+ */
+export type BiggerIsBetterFoldersGone = string[]
 
 declare module 'claude-code' {
   interface PluginState {
@@ -59,6 +74,9 @@ declare module 'claude-code' {
       owedStart: Record<string, number>
       listed: BiggerIsBetterListed
       tooOldTold: BiggerIsBetterTooOldTold
+      programsFound: BiggerIsBetterProgramsFound
+      goneTold: BiggerIsBetterGoneTold
+      foldersGone: BiggerIsBetterFoldersGone
     }
   }
 }

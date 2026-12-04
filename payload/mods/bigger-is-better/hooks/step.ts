@@ -19,13 +19,33 @@ import { event, failed } from './records.ts'
 /** What a step came to: its value, or the line said for its failure and the failure itself. */
 export type Stepped<T> = { value: T } | { said: string; err: unknown }
 
-/** One step, its failure kept and said as the guard's own. `doing` completes "could not", and `so` says what that means. Never throws. */
-export async function step<T>($: EngineInterface, doing: string, so: string, work: () => Promise<T>): Promise<Stepped<T>> {
+/**
+ * One step, its failure kept and said as the guard's own. `doing` completes "could not", and `so`
+ * says what that means; given as a function, it is read only once the step has failed, for a step
+ * whose work undoes part of itself before it throws. Never throws.
+ */
+export async function step<T>($: EngineInterface, doing: string, so: string | (() => string), work: () => Promise<T>): Promise<Stepped<T>> {
   try {
     return { value: await work() }
   } catch (err) {
-    return { said: await failed($, doing, so, err), err }
+    let meant = 'what it was for is not known'
+    try {
+      meant = typeof so === 'string' ? so : so()
+    } catch {
+      // The line still says what failed.
+    }
+    return { said: await failed($, doing, meant, err), err }
   }
+}
+
+/**
+ * A failure found without a step throwing (a reading that came back with a part it could not read,
+ * a hook cut short), said as `step` says one. Never called from a catch: a step that throws is run
+ * by `step` itself. Never throws.
+ */
+export async function fault($: EngineInterface, doing: string, so: string, err: unknown): Promise<string> {
+  const r = await step($, doing, so, () => Promise.reject(err))
+  return 'said' in r ? r.said : ''
 }
 
 const goneRef = { plugin: 'bigger-is-better', key: 'foldersGone' } as const
