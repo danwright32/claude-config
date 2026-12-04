@@ -732,7 +732,7 @@ const raiseLogin = async ($: unknown, clock: { settle: () => Promise<void> }, ac
   await clock.settle()
 }
 const acct = (id: string, email: string) => ({ accountUuid: id, organizationUuid: 'org-1', emailAddress: email, organizationName: 'Acme', displayName: 'Dan' })
-type Saved = { accounts: Record<string, { email: string; reading?: { five?: { used: number } } }> }
+type Saved = { accounts: Record<string, { email: string; reading?: { five?: { used: number }; week?: { used: number } } }> }
 const savedIn = (w: { files: Record<string, string> }) => JSON.parse(w.files[OWN] as string) as Saved
 
 test('a request that went before the account was seen to change is never filed, and one that went after it is (R25)', withRaiser, async ($, on) => {
