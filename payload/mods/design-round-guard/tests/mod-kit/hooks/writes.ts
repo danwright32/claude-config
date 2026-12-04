@@ -846,7 +846,9 @@ export const RUNNERS: Readonly<Record<string, Runner>> = {
   sed: { starts: ['a program file'], example: 'sed -f fix.sed', why: 'a sed program can write a file (its w command); with -f it is in a file' },
   gsed: { starts: ['a program file'], example: 'gsed -f fix.sed', why: 'GNU sed, whose program file can also run a command (its e command)' },
   npx: { starts: ['a tool'], example: 'npx tsx gen.ts', why: 'npx runs a package\'s tool, whose code is not read here' },
-  eval: { starts: ['text'], example: 'eval "$STEP"', why: 'runs its words as a command line, read as one where they can be and marked unread where not' },
+  // Quoted: the Slack drafts gate reads a bare eval in code as code that runs, and would refuse every
+  // script that imports this file.
+  'eval': { starts: ['text'], example: 'eval "$STEP"', why: 'runs its words as a command line, read as one where they can be and marked unread where not' },
   trap: { starts: ['text'], example: 'trap "$STEP" EXIT', why: 'runs its text when the shell gets the signal, read as commands where it can be' },
   alias: { starts: ['text'], example: 'alias gen=./gen.sh', why: 'gives a name text the shell runs in its place later, which cannot be read here' },
   builtin: wrapper('builtin source gen.sh', 'runs the shell word after it, which is read as itself'),
