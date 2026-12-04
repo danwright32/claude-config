@@ -232,7 +232,7 @@ dump() { # dump <page file> -> the page's DOM once its scripts ran
     --headless --disable-gpu --no-sandbox --virtual-time-budget=5000 --dump-dom "file://$1" 2> "$TMP/dump.err"
 }
 PROBE=""
-val() { printf '%s\n' "$PROBE" | sed -n "s/^$1=//p" | head -n 1; }
+val() { sed -n "/^$1=/{s///p;q;}" <<< "$PROBE"; } # the first line measuring <name>, read with no pipe
 is() { check_eq "$1" "$3" "$(val "$2")"; } # is <description> <measurement> <expected>
 
 if [[ ! -x "$CHROME" ]]; then
