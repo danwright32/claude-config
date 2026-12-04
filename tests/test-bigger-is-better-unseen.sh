@@ -13,6 +13,8 @@
 #     it holds.
 #   - The folder read is the one the command runs in, and a git command that leaves the working
 #     tree as it was is followed by no reading.
+#   - A merge of a pull request, by gh or through the merge helper, is followed by a reading, and
+#     the real readers give a merge behind a cd the folder it runs in.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -37,7 +39,7 @@ done
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-unseen.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=13
+EXPECTED=15
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -173,6 +175,25 @@ const after = async command => readsAfter($, commandWrites(command, cwd, home, '
 {
   const got = [await after('x=$(./gen.sh)'), await after('ls | xargs ./gen.sh'), await after('sh -c ./gen.sh'), await after('time ./gen.sh'), await after('FOO=1 ./gen.sh 2>&1 | tail -3')]
   say('a script run inside a substitution, by xargs, by a shell handed it, under time, or with a value set is still followed by a reading', got.every(d => JSON.stringify(d) === JSON.stringify([cwd])), JSON.stringify(got))
+}
+
+// ---- A merge of a pull request, by the real readers ----
+const there = `${base}/w/other`
+const merging = ['gh pr merge 12 --squash', 'bash ~/.claude/hooks/lib/merge-when-ready.sh 12 --repo sam/app --squash --delete-branch']
+{
+  const got = []
+  for (const m of merging) got.push(await after(m), await after(`( cd ${there} && ${m} )`))
+  say("a merge of a pull request, by gh or through the merge helper, is not read as only reading, so a reading follows it: in the session's folder, and in the folder a cd ahead of it moved to as well", JSON.stringify(got) === JSON.stringify([[cwd], [cwd, there], [cwd], [cwd, there]]), JSON.stringify(got))
+}
+{
+  const { ghArgs, mergeHelperArgs } = await import(`${mods}/mod-kit/hooks/gh.ts`)
+  const merges = command =>
+    pipelineIn(command, cwd, home).flatMap(c => {
+      const m = mergeHelperArgs(c) ?? ghArgs(c.words)
+      return m !== undefined && m.sub === 'pr' && m.act === 'merge' ? [[c.folder, m.positionals[0]]] : []
+    })
+  const got = merging.map(m => merges(`( cd ${there} && ${m} )`))
+  say('a merge behind a cd is given the folder it runs in and is read as the merge of its pull request, through the merge helper too', JSON.stringify(got) === JSON.stringify([[[there, '12']], [[there, '12']]]), JSON.stringify(got))
 }
 console.log(`DONE\t${n}`)
 JS

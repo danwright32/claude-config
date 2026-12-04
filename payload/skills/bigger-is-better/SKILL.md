@@ -56,11 +56,14 @@ so a wrong classification is visible to Dan before anything is built.
 Dan decided these three cases on 2026-12-02.
 
 - **Urgent**, something live is harming people now ("Patch first, deeper fix right after"): ship the
-  patch first. Once it is live, offer the two versions for the deeper fix.
+  patch first, under the guard's urgent pass. Once it is live the guard has you ask Dan about the
+  deeper fix. "An urgent patch" below has the steps.
 - **Nobody at the prompt**, the session is in away or asleep mode or the run is headless ("Build as
-  asked, save the offer"): build the version asked for, and write the bigger version, with its
-  ceiling and every field from "Write the two versions", into the report Dan reads on his return,
-  so he can pick it then. Never wait on a picker nobody can answer.
+  asked, save the offer"): make the offer, so the bigger version is stored with its ceiling and
+  every field from "Write the two versions", have the guard release the job, and
+  build the version asked for. Say in the report Dan reads on his return that the bigger version
+  waits as the guard's question. Never wait on a picker nobody can answer. "While Dan is away"
+  below has the steps.
 - **Agents** ("Agents propose, you pick"): a dispatched agent never shows a picker. It builds the
   version its brief names and puts any bigger idea in its report for the session that dispatched
   it, which offers it to Dan. An agent makes an offer with the tool only when its brief asks for
@@ -314,3 +317,101 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
   to build the version asked for, with no dispatch recorded and no claim made, until the guard's
   release for those sessions exists (#4181). The builder's report carries the bigger version for
   the report Dan reads on his return.
+
+## An urgent patch
+
+Something live is harming people now, so the patch does not wait on a picker.
+
+1. Call `mcp__bigger-is-better__urgent` with `broken`, one sentence saying what is broken and for
+   whom, and `path`, the absolute path of a file or folder the patch is about to change. The guard
+   first puts on record that the deeper fix is owed to Dan, then passes the patch, and shows him a
+   line with your sentence. Only the main session calls it. On a branch already being built under
+   his pick it is refused: carry on under the pick.
+2. Patch what is broken and no more, and ship it.
+3. Leave the deeper fix to the guard. It does not take your word that the patch is live. It asks
+   once it has seen the patch merge (the merge command run in this session, or GitHub listing the
+   branch's pull request as merged) or the is it live card for that pull request say live. At that
+   turn's end it stops you and hands you the question to ask, in its own words: call
+   AskUserQuestion with exactly that input and nothing beside it.
+4. Dan chooses between leaving it at the patch and building the deeper fix. The deeper fix is a new
+   job: work out the fix, make the offer for it with `mcp__bigger-is-better__offer`, and ask him.
+
+A patch with no pull request never comes due by itself, and neither does one whose checkout has no
+GitHub remote, which the guard tells Dan once. The guard lists each to Dan at every session start
+in that repository. When he asks to settle one, call AskUserQuestion with
+`metadata` set to `{"source": "bigger-is-better-owed:"}`: the guard refuses that call and hands
+back each question that waits, with the call that asks it.
+
+## While Dan is away
+
+The session is in away or asleep mode, or the run has nobody at the prompt. Nobody can answer a
+picker, and the job still goes ahead as it was asked for.
+
+1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it.
+   Do not ask the picker.
+2. Call `mcp__bigger-is-better__release` with `offer`, the id the offer tool gave, and `path`, the
+   absolute path of a file or folder the job is about to change. The guard reads for itself whether
+   anybody can answer: the session start's own word on whether somebody is at the prompt, then
+   scope modes for asleep and away. With Dan at the prompt it refuses, and you ask him.
+3. Build the version he asked for and nothing of the bigger one. A release is no pick of his: the
+   offer still waits, and nothing built under a release counts as his choice of a version. Say in
+   your report that the bigger version waits as the guard's question.
+4. On his return the guard lists the question at the next session start in that repository, and
+   stops that session's turn end with the question to ask, in its own words: keep what was built,
+   or build the bigger one next. Building the bigger one next is a new job with an offer of its own.
+
+## The result
+
+A bigger version made a promise. A job built under Dan's pick of one puts what it came to on
+record beside that promise before it merges, and the guard holds the merge until it has.
+
+1. Measure what the bigger version promised, the way its offer said it would be measured. Then call
+   `mcp__bigger-is-better__result` with `offer`, the id of the offer the job was claimed under,
+   `path`, the absolute path of a file or folder in the job's repository, `label`, `measured`, one
+   sentence Dan reads beside the promise, `number` where the promise has a number, in the promise's
+   unit, and `basis`, how it was measured. Only the main session calls it. `label` is one of:
+   - `measured`: you measured it.
+   - `estimated`: it is an estimate, and `basis` says what it rests on.
+   - `after-ship`: it can only be measured once the job is live. Leave `measured` and `number`
+     out, say in `basis` what will be measured and where, and give `date`, the day it can be
+     measured, as YYYY-MM-DD.
+2. The guard reads the promise from the stored offer, never from your call, and shows Dan one line
+   with the two side by side. Where both carry a number it works out whether the promise was met.
+3. A result short of the promise, and one the guard cannot compare, is Dan's to answer. The tool
+   hands you the question in the guard's own words: call AskUserQuestion with exactly that input
+   and nothing beside it. Before the job ships he chooses between shipping it as it is, keeping
+   going, and falling back to the version he asked for. Keeping going means building toward the
+   promise and recording a new result with the same tool.
+4. The guard holds a merge this session runs for the job while no result is recorded, while a short
+   or uncompared result waits on his answer, and after he chose to keep going. It also holds a
+   merge whose pull request deletes a file the picked version did not name under `removes`, and
+   hands you that question: allow the deletion, or keep the files. So when you make an offer, name
+   every file its bigger version deletes, by path, under `removes`. A held merge is no failure: do
+   what the refusal says, then send the same merge again.
+5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
+   its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it
+   then and record it with the same tool. A shortfall found after shipping is his to answer too:
+   keep it, keep going, or roll it back. Keeping going and rolling it back are then each a new job
+   with an offer of its own. When he chooses to roll it back, change nothing yet: work out what
+   rolling it back takes, make its offer, ask him, and build the version he picks.
+
+The guard also writes down the size of each merged pull request beside the size the version Dan
+picked stated, for a job picked as asked or built while he was away too. It holds nothing for size
+until its bar is set (#4186).
+
+## A better idea found mid-build
+
+Partway through a build you find something better than the version Dan picked: another approach, a
+wider scope, a second thing worth fixing. It is his to pick, never yours to take up.
+
+1. Keep building the version he picked, and none of the idea beyond what that version holds.
+2. Tell him the idea at the next stop, in a sentence or two: what it is and what it would get him.
+3. If he wants it, it is a new job. Find its ceiling, make its offer with
+   `mcp__bigger-is-better__offer` and ask him, before its first change. His pick of the job in
+   hand does not cover it.
+4. Where the idea would replace what is being built, stop and ask before going further, so nothing
+   is finished that he may not want.
+
+The guard cannot see an idea. It sees the size of what merged beside the size the picked version
+stated, so a job that grew is written into its log for his review, and one that changed direction
+at the same size is seen by nobody. That is why this rule is yours to keep.
