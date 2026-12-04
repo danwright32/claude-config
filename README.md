@@ -14270,14 +14270,25 @@ that is not an absolute path is refused, never resolved): `decisions.jsonl`, nev
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
 Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
-`mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, the offer Dan
-picked a version on, or an exemption, and the mod draws the line he sees. The builder, whose
+`mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, one of five
+routes, and the mod draws the line he sees (#4331): `offer`, an offer Dan picked a version on;
+`released`, an offer this session released, only while the release tool's own test says he is
+away; `urgent`, a patch the urgent tool declared, the patch only and for one issue; `pairing`,
+a pairing `pairings.json` lists; or `exempt`, a small mechanical edit or notes only. Under a
+release nothing is dispatched or built once he is back or has answered its question, and under
+a pairing nothing once its entry is gone. A dispatch is stored as format 2, and one written
+under format 1 still reads. Each kind of pass has a route or is named as needing none
+(`predates-guard`), and a test fails on a kind with neither. The builder, whose
 worktree branch names no issue, makes one call first: the claim tool with the issue's number,
 which gives its branch a pass only under a dispatch its own main session recorded. With none it
-is told to stop and hand back both versions to the main session, and a subagent can put a pass
-on record no other way. A reviewer's throwaway branch is not judged, and is logged `not-judged`
-once a session: its shape is one constant in `hooks/agents.ts`, which the orchestrate skill's
-suite reads its brief against. Dispatch records `KEEP_DAYS` days old go at a session start.
+is told to stop and hand back both versions to the main session, with each route and when it
+fits, and a subagent can put a pass on record no other way. A claim under a release or an
+urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the agent's branch is judged
+at its merge as the main session's own: the deeper fix comes due when that branch merges, and a
+released job is sized against the version asked for. A reviewer's throwaway branch is not
+judged, and is logged `not-judged` once a session: its shape is one constant in `hooks/agents.ts`, which the orchestrate skill's
+suite reads its brief against. Dispatch records `KEEP_DAYS` days old go at a session start, and
+so do the records beside an agent's pass that old, once the pass is gone or has ended.
 Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
 session that this Claude Code is too old for it to judge changes and which release it needs.
 After that line a claim, cover or exempt call is refused in a few words that point back to it,
@@ -14298,7 +14309,8 @@ first writes the question it owes him to the store (`owed:<id>`) and reads it ba
 that record cannot be kept no pass is made. `mcp__bigger-is-better__urgent` takes `broken`, one
 sentence saying what is broken and for whom, and passes a patch at once. The deeper fix comes
 due when the mod sees the patch merge (its pass ended by a merge, or gh listing the branch's
-pull request as merged) or the is it live card says live, never on the session's word.
+pull request as merged, the branch an agent built it on included) or the is it live card says
+live, never on the session's word.
 `mcp__bigger-is-better__release` takes a stored offer's id and passes the version asked for
 only where nobody can answer: the session start said nobody is at the prompt, or scope modes
 says asleep or away (scope modes not loaded reads as home and awake). A release is a pass of
