@@ -707,6 +707,13 @@ check_not "F7 with nothing about the ledger added" "pr-opening-refusals" "$err"
 check_not "F7 and no error of the write" "s a directory" "$err"
 check_eq "F7 and nothing on stdout" "" "$out"
 rmdir "$LEDGER" 2>/dev/null || true
+# The library that names the state folder gone: no line can be written, and the refusal is the same.
+cp "$DIR"/lib/*.sh "$DIR"/lib/*.py "$MISSING/lib/" 2>/dev/null; rm -f "$MISSING/lib/ai-review-common.sh"
+payload_of "$REPO" "gh pr create --head feat/sync --fill && gh pr create --head parked --fill" \
+  | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+check_eq "F7 with the state folder's library missing a refusal is still a refusal" "2" "$rc"
+check "F7 in its own words" "RECORD NOT READ: this command opens 2 pull requests" "$(cat "$ERR")"
+check_not "F7 with no error of the write added" "No such file" "$(cat "$ERR")"
 
 # ===========================================================================================
 # 5. The reader by itself: its exit code is the answer.

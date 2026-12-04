@@ -11,21 +11,27 @@
 # not apply (his second answer: "Review first for every change").
 #
 # TWO REVIEWS ARE READ, each from a record this hook does not write.
-#   The lessons review of the head (lib/pr-review.sh). `check --gate push` is asked exactly as the
-#     push gate asks it: exit 0 passes, exit 3 is a review not finished (one that did not exist is
-#     started). Exit 1 is two things, told apart by the record's status (the `outcome` verb):
-#     status ok is findings no push or merge has read; any other status is a review that did not
-#     finish as a review (too large, failed, timed out), which is neither of the two cases, so the
-#     pull request is not held for it and the hook says so. Findings are read where they always
-#     were, by a push presenting their key, so a refusal here sends the session to the push.
+#   The lessons review of the head (lib/pr-review.sh). `check --gate push` is the push gate's
+#     question, asked of the pull request's branch and head: exit 0 passes, exit 3 is a review not
+#     finished (one that did not exist is started). The push gate always names the base the review
+#     reads from; this hook names one only when the command does, with --base. Exit 1 is two
+#     things, told apart by the record's status (the `outcome` verb): status ok is findings no
+#     push or merge has read; any other status, one this hook has never met included, is a review
+#     that did not finish as a review (too large, failed, timed out), which is neither of the two
+#     cases, so the pull request is not held for it and the hook says so. Findings are read where
+#     they always were, by a push presenting their key from a folder standing on the branch, so a
+#     refusal here names that push.
 #   The review agents the session declared for the branch (lib/review-agents.py), from the
 #     session's own transcript. Nothing in an Agent call said which branch it reviews (measured on
 #     2026-12-03 over 14 days of one Mac's session records: 354 of 1,669 Agent calls had "review"
 #     in their description, builders of review work among them, and none named its branch in a
 #     field), so a reviewer's brief carries the line `REVIEWS BRANCH: <branch>` and the reader
-#     takes only that. Whether it has reported is read from the shapes measured the same day over
-#     1,643 Agent calls: 1,580 launched in the background, 48 ran in the foreground, 15 never
-#     launched, and 1,569 of the background ones had their task notification shown to the session.
+#     takes only that, read past the marks a model puts around it. An agent is held for only while
+#     it has not reported: FINDINGS UNREAD, for an agent, is a report queued and not yet shown to
+#     the session, and a report shown and not acted on holds nothing. Whether it has reported is
+#     read from the shapes measured the same day over 1,643 Agent calls: 1,580 launched in the
+#     background, 48 ran in the foreground, 15 never launched, and 1,569 of the background ones
+#     had their task notification shown to the session.
 #
 # WHICH BRANCH. The pull request's own, never the folder's: 587 of 618 recorded openings named it
 # with --head, most from a folder standing on another branch. --head is resolved in a checkout of
@@ -35,14 +41,21 @@
 # THE ANSWERS, each in its own words:
 #   STILL RUNNING      refused: a review has not finished
 #   FINDINGS UNREAD    refused: a review finished and what it found has not been read
-#   RECORD NOT READ    refused: this hook could not read what it judges by (the transcript, the
-#                      lessons review's files, which branch or repository the command names, or a
-#                      command opening more than one pull request). It never passes what it could
-#                      not judge, and never calls that one of the two cases.
-#   passed             everything else, in silence, unless a review ended without reporting
+#   RECORD NOT READ    refused: this hook could not read what it judges by (the transcript, which
+#                      must hold the call being judged; a brief holding the words REVIEWS BRANCH
+#                      on a line that names no one branch, while that agent has not reported; the
+#                      lessons review's files; which branch or repository the command names; a
+#                      command opening more than one pull request). It is never called one of the
+#                      two cases.
+#   passed             everything else, in silence, unless a review ended without reporting. A
+#                      gh pr create that only prints (--help, -h, --dry-run) opens nothing and
+#                      passes before any review is asked.
+# The two cases say what to do next. RECORD NOT READ says what could not be read, and the next
+# step where there is one.
 #
 # There is no override. A review agent that will never report (the session was restarted under it)
-# is ended with TaskStop and its id, which this hook reads as stopped.
+# is ended with a TaskStop naming its agent id, or the id of its Agent call where the record holds
+# no agent id for it, which this hook reads as stopped. Each refusal names the id to stop.
 
 set -uo pipefail
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
@@ -102,7 +115,8 @@ LEDGER_BYTES=2000000
 led_cases=""; led_repo=""; led_branch=""; led_head=""
 ledger_write() (
   set +eu
-  . "$HOOK_DIR/lib/ai-review-common.sh" || exit 0
+  # The state folder's one home. Without it no line is written, and the gate answers as it did.
+  . "$HOOK_DIR/lib/ai-review-common.sh" || true
   [ -n "${AR_STATE_DIR:-}" ] || exit 0
   file="$AR_STATE_DIR/pr-opening-refusals.tsv"
   max="${REVIEW_BEFORE_PR_LEDGER_BYTES:-$LEDGER_BYTES}"

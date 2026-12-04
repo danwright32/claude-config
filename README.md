@@ -3787,39 +3787,80 @@ an open pull request has two causes left: a failing check, or a base that moved.
 order (Dan, 2026-12-03: "Refuse"). It reads two reviews of the branch the pull request opens on,
 each from a record it does not write:
 
-- **The lessons review of the head.** It asks `lib/pr-review.sh check --gate push`, exactly as the
-  push gate does, then the read only `outcome` verb, which prints what the record holds (none,
-  running or finished; the finished review's status; seconds; deadline) and starts nothing. A
-  review that has not finished is STILL RUNNING, and one that did not exist is started. A finished
-  review whose findings no push or merge has read is FINDINGS UNREAD, shown with the findings and
-  their read key as the push gate words them. A review that ended as anything other than a review
-  (too large, failed, timed out) is neither case: the pull request is not held for it, the hook
+- **The lessons review of the head.** It asks `lib/pr-review.sh check --gate push`, the push
+  gate's question, of the pull request's branch and head, then the read only `outcome` verb, which
+  prints what the record holds (none, running or finished; the finished review's status; seconds;
+  deadline) and starts nothing. The push gate always names the base the review reads from (the
+  branch it is stacked on, else the default branch); this hook names one only when the command
+  does, with `--base`. A review that has not finished is STILL RUNNING, and one that did not exist
+  is started. A finished review whose findings no push or merge has read is FINDINGS UNREAD, shown
+  with the findings and their read key as the push gate words them, and with the push that reads
+  them: the push gate judges a push by its folder's own head, so the refusal names the folder
+  standing on the branch (`git -C <that folder> push origin HEAD:<branch>`), or says that none
+  does. A review that ended as anything other than a review (too large, failed, timed out, or a
+  status this hook has never met) is neither case: the pull request is not held for it, the hook
   says so, and the merge gate asks for it again.
 - **The review agents the session declared for the branch.** Nothing in an `Agent` call says which
   branch it reviews (over 14 days of one Mac's records, 354 of 1,669 calls had "review" in their
   description, builders of review work among them), so a reviewer's brief carries a line of its
   own, `REVIEWS BRANCH: <branch>`, and `lib/review-agents.py` reads only that, from the session's
-  own transcript. An agent with no result yet, or launched in the background with no notice shown,
-  is STILL RUNNING. One whose notice is queued and not yet shown to the session is FINDINGS UNREAD.
-  One that ran in the foreground, whose notice was shown, or that a `TaskStop` naming its id
-  stopped, holds nothing.
+  own transcript. The line is written by a model, so it is read past the marks one puts around it:
+  letter case, backticks, quotes, bold marks, a list or quote mark in front, a full stop after the
+  branch, `origin/` or `refs/heads/` in front of it. An agent with no result yet, or launched in
+  the background with no notice shown, is STILL RUNNING. One whose notice is queued and not yet
+  shown to the session is FINDINGS UNREAD, which for an agent means only that: a report shown and
+  not acted on holds nothing. One that ran in the foreground, whose notice was shown, or that a
+  `TaskStop` stopped, holds nothing. The stop names the agent's id, or the id of its `Agent` call,
+  which also ends a call the record holds no result for and a launch in a shape the reader does
+  not know. Each refusal names the id to stop.
 
 Which branch: the pull request's own, never the folder's. `--head` is resolved in a checkout of the
 repository the command names (`mt_review_checkout`, the merge gate's lookup), and with no `--head`
-the folder's branch is the one.
+the folder's branch is the one. A `gh pr create` that only prints (`--help`, `-h` or `--dry-run`
+standing as a flag of its own) opens nothing and passes before any review is asked or started. The
+same word standing where gh hands it to another flag as its value (`--title --help`), or switched
+off (`--dry-run=false`), is read as the opening it is.
 
 What it cannot read it refuses as RECORD NOT READ, never as one of the two cases: a payload naming
-no transcript, a transcript that cannot be opened or holds a declared review on a line that will
-not parse, a launch in a shape it does not know, a repository with no checkout on this Mac, a
-branch that checkout does not hold, two openings in one command, a library missing beside it. A
-refusal says what to do next in the command's own words, and there is no override: an agent that
-will never report, because the session was restarted under it, is ended with `TaskStop` and its
-id, which the hook then reads as stopped.
+no transcript or carrying no id for the call, a transcript that cannot be opened, that does not
+hold the call being judged (an empty file, or another session's record; a subagent's call is
+looked for in the agent's own record beside it, and a call not yet written is waited for, about a
+second and a half), or that holds a declared review on a line that will not parse, an agent not
+yet reported whose brief holds the words REVIEWS BRANCH on a line that names no one branch (words
+after the branch, the words inside a sentence, no colon), a launch in a shape it does not know, a
+repository with no checkout on this Mac, a branch that checkout does not hold, git missing, two
+openings in one command, a library missing beside it. With a library or both of jq and python3
+missing it refuses only a command whose own text holds gh as a word and then pr, so the command
+that repairs the install (`claude-sync pull`) is never refused. STILL RUNNING and FINDINGS UNREAD
+say what to do next in the command's own words; RECORD NOT READ says what could not be read, and
+the next step where there is one. There is no override: an agent that will never report, because
+the session was restarted under it, is ended with `TaskStop`, which the hook then reads as
+stopped.
+
+It leaves every other command at its first test, before any library is loaded: a payload that does
+not hold gh as a word of its own with pr after it. The letters alone would decide nothing, since
+every payload names the session's record, under a home folder whose name can hold gh, then a
+folder named projects.
+
+Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
+`pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
+(`STILL RUNNING`, `FINDINGS UNREAD`, `RECORD NOT READ`, two joined by a comma), the repository as
+GitHub names it, the branch, the head. No word of the command and no path. The line is written
+after the refusal is printed, in a shell of its own with every error dropped, so a write that
+fails changes neither the answer nor the exit. Past 2 MB the file is set aside as
+`pr-opening-refusals.tsv.1`, replacing the one before, and a new one begun, so the two together
+stay under 4 MB (a line is about 125 bytes, so each file holds about 16,000 refusals). A refusal
+made before the command could be read (the hook's time limit, a payload no reader takes) leaves
+Claude Code's words or the shared reader's, and a line only in the second case.
 
 What it does not see, by construction: a reviewer dispatched without the line, a reviewer a
 subagent dispatched (its call is in the subagent's transcript), a reviewer sent a later message
 after it reported, findings that were shown and not fixed, and the session's own reading of the
-diff, which has no running state. Tests: `payload/hooks/test-review-before-pr-gate.sh`.
+diff, which has no running state. Nor an opening the shared reader `ps_is_gh_pr_create` does not
+read as one, which no gate that reads an opening sees: gh or one of its words held in a variable
+or made by a command substitution, a backslash inside the word gh, `gh api` or curl writing to the
+pulls endpoint, `hub pull-request`, a script or another program that runs gh, a gh alias. Tests:
+`payload/hooks/test-review-before-pr-gate.sh`.
 
 How often it would have held on a Mac's own history is counted by
 `python3 -I tools/review-before-pr-count.py --days 14`, read only, printing counts under fixed
@@ -3832,7 +3873,9 @@ reviews the guard reads, which are zero by construction over history older than 
 an upper bound the agents with the word review in their description. For an agent still running at
 an opening it says whether it reported later, was stopped, or did neither by the end of the
 record, which is how an agent lost with a restarted session reads. The lessons review's state at a
-past opening is recorded nowhere and is not counted. Tests: `tools/test-review-before-pr-count.sh`.
+past opening is recorded nowhere and is not counted from records. What the guard itself refused
+once installed is counted from its ledger, by case and for both halves, and a Mac with no ledger
+is said to have none (`--ledger` names another file). Tests: `tools/test-review-before-pr-count.sh`.
 
 #### Scoring the review itself
 
