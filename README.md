@@ -3640,6 +3640,49 @@ rounds on one pull request (#804). It also starts with no MCP servers (`--strict
 `--mcp-config`), since a review of a diff calls none of them and loading every connected one cost
 startup on each review (#956).
 
+The reviewer reads and never runs (#4114). Its tools are Read, Grep and Glob and nothing else
+(`--tools Read,Grep,Glob`). With none named it had Claude Code's default set, a shell included,
+under the session's permission mode, and it ran what it was reading: of 1,365 reviews from
+2026-11-30 to 2026-12-03, 135 called a shell, 278 calls in all, among them one project's run script
+with a made up step name, this repository's suites and its push scanners. Of those 278 calls, 193
+began with grep, 25 with sed and 5 with ls, reading the three tools do. 17 began with git, and
+`git show <rev>:<path>` or `git diff` is reading the three tools cannot do: the reviewer now has
+the diff it is handed and the files as they stand, and no older version of a file. The first event of the reviewer's stream lists the tools it was offered. When any lies beyond
+the three, the runner stops the reviewer there, before its first answer, and the review ends as an
+error that names the tools and the Claude Code version (`extra_tools` in the stored review), so a
+Claude Code that stops honoring `--tools` is said by name and never reviewed past. Every stored
+review records what the reviewer was offered as `tools`, or `unmeasured` when its stream named
+none. The other headless runs the hooks start, the push judge and the findings harvest, are given
+no tool at all (`--tools ""`), and `hooks/test-headless-claude-config.sh` fails on any headless
+launch it finds whose own arguments name no tools, name one beyond the three, or name them in a
+value the scan cannot read in full. `--tools` takes a list, so one word among them that the scan
+cannot read (a variable, a substitution, a word after an array filled in more than one place) may
+be the one that names the shell, and the launch fails for it wherever among the tools it sits. No
+comment excuses a launch from that.
+
+Nor does any headless run load a project's settings (#4114). With no `--setting-sources` a
+headless run reads the `.claude/settings.json` and `settings.local.json` of the folder it starts
+in, which for the review is the checkout it reviews, and settings can name a program Claude Code
+runs itself and set its environment. Measured on Claude Code 2.1.336 (2026-12-04, a throwaway home
+and project, a local stand in for the model): a project's `apiKeyHelper` ran and its env block
+reached the process in a launch shaped like the review's, and `--setting-sources user` stopped
+both while the user's own settings still loaded. So the review, the findings harvest, the lesson
+tagger, claude-sync's model check and the review's option probe pass `--setting-sources user`, and
+the push judge, which runs from an empty folder and wants no settings at all, passes
+`--setting-sources ""` with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` keeping the rules out. The same
+scan fails on a launch that gives no `--setting-sources`, names `project` or `local` in it, or
+gives it a value the scan cannot read. The Grep tool was measured passing ripgrep no config file
+(a `RIPGREP_CONFIG_PATH` whose `--pre` script runs under plain ripgrep never ran under Grep).
+
+What the scan does not see. It reads the list or command as written: an argv extended after it is
+built (`+ ["Bash"]`, `.append`, `.insert`, a shell `args[3]=Bash`, a launch through `xargs`) is
+read as the literal shows it, and only the review has a stop at run time for tools it was not
+meant to have. It finds launches by the shapes it knows, so a shell array written across lines, a
+wrapper function, a `shell=True` string, `shlex.split`, or a claude found through `shutil.which`
+or a path variable is not found at all. And it reads `payload/`, `tools/` and `claude-sync`: the
+engine suites under `tests/` start claude in a scratch home and a scratch project they make
+themselves, mostly with `--setting-sources project`, and are not held to it.
+
 A branch over the cap first leaves out the files proven to need no reading (claude-config#583): a
 file `.gitattributes` marks generated at both the base and the head (so a branch cannot excuse its
 own file by adding the mark), a data file (json, csv, xml, txt and the like) under a `fixtures`
