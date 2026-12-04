@@ -3,8 +3,9 @@
 # 1h, a pull writes it into settings.json, and nothing else about the cache can travel that way
 # (claude-config#4409).
 #
-# WHY. Claude Code keeps the main conversation on the 1 hour cache only inside the plan's included
-# usage, and drops to 5 minutes on usage credits unless promptCacheTtl (or the variable
+# WHY. Claude Code's prompt caching page (read 2026-12-04, not measured here) says the main
+# conversation stays on the 1 hour cache only inside the plan's included usage, and drops to
+# 5 minutes on usage credits unless promptCacheTtl (or the variable
 # CLAUDE_CODE_PROMPT_CACHE_TTL) asks for 1h. A session paused for more than 5 minutes then pays to
 # write its whole conversation again. A variable on a headless launch ranks above the setting, so
 # launches that set 5m keep it; Claude Code older than 2.1.242 ignores the key.

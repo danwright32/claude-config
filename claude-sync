@@ -7061,7 +7061,8 @@ write_settings_extras(){
   [ "$shared" = '{}' ] && [ -z "$want_sl" ] && [ "$sl_state" != unreadable ] && return 0
   # Every leaf by its path. Not paths(scalars): that keeps a path only where the filter's OUTPUT is
   # truthy, and for a false leaf the output is false, so a setting turned off went unnamed.
-  # A null leaf is a removal (only env carries one, #2949), so it is named as removed, never as written.
+  # A null leaf is a removal (a variable under env, #2949, or promptCacheTtl, #4409), so it is named
+  # as removed, never as written.
   # A list is one setting (claudeMdExcludes, #3635), named once rather than element by element.
   names="$(jq -r '. as $s | [paths(type | . != "object") as $p | select($p | any(type == "number") | not) |($p | map(tostring) | join(".")) + (if ($s | getpath($p)) == null then " removed" else "" end)] | join(", ")' <<< "$shared" 2>/dev/null || true)"
   tmp="$(scratch_file)"
