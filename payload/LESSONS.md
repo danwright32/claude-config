@@ -3320,6 +3320,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L886. An alert that decides whether a post is new by comparing its text must ignore every per occurrence id (a request id, trace id or hash), not only digits, or each occurrence reads as new and the repeat limit never holds.**
+  (slate#5648, 2026-12-04)
+  NO CHECK: each project's alert sender differs, so the Slate test is filed in #5648
+  SHORT: An alert deduped by its text must ignore per occurrence ids (request id, trace id, hash), not just digits, or every occurrence posts as new.
+
 - **L885. An alert cleared by one clean check posts afresh each time a fault comes and goes, so clear only after a quiet period longer than the firing window.**
   (bidspoke#4422, 2026-12-04)
   NO CHECK: the quiet period is a judgment about each alert, which no scan can read from code
