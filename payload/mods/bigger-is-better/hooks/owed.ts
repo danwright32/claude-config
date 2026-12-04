@@ -558,7 +558,7 @@ async function scopeSays($: EngineInterface, what: 'isAsleep' | 'isAway'): Promi
  * The session start's interactive flag is read before scope modes, and asleep before away. Scope
  * modes not loaded, or failing, reads as home and awake.
  */
-async function absence($: EngineInterface): Promise<{ absent: Absent | null; read: string; headless: boolean | null }> {
+export async function absence($: EngineInterface): Promise<{ absent: Absent | null; read: string; headless: boolean | null }> {
   const headless = await headlessOf($)
   if (headless === true) return { absent: 'headless', read: "the session start's interactive flag", headless }
   const asleep = await scopeSays($, 'isAsleep')
