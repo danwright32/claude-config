@@ -4053,11 +4053,11 @@ measured on 2026-12-04 over 14 days of one Mac's records:
   at its first closing tag, and a notice quoted after that point is read as a notice of its own:
   a stop's notice of a running reviewer quoted there passes the opening. Reading such a block to
   the line's end instead would make a real notice after it on the same line a notice for nobody,
-  which the suite pins as read. Measured: of 3,939 lines the reader takes for a followed call,
+  which the suite pins as read. Measured on 2026-12-04: of 3,939 lines the reader takes for a followed call,
   each holds one opening tag in its own text, so no quoted block was met.
 - **A block with no summary and no result.** Its tool use id and status are the ones before its
   summary or result, which for such a block is the whole block, so a call's id written in its
-  words after the status is read as the block's own. Measured: all 8,677 queued notices that
+  words after the status is read as the block's own. Measured on 2026-12-04: all 8,677 queued notices that
   name a task hold a summary or a result.
 
 Tests: `payload/hooks/test-review-before-pr-gate.sh`.
