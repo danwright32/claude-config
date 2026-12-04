@@ -1451,7 +1451,7 @@ PY
   }
   work="$(counted_work "$DIR/slack_drafts_only_gate.py")"
   check "claude-sync is read once in a run, and sh_binds answers as it did (#2784)" "$work"
-  # A busy machine can leave the gate too few of its 11 seconds to judge the line, and the count must
+  # A busy machine can leave the gate's BUDGET_SECONDS too few to judge the line, and the count must
   # hold there too, so it is seen on a copy whose seconds are far too few (#4054).
   few="$T/few-seconds"
   mkdir -p "$few" && cp -R "$DIR/lib" "$few/lib" \
