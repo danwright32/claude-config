@@ -3809,7 +3809,9 @@ each from a record it does not write:
   so it is read past the marks one puts around it: letter case (where the colon is there),
   backticks, quotes, bold marks, a list, quote or heading mark in front, a full stop after the
   branch, `origin/` or `refs/heads/` in front of it, and a near form of the label's first word
-  (`REVIEW BRANCH`, `REVIEWING BRANCH`, `REVIEWS_BRANCH`). The words anywhere else in a line are
+  (`REVIEW BRANCH`, `REVIEWING BRANCH`, `REVIEWS_BRANCH`). A name that carries a mark (an opening
+  bracket before it; a comma, semicolon, colon, exclamation mark or closing bracket after it) is
+  read as written and also with the mark taken off. The words anywhere else in a line are
   prose about the line, or ordinary English, and are not read, and neither is a line that begins
   with them in ordinary letters with no colon after them (`Review branch feat/x against main and
   report.` is a sentence), with one exception that can only ever hold one branch: `REVIEWS BRANCH` in capitals, a colon and a name inside a sentence is read as a review

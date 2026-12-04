@@ -446,6 +446,16 @@ REVIEW BRANCH: feat/sync
 REVIEWING BRANCH: feat/sync
 REVIEWS_BRANCH: feat/sync
 - **Review branch:** feat/sync
+REVIEWS BRANCH: feat/sync,
+REVIEWS BRANCH: feat/sync;
+REVIEWS BRANCH: feat/sync:
+REVIEWS BRANCH: feat/sync!
+REVIEWS BRANCH: feat/sync)
+REVIEWS BRANCH: feat/sync]
+REVIEWS BRANCH: (feat/sync)
+REVIEWS BRANCH: 'feat/sync',
+REVIEWS BRANCH: "feat/sync";
+REVIEWS BRANCH: (`feat/sync`).
 SPELLED
 new_tx; review_line toolu_R1 '**REVIEWS BRANCH:** `origin/fix/other`.'; tx launched "$TX" toolu_R1
 fire "$REPO" "$CREATE"
@@ -455,6 +465,16 @@ check_eq "F2 a near spelling that names another branch does not hold this one" "
 # (0 nothing holds, 3 a review holds, 4 the record could not be read).
 reads(){ judged="$(python3 "$AGENTS" judge --transcript "$TX" --branch "$1")"; jrc=$?; }
 vague_brief(){ new_tx; tx agent "$TX" toolu_U1 "Look over the sync fix" "Read the rules first." "$@"; tx launched "$TX" toolu_U1; }
+
+# A name on the label's line that carries a mark is read as written and with the mark taken off,
+# since one name too many only holds: neither reading holds any other branch.
+vague_brief "REVIEWS BRANCH: feat/sync)"
+reads "feat/sync)"
+check_eq "a name with a mark after it is still read as written" "3" "$jrc"
+reads feat/sync
+check_eq "and with the mark taken off" "3" "$jrc"
+reads other/x
+check_eq "and holds no other branch" "0" "$jrc"
 
 # N1. A line that BEGINS with the label and names no one branch is an attempt at the line that
 # cannot be read: the brief may be a review of this branch, so it is never read as no review. It

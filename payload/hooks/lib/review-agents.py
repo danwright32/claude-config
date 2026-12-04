@@ -22,7 +22,9 @@ How a brief's lines are read:
     puts around it: letter case (with a colon), backticks, quotes, bold marks, a list, quote or
     heading mark in front, a full stop after the branch, `origin/` or `refs/heads/` in front of
     it, and a near form of the label's first word (REVIEW BRANCH, REVIEWING BRANCH,
-    REVIEWS_BRANCH).
+    REVIEWS_BRANCH). A name that carries a mark (an opening bracket before it; a comma,
+    semicolon, colon, exclamation mark or closing bracket after it) is read as written and also
+    with the mark taken off, since one name too many only holds.
   An attempt that names one branch declares a review of it. One that names none or more than one
     (words after the branch, a placeholder in angle brackets, capitals and no colon) cannot be
     read as a review of any branch or of none, so while that agent has not reported the record is
@@ -183,11 +185,14 @@ def declared(prompt):
         text = FRONT.sub("", MARKS.sub("", line).strip()).strip().strip("_").strip()
         if ATTEMPT.match(text):
             found = LABEL.match(text)
-            value = found.group(1).rstrip(".") if found else ""
-            if not value.strip("_") or NOT_A_BRANCH.search(value):
+            value = found.group(1) if found else ""
+            # The name as written, and with the marks a sentence puts around a name taken off.
+            read = [v for v in {value.rstrip("."), value.lstrip("(").rstrip(".,;:!)]")}
+                    if v.strip("_") and not NOT_A_BRANCH.search(v)]
+            if not read:
                 unclear += 1
-            else:
-                keep(value)
+            for v in read:
+                keep(v)
             continue
         for found in INSIDE.finditer(text):
             value = found.group(1).lstrip("(").rstrip(".,;:!)]")
