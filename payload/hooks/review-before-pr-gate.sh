@@ -47,6 +47,7 @@
 #                      must hold the call being judged; a brief with a line that BEGINS with the
 #                      label and names no one branch, while that agent has not reported (the
 #                      words anywhere else in a line are prose and are not read); the
+#                      folder the call runs in, where the payload names none; the
 #                      lessons review's files; which branch or repository the command names; a
 #                      command opening more than one pull request). It is never called one of the
 #                      two cases.
@@ -262,6 +263,10 @@ creates="$PO_CREATES"; repo_flag="$PO_REPO"; head_flag="$PO_HEAD"; base_flag="$P
 [ "$creates" -ge 1 ] || exit 0
 [ "$creates" -le 1 ] \
   || not_read "this command opens $creates pull requests, and each is judged against its own branch's reviews. Open one pull request per command."
+# Claude Code sends the folder a call runs in. With none, every lookup below would fall back to
+# the folder this hook's own process stands in, and judge that folder's branch.
+[ -n "$cwd" ] \
+  || not_read "the hook payload names no folder for this call (its cwd is empty or missing), so the folder this pull request opens from, and with it the branch, could not be read. What to do next: run the command again as it is. If this refusal comes back, report it to Dan with these words: the gate was handed a call with no folder, so it cannot say which branch the pull request opens on, and the pull request stays unopened until it can."
 
 command -v git >/dev/null 2>&1 \
   || not_read "git is not on PATH, so the branch this pull request opens on could not be read. Put git on PATH, then run this gh pr create again."

@@ -978,6 +978,22 @@ fire "$REPO" "$CREATE" -
 check_eq "R5 a payload naming no transcript refuses the opening" "2" "$rc"
 check "R5 saying so" "RECORD NOT READ: the hook payload names no transcript" "$err"
 
+# A payload with an empty folder, or none, is not judged in the folder this hook's own process
+# stands in, which is what every lookup would fall back to. Asked from a folder that is no
+# checkout, so nothing of this repository is read where the refusal is not there.
+running_review
+pushd "$WORKDIR" >/dev/null || exit 1
+fire "" "$CREATE"
+check_eq "F8 a payload with an empty folder refuses the opening" "2" "$rc"
+check "F8 as a record not read, saying which" "RECORD NOT READ: the hook payload names no folder" "$err"
+check "F8 with the next step" "run the command again as it is" "$err"
+PAYLOAD_NO_CWD=1 fire "$REPO" "$CREATE"
+check_eq "F8 a payload with no folder at all refuses the opening" "2" "$rc"
+check "F8 in the same words" "RECORD NOT READ: the hook payload names no folder" "$err"
+PAYLOAD_NO_CWD=1 fire "$REPO" "git status"
+check_eq "F8 a command that opens nothing passes with no folder" "0" "$rc"
+popd >/dev/null || exit 1
+
 new_tx; review_of toolu_R1; tx odd "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "R5 a declared review whose launch is in a shape the gate does not know refuses" "2" "$rc"

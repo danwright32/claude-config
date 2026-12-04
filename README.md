@@ -3874,7 +3874,9 @@ value or in a cluster (`--dry-run=true`, `-dh`), after a bare `--`, or in a call
 the shell expands first (`$X --dry-run`), is read as an opening, the reading that holds more.
 
 What it cannot read it refuses as RECORD NOT READ, never as one of the two cases: a payload naming
-no transcript or carrying no id for the call, a transcript that cannot be opened, that does not
+no transcript or carrying no id for the call, an opening whose payload names no folder (an empty
+one or none, which would otherwise be judged in the folder the hook's own process stands in), a
+transcript that cannot be opened, that does not
 hold the call being judged (an empty file, or another session's record; a subagent's call is
 looked for in the agent's own record beside it, and a call not yet written is waited for, about a
 second and a half), or that holds a declared review on a line that will not parse, an agent not
