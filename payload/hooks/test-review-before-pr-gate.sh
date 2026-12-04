@@ -909,6 +909,19 @@ for c in 'gh issue list' 'git status' "$HOME_SHAPE/claude-config-sync/claude-syn
 done
 check_eq "and no lessons review was started for any of them" "$calls_before" "$(calls)"
 cp "$DIR"/lib/*.py "$MISSING/lib/"
+# A payload no reader takes as a call, which names gh and then pr: refused in the shared reader's
+# words, naming the word it found as that word is written, and with a next step.
+printf 'not a hook payload: gh pr create --fill' | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
+check_eq "a payload that is not a call and names gh then pr is refused" "2" "$rc"
+check "in the shared reader's words" "could not read its hook payload as a call" "$(cat "$ERR")"
+check "naming gh as the word it found" "the payload names gh, so whether this command is an opening of a pull request could not be checked" "$(cat "$ERR")"
+check_not "never as two words run together" "ghpr" "$(cat "$ERR")"
+check "and saying what to do next" "What to do next: run the command again as it is." "$(cat "$ERR")"
+printf 'not a hook payload: GH pr create --fill' | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
+check_eq "the same with gh in capitals" "2" "$rc"
+check "naming the word as it was written" "the payload names GH, so" "$(cat "$ERR")"
+printf 'not a hook payload: echo hello' | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
+check_eq "a payload that is not a call and names no gh passes" "0" "$rc"
 # N7. A branch written as something the shell expands is read as written, so the next step is to
 # write its name out, never a fetch of the unexpanded word.
 new_tx

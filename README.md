@@ -3902,7 +3902,8 @@ write that fails or hangs changes neither the answer nor the exit. Past 2 MB the
 `pr-opening-refusals.tsv.1`, replacing the one before, and a new one begun, so the two together
 stay under 4 MB (a line is about 125 bytes, so each file holds about 16,000 refusals). A refusal
 made before the command could be read (the hook's time limit, a payload no reader takes) leaves
-Claude Code's words or the shared reader's, and a line only in the second case.
+Claude Code's words, or the shared reader's with this guard's next step after them, and a line
+only in the second case.
 
 What it does not see: a reviewer dispatched without the line, a reviewer a subagent dispatched
 (its call is in the subagent's transcript), findings that were shown and not fixed, and the

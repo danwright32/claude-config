@@ -214,7 +214,13 @@ if ! parsed="$(ps_parse_payload "$payload" segmented)"; then
   # filter: the letters alone are in every payload.
   names_gh_pr "$(ps_payload_text "$payload")" || exit 0
   led_cases="RECORD NOT READ"; ledger_bounded 2>/dev/null
-  ps_unparsed_refuse "$payload" review-before-pr-gate.sh - "an opening of a pull request" '*gh*pr*' '*GH*pr*' '*Gh*pr*' '*gH*pr*'
+  # The shared refusal prints the pattern that matched with its stars taken off, as the word the
+  # payload names, so each pattern is gh alone in one spelling: pr after it was found just above.
+  # It exits, so it runs in a shell of its own and the next step is added to what it said.
+  ( ps_unparsed_refuse "$payload" review-before-pr-gate.sh - "an opening of a pull request" '*gh*' '*GH*' '*Gh*' '*gH*' ); unparsed_rc=$?
+  [ "$unparsed_rc" -eq 2 ] || exit "$unparsed_rc"
+  printf '%s\n' "What to do next: run the command again as it is. If this refusal comes back, report it to Dan with these words: the gate could not read the call it was handed, so it cannot say whether a review of the branch is still running, and the pull request stays unopened until it can." >&2
+  exit 2
 fi
 # The command and the folder, either side of the first separator, from one match: taking them by
 # removing a suffix and a prefix is done by bash 3.2 in the square of the text's size (36.7 s at
