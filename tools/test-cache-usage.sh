@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for tools/cache-usage.py: prompt cache hit rate per main session and per subagent, and each
 # subagent's first request cache write (the startup cost of the always loaded rules) against the size
-# of those rules (claude-config#1503). Every fixture line is invented and carries usage fields only.
+# of those rules (claude-config#1503), and cost by kind of session (claude-config#4408). Every
+# fixture line is invented: usage fields, and for #4408 request, shape, blob and prompt records.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
@@ -266,11 +267,15 @@ write(os.path.join(sub, "agent-s2.jsonl"), [
     asst("k1", "msg_s2", "2026-10-20T14:06:02Z", u(7, 0, 0, 0, 1), side=True, agent="s2"),
 ])
 meta("agent-s2", "zebra-orchard-auditor")
-# Subagent s3, a built in type, known as built in from its querySource.
+# Subagent s3, a built in type, known as built in from its querySource. Its second request keeps
+# the tool names but changes a tool's description, which is still a change to the tool list.
 write(os.path.join(sub, "agent-s3.jsonl"), [
     shape("k1", "E1", "2026-10-20T14:07:00Z", ["e" * 40], [("Read", 10)], agent="s3"),
     req("k1", "re1", "2026-10-20T14:07:00Z", "E1", [], qs="agent:builtin:Explore", agent="s3"),
     asst("k1", "msg_s3", "2026-10-20T14:07:02Z", u(1, 0, 400, 0, 1), side=True, agent="s3"),
+    shape("k1", "E2", "2026-10-20T14:07:10Z", ["e" * 40], [("Read", 12)], agent="s3"),
+    req("k1", "re2", "2026-10-20T14:07:10Z", "E2", [], qs="agent:builtin:Explore", agent="s3"),
+    asst("k1", "msg_s3b", "2026-10-20T14:07:12Z", u(1, 400, 0, 0, 1), side=True, agent="s3"),
 ])
 meta("agent-s3", "Explore")
 PY
@@ -285,8 +290,10 @@ check "the split by token type, in tokens and in units" \
   $'input=28\twrite_5m=2500\twrite_1h=1200\tread=1100\toutput=53\tunits_input=28\tunits_write_5m=3125\tunits_write_1h=2400\tunits_read=110\tunits_output=265' "$out"
 check "a headless session is its own kind" $'WEIGHTED\tkind=sdk-cli\ttranscripts=1\trequests=1\tprompts=1\tunits=1011' "$out"
 check "each subagent type is its own kind" $'WEIGHTED\tkind=subagent:builder\ttranscripts=1\trequests=2\tprompts=1\tunits=1989' "$out"
-check "a subagent type is read from its meta file" $'WEIGHTED\tkind=subagent:Explore\ttranscripts=1\trequests=1' "$out"
-check "every kind together" $'WEIGHTED\tkind=all\ttranscripts=5\trequests=9' "$out"
+check "a subagent type is read from its meta file" $'WEIGHTED\tkind=subagent:Explore\ttranscripts=1\trequests=2' "$out"
+check "every kind together counts a prompt its subagents share once" $'WEIGHTED\tkind=all\ttranscripts=5\trequests=10\tprompts=3' "$out"
+check "a tool description change with the same names is a tool list change" \
+  $'LOSS\tkind=subagent:Explore\tchange=tools\tpairs=1' "$out"
 check "one row per day, in Eastern time" $'DAY\tday=2026-10-20\tkind=sdk-cli\trequests=1\tunits=1011' "$out"
 absent "a day is never the UTC date" $'DAY\tday=2026-10-21' "$out"
 check "1 hour writes by kind, and those never read again within the hour" \

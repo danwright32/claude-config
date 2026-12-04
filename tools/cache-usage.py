@@ -3,8 +3,10 @@
 
     python3 tools/cache-usage.py [--days 7] [--now ISO] [--root ~/.claude/projects]
                                  [--rules ~/.claude/CLAUDE.md] [--summary]
+                                 [--post] [--agents ~/.claude/agents]
 
-Reads ONLY the usage fields of each assistant message, never its content (transcripts hold private
+Reads the usage fields of each assistant message, and from the request records only sizes, digests,
+names of tools, models, cache lengths and prompt ids; it prints no content (transcripts hold private
 work, L222). Measured on Claude Code 2.1.309, 2026-10-23:
 
 - A main session is `<root>/<project>/<session>.jsonl`; its lines carry `isSidechain: false`.
@@ -37,7 +39,7 @@ COST BY KIND OF SESSION (claude-config#4408). A kind is a main session's `entryp
 interactive, `sdk-cli` headless) or `subagent:<agentType>` from the meta file. Rows, before
 MALFORMED:
 - WEIGHTED per kind and for all: weighted units (input 1, 5 minute write 1.25, 1 hour write 2,
-  read 0.1, output 5), requests, prompts (distinct `promptId` of a transcript's user lines), units
+  read 0.1, output 5), requests, prompts (distinct `promptId` of the user lines, per session), units
   per request, per prompt and per session, and the split by token type. A write with no
   `cache_creation` split is weighed as five minute and shown as write_unsplit. DAY: one per day in
   Eastern time and kind.
@@ -207,7 +209,7 @@ def read_transcript(path, since, until, counters):
                 continue
             if kind == "user":
                 if in_window and not d.get("isCompactSummary") and isinstance(d.get("promptId"), str):
-                    prompts.add(d["promptId"])
+                    prompts.add((d.get("sessionId"), d["promptId"]))
                 continue
             if kind != "assistant":
                 continue
@@ -246,7 +248,7 @@ def read_transcript(path, since, until, counters):
         "no_usage": no_usage, "any_usage": any_usage, "first": first,
         "compactions": compactions, "events": events,
         "info": [info[k] for k in order], "shapes": shapes, "blobs": blobs, "first_req": first_req,
-        "query_source": query_source, "has_req": has_req, "prompts": len(prompts),
+        "query_source": query_source, "has_req": has_req, "prompts": prompts,
     }
 
 
@@ -263,17 +265,18 @@ def request_record(d, ts):
 
 
 def shape_sizes(shape):
-    """Sizes of a request's system blocks and tools, a digest of each list, and the tool names."""
+    """Sizes of a request's system blocks and tools, and a digest of each list."""
     shape = shape if isinstance(shape, dict) else {}
     system = [b for b in shape.get("system") or [] if isinstance(b, dict)]
     tools = [t for t in shape.get("tools") or [] if isinstance(t, dict)]
     texts = [b.get("text") if isinstance(b.get("text"), str) else json.dumps(b) for b in system]
     names = [t.get("name") if isinstance(t.get("name"), str) else "" for t in tools]
+    tool_json = [json.dumps(t, sort_keys=True) for t in tools]
     return {
         "system": [len(t) for t in texts],
         "system_digest": hashlib.sha256("\0".join(texts).encode("utf-8", "replace")).hexdigest(),
         "tools": [(n, len(json.dumps(t))) for n, t in zip(names, tools)],
-        "tool_names": tuple(names),
+        "tools_digest": hashlib.sha256("\0".join(tool_json).encode("utf-8", "replace")).hexdigest(),
     }
 
 
@@ -413,10 +416,12 @@ def changes(rec, i):
         if sa is None or sb is None:
             found.append("shape")
         else:
-            if sa["tool_names"] != sb["tool_names"]:
+            if sa["tools_digest"] != sb["tools_digest"]:
                 found.append("tools")
             if sa["system_digest"] != sb["system_digest"]:
                 found.append("system")
+            if sa["tools_digest"] == sb["tools_digest"] and sa["system_digest"] == sb["system_digest"]:
+                found.append("shape")
     found.sort(key=CHANGES.index)
     return found or ["nothing"]
 
@@ -510,7 +515,9 @@ def kind_rows(recs, until, post, keyf):
                 unsplit += extra
                 units += units_of(u)
                 requests += 1
-        prompts = sum(r["prompts"] for r in group)
+        # A subagent's lines carry the prompt id of the parent turn that started it, so a prompt is
+        # counted once per session however many of its transcripts saw it.
+        prompts = len(set().union(*[r["prompts"] for r in group]))
         out.append("WEIGHTED\tkind=%s\ttranscripts=%d\trequests=%d\tprompts=%d\tunits=%.0f\tunits_per_request=%s"
                    "\tunits_per_prompt=%s\tunits_per_session=%s\t%s\t%s\twrite_unsplit=%d"
                    % (name, len(group), requests, prompts, units, per(units, requests), per(units, prompts),
