@@ -519,9 +519,10 @@ for spelled in "REVIEWS BRANCH: [[feat/sync]]" "REVIEWS BRANCH: [origin/feat/syn
   reads other/x
   check_eq "and holds no other branch: [$spelled]" "0" "$jrc"
 done
-# With the marks around it taken off, a name that still holds a bracket or a comma is a link or a
-# list, and the line's own placeholder word inside brackets is the line left unfilled. Neither
-# names one branch, so the line is an attempt that cannot be read, whatever branch is asked about.
+# A name with a bracket in front that, with the marks around it taken off, still holds a bracket
+# or a comma is a link or a list, and the line's own placeholder word inside brackets is the line
+# left unfilled. Neither names one branch, so the line is an attempt that cannot be read, whatever
+# branch is asked about.
 while IFS= read -r spelled; do
   [ -n "$spelled" ] || continue
   vague_brief "$spelled"
@@ -534,13 +535,41 @@ REVIEWS BRANCH: [feat/sync](../tree/feat/sync)
 REVIEWS BRANCH: [feat/sync]()
 REVIEWS BRANCH: [feat/sync,feat/other]
 REVIEWS BRANCH: (feat/sync,feat/other)
-REVIEWS BRANCH: feat/sync,feat/other
 REVIEWS BRANCH: [branch]
 REVIEWS BRANCH: [BRANCH]
 REVIEWS BRANCH: [branch-name]
 REVIEWS BRANCH: (branch)
 REVIEWS BRANCH: [`branch_name`].
 NO_ONE_BRANCH
+# A bare name, with no bracket in front, that holds a comma or a bracket inside may be one branch
+# (git takes feat/a,b, fix/x(y) and rel]1 as names) or names run together. It is read as a review
+# of every name that stands whole in it, and it makes the brief unclear for no other branch.
+while IFS='|' read -r spelled held; do
+  [ -n "$spelled" ] || continue
+  vague_brief "$spelled"
+  for name in $held; do
+    reads "$name"
+    check_eq "a bare name with a comma or a bracket inside holds the opening of a name that stands whole in it: [$spelled] for $name" "3" "$jrc"
+    check "as a review still running, not a record not read: [$spelled] for $name" "running" "$judged"
+  done
+  reads other/x
+  check_eq "and holds no other branch: [$spelled]" "0" "$jrc"
+done <<'BARE_NAMES'
+REVIEWS BRANCH: feat/a,b|feat/a,b feat/a b
+REVIEWS BRANCH: fix/x(y)|fix/x(y) fix/x
+REVIEWS BRANCH: rel]1|rel]1 rel
+REVIEWS BRANCH: feat/sync,feat/other|feat/sync feat/other feat/sync,feat/other
+REVIEWS BRANCH: feat/a,b,feat/sync.|feat/a,b feat/sync
+REVIEWS BRANCH: feat/sync(0123abc)|feat/sync
+This agent REVIEWS BRANCH: feat/sync,feat/other.|feat/sync feat/other
+BARE_NAMES
+vague_brief "REVIEWS BRANCH: a,b,c,d,e,f,g,h,i,j"
+reads other/x
+check_eq "a bare value with more commas than the reader makes names from names no one branch, and is unreadable for any" "4" "$jrc"
+vague_brief "REVIEWS BRANCH: feat/sync,feat/other"
+fire "$REPO" "$CREATE"
+check_eq "two names joined by a comma with no bracket in front hold the opening of the first" "2" "$rc"
+check "as a review still running" "STILL RUNNING: the review agent" "$err"
 vague_brief "Your brief carries REVIEWS BRANCH: [branch] on a line of its own."
 reads feat/sync
 check_eq "the placeholder in brackets inside a sentence makes no brief unreadable" "0" "$jrc"

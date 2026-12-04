@@ -25,19 +25,25 @@ How a brief's lines are read:
     REVIEWS_BRANCH). A name that carries a mark (an opening bracket before it, round or square;
     a comma, semicolon, colon, exclamation mark or closing bracket after it) is read as written
     and also with the mark taken off, since one name too many only holds. The reading with the
-    marks off says whether the line names one branch: a bracket or a comma still inside it is a
-    link or a list, and the word branch (or branch-name) inside brackets is the line left
-    unfilled, a model having changed the brackets of <branch> and kept the word.
+    marks off says whether the line names one branch. Behind a bracket in front, a bracket or a
+    comma still inside it is a link or a list, and the word branch (or branch-name) inside
+    brackets is the line left unfilled, a model having changed the brackets of <branch> and kept
+    the word. With no bracket in front, a comma or a bracket inside may be part of a branch's own
+    name (git takes feat/a,b, fix/x(y) and rel]1 as names) or stand between names, and the line
+    cannot say which. So it is read as a review of every name that stands whole in it, from its
+    start or just after such a mark to its end or just before one: the whole value, and each
+    name of feat/x,feat/y. It is unclear for no other branch. A value with more than 8 such marks
+    is not read that way, and names no one branch.
   An attempt that names one branch declares a review of it. One that names none or more than one
     (words after the branch, a placeholder in angle brackets or the word branch in round or
-    square ones, a link, two names joined by a comma, capitals and no colon) cannot be
-    read as a review of any branch or of none, so while that agent has not reported the record is
-    unreadable, whatever branch is asked about.
+    square ones, a link or two names joined by a comma behind a bracket, capitals and no colon)
+    cannot be read as a review of any branch or of none, so while that agent has not reported the
+    record is unreadable, whatever branch is asked about.
   The words anywhere else in a line are prose about the line, or ordinary English, and are not
     read, and neither are they at a line's start with no colon after them and not in capitals
-    ("Review branch feat/x against main and report." is a sentence). One exception, which can only ever hold one branch: REVIEWS BRANCH in capitals, a colon
-    and a name, inside a sentence, is read as a review of that name. It never makes a brief
-    unreadable.
+    ("Review branch feat/x against main and report." is a sentence). One exception, which holds no branch but the ones it names: REVIEWS BRANCH in capitals, a colon
+    and a name, inside a sentence, is read as a review of that name, and of every name that
+    stands whole in it where it holds a comma or a bracket. It never makes a brief unreadable.
 
 What each followed call is read as, from the shapes Claude Code writes:
   a result marked is_error                         never launched, ignored
@@ -172,9 +178,12 @@ LABEL = re.compile(r"(?i)^(?:reviews?|reviewing)[ \t_]+branch[ \t_]*:(?:[ \t]|__
 INSIDE = re.compile(r"(?<![A-Za-z0-9])REVIEWS[ \t_]+BRANCH[ \t_]*:[ \t_]*(\S+)")
 # What a branch's name cannot hold, with < and >, which a brief quoting the line's pattern does.
 NOT_A_BRANCH = re.compile(r"[\s<>~^:?*\[\\]")
-# What a name read with its marks taken off must not still hold: a bracket or a comma left inside
-# it says the value was a link or a list, which names no one branch.
+# A bracket or a comma left inside a name read with its marks taken off. Behind a bracket in
+# front it says the value was a link or a list, which names no one branch. With none in front the
+# value is read as every name that stands whole in it, while it holds no more of them than
+# MOST_MARKS, which bounds how many names one line can make.
 LEFT_INSIDE = re.compile(r"[\]\(\),]")
+MOST_MARKS = 8
 # The line's own placeholder word, which inside brackets is the line left unfilled.
 PLACEHOLDER = re.compile(r"(?i)^branch(?:[-_]?name)?$")
 REMOTE_FRONTS = ("refs/heads/", "refs/remotes/origin/", "remotes/origin/", "origin/")
@@ -259,6 +268,15 @@ def notices_in(text):
         at = end
 
 
+def standing(value):
+    """Every name that stands whole in a value that holds a comma or a bracket: from the value's
+    start or just after one of those marks, to its end or just before one. For feat/x,feat/y that
+    is each of the two and the whole, which git takes as one branch's name."""
+    marks = list(LEFT_INSIDE.finditer(value))
+    starts, ends = [0] + [m.end() for m in marks], [m.start() for m in marks] + [len(value)]
+    return {value[a:b] for a in starts for b in ends if a < b}
+
+
 def declared(prompt):
     """What a brief says of the branch it reviews: (names, unclear).
 
@@ -288,18 +306,22 @@ def declared(prompt):
             # The name as written, and with the marks a sentence puts around a name taken off. The
             # second reading is the one that says whether the line names one branch.
             written, bare = value.rstrip("."), value.lstrip("([").rstrip(".,;:!)]")
-            one = bool(bare.strip("_")) and not NOT_A_BRANCH.search(bare) and not LEFT_INSIDE.search(bare) \
+            # With no bracket in front, a comma or a bracket inside is part of a branch's own
+            # name or stands between names, and both readings are kept.
+            run = value[:1] not in ("(", "[") and 0 < len(LEFT_INSIDE.findall(bare)) <= MOST_MARKS
+            one = bool(bare.strip("_")) and not NOT_A_BRANCH.search(bare) and (run or not LEFT_INSIDE.search(bare)) \
                 and not (value[:1] in ("(", "[") and PLACEHOLDER.match(bare))
             if not one:
                 unclear += 1
-            for v in {written, bare} if one else {written}:
+            for v in ({written, bare} | (standing(written) if run else set())) if one else {written}:
                 if v.strip("_") and not NOT_A_BRANCH.search(v):
                     keep(v)
             continue
         for found in INSIDE.finditer(text):
             value = found.group(1).lstrip("([").rstrip(".,;:!)]")
-            if value.strip("_") and not NOT_A_BRANCH.search(value):
-                keep(value)
+            for v in standing(value) if 0 < len(LEFT_INSIDE.findall(value)) <= MOST_MARKS else {value}:
+                if v.strip("_") and not NOT_A_BRANCH.search(v):
+                    keep(v)
     return frozenset(names), unclear
 
 
