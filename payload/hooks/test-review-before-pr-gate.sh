@@ -493,6 +493,38 @@ check_eq "and makes the brief unclear for no other branch" "0" "$jrc"
 vague_brief "This agent REVIEWS BRANCH: [feat/sync]."
 reads feat/sync
 check_eq "the same inside a sentence" "3" "$jrc"
+for spelled in "REVIEWS BRANCH: [[feat/sync]]" "REVIEWS BRANCH: [origin/feat/sync]"; do
+  vague_brief "$spelled"
+  reads feat/sync
+  check_eq "a bracketed name that is one branch is still read: [$spelled]" "3" "$jrc"
+  reads other/x
+  check_eq "and holds no other branch: [$spelled]" "0" "$jrc"
+done
+# With the marks around it taken off, a name that still holds a bracket or a comma is a link or a
+# list, and the line's own placeholder word inside brackets is the line left unfilled. Neither
+# names one branch, so the line is an attempt that cannot be read, whatever branch is asked about.
+while IFS= read -r spelled; do
+  [ -n "$spelled" ] || continue
+  vague_brief "$spelled"
+  reads feat/sync
+  check_eq "a line whose name, marks off, is no one branch is unreadable for the branch it may mean: [$spelled]" "4" "$jrc"
+  reads other/x
+  check_eq "and for any other branch: [$spelled]" "4" "$jrc"
+done <<'NO_ONE_BRANCH'
+REVIEWS BRANCH: [feat/sync](../tree/feat/sync)
+REVIEWS BRANCH: [feat/sync]()
+REVIEWS BRANCH: [feat/sync,feat/other]
+REVIEWS BRANCH: (feat/sync,feat/other)
+REVIEWS BRANCH: feat/sync,feat/other
+REVIEWS BRANCH: [branch]
+REVIEWS BRANCH: [BRANCH]
+REVIEWS BRANCH: [branch-name]
+REVIEWS BRANCH: (branch)
+REVIEWS BRANCH: [`branch_name`].
+NO_ONE_BRANCH
+vague_brief "Your brief carries REVIEWS BRANCH: [branch] on a line of its own."
+reads feat/sync
+check_eq "the placeholder in brackets inside a sentence makes no brief unreadable" "0" "$jrc"
 
 # N1. A line that BEGINS with the label and names no one branch is an attempt at the line that
 # cannot be read: the brief may be a review of this branch, so it is never read as no review. It

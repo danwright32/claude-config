@@ -24,9 +24,13 @@ How a brief's lines are read:
     it, and a near form of the label's first word (REVIEW BRANCH, REVIEWING BRANCH,
     REVIEWS_BRANCH). A name that carries a mark (an opening bracket before it, round or square;
     a comma, semicolon, colon, exclamation mark or closing bracket after it) is read as written
-    and also with the mark taken off, since one name too many only holds.
+    and also with the mark taken off, since one name too many only holds. The reading with the
+    marks off says whether the line names one branch: a bracket or a comma still inside it is a
+    link or a list, and the word branch (or branch-name) inside brackets is the line left
+    unfilled, a model having changed the brackets of <branch> and kept the word.
   An attempt that names one branch declares a review of it. One that names none or more than one
-    (words after the branch, a placeholder in angle brackets, capitals and no colon) cannot be
+    (words after the branch, a placeholder in angle brackets or the word branch in round or
+    square ones, a link, two names joined by a comma, capitals and no colon) cannot be
     read as a review of any branch or of none, so while that agent has not reported the record is
     unreadable, whatever branch is asked about.
   The words anywhere else in a line are prose about the line, or ordinary English, and are not
@@ -143,6 +147,11 @@ LABEL = re.compile(r"(?i)^(?:reviews?|reviewing)[ \t_]+branch[ \t_]*:(?:[ \t]|__
 INSIDE = re.compile(r"(?<![A-Za-z0-9])REVIEWS[ \t_]+BRANCH[ \t_]*:[ \t_]*(\S+)")
 # What a branch's name cannot hold, with < and >, which a brief quoting the line's pattern does.
 NOT_A_BRANCH = re.compile(r"[\s<>~^:?*\[\\]")
+# What a name read with its marks taken off must not still hold: a bracket or a comma left inside
+# it says the value was a link or a list, which names no one branch.
+LEFT_INSIDE = re.compile(r"[\]\(\),]")
+# The line's own placeholder word, which inside brackets is the line left unfilled.
+PLACEHOLDER = re.compile(r"(?i)^branch(?:[-_]?name)?$")
 REMOTE_FRONTS = ("refs/heads/", "refs/remotes/origin/", "remotes/origin/", "origin/")
 # The status a task notification gives the run it is for, and the two that say the run was stopped
 # and so carry no report: killed, the notice of a run the session's own TaskStop ended, and stopped,
@@ -232,13 +241,16 @@ def declared(prompt):
         if ATTEMPT.match(text):
             found = LABEL.match(text)
             value = found.group(1) if found else ""
-            # The name as written, and with the marks a sentence puts around a name taken off.
-            read = [v for v in {value.rstrip("."), value.lstrip("([").rstrip(".,;:!)]")}
-                    if v.strip("_") and not NOT_A_BRANCH.search(v)]
-            if not read:
+            # The name as written, and with the marks a sentence puts around a name taken off. The
+            # second reading is the one that says whether the line names one branch.
+            written, bare = value.rstrip("."), value.lstrip("([").rstrip(".,;:!)]")
+            one = bool(bare.strip("_")) and not NOT_A_BRANCH.search(bare) and not LEFT_INSIDE.search(bare) \
+                and not (value[:1] in ("(", "[") and PLACEHOLDER.match(bare))
+            if not one:
                 unclear += 1
-            for v in read:
-                keep(v)
+            for v in {written, bare} if one else {written}:
+                if v.strip("_") and not NOT_A_BRANCH.search(v):
+                    keep(v)
             continue
         for found in INSIDE.finditer(text):
             value = found.group(1).lstrip("([").rstrip(".,;:!)]")
