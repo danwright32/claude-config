@@ -8,6 +8,7 @@ which is NOT loaded into the session.
 - L871. A quota that refuses everything at its cap warns of nothing, so read each such meter on a schedule and alert at a share of the cap.
 - L870. A launchd service with no ProcessType is throttled as a background daemon, so set it on any service whose speed matters and read the spawn type back.
 - L846. npm 11 skips install scripts missing from allowScripts and only warns; commit the list and prove a clean install by building, not tests.
+- L883. Dependabot and CI can run different npm majors over one lockfile; declare npm once in packageManager and stop any job running another.
 - L826. A request timeout cleared when headers arrive leaves the body read unbounded; keep the timer running until the body is fully read.
 - L825. In Next.js delete a cookie with Max-Age=0 AND a past Expires, checked in a browser: Next drops a zero Max-Age.
 - L819. Wire two managed services by the guide for that exact pair; the host's default string can work lightly and hang under concurrency.
