@@ -13395,10 +13395,12 @@ that loop's last request went, every request under way was sent after the mod la
 change (a `/login` in the session, or one made elsewhere and seen at the next prompt or re-read of
 the context, #1202, #1235), and the login file still names the same account; otherwise nothing is
 filed (`hooks/replies.ts`). A figure is dated by when its request went. A loop silent for 15 minutes
-is taken as over. A limit Claude Code hands the session of any other kind is never dropped without a
-word: the first time a session is handed each such kind, the mod says once in the transcript the
-kind as given, its percent used and its reset in the Mac's time ("Account room: Claude Code handed
-this session a limit it does not show yet: ..."), and files nothing of it (#4404). Each Mac
+is taken as over. A limit of any other kind that carries a kind name and a share used is never
+dropped without a word: the first time a session is handed each such kind, the mod says once in the
+transcript the kind as given, its percent used and its reset in the Mac's time ("Account room:
+Claude Code handed this session a limit it does not show yet: ..."), and files nothing of it
+(#4404). A limit missing its kind name or a numeric share is skipped without a word, as the 5 hour
+and week readings skip one. Each Mac
 writes only its own file, `readings/<LocalHostName>.json` in a private GitHub repository (the
 `readingsRepo` setting, default `danwright32/account-room-readings`, through `gh api` over the
 file's sha so a stale write is refused, never forced), and only when a figure the card shows moved

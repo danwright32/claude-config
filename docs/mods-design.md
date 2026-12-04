@@ -7399,9 +7399,15 @@ Where this differs from the entries above, this wins.
   once per session, by kind, through `once`: "Account room: Claude Code handed this session a limit
   it does not show yet: <kind>, <N>% used, resets <time>." The kind is as given, the percent is
   `shownOf`, the one every surface shows, and the time is `clockText` in the Mac's own zone, UTC and
-  labeled so when the zone cannot be read. A window with no reset that parses says "with no reset
-  time given". A fault while saying it is said once and the step goes on to file the 5 hour and week
-  figures as before.
+  labeled so when the zone cannot be read. A window with no reset says "with no reset time given",
+  and one whose reset was given but does not parse says "with a reset time that could not be read".
+- **Its place in a step.** It runs last in `hear`, after the step's figures are held and sent to be
+  filed. It has no catch of its own: nothing in it was found that can throw. The windows reach the
+  mod as plain data (the test kit refuses a usage result that is not, "not plain data: The object
+  can not be cloned"), a failed `$.ui.log` is dropped by the engine rather than thrown ("$.ui.log
+  dropped: HooksError"), and `offsetOf` catches a failed time zone read and labels the time UTC.
+  Should it ever throw, the step's own catch says once that a step of a turn could not be heard,
+  and its "figures are not recorded" would then be wrong for that step, whose figures went first.
 - **What it does not do.** Nothing of such a limit is filed, shown on the card, or written to any
   file: the mod keeps no log file of its own, so the transcript is the one record. Which kinds
   sessions report decides the next step of #4404.

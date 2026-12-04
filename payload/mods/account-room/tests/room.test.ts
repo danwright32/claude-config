@@ -49,9 +49,11 @@ test('every limit of a kind the card does not place is kept, with its share and 
     { kind: 'spend_limit', percentUsed: 5 },
   ]
   expect(notShown(windows)).toEqual([
-    { kind: 'seven_day_example', used: 41.6, resetsAt: Date.UTC(2026, 9, 8, 13, 0) },
-    { kind: 'spend_limit', used: 5, resetsAt: null },
+    { kind: 'seven_day_example', used: 41.6, resetsAt: Date.UTC(2026, 9, 8, 13, 0), resetGiven: true },
+    { kind: 'spend_limit', used: 5, resetsAt: null, resetGiven: false },
   ])
+  // A reset given that does not parse is told apart from no reset given at all.
+  expect(notShown([{ kind: 'spend_limit', percentUsed: 5, resetsAt: 'soon' }])).toEqual([{ kind: 'spend_limit', used: 5, resetsAt: null, resetGiven: true }])
   // What the card places reads exactly as before.
   expect(fromRateLimits(windows, NOW)).toEqual({ takenAt: NOW, five: { used: 12.5, resetsAt: Date.UTC(2026, 9, 4, 18, 40) }, week: { used: 30, resetsAt: Date.UTC(2026, 9, 8, 13, 0) } })
 })
@@ -70,14 +72,17 @@ test('a limit whose kind is not a string or whose share is not a finite number i
 })
 
 test('a limit the card does not place is said as its kind as given, its whole percent used and its reset in local time', () => {
-  expect(notShownLine({ kind: 'seven_day_example', used: 41.6, resetsAt: Date.UTC(2026, 9, 8, 13, 0) }, NOW, ET)).toBe(
+  expect(notShownLine({ kind: 'seven_day_example', used: 41.6, resetsAt: Date.UTC(2026, 9, 8, 13, 0), resetGiven: true }, NOW, ET)).toBe(
     'Account room: Claude Code handed this session a limit it does not show yet: seven_day_example, 42% used, resets Thu 9 AM.',
   )
-  expect(notShownLine({ kind: 'spend_limit', used: 5, resetsAt: null }, NOW, ET)).toBe(
+  expect(notShownLine({ kind: 'spend_limit', used: 5, resetsAt: null, resetGiven: false }, NOW, ET)).toBe(
     'Account room: Claude Code handed this session a limit it does not show yet: spend_limit, 5% used, with no reset time given.',
   )
+  expect(notShownLine({ kind: 'spend_limit', used: 5, resetsAt: null, resetGiven: true }, NOW, ET)).toBe(
+    'Account room: Claude Code handed this session a limit it does not show yet: spend_limit, 5% used, with a reset time that could not be read.',
+  )
   // A time zone that could not be read says UTC rather than passing for local.
-  expect(notShownLine({ kind: 'spend_limit', used: 5, resetsAt: Date.UTC(2026, 9, 4, 18, 40) }, NOW, null)).toBe(
+  expect(notShownLine({ kind: 'spend_limit', used: 5, resetsAt: Date.UTC(2026, 9, 4, 18, 40), resetGiven: true }, NOW, null)).toBe(
     'Account room: Claude Code handed this session a limit it does not show yet: spend_limit, 5% used, resets 6:40 PM UTC.',
   )
 })

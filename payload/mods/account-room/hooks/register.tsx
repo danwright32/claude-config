@@ -779,16 +779,17 @@ const hear = ($: EngineInterface, kind: 'first' | 'next' | 'row' | 'end', agentI
       once($, 'usage', `Account room: this session's rate limits could not be read, so its figures are not recorded: ${message(err)}`)
       return
     }
-    // A fault here must not cost the figures that follow, so it is said and the step goes on.
-    await sayNotShown($, windows, now).catch(err => once($, 'not-shown-failed', `Account room: a limit this session was handed that the card does not show could not be named: ${message(err)}`))
     if (kind !== 'end') loops = holding(loops, loop, tick, fromRateLimits(windows, now) ?? null)
-    if (!step.take) return
-    const reading = fromRateLimits(windows, step.take.at)
-    if (!reading || !moved(step.take.since ?? undefined, reading)) return
-    // Filing it can wait on GitHub, so it leaves the queue the next step is heard on.
-    $.clock.after(0, () => {
-      takeIn($, reading, era).catch(err => once($, 'measure-failed', `Account room: a rate limit reading could not be taken in: ${message(err)}`))
-    })
+    const take = step.take
+    const reading = take ? fromRateLimits(windows, take.at) : undefined
+    if (take && reading && moved(take.since ?? undefined, reading)) {
+      // Filing it can wait on GitHub, so it leaves the queue the next step is heard on.
+      $.clock.after(0, () => {
+        takeIn($, reading, era).catch(err => once($, 'measure-failed', `Account room: a rate limit reading could not be taken in: ${message(err)}`))
+      })
+    }
+    // Last, so the step's figures are held and sent to be filed before any limit is named.
+    await sayNotShown($, windows, now)
   }).catch(err => once($, 'hear-failed', `Account room: a step of a turn could not be heard, so its figures are not recorded: ${message(err)}`))
 }
 

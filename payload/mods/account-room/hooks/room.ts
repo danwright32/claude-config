@@ -51,19 +51,27 @@ export const fromRateLimits = (windows: readonly Window[], now: number): Reading
   return WINDOWS.some(w => r[w]) ? r : undefined
 }
 
-/** A limit the engine handed over whose kind the card has no place for. */
-export type NotShown = { kind: string; used: number; resetsAt: number | null }
+/**
+ * A limit the engine handed over whose kind the card has no place for. `resetGiven` tells a reset
+ * that was given and did not parse from no reset at all, as `resetsAt` is null for both.
+ */
+export type NotShown = { kind: string; used: number; resetsAt: number | null; resetGiven: boolean }
 
 /**
  * Every readable window whose kind the reading does not place, in the order given, so none is
  * dropped without a word (#4404).
  */
 export const notShown = (windows: readonly Window[]): NotShown[] =>
-  windows.filter(w => readable(w) && placeOf(w.kind) === undefined).map(w => ({ kind: w.kind, used: w.percentUsed, resetsAt: resetOf(w) }))
+  windows.filter(w => readable(w) && placeOf(w.kind) === undefined).map(w => ({ kind: w.kind, used: w.percentUsed, resetsAt: resetOf(w), resetGiven: w.resetsAt !== undefined }))
+
+const resetWords = (l: NotShown, now: number, offset: Offset): string => {
+  if (l.resetsAt !== null) return `resets ${clockText(l.resetsAt, now, offset)}`
+  return l.resetGiven ? 'with a reset time that could not be read' : 'with no reset time given'
+}
 
 /** The one line said of a limit not shown: its kind exactly as given, its share used and its reset. */
 export const notShownLine = (l: NotShown, now: number, offset: Offset): string =>
-  `Account room: Claude Code handed this session a limit it does not show yet: ${l.kind}, ${shownOf(l.used)}% used, ${l.resetsAt === null ? 'with no reset time given' : `resets ${clockText(l.resetsAt, now, offset)}`}.`
+  `Account room: Claude Code handed this session a limit it does not show yet: ${l.kind}, ${shownOf(l.used)}% used, ${resetWords(l, now, offset)}.`
 
 /** Which limits of this account's own reading have reached the trigger. */
 export const triggered = (r: Reading | undefined, now: number): Which[] =>
