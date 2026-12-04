@@ -1119,9 +1119,8 @@ _part_seconds(){ # _part_seconds <suite path> -> sets _sec to its measured secon
   case "$_v" in ''|*[!0-9]*) return 0 ;; esac
   _sec="$_v"
 }
-# HOW MANY PARTS, worked out on each run (claude-config#4355). A fixed number was eaten by the
-# suites' growth: four parts measured about 10 minutes at 284 suites on 2026-11-09 and 24 minutes at
-# 474 on 2026-12-03. HOOK_TESTS_DEAL=auto deals into as many parts as keep the largest within
+# HOW MANY PARTS, worked out on each run (claude-config#4355). A fixed number of parts lets each part
+# grow with the suites, so HOOK_TESTS_DEAL=auto deals into as many parts as keep the largest within
 # HOOK_TESTS_DEAL_PART_SECONDS of measured cost, the same unit the deal is made in (L296), and never
 # into more than HOOK_TESTS_DEAL_MAX_PARTS. It starts from the total over the target, and takes one
 # more part while any part holding more than one suite is still over the target. A part can stay

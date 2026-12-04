@@ -37,7 +37,8 @@ setting(){ sed 's/[[:space:]]#.*$//' "$WF" | awk -v k="$1" '{ l = $0; sub(/^[[:s
 # shellcheck source=../payload/hooks/lib/whole-number.sh
 . "$ROOT/payload/hooks/lib/whole-number.sh"
 mode="$(setting HOOK_TESTS_DEAL)"; target="$(setting HOOK_TESTS_DEAL_PART_SECONDS)"; cap="$(setting HOOK_TESTS_DEAL_MAX_PARTS)"
-if [ "$mode" = auto ] && target="$(whole_above_zero "$target")" && cap="$(whole_above_zero "$cap")"; then
+if [ "$mode" = auto ] && _t="$(whole_above_zero "$target")" && _c="$(whole_above_zero "$cap")"; then
+  target="$_t"; cap="$_c"
   check "#4355 the workflow deals into parts worked out from a target ($target s) up to a cap ($cap)" ok
 else
   check "#4355 the workflow deals into parts worked out from a target up to a cap" "HOOK_TESTS_DEAL '$mode', target '$target', cap '$cap'"; target=600; cap=4

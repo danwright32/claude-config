@@ -34,7 +34,7 @@ trap 'rm -rf "$TMPROOT"' EXIT
 # job <name> <created second> <started second, or null> <completed second, or null>: one job of the
 # API's answer, its times as seconds after 12:00:00 on 2026-12-03, which is how GitHub writes them.
 job(){
-  local t='def at(s): if s == null then null else (1764763200 + s | todate) end;'
+  local t='def at(s): if s == null then null else (1796299200 + s | todate) end;'
   jq -nc --arg n "$1" --argjson c "$2" --argjson s "$3" --argjson e "$4" "$t"' {name: $n, created_at: at($c), started_at: at($s), completed_at: at($e)}'
 }
 jobs(){ # jobs <file> <job>... -> the answer, written to the file

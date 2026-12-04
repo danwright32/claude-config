@@ -8879,6 +8879,19 @@ and the deal's line, `run-all-tests: dealt ...`, from the `deal` job's log
 run is aimed at, less the deal job, a part's steps around its suites and the fan in, times the dealt
 seconds the slowest part of each run carried per second of its suites step.
 
+The figures behind 745 and 16, read on 2026-12-03 from 24 green full runs (claude-config#4355):
+with four parts a green pull request run took a median 23.8 minutes at 474 suites, against about 10
+minutes a part at 284 suites when four was set on 2026-11-09. The aim is a green run near 9 minutes
+(540 seconds). The deal job took a median 16 seconds, a part's steps around its suites a median 28,
+the fan in a median 14, and each of the three waits for a runner 2 (at most 3), leaving about 476
+seconds for the slowest part's suites. The slowest part of each run carried a median 1.57 dealt
+seconds per second of its suites step (1.38 to 2.10), so 476 seconds holds about 745. The slowest
+single suite, `test-hook-coverage.sh`, was dealt at 576 seconds. Those runs dealt 8,600 to 11,600
+seconds in all, 12 to 16 parts at 745. GitHub's documentation gives 20 jobs at once for a Free
+account (the merge helper's `MWR_POOL_LIMIT`), yet 24 part jobs once ran at once with no wait, so
+the account's limit is not known; the cap of 16 leaves the deal and the fan in room under 20 for one
+run at a time.
+
 Each part also fails when a suite it ran took more than half the 1,200 second wall limit every suite
 is stopped at (claude-config#3575), naming the suite, its seconds and the ceiling, so the next suite
 to grow is caught on its own pull request rather than stopped on main by a slow runner. It judges

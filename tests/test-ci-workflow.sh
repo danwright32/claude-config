@@ -531,11 +531,11 @@ part_run "$FX/twice.tsv" 2 2
 # ---------------------------------------------------------------------------
 # #4355: the number of parts is worked out on each run from what the suites measured.
 # ---------------------------------------------------------------------------
-# A fixed four was eaten by the suites' growth: a run was back to 24 minutes a month after the split
-# (measured 2026-12-03, L315). HOOK_TESTS_DEAL=auto deals into as many parts as keep each under a target of measured
-# seconds (HOOK_TESTS_DEAL_PART_SECONDS), never more than a cap (HOOK_TESTS_DEAL_MAX_PARTS), and the
-# line it prints says which of the three held: every part within the target, the cap, or one suite
-# that alone takes longer than the target, which no number of parts can bring under it.
+# A fixed number of parts lets each part grow with the suites (L315), so HOOK_TESTS_DEAL=auto deals
+# into as many parts as keep each under a target of measured seconds (HOOK_TESTS_DEAL_PART_SECONDS),
+# never more than a cap (HOOK_TESTS_DEAL_MAX_PARTS). The line it prints says every part is within
+# the target, or names each limit that held: a suite that alone takes longer than the target, which
+# no number of parts can bring under it, and the cap.
 auto_deal(){ # auto_deal <store> <target> <cap> [tree] -> the deal in auto_out, what it said in auto_said, exit in auto_rc
   auto_out="$(HOOK_TESTS_ROOT="${4:-$FX}" HOOK_TESTS_TIMINGS="$1" HOOK_TESTS_DEAL=auto HOOK_TESTS_DEAL_PART_SECONDS="$2" \
     HOOK_TESTS_DEAL_MAX_PARTS="$3" bash "$RUNNER" 2> "$TMPROOT/auto.said")"; auto_rc=$?
@@ -836,7 +836,10 @@ deal_setting(){ # deal_setting <name> -> its value in the deal job, comments str
   awk -v k="$1" '{ l = $0; sub(/^[[:space:]]+/, "", l) } index(l, k ":") == 1 { v = substr(l, length(k) + 2); gsub(/[[:space:]]/, "", v); print v; exit }' <<< "$deal_job"
 }
 wf_target="$(deal_setting HOOK_TESTS_DEAL_PART_SECONDS)"; wf_cap="$(deal_setting HOOK_TESTS_DEAL_MAX_PARTS)"
-{ [ "$(deal_setting HOOK_TESTS_DEAL)" = auto ] && whole_above_zero "$wf_target" > /dev/null && whole_above_zero "$wf_cap" > /dev/null; } \
+# Each read through the helper into a temporary, so a value that fails is still the one quoted.
+wf_target_n="$(whole_above_zero "$wf_target")" || wf_target_n=""
+wf_cap_n="$(whole_above_zero "$wf_cap")" || wf_cap_n=""
+{ [ "$(deal_setting HOOK_TESTS_DEAL)" = auto ] && [ -n "$wf_target_n" ] && [ -n "$wf_cap_n" ]; } \
   && check "#4355 the deal job deals into parts worked out from the target ($wf_target s) up to the cap ($wf_cap)" ok \
   || check "#4355 the deal job deals into parts worked out from the target up to the cap" "HOOK_TESTS_DEAL '$(deal_setting HOOK_TESTS_DEAL)', target '$wf_target', cap '$wf_cap'"
 # The cap is held under the one page of 100 the helpers read a run's jobs and artifacts in: a green
@@ -853,7 +856,7 @@ for fv in "$DIR/../payload/hooks/lib/merge-when-ready.sh|from" "$DIR/../tools/ci
   done
 done
 least_page="$(tr ' ' '\n' <<< "$pages" | grep . | sort -n | head -1)"
-{ whole_above_zero "$wf_cap" > /dev/null && [ "${least_page:-0}" -gt 0 ] && [ $(( wf_cap * 3 + 1 )) -le "$least_page" ]; } \
+{ [ -n "$wf_cap_n" ] && [ "${least_page:-0}" -gt 0 ] && [ $(( wf_cap_n * 3 + 1 )) -le "$least_page" ]; } \
   && check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read ($wf_cap parts, page $least_page)" ok \
   || check "#4355 the cap's jobs and artifacts fit the one page the merge helper and the cold cost walk read" "cap '$wf_cap', pages read:$pages"
 
