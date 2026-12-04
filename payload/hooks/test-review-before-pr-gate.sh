@@ -232,7 +232,7 @@ review_line(){ tx agent "$TX" "$1" "Review of the sync fix" "Read the rules firs
 review_of(){ review_line "$1" "REVIEWS BRANCH: ${2:-feat/sync}"; }
 
 # The payload carries the id of the call being judged, as a real one does. PAYLOAD_DESC and
-# PAYLOAD_AGENT add the call's description and a subagent's id.
+# PAYLOAD_AGENT add the call's description and a subagent's id, and PAYLOAD_NO_CWD takes its folder out.
 CALL="toolu_call0"; calln=0
 payload_of(){ # <cwd> <command> [transcript, or - for none] [tool use id, or - for none]
   python3 -c 'import json,os,sys
@@ -241,6 +241,7 @@ if sys.argv[3] != "-": d["transcript_path"]=sys.argv[3]
 if sys.argv[4] != "-": d["tool_use_id"]=sys.argv[4]
 if os.environ.get("PAYLOAD_DESC"): d["tool_input"]["description"]=os.environ["PAYLOAD_DESC"]
 if os.environ.get("PAYLOAD_AGENT"): d["agent_id"]=os.environ["PAYLOAD_AGENT"]
+if os.environ.get("PAYLOAD_NO_CWD"): del d["cwd"]
 print(json.dumps(d))' "$1" "$2" "${3:-$TX}" "${4:-$CALL}"
 }
 OUT="$WORKDIR/out"; ERR="$WORKDIR/err"
@@ -842,6 +843,17 @@ check_eq "resumed: a message by name answered as having resumed another agent ch
 reported_review; tx send "$TX" toolu_R1 1 sync-reviewer; tx sent "$TX" toolu_R1 1 error
 fire "$REPO" "$CREATE"
 check_eq "resumed: a message by name answered with an error changes nothing" "0" "$rc"
+# The first report shown a second time is the first run's, and ends no run a message started.
+reported_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 resumed; tx shown "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "resumed: the first report shown again does not end the run a message started" "2" "$rc"
+check "resumed: it is still running after the first report is shown again" "was sent another message" "$err"
+tx queued "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check "resumed: nor is the first report queued again read as that run's report" "was sent another message" "$err"
+tx requeued "$TX" toolu_R1 1; tx reshown "$TX" toolu_R1 1
+fire "$REPO" "$CREATE"
+check_eq "resumed: only that run's own report ends it" "0" "$rc"
 running_review; tx send "$TX" toolu_R1 1; tx sent "$TX" toolu_R1 1 queued
 fire "$REPO" "$CREATE"
 check "resumed: a send to a reviewer still on its first run leaves it as it was" "\"Review of the sync fix\", started at " "$err"

@@ -406,9 +406,10 @@ class Reader:
                         review["reports"] += 1
                     else:
                         review["queued"] = entry.get("timestamp")
-                elif review["runs"]:
+                elif i not in first and review["runs"]:
                     # The report of a run a send started names the agent as its task, and not the
-                    # call (measured 2026-12-04: 271 of 271 shown, each after its own queue line).
+                    # call (measured 2026-12-04: 271 of 271 shown, each after its own queue line),
+                    # so a notice carrying the call's id is the first run's, however often shown.
                     if shown:
                         review["runs"] -= 1
                         review["waiting"] = max(0, review["waiting"] - 1)
