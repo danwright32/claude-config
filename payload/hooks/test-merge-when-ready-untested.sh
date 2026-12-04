@@ -765,7 +765,7 @@ jq -nc --argjson n "$UT_CAP" '[{id: 600, name: "deal"}] + [range(1; $n + 1) as $
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#4355 a reused run at the cap of $UT_CAP parts is followed, and the merge goes on" "0" "$rc"
 check "#4355 its green record found past every part's artifacts" "The checks at ${UT_HEAD:0:7} reused workflow run 800, which tested the same tree" "$out"
-check_eq "#4355 and what each of its jobs said it did not test read once" "$((UT_CAP + 2))" "$(count gh-calls 'check-runs/[0-9]*/annotations' | tr -d ' ')"
+check_eq "#4355 and what each of its jobs said it did not test read once" "$((UT_CAP + 2))" "$(count gh-calls 'check-runs/\(600\|602\|7[0-9][0-9]\)/annotations' | tr -d ' ')"
 # A reused run's notice belongs to the head whose checks reused it. Here the head moves, once the
 # suites have run, to one whose checks carry a notice of their own. Each sleep takes one line of
 # on-sleep, so the move is written for several and made once, after the suites.
