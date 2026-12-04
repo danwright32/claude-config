@@ -7071,13 +7071,19 @@ What picker manners does:
   settles nothing for the issue), a typed answer and a dialog closed while Dan
   was away record nothing, so nothing is written, and the question is no longer added open either.
   A question in the guard's words asked without its picker is never written as settled (#2253).
+  A question the bigger is better guard owes Dan (source `bigger-is-better-owed:<id>`, told by
+  mod-kit's `biggerOwed`) is written onto no issue at all, answered, typed at or left open, since
+  that guard records it in its own store (#4375). Where it names an issue, Dan is told in a line
+  and the session in the dialog's result that it was left off. Such a picker naming an issue is
+  still refused where Dan could not read it whole (`heldToReadable`), in words that claim no write.
   Picker manners also gives `$.designRound` a no-op default in `engine.create`, because a hook on a
   noun no loaded mod provides stops the mod loading (measured: "registered designRound.answered,
   but no loaded plugin provides $.designRound"); with the guard loaded too, both chain fine.
-- A picker whose answer would be written onto an issue and which fails mod-kit's check of text a
-  person approves (`askFault`) is refused before Dan sees it (#3321; Dan, 2026-11-21: "Refuse
-  outright"), unless it is a mod's own dialog, which is asked and written onto no issue (the
-  shared check of shown text, above, says how the two are told apart).
+- A picker whose answer would be written onto an issue, or a question the bigger is better guard
+  owes that names one, and which fails mod-kit's check of text a person approves (`askFault`) is
+  refused before Dan sees it (#3321; Dan, 2026-11-21: "Refuse outright"), unless it is a mod's
+  own dialog, which is asked and written onto no issue (the shared check of shown text, above,
+  says how the two are told apart).
 
 ## Handoff (#613), built 2026-10-04
 
@@ -9236,6 +9242,41 @@ on it, at a load average of 7 to 11. The figures are in
 - **Loading.** In the mod's test engine, an exported function that takes `$` and reads state by
   a reference kept in a constant stopped the whole hooks module loading once no hook's code
   called it.
+
+### Questions built from parts, read first (#4375 part 1), built 2026-12-04
+
+Dan picked "Bigger: every guard picker (Recommended)" on 2026-12-04: every question the guard
+asks outside the two version offer is to be answerable from the picker alone. It ships in two
+parts so that readers ship before writers: this part reads the new format and writes none of it,
+and the second part, which turns the writers on, merges no sooner than a day after this one is
+installed on both Macs. What is live after this part:
+
+- **No picker Dan sees changes.** Every question the guard asks is worded and stored as before.
+- **Picker manners writes a question the guard owes onto no issue.** Above, under Picker manners.
+- **One constructor.** `hooks/asked.ts` builds a question from parts (what it is about and the
+  day, the facts, one question, two to four answers each saying what it does, and later a
+  recommendation with one line of why, typed entries with their replies, a wording number and
+  when it was last asked), never from a finished text. Two functions make text from the parts:
+  the dialog text, and the record text, which holds no typed words, no reply and no why. Rows
+  are capped by part (about 2, a typed entry 2, its reply 2, the question 1, each answer 1, the
+  recommendation 3) and the facts take what is left under 20, cut with a mark; at the longest
+  every other part allows, the facts keep 8 rows on a judge step, 7 on a decide step with three
+  answers and 6 with four (`tests/asked.test.ts`). In a window 24 rows tall what may be hidden
+  is the about line and the facts, never the question, an answer line or the recommendation.
+  It never throws: a question that cannot be worded comes back as a fault that says why.
+- **Format 4 of a stored question is read.** `readOwed4` reads a question of any kind built from
+  parts, with what a list calls it, and an answer that names the wording Dan answered at and the
+  answer recommended. A session on this version lists, asks and records an answer to one the
+  second part writes, and its decisions line and night note take the record text.
+- **The record beside a result is read.** `resultAsked:<offer>`, under its own format 1, holds
+  the about line, the judge step's question and Dan's answer to it, and the words he typed at
+  either step; `readResultAsked` reads it. The result's own format and the merge hold that reads
+  it are unchanged.
+- **A check of who writes a question.** `tests/test-bigger-is-better-asked.sh` lists every
+  caller of `owe(`, every write of an older format and every `header:` in the mod's hooks
+  against a named list (the two version offer, owner #4364; each picker not moved yet with the
+  issue that moves it), and fails on a line not listed, a listed one gone, and any write of
+  format 4 or of the record beside a result.
 
 ## Not design decisions
 
