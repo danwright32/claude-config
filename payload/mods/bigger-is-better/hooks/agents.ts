@@ -106,8 +106,8 @@ export const HAND_BACK =
  */
 export const DISPATCH_ROUTES = [
   { field: 'offer', kind: 'claimed', fits: 'once Dan has picked a version of the offer made for the job' },
-  { field: 'released', kind: 'released', fits: `while Dan is away, for an offer this session released with ${RELEASE_TOOL}: the version he asked for and no more` },
-  { field: 'urgent', kind: 'exempt', fits: `for a patch to something broken in production that this session declared with ${URGENT_TOOL}: the patch and no more` },
+  { field: 'released', kind: 'released', fits: `while Dan is away, for an offer the main session released with ${RELEASE_TOOL}: the version he asked for and no more` },
+  { field: 'urgent', kind: 'exempt', fits: `for a patch to something broken in production that the main session declared with ${URGENT_TOOL}: the patch and no more` },
   { field: 'pairing', kind: 'pairing', fits: `for a job whose kind of work and what it is for are a pairing ${PAIRINGS_FILE} lists as exempt` },
   { field: 'exempt', kind: 'exempt', fits: 'for a small mechanical edit, or a job of notes or docs only' },
 ] as const
