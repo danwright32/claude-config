@@ -1430,7 +1430,8 @@ def sh_cut(text, spans):
 
 
 def sh_cut_sorted(text, spans):
-    """text with the spans taken out as sh_locals takes them, in order of where each starts."""
+    """text with each span [a, b) taken out, in order of where each starts, and the pieces joined:
+    the cut text Judge.sh_binds_outside stands in for."""
     pieces, upto = [], 0
     for a, b in sorted(spans):
         if a > upto:
