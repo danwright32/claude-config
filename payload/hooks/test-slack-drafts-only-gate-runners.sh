@@ -406,6 +406,32 @@ PY
 bindsoutside="$(python3 -B "$T/bindsoutside.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
 check "whether the rest of a script binds a local's name is answered as sh_binds over the cut text answers it, and each text keeps its own answer (#4328)" "$bindsoutside"
 
+# A judgement run as the gate's own process judges with the cycle collector off (#4328): the gate is
+# run as __main__ on one plain command, and the collector is read once its judgement is given.
+cat > "$T/gcoff.py" <<'PY'
+import gc, io, json, runpy, sys
+gc.enable()
+sys.stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": "/",
+    "permission_mode": "auto", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+    "tool_input": {"command": "echo hello", "description": "d"}, "tool_use_id": "t"}).encode()))
+caught = io.BytesIO()
+said, sys.stdout = sys.stdout, io.TextIOWrapper(caught)
+try:
+    runpy.run_path(sys.argv[1], run_name="__main__")
+except SystemExit:
+    pass
+sys.stdout.flush()
+verdict, sys.stdout = caught.getvalue().decode(errors="replace"), said
+if verdict.strip() != "allow":
+    print("the gate judged echo hello %r, not allow, so the collector was read after no judgement" % verdict[:200])
+elif gc.isenabled():
+    print("the cycle collector was still on after the gate's own process judged a command")
+else:
+    print("ok")
+PY
+gcoff="$(SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" python3 -B "$T/gcoff.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+check "the gate's own process judges with the cycle collector off (#4328)" "$gcoff"
+
 # Since #2912 every command of a text is asked whether it calls a function that evaluates its
 # argument (sh_eval_text_reason), and the claude-sync suite's check() is one, so every one of its
 # 34,000 commands was cut of its openers and searched once per such function, with a pattern built
