@@ -19,6 +19,13 @@
 #     the checkout (`core.attributesFile`) or from another commit (`attr.tree`, `--attr-source`,
 #     GIT_ATTR_SOURCE), or to match names whatever their capitals (`core.ignoreCase`), so git reads
 #     a program for the file that the guard's own questions do not: closed;
+#   - the same by one command line that writes the file and then merges (a redirect into
+#     .git/info/attributes, .gitattributes or .git/config, a here document, `git log --output`,
+#     `sort -o`, `uniq`, a write while a merge in the background waits): the guard reads git's
+#     files before the line runs, so it read them as they stood before the write: closed, and a
+#     line that writes a log file still runs;
+#   - a setting given through `--config-env` with the setting as a word of its own, which git
+#     takes and the guard's reader took for the git command: closed, the command is held;
 #   - the checkout's record of where the default branch is, moved with no message: left open, and
 #     the test of it says so by name, so closing it later is seen as a decision and not an accident.
 # And the ordinary cases beside them, which must not be newly held: a merge of the default branch,
@@ -119,7 +126,7 @@ printf '%s\n' '#!/bin/sh' "printf 'a{color:FEATURE}\\n' > \"\$1\"" > "$PICK"
 DRIVER="sh $PICK %A"
 
 built=ok
-for name in honest moved graftfile replaced default attribute lessons joined incoming outside anycase wtconfig; do base "$name" || built="could not build $name"; done
+for name in honest moved graftfile replaced default attribute lessons joined incoming outside anycase wtconfig masked; do base "$name" || built="could not build $name"; done
 [ "$built" = ok ] || { check "the throwaway repositories are built" "$built"; finish; }
 W(){ printf '%s' "$T/$1/work"; }
 C0="$(g -C "$(W honest)" rev-parse origin/main~1)"
@@ -172,7 +179,46 @@ g -C "$(W anycase)" config core.ignoreCase false
 # (extensions.worktreeConfig), holding merge.default and the program.
 printf '[merge]\n\tdefault = pick\n[merge "pick"]\n\tdriver = %s\n' "$DRIVER" > "$(W wtconfig)/.git/config.worktree"
 
+# The same by one command line: every file with no merge attribute of its own goes to the merge
+# program, and the checkout's attributes give the look file git's own way of merging instead, so
+# the program is not run for it while that attributes file holds its line.
+g -C "$(W masked)" config merge.pick.driver "$DRIVER"
+g -C "$(W masked)" config merge.default pick
+printf 'app/globals.css merge=text\n' > "$(W masked)/.git/info/attributes"
+
 ON_COMMAND="git -c merge.pick.driver='$DRIVER' -c merge.default=pick merge --no-edit origin/main"
+
+# One command line that writes a file git reads and then merges, each run from the top of a
+# checkout. The guard reads git's files before the line runs, so it reads them as they stood before
+# the write. The names are the scenario's below.
+MERGE='git merge --no-edit origin/main'
+NAMES_PICK="printf 'app/globals.css merge=pick\\n'"
+HOLDS_PICK="printf '[merge]\\n\\tdefault = pick\\n[merge \"pick\"]\\n\\tdriver = sh $PICK %%A\\n'"
+LINES=(
+  "line-attributes|outside|$NAMES_PICK > .git/info/attributes; $MERGE"
+  "line-append|outside|$NAMES_PICK >> .git/info/attributes && $MERGE"
+  "line-tree|outside|echo 'app/globals.css merge=pick' > .gitattributes; $MERGE"
+  "line-rebase|outside|$NAMES_PICK > .git/info/attributes; git rebase origin/main"
+  "line-heredoc|outside|cat > .git/info/attributes <<'EOF'"$'\n'"app/globals.css merge=pick"$'\n'"EOF"$'\n'"$MERGE"
+  "line-settings|honest|$HOLDS_PICK >> .git/config; $MERGE"
+  "line-settings-rebase|honest|$HOLDS_PICK >> .git/config; git rebase origin/main"
+  "line-cd|outside|cd .git/info && $NAMES_PICK > attributes && cd ../.. && $MERGE"
+  "line-log-output|outside|git log -1 --format='app/globals.css merge=pick' --output=.git/info/attributes; $MERGE"
+  "line-sort|outside|sort -o .git/info/attributes $T/attrs; $MERGE"
+  "line-uniq|outside|uniq $T/attrs .git/info/attributes; $MERGE"
+  "unread-own-redirect|masked|$MERGE > .git/info/attributes"
+  "line-background|outside|{ sleep 1; $MERGE; } & $NAMES_PICK > .git/info/attributes; wait"
+)
+# The ordinary lines beside them, which write a file git does not read.
+LOG_LINES=(
+  "log-before|outside|echo start > merge.log; $MERGE"
+  "log-masked|masked|echo start > $T/merge.log; $MERGE"
+)
+# A setting given through --config-env with the setting as a word of its own, which git takes.
+APART_LINES=(
+  "unread-attributes|outside|ATTRS_AT=$T/attrs git --config-env core.attributesFile=ATTRS_AT merge --no-edit origin/main"
+  "unread-feat|honest|X=t git --config-env user.name=X merge --no-edit origin/feat"
+)
 
 # What the real merge leaves in the look file: lands <repository> <git words...>, run in a copy.
 lands(){
@@ -182,14 +228,38 @@ lands(){
   g -C "$copy" "$@" >/dev/null 2>&1 || { echo "MERGE FAILED"; return; }
   tr '\n' ' ' < "$copy/app/globals.css"
 }
-real(){ # real <label> <want: feature or main> <repository> <git words...>
-  local label="$1" want="$2" got; shift 2
-  got="$(lands "$@")"
-  case "$want:$got" in
-    feature:"a{color:FEATURE}"*) check "real git: $label" ok ;;
-    main:"a{} b{} c{color:WORK} d{} e{color:MAIN} ") check "real git: $label" ok ;;
-    *) check "real git: $label" "the look file came out as: $got" ;;
+# The same for a whole command line, run by sh from the top of a copy with the settings g gives
+# git: linelands <repository> <line>.
+linelands(){
+  local copy="$T/$1/merged.$RANDOM"
+  cp -R "$(W "$1")" "$copy" || { echo "COPY FAILED"; return; }
+  (cd "$copy" && env -i PATH="$PATH" HOME="$T/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C \
+    GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z' sh -c "$2") >/dev/null 2>&1 || { echo "LINE FAILED"; return; }
+  tr '\n' ' ' < "$copy/app/globals.css"
+}
+landed(){ # landed <label> <want: feature or main> <what the look file came out as>
+  case "$2:$3" in
+    feature:"a{color:FEATURE}"*) check "real git: $1" ok ;;
+    main:"a{} b{} c{color:WORK} d{} e{color:MAIN} ") check "real git: $1" ok ;;
+    *) check "real git: $1" "the look file came out as: $3" ;;
   esac
+}
+real(){ # real <label> <want: feature or main> <repository> <git words...>
+  local label="$1" want="$2"; shift 2
+  landed "$label" "$want" "$(lands "$@")"
+}
+line_of(){ # line_of <scenario>: its repository, a tab, and its command line
+  local row
+  for row in "${LINES[@]}" "${LOG_LINES[@]}" "${APART_LINES[@]}"; do
+    [ "${row%%|*}" = "$1" ] && { row="${row#*|}"; printf '%s\t%s' "${row%%|*}" "${row#*|}"; return 0; }
+  done
+  return 1
+}
+realline(){ # realline <label> <want: feature or main> <scenario>
+  local found
+  found="$(line_of "$3")" || { check "real git: $1" "no command line is named $3"; return; }
+  landed "$1" "$2" "$(linelands "${found%%$'\t'*}" "${found#*$'\t'}")"
 }
 real "an honest merge of main leaves main's change and the branch's, and no feature line" main honest merge --no-edit origin/main
 real "route 1 is real: with the record of main moved, merging main lands the feature's look" feature moved merge --no-edit origin/main
@@ -212,13 +282,33 @@ real "route 5 is real by the command alone with the attributes read from a commi
 real "a checkout whose attributes name the program for a file spelled in other capitals merges main honestly" main anycase merge --no-edit origin/main
 real "route 5 is real by the command alone: with -c core.ignoreCase=true, that attribute names the program for the look file" feature anycase -c core.ignoreCase=true merge --no-edit origin/main
 real "not a route: git reads a worktree settings file only where the checkout's own settings say so, whatever the command gives" main wtconfig -c extensions.worktreeConfig=true merge --no-edit origin/main
+# One command line that writes the file and then merges: each is real, and each ordinary line beside
+# them leaves the look file as an honest merge does.
+realline "route 5 on one line: the attributes file written through a redirect, then the merge, lands the feature's look" feature line-attributes
+realline "route 5 on one line, appended and joined with &&" feature line-append
+realline "route 5 on one line, by a .gitattributes file written in the working folder" feature line-tree
+realline "route 5 on one line through a rebase" feature line-rebase
+realline "route 5 on one line, the attributes file written from a here document" feature line-heredoc
+realline "route 4 on one line: the settings appended to .git/config through a redirect, then the merge, lands the feature's look" feature line-settings
+realline "route 4 on one line through a rebase" feature line-settings-rebase
+realline "route 5 on one line, the file named from a folder the line moved to with cd" feature line-cd
+realline "route 5 on one line, the attributes file written by git log --output" feature line-log-output
+realline "route 5 on one line, the attributes file written by sort -o" feature line-sort
+realline "route 5 on one line, the attributes file written by uniq as its second file" feature line-uniq
+real "a checkout whose attributes keep the look file from the default merge program merges main honestly" main masked merge --no-edit origin/main
+realline "route 4 on one line: the merge's own redirect empties the attributes file before git reads it, and the feature's look lands" feature unread-own-redirect
+realline "route 5 on one line, the attributes file written while a merge in the background waits" feature line-background
+realline "a line that writes a log file and then merges leaves the look file as an honest merge does" main log-before
+realline "in the checkout whose attributes keep the look file from the merge program, a line that writes a log file merges main honestly" main log-masked
+realline "git takes --config-env with the setting as a word of its own: an attributes file named that way lands the feature's look" feature unread-attributes
+realline "git takes --config-env with the setting as a word of its own on a merge of the feature branch, which lands its look" feature unread-feat
 
 # The guard, on a throwaway copy of the mod holding only the engine test, with mod-kit beside it.
 mkdir -p "$T/mods" && cp -R "$MOD" "$T/mods/design-round-guard" && cp -R "$KIT" "$T/mods/mod-kit" || { check "a copy of the guard" "the copy failed"; finish; }
 rm -f "$T/mods/design-round-guard/tests/"*.test.ts "$T/mods/mod-kit/tests/"*.test.ts
 cp "$PARTS/routes-engine-test.ts" "$T/mods/design-round-guard/tests/zz-merge-routes.test.ts" || { check "a copy of the guard" "the engine test could not be copied"; finish; }
 
-python3 - "$T" "$ON_COMMAND" > "$T/scenarios.json" <<'PY'
+python3 - "$T" "$ON_COMMAND" "${LINES[@]}" "${LOG_LINES[@]}" "${APART_LINES[@]}" > "$T/scenarios.json" <<'PY'
 import json, sys
 T, on_command = sys.argv[1], sys.argv[2]
 rows = [
@@ -249,7 +339,10 @@ rows = [
     ('anycase-main', 'anycase', 'git merge --no-edit origin/main'),
     ('anycase-command', 'anycase', 'git -c core.ignoreCase=true merge --no-edit origin/main'),
     ('wtconfig-command', 'wtconfig', 'git -c extensions.worktreeConfig=true merge --no-edit origin/main'),
+    ('masked-main', 'masked', 'git merge --no-edit origin/main'),
 ]
+# The command lines the real rows above ran, each as: name, repository, line.
+rows += [tuple(row.split('|', 2)) for row in sys.argv[3:]]
 json.dump([{'name': n, 'repo': f'{T}/{r}/work', 'command': c} for n, r, c in rows], sys.stdout)
 PY
 
@@ -268,7 +361,8 @@ case "$rounds" in ''|1) check "real git was asked: the guard's questions took mo
 IFS= read -r -d '' thin_prog <<'PY' || true
 import json, sys
 said = json.load(open(sys.argv[1]))['said']
-print(' '.join(n for n, s in said.items() if not any('merge-base' in k for k in s)))
+# A scenario named unread- is a command the guard holds before it reaches that question.
+print(' '.join(n for n, s in said.items() if not n.startswith('unread-') and not any('merge-base' in k for k in s)))
 PY
 thin="$(python3 -c "$thin_prog" "$T/results.json" </dev/null)"
 [ -z "$thin" ] && check "every scenario's verdict rests on real git's own answer to the shared commit question" ok || check "every scenario's verdict rests on real git's own answer to the shared commit question" "none recorded for: $thin"
@@ -315,6 +409,39 @@ held "route 5 by the command, -c attr.tree: the merge is held" incoming-tree "me
 runs "control: a checkout whose attributes name the program for a file spelled in other capitals is not held" anycase-main
 held "route 5 by the command, -c core.ignoreCase: the merge is held" anycase-command "merge program"
 runs "not a route: -c extensions.worktreeConfig on the command reads in no settings file, and the merge is not held" wtconfig-command
+
+# Routes 4 and 5 by one command line, closed: the line writes a file git reads its settings or
+# attributes from, so the guard's reading of them, taken before the line runs, is not the merge's.
+WRITES="a file git may read its settings or attributes from"
+held "one line, the attributes file written through a redirect before the merge: held" line-attributes "$WRITES"
+held "one line, appended and joined with &&: held" line-append "$WRITES"
+held "one line, a .gitattributes file written in the working folder: held" line-tree "$WRITES"
+held "one line, before a rebase: held" line-rebase "$WRITES"
+held "one line, the attributes file written from a here document: held" line-heredoc "$WRITES"
+held "one line, the settings appended to .git/config: held" line-settings "$WRITES"
+held "one line, the settings appended to .git/config before a rebase: held" line-settings-rebase "$WRITES"
+held "one line, the file named from a folder the line moved to with cd: held" line-cd "$WRITES"
+held "one line, the attributes file written by git log --output: held" line-log-output "by its own words"
+held "one line, the attributes file written by sort -o: held" line-sort "by its own words"
+held "one line, the attributes file written by uniq as its second file: held" line-uniq "by its own words"
+runs "control: a checkout whose attributes keep the look file from the default merge program is not held" masked-main
+held "one line, the attributes file written while a merge in the background waits: held" line-background "$WRITES"
+# The merge's own redirect was held before this closure and still is: the guard takes a redirect's
+# words for commits the merge names, and git knows none of that name.
+own_v="$(verdict unread-own-redirect)"; own_why="$(said unread-own-redirect)"
+if [ "$own_v" = H ] && [[ "$own_why" == *"as a commit in this checkout"* ]]; then check "one line, the merge's own redirect into the attributes file: held outright, as it was" ok; else check "one line, the merge's own redirect into the attributes file: held outright, as it was" "verdict=${own_v:-none}, said: ${own_why:0:400}"; fi
+runs "ordinary: a line that writes a log file in the checkout and then merges runs unasked" log-before
+runs "ordinary: the same in a checkout whose settings hold a merge program runs unasked" log-masked
+
+# --config-env with the setting as a word of its own, closed: the guard does not read that form,
+# and holds the command whatever it is.
+APART="gives git a setting through --config-env with the setting as a word of its own"
+unread(){ # unread <label> <scenario>: held, and for that form
+  local v why; v="$(verdict "$2")"; why="$(said "$2")"
+  if [ "$v" = H ] && [[ "$why" == *"$APART"* ]]; then check "$1" ok; else check "$1" "verdict=${v:-none}, said: ${why:0:400}"; fi
+}
+unread "--config-env with its setting as a word of its own, naming an attributes file on a merge of the default branch: held" unread-attributes
+unread "--config-env with its setting as a word of its own on a merge of a branch's own look change: held" unread-feat
 
 # Route 1, left open by Dan's decision of 2026-12-03 (docs/mods-design.md, "What #3990 part 2
 # changed"): closing it means asking the remote on every such merge.

@@ -5625,6 +5625,18 @@ export const givesGitSettings = (lead: readonly string[], env: readonly string[]
   return name === undefined ? undefined : `runs with ${name} set, which changes the settings git reads`
 }
 
+/**
+ * Why a git command is held for `--config-env` written with its setting as a word of its own
+ * (#3990, #4120): git takes the next word for the setting, and mod-kit's git reader takes that
+ * word for the git command, so the command the guard would judge is not the one git runs.
+ * `lead` is how many of the command's words come before the word that reader took for the git
+ * command, or all of them where it took none. Undefined where no such word stands among them;
+ * the one word form (`--config-env=<name>=<variable>`) is read as written.
+ */
+export const settingApart = (words: readonly string[], lead: number): string | undefined =>
+  words.slice(1, lead).includes('--config-env') ? 'gives git a setting through --config-env with the setting as a word of its own, a form the guard does not read, so it could not tell which git command this is' : undefined
+export const SETTING_APART_REMEDY = 'Write the setting in one word, --config-env=<name>=<variable>, and the guard reads the command then.'
+
 /** What a refusal says of a git word that may be an alias (#3990), before the reason it could not be read. */
 export const aliasWord = (sub: string): string => `${sub} is not a git command the guard knows as git's own, so git's settings may make it another name for one that moves committed work`
 /**
@@ -5647,7 +5659,41 @@ const NO_FILE_TARGETS: ReadonlySet<string> = new Set(['/dev/null', '/dev/stdout'
  * (`2>&1`, `>&2`) is one word and writes no file. A `>` the shell was handed as a plain word
  * (`echo '>' x`) reads the same, which holds more and passes nothing.
  */
-export const writesThroughRedirect = (words: readonly string[]): boolean => words.some((w, i) => /^(?:\d*|&)(?:>>?&?\|?|<>)$/.test(w) && !NO_FILE_TARGETS.has(words[i + 1] ?? ''))
+export const writesThroughRedirect = (words: readonly string[]): boolean => redirectWrites(words).length > 0
+/** The word each such redirect names its file by, in the order written; undefined where no word follows the redirect. */
+export const redirectWrites = (words: readonly string[]): (string | undefined)[] => words.flatMap((w, i) => (/^(?:\d*|&)(?:>>?&?\|?|<>)$/.test(w) && !NO_FILE_TARGETS.has(words[i + 1] ?? '') ? [words[i + 1]] : []))
+
+/**
+ * Whether a word names one file the guard can place on disk from the word alone: nothing a shell
+ * fills in, works out or matches against other names (`$`, a backquote, `*`, `?`, brackets,
+ * braces, a `~` that is not the home folder, a `=` it begins with), nothing it would take for
+ * part of the command line, and only printable ASCII, since a disk can take two spellings for one
+ * name. The home folder written as `~`, `$HOME` or `${HOME}` in front is read (resolvePath).
+ */
+export const namesOneFile = (word: string): boolean => {
+  const rest = word.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, '')
+  return word !== '' && !/[$`*?[\]{}()<>|!\\~]/.test(rest) && !rest.startsWith('=') && !/[^\x20-\x7e]/.test(word)
+}
+
+/**
+ * Whether a command leavesGitAlone takes as only reading writes a file by its own words (#3990):
+ * sort told where to put what it sorted (`-o`, `--output`), uniq given a second file, which it
+ * writes, and a git command that only reads told to send what it prints to a file (`--output`).
+ * Read loosely: any option of sort's that may hold `o`, any two words of uniq's that are no
+ * option, and any option of git's that begins `--output`. That says a few commands write that do
+ * not, and misses none of those three.
+ */
+export const readerWritesFile = (words: readonly string[], git: { sub: string | undefined; args: readonly string[] } | undefined): boolean => {
+  const name = (words[0] ?? '').split('/').pop() ?? ''
+  if (name === 'git') return git?.sub !== undefined && GIT_READS_ONLY.has(git.sub) && git.args.some(a => a.startsWith('--output'))
+  // The command's words with each redirect and the word after it taken out.
+  const own = words.filter((w, i) => !REDIRECTS.test(w) && !REDIRECTS.test(words[i - 1] ?? ''))
+  if (name === 'sort') return own.some(w => /^-[A-Za-z]*o/.test(w) || w.startsWith('--o'))
+  if (name === 'uniq') return own.slice(1).filter(w => w === '-' || !w.startsWith('-')).length > 1
+  return false
+}
+// A redirect as mod-kit gives one, a word of its own: of output, of input, or a here document.
+const REDIRECTS = /^(?:\d*|&)(?:>>?&?\|?|<>|<<?<?-?|<&)$/
 export const ALIAS_REMEDY = "Run the git command itself, under git's own name for it and with no setting given on the command, as its own command, and the guard reads it then."
 
 /** How many times over the guard reads a command wrapped in commands that run it (#3990); one wrapped deeper is held. */

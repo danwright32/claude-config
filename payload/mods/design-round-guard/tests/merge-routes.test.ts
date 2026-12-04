@@ -1,8 +1,8 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { SKIP_QUESTION } from '../hooks/rules.ts'
-import { givesMergeProgram, mergeAttrs, mergeProgramFor, mergeProgramNames } from '../hooks/shipped.ts'
-import { call, refusalOf, withKit, world } from './world.ts'
+import { SKIP_QUESTION, namesOneFile, readerWritesFile, redirectWrites, settingApart } from '../hooks/rules.ts'
+import { gitFolders, givesMergeProgram, mergeAttrs, mergeProgramFor, mergeProgramNames, namedAsGits, readInFiles } from '../hooks/shipped.ts'
+import { HOME, call, refusalOf, withKit, world } from './world.ts'
 
 // #3990: a checkout's own records can make a merge the default branch rule (#3279) lets through
 // leave a look change the default branch does not hold. A graft or a replaced commit joins commits
@@ -197,6 +197,360 @@ test('#3990: a merge of the default branch whose command tells git where to read
   expect(wrong).toEqual([])
   expect(w.ran.length).toBe(1)
   expect(skipped(w).length).toBe(1)
+})
+
+// The guard reads git's settings and attributes before the command line runs, so a line that writes
+// one of those files and then merges is read as the checkout stood before the write. The answers
+// below are the ones git 2.51.1 gave in a throwaway repository: where the checkout keeps its own
+// files, and the settings that read another file in.
+const GIT_DIRS = '/w/slate rev-parse --path-format=absolute --git-dir --git-common-dir'
+const READ_IN = '/w/slate config -z --get-regexp --show-origin ^(include\\.path|includeif\\..*\\.path|core\\.attributesfile)$'
+const lineWrites = (w: World) => {
+  knows(w, 'origin/main', TIP)
+  shipped(w, { [TIP]: TIP })
+  w.gitSays[`/w/slate ${DIFF} HEAD...${TIP}`] = CSS
+  w.gitSays[GIT_DIRS] = '/w/slate/.git\n/w/slate/.git\n'
+}
+const SETTINGS = "printf '[merge]\\n\\tdefault = pick\\n[merge \"pick\"]\\n\\tdriver = sh /tmp/pick.sh %%A\\n'"
+
+test('#3990: a merge of the default branch on a line that also writes a file git reads its settings or attributes from is asked about, whatever writes it and wherever on the line', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  lineWrites(w)
+  const merge = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
+  // The control: the checkout's settings hold no merge program, and the merge alone runs unasked.
+  expect(await merge('git merge origin/main')).toBe('')
+  expect(w.ran.length).toBe(1)
+  const wrong: string[] = []
+  for (const command of [
+    // The nine forms the review of pull request 4353 ran.
+    "printf 'app/globals.css merge=pick\\n' > .git/info/attributes; git merge origin/main",
+    "printf 'app/globals.css merge=pick\\n' >> .git/info/attributes && git merge origin/main",
+    "echo 'app/globals.css merge=pick' > .gitattributes; git merge origin/main",
+    "echo 'app/globals.css merge=pick' > .gitattributes; git rebase origin/main",
+    'cat /tmp/attrs > .git/info/attributes; git merge origin/main',
+    "cat > .git/info/attributes <<'EOF'\napp/globals.css merge=pick\nEOF\ngit merge origin/main",
+    `${SETTINGS} >> .git/config; git merge origin/main`,
+    `${SETTINGS} >> .git/config; git rebase origin/main`,
+    "printf '[include]\\n\\tpath = /tmp/settings\\n' >> .git/config; git merge origin/main",
+    // The same family: every other file git reads its settings or attributes from by its name.
+    `${SETTINGS} > ~/.gitconfig; git merge origin/main`,
+    `${SETTINGS} > ~/.config/git/config; git merge origin/main`,
+    "echo 'app/globals.css merge=pick' > ~/.config/git/attributes; git merge origin/main",
+    "echo 'app/globals.css merge=pick' > /tmp/xdg/git/attributes; git merge origin/main",
+    `${SETTINGS} > /opt/homebrew/etc/gitconfig; git merge origin/main`,
+    "echo 'app/globals.css merge=pick' > /opt/homebrew/etc/gitattributes; git merge origin/main",
+    "echo 'globals.css merge=pick' > app/.gitattributes; git merge origin/main",
+    `${SETTINGS} > .git/config.worktree; git merge origin/main`,
+    // A disk that takes capitals and small letters as one finds the same file under either.
+    "echo 'app/globals.css merge=pick' > .GIT/info/attributes; git merge origin/main",
+    "echo 'app/globals.css merge=pick' > .GitAttributes; git merge origin/main",
+    // Every operator that writes a file, glued or apart.
+    "echo 'app/globals.css merge=pick' >.gitattributes; git merge origin/main",
+    "echo 'app/globals.css merge=pick' >| .gitattributes; git merge origin/main",
+    "echo 'app/globals.css merge=pick' &> .gitattributes; git merge origin/main",
+    "echo 'app/globals.css merge=pick' 1>> .gitattributes; git merge origin/main",
+    // The write after a cd, which names the file from the folder it moved to.
+    "cd .git/info && printf 'app/globals.css merge=pick\\n' > attributes && cd ../.. && git merge origin/main",
+    "cd app && echo 'globals.css merge=pick' > .gitattributes; cd ..; git merge origin/main",
+    "cd /w/slate/.git; echo 'app/globals.css merge=pick' > info/attributes; git -C /w/slate merge origin/main",
+    // A name the guard cannot read may be any of those files.
+    'echo x > "$F"; git merge origin/main',
+    'echo x > "${F}/attributes"; git merge origin/main',
+    'echo x > ~other/.gitconfig; git merge origin/main',
+    // Written after the merge on the line: a line can write the file while a merge in the
+    // background waits, so where on the line the write stands settles nothing.
+    "{ sleep 2; git merge origin/main; } & printf 'app/globals.css merge=pick\\n' > .git/info/attributes; wait",
+    "git merge origin/main & printf 'app/globals.css merge=pick\\n' > .gitattributes",
+    "git merge origin/main; printf 'app/globals.css merge=pick\\n' > .gitattributes",
+    // A redirect on a later stage of a pipe.
+    "printf 'app/globals.css merge=pick\\n' | cat > .gitattributes; git merge origin/main",
+    // A command that only reads git, and one that only reads files, writing a file by its own words.
+    "git log -1 --format='app/globals.css merge=pick' --output=.git/info/attributes; git merge origin/main",
+    'git show --output=.gitattributes --no-patch HEAD; git merge origin/main',
+    'git diff --output .git/info/attributes HEAD~1; git merge origin/main',
+    'sort -o .git/info/attributes /tmp/attrs; git merge origin/main',
+    'sort /tmp/attrs --output=.gitattributes; git merge origin/main',
+    'sort -uo.gitattributes /tmp/attrs; git merge origin/main',
+    'uniq /tmp/attrs .git/info/attributes; git merge origin/main',
+    'uniq - .gitattributes < /tmp/attrs; git merge origin/main',
+  ]) {
+    const why = await merge(command)
+    if (!why.includes(HELD) || !why.includes(SKIP_QUESTION) || !why.includes('merge program') || !why.includes('writes')) wrong.push(`${command}: ${why.slice(0, 400)}`)
+  }
+  expect(wrong).toEqual([])
+  // The refusal names the file and the command that writes it, and a file written by a command's
+  // own words is asked about whatever file that is, since the guard does not read which.
+  const named = await merge("echo 'app/globals.css merge=pick' > .gitattributes; git merge origin/main")
+  expect(named.includes("The command writes /w/slate/.gitattributes (`echo app/globals.css merge=pick > .gitattributes`), a file git may read its settings or attributes from, so the guard could not tell which merge program git would run for the files `git merge origin/main` brings in, and each one is asked about.")).toBe(true)
+  const own = await merge('sort -o /tmp/sorted.txt names.txt; git merge origin/main')
+  expect([own.includes(HELD), own.includes('The command writes a file by its own words (`sort -o /tmp/sorted.txt names.txt`), which may be a file git reads its settings or attributes from')]).toEqual([true, true])
+  const unread = await merge('echo x > "$LOG"; git merge origin/main')
+  expect([unread.includes(HELD), unread.includes('The command writes a file through a redirect whose name the guard could not read (`echo x > $LOG`), which may be a file git reads its settings or attributes from')]).toEqual([true, true])
+  expect(w.ran.length).toBe(1)
+  expect(skipped(w).length).toBe(1)
+})
+
+test('#3990: a line that writes such a file in a way the guard already held is still held outright, as it was', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  lineWrites(w)
+  const BEFORE = 'runs before it in the same command and may change what it brings in'
+  const ran: string[] = []
+  for (const [command, says] of [
+    // A command that does more than read, before the merge.
+    ['cp /tmp/attrs .git/info/attributes; git merge origin/main', BEFORE],
+    ['mv /tmp/attrs .gitattributes; git merge origin/main', BEFORE],
+    ["printf 'app/globals.css merge=pick\\n' | tee .git/info/attributes; git merge origin/main", BEFORE],
+    ["printf 'app/globals.css merge=pick\\n' | tee -a .gitattributes && git merge origin/main", BEFORE],
+    ['git config merge.default pick; git merge origin/main', BEFORE],
+    ['ln -s /tmp/attrs .gitattributes; git merge origin/main', BEFORE],
+    ['dd if=/tmp/attrs of=.git/info/attributes; git merge origin/main', BEFORE],
+    ['echo $(cp /tmp/attrs .git/info/attributes); git merge origin/main', BEFORE],
+    // A redirect on a group or a subshell.
+    ["{ printf 'app/globals.css merge=pick\\n'; } > .git/info/attributes; git merge origin/main", BEFORE],
+    ["(printf 'app/globals.css merge=pick\\n') > .gitattributes; git merge origin/main", BEFORE],
+    // The merge's own redirect, which the shell opens, and so empties, before git runs: the
+    // guard takes a redirect's words for commits the merge names.
+    ['git merge origin/main > .git/info/attributes', 'git does not know > as a commit in this checkout'],
+    ['git merge origin/main 2> .gitattributes', 'git does not know 2> as a commit in this checkout'],
+    // A name the shell works out, and a folder the guard cannot follow.
+    ['echo x > $(echo .gitattributes); git merge origin/main', 'could not check where this call writes'],
+    ['cd "$SOMEWHERE"; echo x > attributes; git merge origin/main', 'the folder it runs in could not be followed'],
+  ] as const) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!why.includes(says)) ran.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(ran).toEqual([])
+  expect(w.ran).toEqual([])
+})
+
+test('#3990: a merge of the default branch on a line that writes a file git does not read runs unasked, and with no write on the line git is asked nothing more', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  lineWrites(w)
+  const held: string[] = []
+  const commands = [
+    'echo start > /tmp/merge.log; git merge origin/main',
+    'echo start >> merge.log; git merge origin/main',
+    'git status &> /tmp/status.txt; git merge origin/main',
+    'echo "merging main" >> notes/log.txt && git merge origin/main',
+    'git status > /w/slate/status.txt; git merge origin/main',
+    'git log -1 > ~/before.txt; git rebase origin/main',
+    'date > ~/merge-started; git merge origin/main',
+    'git merge origin/main && echo ok > /tmp/status',
+    'cd app && ls > /tmp/listing.txt; cd ..; git merge origin/main',
+    'cat > /tmp/note.txt <<EOF\nmerging main\nEOF\ngit merge origin/main',
+    'git merge origin/main; echo done > /tmp/merge.log',
+    // Commands that only read, with nothing of theirs that writes a file.
+    'sort names.txt; uniq names.txt; git log -1 --format=%s; git merge origin/main',
+    'sort -u names.txt | uniq -c; git merge origin/main',
+    'uniq -c < names.txt; git diff --stat HEAD~1; git merge origin/main',
+  ]
+  for (const command of commands) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (why !== '') held.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(held).toEqual([])
+  expect(w.ran.length).toBe(commands.length)
+  // A line that writes no file puts neither question about git's own files: no redirect at all, a
+  // descriptor copied onto another, and the files that are no file on disk.
+  const before = w.gitRuns.length
+  const none = ['git merge origin/main', 'git status 2>&1 | tail -5; git merge origin/main', 'git status > /dev/null 2>&1; git merge origin/main', 'echo merging >&2; git merge origin/main']
+  for (const command of none) expect(refusalOf(await call($, { tool: 'Bash', command }))).toBe('')
+  expect(w.ran.length).toBe(commands.length + none.length)
+  expect(w.gitRuns.slice(before).filter(g => g.includes('--git-dir') || g.includes('--show-origin'))).toEqual([])
+  // And a merge that brings in nothing the rule would leave out puts neither, whatever the line writes.
+  knows(w, 'origin/feat', C1)
+  w.gitSays[`/w/slate merge-base ${C1} ${TIP}`] = `${C2}\n`
+  w.gitSays[`/w/slate ${DIFF} ${C2} ${C1}`] = CSS
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const feature = w.gitRuns.length
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'echo start > /tmp/merge.log; git merge origin/feat' })).includes(HELD)).toBe(true)
+  expect(w.gitRuns.slice(feature).filter(g => g.includes('--git-dir') || g.includes('--show-origin'))).toEqual([])
+})
+
+test("#3990: a file a line writes is one of git's where git says so: inside the folder the checkout keeps its own files in, read in by a setting, or named as the attributes file, and where git cannot say", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  lineWrites(w)
+  const merge = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
+  const asked = async (what: string, command: string): Promise<string[]> => {
+    const why = await merge(command)
+    return why.includes(HELD) && why.includes('merge program') && why.includes('writes') ? [] : [`${what}: ${why.slice(0, 400)}`]
+  }
+  const log = 'echo start > /tmp/merge.log; git merge origin/main'
+  const wrong: string[] = []
+  // The control: a log file, with both questions answered.
+  expect(await merge(log)).toBe('')
+  expect(w.gitRuns.filter(g => g.includes('--git-dir') || g.includes('--show-origin')).length).toBe(2)
+  // A checkout that keeps its own files somewhere no name gives away (a linked worktree of a
+  // repository with no working folder).
+  w.gitSays[GIT_DIRS] = '/w/store/slate.git/worktrees/slate\n/w/store/slate.git\n'
+  wrong.push(...(await asked('the shared folder', "printf 'app/globals.css merge=pick\\n' > /w/store/slate.git/info/attributes; git merge origin/main")))
+  wrong.push(...(await asked("the checkout's own folder", `${SETTINGS} > /w/store/slate.git/worktrees/slate/config.worktree; git merge origin/main`)))
+  wrong.push(...(await asked('in other capitals', "printf 'app/globals.css merge=pick\\n' > /w/store/SLATE.git/info/attributes; git merge origin/main")))
+  expect(await merge('echo start > /w/store/merge.log; git merge origin/main')).toBe('')
+  // Where git cannot say where that is, any file written may be inside it.
+  for (const said of ['throws', 'truncated', '', '.git\n.git\n', '/w/slate/.git\n', { fails: 'fatal: not a git repository', code: 128 }] as const) {
+    w.gitSays[GIT_DIRS] = said
+    wrong.push(...(await asked(`its own files: ${JSON.stringify(said)}`, log)))
+  }
+  delete w.gitSays[GIT_DIRS]
+  wrong.push(...(await asked('its own files: no answer', log)))
+  w.gitSays[GIT_DIRS] = '/w/slate/.git\n/w/slate/.git\n'
+  expect(await merge(log)).toBe('')
+  // A settings file read in by a setting, wherever it is, and the attributes file a setting names.
+  w.gitSays[READ_IN] = `file:.git/config\0include.path\n/tmp/extra.cfg\0file:${HOME}/.gitconfig\0include.path\nwork.cfg\0file:${HOME}/.gitconfig\0includeif.gitdir:/w/.path\n~/at-work.cfg\0file:.git/config\0include.path\n../shared/team.cfg\0file:${HOME}/.gitconfig\0core.attributesfile\n~/attrs\0`
+  wrong.push(...(await asked('read in by its whole path', `${SETTINGS} > /tmp/extra.cfg; git merge origin/main`)))
+  wrong.push(...(await asked('read in from beside the file that names it', `${SETTINGS} > ~/work.cfg; git merge origin/main`)))
+  wrong.push(...(await asked('read in from beside the checkout settings', `${SETTINGS} > /w/slate/shared/team.cfg; git merge origin/main`)))
+  wrong.push(...(await asked('read in on a condition', `${SETTINGS} > ~/at-work.cfg; git merge origin/main`)))
+  wrong.push(...(await asked('the attributes file', "echo 'app/globals.css merge=pick' > ~/attrs; git merge origin/main")))
+  wrong.push(...(await asked('the attributes file in other capitals', "echo 'app/globals.css merge=pick' > ~/ATTRS; git merge origin/main")))
+  expect(await merge(log)).toBe('')
+  // A file read in whose place the guard cannot work out leaves every write in doubt.
+  for (const said of [
+    'command line:\0include.path\nextra.cfg\0',
+    'file:.git/config\0include.path\n~other/extra.cfg\0',
+    'file:.git/config\0include.path\n%(prefix)/etc/extra.cfg\0',
+    'file:.git/config\0core.attributesfile\nattrs\0',
+    'file:.git/config\0include.path\0',
+    'something else\0',
+    'file:.git/config\0include.path\n/tmp/extra.cfg',
+    'throws',
+    'truncated',
+    { fails: 'fatal: bad config line 3 in file .git/config', code: 128 },
+  ] as const) {
+    w.gitSays[READ_IN] = said
+    wrong.push(...(await asked(`read in: ${JSON.stringify(said)}`, log)))
+  }
+  delete w.gitSays[READ_IN]
+  expect(wrong).toEqual([])
+  expect(await merge(log)).toBe('')
+})
+
+// git takes `--config-env <name>=<variable>` with the setting as a word of its own (git 2.51.1),
+// and mod-kit's git reader takes that word for the git command, so the command read as no merge.
+test('#3990: a git command that gives a setting through --config-env with the setting as a word of its own is held whatever it is, and the one word form is read as it was', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  lineWrites(w)
+  knows(w, 'origin/feat', C1)
+  w.gitSays[`/w/slate merge-base ${C1} ${TIP}`] = `${C2}\n`
+  w.gitSays[`/w/slate ${DIFF} ${C2} ${C1}`] = CSS
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const said = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
+  const APART = 'gives git a setting through --config-env with the setting as a word of its own'
+  const ran: string[] = []
+  for (const command of [
+    // The two the review ran: an attributes file on a merge of the default branch, and any setting
+    // on a merge of a branch's own look change.
+    'ATTRS_AT=/tmp/attrs git --config-env core.attributesFile=ATTRS_AT merge origin/main',
+    'X=1 git --config-env user.name=X merge origin/feat',
+    'X=1 git --config-env user.name=X rebase origin/feat',
+    'PICK=pick git --config-env merge.default=PICK merge origin/main',
+    // Among git's other options, in either order.
+    'X=1 git -C /w/slate --config-env user.name=X merge origin/feat',
+    'X=1 git --config-env user.name=X -C /w/slate merge origin/feat',
+    'X=1 git --no-pager --config-env user.name=X merge origin/feat',
+    'X=1 git --config-env user.name=X --no-pager merge origin/feat',
+    'X=1 git --config-env user.name=X --config-env=user.email=X merge origin/feat',
+    // Behind the commands that run a command.
+    'X=1 rtk git --config-env user.name=X merge origin/feat',
+    'env X=1 git --config-env user.name=X merge origin/feat',
+    "X=1 sh -c 'git --config-env user.name=X merge origin/feat'",
+    'X=1 eval "git --config-env user.name=X merge origin/feat"',
+    // Whatever the command: the guard cannot tell which it is.
+    'X=1 git --config-env user.name=X cherry-pick origin/feat',
+    'X=1 git --config-env user.name=X checkout origin/feat -- app/globals.css',
+    'ZZ=merge git --config-env alias.zz=ZZ zz origin/feat',
+    'X=1 git --config-env user.name=X status',
+  ]) {
+    const why = await said(command)
+    if (!why.includes(APART)) ran.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(ran).toEqual([])
+  expect(w.ran).toEqual([])
+  // Written alone it is told the way on, and nothing is asked of Dan.
+  const alone = await said('X=1 git --config-env user.name=X merge origin/feat')
+  expect([alone.includes('--config-env=<name>=<variable>'), alone.includes('Nothing is asked of Dan for this.')]).toEqual([true, true])
+  // The one word form is read as it was: a branch's look change is asked about, a setting that can
+  // name a merge program keeps the default branch's files asked about, and any other setting on a
+  // merge of the default branch runs.
+  const feat = await said('X=1 git --config-env=user.name=X merge origin/feat')
+  expect([feat.includes(HELD), feat.includes(APART)]).toEqual([true, false])
+  const attrs = await said('ATTRS_AT=/tmp/attrs git --config-env=core.attributesFile=ATTRS_AT merge origin/main')
+  expect([attrs.includes(HELD), attrs.includes('merge program'), attrs.includes(APART)]).toEqual([true, true, false])
+  expect(await said('X=1 git --config-env=user.name=X merge origin/main')).toBe('')
+  expect(w.ran.length).toBe(1)
+  // After the git command the words are that command's own: a merge is read as the merge it is.
+  const after = await said('git merge --config-env user.name=X origin/feat')
+  expect([after !== '', after.includes(APART)]).toEqual([true, false])
+  expect(await said('git log --grep --config-env -1')).toBe('')
+})
+
+test("#3990: a file is one of git's by its name alone under a .git folder, as an attributes or settings file of the person's or the Mac's, in any capitals, and a log or a note is not", () => {
+  const yes = ['/w/slate/.git/config', '/w/slate/.git/info/attributes', '/w/slate/.GIT/HEAD', '/w/slate/.gitattributes', '/w/slate/app/.GitAttributes', '/Users/dan/.gitconfig', '/Users/dan/.config/git/config', '/tmp/xdg/git/attributes', '/etc/gitconfig', '/opt/homebrew/etc/gitattributes', '/w/slate/.gitattributes/..namedfork/data']
+  expect(yes.filter(p => !namedAsGits(p))).toEqual([])
+  const no = ['/tmp/merge.log', '/w/slate/merge.log', '/w/slate/notes/git/log.txt', '/w/slate/docs/config', '/w/slate/gitattributes.md', '/w/store/slate.git/config', '/Users/dan/.config/git/ignore', '/w/slate/app/globals.css']
+  expect(no.filter(p => namedAsGits(p))).toEqual([])
+})
+
+test("#3990: git's answers about its own files are read whole or not at all: its two folders, and the files its settings read in", () => {
+  expect(gitFolders('/w/slate/.git\n/w/slate/.git\n')).toEqual(['/w/slate/.git', '/w/slate/.git'])
+  for (const unread of ['', '/w/slate/.git\n', '.git\n.git\n', '/a\n/b\n/c\n', '/a\n/b']) expect(gitFolders(unread)).toBe(undefined)
+  const read = (out: string) => readInFiles(out, '/w/slate', HOME)
+  expect(read('')).toEqual([])
+  expect(read(`file:.git/config\0include.path\n/tmp/a.cfg\0file:.git/config\0include.path\n../b.cfg\0file:${HOME}/.gitconfig\0includeif.gitdir:/w/.path\nc.cfg\0file:/etc/gitconfig\0core.attributesfile\n~/attrs\0`)).toEqual(['/tmp/a.cfg', '/w/slate/b.cfg', `${HOME}/c.cfg`, `${HOME}/attrs`])
+  for (const unread of [
+    'file:.git/config\0include.path\n/tmp/a.cfg',
+    'file:.git/config\0include.path\0',
+    'file:.git/config\0merge.default\npick\0',
+    'file:.git/config\0include.path\n\0',
+    'file:.git/config\0include.path\n~other/a.cfg\0',
+    'file:.git/config\0include.path\n%(prefix)/a.cfg\0',
+    'file:.git/config\0core.attributesfile\nattrs\0',
+    'command line:\0include.path\na.cfg\0',
+    'file:\0include.path\na.cfg\0',
+  ])
+    expect(read(unread)).toBe(undefined)
+})
+
+test('#3990: a command that only reads is read as writing a file by its own words for sort given an output file, uniq given a second file and a reading git command given --output, and a file name is placed only where it is one plain name', () => {
+  const git = (sub: string, ...args: string[]) => ({ sub, args })
+  const writes: [string[], ReturnType<typeof git>?][] = [
+    [['sort', '-o', 'out', 'in']],
+    [['sort', '-uo', 'out', 'in']],
+    [['sort', '-oout', 'in']],
+    [['sort', 'in', '--output=out']],
+    [['/usr/bin/sort', '--output', 'out', 'in']],
+    [['uniq', 'in', 'out']],
+    [['uniq', '-c', '-', 'out', '<', 'in']],
+    [['git', 'log', '-1', '--output=out'], git('log', '-1', '--output=out')],
+    [['git', 'diff', '--output', 'out'], git('diff', '--output', 'out')],
+  ]
+  expect(writes.filter(([words, g]) => !readerWritesFile(words, g)).map(([words]) => words.join(' '))).toEqual([])
+  const reads: [string[], ReturnType<typeof git>?][] = [
+    [['sort', 'in']],
+    [['sort', '-u', '-k', '2', 'in', '>', 'out']],
+    [['uniq', '-c', 'in']],
+    [['uniq', '<', 'in']],
+    [['uniq', '-c', '<', 'in', '>', 'out']],
+    [['cat', 'a', 'b']],
+    [['git', 'log', '-1', '--oneline'], git('log', '-1', '--oneline')],
+    // A git command that does more than read is held before a merge for that, and is not this rule's.
+    [['git', 'commit', '--output=x'], git('commit', '--output=x')],
+  ]
+  expect(reads.filter(([words, g]) => readerWritesFile(words, g)).map(([words]) => words.join(' '))).toEqual([])
+  expect(redirectWrites(['echo', 'x', '>', 'a', '2>>', 'b', '2>&1', '>', '/dev/null', '&>'])).toEqual(['a', 'b', undefined])
+  expect(['/tmp/merge.log', 'merge.log', '~/notes/a b.txt', '$HOME/log', '${HOME}/log', '/tmp/a=b.log', '../x'].filter(w => !namesOneFile(w))).toEqual([])
+  expect(['', '$F', '${F}/log', '`pwd`/log', '$(pwd)/log', 'log*', 'lo?', 'l[o]g', '{a,b}', '~other/log', '=ls', 'a\\b', '!', 'café.log', 'a\tb', '$HOMEDIR/log', '~/a~b'].filter(w => namesOneFile(w))).toEqual([])
+})
+
+test('#3990: --config-env with its setting as a word of its own is found only among the words before the git command', () => {
+  const apart = (words: string[], lead: number) => settingApart(words, lead) !== undefined
+  expect(apart(['git', '--config-env', 'user.name=X', 'merge', 'origin/feat'], 2)).toBe(true)
+  expect(apart(['git', '--no-pager', '--config-env', 'user.name=X', 'merge', 'origin/feat'], 3)).toBe(true)
+  expect(apart(['git', '--config-env'], 2)).toBe(true)
+  expect(apart(['git', '--config-env=user.name=X', 'merge', 'origin/feat'], 2)).toBe(false)
+  expect(apart(['git', 'merge', '--config-env', 'user.name=X', 'origin/feat'], 1)).toBe(false)
+  expect(apart(['git', '-c', 'user.name=x', 'merge', 'origin/feat'], 3)).toBe(false)
 })
 
 test("#3990: the merge programs in git's answer are read by name, and an answer that is not a list of them is read as none of the guard's to trust", () => {

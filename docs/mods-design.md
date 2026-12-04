@@ -6751,7 +6751,13 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `git subtree pull`, `git read-tree -m -u`, `git checkout-index`) are not read as moves, here
     or on main. They run after a command that is no read as they do alone. What each brings in
     was not measured.
-  - `--config-env` and its value written as two words (`git --config-env alias.zz=ZZ zz x`):
+  - `--config-env` and its value written as two words (`git --config-env alias.zz=ZZ zz x`).
+    Closed in this guard on 2026-12-03: any git command with a bare `--config-env` among the
+    words before what the reader takes for the git command is held, whatever it is ("What #3990
+    part 2 changed", below), so every form in this point that names one there is held now. A
+    form where a two word `--attr-source` stands first and the reader takes its value for the
+    command is not, and stays with #4338. The rest of this point is the record of what ran
+    before that:
     git takes the alias (measured with `ZZ=version`, which printed git's version; the merge
     itself was not run), and mod-kit's git reader takes the value for the
     command's first word, so neither the alias nor a plain move behind it is read. The reach is
@@ -7057,17 +7063,63 @@ first, with the merge command itself an ordinary one, and each was run with real
   the Mac's own attributes file out of the reading, and staging that means writing the file git
   was installed with. Measured as no route: `-c extensions.worktreeConfig=true` does not make git
   read a checkout's worktree settings file, which only the checkout's own settings turn on.
+- **A line that writes one of git's files and then merges counts too (Dan, 2026-12-03, "Fix F1
+  and F2 first").** Found by the review of pull request 4353: every question above is put before
+  the command line runs, so `printf 'app/globals.css merge=pick\n' > .git/info/attributes; git
+  merge origin/main` was judged by the checkout as it stood before the write, and ran unasked in
+  the guard's test engine. A
+  command that only reads (`printf`, `echo`, `cat`, `git log`) holds no move behind it, and a
+  redirect lets one write any file. So before a file goes unasked the guard now takes every file
+  the commands of the whole line write through a redirect, and has every file asked about where
+  one of them may be a file git reads its settings or attributes from:
+  - by its name alone, in any capitals: anything under a folder named `.git`, a `.gitattributes`
+    file, `.gitconfig`, `gitconfig`, `gitattributes`, and `config` or `attributes` in a folder
+    named `git` (the person's settings folder);
+  - by git's own answer, asked only where no name settled it: a file inside either folder the
+    checkout keeps its own files in (`git rev-parse --path-format=absolute --git-dir
+    --git-common-dir`, which a linked worktree of a repository with no working folder needs), and
+    a file a setting reads in or names as the attributes file (`git config -z --get-regexp
+    --show-origin '^(include\.path|includeif\..*\.path|core\.attributesfile)$'`, a path that is
+    not whole read from beside the settings file that names it);
+  - wherever the guard cannot place the file: a name a shell fills in or works out (`> "$LOG"`),
+    a folder it could not follow, either question failing or answering in a form it cannot read,
+    or a file read in by a path it cannot place.
+  A file anywhere else is a log or a note and changes nothing: `echo start > /tmp/merge.log; git
+  merge origin/main` runs as it did. The whole line is read and not only what stands before the
+  merge, because a line can write the file while a merge it put in the background waits
+  (`{ sleep 2; git merge origin/main; } & printf ... > .git/info/attributes; wait` ran unasked
+  in the guard's test engine).
+  A command that only reads and writes a file by its own words is read the same way, whatever
+  file it names: `sort -o`, `uniq` given a second file, and a reading git command given
+  `--output` (`git log -1 --format='app/globals.css merge=pick' --output=.git/info/attributes`).
+  What already held such a line outright still does, and is not changed: a command that does
+  more than read before the merge (`cp`, `mv`, `tee`, `git config`), a redirect on a group or a
+  subshell, and the merge's own redirect, whose words the guard takes for commits.
+- **`--config-env` with its setting as a word of its own holds the command (Dan, 2026-12-03, the
+  same pick; #4120).** git takes `git --config-env <name>=<variable> merge x`, and mod-kit's git
+  reader, which lacks that option, takes the setting for the git command, so the command read as
+  no merge and ran whatever it brought in. The guard now holds any git command with that option
+  as a bare word among the words before what the reader took for the git command, whatever the
+  command is, and tells the session to write the setting in one word
+  (`--config-env=<name>=<variable>`), which is read as it always was. It is held and never
+  re-read: the reader's words after such an option are not git's, so nothing read from them is
+  to be trusted. mod-kit's own list is not changed, so no other mod moves; #4120's first question
+  (whether to add the option there) stays open. `--attr-source` with its value as a word of its
+  own is the same fault, is #4338, and is not touched here.
 - **Where it cannot tell, it asks**, as #3279 does: git failing, timing out, or answering any of
   these questions in a form the guard cannot read leaves the file asked about, never unasked.
 - **A file kept asked about says why.** The refusal carries one sentence for it (the two answers
-  differ, a merge program is named for it, the command gives merge settings, or git could not
+  differ, a merge program is named for it, the command gives merge settings, the line writes a
+  file git may read them from, or git could not
   say), and the guard's log has a line beginning "design-round-guard: still asked about". A file
   Dan has already
   answered for on the branch's issue passes as any look change there does.
 - **Asked only when a file is about to go unasked.** A merge that brings no look changing file, or
   none the default branch holds, costs nothing more. An ordinary merge of the default branch costs
   two more reads of git (the second shared commit and the list of merge programs), and in a
-  checkout that holds a merge program three more on top of those.
+  checkout that holds a merge program three more on top of those. A line that also writes a file
+  through a redirect costs up to two more (the checkout's own folders, and the files its settings
+  read in), and none where the file's name settles it or the line writes no file.
 - **In a file of its own**, `hooks/shipped.ts`, called from `beyondDefaultBranch` in register.ts,
   because every route here leaves the command an ordinary one: mod-kit's shared reader reads a
   command's words, and what changed is the repository's records.
@@ -7081,8 +7133,28 @@ first, with the merge command itself an ordinary one, and each was run with real
   merge of the default branch, a rebase onto it, a checkout with a merge program named for a file
   that changes no look (as claude-sync names one for the lessons files), and a checkout that
   joins older history on with a replaced commit. `tests/merge-routes.test.ts` in the mod covers
-  what that suite cannot stage: git failing or answering oddly at each question.
+  what that suite cannot stage: git failing or answering oddly at each question. For a line that
+  writes and then merges, the suite runs the whole line with `sh` in a copy of the checkout and
+  reads the look file, then hands the guard the same line: the attributes file and `.git/config`
+  written through a redirect before a merge and before a rebase, from a here document, after a
+  `cd`, by `git log --output`, `sort -o` and `uniq`, while a merge in the background waits, and
+  by the merge's own redirect in a checkout whose attributes keep the look file from a default
+  merge program; beside them a line that writes a log file, which must go on running; and the
+  two word `--config-env` on a merge of the default branch and of a branch. It stages no
+  settings file read in by another (`include.path`): no agent may write one into a repository
+  (`hooks/no-verify-gate.sh`), so that form is covered in the mod's tests alone.
 - **Not closed, and known.**
+  - A file reached through a link. The guard places a redirect's file by the path as written and
+    follows no symbolic or hard link, as nowhere else in its reading of a write, so a link made
+    by an earlier command, from a name that reads as a log to one of git's files, is not seen.
+    The link has to be made first, by a command of its own.
+  - A command that does more than read, written after the merge on a line that puts the merge in
+    the background (`{ sleep 2; git merge origin/main; } & cp <file> .git/info/attributes`): only
+    what stands before a move holds it. Open before this change, for every move.
+  - A redirect into `.git` that changes what a name means (`git rev-parse <commit> >
+    .git/refs/remotes/origin/main; git merge origin/main`): the files the guard read for the
+    name as it stood are all asked about, and the files the rewritten name brings in are not
+    read at all.
   - A whole commit replaced (`git replace <the default branch's commit> <another commit>`), which
     is no graft: measured, a merge of the default branch then lands the other commit's file, and
     the shared commit reads the same with and without replacements, so the second question does

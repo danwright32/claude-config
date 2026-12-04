@@ -11916,9 +11916,14 @@ skip is written to the guard's log; since #3990 part 2 (Dan, 2026-12-03, "Close 
 1") such a file is asked about all the same where the checkout reads its history through a graft
 or a replaced commit's parents (the shared commit is asked for again reading only stored history,
 and the two must match), where a merge program is named for the file (`merge.<name>.driver`, by
-the file's `merge` attribute or by `merge.default`), or where the command gives merge settings of
+the file's `merge` attribute or by `merge.default`), where the command gives merge settings of
 its own or changes which attributes git reads (`core.attributesFile`, `attr.tree`,
-`core.ignoreCase`, `--attr-source`), and the refusal says which; a checkout whose record of where
+`core.ignoreCase`, `--attr-source`), or where a command anywhere on the same line may write a
+file git reads its settings or attributes from (a redirect into `.git`, to a `.gitattributes`
+or to a settings file, to a file git says a setting reads in, or to a name the guard cannot
+read; `sort -o`, `uniq` with a second file and a reading git command's `--output`, whatever
+file they name; a redirect to any other file, such as a log, changes nothing), and the refusal
+says which; a checkout whose record of where
 the default branch stands
 was moved by hand is not detected, which Dan left open that day because closing it means asking
 the remote on every such merge (docs/mods-design.md, "What #3990 part 2 changed"); a cherry-pick,
@@ -11991,9 +11996,11 @@ one set to `never`
 (`git -c remote.origin.url=https://github.com/o/r.git fetch`); a form held here can run, as on
 main, behind spellings found so far that leave the rest of a command unread, each named in
 docs/mods-design.md by the forms measured, and nothing beyond those forms was measured: anything
-a git command holds after `--config-env` or `--attr-source` written with its value as a second
-word, for the values the design record names (#4120; a value that begins with a dash is read
-past); the whole command behind a word in front of it that zsh takes as a setting and mod-kit's
+a git command holds after `--attr-source` written with its value as a second
+word, for the values the design record names (#4338; a value that begins with a dash is read
+past; the same spelling of `--config-env` holds the git command whatever it is since #3990 part
+2, told to write the setting in one word, #4120);
+the whole command behind a word in front of it that zsh takes as a setting and mod-kit's
 reader takes for the command (`FOO+=x git merge x`, #4149; `é=1 git merge x`;
 `1=x git merge x`; in the plain command and in text eval or rtk runs), and behind
 `FOO=(a b)`, `FOO=${X:-a b}`, `env a.b=1` and `sudo a.b=1`; zsh's short loops and `if`

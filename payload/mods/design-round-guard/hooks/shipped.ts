@@ -14,9 +14,12 @@
 //     and the file comes out as that program writes it. So a file a program is named for is asked
 //     about, and so is every file where the command gives merge settings of its own or changes
 //     which attributes git reads.
+//   - Those answers are read before the command line runs, so a line that writes a file git reads
+//     its settings or attributes from is judged by answers the write makes stale. So every file is
+//     asked about where a command anywhere on the line may write such a file.
 // Callers can rely on this: every question put to git changes nothing, none is put unless a file is
 // about to go unasked, and a file is left unasked only where every answer was read and said so.
-import { listed, settingShape, settingsGiven } from './rules.ts'
+import { listed, resolvePath, settingShape, settingsGiven } from './rules.ts'
 
 /**
  * git run so that it reads only stored history: no replaced commit (`--no-replace-objects`) and no
@@ -99,6 +102,108 @@ export const givesMergeProgram = (words: readonly string[], lead: number, env: r
   return variable === undefined ? undefined : `runs with ${variable} set, which changes the settings or attributes git reads`
 }
 
+/**
+ * One file a command on the line writes: through a redirect, with the file's whole path where its
+ * name can be placed on disk (rules.ts namesOneFile) and none where it cannot, or by the words of
+ * a command that otherwise only reads (`own`, rules.ts readerWritesFile), whose file is not read
+ * from them. `said` is the command, as a refusal quotes it.
+ */
+export type LineWrite = { said: string; path?: string; own?: true }
+
+/** The question for the two folders a checkout keeps its own files in: its own, and the one it shares with the checkouts beside it. */
+export const GIT_FOLDERS_ASK: readonly string[] = ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']
+
+/**
+ * The question that lists every setting that reads another file in, a settings file or the
+ * attributes file, each with the file that holds the setting. It exits 1 saying nothing where no
+ * such setting is set.
+ */
+export const READ_IN_ASK: readonly string[] = ['config', '-z', '--get-regexp', '--show-origin', '^(include\\.path|includeif\\..*\\.path|core\\.attributesfile)$']
+
+/**
+ * Whether a file is one git reads its settings or attributes from by its name alone, whatever the
+ * checkout: anything under a folder named `.git`, an attributes file in a working folder, the
+ * person's settings file, the settings and attributes files under a settings folder (`git/config`,
+ * `git/attributes`), and the ones git was installed with (`gitconfig`, `gitattributes`). Capitals
+ * are not told apart, as a disk may not tell them apart, and a path into a file's other fork is
+ * taken for the file.
+ */
+export const namedAsGits = (path: string): boolean => {
+  const parts = path.toLowerCase().split('/')
+  const name = parts[parts.length - 1] as string
+  return parts.includes('.git') || parts.includes('..namedfork') || ['.gitattributes', 'gitattributes', '.gitconfig', 'gitconfig'].includes(name) || (parts[parts.length - 2] === 'git' && (name === 'config' || name === 'attributes'))
+}
+
+/** The two folders in what GIT_FOLDERS_ASK prints, one whole path a line. Undefined where the answer is anything else. */
+export const gitFolders = (stdout: string): readonly string[] | undefined => {
+  const lines = stdout.split('\n')
+  return lines.pop() === '' && lines.length === 2 && lines.every(l => l.startsWith('/')) ? lines : undefined
+}
+
+/**
+ * The files in what READ_IN_ASK prints, each by its whole path: the file that holds the setting
+ * (`file:` and its path, from the top of the checkout where it is not whole), a null character,
+ * the setting's name on its own line before its value, and a null character. A settings file
+ * named by a path that is not whole is read in from beside the file that names it. Undefined
+ * where the answer is not that, or names a file the guard cannot place: one named from a place
+ * that is no file, the attributes file by a path that is not whole (git reads that from the
+ * folder it runs in), another person's home folder, or a path git fills in.
+ */
+export const readInFiles = (stdout: string, tree: string, home: string): readonly string[] | undefined => {
+  const parts = stdout.split('\0')
+  if (parts.pop() !== '' || parts.length % 2 !== 0) return undefined
+  const files: string[] = []
+  for (let i = 0; i < parts.length; i += 2) {
+    const origin = parts[i] as string
+    const [key, ...rest] = (parts[i + 1] as string).split('\n')
+    const value = rest.join('\n')
+    if (!rest.length || !/^(?:include\.path|includeif\..*\.path|core\.attributesfile)$/.test(key as string)) return undefined
+    if (value === '' || value.includes('\n') || value.startsWith('%(') || (value.startsWith('~') && value !== '~' && !value.startsWith('~/'))) return undefined
+    if (value.startsWith('/') || value.startsWith('~')) files.push(resolvePath(value, '/', home))
+    else if (key === 'core.attributesfile' || !origin.startsWith('file:') || origin === 'file:') return undefined
+    else files.push(resolvePath(`${resolvePath(origin.slice('file:'.length), tree, home)}/../${value}`, '/', home))
+  }
+  return files
+}
+
+// What a refusal says such a write may be, after the words that say how it is written.
+const MAY_BE_GITS = 'a file git reads its settings or attributes from'
+
+/**
+ * Why a merge's files are all asked about for what the line writes: a command writes a file by
+ * its own words, a redirect names a file the guard cannot place, a file is one of git's by its
+ * name (namedAsGits), or git says so: the file is inside a folder the checkout keeps its own
+ * files in, or a setting reads it in. Undefined where no write is any of those, which is every
+ * write to a log or a note. git is asked only where a write is left to ask about, and where it
+ * cannot answer, or answers in a form the guard cannot read, the write may be such a file.
+ */
+export const writesGitsFile = async (ask: AskGit, writes: readonly LineWrite[], tree: string, home: string): Promise<string | undefined> => {
+  const own = writes.find(w => w.own)
+  if (own !== undefined) return `writes a file by its own words (\`${own.said}\`), which may be ${MAY_BE_GITS}`
+  const unplaced = writes.find(w => w.path === undefined)
+  if (unplaced !== undefined) return `writes a file through a redirect whose name the guard could not read (\`${unplaced.said}\`), which may be ${MAY_BE_GITS}`
+  const placed = writes as readonly (LineWrite & { path: string })[]
+  const wrote = (w: LineWrite & { path: string }): string => `writes ${w.path} (\`${w.said}\`), a file git may read its settings or attributes from`
+  const named = placed.find(w => namedAsGits(w.path))
+  if (named !== undefined) return wrote(named)
+  const first = placed[0]
+  if (first === undefined) return undefined
+  const unsaid = (what: string, why: string): string => `writes ${first.path} (\`${first.said}\`), and git could not say ${what} (${why}), so that may be ${MAY_BE_GITS}`
+  const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+  const folders = await ask(GIT_FOLDERS_ASK)
+  const kept = 'out' in folders ? gitFolders(folders.out) : undefined
+  if (kept === undefined) return unsaid('where this checkout keeps its own files', 'why' in folders ? folders.why : 'git rev-parse named no two folders')
+  const inside = placed.find(w => kept.some(folder => same(w.path, folder) || same(w.path.slice(0, folder.length + 1), `${folder}/`)))
+  if (inside !== undefined) return wrote(inside)
+  const read = await ask(READ_IN_ASK)
+  if (notSet(read)) return undefined
+  if ('why' in read) return unsaid('which files its settings read in', read.why)
+  const files = readInFiles(read.out, tree, home)
+  if (files === undefined) return unsaid('which files its settings read in', 'git listed them in a form the guard could not read, or named one it could not place')
+  const readIn = placed.find(w => files.some(f => same(w.path, f)))
+  return readIn === undefined ? undefined : wrote(readIn)
+}
+
 /** What a refusal says of files asked about because the checkout's history is not stored history; `why` where git could not answer the second question. */
 export const graftedSaid = (said: string, why?: string): string =>
   why === undefined
@@ -109,7 +214,7 @@ export const graftedSaid = (said: string, why?: string): string =>
 export const mergeProgramSaid = (file: string, program: string): string =>
   `git would hand ${file} to a merge program this checkout's settings name (merge.${program}.driver), so what the merge leaves in it may not be what the default branch holds, and it is asked about like any other look change.`
 
-/** What a refusal says of files asked about because the command's own settings may name a merge program. */
+/** What a refusal says of files asked about because the command's own settings may name a merge program, or its line may write a file git reads one from (`given` says which). */
 export const mergeSettingsSaid = (said: string, given: string): string =>
   `The command ${given}, so the guard could not tell which merge program git would run for the files \`${said}\` brings in, and each one is asked about.`
 
@@ -133,16 +238,20 @@ const notSet = (r: GitAnswer): boolean => 'why' in r && r.code === 1 && (r.stder
  * by `commit` exactly as `shared`, the newest commit it shares with the default branch's `tip`),
  * the ones still to ask about, each with what a refusal says of it. Empty where stored history
  * shares the same commit, the command gives no merge settings of its own (`given`, from
- * givesMergeProgram) and no merge program is named for any of them. The attributes are read both
+ * givesMergeProgram), nothing on its line may write a file git reads its settings or attributes
+ * from (`writes`, judged by writesGitsFile in the checkout at `tree`, with the home folder
+ * `home`) and no merge program is named for any of them. The attributes are read both
  * as the checkout holds them and as `commit` does: a merge reads the checkout's, and a rebase
  * reads them from the commit it moves onto (measured with git 2.51.1).
  */
-export const stillAsked = async (ask: AskGit, q: { commit: string; tip: string; shared: string; files: readonly string[]; said: string; given: string | undefined }): Promise<ReadonlyMap<string, string>> => {
+export const stillAsked = async (ask: AskGit, q: { commit: string; tip: string; shared: string; files: readonly string[]; said: string; given: string | undefined; writes: readonly LineWrite[]; tree: string; home: string }): Promise<ReadonlyMap<string, string>> => {
   const every = (why: string): ReadonlyMap<string, string> => new Map(q.files.map(f => [f, why]))
   const stored = await ask(['merge-base', q.commit, q.tip], true)
   if ('why' in stored) return every(graftedSaid(q.said, stored.why))
   if (stored.out.trim() !== q.shared) return every(graftedSaid(q.said))
   if (q.given !== undefined) return every(mergeSettingsSaid(q.said, q.given))
+  const written = await writesGitsFile(ask, q.writes, q.tree, q.home)
+  if (written !== undefined) return every(mergeSettingsSaid(q.said, written))
   const unread = (why: string) => every(mergeProgramUnread(q.said, why))
   const set = await ask(MERGE_PROGRAMS_ASK)
   if (notSet(set)) return new Map()
