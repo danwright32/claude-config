@@ -83,7 +83,7 @@ payload="$(cat)"
 # apart by case, GH and Gh run gh. And it is asked as ONE regular expression, read byte by byte,
 # never as a case pattern with two stars: bash tries the second star again from every gh, so a
 # payload naming gh many times with no pr after it took the square of its size (20 s at 1.4 MB,
-# against 0.14 s for this one pass, measured on bash 3.2).
+# against 0.14 s for this one pass, measured on bash 3.2 on 2026-12-04).
 NAMES_GH_PR='([^A-Za-z0-9_]|\\[nrtbf]|\\u[0-9A-Fa-f]{4})[Gg][Hh][^A-Za-z0-9_].*pr'
 names_gh_pr() {   # $1 = text as the payload spells it
   local LC_ALL=C
@@ -100,7 +100,7 @@ esac
 # pr on calls that open nothing, the one that repairs the install among them. A command that
 # cannot be cut out is judged by the whole payload. What follows a command is taken from the same
 # match, never by removing a prefix, which bash does in the square of the text's size (7.4 s at
-# 56 KB, measured on bash 3.2).
+# 56 KB, measured on bash 3.2 on 2026-12-04).
 could_open() {
   local rest="$payload" v found=1
   local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"(.*)$'

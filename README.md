@@ -3869,8 +3869,8 @@ GitHub names it, the branch, the head. Only what resolved is written: the reposi
 checkout of it was found, the branch and its head once the branch was found there, and a dash
 before that, so a word of the command that named nothing is never written, and no path. The line
 is written after the refusal is printed, in a shell of its own with every error dropped, and the
-write is stopped after 5 seconds if it has not returned, so a write that fails or hangs changes
-neither the answer nor the exit. Past 2 MB the file is set aside as
+write is stopped at a bound the code sets (5 seconds, not measured) if it has not returned, so a
+write that fails or hangs changes neither the answer nor the exit. Past 2 MB the file is set aside as
 `pr-opening-refusals.tsv.1`, replacing the one before, and a new one begun, so the two together
 stay under 4 MB (a line is about 125 bytes, so each file holds about 16,000 refusals). A refusal
 made before the command could be read (the hook's time limit, a payload no reader takes) leaves

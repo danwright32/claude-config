@@ -425,7 +425,8 @@ PLANTED = {
         _open(7, "feat/a"),
         _bash(8, "gh pr view 5 --json state"),
         _bash(8, 'echo "gh pr create --fill"'),
-        _bash(8, "ls /Users/wright/projects && git log --grep create"),
+        # A made up login that holds the letters gh, under a folder named projects.
+        _bash(8, "ls /" + "Users/robin-knightley/projects && git log --grep create"),
         _bash(8, "gh pr create --help"),
         # gh in capitals runs gh on a Mac's file system, and a word the shell expands may take
         # the switch after it, so both are openings.

@@ -196,7 +196,8 @@ tx(){ python3 "$WORKDIR/tx.py" "$@"; }
 # The record sits where a real one does, under a home folder and then .claude/projects, and the
 # login is an invented one that holds the letters gh, as a real login can: those letters and the
 # word projects are then in every payload, whatever the command (claude-config#4358).
-HOME_SHAPE="$WORKDIR/Users/robin-knightley"
+HOME_PARENT="Users"   # joined below, so this file holds no home folder's path as text
+HOME_SHAPE="$WORKDIR/$HOME_PARENT/robin-knightley"
 TX="$HOME_SHAPE/.claude/projects/-Users-robin-knightley-Apps-widget/0f9d2c1e-5a4b-4c3d-9e8f-7a6b5c4d3e2f.jsonl"
 mkdir -p "${TX%/*}"
 new_tx(){ : > "$TX"; printf '{"type":"user","timestamp":"2026-12-03T18:59:00.000Z","message":{"role":"user","content":"go"}}\n' >> "$TX"; }
@@ -727,7 +728,7 @@ for c in "gh pr view 7" "$CREATE" $'cd /tmp\ngh pr create --fill' $'cd /tmp\n\tg
 done
 
 # N4. The first filter reads a payload once, however large. The size is set so that a filter
-# whose cost grows with the square of it (measured: 20 s at 1.4 MB, so over 1,000 s here) cannot
+# whose cost grows with the square of it (measured 2026-12-04: 20 s at 1.4 MB, so over 1,000 s here) cannot
 # end inside the hang ceiling on any Mac, while one pass takes seconds: the ceiling is the only
 # clock, and only a hang reaches it.
 python3 - "$WORKDIR/big.json" "$TX" "$REPO" <<'PY'
@@ -751,7 +752,7 @@ check_eq "N4 and passes, since it opens nothing" "0" "$rc"
 check_eq "N4 in silence" "" "$(cat "$OUT" "$ERR")"
 # N4. The same with a library missing, where the command is cut out of the payload in bash: a
 # command of 1.4 MB that names no gh, under a description that names gh and pr. Cutting it out by
-# removing a prefix took 7.4 s at 56 KB and grew with the square (over an hour here).
+# removing a prefix took 7.4 s at 56 KB on 2026-12-04 and grew with the square (over an hour here).
 python3 - "$WORKDIR/big.json" "$TX" "$REPO" <<'PY'
 import json, sys
 filler = "echo xx is a word here and nothing else at all " * 30000

@@ -23,9 +23,12 @@
 #   1, printing nothing, when sed fails.
 
 po_gh_lowered() {
-  local s='s/(^|[^A-Za-z0-9_.$-])(GH|Gh|gH)([^A-Za-z0-9_.-]|$)/\1gh\3/g' out
-  # A full stop on a last line of its own keeps the command's own final line breaks.
-  out="$(printf '%s\n.' "$1" | LC_ALL=C sed -E -e "$s" -e "$s")" || return 1
+  local out
+  # A full stop on a last line of its own keeps the command's own final line breaks. The program
+  # is written out twice and the text handed over as a here string, so no pipe runs into it.
+  out="$(LC_ALL=C sed -E \
+    -e 's/(^|[^A-Za-z0-9_.$-])(GH|Gh|gH)([^A-Za-z0-9_.-]|$)/\1gh\3/g' \
+    -e 's/(^|[^A-Za-z0-9_.$-])(GH|Gh|gH)([^A-Za-z0-9_.-]|$)/\1gh\3/g' <<< "$1"$'\n'.)" || return 1
   out="${out%.}"
   printf '%s' "${out%$'\n'}"
 }
