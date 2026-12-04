@@ -3,6 +3,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { APPEND_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { ASKS, PATH_HANDED } from '../hooks/unseen.ts'
 import { TWO } from './fixtures.ts'
 
 // The world the bigger is better guard's tests run in: mod-kit standing in, the mod's store, the
@@ -368,9 +369,41 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     readsLeft?: number
     // Another writer's value, landing once on the key of the next conditional write the store keeps, right after that write.
     over?: { value: unknown }
+    // The programs mod-kit's write reader does not know: asked about a command of one, it answers a run.
+    notKnown?: string[]
+    // A write reader that marks no program at all, as a copy of mod-kit without that rule would.
+    readerMarksNone?: boolean
+    // git status failing with these words, and git status answered with its output cut short.
+    statusFails?: string
+    statusCut?: boolean
+    // git status still running at its time limit, which the engine ends by rejecting the run.
+    statusOutOfTime?: boolean
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [] }
   // `atVersion` counts the store's versioned reads and its writes and deletes sent on a condition.
   const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0, atVersion: 0 }
+  // What the write reader was asked about a command's program, by that program, and each git status as it was run.
+  const reads = { asked: [] as string[], status: [] as string[][] }
+  // What the reader answers when asked about one command handed a path: the program no reader
+  // knows always as a run, and the command's own program as one where the test says so.
+  const askedAnswer = (command: string) => {
+    const program = (/^'((?:[^']|'\\'')*)'/.exec(command.split('\n')[1] ?? '')?.[1] ?? '').replace(/'\\''/g, "'")
+    reads.asked.push(program)
+    const run = (script: string) => ({ what: 'a program the write reader does not know', script, tool: true, unknown: true, args: [{ word: PATH_HANDED, path: PATH_HANDED }] })
+    return { files: [], changes: [], unnamed: [], runs: [...(tctl.readerMarksNone ? [] : [run(ASKS)]), ...((tctl.notKnown ?? []).includes(program) ? [run(program)] : [])] }
+  }
+  // A status written a line an entry, as these tests keep one, given as `git status -z` prints it.
+  const asZ = (status: string) =>
+    status.includes('\0')
+      ? status
+      : status
+          .split('\n')
+          .filter(l => l.length > 3)
+          .map(l => {
+            const bare = (p: string) => (p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1) : p)
+            const [from, to] = l.slice(3).split(' -> ')
+            return to === undefined ? `${l.slice(0, 3)}${bare(from as string)}\0` : `${l.slice(0, 3)}${bare(to)}\0${bare(from as string)}\0`
+          })
+          .join('')
   // The world beneath, whose store and failures these answers read. Set once it is built, below.
   let store: Record<string, unknown> = {}
   let ctl: W['ctl'] | undefined
@@ -469,6 +502,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         if (branch === undefined || tctl.unreadable.includes(root)) return answer(ok(JSON.stringify({ root, main: t.main, unreadable: 'git could not read the branch' })))
         return answer(ok(JSON.stringify({ root, main: t.main, branch, defaultBranch: t.defaultBranch, isDefault: branch === (t.defaultBranch ?? 'main'), issues: t.issues })))
       }
+      if (what === 'writes' && (input.command ?? '').startsWith(`${ASKS} `) && tctl.writes[input.command ?? ''] === undefined) return answer(ok(JSON.stringify(askedAnswer(input.command ?? ''))))
       if (what === 'writes') return answer(ok(JSON.stringify(tctl.writes[input.command ?? ''] ?? { files: [], changes: [], unnamed: [] })))
       if (what === 'pipeline') return answer(ok(JSON.stringify(tctl.pipeline[input.command ?? ''] ?? [{ words: (input.command ?? '').split(' ') }])))
       if (what === 'git') {
@@ -499,6 +533,13 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         counts.ignore += 1
         const path = argv[argv.length - 1] as string
         return answer({ exitCode: t.ignored.some(i => path.includes(i)) ? 0 : 1, stdout: '', stderr: '' })
+      }
+      if (argv.includes('status') && argv.includes('-z')) {
+        counts.status += 1
+        reads.status.push(argv)
+        if (tctl.statusOutOfTime === true) throw new Error('$.process.run(git) aborted: still running after 10000ms')
+        if (tctl.statusFails !== undefined) return answer({ exitCode: 128, stdout: '', stderr: tctl.statusFails })
+        return { value: { ...ok(asZ(t.status)), isStdoutTruncated: tctl.statusCut === true, isStderrTruncated: false } } as never
       }
       if (argv.includes('status')) {
         counts.status += 1
@@ -536,6 +577,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   }
   /** What the store holds under the keys beginning `prefix`. */
   const kept = (prefix: string) => Object.entries(w.store).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v as Record<string, unknown>)
-  return { ...w, trees, tctl, counts, versions, call, kept }
+  return { ...w, trees, tctl, counts, reads, versions, call, kept }
 }
 export type TW = ReturnType<typeof treeWorld>
