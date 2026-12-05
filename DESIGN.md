@@ -3783,6 +3783,42 @@ owed and not notified, a busy Mac deferring, the watcher leaving it, a held clai
 dead one taken over, a second stopped run notifying once and then never running again, a rerun
 passing and one failing, and a record past the bound given up on.
 
+## The receive's suite keeps what each suite said, and its deadline starts at the slot (#4432)
+
+On the personal MacBook the receive's suite was stopped at its 1800 second limit on every run from
+2026-11-09 to 2026-12-04, with one pass near 2026-11-21, and the record it left held 50 lines of the
+runner's own source. Measured from 123 saved full runs on that Mac: the 288 installed suites sum to
+4,037 to 9,234 seconds a run, and wall is about that sum over its four lanes (the 2026-11-22 run
+predicted 2,262 seconds and took 2,317), so the suite outruns 1800 seconds on its own, and the wait
+for the full suite slot, up to 900 seconds, was counted inside the same 1800. The choices:
+
+- **The runner keeps each suite's result as the suite ends, in a folder the pull names**
+  (`HOOK_TESTS_RESULTS`, `.hook-tests-suites/` in the clone). Considered: claude-sync parsing the
+  runner's progress lines, and the runner writing a summary on TERM. The progress lines give a
+  cumulative time and an exit status, never a suite's own seconds or output, and a TERM handler
+  does not run for a lane killed outright. The suite's own wrapper already writes its output,
+  seconds and exit status into the work folder, so it copies them out the same way, exit status
+  last, which is what marks a result finished. The folder is emptied only once the slot is held,
+  so a run queued behind another never empties the results of the run ahead, and the variable is
+  taken out of the environment at once, so a suite starting a runner over a fixture cannot write
+  there.
+- **`.hook-tests` lists every suite from those results, before any of the runner's output.** The
+  per suite lines come from files, so nothing the runner prints can push one out. A stopped run's
+  tail keeps only the runner's own lines: bash quotes a killed lane's whole source in its notice,
+  and that was the source in the record.
+- **The deadline starts when the runner holds the slot, which it says by writing a file the pull
+  names** (`HOOK_TESTS_BEGUN_FILE`). Considered: reading the runner's "took this Mac's full suite
+  slot" line, and a longer deadline. The line is printed only after a wait and is a sentence, a
+  file is a fact; a longer deadline still spends the wait out of the suite's time. The slot wait
+  keeps its own bound (half the deadline, the runner refuses there), and until the file appears
+  the deadline counts from the start, so a runner that never writes it is bounded as before. The
+  cost: one pull may hold the slot for the wait and the whole deadline. It holds no lock: the
+  verdict runs after `report_when_lock_released`.
+
+The lever not pulled here (L308): running fewer suites, or more lanes. Either would let a receive
+finish inside its deadline without verifying everything or by competing
+harder with whatever else is running; phase 2 of #4432 makes a stopped receive resume instead.
+
 ## The watcher receives on a timer, and unverified config reaches the session (#3396)
 
 On 2026-11-21 on the personal MacBook two merges with green checks (#3381 at 7:54 AM ET, #3382 at
