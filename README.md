@@ -1611,8 +1611,33 @@ The pull's run is a whole run, so it queues for this Mac's one full suite slot l
 that bound runs nothing, and the pull says so in those words, naming the run that held the slot,
 rather than reporting a suite "still running". It is recorded in `.hook-tests` as `slotwait`,
 `claude-sync status` reports it, and the next pull runs the suite again even when it carries no
-hook of its own; the change watcher does not, since every tick would queue behind the same run. A
-suite stopped at the deadline after waiting part of it for the slot says how long it waited.
+hook of its own; the change watcher does not, since every tick would queue behind the same run.
+`SYNC_HOOK_TESTS_TIMEOUT` counts from the moment the runner holds the slot, never from the start of
+the wait (#4432): the runner writes the file the pull hands it as `HOOK_TESTS_BEGUN_FILE` once it
+has the slot, and the pull's deadline starts there. So one pull can take the slot wait and the
+whole deadline on top, holding the slot and no lock. A suite stopped at the deadline after waiting
+for the slot says how long it waited. A runner that never says it began (one from before #4432, a
+stand in) is held to the deadline from the start, as before.
+
+### What each suite said, kept as it ends (#4432)
+
+The runner keeps each suite's result the moment the suite ends, in `.hook-tests-suites/` in the
+clone, which the pull hands it as `HOOK_TESTS_RESULTS`: the suite's output, its whole seconds, the
+load when it ended and its exit status, the exit status written last so a suite killed mid write
+reads as not finished. `suites` there lists every suite the run found. The runner empties the
+folder only once it holds the full suite slot, so a run queued behind another never empties the
+results of the run ahead of it, and neither variable reaches a suite. A stop of the run does not
+remove anything there; everything else a run leaves is in its work folder, which it removes on the
+way out.
+
+`.hook-tests` names every suite from those results, one line each, `suite<TAB><name><TAB><what it
+said><TAB><seconds>s`, straight after its first line: the runner's verdict (`ok`, `FAIL`, `NOT
+RUN`, `UNMEASURED`) where its report reached that suite, the exit status (`exited 1`) where the run
+was stopped before its report, and `did not finish` with `-` for a suite with no result. A run
+stopped at its deadline then keeps only the runner's own lines (`run-all-tests...`, the last 20),
+never its whole tail: each lane killed there makes bash print a notice quoting the whole lane,
+about 25 lines of the runner's source, and on 2026-12-04 two of them were all 50 lines the record
+kept. `tests/test-receive-suite-results.sh` holds both, and the deadline starting at the slot.
 
 ### A suite that could not finish is run again once the Mac is quiet (#3195)
 
@@ -9230,8 +9255,11 @@ waiter passes it over, `HOOK_TESTS_SLOT_SAY_EVERY` (`60`) how often a wait says 
 They are settings, not measurements: the line may stand still longer than one hold so the run first
 in line is never refused while the holder is inside its own, and claude-sync's check after a pull
 hands its run `HOOK_TESTS_SLOT_WAIT` at half its 1800 second deadline, so a run still queued there
-refuses inside the deadline and is recorded as one that waited for the slot (#2758). Any of
-them unreadable is refused.
+refuses and is recorded as one that waited for the slot (#2758). Any of
+them unreadable is refused. That check also hands its run `HOOK_TESTS_BEGUN_FILE`, written once the
+run holds the slot, which its deadline counts from, and `HOOK_TESTS_RESULTS`, a folder where each
+suite's result is kept as it ends (#4432, "What each suite said, kept as it ends"). Neither is
+passed on to a suite.
 
 </td></tr>
 <tr><td>
@@ -14555,7 +14583,13 @@ in `hooks/box.ts`, which the tool's description is built from;
 Refused, naming what, while a `/goal` is still set or cannot be
 read, an agent the session started is still running, is it live's record shows a merge owed its card
 or a deploy deploying or unconfirmed, or a pull request the session touched (Claude Code's `pr-link`
-transcript records) is still open on GitHub, asked as each account, or cannot be asked. A merge the
+transcript records) is still open on GitHub, asked as each account, or cannot be asked. An open
+pull request Dan chose to leave open, in scope modes' `leave_pr_open`, holds it no longer while it
+is on the commit he chose at (#4197): the box reads scope modes' record of that choice and asks
+mod-kit's one rule for it (`hooks/leftasis.ts`, copied byte for byte into both mods, the rule
+winding down counts the pull request settled by; `tests/test-goal-box-left-open-record.sh` holds the
+box's reading to scope modes' own record). The refusal for any other open pull request names that
+tool as a way through, and the close this session card still waits on every open one. A merge the
 helper made in the background, which is it live's record calls waiting until a turn end asks GitHub
 again, is asked again by the box itself with `gh pr view <pr> --json number,state,mergedAt,url`,
 through mod-kit's one check of whether a pull request merged, the one is it live's turn end asks
