@@ -35,7 +35,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # What is looked for, each an extended regular expression a line of hooks/*.ts is matched against.
 OWE='(^|[^A-Za-z0-9_.])owe\('
-WRITER='v: (OWED_FORMAT|WORDED_FORMAT|REMOTELESS_FORMAT)([^A-Za-z0-9_]|$)'
+WRITER='v: (OWED_FORMAT|WORDED_FORMAT|REMOTELESS_FORMAT|DISPATCHED_FORMAT)([^A-Za-z0-9_]|$)'
 LITERAL='(^|[^A-Za-z0-9_])v: [0-9]+([^0-9]|$)'
 HEADER='(^|[^A-Za-z0-9_])header:'
 # A write of format 4 or of the record beside a result, which nothing makes yet (#4375).
@@ -61,6 +61,7 @@ NOT YET MOVED|owed.ts|v: REMOTELESS_FORMAT, remoteless:|1|#4403|the deeper fix q
 NOT YET MOVED|owed.ts|^return \{ \.\.\.rest, v: OWED_FORMAT \}$|1|#4403|the deeper fix question, once GitHub can be asked again
 NOT YET MOVED|owed.ts|^written = await keepOwed\(\$, \{ v: OWED_FORMAT, id, kind: 'urgent'|1|#4403|the deeper fix question, kept by the urgent tool
 NOT YET MOVED|owed.ts|^v: OWED_FORMAT,$|1|#4403|the on return questions, kept by the release tool
+NOT YET MOVED|owed.ts|v: DISPATCHED_FORMAT, dispatched:|1|#4403|the deeper fix question, once a dispatch ties it to its issue
 READS|owed.ts|^const owed: Owed = \{ v: 1, id, kind: x\.kind|1|-|readOwed1
 READS|owed.ts|^v: 2,$|1|-|readOwed2
 READS|owed.ts|^return \{ owed: \{ \.\.\.read\.owed, v: 3, remoteless:|1|-|readOwed3
@@ -158,7 +159,14 @@ case "$said" in
   *"writes neither"*"owed.ts:"*) check "a write of format 4 fails" ok ;;
   *) check "a write of format 4 fails" "a copy of owed.ts writing format 4 was answered with: ${said:0:200}" ;;
 esac
-expected=$((expected + 3))
+copy dispatched
+printf '\nexport const tiedAgain = (was: never) => ({ ...was, v: DISPATCHED_FORMAT, remoteless: null })\n' >>"$TMP/dispatched/results.ts"
+said="$(judged "$TMP/dispatched")"
+case "$said" in
+  *"hooks/results.ts:"*"is not on the list"*) check "a format 5 write built by hand outside the one listed fails" ok ;;
+  *) check "a format 5 write built by hand outside the one listed fails" "a copy of results.ts writing format 5 was answered with: ${said:0:200}" ;;
+esac
+expected=$((expected + 4))
 
 # Judged by the count run against the count expected, so a check that never ran is a failure.
 ran=$((pass + fail))
