@@ -753,6 +753,18 @@ PY
 )"
 [ -z "$unscreened" ] && check "every client, tool and key the classifier knows holds a screen word" ok || check "every client, tool and key the classifier knows holds a screen word" "not screened: $unscreened"
 
+# --- what a call naming no database tool costs (claude-config#4362) ------------------------------
+# described_payload <command> <description>: a Bash call as Claude Code sends it. @S@ in the
+# command becomes a lone surrogate, which the payload then holds as an escape.
+described_payload() {
+  python3 -c 'import json, sys; print(json.dumps({"session_id": "s1", "hook_event_name": "PreToolUse", "cwd": "/tmp", "tool_name": "Bash", "tool_input": {"command": sys.argv[1].replace("@S@", "\ud800"), "description": sys.argv[2]}}))' "$1" "$2"
+}
+GH_READ='gh api "repos/o/r/milestones?state=open&per_page=100"'
+# A payload holding no screen word leaves having started nothing but the read of its input. The
+# trace shows a command run inside a substitution two levels deep.
+nested="$(cd "$WORK" && printf '%s' "$(described_payload "$GH_READ" "Find the open milestone")" | env -u CLAUDE_HOME HOME="$EMPTY_HOME" bash -x "$HOOK" 2>&1 >/dev/null | grep '^++' | tr '\n' ';')"
+[ "$nested" = "++ cat;" ] && check "a gh call holding no screen word leaves having started only the read of its input" ok || check "a gh call holding no screen word leaves having started only the read of its input" "started: ${nested:0:300}"
+
 # --- one Apply covers one migration (claude-config#2763) -----------------------------------------
 # Applying one migration through /db-apply was a dry run, a push and a read back, each asked about
 # after Dan had already answered the skill's own Apply or Cancel picker. Now: a dry run and a read

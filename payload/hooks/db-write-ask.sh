@@ -138,9 +138,6 @@
 set -uo pipefail
 
 payload="$(cat 2>/dev/null || true)"
-# Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
-case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
-HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 
 # Every word this hook prints is built by lib/hook-notice.sh, valid whatever the statement holds
 # (#1906). Without the library it still asks, keeping only characters that need no escaping.
@@ -293,6 +290,11 @@ case "$payload" in
     esac ;;
 esac
 [ "$db_call$sf_call$commit_call" != 000 ] || exit 0
+
+# Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130). Found
+# below the screen, since it costs a subshell and nothing above this line reads it.
+case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
+HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 
 load_notice
 
