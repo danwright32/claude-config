@@ -314,7 +314,7 @@ test('the Deletes row is a row of the table like any other: the picker with it f
   const fits = readOffer(TWO_DELETES)
   expect(pickerRows(pickerOf(fits)).question).toBe(TABLE_ROWS)
   expect(pickerFault(fits)).toBeUndefined()
-  // Beside a risk and a reason of two rows each the same row is three rows too many.
+  // With the risks, promises and reason at two rows each, the Deletes row takes the table past TABLE_ROWS.
   const offer = withPath(TWO, 'bigger.removesPaths', ['src/legacy/query.ts', 'src/legacy/range.ts'])
   expect(offerProblem(offer)).toBeUndefined()
   const fault = pickerFault(readOffer(offer))
