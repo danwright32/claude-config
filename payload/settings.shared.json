@@ -13,6 +13,7 @@
   },
   "skillListingMaxDescChars": 300,
   "outputStyle": "Explanatory",
+  "promptCacheTtl": "1h",
   "env": {
     "CLAUDE_CODE_SUBAGENT_MODEL": null
   },

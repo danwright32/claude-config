@@ -29,10 +29,10 @@ const held = (w: TW) => w.events().filter(l => l.kind === 'would-have-held')
 const edit = (w: TW, $: T$) => w.call($, 'Write', { file_path: FILE, content: 'the settled design' })
 const BOUND = 'Building under your pick, the bigger version (chosen just now): Precompute the report nightly and serve it from a table. For 42-late-orders in app, offer o1.'
 
-test('a session start registers the design tool, which takes the settled design and a path and nothing else', KIT, async ($, on) => {
+test('a session start registers the design tool to load through tool search, taking the settled design and a path and nothing else', KIT, async ($, on) => {
   const w = await app($, on)
   expect(w.tools.map(t => t.name)).toContain('design')
-  expect(w.tools.find(t => t.name === 'design')?.isDeferred).toBe(false)
+  expect(w.tools.find(t => t.name === 'design')?.isDeferred).toBe(true)
   expect(Object.keys(DESIGN_SCHEMA.properties)).toEqual(['design', 'path'])
   expect(DESIGN_SCHEMA.required).toEqual(['design', 'path'])
 })
@@ -152,6 +152,7 @@ for (const [name, record, why, needle] of [
   ['changed since it was sealed', says('not sealed: it has changed since make-settled.py sealed it'), 'not-sealed', 'it has changed since make-settled.py sealed it'],
   ['recording no how far to go round', says('no how far record: it records no how far to go round'), 'no-record', 'it records no how far to go round'],
   ['recording a reason it had no such round', ok(HOW_FAR_NONE), 'no-round', 'One confirmation line, with no further direction to take it in'],
+  ['recording a reason it had no such round, which sends the session to the exempt tool through tool search', ok(HOW_FAR_NONE), 'no-round', 'or say why the job needs none with mcp__bigger-is-better__exempt (load it with ToolSearch first: query "select:mcp__bigger-is-better__exempt").'],
   ['whose record does not read', ok('{"chose": "further", "offer": "o1"}\n'), 'unread-record', 'which direction'],
 ] as const)
   test(`a settled design ${name} binds nothing and says why`, KIT, async ($, on) => {

@@ -40,7 +40,7 @@ WHY="no merge or push gate is ever run for a Monitor's command (they are registe
 DO="Run it as a Bash call instead, in the foreground, or with run_in_background and then wait on it, so every gate judges it; a Monitor may still watch it (tail its log, or wait on its process)."
 
 if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null; then
-  refuse "REFUSED (monitor-action-gate.sh): lib/merge-target.sh is missing, so this gate cannot tell whether the Monitor's command merges, pushes or commits, and $WHY. $DO"
+  refuse "REFUSED (monitor-action-gate.sh): lib/merge-target.sh did not load${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, so this gate cannot tell whether the Monitor's command merges, pushes or commits, and $WHY. $DO"
 fi
 # Every reading below is python3's: without it a merge cannot be told from a mention (L490).
 if ps_reader_missing python3; then

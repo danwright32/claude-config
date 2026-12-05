@@ -568,7 +568,7 @@ const offerOf = (e: unknown): string | undefined => biggerOffer((e as AskInput |
 /** The offer feature: the offer tool, the hook that takes an offer, and the hook that asks Dan about one. */
 export const offer = (on: On, tool: OffersTool) => {
   // A headless session has it too: a subagent makes an offer with it.
-  tool({ name: 'offer', description: OFFER_DESCRIPTION, inputSchema: OFFER_SCHEMA, isDeferred: false })
+  tool({ name: 'offer', description: OFFER_DESCRIPTION, inputSchema: OFFER_SCHEMA })
 
   on('tool.call', { tool: OFFER_TOOL }, async ($, e) => {
     const refused = await $.modkit.screen(e)

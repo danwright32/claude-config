@@ -101,7 +101,7 @@ The builder type starts with less than a general purpose agent (Dan, 2026-11-25,
 A dispatched agent cannot show Dan a picker, so it cannot ask him which of two versions to build ("Agents propose, you pick" in the `bigger-is-better` skill, Dan, 2026-12-02). The bigger is better guard gives a builder a pass only under a dispatch this session recorded for the builder's issue (claude-config#4180). So an item that builds something goes out in two dispatches:
 
 1. To investigate. The first agent's brief asks it to hand back both versions of the job, the one asked for and the deeper one, each with its size, its risk and its ceiling, in the fields the `bigger-is-better` skill's "Write the two versions" lists. It builds nothing: its board row is `investigate`, its brief says "read only", and it needs no claim on the issue.
-2. To build, after Dan's pick. Make the offer from what came back and show him the picker, as the `bigger-is-better` skill says. Before sending the builder, record the dispatch with `mcp__bigger-is-better__dispatch`: `issue`, the number of the issue the builder will work on, `offer`, the id of the offer he answered, and `path`, the checkout of that issue's repository. Part 8 of the builder's brief names the version he picked, and the builder's first call is its claim under that record.
+2. To build, after Dan's pick. Make the offer from what came back and show him the picker, as the `bigger-is-better` skill says. Before sending the builder, record the dispatch with `mcp__bigger-is-better__dispatch`, loaded with ToolSearch first: `issue`, the number of the issue the builder will work on, `offer`, the id of the offer he answered, and `path`, the checkout of that issue's repository. Part 8 of the builder's brief names the version he picked, and the builder's first call is its claim under that record.
 
 One dispatch is enough in three cases:
 
@@ -179,7 +179,7 @@ When nothing is running or queued:
 
 ## 7. The context line
 
-`hooks/context-size-notice.sh` tells this session once it has dispatched an agent or set a /goal and its last request carries more than 330,000 tokens of work, meaning its context minus the floor it started with (claude-config#1960, #2283). Every request past that rereads the whole conversation, so stop and write down what has been decided before going on, whichever step you are at. Nothing decided may live only in the transcript:
+`hooks/context-size-notice.sh` tells this session (as it tells every main session at a terminal, claude-config#4414) once its last request carries more than 330,000 tokens of work, meaning its context minus the floor it started with (claude-config#1960, #2283). Every request past that rereads the whole conversation, so stop and write down what has been decided before going on, whichever step you are at. Nothing decided may live only in the transcript:
 
 1. The list or goal being worked, in Dan's words, and every constraint he has stated, quoted with its date.
 2. Every decision made in this conversation, with its reason and what was ruled out.
