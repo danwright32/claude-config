@@ -37,7 +37,7 @@ import { errorText, missingOf } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
 import { OFFER_TOOL, samePicker, storedOffer, type Picker, type Stored } from './offer.ts'
-import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, type Pass, type Subject } from './passes.ts'
+import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
 import { DECISIONS, event, failed, headlessOf, logged, readRecords } from './records.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -1122,6 +1122,8 @@ async function refused($: EngineInterface, tool: 'urgent' | 'release', why: stri
 }
 
 const SUBAGENT = 'Stop, and hand what you have back to the main session in your report.'
+// What follows the guard's own failure line in a refusal. `unkept` leaves it off on a Claude Code
+// too old, which no second send can mend.
 const AGAIN = 'Send it again, and if it fails again tell Dan.'
 
 // The subject a tool's path stands in with no pass from Dan's own answer on it, or the answer that refuses the call.
@@ -1135,7 +1137,7 @@ async function placed($: EngineInterface, path: string, tool: 'urgent' | 'releas
       if ('pass' in found && found.pass.from === 'dan') standing = found.pass
     }
   } catch (err) {
-    return { deny: `${await failed($, `read which branch this ${called} is for`, 'nothing was recorded', err)} ${AGAIN}` }
+    return unkept($, `read which branch this ${called} is for`, 'nothing was recorded', err, AGAIN)
   }
   if (subject === null) return refused($, tool, 'no-checkout', `${clip(path)} is in no git checkout. The guard judges only changes inside one, so there is nothing to record ${tool === 'urgent' ? 'an urgent patch' : 'a release'} for.`)
   if (standing !== undefined) return refused($, tool, 'claimed', under(subject, standing, tool), { subject: subject.key })
@@ -1182,7 +1184,7 @@ async function takeUrgent($: EngineInterface, input: Record<string, unknown>, ca
       written = await keepOwed($, { v: OWED_FORMAT, id, kind: 'urgent', subject: subject.key, main: subject.main, branch: subject.branch, lasting: subject.lasting, shown: subject.shown, at: iso(now), session, headless, broken })
     }
   } catch (err) {
-    return { deny: `${await failed($, 'keep the record that a deeper fix is owed', 'no urgent pass was given', err)} ${AGAIN}` }
+    return unkept($, 'keep the record that a deeper fix is owed', 'no urgent pass was given', err, AGAIN)
   }
   let kept: Awaited<ReturnType<typeof passKept>>
   try {
@@ -1202,7 +1204,7 @@ async function takeUrgent($: EngineInterface, input: Record<string, unknown>, ca
     })
   } catch (err) {
     if (written !== undefined) await unkeepOwed($, id, written, 'this urgent patch')
-    return { deny: `${await failed($, 'keep the pass for this urgent patch', 'no urgent pass was given', err)} ${AGAIN}` }
+    return unkept($, 'keep the pass for this urgent patch', 'no urgent pass was given', err, AGAIN)
   }
   if ('standing' in kept) {
     if (written !== undefined) await unkeepOwed($, id, written, 'this urgent patch')
@@ -1239,7 +1241,7 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
   try {
     s = await storedOffer($, offer)
   } catch (err) {
-    return { deny: `${await failed($, `read offer ${offer}`, 'nothing was released', err)} ${AGAIN}` }
+    return unkept($, `read offer ${offer}`, 'nothing was released', err, AGAIN)
   }
   const session = await $.session.id()
   if (s === undefined) return refused($, 'release', 'unknown-offer', `No offer is stored under ${offer}. A job is released only once its offer is stored: make the offer with ${OFFER_TOOL} first.`, { offer })
@@ -1284,7 +1286,7 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
       })
     }
   } catch (err) {
-    return { deny: `${await failed($, 'keep the question this release owes Dan', 'nothing was released', err)} ${AGAIN}` }
+    return unkept($, 'keep the question this release owes Dan', 'nothing was released', err, AGAIN)
   }
   let kept: Awaited<ReturnType<typeof passKept>>
   try {
@@ -1304,7 +1306,7 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
     })
   } catch (err) {
     if (written !== undefined) await unkeepOwed($, id, written, 'this release')
-    return { deny: `${await failed($, 'keep the pass for this release', 'nothing was released', err)} ${AGAIN}` }
+    return unkept($, 'keep the pass for this release', 'nothing was released', err, AGAIN)
   }
   if ('standing' in kept) {
     if (written !== undefined) await unkeepOwed($, id, written, 'this release')
@@ -1527,7 +1529,7 @@ export const owed = (on: On, tool: OffersTool) => {
       ready = await readied($, e as unknown as Record<string, unknown>, id)
     } catch (err) {
       // Under this source only the guard's own words are asked, so a question it cannot read is not asked at all.
-      return { deny: `${await failed($, `read the question on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', err)} ${AGAIN}` }
+      return unkept($, `read the question on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', err, AGAIN)
     }
     if ('deny' in ready) {
       await event($, 'owed-ask-refused', { owed: clip(id, 80), why: ready.why })

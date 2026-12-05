@@ -39,7 +39,7 @@ import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type Stored
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
 import { OFFER_FIRST, callFor, owe, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
-import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, type Answer, type Pass } from './passes.ts'
+import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, unkept, type Answer, type Pass } from './passes.ts'
 import { DECISIONS, event, failed, headlessOf, logged } from './records.ts'
 import { behind, mergeOf, originOf, type MergeCommand } from './watcher.ts'
 
@@ -612,6 +612,8 @@ async function synced($: EngineInterface, r: Result): Promise<Result> {
 
 // ---- The result tool ----
 
+// What follows the guard's own failure line in a refusal. `unkept` leaves it off on a Claude Code
+// too old, which no second send can mend.
 const AGAIN = 'Send it again, and if it fails again tell Dan.'
 const idOf = (callId: unknown): string => (typeof callId === 'string' ? callId : '')
 
@@ -648,7 +650,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     main = at.main
     placedKey = at.key
   } catch (err) {
-    return { deny: `${await failed($, 'read which repository this result is for', 'nothing was recorded', err)} ${AGAIN}` }
+    return unkept($, 'read which repository this result is for', 'nothing was recorded', err, AGAIN)
   }
   let was: Held
   let job: Job | undefined
@@ -658,7 +660,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     job = await jobFor($, offer, main, placedKey, was.result?.main === main ? was.result : undefined)
     stored = job === undefined ? undefined : await twoVersions($, offer)
   } catch (err) {
-    return { deny: `${await failed($, `read what it keeps for offer ${offer}`, 'nothing was recorded', err)} ${AGAIN}` }
+    return unkept($, `read what it keeps for offer ${offer}`, 'nothing was recorded', err, AGAIN)
   }
   if (job === undefined)
     return refused(
@@ -716,7 +718,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
         await failed($, `take back question ${asked.id}, kept for a result that was not`, 'that question still stands, and its answer changes nothing', undone)
       }
     }
-    return { deny: `${await failed($, 'keep this result', 'nothing was recorded', err)} ${AGAIN}` }
+    return unkept($, 'keep this result', 'nothing was recorded', err, AGAIN)
   }
   // The question of the result this one replaces asks about a result that no longer stands.
   const old = was.result
