@@ -127,7 +127,7 @@ parsed=$(ps_parse_payload "$payload" raw) \
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 
-mt_runs_merge "$command" "$cwd" || exit 0
+mt_runs_merge "$command" "$cwd" "$payload" || exit 0
 
 case "$command" in
   *ALLOW_UNVERIFIED_MERGE=1*) exit 0 ;;
