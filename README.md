@@ -4467,7 +4467,7 @@ What it does not cover:
   command that runs on after its runner was killed outright is not listed until it ends and leaves
   something behind. The runner's file holds no command, so what such a group leaves is said as a
   process that could not be placed, where before 2026-12-05 it was refused as the agent's; having
-  the runner copy its own shell's record into the file would restore the refusal, and is not built.
+  the runner copy its own shell's record into the file would restore the refusal (#4454).
 - A group whose oldest process started after the agent's command ended (each generation started
   the next and ended) is said as one that could not be placed, never as the agent's.
 - Two agents that ask for the very same command at once are told apart only by count: both

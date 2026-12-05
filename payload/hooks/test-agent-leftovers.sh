@@ -69,8 +69,8 @@ out, root, now = sys.argv[1], sys.argv[2], int(sys.argv[3])
 iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".%03dZ" % int((t % 1) * 1000)
 # The shape of a start string a real Bash tool shell recorded (Claude Code 2.1.337, zsh): the
 # snapshot, the env file lines, the options, then the command as one quoted word after eval.
-START = ("source /Users/someone/.claude/shell-snapshots/snapshot-zsh-1796443211867-ygiq4m.sh 2>/dev/null || true"
-         " && export PATH=\"/Users/someone/.claude/hooks/bin:$PATH\"\n"
+START = ("source /a-home/.claude/shell-snapshots/snapshot-zsh-1796443211867-ygiq4m.sh 2>/dev/null || true"
+         " && export PATH=\"/a-home/.claude/hooks/bin:$PATH\"\n"
          "{ \\builtin printf \x27%%s\x27 \"${ZSH_EXECUTION_STRING-}${BASH_EXECUTION_STRING-}\" >| \x27/marks/sess/\x27$$; } 2>/dev/null\n"
          ": && \\builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS 2>/dev/null || true"
          " && { \\builtin unalias -- \x27which\x27; \\builtin unset -f -- \x27which\x27; } >/dev/null 2>&1 || true"
