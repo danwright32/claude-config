@@ -9838,14 +9838,24 @@ in the session's folder.
   request read in the main working tree in place of a worktree that is gone answers for the same
   repository, unless that main working tree's gh default repository was set to another one by
   hand, which the mod cannot see. No git question about a working tree's own files falls back.
-- **Where gh is found, measured on the work MacBook.** A session started from a terminal and a
-  background session started from one both had `/opt/homebrew/bin` (gh) on the engine's own PATH,
-  as did every launchd job's plist. The desktop app is not installed on that Mac, so a session it
-  starts was not measured; launchd's own PATH for an app, unset, has no gh on it.
+- **Where gh is found.** Every kind of session that could be started on the work MacBook had the
+  real gh on the PATH the engine was started with; a session the desktop app starts could not be
+  ([where gh was found](#what-was-measured-of-where-gh-is-found)).
 - **The merge is sized only once GitHub says it merged.** The pull request is read again after
   the command has returned, and a state other than `MERGED` is logged as `merge-unsized` and not
   sized. A merge whose folder mod-kit cannot follow is logged `merge-unread` with why
   `unfollowed-folder`, never read in the session's folder.
+
+### What was measured of where gh is found
+
+Measured on Claude Code 2.1.337, the version installed on the work MacBook (at 2:35 PM ET on
+2026-12-04) when the processes were read, at about 5:12 PM ET that day. Each session read was
+started under whichever version was current when it began, which was not recorded. Only reads
+were made: each running claude process's own environment (`ps -E`) and the plists of the launchd
+jobs. A session started from a terminal and a background session started from one both had
+`/opt/homebrew/bin`, where gh is, on the PATH the engine was started with, and so did every
+launchd job's plist. The desktop app is not installed on that Mac, so a session it starts was not
+measured; launchd's own PATH for an app is unset, which macOS reads as one with no gh on it.
 
 ## Not design decisions
 
