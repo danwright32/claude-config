@@ -286,6 +286,17 @@ copy_bare gh pr merge 7 --squash
 seen="$(jq -r '.tool_input.command' "$ASKED/allows.sh" 2>/dev/null | tail -1)"
 if [ "$seen" = "gh pr merge 7 --squash" ]; then pass; else fail "control: with none of those words in the environment the command is not the bare merge: [$seen]"; fi
 
+# A refusal goes to the program's stderr, which a program may log, so it names the words taken from
+# the environment and never prints what they hold.
+copy_bare_out() { (cd "$FEAT" && env -i HOME="$WORK/home" PATH="$T_GUARDED" "$@" 2>&1); }
+tree_gates denies.sh
+out="$(copy_bare_out PR_REVIEW_READ=held-back-value ALLOW_RED_MERGE=1 gh pr merge 7 --squash)"
+if holds "$out" "the stand in gate says no" && holds "$out" "PR_REVIEW_READ" && holds "$out" "gh pr merge 7 --squash"; then pass
+else fail "the refusal does not say how the call was read, with the names of the words taken from the environment: $out"; fi
+if holds "$out" "held-back-value"; then fail "the refusal prints what a variable from the environment holds: $out"; else pass; fi
+seen="$(jq -r '.tool_input.command' "$ASKED/denies.sh" 2>/dev/null)"
+if holds "$seen" "PR_REVIEW_READ=held-back-value "; then pass; else fail "control: the gate itself was not handed the variable's value, so the row above is about a value nothing carried: [$seen]"; fi
+
 # No merge: no gate is asked, and gh runs.
 tree_gates exits-two.sh
 out="$(copy gh pr view 7 --json mergeable)"

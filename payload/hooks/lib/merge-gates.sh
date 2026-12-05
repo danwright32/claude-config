@@ -15,6 +15,8 @@
 #   mg_gh_text ARG...              sets MG_TEXT to the gh call as a command: the words a gate reads
 #                                  in front of a typed merge that this call's environment holds
 #                                  (see mg_gh_text), then gh, then each argument as one word.
+#                                  MG_SHOWN is that text for a message, with each of those words
+#                                  named and what it holds left out.
 #   mg_ask_once GATE COMMAND DIR   hands the gate file GATE a hook payload for COMMAND run in DIR.
 #                                  Returns 0 when it allows the call, with what it wanted read in
 #                                  MG_CONTEXT, and 1 when it refuses or asks, with its message in
@@ -58,18 +60,20 @@ mg__word() {  # $1 = one word ; sets MG_WORD to it as a shell writes one word
 # this call's environment holds is written in front of gh, as typing it would have. Without that
 # an override a gate's own refusal names could never be given to a merge that reaches the guard,
 # which every typed merge does. GH_REPO and GH_HOST are written the same way because they change
-# which pull request gh acts on.
-mg_gh_text() {  # gh's arguments ; sets MG_TEXT
+# which pull request gh acts on. MG_SHOWN is the same text for a message: it names each of those
+# words and leaves out what it holds, because a refusal is printed on the stderr of whatever
+# program ran gh, and that may be kept in a log.
+mg_gh_text() {  # gh's arguments ; sets MG_TEXT and MG_SHOWN
   local name a
-  MG_TEXT=""
+  MG_TEXT=""; MG_SHOWN=""
   for name in $(compgen -e); do
     case "$name" in
       ALLOW_*|SKIP_*|PR_REVIEW_READ|GIT_DIR|GIT_WORK_TREE|GH_REPO|GH_HOST)
-        mg__word "${!name}"; MG_TEXT="$MG_TEXT$name=$MG_WORD " ;;
+        mg__word "${!name}"; MG_TEXT="$MG_TEXT$name=$MG_WORD "; MG_SHOWN="$MG_SHOWN$name=<from the environment> " ;;
     esac
   done
-  MG_TEXT="${MG_TEXT}gh"
-  for a in "$@"; do mg__word "$a"; MG_TEXT="$MG_TEXT $MG_WORD"; done
+  MG_TEXT="${MG_TEXT}gh"; MG_SHOWN="${MG_SHOWN}gh"
+  for a in "$@"; do mg__word "$a"; MG_TEXT="$MG_TEXT $MG_WORD"; MG_SHOWN="$MG_SHOWN $MG_WORD"; done
 }
 
 mg__json() {  # $1 = a text ; prints it as a JSON string
@@ -183,7 +187,7 @@ mg_gh_judge() {  # gh's arguments
   while IFS= read -r gate; do
     [ -n "$gate" ] || continue
     if ! mg_ask "$hooks/$gate" "$MG_TEXT" "$PWD"; then
-      mg__refuse "$gate, one of the merge gates the guard on gh asks before a merge a program runs, refused it (claude-config#4485). It read the call as: $MG_TEXT
+      mg__refuse "$gate, one of the merge gates the guard on gh asks before a merge a program runs, refused it (claude-config#4485). It read the call as: $MG_SHOWN
 $MG_REASON"
       return 1
     fi

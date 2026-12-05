@@ -13,7 +13,8 @@
 # it sent; it reads the rules in force again when that listing trails the write, and fails only
 # when the rule never appears there; it refuses before writing when the check does not report on
 # main, when two rulesets carry its name, or when GitHub cannot be read; off turns the rule off
-# and keeps the ruleset; and the check the tool requires is the tests workflow's fan in job, which
+# and keeps the ruleset, and fails when the rule goes on being listed as in force; and the check
+# the tool requires is the tests workflow's fan in job, which
 # runs on every pull request.
 set -uo pipefail
 
@@ -83,6 +84,9 @@ case "\$method \$path" in
     # FAKE_INFORCE_LAG: the listing trails a write, and answers with no rule that many times first.
     printf 'read\n' >> "$WORK/inforce-reads"
     if [ "\$(grep -c . "$WORK/inforce-reads")" -le "\${FAKE_INFORCE_LAG:-0}" ]; then printf '[]\n'
+    # FAKE_INFORCE_STALE: the listing trails a ruleset being turned off, and still lists its rule
+    # that many times first.
+    elif [ "\$(grep -c . "$WORK/inforce-reads")" -le "\${FAKE_INFORCE_STALE:-0}" ]; then jq -c '[.[] | .id as \$id | .rules[] | . + {ruleset_id: \$id, ruleset_source_type: "Repository"}]' "$STORE"
     else jq -c '[.[] | select(.enforcement == "active") | .id as \$id | .rules[] | . + {ruleset_id: \$id, ruleset_source_type: "Repository"}]' "$STORE"; fi ;;
   "GET repos/acme/widget/commits/main/check-runs"*)
     if [ -n "\${FAKE_NO_SUITE:-}" ]; then printf '%s\n' '{"total_count":1,"check_runs":[{"name":"deal","app":{"id":15368,"slug":"github-actions"}}]}'
@@ -207,6 +211,24 @@ if [ "$rc" -eq 0 ] && [ "$(stored '.[0].enforcement')" = '"active"' ] && [ "$(st
 reset
 tool off --repo acme/widget
 if [ "$rc" -eq 0 ] && [ "$(writes)" -eq 0 ] && holds "$out" "nothing to turn off"; then ok; else no "off with no ruleset: expected exit 0, no write and that said: rc=$rc $out"; fi
+
+echo "main-requires-ci: the rules in force may trail the write, so off reads them again (#4485)"
+reset
+tool apply --repo acme/widget --bypass admin
+rm -f "$WORK/inforce-reads" "$WORK/slept"
+FAKE_INFORCE_STALE=2 tool off --repo acme/widget
+if [ "$rc" -eq 0 ] && holds "$out" "reading again" && holds "$out" "no rule"; then ok; else no "the listing still held the rule for two reads after off: expected off to read again, exit 0 and then show no rule in force: rc=$rc $out"; fi
+if [ "$(tr '\n' ' ' < "$WORK/slept" 2>/dev/null)" = "3 3 " ]; then ok; else no "off did not wait 3 seconds before each of its two reads again: [$(tr '\n' ' ' < "$WORK/slept" 2>/dev/null)]"; fi
+reset
+tool apply --repo acme/widget --bypass admin
+rm -f "$WORK/inforce-reads" "$WORK/slept"
+FAKE_INFORCE_STALE=99 tool off --repo acme/widget
+if [ "$rc" -eq 1 ] && holds "$out" "after 5 reads" && holds "$out" "reads back as disabled" && [ "$(stored '.[0].enforcement')" = '"disabled"' ]; then ok; else no "a rule GitHub goes on listing after off: expected exit 1 after 5 reads, saying the ruleset itself reads back as disabled: rc=$rc $out"; fi
+reset
+tool apply --repo acme/widget --bypass admin
+rm -f "$WORK/inforce-reads" "$WORK/slept"
+tool off --repo acme/widget
+if [ "$rc" -eq 0 ] && [ ! -e "$WORK/slept" ]; then ok; else no "control: with the rule gone on the first read off waited, or failed: rc=$rc [$(cat "$WORK/slept" 2>/dev/null)]"; fi
 
 echo "main-requires-ci: the check it requires is the tests workflow's fan in job (#4485)"
 WORKFLOW="$ROOT/.github/workflows/tests.yml"

@@ -24,7 +24,8 @@
 #           leaves an administrator's own token able to merge a red pull request. After writing it
 #           reads the ruleset back from GitHub and fails when what is live is not what it sent.
 #   off     turns the ruleset off (enforcement disabled) and keeps it, rule and bypass list
-#           included, so `apply` turns the same one back on. Nothing here deletes a ruleset.
+#           included, so `apply` turns the same one back on. Nothing here deletes a ruleset. It
+#           fails when GitHub goes on listing the rule as in force on main after that.
 #
 # What a caller can rely on: an action missing, or apply without --repo and --bypass, writes
 # nothing. apply refuses before writing when the check has not reported on main's newest commit,
@@ -48,12 +49,13 @@ BRANCH=main
 # The id GitHub gives the repository admin role in a bypass list.
 ADMIN_ROLE_ID=5
 # The rules in force on a branch are worked out from its rulesets, so that listing can trail a
-# write. After apply writes, the listing is read this many times in all, this many seconds apart,
-# before a rule still missing from it is a failure. Both are settings, not measurements.
+# write. After apply or off writes, the listing is read this many times in all, this many seconds
+# apart, before a listing that still disagrees with the ruleset is a failure. Both are settings,
+# not measurements.
 INFORCE_TRIES=5
 INFORCE_WAIT=3
 
-usage() { sed -n '3,36p' "$0" >&2; exit 2; }
+usage() { sed -n '3,37p' "$0" >&2; exit 2; }
 refuse() { printf 'main-requires-ci: %s\n' "$1" >&2; exit 2; }
 failed() { printf 'main-requires-ci: %s\n' "$1" >&2; exit 1; }
 
@@ -160,6 +162,38 @@ show() {
   done
 }
 
+# Reads the rules in force on the branch until they agree with the ruleset just written: its
+# required check listed (after apply), or no rule of that ruleset listed (after off).
+await_inforce() {  # $1 = listed | gone, $2 = the ruleset's id
+  local want="$1" id="$2" try=1 inforce listed
+  while :; do
+    inforce="$(read_api "the rules in force on $BRANCH" "repos/$repo/rules/branches/$BRANCH?per_page=100")" || exit 1
+    if [ "$want" = listed ]; then
+      listed="$(printf '%s' "$inforce" | jq -r --arg check "$CHECK" --argjson id "$id" 'any(.[]; .type == "required_status_checks" and .ruleset_id == $id and any(.parameters.required_status_checks[]; .context == $check))' 2>/dev/null)"
+    else
+      listed="$(printf '%s' "$inforce" | jq -r --argjson id "$id" 'any(.[]; .ruleset_id == $id)' 2>/dev/null)"
+    fi
+    case "$want:$listed" in
+      listed:true|gone:false) return 0 ;;
+      listed:false|gone:true) ;;
+      *) failed "the rules GitHub sent for $BRANCH could not be read as JSON." ;;
+    esac
+    if [ "$try" -ge "$INFORCE_TRIES" ]; then
+      if [ "$want" = listed ]; then
+        failed "ruleset $id reads back as sent, but after $try reads, $INFORCE_WAIT seconds apart, GitHub does not list its required check among the rules in force on $BRANCH. Run: tools/main-requires-ci.sh show --repo $repo"
+      fi
+      failed "ruleset $id reads back as disabled, but after $try reads, $INFORCE_WAIT seconds apart, GitHub still lists a rule of it among the rules in force on $BRANCH, so the rule may still be holding merges. Run: tools/main-requires-ci.sh show --repo $repo"
+    fi
+    if [ "$want" = listed ]; then
+      echo "GitHub does not list the rule as in force on $BRANCH yet (read $try of $INFORCE_TRIES); reading again in $INFORCE_WAIT seconds." >&2
+    else
+      echo "GitHub still lists the rule as in force on $BRANCH (read $try of $INFORCE_TRIES); reading again in $INFORCE_WAIT seconds." >&2
+    fi
+    sleep "$INFORCE_WAIT"
+    try=$((try + 1))
+  done
+}
+
 case "$action" in
   show)
     show ;;
@@ -190,17 +224,7 @@ case "$action" in
     have="$(printf '%s' "$live" | jq -c -S "$decided" 2>/dev/null)"
     [ -n "$have" ] && [ "$want" = "$have" ] \
       || failed "the ruleset GitHub holds is not the one sent, on the read back. Sent: $want. Live: ${have:-not readable}. Run: tools/main-requires-ci.sh show --repo $repo"
-    try=1
-    while :; do
-      inforce="$(read_api "the rules in force on $BRANCH" "repos/$repo/rules/branches/$BRANCH?per_page=100")" || exit 1
-      printf '%s' "$inforce" | jq -e --arg check "$CHECK" --argjson id "$id" 'any(.[]; .type == "required_status_checks" and .ruleset_id == $id and any(.parameters.required_status_checks[]; .context == $check))' >/dev/null 2>&1 \
-        && break
-      [ "$try" -lt "$INFORCE_TRIES" ] \
-        || failed "ruleset $id reads back as sent, but after $try reads, $INFORCE_WAIT seconds apart, GitHub does not list its required check among the rules in force on $BRANCH. Run: tools/main-requires-ci.sh show --repo $repo"
-      echo "GitHub does not list the rule as in force on $BRANCH yet (read $try of $INFORCE_TRIES); reading again in $INFORCE_WAIT seconds." >&2
-      sleep "$INFORCE_WAIT"
-      try=$((try + 1))
-    done
+    await_inforce listed "$id"
     show ;;
 
   off)
@@ -218,6 +242,7 @@ case "$action" in
     live="$(read_api "ruleset $id, to read back what is live" "repos/$repo/rulesets/$id")" || exit 1
     [ "$(printf '%s' "$live" | jq -r '.enforcement' 2>/dev/null)" = disabled ] \
       || failed "ruleset $id does not read back as disabled. Run: tools/main-requires-ci.sh show --repo $repo"
+    await_inforce gone "$id"
     echo "Turned the ruleset \"$RULESET_NAME\" (id $id) off in $repo. It is kept, and apply turns it back on."
     show ;;
 esac
