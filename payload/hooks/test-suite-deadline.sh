@@ -151,6 +151,48 @@ case "$ov_wd" in
 esac
 
 # ---------------------------------------------------------------------------
+# A suite the watchdog may not signal-test is still watched to its deadline (claude-config#4163).
+# ---------------------------------------------------------------------------
+# kill -0 exits 1 for a process the shell may not signal (under a sandbox that refuses signals) as
+# for one that has gone. A watchdog that read the refusal as gone stopped watching at once, and the
+# suite ran on past its deadline. The suite exports a kill that refuses kill -0 of the suite's own
+# pid while it lives, in bash's words, and passes every other signal to the real kill, so the
+# watchdog it starts can still stop it, and a suite that has gone still reads as gone.
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'echo "$$" > %q\n' "$TMPROOT/refused.pid"
+  printf 'kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat %q 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }\n' "$TMPROOT/refused.pid"
+  printf 'export -f kill\n'
+  printf '. %q\n' "$LIB"
+  printf 'suite_deadline_arm 60 || exit $?\n'
+  printf 'out="$(bash %q %q)"\n' "$HOLDER" "$TMPROOT/refused.child"
+  printf 'echo finished\n'
+} > "$TMPROOT/refused.sh"
+LOAD_AVERAGE_CMD="$QUIET_LOAD" LOAD_AVERAGE_CORES=12 \
+SUITE_WALL_STARTED=$(( now - 1000 )) SUITE_WALL_POLL=0.05 SUITE_WALL_PIDFILE="$TMPROOT/refused.wd" \
+  bash "$TMPROOT/refused.sh" > "$TMPROOT/refused.out" 2>&1 &
+rf=$!
+ALL_PIDS="$ALL_PIDS $rf"
+wait_file "$TMPROOT/refused.child" && rf_child="$(cat "$TMPROOT/refused.child")" || rf_child=""
+ALL_PIDS="$ALL_PIDS $rf_child"
+if wait_gone "$rf"; then wait "$rf"; rf_rc=$?; else rf_rc="still running after ${HANG_S}s"; fi
+[ "$rf_rc" = 124 ] \
+  && check "#4163 a suite whose kill -0 is refused is still stopped at its deadline, exit 124" ok \
+  || check "#4163 a suite whose kill -0 is refused is still stopped at its deadline, exit 124" "exit=$rf_rc out=$(cat "$TMPROOT/refused.out")"
+case "$(cat "$TMPROOT/refused.out")" in
+  *"FAIL: refused.sh ran past its own wall clock of 60s"*) check "#4163 and it says why it was stopped" ok ;;
+  *) check "#4163 and it says why it was stopped" "out=$(cat "$TMPROOT/refused.out")" ;;
+esac
+rf_wd="$(cat "$TMPROOT/refused.wd" 2>/dev/null || true)"
+case "$rf_wd" in
+  ''|*[!0-9]*) check "#4163 control: the watchdog ends once the suite has really gone" "pidfile held '$rf_wd'" ;;
+  *) ALL_PIDS="$ALL_PIDS $rf_wd"
+     wait_gone "$rf_wd" \
+       && check "#4163 control: the watchdog ends once the suite has really gone" ok \
+       || check "#4163 control: the watchdog ends once the suite has really gone" "pid $rf_wd is still running" ;;
+esac
+
+# ---------------------------------------------------------------------------
 # A deadline missed on a machine busier than its cores is UNMEASURED, not a failure (#1330).
 # ---------------------------------------------------------------------------
 # On 2026-10-18 seven suites ran past their deadlines in one full run at a load average of about 30
@@ -434,6 +476,35 @@ stop_and_check between TERM \
   "bash '$HOLDER' '$TMPROOT/between.child' & while :; do sleep 0.2; done" 143
 # KILL while blocked on the child, which no handler of the suite's own could ever answer.
 stop_and_check blocked KILL "out=\"\$(bash '$HOLDER' '$TMPROOT/blocked.child')\"" 137
+
+# The same TERM, with the watchdog's kill -0 of the suite refused while it lives (claude-config#4163):
+# the watchdog still remembers what the suite started, and takes it once the suite has gone. The
+# suite exports a stand in like the deadline case's, refusing kill -0 of its own pid.
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'echo "$$" > %q\n' "$TMPROOT/rterm.pid"
+  printf 'kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat %q 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }\n' "$TMPROOT/rterm.pid"
+  printf 'export -f kill\n'
+  printf '. %q\n' "$LIB"
+  printf 'suite_deadline_arm 60 || exit $?\n'
+  printf 'bash %q %q & while :; do sleep 0.2; done\n' "$HOLDER" "$TMPROOT/rterm.child"
+} > "$TMPROOT/rterm.sh"
+SUITE_WALL_TIMEOUT="$HANG_S" SUITE_WALL_POLL=0.05 SUITE_WALL_PIDFILE="$TMPROOT/rterm.wd" \
+  bash "$TMPROOT/rterm.sh" > "$TMPROOT/rterm.out" 2>&1 &
+rt=$!
+ALL_PIDS="$ALL_PIDS $rt"
+wait_file "$TMPROOT/rterm.child" && rt_child="$(cat "$TMPROOT/rterm.child")" || rt_child=""
+ALL_PIDS="$ALL_PIDS $rt_child"
+hang_wait 'seen_by_watchdog "$rt_child" "$TMPROOT/rterm.wd.seen"' \
+  && check "#4163 the watchdog remembers the children of a suite whose kill -0 is refused" ok \
+  || check "#4163 the watchdog remembers the children of a suite whose kill -0 is refused" "child '$rt_child' never recorded in $(cat "$TMPROOT/rterm.wd.seen" 2>/dev/null)"
+kill -TERM "$rt" 2>/dev/null
+wait_gone "$rt" && wait "$rt" 2>/dev/null
+if [ -n "$rt_child" ] && wait_gone "$rt_child"; then
+  check "#4163 and takes them once that suite has really gone" ok
+else
+  check "#4163 and takes them once that suite has really gone" "child pid '${rt_child:-never started}' is still running"
+fi
 
 # A child the watchdog saw in the instant it was becoming what it runs (claude-config#1909). On
 # Linux a process inside execve shows an EMPTY command line for that instant, and on both systems a

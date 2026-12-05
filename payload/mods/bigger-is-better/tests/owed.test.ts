@@ -1244,6 +1244,82 @@ test('R15: a hook cut after his answer was stored says the answer stands, and on
   expect(context(unread)).toContain('whether his answer is recorded is not known')
 })
 
+// ---- A turn end that fails, and a folder that is gone ----
+
+test("R29: a turn end that cannot keep what it read of the questions owed is logged and said as the guard's own, and the turn end is not held", KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const before = w.logs.length
+  const errorsBefore = w.errors().length
+  w.ctl.stateFails = true
+  const r = await end($, w)
+  expect(r.block).toBeUndefined()
+  const said = w.logs.slice(before).filter(l => l.startsWith(FAILED))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain(`${FAILED}read what it owes Dan at this turn end (the state could not be kept)`)
+  expect(w.errors().length).toBe(errorsBefore + 1)
+})
+
+test('a folder a program of the guard was to run in that is gone is said once a session, and each time it is met is kept in the errors file', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  w.tctl.gone = [APP]
+  const before = w.logs.length
+  const errorsBefore = w.errors().length
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  const said = w.logs.slice(before).filter(l => l.startsWith(FAILED))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain(`${FAILED}ask GitHub whether an urgent patch merged (hotfix-signin in app): the folder ${APP} it runs gh in is gone`)
+  expect(said[0]).toContain('This is said once a session for that folder')
+  expect(w.errors().length).toBe(errorsBefore + 2)
+  expect(w.counts.gh).toEqual([])
+})
+
+/** Two turn ends a while apart with the app's folder gone, and what the guard said of its own failures at them. */
+const goneAtTwoEnds = async ($: T$, w: TW) => {
+  await tool($, URGENT, PATCH)
+  w.tctl.gone = [APP]
+  const before = w.logs.length
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  return w.logs.slice(before).filter(l => l.startsWith(FAILED))
+}
+
+test('a gone folder is still said where the state refuses the note that it was told, and is said again the next time it is met, never lost', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.ctl.stateRefused = ['goneTold']
+  const said = await goneAtTwoEnds($, w)
+  expect(said).toHaveLength(2)
+  expect(said.every(l => l.includes(`the folder ${APP} it runs gh in is gone`))).toBe(true)
+})
+
+test('a gone folder whose note loses to another call noting another folder is said the first time it is met, and not again', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  w.tctl.gone = [APP]
+  w.ctl.stateRaced = { key: 'goneTold', value: { session: 's1', folders: ['/w/billing'] } }
+  const before = w.logs.length
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  const first = w.logs.slice(before).filter(l => l.startsWith(FAILED))
+  expect(first).toHaveLength(1)
+  expect(first[0]).toContain(`the folder ${APP} it runs gh in is gone`)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before).filter(l => l.startsWith(FAILED))).toHaveLength(1)
+})
+
+test('a gone folder whose note loses to another call noting the same folder is left to that call to say', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.ctl.stateRaced = { key: 'goneTold', value: { session: 's1', folders: [APP] } }
+  expect(await goneAtTwoEnds($, w)).toEqual([])
+})
+
 // ---- A Claude Code older than the store's versions ----
 
 const TOO_OLD =

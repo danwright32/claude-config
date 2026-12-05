@@ -2315,18 +2315,19 @@ test('a goal question left unanswered for the ten minutes leaves its worker with
   expect(r.text).toMatch(asRegExp(' No goal, so no work tonight: the session in o/other ("Fix the parser") (not answered in 10 minutes).'))
 })
 
-// Since #1636 each is asked in the unread question's words, never as a worker with no goal.
-test("a transcript whose goal cannot be read, or that cannot be found, is asked about as unread, never read as a goal (#1242, #1636)", withDeps, async ($, on) => {
-  const selfQ = goalUnreadQuestion('this session', 'the read of its transcript failed: grep: Permission denied')
+// Since #1636 each is asked in the unread question's words, never as a worker with no goal. Since
+// #4381 a read that failed is tried once more first, and the question says it failed twice.
+test("a transcript whose goal cannot be read, or that cannot be found, is asked about as unread, never read as a goal (#1242, #1636, #4381)", withDeps, async ($, on) => {
+  const selfQ = goalUnreadQuestion('this session', 'the read of its transcript failed twice: perl: Permission denied')
   const otherQ = goalUnreadQuestion('the session in o/other ("Fix the parser")', 'its transcript was not found')
-  const { w, clock } = world(on, withOther({ open: [otherWorker({ transcriptPath: null })], goals: { s1: { fails: 'grep: Permission denied' } }, issueAnswers: { [selfQ]: NO_GOAL, [otherQ]: NO_GOAL } }))
+  const { w, clock } = world(on, withOther({ open: [otherWorker({ transcriptPath: null })], goals: { s1: { fails: 'perl: Permission denied' } }, issueAnswers: { [selfQ]: NO_GOAL, [otherQ]: NO_GOAL } }))
   await start($ as never, clock)
   const r = await command($ as never, 'sleep')
   expect(w.asked).toEqual([selfQ, otherQ])
-  expect(w.goalReads).toEqual([`${'/Users'}/x/.claude/projects/-repo/s1.jsonl`])
+  expect(w.goalReads).toEqual([`${'/Users'}/x/.claude/projects/-repo/s1.jsonl`, `${'/Users'}/x/.claude/projects/-repo/s1.jsonl`])
   expect(recordOf(w).goals).toEqual({})
   // Why each was asked is said, so a goal Dan did set and the mod could not read is not a mystery.
-  expect(r.text).toContain(' The /goal of this session could not be read, because the read of its transcript failed: grep: Permission denied.')
+  expect(r.text).toContain(' The /goal of this session could not be read, because the read of its transcript failed twice: perl: Permission denied.')
   expect(r.text).toContain(' The /goal of the session in o/other ("Fix the parser") could not be read, because its transcript was not found.')
 })
 

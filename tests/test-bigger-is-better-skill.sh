@@ -136,7 +136,7 @@ const making = to === -1 ? '' : skill.slice(from, to)
   n++
   // The rows are held as numbers, in whatever sentence gives them: every count of rows the section
   // writes in figures is one the code holds, and the two that bound a picker are both there.
-  const held = { 'every picker': K.MAX_QUESTION_ROWS, 'more for this picker': K.MAX_SPARE_ROWS, 'the window': O.WINDOW_ROWS }
+  const held = { 'every picker': K.MAX_QUESTION_ROWS, 'more for this picker': K.MAX_SPARE_ROWS, 'the window': O.WINDOW_ROWS, 'the table of two versions': O.TABLE_ROWS }
   const numbers = Object.values(held)
   const given = [...making.matchAll(/\b(\d+) (?:more )?rows?\b/g)].map(m => Number(m[1]))
   const wants = [`${K.QUESTION_COLUMNS} columns`, `${K.MAX_QUESTION.toLocaleString('en-US')} characters`]
@@ -279,15 +279,15 @@ const Z = await import(passesPath.replace(/passes\.ts$/, 'results.ts'))
   const fields = Object.keys(Z.RESULT_SCHEMA?.properties ?? {})
   const labels = Z.RESULT_SCHEMA?.properties?.label?.enum ?? []
   // The offer's field a deleted file is checked against, named as the offer tool takes it.
-  const removes = 'removes' in (O.OFFER_SCHEMA?.properties?.bigger?.properties ?? {}) ? ['removes'] : []
+  const removes = 'removesPaths' in (O.OFFER_SCHEMA?.properties?.bigger?.properties ?? {}) ? ['removesPaths'] : []
   const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
   const taken = new Set([...fields, ...labels, ...removes, Z.RESULT_TOOL])
   const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
-  const unnamed = [Z.RESULT_TOOL, ...fields, ...labels, 'removes'].filter(f => !ticked.includes(f))
+  const unnamed = [Z.RESULT_TOOL, ...fields, ...labels, 'removesPaths'].filter(f => !ticked.includes(f))
   say(
-    '"The result" names the result tool as the mod registers it, every field and label it takes and the offer\'s removes, and writes as code nothing else',
+    '"The result" names the result tool as the mod registers it, every field and label it takes and the offer\'s removesPaths, and writes as code nothing else',
     body !== '' && typeof Z.RESULT_TOOL === 'string' && Z.RESULT_TOOL.startsWith('mcp__') && fields.length > 0 && labels.length > 0 && removes.length === 1 && refused.length === 0 && unnamed.length === 0,
-    body === '' ? 'the skill has no "The result" section' : `written as code and not a field, a label, the tool or the offer's removes: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; the offer tool takes removes for its bigger version: ${removes.length === 1}`,
+    body === '' ? 'the skill has no "The result" section' : `written as code and not a field, a label, the tool or the offer's removesPaths: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; the offer tool takes removesPaths for its bigger version: ${removes.length === 1}`,
   )
 }
 // "An exempt pairing": the tool that builds under one or has Dan asked, the list, and the review.

@@ -12,7 +12,9 @@
 #     as only reading may not. A word of a command is read as that word and nothing else, whatever
 #     it holds.
 #   - The folder read is the one the command runs in, and a git command that leaves the working
-#     tree as it was is followed by no reading.
+#     tree as it was is followed by no reading. A command behind a cd mod-kit cannot follow is
+#     counted and read in no folder, never the session's, unless git is pointed at an absolute
+#     folder or the command only reads.
 #   - A merge of a pull request, by gh or through the merge helper, is followed by a reading, and
 #     the real readers give a merge behind a cd the folder it runs in.
 set -u
@@ -39,7 +41,7 @@ done
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-unseen.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=15
+EXPECTED=16
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -163,9 +165,10 @@ const may = async words => mayChange($, { words }, cwd, home)
   const runs = (w.runs ?? []).map(r => r.script)
   say('a word of a command is put to the reader as that one word, whatever it holds', (await may(['echo', word])) === false && w.files.length === 0 && w.changes.length === 0 && runs.length === 1, JSON.stringify(w))
 }
-const after = async command => readsAfter($, commandWrites(command, cwd, home, 'zsh'), pipelineIn(command, cwd, home), cwd, home)
+const after = async command => (await readsAfter($, commandWrites(command, cwd, home, 'zsh'), pipelineIn(command, cwd, home), cwd, home)).dirs
 {
   const got = [await after('cd sub && ./gen.sh'), await after('./gen.sh'), await after('ls -la && cat a.txt | grep x')]
+  // ./gen.sh handed no word is a run, and a run is its own command's: it is read where that command ran, never also where the call started.
   say('the folder read is the one the command runs in, and a call of programs that only read has none', JSON.stringify(got) === JSON.stringify([[`${cwd}/sub`], [cwd], []]), JSON.stringify(got))
 }
 {
@@ -175,6 +178,12 @@ const after = async command => readsAfter($, commandWrites(command, cwd, home, '
 {
   const got = [await after('x=$(./gen.sh)'), await after('ls | xargs ./gen.sh'), await after('sh -c ./gen.sh'), await after('time ./gen.sh'), await after('FOO=1 ./gen.sh 2>&1 | tail -3')]
   say('a script run inside a substitution, by xargs, by a shell handed it, under time, or with a value set is still followed by a reading', got.every(d => JSON.stringify(d) === JSON.stringify([cwd])), JSON.stringify(got))
+}
+{
+  const whole = async command => readsAfter($, commandWrites(command, cwd, home, 'zsh'), pipelineIn(command, cwd, home), cwd, home)
+  const got = [await whole('cd "$WHERE" && ./gen.sh'), await whole('cd "$WHERE" && git checkout -b next'), await whole(`cd "$WHERE" && git -C ${base}/w/other pull`), await whole('cd "$WHERE" && ls -la')]
+  const want = [{ dirs: [], unfollowed: 1 }, { dirs: [], unfollowed: 1 }, { dirs: [`${base}/w/other`], unfollowed: 0 }, { dirs: [], unfollowed: 0 }]
+  say("a command behind a cd that cannot be followed is counted and read in no folder, the session's least of all, unless git is pointed at an absolute one or it only reads", JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got))
 }
 
 // ---- A merge of a pull request, by the real readers ----

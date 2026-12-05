@@ -20,7 +20,17 @@ As a command:
                       track of a session plainly running is no evidence that any other one ended.
                       The registry folder is CLAUDE_SESSION_REGISTRY_DIR when set, else
                       ~/.claude/state/sessions.
+
+  claims NOW_MS SELF  reads claim short names (the first 12 hex digits of the SHA-256 of a session
+                      id, as orchestrate/claim-issue.sh posts them), one per line, on standard
+                      input, and prints one line for each: the short name, open, gone or unknown,
+                      and why, separated by tabs. Every one is unknown when the registry cannot be
+                      read or does not show SELF open, for the reason `ended` gives nothing then. A
+                      short name no record in the registry hashes to is gone when a record in the
+                      archive beside it (sessions-archive) does, and unknown when none does. The
+                      reasons never name a session id.
 """
+import hashlib
 import json
 import os
 import re
@@ -112,7 +122,67 @@ def ended(registry, self_id, sids):
     return [s for s in sids if registry.session(s)[0] == "gone"], ""
 
 
+def claims(registry, self_id, shorts):
+    """[(short, state, why)] for each claim short name, judged by the session records it hashes to."""
+    if registry.missing:
+        return [(s, "unknown", registry.missing) for s in shorts]
+    state, _ = registry.session(self_id)
+    if state != "open":
+        why = "the session registry does not show this session open, so it is not believed about any other"
+        return [(s, "unknown", why) for s in shorts]
+    ids = {}
+    for name in registry.names:
+        if name.endswith(".json") and not name.startswith("."):
+            sid = name[: -len(".json")]
+            ids.setdefault(hashlib.sha256(sid.encode("utf-8", errors="surrogatepass")).hexdigest()[:12], []).append(sid)
+    # The registry mod moves a record to sessions-archive/<day>/ an hour after its session ends and
+    # keeps it for its KEEP_MS (mods/session-registry/hooks/register.ts), which must stay longer than
+    # a claim counts, so a claim whose session ended has its record in one of the two. One found in
+    # neither is unknown, never gone: it may be a running session the registry never recorded.
+    archived = set()
+    archive = os.path.join(os.path.dirname(os.path.normpath(registry.path)), "sessions-archive")
+    try:
+        days = os.listdir(archive)
+    except OSError:
+        days = []
+    for day in days:
+        try:
+            names = os.listdir(os.path.join(archive, day))
+        except OSError:
+            continue
+        for name in names:
+            if name.endswith(".json") and not name.startswith("."):
+                archived.add(hashlib.sha256(name[: -len(".json")].encode("utf-8", errors="surrogatepass")).hexdigest()[:12])
+    out = []
+    for s in shorts:
+        found = [(sid,) + registry.session(sid) for sid in ids.get(s, [])]
+        if not found:
+            if s in archived:
+                out.append((s, "gone", "it ended and its record was archived"))
+            else:
+                out.append((s, "unknown", "it is not in the session registry or its archive"))
+            continue
+        # Two ids sharing a short name is all but impossible; when it happens, open wins, then unknown.
+        for want in ("open", "unknown", "gone"):
+            hit = [f for f in found if f[1] == want]
+            if hit:
+                sid, st, why = hit[0]
+                out.append((s, st, why.replace("session %s" % sid, "it")))
+                break
+    return out
+
+
 def main(argv):
+    if len(argv) == 4 and argv[1] == "claims":
+        try:
+            now = int(argv[2])
+        except ValueError:
+            print("session_registry.py: NOW_MS must be a whole number of milliseconds, got %r" % argv[2], file=sys.stderr)
+            return 2
+        shorts = [l.strip() for l in io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read().splitlines() if l.strip()]
+        for s, st, why in claims(Registry(default_path(), now), argv[3], shorts):
+            print("%s\t%s\t%s" % (s, st, why))
+        return 0
     if len(argv) == 4 and argv[1] == "ended":
         try:
             now = int(argv[2])
@@ -126,7 +196,7 @@ def main(argv):
         for s in out:
             print(s)
         return 0
-    print("usage: session_registry.py ended NOW_MS SELF  (session ids on standard input)", file=sys.stderr)
+    print("usage: session_registry.py ended|claims NOW_MS SELF  (session ids, or claim short names, on standard input)", file=sys.stderr)
     return 2
 
 
