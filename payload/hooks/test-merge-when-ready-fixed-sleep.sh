@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# No real sleep of a fixed length in test-merge-when-ready.sh, test-merge-when-ready-untested.sh or
-# the libraries they source (claude-config#4481). Those two are what it reads: the helper's other
-# four suites (-heads, -turn, -line, -bypass) are not read here.
+# No real sleep of a fixed length in the merge helper's suites (test-merge-when-ready*.sh) or the
+# libraries they source (claude-config#4481).
 #
 # The helper's suites run it on an injected clock and an injected sleep (lib/merge-when-ready-harness.sh),
 # so a case never needs to wait for real. A stand in that sleeps for real, or a step queued for one of
@@ -9,8 +8,9 @@
 # Mac and fail on GitHub's runners, where a stand in runner finishes before the helper's first look.
 # A wait belongs on the condition it waits for (hang_wait, L290) or on the injected clock (L524).
 #
-# The files read are found from what the suites source, followed through the libraries those source
-# in turn, never from a list, so a library a suite starts sourcing is read on the day it does.
+# The suites are every test-merge-when-ready*.sh beside this one, and the libraries are found from what
+# they source, followed through the libraries those source in turn, never from a list, so a suite
+# split off or a library newly sourced is read on the day it lands.
 set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
@@ -133,17 +133,23 @@ check_eq "every fixed length is found, and a comment, a word, the injected sleep
   "$found"
 
 # ---------------------------------------------------------------------------------------------------
-# test-merge-when-ready.sh and test-merge-when-ready-untested.sh, the two suites this scan covers.
+# The merge helper's suites: every test-merge-when-ready*.sh but this one.
 # ---------------------------------------------------------------------------------------------------
-files="$(scanned_files "$DIR" "$DIR/test-merge-when-ready.sh" "$DIR/test-merge-when-ready-untested.sh")"
-# What was read, so a scan that reached nothing cannot pass for one that found nothing (L98).
-for want in test-merge-when-ready.sh test-merge-when-ready-untested.sh lib/merge-when-ready-harness.sh lib/merge-turn.sh lib/hang-wait.sh; do
+suites=()
+for s in "$DIR"/test-merge-when-ready*.sh; do
+  [ -f "$s" ] && [ "$s" != "$DIR/$(basename "${BASH_SOURCE[0]}")" ] && suites+=("$s")
+done
+files="$(scanned_files "$DIR" "${suites[@]}")"
+# What was read, so a scan that reached nothing cannot pass for one that found nothing (L98): the
+# suites the helper's tests were cut into (claude-config#3572) and the libraries they lean on.
+for want in test-merge-when-ready.sh test-merge-when-ready-heads.sh test-merge-when-ready-turn.sh test-merge-when-ready-line.sh \
+  test-merge-when-ready-untested.sh test-merge-when-ready-bypass.sh lib/merge-when-ready-harness.sh lib/merge-turn.sh lib/hang-wait.sh; do
   case $'\n'"$files"$'\n' in *$'\n'"$DIR/$want"$'\n'*) got=read ;; *) got="not reached; read: $(printf '%s\n' "$files" | sed "s|^$DIR/||" | paste -sd ' ' -)" ;; esac
   check_eq "the scan reads $want" read "$got"
 done
 # shellcheck disable=SC2046
 found="$(fixed_sleeps $(printf '%s\n' "$files") | sed "s|^$DIR/||")"
-check_eq "no real sleep of a fixed length in test-merge-when-ready.sh, test-merge-when-ready-untested.sh or what they source: wait on the condition with hang_wait from lib/hang-wait.sh, or through the injected sleep" "" "$found"
+check_eq "no real sleep of a fixed length in the merge helper's suites or what they source: wait on the condition with hang_wait from lib/hang-wait.sh, or through the injected sleep" "" "$found"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
