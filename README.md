@@ -7328,6 +7328,54 @@ this command", and "line 3 as it is on disk" for a line of the script's own that
 it is made from. Nothing is refused or allowed that was not before. Editing the two files in
 separate calls, or the hook alone, passes. Suite: `test-slack-drafts-made-lines.sh`.
 
+A text the shared reader gives up on (a quote left open, in a heredoc fed to a shell, a script
+file, a sourced file, a string handed to `bash -c` or `eval`, or the command itself) is cut crudely
+into whatever may be a command, words inside quotes included. A write among those may be words a
+shell only prints, so it never takes the place of what the gate noted before (claude-config#3878).
+A file written there may hold what it was noted to hold, what is written, or something the gate
+could not read; a folder copied there has every file under it unread; and a `PYTHONPATH` exported there is
+one the gate could not read, so an import Python would look for on it is refused as a check that
+could not be made, while an import found beside the script is read as before. The same holds for
+a script on disk that such a text runs or sources, since the words that run it may be quoted.
+What such a text writes, copies or moves onto, moves away, removes or makes a folder is touched
+from then on, and so is a path above or below it. A note is set in one place (`note_set`), always
+with the write written last as the first thing the path may hold. What the
+path held before is gone for certain only where the text is read whole and neither the target nor
+the source of a copy is touched; anywhere else it stays one more thing the path may hold, and the
+target is then touched too. Those things are never read as one text, where a held file with no
+newline at its end, or one longer than the gate reads, would take in or hide the text after it:
+one reader (`ways`) lists them, and the whole call is judged once for each (`Readings`), the write
+written last first, and refused if any of those runs refuses. None of those runs decides alone,
+because what the gate keeps of such a text can also make a later command read as harmless (a name
+it holds only as one that may be there matches a pattern, or spells a command whose writes are
+then noted). So every call is judged first with one switch off (`Judge.plain`): nothing is kept
+of a text given up on, the notes for one are frozen empty, and every write is taken to have
+happened as it is written, which is how the gate read a call before it kept those notes. What
+that judgement refuses is refused, in its words. Only a call it allows, in which it met such a
+text (`rough_met`, set by `read_roughly`, the one function that answers for such a text), is
+judged again with the notes, so the notes can refuse a call and can never allow one. A call with
+no such text is judged once, as before; one with such a text that is allowed is judged at least
+twice, inside the same time limit. A
+file that only may be there (`noted_beside`, a copy to a folder that may be a file) is listed
+with nothing picked in one place: where perl is handed a pattern, such a file's name is judged
+beside the names the pattern matches, or beside the pattern as written where it matches nothing
+else. The suite scans the gate's source and fails when any function but
+the ones it lists names those notes or a reader that hands them on unpicked, when a function
+listed for the switch stops asking it, or when `main()` makes any judge but the one with the
+switch off; and it asks that judge directly that it keeps nothing of such a text and says it met
+one. One too long to read whole, more
+than `MAX_WAYS` of them for one path, or more than `MAX_READINGS` runs for one call, is refused
+as a check that could not be made. A copy from a
+touched source can fail whole and leave its target as it was: after `cp post.sh b`, a heredoc
+given up on that holds `rm calm.sh` and `cp -R calmdir calm.sh` makes `cp -R calm.sh b` fail, and
+`bash b` runs the post. A write of printed text gains only for a touched target, since a shell
+empties the target before it reads the source.
+Before this, `cp post.sh made.sh`, then the quoted words `printf true > made.sh`, then a quote left
+open, left `made.sh` read as `true`, and `bash made.sh` after it was allowed. The cost is that a
+text the reader gives up on that writes a file and then runs it is refused, where the gate used to
+read what was written. Still unread: a real write the crude cut hides, because it reads the
+redirection as inside a quote, is not noted at all. Suite: `test-slack-drafts-unread-write-notes.sh`.
+
 Since claude-config#3356 one refusal says what to run instead. `bun test` with test files named,
 typed in a mod's folder, is refused where the gate cannot find a module one of those files imports
 (on 2026-11-20: `bun test tests/rules.test.ts tests/register.test.ts` in
