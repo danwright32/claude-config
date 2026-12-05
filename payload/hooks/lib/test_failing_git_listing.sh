@@ -8,8 +8,8 @@
 #
 #   failing_git_listing <dir> [committed|staged|diff|untracked] [<case pattern>]
 #       writes <dir>/git. committed (the default) fails `git diff --name-only --diff-filter=ACMR
-#       <from> HEAD`, the listing of the committed range (pc_files_since); staged fails `git diff
-#       --cached --name-only --diff-filter=ACMR`, the listing of the index a pending commit takes.
+#       -z <from> HEAD`, the listing of the committed range (pc_files_since); staged fails `git diff
+#       --cached --name-only --diff-filter=ACMR -z`, the listing of the index a pending commit takes.
 #       diff fails the diffs pc_diff reads, every `git diff ... -- <pathspecs>` that is not a
 #       --name-only listing, or with a pattern only those whose arguments, joined by spaces with a
 #       space either end, match it (`*" -- . "*` is the test gate's diff of everything but tests).
@@ -22,7 +22,7 @@ failing_git_listing(){
   real="$(command -v git 2>/dev/null)" || return 1
   case "$which" in
     committed) pattern='*" diff --name-only --diff-filter=ACMR "*" HEAD "' ;;
-    staged)    pattern='*" diff --cached --name-only --diff-filter=ACMR "' ;;
+    staged)    pattern='*" diff --cached --name-only --diff-filter=ACMR -z "' ;;
     diff)      pattern='*" diff "*" -- "*'; [ -n "${3:-}" ] && pattern="$3" ;;
     untracked) pattern='*" ls-files --others "*' ;;
     *) echo "failing_git_listing: unknown listing '$which' (committed, staged, diff or untracked)" >&2; return 1 ;;

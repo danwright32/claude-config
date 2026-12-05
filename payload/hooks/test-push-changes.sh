@@ -111,6 +111,83 @@ for f in tests/test-gone-committed.sh tests/test-gone-staged.sh tests/test-gone-
 done
 if grep -qx tests/test-kept.sh "$TMPROOT/del-files"; then ok; else no "PC_FILES lost the changed tests/test-kept.sh beside the deletions: [$(tr '\n' ' ' < "$TMPROOT/del-files")]"; fi
 
+# ---- names git prints in quotes (claude-config#3955) ----------------------------------------------
+# git prints a name holding a double quote, a backslash or a character outside ASCII in quotes with
+# escapes. A line like that ends in a quote and names no file, so it is never source and matches no
+# pathspec; read null separated, the name is the one on disk. A name holding a control byte, or one
+# that is not UTF-8, cannot be carried in a line list or handed to the text tools the gates use, so
+# it stays in quotes with those bytes escaped, on one line.
+QN_CAFE="$(printf 'lib/caf\303\251.py')"
+QN_TAB="$(printf 'lib/a\tb.py')"
+qn_is() {   # $1 = file holding what was read  $2 = the lines wanted, in any order  $3 = label
+  if [ "$(LC_ALL=C sort "$1" 2>/dev/null)" = "$(printf '%s\n' "$2" | LC_ALL=C sort)" ]; then ok
+  else no "#3955 $3, got [$(tr '\n' '|' < "$1" 2>/dev/null)]"; fi
+}
+printf 'lib/plain.py\0lib/we"ird.py\0%s\0lib/back\\slash.py\0%s\0lib/a\nb.py\0lib/esc\033.py\0lib/bad\351.py\0' "$QN_CAFE" "$QN_TAB" \
+  | ps_names_from_z > "$TMPROOT/qn-names" 2>/dev/null
+qn_is "$TMPROOT/qn-names" "$(printf 'lib/plain.py\nlib/we"ird.py\n%s\nlib/back\\slash.py\n"lib/a\\tb.py"\n"lib/a\\nb.py"\n"lib/esc\\033.py"\n"lib/bad\\351.py"' "$QN_CAFE")" \
+  "ps_names_from_z should give each name as it is on disk, and in quotes on one line a name with a control byte or a byte that is not UTF-8"
+
+# A plain push: PC_FILES holds the names on disk, a pathspec built from one shows its change, and
+# the list of paths a judge is given is still built, in the form git prints.
+W="$(mk_repo)"
+( cd "$W" && mkdir -p lib \
+    && printf 'def quoted_marker():\n    return 1\n' > 'lib/we"ird.py' \
+    && printf 'def cafe_marker():\n    return 2\n' > "$QN_CAFE" \
+    && printf 'def slash_marker():\n    return 3\n' > 'lib/back\slash.py' \
+    && printf 'def tab_marker():\n    return 4\n' > "$QN_TAB" \
+    && printf 'def plain_marker():\n    return 5\n' > lib/plain.py \
+    && git add lib && git commit -qm "odd names" ) >/dev/null 2>&1
+( cd "$W" && pc_resolve "git push"; echo "$?" > "$TMPROOT/qn-rc"
+  printf '%s\n' "$PC_FILES" > "$TMPROOT/qn-files"
+  pc_diff 'lib/we"ird.py' "$QN_CAFE" 'lib/back\slash.py' > "$TMPROOT/qn-diff"
+  pc_paths > "$TMPROOT/qn-paths"; echo "$?" > "$TMPROOT/qn-paths-rc" ) > "$TMPROOT/qn-out" 2>&1
+[ "$(cat "$TMPROOT/qn-rc")" = 0 ] && ok || no "#3955 pc_resolve of a plain push of oddly named files: rc [$(cat "$TMPROOT/qn-rc")] $(cat "$TMPROOT/qn-out")"
+qn_is "$TMPROOT/qn-files" "$(printf 'lib/plain.py\nlib/we"ird.py\n%s\nlib/back\\slash.py\n"lib/a\\tb.py"' "$QN_CAFE")" \
+  "PC_FILES of a plain push should hold each name as it is on disk, and the name with a tab in quotes"
+if grep -q quoted_marker "$TMPROOT/qn-diff" && grep -q cafe_marker "$TMPROOT/qn-diff" && grep -q slash_marker "$TMPROOT/qn-diff" \
+   && ! grep -q plain_marker "$TMPROOT/qn-diff"; then ok
+else no "#3955 pc_diff of three oddly named files should show exactly their changes, got [$(grep '^+def' "$TMPROOT/qn-diff" | tr '\n' ' ')]"; fi
+if [ "$(cat "$TMPROOT/qn-paths-rc")" = 0 ] && [ "$(grep -c '' "$TMPROOT/qn-paths")" = 5 ] \
+   && grep -qxF '  - "lib/we\"ird.py"' "$TMPROOT/qn-paths" && grep -qxF '  - lib/plain.py' "$TMPROOT/qn-paths"; then ok
+else no "#3955 pc_paths of a plain push of oddly named files should list all five as git prints them, got rc [$(cat "$TMPROOT/qn-paths-rc")] [$(tr '\n' '|' < "$TMPROOT/qn-paths")]"; fi
+
+# A command that commits first: a changed file and a new file with such names are both in PC_FILES,
+# the new file's text is in the diff, and the tree the push delivers holds it.
+W="$(mk_repo)"
+( cd "$W" && mkdir -p lib && printf 'def old():\n    return 0\n' > "$QN_CAFE" \
+    && git add lib && git commit -qm base && git push -q \
+    && printf 'def cafe_pending_marker():\n    return 2\n' > "$QN_CAFE" \
+    && printf 'def quoted_pending_marker():\n    return 1\n' > 'lib/we"ird.py' ) >/dev/null 2>&1
+QN_CHAIN="git add -A && git commit -m odd && git push"
+( cd "$W" && ps_pending_files "$QN_CHAIN" > "$TMPROOT/qp-plain"
+  ps_pending_files "$QN_CHAIN" real > "$TMPROOT/qp-real"
+  pc_resolve "$QN_CHAIN"; echo "$?" > "$TMPROOT/qp-rc"
+  printf '%s\n' "$PC_FILES" > "$TMPROOT/qp-files"
+  pc_diff . > "$TMPROOT/qp-diff"
+  tree="$(pc_push_tree)"
+  git ls-tree -r --name-only -z "${tree:-none}" 2>/dev/null | tr '\0' '\n' > "$TMPROOT/qp-tree" ) > "$TMPROOT/qp-out" 2>&1
+[ "$(cat "$TMPROOT/qp-rc")" = 0 ] && ok || no "#3955 pc_resolve of a commit that takes oddly named files: rc [$(cat "$TMPROOT/qp-rc")] $(cat "$TMPROOT/qp-out")"
+qn_is "$TMPROOT/qp-files" "$(printf 'lib/we"ird.py\n%s' "$QN_CAFE")" "PC_FILES should hold the oddly named files the command's commit takes"
+if grep -q cafe_pending_marker "$TMPROOT/qp-diff" && grep -q quoted_pending_marker "$TMPROOT/qp-diff"; then ok
+else no "#3955 pc_diff should show the changed and the new oddly named file the command's commit takes, got [$(grep '^+def' "$TMPROOT/qp-diff" | tr '\n' ' ')]"; fi
+if grep -qxF 'lib/we"ird.py' "$TMPROOT/qp-tree" && grep -qxF "$QN_CAFE" "$TMPROOT/qp-tree"; then ok
+else no "#3955 the tree the push delivers should hold the oddly named files the command's commit takes, got [$(tr '\n' '|' < "$TMPROOT/qp-tree")]"; fi
+# The pending reader gives the names on disk only to a caller that asks. Asked plainly, as the gates
+# that read it directly do, it prints what git prints.
+qn_is "$TMPROOT/qp-real" "$(printf 'EXACT\nlib/we"ird.py\n%s' "$QN_CAFE")" "ps_pending_files asked for real names should give them as they are on disk"
+qn_is "$TMPROOT/qp-plain" 'EXACT
+"lib/caf\303\251.py"
+"lib/we\"ird.py"' "(control) ps_pending_files asked plainly should print the names as git prints them"
+
+# A name with a line break is one line of PC_FILES, in quotes, and the file beside it is still listed.
+W="$(mk_repo)"
+( cd "$W" && mkdir -p lib && printf 'x = 1\n' > "$(printf 'lib/a\nb.py')" && printf 'y = 1\n' > lib/plain.py \
+    && git add lib && git commit -qm "a line break in a name" ) >/dev/null 2>&1
+( cd "$W" && pc_resolve "git push" >/dev/null 2>&1; printf '%s\n' "$PC_FILES" > "$TMPROOT/qb-files" )
+qn_is "$TMPROOT/qb-files" '"lib/a\nb.py"
+lib/plain.py' "(control) PC_FILES should hold a name with a line break on one line, in quotes, beside the ordinary file"
+
 # PC_DIFF_CONTEXT widens every diff to that many lines around each change, in both the committed
 # range and the pending commit, and leaving it unset keeps git's three (claude-config#1238).
 W="$(mk_repo)"
