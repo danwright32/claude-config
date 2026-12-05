@@ -3227,6 +3227,10 @@ export SYNC_CLONE_REGISTRY="$WORK/no-such-directory/clone-registry"
 # the suite about that check.
 export SYNC_ACCOUNT_LIMITS_APP="$WORK/no-such-directory/AccountLimits.app"
 export SYNC_APP_SUPPORT="$WORK/no-such-directory/Application Support"
+# The user scope MCP servers status reads for plugins this Mac defers (claude-config#4410). A path
+# that does not exist, so no run reads the operator's own ~/.claude.json;
+# tests/test-status-deferred-plugin-servers.sh is the suite about that check.
+export SYNC_CLAUDE_JSON="$WORK/no-such-directory/claude.json"
 # No trap here any more. It used to remove WORK and would now REPLACE suite_cleanup, silently
 # leaving the deadline watchdog running after every run, which is the precise defect #21 shipped
 # once already. suite_cleanup removes WORK as well, so this is one handler doing all of it.

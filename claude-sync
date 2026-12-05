@@ -1612,6 +1612,86 @@ PLUGINPATHS
   return 0
 }
 
+# ---- a plugin's tools wait behind tool search (#4410) ----
+# A plugin's server can mark tools to load in full into every session (the monitoring plugin marks
+# about 21, about 37k characters). Settings cannot change that (pluginConfigs does not reach
+# alwaysLoad, measured), and the plugin's own .mcp.json is replaced by every plugin update. What
+# holds is a user scope server in ~/.claude.json at the plugin's exact address with alwaysLoad false:
+# Claude Code then suppresses the plugin's copy as a duplicate. Which plugins are deferred this way is
+# this Mac's own list, deferred-plugin-servers.local.txt (one plugin name per line, as the install
+# record keys it before the @), so no plugin is named in the public payload. For each listed plugin
+# that is enabled, status says when the entry is missing, does not defer, or no longer matches the
+# address the installed version serves, which brings the plugin's copy back beside it. Reads only.
+# One line of the section, with its heading before the first; $said and $head are the caller's.
+deferred_line(){ [ "$said" = 1 ] || echo "$head"; said=1; echo "  $1"; }
+report_deferred_plugin_servers(){
+  local list reg settings cj name plug ip mcp state server url entry entry_url entry_defers fix add
+  local head="--- plugins whose tools wait behind tool search (per Mac, never synced) ---" said=0
+  local host='ascii_downcase | sub("^[a-z]+://"; "") | split("/")[0] | split("?")[0] | split("#")[0]'
+  list="${SYNC_DEFERRED_PLUGIN_SERVERS:-$CLAUDE_HOME/deferred-plugin-servers.local.txt}"
+  reg="$CLAUDE_HOME/plugins/installed_plugins.json"
+  settings="$CLAUDE_HOME/settings.json"
+  # Another home's run never reads this user's own ~/.claude.json.
+  cj="$(store_for_this_home "${SYNC_CLAUDE_JSON:-}" "$HOME/.claude.json")"
+  [ -n "$cj" ] && [ -f "$list" ] && [ -f "$reg" ] || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  if ! jq -e . "$reg" >/dev/null 2>&1; then
+    deferred_line "whether the listed plugins' tools load in full is not known, because $reg could not be read as JSON."
+    return 0
+  fi
+  while IFS= read -r name || [ -n "$name" ]; do
+    name="${name%%#*}"; name="$(printf '%s' "$name" | tr -d '[:space:]')"
+    [ -n "$name" ] || continue
+    plug="$(jq -r --arg n "$name" '[.plugins // {} | keys[] | select(split("@")[0] == $n)] | first // empty' "$reg" 2>/dev/null || true)"
+    [ -n "$plug" ] || continue
+    # With no enablement recorded, or no settings file, every installed plugin loads.
+    if [ ! -e "$settings" ]; then state=true
+    else state="$(jq -r --arg k "$plug" 'if has("enabledPlugins") | not then "true" else (.enabledPlugins[$k] | tostring) end' "$settings" 2>/dev/null)" || state=unknown; fi
+    if [ "$state" = unknown ]; then
+      deferred_line "$name: whether its tools load in full is not known, because $settings could not be read as JSON."
+      continue
+    fi
+    [ "$state" = true ] || continue
+    # The version Claude Code loads is the one the install record names, never the newest folder.
+    ip="$(jq -r --arg k "$plug" '[.plugins[$k][]? | select(.installPath) | .installPath] | first // empty' "$reg" 2>/dev/null || true)"
+    if [ -z "$ip" ]; then
+      deferred_line "$name: whether its tools load in full is not known, because $reg names no folder for it."
+      continue
+    fi
+    mcp="$ip/.mcp.json"
+    server="$(jq -r '[.mcpServers // {} | to_entries[] | select(.value.url? | type == "string") | .key] | first // empty' "$mcp" 2>/dev/null || true)"
+    url="$(jq -r --arg s "$server" '.mcpServers[$s].url' "$mcp" 2>/dev/null || true)"
+    if [ -z "$server" ] || [ -z "$url" ] || [ "$url" = null ]; then
+      deferred_line "$name: whether its tools load in full is not known, because its server address could not be read from ${mcp}."
+      continue
+    fi
+    entry=""; entry_url=""; entry_defers=""
+    if [ -e "$cj" ]; then
+      if ! jq -e . "$cj" >/dev/null 2>&1; then
+        deferred_line "$name: whether its tools load in full is not known, because $cj could not be read as JSON."
+        continue
+      fi
+      # An entry is for the plugin's server when it is on the same host. One that defers comes first.
+      IFS="$(printf '\t')" read -r entry entry_url entry_defers <<<"$(jq -r --arg u "$url" "
+        (\$u | $host) as \$h
+        | [.mcpServers // {} | to_entries[] | select((.value.url? | type) == \"string\" and (.value.url | $host) == \$h)]
+        | (map(select(.value.alwaysLoad == false)) + .) | first // empty
+        | [.key, .value.url, (.value.alwaysLoad == false | tostring)] | @tsv" "$cj" 2>/dev/null || true)"
+    fi
+    add="claude mcp add-json --scope user ${entry:-$server} '{\"type\":\"http\",\"url\":\"$url\",\"alwaysLoad\":false}'"
+    fix="$add"
+    [ -z "$entry" ] || fix="claude mcp remove --scope user $entry && $add"
+    if [ "$entry_defers" != true ] && [ -z "$entry" ]; then
+      deferred_line "$name: its tools load in full into every session on this Mac, because no user scope server at $url has alwaysLoad false. To defer them behind tool search, run: $fix"
+    elif [ "$entry_defers" != true ]; then
+      deferred_line "$name: its tools load in full into every session on this Mac, because the user scope server $entry at its address does not have alwaysLoad false. To defer them behind tool search, run: $fix"
+    elif [ "$entry_url" != "$url" ]; then
+      deferred_line "$name: the installed plugin now serves $url, but the user scope server $entry points at $entry_url, so Claude Code no longer treats them as one and both load, the plugin's with its tools in full. To put it right, run: $fix"
+    fi
+  done < "$list"
+  return 0
+}
+
 # ---- the managed settings file that keeps the security default out of first place (#876) ----
 # On a Team or Enterprise account, or any Mac with managed settings, Claude Code's built-in security
 # default seats itself ahead of every plugin and routes each classic.* and prompt.* hook past the
@@ -16755,6 +16835,7 @@ payload/$rel
   done <<< "$RECORDS"
   report_user_scope_plugins
   report_plugin_mods
+  report_deferred_plugin_servers
   report_managed_settings
   report_settings_extras
   report_rtk_exclusions
