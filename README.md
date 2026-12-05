@@ -13929,7 +13929,13 @@ in `hooks/box.ts`, which the tool's description is built from;
 Refused, naming what, while a `/goal` is still set or cannot be
 read, an agent the session started is still running, is it live's record shows a merge owed its card
 or a deploy deploying or unconfirmed, or a pull request the session touched (Claude Code's `pr-link`
-transcript records) is still open on GitHub, asked as each account, or cannot be asked. A merge the
+transcript records) is still open on GitHub, asked as each account, or cannot be asked. An open
+pull request Dan chose to leave open, in scope modes' `leave_pr_open`, holds it no longer while it
+is on the commit he chose at (#4197): the box reads scope modes' record of that choice and asks
+mod-kit's one rule for it (`hooks/leftasis.ts`, copied byte for byte into both mods, the rule
+winding down counts the pull request settled by; `tests/test-goal-box-left-open-record.sh` holds the
+box's reading to scope modes' own record). The refusal for any other open pull request names that
+tool as a way through, and the close this session card still waits on every open one. A merge the
 helper made in the background, which is it live's record calls waiting until a turn end asks GitHub
 again, is asked again by the box itself with `gh pr view <pr> --json number,state,mergedAt,url`,
 through mod-kit's one check of whether a pull request merged, the one is it live's turn end asks
