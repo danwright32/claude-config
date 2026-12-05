@@ -2243,7 +2243,8 @@ const placed = (p: string | undefined): boolean => p !== undefined && p !== UNPL
  * same, each reading a trap's text as the commands it runs (#3021). It cannot where every file its commands write, empty, stamp
  * or take away, and every file git changes, is one its own text names by a path the reader places, or
  * a temporary file or folder it made (`temp`, madeTemp); every program in it names every file it
- * writes, or only loads a module; it runs no other script and hands none its words; and nothing in
+ * writes, or only loads a module; it runs no other script and hands none its words, and no inline
+ * code its own text holds (`deno eval`); and nothing in
  * it runs text or a command a value decides (a command named by an expansion, eval, exec, alias,
  * the runners RUNS_LATER names, and any command mod-kit marks unread), and each file it sources is one the guard read and found the same
  * (`sourced`). An argument reaches a command only through `$1`, `$@` or a variable holding it, which
