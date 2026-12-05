@@ -14,14 +14,15 @@
 //
 // A caller can rely on: offerProblem naming the faults of an input at once; readOffer giving the
 // offer with its texts trimmed, or throwing where offerProblem would speak; pickerOf wording the
-// picker from the offer alone, two versions as a table drawn by table.ts and one version a fact to
-// a line; samePicker being true only for that wording, to the character; an answer being read by
-// its label, never by where it stands; and storedOffer giving an offer as the store holds it, with
-// Dan's pick once he chose.
+// picker from the offer alone, two versions as facts each said for both versions through mod-kit's
+// shared layout and one version a fact to a line; samePicker being true only for that wording, to
+// the character; an answer being read by its label, never by where it stands; and storedOffer
+// giving an offer as the store holds it, with Dan's pick once he chose.
 
 import type { EngineInterface, On } from 'claude-code'
-import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
+import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { cutCall, cutOwn, cutWhy, type Caught } from './mod-kit/hold.ts'
+import { answerLabels, comparedFact, joinedLines, questionText, recommendLine, shownLabel, type Value } from './mod-kit/questionlayout.ts'
 import { MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
 import { AT_CEILING_LINE, BIGGER_IS_BETTER_SOURCE, biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { errorText } from './mod-kit/skew.ts'
@@ -50,7 +51,6 @@ import {
 import { pageOf } from './page.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords, writePage } from './records.ts'
 import { fault, step } from './step.ts'
-import { ASKED_NAME, BIGGER_NAME, answerLabels, questionText, shownLabel, versionRowRows, versionsFact, type Cell, recommendLine } from './table.ts'
 
 // The lists of the format a new offer is taken under, for the tool's schema and for whoever reads
 // the tool from outside.
@@ -158,7 +158,7 @@ export const OFFER_DESCRIPTION =
   'Offer Dan two versions of a job before it starts: the one he asked for and a bigger one, the best the job could realistically be. ' +
   'Each version states its size, its risk, what it removes, the path of each file it deletes, any new recurring cost and the safety controls it touches; the bigger one also states what its ceiling rests on, whether that was measured or estimated, and what it promises. ' +
   'An offer of two versions also says what the job is, what the version asked for gets, the figure both start from and each change from it where there is one, and for each version its plan in plain words, what could break and who would notice. ' +
-  'Dan reads the risk, the recurring cost, what each version takes away, the files it deletes and what each gets as a table of the two versions, so keep each of those to a few words: an offer whose table is too tall for his window is refused. ' +
+  'Dan reads the risk, the recurring cost, what each version takes away, the files it deletes and what each gets as a line for each version under the name of the fact, so keep each of those to a few words: an offer whose lines are too tall for his window is refused. ' +
   'Write the fields in the order given, the recommendation last. Where the version asked for is already at its ceiling, send noBigger with why, in place of bigger. ' +
   'An offer with a field missing, a label outside its list, a size that is not numbers, or a reason that says nothing is refused and nothing is stored. ' +
   'An accepted offer is stored, and the answer hands you the exact AskUserQuestion call to make: the guard words that picker itself and refuses any other text under its source. ' +
@@ -233,7 +233,7 @@ const ONE_VERSION_ANSWERS = [
 
 const EXPLAIN_NAME = 'Explain in a page'
 const NAMES = { asked: ASKED_NAME, bigger: BIGGER_NAME } as const
-// What stands in a version's cell of the Takes away row when the other version takes something away.
+// What a version's Takes away line says when only the other version takes something away.
 const TAKES_NOTHING = 'nothing'
 
 // An offer the page can be drawn from: one of two versions that holds each plan. An offer of two
@@ -247,56 +247,64 @@ const twoAnswers = (offer: Two): { chose: 'asked' | 'bigger' | 'explain'; label:
   ...(explainable(offer) ? [{ chose: 'explain' as const, label: EXPLAIN_NAME }] : []),
 ]
 
-type TableCell = { path: string; cell: Cell }
-type TableRow = { label: string; labelPath?: string; asked: TableCell; bigger: TableCell }
+// What one version says of a fact, beside the field it words.
+type Told = { path: string; value: Value }
+type VersionFact = { label: string; labelPath?: string; asked: Told; bigger: Told }
 
-// What stands in a version's cell of the Deletes row when only the other version deletes a file.
+// What a version's Deletes line says when only the other version deletes a file.
 const DELETES_NOTHING = 'no file'
-// How many of a version's deleted files the table names by path where a page lists every one.
+// How many of a version's deleted files the picker names by path where a page lists every one.
 const DELETES_NAMED = 2
 
-// Every row of the table of two versions, each cell beside the field it words, so a refusal can
-// name the field that runs long. What a version takes away has a row, the first, only where either
-// version takes something away, and the files a version deletes have the row under it only where
-// either version lists one. That row counts a version's files and names the first of them, so a
-// long list makes the table no taller; an offer with no page to list the rest names every one.
-// What the bigger version gets is its promise, and the figure both start from stands in the label
-// of that row, under it. A field is worded here and nowhere else.
-const tableOf = (offer: Two): TableRow[] => {
+// Every fact of an offer of two versions, what each version says of it beside the field it words,
+// so a refusal can name the field that runs long. What a version takes away is a fact, the first,
+// only where either version takes something away, and the files a version deletes are the fact
+// under it only where either version lists one. That fact counts a version's files and names the
+// first of them, so a long list makes the picker no taller; an offer with no page to list the rest
+// names every one. What the bigger version gets is its promise, with the change from the figure
+// both start from after it, and that figure stands in the fact's label. A field is worded here and
+// nowhere else.
+const versionFacts = (offer: Two): VersionFact[] => {
   const { asked, bigger } = offer
-  const takes = (key: 'asked' | 'bigger', v: AnyVersion): TableCell => ({ path: `${key}.removes`, cell: v.removes.length ? v.removes : TAKES_NOTHING })
-  const deletes = (key: 'asked' | 'bigger', v: AnyVersion): TableCell => {
+  const takes = (key: 'asked' | 'bigger', v: AnyVersion): Told => ({ path: `${key}.removes`, value: v.removes.length ? v.removes : TAKES_NOTHING })
+  const deletes = (key: 'asked' | 'bigger', v: AnyVersion): Told => {
     const paths = pathsOf(v)
     const named = explainable(offer) ? paths.slice(0, DELETES_NAMED) : paths
     const more = paths.length - named.length
-    return { path: `${key}.removesPaths`, cell: paths.length ? `${many(paths.length, 'file')}: ${named.join(', ')}${more ? ` and ${more} more` : ''}` : DELETES_NOTHING }
+    return { path: `${key}.removesPaths`, value: paths.length ? `${many(paths.length, 'file')}: ${named.join(', ')}${more ? ` and ${more} more` : ''}` : DELETES_NOTHING }
   }
   const now = explainable(offer) ? offer.now : undefined
-  const result = (text: string, change: string | undefined): Cell => (change === undefined ? text : [text, change])
+  const result = (text: string, change: string | undefined): string => (change === undefined ? text : `${text} (${change})`)
   return [
     ...(asked.removes.length || bigger.removes.length ? [{ label: 'Takes away', asked: takes('asked', asked), bigger: takes('bigger', bigger) }] : []),
     ...(pathsOf(asked).length || pathsOf(bigger).length ? [{ label: 'Deletes', asked: deletes('asked', asked), bigger: deletes('bigger', bigger) }] : []),
-    { label: 'Risk', asked: { path: 'asked.risk', cell: asked.risk }, bigger: { path: 'bigger.risk', cell: bigger.risk } },
-    { label: 'Recurring cost', asked: { path: 'asked.recurringCost', cell: asked.recurringCost }, bigger: { path: 'bigger.recurringCost', cell: bigger.recurringCost } },
+    { label: 'Risk', asked: { path: 'asked.risk', value: asked.risk }, bigger: { path: 'bigger.risk', value: bigger.risk } },
+    { label: 'Recurring cost', asked: { path: 'asked.recurringCost', value: asked.recurringCost }, bigger: { path: 'bigger.recurringCost', value: bigger.recurringCost } },
     {
       label: now === undefined ? 'You get' : `You get (now ${now.text})`,
       labelPath: 'now.text',
-      asked: { path: 'asked.gets', cell: 'gets' in asked ? result(asked.gets.text, asked.change) : '' },
-      bigger: { path: 'bigger.promises', cell: result(bigger.promises.text, 'change' in bigger ? bigger.change : undefined) },
+      asked: { path: 'asked.gets', value: 'gets' in asked ? result(asked.gets.text, asked.change) : '' },
+      bigger: { path: 'bigger.promises', value: result(bigger.promises.text, 'change' in bigger ? bigger.change : undefined) },
     },
   ]
 }
 
+// The two versions of a fact as the shared layout takes them, each under its name.
+const sidesOf = (f: VersionFact) => [{ name: ASKED_NAME, value: f.asked.value }, { name: BIGGER_NAME, value: f.bigger.value }] as const
+
 const twoVersionsQuestion = (offer: Two): string =>
-  questionText({ facts: [versionsFact(tableOf(offer).map(r => ({ label: r.label, asked: r.asked.cell, bigger: r.bigger.cell })))], recommend: { label: NAMES[offer.recommended], why: offer.reason } })
+  questionText({ facts: versionFacts(offer).map(f => comparedFact(f.label, ...sidesOf(f))), recommend: { label: NAMES[offer.recommended], why: offer.reason }, fit: TWO_VERSION_ROWS })
 
 /**
- * The picker for an offer, worded from its fields and nothing else. Two versions are set beside
- * each other as a table (table.ts) with the recommendation under it, and the recommended answer
- * stands first. An offer of no bigger version has its facts one to a line. No answer carries a
- * description: Claude Code's dialog draws a line break inside a description as a replacement mark
- * and runs the lines together (seen drawn in 2.1.334), so a fact could not have a line of its own
- * there.
+ * The picker for an offer, worded from its fields and nothing else. Each fact of two versions is
+ * its label, then a line for each version that starts with the version's name, laid out by
+ * mod-kit's hooks/questionlayout.ts so it reads the same in the terminal and on the phone, with
+ * the recommendation under the facts, and the recommended answer stands first. Where the question
+ * would then take more than TWO_VERSION_ROWS, the layout joins each label to its lines, and then
+ * closes the facts up, so a label's own row and a blank line never cost the window a fact. An
+ * offer of no bigger version has its facts one to a line. No answer carries a description: Claude Code's
+ * dialog draws a line break inside a description as a replacement mark and runs the lines together
+ * (seen drawn in 2.1.334), so a fact could not have a line of its own there.
  */
 export const pickerOf = (offer: AnyOffer): Picker => {
   if ('noBigger' in offer)
@@ -317,14 +325,14 @@ export const WINDOW_ROWS = 24
 const DESCRIPTION_COLUMNS = 75
 // The dialog's own rows that stand above the question: a blank row, a rule, the chip, a blank row.
 const ROWS_ABOVE_QUESTION = 4
-// The answers under the table of two versions: each version and the page that explains them.
-const TABLE_ANSWERS = 3
+// The answers under the facts of two versions: each version and the page that explains them.
+const TWO_VERSION_ANSWERS = 3
 /**
- * The rows the table of two versions and its recommendation may take under those answers: the most
- * that leave the row naming the versions in the window. pickerFault refuses by pickerRows, which
+ * The rows the facts of two versions and the recommendation may take over those answers: the most
+ * that leave the question's first line in the window. pickerFault refuses by pickerRows, which
  * tests/offer-picker.test.ts holds to this number.
  */
-export const TABLE_ROWS = WINDOW_ROWS - DIALOG_OWN_ROWS - TABLE_ANSWERS + ROWS_ABOVE_QUESTION
+export const TWO_VERSION_ROWS = WINDOW_ROWS - DIALOG_OWN_ROWS - TWO_VERSION_ANSWERS + ROWS_ABOVE_QUESTION
 
 /**
  * The rows a picker takes as the dialog draws it, and how many of them a window of WINDOW_ROWS
@@ -356,40 +364,41 @@ export const spareRows = (picker: Picker): number => biggerSpareRows(`${BIGGER_I
 const NOT_AS_WRITTEN = 'The bigger is better guard refused this offer: its picker would not reach Dan as written.'
 const NOT_STORED = 'Nothing was stored. Send the whole offer again.'
 
-// Why the table of two versions is too tall, or undefined when it is not: the row that names the
-// two versions is its first, and a table Dan reads without those names is two columns of facts he
-// cannot tell apart. Every field that takes more than a row is named with its rows.
-const tableTooTall = (offer: Two, picker: Picker): string | undefined => {
+// Why the picker of two versions is too tall, or undefined when it is not: its first line is the
+// first fact's label, which is what a version takes away where either takes anything, and a
+// question whose top is above the window's edge is answered without that fact read. Every field
+// whose line takes more than a row is named with its rows, each line counted as the layout draws
+// it in a question this tall: with its label joined to it.
+const twoVersionsTooTall = (offer: Two, picker: Picker): string | undefined => {
   const rows = pickerRows(picker)
   if (rows.hidden <= ROWS_ABOVE_QUESTION) return undefined
   const most = rows.question - (rows.hidden - ROWS_ABOVE_QUESTION)
-  const long = tableOf(offer).flatMap(r => {
-    const took = versionRowRows({ label: r.label, asked: r.asked.cell, bigger: r.bigger.cell })
-    const cells = [
-      { path: r.asked.path, rows: took.asked },
-      { path: r.bigger.path, rows: took.bigger },
-      // A label is named only where it is what makes its row tall.
-      ...(r.labelPath !== undefined && took.label > Math.max(took.asked, took.bigger, 2) ? [{ path: r.labelPath, rows: took.label }] : []),
+  const long = versionFacts(offer).flatMap(f => {
+    const lines = joinedLines(f.label, ...sidesOf(f))
+    const fields = [
+      { path: f.asked.path, rows: lines.first === undefined ? 0 : rowsAt(lines.first) },
+      { path: f.bigger.path, rows: lines.second === undefined ? 0 : rowsAt(lines.second) },
+      ...(f.labelPath === undefined ? [] : [{ path: f.labelPath, rows: rowsAt(f.label) }]),
     ]
-    return cells.filter(c => c.rows > 1)
+    return fields.filter(c => c.rows > 1)
   })
   const reason = rowsAt(recommendLine(NAMES[offer.recommended], offer.reason))
   const named = [...long, ...(reason > 1 ? [{ path: 'reason', rows: reason }] : [])].map(c => `"${c.path}" (${c.rows} rows)`)
   const shorten = named.length ? ` These take more than one row: ${named.join(', ')}. Shorten some of them.` : ''
-  return `${NOT_AS_WRITTEN} Its table and recommendation take ${rows.question} rows, and the row that names the two versions stays in a window of ${WINDOW_ROWS} rows only up to ${most}.${shorten} ${NOT_STORED}`
+  return `${NOT_AS_WRITTEN} Its facts and recommendation take ${rows.question} rows, and its first line stays in a window of ${WINDOW_ROWS} rows only up to ${most}.${shorten} ${NOT_STORED}`
 }
 
 /**
  * Why the picker for an offer would not reach Dan as written, or undefined when it would, asked
  * before the offer is stored, so an offer that could never be asked about is refused while the
- * session can still shorten it. A picker of two versions is refused when the row naming the two
- * versions would be above the window's top edge. Every picker is then judged by mod-kit's askFault,
- * the shared check of a picker, with the picker's spare rows.
+ * session can still shorten it. A picker of two versions is refused when its first line would be
+ * above the window's top edge. Every picker is then judged by mod-kit's askFault, the shared check
+ * of a picker, with the picker's spare rows.
  */
 export const pickerFault = (offer: Offer): string | undefined => {
   const picker = pickerOf(offer)
   if ('bigger' in offer) {
-    const tall = tableTooTall(offer, picker)
+    const tall = twoVersionsTooTall(offer, picker)
     if (tall !== undefined) return tall
   }
   const fault = askFault({ questions: [picker] }, [], spareRows(picker))

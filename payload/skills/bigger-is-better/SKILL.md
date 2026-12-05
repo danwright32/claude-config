@@ -198,22 +198,25 @@ Where the version asked for is already at its ceiling, send `noBigger` with its 
 measured, read or counted) in place of `bigger`, and leave out `subject`, `now`, `reason`,
 `recommended` and every field above marked as for two versions.
 
-Two versions reach Dan as one table that compares them: a row naming the two versions, then Takes
-away (only when one takes something away), Deletes (only when one lists a file it deletes), Risk,
-Recurring cost and You get, and under it the
-recommendation with your reason. The first column holds the label, the version asked for has 26
-columns and the bigger one 32, and a fact that reads the same for both is written once across
-both. Put no line break in any field. A cell longer than its column wraps onto another row, and
-rows are what the guard counts: the table and the recommendation may take 15 rows in all, so the
-row naming the versions stays on a 24 row screen. So keep `risk`, `recurringCost`, each entry of
-`removes`, what each version gets and its `change` to a row or two of their column, and the
-reason to a row or two of the full 76 columns. The Deletes row counts each version's files and
-names its first two by path, so list every file in `removesPaths` however many there are: a long
-list makes the row no taller, and the row's rows count like any other's. The guard refuses an
-offer whose table is taller,
+Two versions reach Dan as facts that compare them: Takes away (only when one takes something
+away), Deletes (only when one lists a file it deletes), Risk, Recurring cost and You get, and under
+them the recommendation with your reason. Each fact is its label on a line of its own, then a line
+for each version that starts "As asked:" or "Bigger:", and a fact that reads the same for both is
+written once, on a line that starts "Both:". Nothing is set in columns and no rule is drawn: the
+phone app shows the same text in a narrow font whose letters differ in width, where a column drifts
+and a rule wraps (#4501). Put no line break in any field. A line longer than the 76 columns of the
+dialog wraps onto another row, and rows are what the guard counts: the facts and the recommendation
+may take 15 rows in all, so the first line stays on a 24 row screen. Where they would take more
+than that, the guard first joins each label to its lines ("Risk, as asked: ..."), which saves the
+label's own row, and then leaves out the blank lines between facts, so write the fields and leave
+the layout to the guard. Keep `risk`, `recurringCost`, the entries of `removes` taken together,
+what each version gets with its `change`, and the reason, each to a row or two of the full 76
+columns. The Deletes fact counts each version's files and names its first two by path, so list
+every file in `removesPaths` however many there are: a longer list adds no path to the line, and
+the line's rows count like any other's. The guard refuses an offer whose picker is still taller,
 and names each field that runs past one row. `what`, `size`, `safetyControls` and the ceiling's
-basis are kept on record and are not in the table. Where there is no bigger version the picker is
-one fact to a line, each line 76 columns wide with its label on it. A version that lists files it
+basis are kept on record and are not in the picker. Where there is no bigger version the picker
+is one fact to a line, each line 76 columns wide with its label on it. A version that lists files it
 deletes has one line more, Deletes files, with a semicolon between the paths, and that line's rows
 count like any other's. Every picker is held to
 20 rows, and the guard's own may take at most 2 rows more (Dan's answer of 2026-12-02), of which
@@ -232,7 +235,7 @@ every problem at once. Put each right and send the whole offer again.
 
 An accepted offer is stored, and the tool's answer ends with the exact `AskUserQuestion` call to
 make. Send that call as it is. The guard words the question and the answers from the stored offer:
-for two versions the question is the table and the recommendation and nothing else, and the
+for two versions the question is the facts and the recommendation and nothing else, and the
 answers are "As asked", "Bigger" and "Explain in a page", the recommended one first and marked,
 each a label with no description. It refuses the call when the text under its source differs by a character,
 when answers are already filled in, or when a subagent sends it. Only the main session asks.
@@ -253,9 +256,9 @@ What Dan does next decides what is recorded:
 - He types an answer: nothing is recorded. Answer what he typed, then make the same call again.
 - The dialog closes by itself or comes back empty: nothing is recorded. Ask again when he is back.
 
-The table of two versions is held to the rows that keep its first row, the one naming the two
-versions, on a 24 row screen. Write to that limit and no shorter: never drop a fact, or cut a field
-to a word, to make the table smaller than the guard asks.
+The picker of two versions is held to the rows that keep its first line on a 24 row screen. Write
+to that limit and no shorter: never drop a fact, or cut a field to a word, to make the picker
+smaller than the guard asks.
 
 When the guard itself fails it says so in a line Dan can see, every time, and the call goes ahead.
 Tell Dan what that line said. A picker that went ahead unchecked records no pick, so make the offer

@@ -10,11 +10,15 @@
 // for; the page holding no control, link or script; and its being written as claude.ai takes an
 // artifact, its name and styles first and no document tags of its own.
 
+import { ASKED_NAME, BIGGER_NAME } from './feature.ts'
+import { recommendLine } from './mod-kit/questionlayout.ts'
 import type { TwoVersions } from './offer-format-3.ts'
-import { ASKED_NAME, BIGGER_NAME, recommendLine } from './table.ts'
 
-/** The page's last line: it has no way to answer, and says where the answer is given. */
-export const PAGE_WAITING = 'The question is waiting in the terminal.'
+/**
+ * The page's last line: it has no way to answer, and says where the answer is given. That is the
+ * session, on whichever surface Dan is reading it: the terminal or the phone app.
+ */
+export const PAGE_WAITING = 'The question is waiting in the Claude session that asked it.'
 
 const PARTS = { plans: 'The plans', picture: 'Before and after', risks: 'What could go wrong', files: 'Files deleted' } as const
 // What stands under a version that deletes no file, where the other version deletes one.
@@ -139,7 +143,7 @@ export const pageOf = (offer: TwoVersions, at: string): string => {
   const title = pageTitle(offer)
   const risk = (which: (typeof VERSIONS)[number]): string =>
     el('p', 'r-line', `${text('span', 'r-breaks', offer[which].breaks)}${text('span', 'r-sep', ' / ')}${text('span', 'r-notices', `noticed by ${offer[which].noticedBy}`)}`)
-  // Every path, one a line: the picker's table names only the first of a long list.
+  // Every path, one a line: the picker names only the first of a long list.
   const files = (which: (typeof VERSIONS)[number]): string => {
     const paths = offer[which].removesPaths
     return paths.length ? paths.map(path => text('p', 'f-path', path)).join('') : text('p', 'f-none', NO_FILE)

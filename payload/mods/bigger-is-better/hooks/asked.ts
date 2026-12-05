@@ -13,7 +13,7 @@
 import { isFields } from './offer-format-3.ts'
 import { WINDOW_ROWS, pickerRows, type Picker } from './offer.ts'
 import { MAX_QUESTION, MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
-import { RECOMMENDED_MARK, recommendLine, recommendedFirst, shownLabel } from './table.ts'
+import { RECOMMENDED_MARK, recommendLine, recommendedFirst, shownLabel } from './mod-kit/questionlayout.ts'
 
 /** The most rows each fixed part of the dialog text takes. Each answer line takes one. The facts take what is left under MAX_QUESTION_ROWS. */
 export const ASKED_ROWS = { about: 2, typed: 2, reply: 2, question: 1, recommendation: 3 } as const
