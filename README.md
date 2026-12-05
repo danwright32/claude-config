@@ -14908,7 +14908,8 @@ An accepted offer is stored pending in the mod's store under its own call's id, 
 hands the session the exact AskUserQuestion call to make, under `metadata.source`
 `bigger-is-better:<id>`. The mod words that picker itself from the stored offer. Two versions are
 compared a fact at a time, laid out by mod-kit's shared layout (`hooks/mod-kit/questionlayout.ts`;
-`hooks/asked.ts` takes only its recommendation line and answer labels from there): "Takes away"
+`hooks/asked.ts` takes its recommendation line, its answer labels and the blank line between its
+parts from there, and words its own lines): "Takes away"
 where either takes something away, "Deletes" where either lists a file it deletes, "Risk",
 "Recurring cost" and "You get", each the fact's label on a line of its own, then a line "As asked:
 ..." and a line "Bigger: ...", or one line "Both: ..." where the two read the same, then the

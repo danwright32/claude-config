@@ -9888,8 +9888,8 @@ it is 21 rows at most.
   `comparedFact` makes a fact two versions each say, `questionText` sets one blank line between
   facts and ends on "Recommended: <label>. <why>", and `answerLabels` puts the recommended answer
   first and marks it. The layout pads nothing and draws no rule. `hooks/asked.ts` takes its
-  recommendation line and its labels from the same module, and words its own about line, facts
-  and answers.
+  recommendation line, its labels and (since #4501) the blank line between its parts from the
+  same module, and words its own about line, facts and answers.
 - **What the picker of two versions shows.** "Takes away", only when either version takes
   something away, a version's entries on its one line with a semicolon between them and a version
   taking nothing reading "nothing"; "Deletes", only
@@ -10011,6 +10011,22 @@ every guard's picker, a scan, and renders of the phone.
   blanked for a reader, the steps card, the band) is named in its list, with the reason, and an
   entry that matches nothing fails. It was seen to fail on the table's own file as #4491 shipped
   it, kept as a fixture.
+- **The questions built from parts** (`hooks/asked.ts`: a result to judge, what happens to it, a
+  returned pick, any question the guard owes) are drawn through the layout's `partsText`, since
+  their parts come in an order of their own: the about line, the facts, what Dan typed with its
+  reply, the question, the answers and the recommendation, with one blank line between each two.
+  The blank lines are drawn only while the question's first line stays in view in a window 24
+  rows tall, which is 16 question rows with two answers, 15 with three and 14 with four. A
+  question taller than that with every part apart keeps a blank line only above the question and
+  under its answers, and one too tall for those two is closed up as it was before. So the blank
+  lines never take a row from the facts and never refuse a question; the rows each part is
+  capped at, and the 20 the whole is held to, are unchanged. Drawn by the code before and after
+  over a grid of 2,916 invented questions on 2026-12-05 (three lengths of about line, none to
+  eight facts of three lengths, two to four answers, with and without a recommendation, typed
+  words and a reply), every one was decided the same and read the same but for blank lines:
+  1,406 were drawn with them and 1,510 closed up, and the tallest drawn with them took 16 rows.
+  None of the grid is refused either way, and this Mac held no stored question of this kind to
+  replay. What a record keeps of a question has no blank line.
 - **Not held.** The scan reads source, so text a mod is handed at run time and passes through
   as lines is not seen, and `shownFault` refuses no column or rule at run time: that would change
   what every guard's picker is refused for, and was left for Dan to decide. The picker of no

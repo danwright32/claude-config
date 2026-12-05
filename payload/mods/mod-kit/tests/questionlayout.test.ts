@@ -10,6 +10,7 @@ import {
   comparedFact,
   joinedLines,
   labeledFact,
+  partsText,
   questionText,
   recommendLine,
   recommendedFirst,
@@ -142,6 +143,18 @@ test('what Dan typed and the reply come first, then the sentence that asks, then
 test('a question with no facts is its sentence, a blank line and the recommendation, and one with nothing but a recommendation is that line', () => {
   expect(questionText({ sentence: 'Build it?', facts: [], recommend: { label: 'Build it', why: 'It is small.' } })).toBe('Build it?\n\nRecommended: Build it. It is small.')
   expect(questionText({ facts: [[], ['', '  ']], recommend: { label: 'Build it', why: 'It is small.' } })).toBe('Recommended: Build it. It is small.')
+})
+
+test('the parts of a question in an order of its own are drawn with one blank line between each two, each line as it was handed over', () => {
+  const parts = [['On 2026-12-03: it shipped.'], ['Promised: 100 files.', 'Measured: 40  files.'], [], ['Did it meet it?'], ['Yes: it is recorded as met', '', 'No: you are asked what happens next']]
+  expect(partsText(parts)).toBe('On 2026-12-03: it shipped.\n\nPromised: 100 files.\nMeasured: 40  files.\n\nDid it meet it?\n\nYes: it is recorded as met\nNo: you are asked what happens next')
+  expect(partsText([[], ['']])).toBe('')
+  expect(partsText([['One line.']])).toBe('One line.')
+})
+
+test('a question drawn by questionText is its parts as partsText draws them', () => {
+  const q = { lead: ['You typed: why?'], sentence: 'Build it?', facts: [labeledFact('Risk', 'none')], recommend: { label: 'Build it', why: 'It is small.' } }
+  expect(questionText(q)).toBe(partsText([['You typed: why?'], ['Build it?'], ['Risk: none'], [recommendLine('Build it', 'It is small.')]]))
 })
 
 test('a question given its rows is drawn the first of three ways that fits them: facts apart, facts joined, then joined and closed up', () => {

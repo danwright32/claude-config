@@ -119,6 +119,19 @@ export const comparedFact = (label: string, first: Side, second: Side): Compared
 export const recommendLine = (label: string, why: string): string => `${RECOMMEND_LINE}${label}. ${why}`
 
 /**
+ * The parts of a question in the order handed over, one blank line between each two. Each line is
+ * drawn as it was handed over, a line with nothing in it is left out, and a part left with no line
+ * takes no blank line. For a question whose parts come in an order of its own; questionText draws
+ * its own parts through this.
+ */
+export const partsText = (parts: readonly Lines[]): string =>
+  parts
+    .map(part => part.filter(line => line !== ''))
+    .filter(part => part.length > 0)
+    .map(part => part.join('\n'))
+    .join('\n\n')
+
+/**
  * The text of a question: what Dan typed and the reply to it, where there is any (`lead`); the
  * sentence that asks; each fact; and the recommendation. One blank line stands between each two of
  * them, and a part with nothing to show takes none.
@@ -133,8 +146,7 @@ export const recommendLine = (label: string, why: string): string => `${RECOMMEN
 export const questionText = (q: { lead?: Lines; sentence?: string; facts: readonly Fact[]; recommend: { label: string; why: string }; fit?: number }): string => {
   const shown = (parts: readonly Lines[]): string[][] => parts.map(part => part.map(flat).filter(line => line !== '')).filter(part => part.length > 0)
   const factsAs = (way: keyof Compared): string[][] => shown(q.facts.map(fact => ('apart' in fact ? fact[way] : fact)))
-  const drawn = (facts: readonly string[][]): string =>
-    [...shown([q.lead ?? [], q.sentence === undefined ? [] : [q.sentence]]), ...facts, [recommendLine(q.recommend.label, q.recommend.why)]].map(part => part.join('\n')).join('\n\n')
+  const drawn = (facts: readonly string[][]): string => partsText([...shown([q.lead ?? [], q.sentence === undefined ? [] : [q.sentence]]), ...facts, [recommendLine(q.recommend.label, q.recommend.why)]])
   const apart = drawn(factsAs('apart'))
   if (q.fit === undefined || rowsAt(apart) <= q.fit) return apart
   const joined = factsAs('joined')
