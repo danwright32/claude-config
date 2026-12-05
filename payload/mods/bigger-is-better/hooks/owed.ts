@@ -25,7 +25,7 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterOwed } from '../types/index.d.ts'
-import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
+import { GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
 import { CUT_MARK, asked, askedPicker, dialogText, labelShown, recordText, sessionCuts, type Asked, type Parts, type Typed } from './asked.ts'
 import { BIGGER_IS_BETTER_OWED_SOURCE, biggerOwed } from './mod-kit/biggerisbetter.ts'
@@ -438,7 +438,7 @@ const wants = (o: Owed): 'reply' | 'recommendation' | undefined => {
 const recommendFirst = (o: Owed, want: 'reply' | 'recommendation'): string => {
   const answers = (o.parts?.answers ?? []).map(p => `"${p.chose}" for ${p.label}`).join(', ')
   const reply = want === 'reply' ? ' "reply" (one line that answers what Dan typed, which opens the question below),' : ''
-  return `It is not asked yet: ${want === 'reply' ? 'Dan typed in place of choosing, so it needs your reply and your recommendation' : 'it needs your recommendation'} first. Call ${RECOMMEND_TOOL} with "question": "${o.id}", "why" (one line of why, short enough to share a row with the answer's label),${reply} and "recommend" (${answers}). It hands back the input to ask him with. The question as it stands:\n${o.parts === undefined ? '' : dialogText(o.parts)}`
+  return `It is not asked yet: ${want === 'reply' ? 'Dan typed in place of choosing, so it needs your reply and your recommendation' : 'it needs your recommendation'} first. Call ${loadFirst(RECOMMEND_TOOL)} with "question": "${o.id}", "why" (one line of why, short enough to share a row with the answer's label),${reply} and "recommend" (${answers}). It hands back the input to ask him with. The question as it stands:\n${o.parts === undefined ? '' : dialogText(o.parts)}`
 }
 
 /**
@@ -505,6 +505,21 @@ export const RELEASE_DESCRIPTION =
   `Pass a job as it was asked for while nobody can answer its offer: Dan away, the Mac asleep, or a session with nobody at the prompt. Make the offer with ${OFFER_TOOL} first. ` +
   'The guard keeps the bigger version as a question for his return and passes only the version he asked for. A release is no pick. ' +
   'With Dan at the prompt it is refused: ask him. Only the main session releases.'
+
+export const RECOMMEND_SCHEMA = {
+  type: 'object',
+  properties: {
+    question: text('The id of a question the guard owes Dan, as the guard named it when it handed the question over.'),
+    why: text("One line of why you recommend that answer, short enough to share a row with the answer's label."),
+    reply: text('One line that answers what Dan typed at the question. Given only while his words wait for a reply.'),
+    recommend: text('The answer you recommend, by the name the guard listed it under.'),
+  },
+  required: ['question', 'why', 'recommend'],
+}
+export const RECOMMEND_DESCRIPTION =
+  'Give your recommendation on a question the guard owes Dan, before he is asked it: the answer you recommend and one line of why, read from the facts the guard hands over with the question. ' +
+  'After he typed at the question in place of choosing, give a one line reply to his words with it. ' +
+  'The guard keeps both with the question and hands back the input to ask him with. Only the main session recommends.'
 
 export const URGENT_TOOL = `mcp__${MOD}__urgent`
 export const RELEASE_TOOL = `mcp__${MOD}__release`
@@ -744,40 +759,6 @@ export async function converted($: EngineInterface, id: string, called: string, 
   if (back?.parts === undefined) throw new Error('the store did not keep it')
   await event($, 'owed-converted', { owed: id, from: 2, to: ASKED_FORMAT })
   return back
-}
-
-/**
- * What another feature of the guard does for the questions it words: `settle` at a turn end and at
- * a session start, before the questions are listed (it owes a step that is missing), and `convert`
- * for a question it worded under an older format, before that question is handed to a session.
- * Either may throw: a failure is said, and the question is handed over as stored.
- */
-export type Wording = { settle?: ($: EngineInterface) => Promise<void>; convert?: ($: EngineInterface, o: Owed) => Promise<Owed | undefined> }
-const WORDINGS: Wording[] = []
-/** Registers what a feature does for its own questions. */
-export const wording = (w: Wording): void => {
-  if (!WORDINGS.includes(w)) WORDINGS.push(w)
-}
-
-// Each feature's missing questions owed, before a list of what waits is read. Never throws.
-async function settledAll($: EngineInterface): Promise<void> {
-  for (const w of WORDINGS) {
-    const settle = w.settle
-    if (settle !== undefined) await step($, 'owe Dan the next step of a question he answered', 'that step is asked at a later turn end, session start or merge', () => settle($))
-  }
-}
-
-// A question as it is handed to a session: converted from an older format where the feature that
-// worded it can, and as stored where it cannot or the write is refused. Never throws.
-async function current($: EngineInterface, o: Owed): Promise<Owed> {
-  if (o.parts !== undefined || o.answer !== undefined) return o
-  for (const w of WORDINGS) {
-    const convert = w.convert
-    if (convert === undefined) continue
-    const s = await step($, `word the question on ${o.id} from its parts`, 'it is asked as it is stored', () => convert($, o))
-    if ('value' in s && s.value !== undefined) return s.value
-  }
-  return o
 }
 
 /** A question by its id, as the store holds it now, or undefined where none is kept. Throws when what is kept there does not read as one. */
@@ -1194,7 +1175,6 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
 // start that said somebody is at the prompt, and Dan not away. `chained` is a turn end that follows
 // a held one: a question held for earlier in that chain is not held for again.
 async function turnEnd($: EngineInterface, chained: boolean, asleep: () => Promise<boolean>): Promise<string | undefined> {
-  await settledAll($)
   const all = await allOwed($)
   if (all.unread) await event($, 'owed-unread', { count: all.unread, why: clip(all.why) })
   const open = all.owed.filter(o => o.answer === undefined)
@@ -1223,9 +1203,7 @@ async function turnEnd($: EngineInterface, chained: boolean, asleep: () => Promi
     if (await asleep()) {
       for (const o of due) await noted($, o)
     } else if ((await headlessOf($)) === false && (await scopeSays($, 'isAway')) !== true) {
-      const stored = due.filter(o => !before.includes(o.id))
-      const hold: Owed[] = []
-      for (const o of stored) hold.push(await current($, o))
+      const hold = due.filter(o => !before.includes(o.id))
       if (hold.length) {
         held = [...before, ...hold.map(o => o.id)].slice(-HELD_MAX)
         block = `${GUARD_SAID} owes Dan ${many(hold.length, 'question')} before this turn ends. Ask each one now: call AskUserQuestion with exactly the input on the line under it and nothing beside it. The words are the guard's own, and only his choice in the dialog closes one.${hold.some(o => wants(o) !== undefined) ? ` ${OR_RECOMMEND}` : ''}\n${callsFor(hold, now)}`
@@ -1467,6 +1445,149 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
 
 type AskInput = { questions?: unknown; answers?: unknown; metadata?: { source?: unknown } }
 type AskResult = { answers?: Record<string, unknown>; questions?: { question?: unknown }[]; afkTimeoutMs?: unknown }
+// ---- The session's recommendation, and what Dan types in place of choosing ----
+
+/** The local day of a time, as YYYY-MM-DD. */
+export const dayOf = (ms: number): string => {
+  const d = new Date(ms)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
+
+// How much of one typed entry the store keeps, in UTF-16 code units, before the cut mark.
+const TYPED_KEPT = 300
+// How many typed entries a question keeps, the newest last.
+const TYPED_ENTRIES = 3
+
+const oneLine = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && !/[\r\n]/.test(v)
+const answersSaid = (p: Asked): string => p.answers.map(a => `"${a.chose}" for ${a.label}`).join(', ')
+
+type Recommending = { question: string; why: string; reply?: string; recommend: string }
+
+/** Why an input is no recommendation, judged before the question is read, or undefined. */
+export const recommendProblem = (input: Record<string, unknown>): string | undefined => {
+  const faults = [
+    ...strangers(input, RECOMMEND_SCHEMA, 'recommend'),
+    ...(typeof input.question === 'string' && OFFER_ID.test(input.question) ? [] : ['"question" must be the id of a question the guard owes Dan']),
+    ...(oneLine(input.why) ? [] : ['"why" must be one line that says why you recommend that answer']),
+    ...(input.reply === undefined || oneLine(input.reply) ? [] : ['"reply" must be one line that answers what Dan typed']),
+    ...(typeof input.recommend === 'string' && input.recommend ? [] : ['"recommend" must name the answer you recommend']),
+  ]
+  return faults.length ? refusal('recommendation', faults) : undefined
+}
+
+// The question with the session's recommendation on it, at its next wording number, or why it takes
+// none as it stands. Pure, so the write judges the question it read and not an earlier reading.
+const recommendedOn = (was: Owed, x: Recommending, at: string, session: string): { next: Owed } | { why: string; deny: string } => {
+  const id = was.id
+  if (was.answer !== undefined) return { why: 'answered', deny: `The question on ${id} was already answered: Dan chose ${labelOf(was, was.answer.chose)}. It takes no recommendation.` }
+  const p = was.parts
+  if (p === undefined) return { why: 'not-from-parts', deny: `The question on ${id} is asked as it is worded and takes no recommendation. Ask him now with AskUserQuestion and exactly this input: ${callFor(was)}` }
+  const picked = p.answers.find(a => a.chose === x.recommend)
+  if (picked === undefined) return { why: 'input', deny: refusal('recommendation', [`"recommend" must be one of its answers: ${answersSaid(p)}`]) }
+  const newest = p.typed.at(-1)
+  const waits = newest !== undefined && newest.reply === undefined
+  if (waits && x.reply === undefined)
+    return { why: 'no-reply', deny: refusal('recommendation', [`Dan typed at it and his words have no reply yet, so "reply" must be one line that answers them${newest.words !== undefined ? `: "${clip(newest.words, 200)}"` : ''}`]) }
+  if (!waits && x.reply !== undefined) return { why: 'no-typed', deny: refusal('recommendation', ['Dan typed nothing at it that waits for a reply, so leave "reply" out']) }
+  if (!waits && p.recommend !== undefined && p.lastAsked?.wording === p.wording) {
+    const stands = p.answers.find(a => a.chose === p.recommend?.chose)?.label ?? p.recommend.chose
+    return {
+      why: 'asked',
+      deny: `The question on ${id} was asked with your recommendation of ${stands}, and Dan has not answered. It is not recommended again until he types at it. Ask him again with AskUserQuestion and exactly this input: ${callFor(was)}`,
+    }
+  }
+  const typed = waits && x.reply !== undefined ? [...p.typed.slice(0, -1), { ...newest, reply: { at, text: x.reply.trim() } }] : p.typed
+  const made = asked({ ...p, typed, recommend: { chose: picked.chose, why: x.why.trim(), at, session }, wording: p.wording + 1 })
+  if ('fault' in made) return { why: 'unworded', deny: `${made.fault} Nothing was recorded.` }
+  const cuts = sessionCuts(made.asked)
+  if (cuts.length) {
+    const said = cuts.map(c => (c === 'why' ? `"why" is cut to its one row beside the answer's label, so Dan would not read it whole. Shorten it` : '"reply" is cut to its one row, so Dan would not read it whole. Shorten it'))
+    return { why: 'cut', deny: refusal('recommendation', said) }
+  }
+  return { next: { ...was, parts: made.asked } }
+}
+
+async function takeRecommend($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
+  const no = async (why: string, deny: string, rest: Record<string, unknown> = {}): Promise<Answer> => {
+    await event($, 'recommend-refused', { why, ...rest })
+    return { deny }
+  }
+  if (agent !== null) return no('subagent', `Only the main session recommends an answer to Dan. ${SUBAGENT}`, { agent })
+  const problem = recommendProblem(input)
+  if (problem !== undefined) return no('input', problem)
+  const x = input as Recommending
+  const id = x.question
+  let refusedAs: { why: string; deny: string } | undefined
+  const kept = await step($, `keep the recommendation on ${id}`, 'nothing was recorded', async () => {
+    const at = iso(await $.clock.now())
+    const session = await $.session.id()
+    const next = await changedOwed($, id, was => {
+      const r = recommendedOn(was, x, at, session)
+      if ('next' in r) return r.next
+      refusedAs = r
+      return undefined
+    })
+    if (next === undefined) return undefined
+    const back = (await owedAt($, id)).owed
+    if (back?.parts?.recommend?.at !== at || back.parts.wording !== next.parts?.wording) throw new Error('the store did not keep it')
+    return back
+  })
+  if ('said' in kept) return unkept(kept, AGAIN)
+  if (refusedAs !== undefined) return no(refusedAs.why, refusedAs.deny, { owed: id })
+  const back = kept.value
+  if (back?.parts?.recommend === undefined) return no('unknown', `No question is kept under ${id}. Nothing was recorded.`)
+  const replied = x.reply !== undefined
+  await event($, 'owed-recommended', { owed: id, chose: back.parts.recommend.chose, wording: back.parts.wording, reply: replied, ...(back.parts.step !== undefined ? { step: back.parts.step } : {}) })
+  const label = back.parts.answers.find(a => a.chose === back.parts?.recommend?.chose)?.label ?? back.parts.recommend.chose
+  return { result: `Kept on ${id}: your recommendation of ${label}${replied ? ', with your reply to what Dan typed' : ''}. ${askSaid(back)}` }
+}
+
+// That a question built from parts is being asked now, at the wording it holds.
+async function askedNow($: EngineInterface, id: string): Promise<void> {
+  const at = iso(await $.clock.now())
+  const session = await $.session.id()
+  await changedOwed($, id, was => (was.parts === undefined || was.answer !== undefined ? undefined : { ...was, parts: { ...was.parts, lastAsked: { at, wording: was.parts.wording, session } } }))
+}
+
+// What Dan typed at a question built from parts, kept with the question and in no record file, and
+// what the session is told to do next.
+async function typedKept($: EngineInterface, ready: Ready, typed: string): Promise<string> {
+  const { id, call } = ready
+  const flat = typed.replace(/\s+/g, ' ').trim()
+  const kept = await step($, `keep what Dan typed at the question on ${id}`, 'his words are not kept', async () => {
+    const now = await $.clock.now()
+    const entry: Typed = { at: iso(now), day: dayOf(now), words: flat.length > TYPED_KEPT ? `${flat.slice(0, TYPED_KEPT)}${CUT_MARK}` : flat }
+    const next = await changedOwed($, id, was =>
+      was.parts === undefined || was.answer !== undefined ? undefined : { ...was, parts: { ...was.parts, typed: [...was.parts.typed, { ...entry, wording: was.parts.wording }].slice(-TYPED_ENTRIES) } },
+    )
+    if (next === undefined) return undefined
+    const back = (await owedAt($, id)).owed
+    if (back?.parts?.typed.at(-1)?.at !== entry.at) throw new Error('the store did not keep them')
+    return back
+  })
+  const still = `the question on ${id} is still owed`
+  const opened = `Dan typed "${clip(flat, 80)}" instead of choosing an answer, so no answer is recorded, and ${still}.`
+  if ('said' in kept) return `${opened} ${kept.said} Tell him so in one line, answer what he said, then ask him again with the same call: AskUserQuestion with ${call}`
+  const back = kept.value
+  if (back === undefined) return `${opened} The question was answered or taken back while the dialog was open, so his words are not kept. Tell him so in one line.`
+  await logged(
+    $,
+    DECISIONS,
+    'owed-typed',
+    { owed: id, owedKind: back.kind, subject: back.subject, ...(back.parts?.step !== undefined ? { step: back.parts.step } : {}), ...(back.offer !== undefined ? { offer: back.offer } : {}) },
+    `write the decisions line for what Dan typed on ${id}`,
+    `that he typed there is missing from ${DECISIONS}`,
+  )
+  let told = ''
+  try {
+    await $.modkit.typedAnswer({ guard: GUARD_SAID, typed: clip(flat, 80), still, again: 'ask him again once you have replied' })
+  } catch (err) {
+    told = ` Mod-kit could not tell him so (${msg(err)}), so tell him in one line.`
+  }
+  return `${opened} His words are kept with the question, on this Mac only, and open it when it is asked again.${told} ${recommendFirst(back, 'reply')}`
+}
+
 type Ready = { id: string; owed: Owed; own: Picker; call: string }
 type Unready = { deny: string; why: string }
 
@@ -1485,7 +1606,7 @@ async function readied($: EngineInterface, e: Record<string, unknown>, id: strin
     return { why: 'unknown', deny: `This source names no question ${GUARD} owes Dan. ${waits}` }
   }
   if (held.answer !== undefined) return { why: 'already-answered', deny: `The question on ${id} was already answered: Dan chose ${labelOf(held, held.answer.chose)}. It is not asked again.` }
-  const owed = await current($, await passDue($, held))
+  const owed = await passDue($, held)
   const own = pickerOf(owed)
   const call = JSON.stringify(askInput(id, own))
   // Dan is asked a question built from parts only with the session's recommendation on it, and
@@ -1548,6 +1669,7 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
   if (chose === undefined) {
     // His own words are answered by the session and kept by no file of the guard's.
     await event($, 'owed-unanswered', { owed: id, why: 'typed' })
+    if (owed.parts !== undefined) return say(await typedKept($, ready, chosen))
     const parts = { still: waits, again: `ask him again with the same call: AskUserQuestion with ${call}` }
     try {
       return say(await $.modkit.typedAnswer({ guard: GUARD_SAID, typed: chosen, ...parts }))
@@ -1641,6 +1763,7 @@ export const owed = (on: On, tool: OffersTool) => {
   tool({ name: 'urgent', description: URGENT_DESCRIPTION, inputSchema: URGENT_SCHEMA })
   // A headless session has it too: nobody at the prompt is one of the three reasons for a release.
   tool({ name: 'release', description: RELEASE_DESCRIPTION, inputSchema: RELEASE_SCHEMA })
+  tool({ name: 'recommend', description: RECOMMEND_DESCRIPTION, inputSchema: RECOMMEND_SCHEMA })
 
   on('tool.call', { tool: URGENT_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)
@@ -1654,6 +1777,13 @@ export const owed = (on: On, tool: OffersTool) => {
     if (refusedBeneath) return refusedBeneath
     const x = e as unknown as Record<string, unknown>
     return takeRelease($, toolArgs(x), x.tool_use_id, agentOf(x))
+  }).catch(($, e, next) => cutOwn(GUARD, next))
+
+  on('tool.call', { tool: RECOMMEND_TOOL }, async ($, e) => {
+    const refusedBeneath = await $.modkit.screen(e)
+    if (refusedBeneath) return refusedBeneath
+    const x = e as unknown as Record<string, unknown>
+    return takeRecommend($, toolArgs(x), agentOf(x))
   }).catch(($, e, next) => cutOwn(GUARD, next))
 
   // A question the guard owes, asked in Claude Code's own dialog. The hook hears every picker and
@@ -1680,6 +1810,7 @@ export const owed = (on: On, tool: OffersTool) => {
       await event($, 'owed-ask-refused', { owed: id, why: 'unreadable' })
       return { deny: `${unread.what} would not reach Dan as written: ${unread.fault}. Nothing was asked and nothing is recorded. Tell Dan that the question on ${id} could not be drawn.` }
     }
+    if (ready.owed.parts !== undefined) await step($, `note that the question on ${id} is being asked`, 'a recommendation given while its dialog is open is not refused for that', () => askedNow($, id))
     const r = await next(sent)
     if (r.deny !== undefined || r.isError) return r
     return recorded($, r, ready)
