@@ -439,7 +439,7 @@ That the first case stops rather than runs with a log line is the answer the bui
 the issue's open question ("Refuse and say it could not tell"), chosen by the session that
 dispatched it while Dan was away and not picked by him; the pull request records it for him to
 reverse. Not covered here: the registry still answers null in those two states, so its
-`noteEdit` drops the edit of a call the guard let through, and the five other mods that read
+`noteEdit` drops the edit of a call the guard let through, and the other mods that read
 `selfId` are as they were. Making the registry itself never answer null is the bigger version
 of #4383, left as Dan's question.
 
