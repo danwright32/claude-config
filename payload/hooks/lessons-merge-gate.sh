@@ -71,9 +71,24 @@ payload=$(cat)
 # The word in any case (claude-config#3583): on a Mac's file system the record's folder spelled in
 # capitals is the same folder, and a payload naming it that way left here unread. A call of a tool
 # that writes a file names the file it writes, and goes on to be asked where that file lands.
+# A payload holding none of those words is still read when the first filter sends it on, as it does
+# one that may run a script file, whose merge is in the file (lib/merge-first-words.sh, the one
+# filter every merge gate asks, says which payloads it sends on, claude-config#3772).
+#
+# Without the filter nothing says which commands the reader is worth loading for. A command naming
+# a merge is then refused below, naming the file, once the write tools have been judged; every
+# other payload goes on to the reader, and leaves here only where the filter itself would have had
+# it leave, with python3 or jq missing.
+lm_filter=1
+# shellcheck source=lib/merge-first-words.sh
+{ . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {
+  lm_filter=0
+  mfw_may_merge() { command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; }
+}
 shopt -s nocasematch
-case "$payload" in *merge*|*enqueuePullRequest*|*'"file_path"'*|*'"notebook_path"'*) ;; *) exit 0 ;; esac
+case "$payload" in *merge*|*enqueuePullRequest*|*'"file_path"'*|*'"notebook_path"'*) lm_words=1 ;; *) lm_words=0 ;; esac
 shopt -u nocasematch
+[ "$lm_words" = 1 ] || mfw_may_merge "$payload" || exit 0
 
 WHAT="Cannot tell whether this merge changes a lesson entry Dan has not approved"
 LESSONS_PATH="payload/LESSONS.md"
@@ -143,16 +158,22 @@ print("inside" if t == r or t.startswith(r.rstrip("/") + "/") else "outside")' "
   return 0
 }
 # Before anything is loaded: every Edit and Write passes through here. Whatever is left is read as a
-# command, and leaves at once unless it holds a word a merge route or the record's folder names.
+# command, and leaves at once unless it holds a word a merge route or the record's folder names, or
+# the first filter sends it on.
 case "$payload" in *'"file_path"'*|*'"notebook_path"'*) lm_write_tool_judged "$payload" && exit 0 ;; esac
 shopt -s nocasematch
-case "$payload" in *merge*|*enqueuePullRequest*) ;; *) exit 0 ;; esac
+case "$payload" in *merge*|*enqueuePullRequest*) lm_words=1 ;; *) lm_words=0 ;; esac
 shopt -u nocasematch
+[ "$lm_words" = 1 ] || mfw_may_merge "$payload" || exit 0
+if [ "$lm_filter" = 0 ] && [ "$lm_words" = 1 ]; then
+  echo "$WHAT: lessons-merge-gate.sh could not load $HOOK_DIR/lib/merge-first-words.sh, or lib/script-run-words.sh beneath it, which says whether a command could merge a pull request at all, so this gate is not whole and the lesson entries the merge changes were not checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull." >&2
+  exit 2
+fi
 
 # shellcheck source=lib/merge-target.sh
 { . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_runs_merge >/dev/null; } || {
   # A library this gate cannot load is not a merge with nothing to check (claude-config#1900, L10).
-  echo "$WHAT: lessons-merge-gate.sh could not load $HOOK_DIR/lib/merge-target.sh, or lib/push-scope.sh beneath it, which reads whether this command merges a pull request and which one, so the lesson entries it changes could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull." >&2
+  echo "$WHAT: lessons-merge-gate.sh could not load $HOOK_DIR/lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether this command merges a pull request and which one, so the lesson entries it changes could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull." >&2
   exit 2
 }
 
@@ -173,7 +194,7 @@ fi
 # its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed=$(ps_parse_payload "$payload" raw) \
-  || ps_unparsed_refuse "$payload" lessons-merge-gate.sh - "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
+  || mt_unparsed_refuse "$payload" lessons-merge-gate.sh - "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 
@@ -229,7 +250,7 @@ case "$command" in
     fi ;;
 esac
 
-mt_runs_merge "$command" || exit 0
+mt_runs_merge "$command" "$cwd" || exit 0
 
 # Asleep, Dan is not asked: the refusal says the merge waits (lib/sleep.sh, the one reader of the
 # night's record). Loaded here, before anything is read from GitHub, and refused on stderr with exit

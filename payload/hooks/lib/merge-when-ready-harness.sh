@@ -564,8 +564,12 @@ fresh(){ # fresh <head> <behind> <rollup>
 }
 run(){ (cd "$REPO" && bash "$HELPER" "$@" 2>&1); }
 # What Claude Code does before a Bash call runs: the REAL lessons review gate reads the command as
-# typed (claude-config#1673). Prints what it said; exits as it did.
-present(){ jq -nc --arg c "$1" --arg d "$REPO" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' | bash "$DIR/pr-review-gate.sh" 2>&1; }
+# typed (claude-config#1673). Prints what it said; exits as it did. The gate reads the script file a
+# command runs, and a session names the helper as ~/.claude/hooks/lib, so the gate is given a home
+# whose hooks are the ones under test: this machine's own home may hold another copy, or none.
+GATE_HOME="$WORKDIR/gate-home"
+mkdir -p "$GATE_HOME/.claude" && ln -s "$DIR" "$GATE_HOME/.claude/hooks"
+present(){ jq -nc --arg c "$1" --arg d "$REPO" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' | HOME="$GATE_HOME" bash "$DIR/pr-review-gate.sh" 2>&1; }
 count(){ if [ -f "$ST/$1" ]; then grep -c -- "$2" "$ST/$1"; else echo 0; fi; }
 
 # GitHub's own words for two answers several suites give the helper: its "Something went wrong" to a

@@ -65,9 +65,28 @@ pr_review_names_record() { local rc=1; shopt -s nocasematch; case "$1" in *helpe
 # builder that went round a refusal with another tool and said nothing left it invisible to the
 # session that sent it (claude-config#2050).
 PR_REVIEW_RECORD_ROUTE_AROUND="To read or edit the code that keeps the records, use the Read, Grep or Edit tool, or a grep reading a pipe (gh pr diff 12 | grep -n <name>). A builder that goes on another way after this refusal says so in its hand back: the command refused, and the route it took instead."
+
+# The first filter of the merge reading (lib/merge-first-words.sh), loaded ahead of everything this
+# gate judges so that a gate missing a library says so whichever it is asked first. Without the
+# filter a payload naming a record or a merge is refused, naming the file; every other payload goes
+# on to the reader, and leaves below only where the filter itself would have had it leave, with
+# python3 or jq missing.
+# shellcheck source=lib/merge-first-words.sh
+{ . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {
+  if pr_review_names_record "$payload"; then
+    refuse "Refused: this command names a record the lessons review keeps of whose merge or push was shown its findings, and pr-review-gate.sh could not load lib/merge-first-words.sh, or lib/script-run-words.sh beneath it, so this gate is not whole and nothing it judges is passed (claude-config#1700, #1719). Reinstall the hooks with claude-sync pull and run it again."
+  fi
+  case "$payload" in
+    *SKIP_PR_REVIEW=1*) ;;
+    *merge*|*Merge*|*enqueuePullRequest*)
+      refuse "Refusing to merge: pr-review-gate.sh could not load lib/merge-first-words.sh, or lib/script-run-words.sh beneath it, which says whether a command could merge a pull request at all, so this gate is not whole and the lessons review of this merge was not checked. Reinstall the hooks with claude-sync pull. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the same command>." ;;
+  esac
+  mfw_may_merge() { command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; }
+}
+
 if pr_review_names_record "$payload"; then
   . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null \
-    || refuse "Refused: this command names a record the lessons review keeps of whose merge or push was shown its findings, and lib/merge-target.sh is missing, so pr-review-gate.sh cannot read the command to tell whether it touches that record (claude-config#1700, #1719). Restore the hooks library and run it again."
+    || refuse "Refused: this command names a record the lessons review keeps of whose merge or push was shown its findings, and lib/merge-target.sh did not load${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, so pr-review-gate.sh cannot read the command to tell whether it touches that record (claude-config#1700, #1719). Restore the hooks library and run it again."
   if ps_reader_missing jq python3; then
     refuse "Refused: $(ps_reader_absent_why "neither jq nor python3 is on PATH" "pr-review-gate.sh reads this command's text with one of them to tell whether it touches a record the lessons review keeps of whose merge or push was shown its findings (claude-config#1700, #1719)." "jq")"
   fi
@@ -90,18 +109,18 @@ if pr_review_names_record "$payload"; then
 fi
 
 # It runs before EVERY Bash command, so the commonest case leaves before anything is loaded: every
-# route mt_runs_merge recognises names a merge, as mt__might_merge in lib/merge-target.sh says in
-# which words, and a payload naming none cannot be one (a GraphQL merge says "Merge" or nothing at
-# all, claude-config#1181).
-case "$payload" in *merge*|*Merge*|*enqueuePullRequest*) ;; *) exit 0 ;; esac
-
+# route mt_runs_merge recognises is one the first filter sends on, whether the command names a
+# merge, as mt__might_merge in lib/merge-target.sh says in which words (a GraphQL merge says "Merge"
+# or nothing at all, claude-config#1181), or names none, as a command that runs a script file does,
+# so a payload the filter does not send on cannot be one (lib/merge-first-words.sh, loaded above).
+mfw_may_merge "$payload" || exit 0
 
 # The libraries this gate reads through. Missing, it cannot tell a merge from anything else, so it
 # refuses only what could be one, by the cheap substring the matcher itself starts with.
 if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null; then
   case "$payload" in
     *SKIP_PR_REVIEW=1*) exit 0 ;;
-    *) refuse "Refusing to merge: lib/merge-target.sh is missing, so pr-review-gate.sh cannot tell whether this command merges a pull request or read its head for the lessons review. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the same command>." ;;
+    *) refuse "Refusing to merge: lib/merge-target.sh did not load${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, so pr-review-gate.sh cannot tell whether this command merges a pull request or read its head for the lessons review. Override for one merge, explained to Dan first: SKIP_PR_REVIEW=1 <the same command>." ;;
   esac
   exit 0
 fi
@@ -118,7 +137,7 @@ fi
 # through (claude-config#1944). A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed="$(ps_parse_payload "$payload" raw)" \
-  || ps_unparsed_refuse "$payload" pr-review-gate.sh SKIP_PR_REVIEW "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
+  || mt_unparsed_refuse "$payload" pr-review-gate.sh SKIP_PR_REVIEW "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
 # Cut at the FIRST separator, as the record check above does: the reader writes a 0x1f inside the
 # command as U+FFFD (#2056), so the folder is everything after the first one, a byte of its own
 # included (claude-config#2058).
@@ -148,7 +167,7 @@ case "$command" in
     fi ;;
 esac
 
-mt_runs_merge "$command" || exit 0
+mt_runs_merge "$command" "$cwd" || exit 0
 
 if ps_has_override "$command" SKIP_PR_REVIEW; then
   # To Dan as a systemMessage and to the session as context: a PreToolUse hook's plain stdout on exit

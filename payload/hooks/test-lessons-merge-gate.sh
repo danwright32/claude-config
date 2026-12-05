@@ -298,8 +298,12 @@ rm -rf "$RECORD"
 PAYLOAD_EXTRA='"session_id":"me''rge-when-ready"' run_hook "$MERGE 7 --repo acme/widget --squash --match-head-commit $HEAD_SHA"
 expect_deny "with no record and no transcript the helper's ask is refused" "Dan has not answered the lesson picker"
 
-# Starting the helper keeps his answer on the record, and decides nothing.
-run_hook "bash ~/.claude/hooks/lib/$HELPER_NAME 7 --repo acme/widget --squash"
+# Starting the helper keeps his answer on the record, and decides nothing. The home is the suite's
+# own, holding the hooks under test, so the helper the command names is the one beside this gate
+# whatever this machine's own home holds: the gate reads the script file the command runs (#3772).
+mkdir -p "$WORK/helper-home/.claude"
+ln -s "$HOOK_DIR" "$WORK/helper-home/.claude/hooks"
+run_hook "bash ~/.claude/hooks/lib/$HELPER_NAME 7 --repo acme/widget --squash" HOME="$WORK/helper-home"
 expect_allow "starting the merge helper is not refused"
 expect_calls "and reads nothing from GitHub" 0
 if [ "$(wc -l < "$RECORD/answers.jsonl" 2>/dev/null | tr -d ' ')" = 1 ]; then pass; else fail "starting the helper keeps his answer on the record: $(ls "$RECORD" 2>&1)"; fi
