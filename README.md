@@ -14074,8 +14074,8 @@ further tool call after that stop may never see it**: in the live runs behind #3
 sessions ended with the notice still queued and unread (#4043). It carries the same wake mark as a
 quiet background agent's notice, so the watcher also submits it as a prompt once this conversation
 is idle, at a turn's end or at the watcher's next look, but a session that ends first never reads
-it, and whether that wake reached any of those runs was not measured. Claude Code does not stop a hook it
-cuts, so the hook's own lines run on after that refusal:
+it, and whether that wake reached any of those runs was not measured. Claude Code does not stop a
+hook it cuts, so the hook's own lines run on after that refusal:
 they find the stop already answered, and refuse nothing, count nothing against the agent and leave
 the record of the refusal alone. Where the stop had gone ahead unchecked, they tell this
 conversation what the agent held when the late check finished, or that it held nothing. The
