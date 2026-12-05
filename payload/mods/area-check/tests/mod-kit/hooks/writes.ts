@@ -2105,8 +2105,13 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
       const named = toolName(tool.name)
       const flags = own(RUNNERS, named)?.flags
       const words = args.slice(tool.args)
-      const handed = handedOf(pyModule || flags ? scriptArgs(words, TOOL_READS.get(named)) : toolArgs(tool.name, words))
-      const tests = flags ? { tests: handedOf(byFlags(flags, words, TOOL_READS.get(named))) } : {}
+      const every = scriptArgs(words, TOOL_READS.get(named))
+      const byItsFlags = flags ? byFlags(flags, words, TOOL_READS.get(named)) : undefined
+      // `args` holds every word `tests` holds: a file an output option names inside a word
+      // (--cov-report=xml:cov.xml, -o cache_dir=out) is no word of `every`, and only the area check
+      // judges `tests`, so each is handed on in `args` too, after the words as typed.
+      const handed = handedOf(pyModule || flags ? [...every, ...(byItsFlags ?? []).filter(w => !every.includes(w))] : toolArgs(tool.name, words))
+      const tests = byItsFlags ? { tests: handedOf(byItsFlags) } : {}
       const what = pyModule ? `a ${name} module run with -m`
         : runner || (!deno && name === named) ? `the test runner ${tool.name}`
         : named === 'deno eval' ? 'inline code deno runs'

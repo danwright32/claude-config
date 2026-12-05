@@ -3803,7 +3803,10 @@ place of `args`, so `python3 -m pytest src/` and `npx vitest run src/` still pas
 did since #2823, while `-u` or an output option naming a held file is still held. Every other guard
 judges `args`: the design round guard and ask before saving now hold or ask about a test runner
 handed a file they guard, the collision guard judges a test runner's operands, and winding down
-lists them among the files a call may have written. The pull request closing #4332 has the table,
+lists them among the files a call may have written. `args` holds every word `tests` holds, so those
+guards see each one: a file an output option names inside a word (`cov.xml` in
+`--cov-report=xml:cov.xml`, `out` in `-o cache_dir=out`) is handed on in `args` beside the word that
+held it. The pull request closing #4332 has the table,
 measured with each mod's own world. A module or tool that is no test runner (`python3 -m mytool`,
 `npx tsx gen.ts`) is judged by every word everywhere, the area check included. A script's own text is
 judged the same way (`scriptReach`): a script that runs its tests with no update flag does not reach

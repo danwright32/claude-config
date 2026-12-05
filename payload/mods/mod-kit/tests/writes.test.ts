@@ -1320,6 +1320,46 @@ describe("writes: a test runner flag's other spellings write as it does (#4332)"
   })
 })
 
+// Only the area check judges `tests`; every other guard judges `args`. So a file `tests` holds and
+// `args` does not is a write those guards never see.
+describe("writes: every word a test runner's tests holds is in its args (#4332)", () => {
+  const runs = (command: string) => read(command).runs ?? []
+  const key = (a: { word: string; path?: string; folder?: string }) => `${a.word} ${a.path ?? ''} ${a.folder ?? ''}`
+  const missing = (command: string) => runs(command).flatMap(r => (r.tests ?? []).filter(t => !r.args.some(a => key(a) === key(t))).map(t => t.word))
+  const args = (command: string) => runs(command).map(r => r.args.map(a => a.word))
+  test('a file an output option names after a prefix is handed on in args, beside the word that held it', () => {
+    const examples = ['python3 -m pytest --cov-report=xml:cov.xml tests/a', 'python3 -m pytest -o cache_dir=out tests/a']
+    expect(examples.map(command => ({ command, missing: missing(command) }))).toEqual(examples.map(command => ({ command, missing: [] })))
+    expect(args('python3 -m pytest --cov-report=xml:cov.xml tests/a')).toEqual([['tests/a', 'cov.xml']])
+    expect(args('python3 -m pytest -o cache_dir=out tests/a')).toEqual([['cache_dir=out', 'tests/a', 'out']])
+    expect(args('pytest --override-ini=cache_dir=out tests/a')).toEqual([['cache_dir=out', 'tests/a', 'out']])
+    // A file both hold already is handed on once.
+    expect(args('python3 -m pytest --junitxml=r.xml tests/a')).toEqual([['r.xml', 'tests/a']])
+  })
+  test('each output option of each test runner, written with = or alone, with each shape of value, with and without an update flag', () => {
+    const values = ['r.xml', 'sub/r.xml', 'xml:cov.xml', 'cache_dir=out', 'cache_dir=sub/out', 'html', '"$OUT"', '*.xml']
+    let judged = 0
+    let held = 0
+    const short: string[] = []
+    for (const r of Object.values(RUNNERS)) {
+      if (!r.flags) continue
+      const edit = [...r.flags.edits][0]
+      for (const option of r.flags.outputs) for (const value of values) for (const written of [`${option}=${value}`, `${option} ${value}`]) {
+        for (const command of [`${r.example} ${written} tests/a`, `${r.example} tests/a ${written}`, ...(edit ? [`${r.example} ${edit} ${written} tests/a`] : [])]) {
+          judged++
+          held += runs(command).reduce((n, x) => n + (x.tests ?? []).length, 0)
+          const lacks = missing(command)
+          if (lacks.length) short.push(`${command}: ${lacks.join(' ')}`)
+        }
+      }
+    }
+    expect(short).toEqual([])
+    // The loop judged something: commands were read, and their runs held words in `tests`.
+    expect(judged).toBeGreaterThan(200)
+    expect(held).toBeGreaterThan(200)
+  })
+})
+
 // #1834: a variable the command set was read as its value but handed on as one word even unquoted,
 // so under bash `F="--write src"; npx prettier --check $F` handed on nothing and `F="a.ts b.ts";
 // python3 gen.py $F` one path no file has. bash, sh, dash and ksh split an unquoted expansion's value

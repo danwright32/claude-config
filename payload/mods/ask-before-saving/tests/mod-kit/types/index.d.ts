@@ -737,9 +737,10 @@ export type ModKitWrites = {
    * flags say it changes, given as `args` gives them. Without such a flag that is only an output
    * option's value (`--junitxml=r.xml`), so often none; with a flag that updates what it is handed
    * (`vitest -u`), or a word that may become one, every word `args` holds. `args` itself holds every
-   * word, as every runner's does (#4332), since a test's own code can write any file. A guard that
-   * keeps #2823's exemption judges `tests` in place of `args`: the area check (Dan, #4332: "Keep
-   * #2823's exemption").
+   * word, as every runner's does (#4332), since a test's own code can write any file, and every word
+   * `tests` holds: a file an output option names inside a word (`cov.xml` in
+   * `--cov-report=xml:cov.xml`) is in both. A guard that keeps #2823's exemption judges `tests` in
+   * place of `args`: the area check (Dan, #4332: "Keep #2823's exemption").
    */
   runs?: { what: string; script: string; path?: string; tool?: true; unknown?: true; why?: string; remedy?: string; args: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true }[]; tests?: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true }[]; env?: string[] }[]
   /**
