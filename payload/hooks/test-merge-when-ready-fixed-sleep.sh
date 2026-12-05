@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# No real sleep of a fixed length in the merge helper's suites or the libraries they source
+# (claude-config#4481).
+#
+# The helper's suites run it on an injected clock and an injected sleep (lib/merge-when-ready-harness.sh),
+# so a case never needs to wait for real. A stand in that sleeps for real, or a step queued for one of
+# the next few looks, decides the case by how fast the machine is that day: such a row can pass on a
+# Mac and fail on GitHub's runners, where a stand in runner finishes before the helper's first look.
+# A wait belongs on the condition it waits for (hang_wait, L290) or on the injected clock (L524).
+#
+# The files read are found from what the suites source, followed through the libraries those source
+# in turn, never from a list, so a library a suite starts sourcing is read on the day it does.
+set -uo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+pass=0
+fail=0
+check_eq(){ if [ "$3" = "$2" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); printf 'FAIL: %s\n  expected: %s\n  got:      %s\n' "$1" "$2" "$3"; fi; }
+
+# sourced_words <file>: the word after each . or source command outside a comment line, one a line.
+# The word ends at the first blank outside a $( ), so "$(cd "$(dirname "$0")" && pwd)/lib/x.sh" is
+# one word.
+sourced_words(){
+  awk '
+    /^[[:space:]]*#/ { next }
+    {
+      line = $0
+      while (match(line, /(^|[[:space:];&|!({])(\.|source)[[:space:]]+/)) {
+        rest = substr(line, RSTART + RLENGTH); depth = 0; word = ""
+        for (i = 1; i <= length(rest); i++) {
+          c = substr(rest, i, 1)
+          if (c == "(" && substr(rest, i - 1, 1) == "$") depth++
+          else if (c == ")" && depth > 0) depth--
+          else if (depth == 0 && (c ~ /[[:space:];&|]/ || c == ")")) break
+          word = word c
+        }
+        if (word != "") print word
+        line = substr(rest, i)
+      }
+    }' "$1"
+}
+
+# lib_name <word>: the last *.sh name in the word, or nothing.
+lib_name(){ printf '%s\n' "$1" | grep -oE '[A-Za-z0-9_.-]+\.sh' | sed -n '$p'; }
+
+# sourced_libs <hooks folder> <file>: the libraries the file sources, one path a line. A sourced word
+# names its file by its last *.sh name, written out ("$DIR/lib/x.sh", "${BASH_SOURCE[0]%y.sh}./x.sh")
+# or through a variable the same file sets to such a path (X_LIB="$DIR/lib/x.sh"; . "$X_LIB"). The
+# name is looked for in lib/, then beside the suites.
+sourced_libs(){
+  local hooks="$1" file="$2" word val name
+  sourced_words "$file" | while IFS= read -r word; do
+    word="${word//\"/}"
+    if [[ "$word" =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$ ]]; then
+      val="$(grep -E "^[[:space:]]*(export[[:space:]]+)?${BASH_REMATCH[1]}=" "$file" | sed -n 1p)"
+      word="${val#*=}"
+    fi
+    name="$(lib_name "$word")"
+    [ -n "$name" ] || continue
+    if [ -f "$hooks/lib/$name" ]; then printf '%s\n' "$hooks/lib/$name"
+    elif [ -f "$hooks/$name" ]; then printf '%s\n' "$hooks/$name"; fi
+  done
+}
+
+# scanned_files <hooks folder> <suite>...: the suites and every library they reach by sourcing, each
+# once, in the order first reached.
+scanned_files(){
+  local hooks="$1" seen="" queue f lib
+  shift
+  queue="$(printf '%s\n' "$@")"
+  while [ -n "$queue" ]; do
+    f="${queue%%$'\n'*}"
+    if [ "$f" = "$queue" ]; then queue=""; else queue="${queue#*$'\n'}"; fi
+    case $'\n'"$seen"$'\n' in *$'\n'"$f"$'\n'*) continue ;; esac
+    seen="$seen${seen:+$'\n'}$f"
+    for lib in $(sourced_libs "$hooks" "$f"); do queue="$queue${queue:+$'\n'}$lib"; done
+  done
+  printf '%s\n' "$seen"
+}
+
+# fixed_sleeps <file>...: each line, outside a comment line, that runs sleep for real with a length
+# written as a number, as <file>:<line>: <text>. A name that only ends in sleep (mwr_suite_sleep,
+# fake-sleep, "$SLEEP") is the injected one and not counted. A length taken from a variable is read as
+# the poll of a wait on a condition (hang_wait's, the deadline watchdog's) and not counted either, so
+# a fixed length hidden in a variable is the one spelling this does not see.
+fixed_sleeps(){
+  local f
+  for f in "$@"; do
+    awk -v f="$f" '
+      /^[[:space:]]*#/ { next }
+      /(^|[^A-Za-z0-9_$.\/-])sleep[[:space:]]+"?[0-9]/ { sub(/^[[:space:]]+/, ""); print f ":" FNR ": " $0 }' "$f"
+  done
+}
+
+# ---------------------------------------------------------------------------------------------------
+# The scan, on fixtures, before the tree is asked (L1). The word is assembled, so this file holds no
+# sleep of its own for any scan to find.
+# ---------------------------------------------------------------------------------------------------
+_S='sle''ep'
+FIX="$(mktemp -d "${TMPDIR:-/tmp}/mwr-fixed-sleep.XXXXXXXX")" || FIX=""
+case "${FIX%/}" in ''|/|"${HOME%/}") echo "refusing to run: throwaway directory came back as '$FIX'." >&2; exit 2 ;; esac
+trap 'rm -rf "$FIX"' EXIT
+mkdir -p "$FIX/hooks/lib"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf '. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/one.sh" || exit 1\n'
+  printf 'TWO_LIB="$DIR/lib/two.sh"\n. "$TWO_LIB"\n'
+  printf 'if ! . "$DIR/lib/hang-wait.sh"; then exit 1; fi\n'
+  printf '# a comment may say %s 5\n' "$_S"
+  printf 'printf %s > "$ST/runner-mode"\n' "$_S"
+  printf '"$SLEEP" 30\nmwr_suite_%s 30\nfake-%s 5\nAR_HELPER_SECRET_%s=true\n' "$_S" "$_S" "$(printf '%s' "$_S" | tr a-z A-Z)"
+  printf 'case "$mode" in\n  %s) hang_wait %s[ -e "$f" ]%s ;;\nesac\n' "$_S" "'" "'"
+} > "$FIX/hooks/test-fixture.sh"
+printf 'source "${BASH_SOURCE[0]%%one.sh}./three.sh"\n  slow) %s 2 ;;\n' "$_S" > "$FIX/hooks/lib/one.sh"
+printf 'x=1; %s "2"\nready && %s 0.5\nuntil [ -e "$f" ]; do %s "$poll"; done\n' "$_S" "$_S" "$_S" > "$FIX/hooks/lib/two.sh"
+printf 'echo three; %s 1s\n' "$_S" > "$FIX/hooks/lib/three.sh"
+printf 'hang_wait(){ until eval "$1"; do %s "$_hw_poll"; done; }\n' "$_S" > "$FIX/hooks/lib/hang-wait.sh"
+
+files="$(scanned_files "$FIX/hooks" "$FIX/hooks/test-fixture.sh")"
+check_eq "a suite's libraries are found written out, through a variable, and through the libraries they source" \
+  "$(printf '%s\n' test-fixture.sh lib/one.sh lib/two.sh lib/hang-wait.sh lib/three.sh)" \
+  "$(printf '%s\n' "$files" | sed "s|^$FIX/hooks/||")"
+# shellcheck disable=SC2046
+found="$(fixed_sleeps $(printf '%s\n' "$files") | sed "s|^$FIX/hooks/||")"
+check_eq "every fixed length is found, and a comment, a word, the injected sleep and a poll's interval are not" \
+  "$(printf '%s\n' "lib/one.sh:2: slow) $_S 2 ;;" "lib/two.sh:1: x=1; $_S \"2\"" "lib/two.sh:2: ready && $_S 0.5" "lib/three.sh:1: echo three; $_S 1s")" \
+  "$found"
+
+# ---------------------------------------------------------------------------------------------------
+# The merge helper's suites.
+# ---------------------------------------------------------------------------------------------------
+files="$(scanned_files "$DIR" "$DIR/test-merge-when-ready.sh" "$DIR/test-merge-when-ready-untested.sh")"
+# What was read, so a scan that reached nothing cannot pass for one that found nothing (L98).
+for want in test-merge-when-ready.sh test-merge-when-ready-untested.sh lib/merge-when-ready-harness.sh lib/merge-turn.sh lib/hang-wait.sh; do
+  case $'\n'"$files"$'\n' in *$'\n'"$DIR/$want"$'\n'*) got=read ;; *) got="not reached; read: $(printf '%s\n' "$files" | sed "s|^$DIR/||" | paste -sd ' ' -)" ;; esac
+  check_eq "the scan reads $want" read "$got"
+done
+# shellcheck disable=SC2046
+found="$(fixed_sleeps $(printf '%s\n' "$files") | sed "s|^$DIR/||")"
+check_eq "no real sleep of a fixed length in the merge helper's suites or what they source: wait on the condition with hang_wait from lib/hang-wait.sh, or through the injected sleep" "" "$found"
+
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
