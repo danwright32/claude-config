@@ -1021,6 +1021,22 @@ class TheMacsLedger(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(os.path.dirname(old))), [OTHER + ".jsonl", "not-a-run.jsonl"])
         self.assertEqual(self.judged()["ledger"]["other_runs"]["failure"], None, "a file that is no run's was read")
 
+    def test_a_record_another_monitor_removed_first_does_not_end_the_removal_of_the_rest(self):
+        old = [egress.ledger_path("20261022T23020%dZ-1111111-aaaaaa" % i) for i in (1, 2)]
+        for path in old:
+            egress.ledger_write(path, "beat-1", "fired")
+            os.utime(path, (self.clock.at - egress.LEDGER_KEPT_S - 60, self.clock.at - egress.LEDGER_KEPT_S - 60))
+        really_unlink = os.unlink
+
+        def unlink(path):
+            really_unlink(path)
+            if path == old[0]:  # gone as this monitor reached for it, as when two start together
+                raise FileNotFoundError(2, "No such file or directory", path)
+
+        with mock.patch.object(egress.os, "unlink", unlink):
+            self.m._prune_ledgers()
+        self.assertEqual([p for p in old if os.path.exists(p)], [])
+
     def test_this_runs_own_record_that_cannot_be_read_back_is_unmeasured(self):
         # A time no clock gave: nothing may wait on it, and nothing in the file can be trusted.
         os.makedirs(os.path.dirname(self.m.ledger))

@@ -654,8 +654,9 @@ class Monitor:
 
     def _beat(self):
         """Have the beat program make one test connection. It is recorded as made BEFORE the program
-        is told, so its report can never arrive ahead of the record. Raises Unavailable, with nothing
-        left recorded, when the connection was not made."""
+        is told, so its report can never arrive ahead of the record. Raises Unavailable when the
+        connection was not made: its record is then taken out of this monitor's own count, and the
+        ledger says it failed, since the other runs must still count an attempt that may have connected."""
         with self.beat_lock:
             proc = self.beat_proc
             if proc is None:
@@ -798,16 +799,25 @@ class Monitor:
     def _prune_ledgers(self):
         """Remove the file of every run whose last line is older than LEDGER_KEPT_S, which no run still
         measuring can need: a run's file is written for as long as it measures. Never raises."""
-        folder = os.path.dirname(self.ledger)
         try:
-            for _, path in ledger_files(folder):
+            files = ledger_files(os.path.dirname(self.ledger))
+        except FileNotFoundError:
+            return  # no run has written here yet
+        except OSError as e:
+            files, failed = [], e
+        else:
+            failed = None
+        for _, path in files:
+            try:
                 if os.path.getmtime(path) < self.clock() - LEDGER_KEPT_S:
                     os.unlink(path)
-        except FileNotFoundError:
-            pass  # no run has written here yet, or another monitor removed the same file first
-        except OSError as e:
+            except FileNotFoundError:
+                continue  # another monitor removed the same file first
+            except OSError as e:
+                failed = e
+        if failed is not None:
             try:
-                self._event({"event": "ledger-prune-failed", "at": v.utc_now(), "why": str(e)})
+                self._event({"event": "ledger-prune-failed", "at": v.utc_now(), "why": str(failed)})
             except OSError:
                 pass
 
