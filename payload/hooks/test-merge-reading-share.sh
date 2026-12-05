@@ -255,6 +255,13 @@ rm -f "$SHARE/$name"; printf '%s' "$LIVE" > "$SHARE/$name.claim"; : > "$WORK/wal
 got="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'mt__share_pause() { echo pause >> "$WORK/pauses"; [ "$(grep -c pause "$WORK/pauses")" -lt 3 ] || cp "$WORK/held.rec" "$SHARE/$name"; }')"
 if [ "$(walks)" = 0 ] && [ "$(pauses)" = 3 ] && holds "$got" "0|script|" && holds "$got" "ship.sh"; then pass
 else fail "a reader whose record arrives while it is waited for: the record was not taken without a walk: $got, $(walks) walks, $(pauses) waits"; fi
+# The reader alive, letting go of its claim on the second wait with no record left: read alone then,
+# with the wait not run out.
+rm -f "$SHARE/$name"; printf '%s' "$LIVE" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
+got="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'mt__share_pause() { echo pause >> "$WORK/pauses"; [ "$(grep -c pause "$WORK/pauses")" -lt 2 ] || rm -f "$SHARE/$name.claim"; }')"
+if [ "$(walks)" = 1 ] && [ "$(pauses)" = 2 ] && holds "$got" "0|script|"; then pass
+else fail "a reader that let go of its claim with no record: the script was not read alone as soon as it did: $got, $(walks) walks, $(pauses) waits"; fi
+if [ -f "$SHARE/$name" ]; then pass; else fail "a gate that read alone after a claim was let go left no record for the gates after it"; fi
 # A claim that names no process: read alone at once.
 for claim in '' 'x' '0' '-1' '1 2'; do
   rm -f "$SHARE/$name"; printf '%s' "$claim" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"

@@ -2294,9 +2294,16 @@ sys.stdout.write("".join("\x1dunread\x1f" + kind + "\x1f" + clean(what) + "\x1f\
 # hands no payload, or one naming no call, shares nothing and reads as it always did.
 #
 # THE GATES OF ONE CALL START TOGETHER, so the first to ask claims the reading and the others wait
-# for its record: for as long as the claiming process lives, and no longer than the two bounds
-# below. A gate whose wait ends without a record walks for itself, so a claim left by a gate that
-# died costs the others one look.
+# for its record: for as long as the claiming process lives and holds its claim, and no longer than
+# the two bounds below. A gate whose wait ends without a record walks for itself, so a claim left
+# by a gate that died costs the others one look.
+#
+# THE WAIT IS CHARGED TO THE WAITING GATE'S OWN CLOCK, which its time for reading GitHub is counted
+# on as well. A wait for a gate that is reading stands in for this gate's own walk of the same
+# script files, which is charged to that clock too and takes at least as long, so it takes from the
+# gate nothing the walk would not have. Only a wait that ends with no record is time the walk would
+# not have cost: one for a claim that was let go ends at once, which leaves a claim whose process
+# lives and is not the reader, and the bounds below are for that.
 MT_CALL_PAYLOAD=""
 MT__SHARE_DIR=""; MT__SHARE_KEY=""; MT__SHARE_MINE=0; MT__SHARE_RC=1; MT__SHARE_SAID=""
 # A gate stops waiting once its pauses come to MT__SHARE_WAIT_TENTHS tenths of a second, or once
@@ -2369,6 +2376,8 @@ mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
     if [ "$waited" -lt 10 ]; then tick=1; elif [ "$waited" -lt 50 ]; then tick=3; else tick=9; fi
     mt__share_pause "$tick"; waited=$((waited + tick))
     [ ! -f "$MT__SHARE_DIR/$key" ] || break
+    # A claim let go is a reading that ended: its record is there by now, or none is coming.
+    [ -f "$MT__SHARE_DIR/$key.claim" ] || break
   done
   # Looked for once more whatever ended the wait: a gate may write its record and be gone between
   # two looks.

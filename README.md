@@ -3026,10 +3026,12 @@ The merge gates of one tool call read its script files once between them
 (claude-config#4337). Each gate is a process of its own, and each used to walk every command of
 every script the call runs. Now the first gate to ask claims the reading, walks, and leaves its
 answer as a record in `~/.claude/state/merge-readings`; the gates beside it wait for that record
-for as long as the claiming process lives, and until the waiting gate has itself run 20 seconds,
-which a row of the suite holds ten seconds under the shortest time a merge gate is registered
-with, and take it. A gate whose wait ends
-with no record walks for itself, so no gate ever passes a command for the want of one. The folder
+for as long as the claiming process lives and holds its claim, and until the waiting gate has
+itself run 20 seconds, which a row of the suite holds ten seconds under the shortest time a merge
+gate is registered with, and take it. The wait is counted on the waiting gate's own clock, as its
+time for reading GitHub is: it stands in for that gate's own walk of the same files, which is
+counted there too and takes at least as long. A gate whose wait ends with no record walks for
+itself, so no gate ever passes a command for the want of one. The folder
 is made for its owner alone (0700), and one that is a link, another user's, or open to anybody else
 is not used: every gate then reads alone, as before. A record is filed under a SHA-256 of the tool
 call's id, the reader's library folder and every program in it, the session's folder, the command,
@@ -3042,9 +3044,10 @@ under another name and moved into place, and each write takes away what is older
 and all but the newest 256. A payload that names no tool call shares nothing.
 `lib/merge-reading-share.py` keeps the records and `test-merge-reading-share.sh` holds the cases.
 Measured on 2026-12-05, on one command that runs `test-scanners-before-push.sh` (3,084 lines) through
-the merge gates started together, five samples each with a load average between 8 and 16: a median
-of 79.9 processor seconds before and 13.3 after. The push gates read their scripts apart from this
-and are not changed.
+the merge gates started together, five samples each with a load average between 9 and 21: a median
+of 76.3 processor seconds before and 13.8 after, and the last gate answering after 6.4 to 7.6
+seconds where the first used to answer after 11.2 to 12.6. The push gates read their scripts apart
+from this and are not changed.
 
 A push that lands another branch on the default branch is read as well (claude-config#3772): `git
 push origin HEAD:main` from a branch puts its commits on main as merging its pull request would,
