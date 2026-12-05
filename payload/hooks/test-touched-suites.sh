@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Tests for lib/touched-suites.sh, the one reading of which suites a change touches (claude-config#4432).
+#
+# The merge helper picks the suites the checks left untested that a pull request touches (#3312), and
+# claude-sync's receive picks the installed suites the files a pull wrote touch. Both read the same
+# rule from this library, so the two can never decide differently about one change (L370).
+#
+# This suite holds the rule itself on small trees: a suite whose own file changed, a suite naming a
+# changed file by the shortest end of its path no other file has, a name followed by more of a name
+# is not a mention, a deleted file named against the tree it was deleted from, and a file no suite
+# can name alone (its whole path ends another's, or it is not in the tree at all) said, never passed
+# over.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+pass=0; fail=0
+check(){   # $1 = name  $2 = a command string that succeeds when the check holds  [$3 = output to show]
+  if eval "$2"; then pass=$((pass + 1)); else
+    fail=$((fail + 1)); echo "FAIL: $1"
+    [ -n "${3:-}" ] && printf '%s\n' "$3" | sed -n '1,30p' | sed 's/^/    /'
+  fi
+  return 0
+}
+
+. "$DIR/lib/touched-suites.sh" 2>/dev/null || true
+if ! command -v touched_suites_pick >/dev/null 2>&1; then
+  echo "FAIL: lib/touched-suites.sh is missing or defines no touched_suites_pick"
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/touched-suites.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+# A tree of eight files. Three suites: one names lib/a.sh by its key, one names b.sh where only
+# b-two.sh follows it (not a mention), one names nothing.
+P="$WORK/one"; mkdir -p "$P/root/hooks/lib" "$P/root/tools"
+printf '%s\n' hooks/lib/a.sh hooks/b.sh hooks/b-two.sh hooks/test-one.sh hooks/test-two.sh hooks/test-three.sh \
+  hooks/DESIGN.md DESIGN.md > "$P/tree"
+printf '#!/usr/bin/env bash\n. "$HERE/lib/a.sh"\n' > "$P/root/hooks/test-one.sh"
+printf '#!/usr/bin/env bash\nbash "$HERE/b-two.sh"\n' > "$P/root/hooks/test-two.sh"
+printf '#!/usr/bin/env bash\necho nothing\n' > "$P/root/hooks/test-three.sh"
+printf '%s\n' hooks/test-one.sh hooks/test-two.sh hooks/test-three.sh > "$P/paths"
+
+# 1. a changed library is named by its key, and a name running on is not a mention
+printf '%s\n' hooks/lib/a.sh hooks/b.sh > "$P/changed"; : > "$P/deleted"
+touched_suites_pick "$P" "$P/root" "this pull"; rc=$?
+check "the pick succeeds on a tree it can read" "[ $rc -eq 0 ]"
+check "the suite naming a changed file by its key is chosen, saying which file" \
+  "grep -qxF \"\$(printf 'hooks/test-one.sh\tnames hooks/lib/a.sh')\" '$P/chosen'" "$(cat "$P/chosen" 2>&1)"
+check "a suite naming b-two.sh is not taken for naming b.sh" "! grep -q '^hooks/test-two.sh' '$P/chosen'" "$(cat "$P/chosen" 2>&1)"
+check "a suite naming nothing changed is not chosen" "! grep -q '^hooks/test-three.sh' '$P/chosen'"
+check "nothing is said to be unnameable when every changed file has a key" "[ ! -s '$P/cannot' ]" "$(cat "$P/cannot" 2>&1)"
+
+# 2. a suite whose own file changed is chosen for that, in the words of the caller
+printf '%s\n' hooks/test-three.sh > "$P/changed"
+touched_suites_pick "$P" "$P/root" "this pull"
+check "a suite whose own file changed is chosen, as changed by the caller's change" \
+  "grep -qxF \"\$(printf 'hooks/test-three.sh\tchanged by this pull')\" '$P/chosen'" "$(cat "$P/chosen" 2>&1)"
+
+# 3. a file whose whole path ends another's has no key, and is said
+printf '%s\n' DESIGN.md > "$P/changed"
+touched_suites_pick "$P" "$P/root" "this pull"
+check "a file whose whole path ends another's is listed as one no suite can name" \
+  "grep -q '^DESIGN.md' '$P/cannot'" "$(cat "$P/cannot" 2>&1)"
+
+# 4. a file that is not in the tree at all has no key either, even when its end matches one file
+printf '%s\n' settings.json > "$P/changed"
+printf '%s\n' hooks/lib/settings.json >> "$P/tree"
+touched_suites_pick "$P" "$P/root" "this pull"
+check "a changed file missing from the tree is listed as one no suite can name" \
+  "grep -q '^settings.json' '$P/cannot'" "$(cat "$P/cannot" 2>&1)"
+
+# 5. a deleted file is named against the tree it was deleted from
+: > "$P/changed"; printf '%s\n' hooks/lib/gone.sh > "$P/deleted"
+cp "$P/tree" "$P/tree.base"; printf '%s\n' hooks/lib/gone.sh >> "$P/tree.base"
+printf '#!/usr/bin/env bash\n. "$HERE/lib/gone.sh"\n' > "$P/root/hooks/test-three.sh"
+touched_suites_pick "$P" "$P/root" "this pull"
+check "a suite naming a deleted file is chosen, saying the caller's change deletes it" \
+  "grep -qxF \"\$(printf 'hooks/test-three.sh\tnames hooks/lib/gone.sh, which this pull deletes')\" '$P/chosen'" "$(cat "$P/chosen" 2>&1)"
+
+# 6. the merge helper reads its picking from this library, never a copy of its own
+check "lib/merge-when-ready.sh sources this library" \
+  "grep -q 'touched-suites.sh' '$DIR/lib/merge-when-ready.sh'"
+check "and holds no copy of the key reading (ut_keys)" \
+  "! grep -q '^ut_keys()' '$DIR/lib/merge-when-ready.sh'"
+
+echo ""
+echo "PASS=$pass FAIL=$fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
