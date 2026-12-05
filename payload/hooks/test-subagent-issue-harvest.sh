@@ -1896,8 +1896,9 @@ PENDING_AFTER="$(grep -l . "$CLAUDE_ISSUE_SPOOL_DIR"/*.jsonl 2>/dev/null | grep 
 # A spool a review cannot drain (claude-config#241).
 # ---------------------------------------------------------------------------
 # One spool was measured holding 219 pending findings, of which the review carried four and a line
-# saying "and 215 more findings not shown here". The clear that follows the picker files ALL of
-# them, so everything past the first few was archived unread, silently. The 8,000 character cap
+# saying "and 215 more findings not shown here". The clear that followed the picker then filed ALL
+# of them, so everything past the first few was archived unread (since #4323 it files only what was
+# shown, and the rest stay pending). The 8,000 character cap
 # came from when the list went into the MESSAGE; since claude-config#243 it goes to a file the
 # reader opens, so the reason for the small number went away and the number stayed.
 reset_spool

@@ -1714,7 +1714,7 @@ CLEAR_UNREACHED
     # it is somebody else's. What is true is that nothing the review read was still here for this
     # session to file, most often because an earlier clear already filed it, and that the rest is
     # waiting for a review that has not happened yet. Nothing needs running (L111).
-    echo "issue-spool: nothing that review read was still pending for this session to file under the key(s) this project reads (${keys:-none}), so nothing was filed; an earlier clear most likely filed it already. What is under those key(s) now is described above and needs nothing run."
+    echo "issue-spool: nothing that review showed was still pending for this session to file under the key(s) this project reads (${keys:-none}), so nothing was filed; an earlier clear most likely filed it already. What is under those key(s) now is described above and needs nothing run."
   elif [ "$total" -eq 0 ] && [ "$rc" -eq 0 ] && [ "$left_total" -gt 0 ]; then
     # DISTINCT from "nothing was pending" (claude-config#322). Both used to read identically, and
     # the second told the reader to run the line the findings file names, which is exactly the line
