@@ -39,10 +39,10 @@ only @NAME) is replaced by the file it names, which is how the lessons core arri
 An item is a bullet with the lines indented under it, or a paragraph. It is named by the words it
 opens with, after any list marker and bold marker.
 
-WHAT IS CARRIED FROM THE AGENT RULES. Each section named in AGENT_RULES_SECTIONS is written out
+WHAT IS CARRIED FROM THE AGENT RULES. Each section the type's entry in TYPES names is written out
 whole from agent-rules.md, after the head and above the mark, so the mark's words about the global
 rules stay true. Its home is that file because the orchestrate skill sends every agent there,
-reviewers included, and a builder of this type needs it even from a brief that does not. A named
+reviewers included, and an agent of the type needs it even from a brief that does not. A named
 section missing from the file, or there twice, stops the render with exit 2, and the previous
 prompt is kept.
 
@@ -95,7 +95,6 @@ TYPES = {
         "sections": ("Scope", "Reading code", "Git settings that name a program", "Never do these yourself", "Tools", "Your report"),
     },
 }
-MARK = TYPES["builder"]["mark"]
 AGENT_RULES_SECTIONS = TYPES["builder"]["sections"]
 
 
@@ -312,15 +311,15 @@ def build(rules_dir, head_path, table_path, agent_rules_path, kind="builder"):
     parts = [head.rstrip("\n")] + carried + [TYPES[kind]["mark"].rstrip("\n")]
     whole = {heading: len("\n".join(lines).strip("\n")) for heading, lines in sections}
     imports, text, before, left = 0, [], len(parts), []
-    for kind, value in top + [("end", "")]:
-        if kind == "text":
+    for entry, value in top + [("end", "")]:
+        if entry == "text":
             text.append(value)
             continue
         words = "\n".join(text).strip("\n")
         if words:
             parts.append(words)
         text = []
-        if kind == "import":
+        if entry == "import":
             if "/" in value or value.startswith("."):
                 raise CannotRender("%s imports %s, and only a file beside it is written out" % (rules_path, value))
             body = read(os.path.join(rules_dir, value), "the imported file").strip("\n")

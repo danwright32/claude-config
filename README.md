@@ -10871,7 +10871,7 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   delete the copy from a Mac because the payload does not hold it. That copy carries every file
   the Mac's rules import as a top line of their own and every section the table below does not
   name, so it can hold text only that Mac has. `WRITTEN_HERE` in `claude-sync`
-  holds the one path, `agents/builder.md`, and every reading of the mirrored trees leaves it out:
+  holds `agents/builder.md` (and `agents/reader.md`, below), and every reading of the mirrored trees leaves them out:
   the send, the apply, the comparisons either makes first, `status`, and the test for whether a
   tree holds anything to carry, so an agents folder holding only this file still reads as a fresh
   Mac's empty one. The entry names its tree, so it reaches no other file. It protects the copy in
@@ -10889,8 +10889,10 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   writes it with `--type reader`, from `reader-type-head.md` and `reader-type-rules.tsv`, and the
   sync writes it to `~/.claude/agents/reader.md` beside the builder, the second `WRITTEN_HERE`
   entry, each type on its own so one failing render leaves the other as it is. A reader has no
-  editing tool and no connected server, changes nothing in any repository, and carries every
-  section of `agent-rules.md` but Building, so a review brief need not send it there. Its table
+  connected server and no tool that edits a file in place (no Edit or NotebookEdit). It keeps
+  `Write`, for its own notes, and `Bash`, either of which could change a repository, so "changes
+  nothing in any repository" is an instruction in its head that nothing enforces yet. It carries
+  every section of `agent-rules.md` but Building, so a review brief need not send it there. Its table
   can also leave out a file `CLAUDE.md` imports (`leave-import`, a name ending in `*` being a
   prefix that is silent when it matches nothing, since which lessons files are imported depends
   on the Mac); it leaves out the lessons core, and its head sends it to the section files on disk

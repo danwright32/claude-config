@@ -75,7 +75,7 @@ _tmp="${TMPDIR:-/tmp}"
 WORK="$(mktemp -d "${_tmp%/}/builder-type-install.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
-# ---------------------------------------------------------------- 1. the one entry
+# ---------------------------------------------------------------- 1. the two entries
 WRITTEN_HERE=()
 eval "$(grep -E '^WRITTEN_HERE=\(' "$SCRIPT")"
 check "the script's WRITTEN_HERE could be read" [ "${#WRITTEN_HERE[@]}" -gt 0 ]

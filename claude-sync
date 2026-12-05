@@ -489,16 +489,16 @@ unset _mv
 # engine only writes one where none exists and leaves an existing one alone, so it is source.
 
 # A FILE EACH MAC WRITES FOR ITSELF INSIDE A MIRRORED TREE (claude-config#3389). "<tree>/<path>",
-# relative to ~/.claude. The builder agent type is rendered on each Mac from that Mac's own
+# relative to ~/.claude. The builder and reader agent types are rendered on each Mac from that Mac's own
 # installed rules (write_agent_types), by Dan's decision of 2026-11-25 ("Each Mac writes its own
 # (Recommended)"), and Claude Code reads agent types only from the agents folder, which is mirrored
-# with --delete in both directions. So the one written file is left out of every reading of that
+# with --delete in both directions. So each written file is left out of every reading of that
 # tree, on BOTH sides (L390, L625):
 #   a send never copies it into the payload, so the copy in a Mac's config folder is never
 #   published. The render carries every file that Mac's rules import as a top line of their own
 #   and every section the renderer's table does not name, so it can hold text only that Mac has,
 #   and the repository is public. This list does nothing for a copy already lying at
-#   payload/agents/builder.md in a clone: a send stages the whole payload, that copy included;
+#   payload/agents/builder.md or payload/agents/reader.md in a clone: a send stages the whole payload, that copy included;
 #   an apply never deletes it, though the payload does not hold it. The protection is this list,
 #   read on the receiving Mac, never something derived from what the payload carries;
 #   and it is not content a tree holds (tree_holds_files), so an agents folder holding only this
