@@ -12682,7 +12682,12 @@ since #1158 a checkout or restore of a `.tsx` or `.jsx` file is judged by the li
 with `git cat-file blob` from where git puts the file back, by the same rule as an Edit and one run
 of changed lines at a time, so undoing an edit the guard let through passes; since #2704 a file a
 merge left unmerged, which has no copy in the index, is read from this branch's side of the merge
-and judged against that side rather than the conflict on disk; since #2777 one run first on its line
+and judged against that side rather than the conflict on disk, and since #3920 so is an Edit,
+MultiEdit or Write of a file holding a merge's conflict markers, a mod's `.ts` hook file included,
+with the mod's other hook files in conflict read from that side too, so a resolution that draws
+nothing new passes and one that brings in a look this branch lacks is still asked about, never
+during a rebase, and with the refusal saying why wherever that side cannot be read; since #2777
+one run first on its line
 is measured the same way, since nothing after it can change what it puts back, and since #2830 one
 chained, piped, backgrounded or paired with another is too, wherever every command before or beside
 it only reads (cat, grep, git status, git log) or is another restore of named paths; one git cannot
