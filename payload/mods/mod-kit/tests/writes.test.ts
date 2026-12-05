@@ -908,6 +908,25 @@ describe('writes: a module run with python -m and a tool run through npx (#1682)
     for (const command of ['npx prettier', 'npx prettier --check src', 'npx eslint src'])
       expect({ command, runs: runs(command) }).toEqual({ command, runs: [] })
   })
+  // Dan, #4332, 2026-12-04: "1.1 Fix in #4332". With an edit flag such a tool rewrites the files it
+  // finds by itself, or writes a config, so with nothing after it, it is a run handed none.
+  test('prettier or eslint with an edit flag and nothing after it is a run handed none (#4332)', () => {
+    for (const [command, what, tool] of [
+      ['npx eslint --fix', 'a tool run through npx', 'eslint'],
+      ['npx eslint --init', 'a tool run through npx', 'eslint'],
+      ['npx prettier --write', 'a tool run through npx', 'prettier'],
+      ['npx prettier -w', 'a tool run through npx', 'prettier'],
+      ['npx prettier -lw', 'a tool run through npx', 'prettier'],
+      ['npx eslint@9 --fix', 'a tool run through npx', 'eslint@9'],
+      ['bunx eslint --fix', 'a tool run through bunx', 'eslint'],
+      ['pnpm exec eslint --fix', 'a tool run through pnpm', 'eslint'],
+      ['pnpm dlx prettier --write', 'a tool run through pnpm', 'prettier'],
+    ] as [string, string, string][])
+      expect({ command, runs: runs(command).map(r => [r.what, r.script, r.args, r.unknown]) }).toEqual({ command, runs: [[what, tool, [], undefined]] })
+    // With no edit flag it still only prints, whatever else it is told.
+    for (const command of ['npx prettier', 'npx prettier --check', 'npx prettier -c', 'npx prettier -l', 'npx eslint', 'npx eslint --fix-dry-run', 'npx eslint --quiet', 'bunx prettier --check', 'pnpm exec eslint'])
+      expect({ command, runs: runs(command) }).toEqual({ command, runs: [] })
+  })
 })
 
 // #1726: an option written with a space gave its value to `runs` as a file the run may write, so the
@@ -1223,13 +1242,17 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
     for (const runner of ['./gen.sh', '. ./gen.sh', 'deno fmt', 'npx vitest'])
       expect({ runner, kept: moveKept(`${MOVED} && ${runner}`) }).toEqual({ runner, kept: false })
   })
-  test('every runner on the one list, its example handed a file, is read as a run whose writes are not known', () => {
-    const quiet = Object.entries(RUNNERS).filter(([, r]) => {
-      const w = read(`${r.example} app/page.tsx`)
-      const unread = pipeline(`${r.example} app/page.tsx`).some(c => c.unread !== undefined)
+  test('every runner on the one list, each example handed a file or nothing, is read as a run whose writes are not known', () => {
+    const examples = Object.entries(RUNNERS).flatMap(([name, r]) => [r.example, ...(r.more ?? [])].map(example => [name, example] as const))
+    const quiet = [' app/page.tsx', ''].flatMap(after => examples.filter(([, example]) => {
+      const w = read(`${example}${after}`)
+      const unread = pipeline(`${example}${after}`).some(c => c.unread !== undefined)
       return !(w.runs ?? []).length && !w.unnamed.length && !unread
-    })
-    expect(quiet.map(([name, r]) => `${name}: ${r.example}`)).toEqual([])
+    }).map(([name, example]) => `${name}: ${example}${after}`))
+    expect(quiet).toEqual([])
+    // The tools whose own flags say when they edit are among the examples, each with an edit flag.
+    for (const tool of ['eslint --fix', 'eslint --init', 'prettier --write', 'prettier -w'])
+      expect({ tool, shown: examples.some(([, example]) => example.endsWith(` ${tool}`)) }).toEqual({ tool, shown: true })
     expect(Object.keys(RUNNERS).length).toBeGreaterThanOrEqual(40)
     for (const [name, r] of Object.entries(RUNNERS)) expect([name, r.why.trim().length >= 10, r.starts.length > 0]).toEqual([name, true, true])
   })
@@ -1242,8 +1265,8 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
     }
   })
   test("every runner's example is read as the runner it is, never as a program the reader does not know", () => {
-    const unknown = Object.entries(RUNNERS).filter(([, r]) => runs(`${r.example} app/page.tsx`).some(x => x.unknown))
-    expect(unknown.map(([name, r]) => `${name}: ${r.example}`)).toEqual([])
+    const unknown = Object.entries(RUNNERS).flatMap(([name, r]) => [r.example, ...(r.more ?? [])].filter(example => runs(`${example} app/page.tsx`).some(x => x.unknown)).map(example => `${name}: ${example}`))
+    expect(unknown).toEqual([])
   })
 })
 
@@ -1334,7 +1357,9 @@ describe("writes: an unquoted variable's value is split into words as the shell 
   test('under zsh, or a shell not known, an unquoted value is kept whole, as before', () => {
     for (const shell of ['/bin/zsh', undefined]) {
       expect(handed('F="a.ts b.ts"; python3 gen.py $F', shell)).toEqual([[`${CWD}/a.ts b.ts`]])
-      expect(handed('F="--write src"; npx prettier --check $F', shell)).toEqual([])
+      // Kept whole it hands on no file, and a value with a space may hold an edit flag, so the tool
+      // is a run handed none (#4332).
+      expect(handed('F="--write src"; npx prettier --check $F', shell)).toEqual([[]])
     }
   })
   test('a script given to a shell is split as that shell splits, whatever runs the line', () => {

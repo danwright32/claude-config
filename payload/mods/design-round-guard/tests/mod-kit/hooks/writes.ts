@@ -34,7 +34,8 @@ import { isDevice } from './inputs.ts'
 // since #4332 a file run with . or source, an awk or sed program file, what deno runs (its inline
 // code too), a tool bunx or pnpm runs and a test runner typed as its own program. Each of them is a
 // run even handed no word (`./gen.sh`, `. ./gen.sh`, `deno fmt`), with `args` empty: what it starts
-// writes what it likes either way (#4332). Still unread: a file a run writes that no
+// writes what it likes either way (#4332); prettier or eslint run as a tool is one only when handed
+// a word or an edit flag (TOOL_EDITS). Still unread: a file a run writes that no
 // argument names (a path in its own text), what is under a folder it is handed (`npx codemod app/`,
 // given as the folder alone), npx's -c command line, and a tool run through yarn dlx, npm exec, uv
 // run or uvx, read as a program the reader does not know.
@@ -818,7 +819,9 @@ type Starts = 'a script file' | 'a sourced script file' | 'a module' | 'a progra
 // `within`, an output option whose value holds its file after a prefix (pytest's --cov-report=xml:c.xml),
 // and gives none where the prefix is missing (--cov-report=html).
 type Flags = { edits: ReadonlySet<string>; outputs: ReadonlySet<string>; within?: ReadonlyMap<string, RegExp> }
-type Runner = { starts: readonly Starts[]; example: string; why: string; flags?: Flags }
+// `more` holds further examples, each read by the same checks as `example`: a tool whose own flags say
+// when it edits (TOOL_EDITS) is a run handed nothing only with an edit flag, so each is shown here.
+type Runner = { starts: readonly Starts[]; example: string; more?: readonly string[]; why: string; flags?: Flags }
 const shellRunner = (name: string): Runner => ({ starts: ['a script file'], example: `${name} gen.sh`, why: `${name} runs the script file it is given; its -c text is read as the commands it runs` })
 const wrapper = (example: string, why: string): Runner => ({ starts: ['the command after it'], example, why })
 const testRun = (example: string, why: string, edits: readonly string[], outputs: readonly string[], within: Readonly<Record<string, RegExp>> = {}): Runner => ({ starts: ['a test runner'], example, why, flags: { edits: new Set(edits), outputs: new Set([...outputs, ...Object.keys(within)]), within: new Map(Object.entries(within)) } })
@@ -846,8 +849,8 @@ export const RUNNERS: Readonly<Record<string, Runner>> = {
   // Its --coverage=<folder> writes a folder of its own, never a test it is handed.
   'deno test': testRun('deno test', 'deno\'s test runner runs each test file it finds under what it is handed; with -u or --update after -- it rewrites their snapshots', ['-u', '--update'], ['--junit-path']),
   deno: { starts: ['a script file', 'a tool', 'inline code'], example: 'deno run gen.ts', why: 'deno runs a script file (run, serve, or the file alone), its eval code, which no judge here reads, and its other commands (fmt, task) run code or change files as they see fit' },
-  bunx: { starts: ['a tool'], example: 'bunx tsx gen.ts', why: 'bunx runs a package\'s tool, as npx does, whose code is not read here' },
-  pnpm: { starts: ['a tool'], example: 'pnpm exec tsx gen.ts', why: 'pnpm runs a package\'s tool with exec or dlx, or a test runner by its name (pnpm vitest); its other commands are read as a program the reader does not know' },
+  bunx: { starts: ['a tool'], example: 'bunx tsx gen.ts', more: ['bunx eslint --fix'], why:'bunx runs a package\'s tool, as npx does, whose code is not read here' },
+  pnpm: { starts: ['a tool'], example: 'pnpm exec tsx gen.ts', more: ['pnpm exec eslint --fix', 'pnpm dlx prettier --write'], why:'pnpm runs a package\'s tool with exec or dlx, or a test runner by its name (pnpm vitest); its other commands are read as a program the reader does not know' },
   ruby: { starts: ['a script file'], example: 'ruby gen.rb', why: 'ruby runs the script file it is given' },
   perl: { starts: ['a script file'], example: 'perl gen.pl', why: 'perl runs the script file it is given' },
   osascript: { starts: ['a script file'], example: 'osascript gen.scpt', why: 'osascript runs the AppleScript or JavaScript file it is given' },
@@ -857,7 +860,7 @@ export const RUNNERS: Readonly<Record<string, Runner>> = {
   nawk: { starts: ['a program file'], example: 'nawk -f gen.awk', why: 'another awk, whose program file can write and run as awk can' },
   sed: { starts: ['a program file'], example: 'sed -f fix.sed', why: 'a sed program can write a file (its w command); with -f it is in a file' },
   gsed: { starts: ['a program file'], example: 'gsed -f fix.sed', why: 'GNU sed, whose program file can also run a command (its e command)' },
-  npx: { starts: ['a tool'], example: 'npx tsx gen.ts', why: 'npx runs a package\'s tool, whose code is not read here' },
+  npx: { starts: ['a tool'], example: 'npx tsx gen.ts', more: ['npx eslint --fix', 'npx eslint --init', 'npx prettier --write', 'npx prettier -w'], why:'npx runs a package\'s tool, whose code is not read here' },
   // Quoted: the Slack drafts gate reads a bare eval in code as code that runs, and would refuse every
   // script that imports this file.
   'eval': { starts: ['text'], example: 'eval "$STEP"', why: 'runs its words as a command line, read as one where they can be and marked unread where not' },
@@ -1200,13 +1203,17 @@ const toolArgs = (name: string, args: readonly string[]): string[] => {
   const modes = TOOL_EDITS.get(tool)
   return modes ? byFlags(modes, args, TOOL_READS.get(tool)) : scriptArgs(args, TOOL_READS.get(tool))
 }
+// Whether a tool's words hold an edit flag, written alone, with a value (--write=true), or in a
+// cluster of short flags (-uw), or a word that may become one.
+const mayEdit = (modes: Flags, args: readonly string[]): boolean => {
+  const short = [...modes.edits].filter(e => /^-[A-Za-z]$/.test(e)).map(e => e.slice(1))
+  const edits = (a: string) => modes.edits.has(a.split('=')[0] as string) || (/^-[A-Za-z]{2,}$/.test(a) && short.some(l => a.includes(l)))
+  return args.some(a => edits(a) || mayHoldFlag(a))
+}
 // The words a tool changes by its flags alone: its output options' values, or with an edit flag, or a
 // word that may become one, every word but the values it only reads (`reads`).
 const byFlags = (modes: Flags, args: readonly string[], reads: ReadonlySet<string> | undefined): string[] => {
-  const short = [...modes.edits].filter(e => /^-[A-Za-z]$/.test(e)).map(e => e.slice(1))
-  // An edit flag, written alone, with a value (--write=true), or in a cluster of short flags (-uw).
-  const edits = (a: string) => modes.edits.has(a.split('=')[0] as string) || (/^-[A-Za-z]{2,}$/.test(a) && short.some(l => a.includes(l)))
-  if (args.some(a => edits(a) || mayHoldFlag(a))) return scriptArgs(args, reads)
+  if (mayEdit(modes, args)) return scriptArgs(args, reads)
   const out: string[] = []
   // The file an output option's value names: the value, or for one whose file sits within it, what
   // follows its prefix, and none without one.
@@ -2085,7 +2092,8 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     // flags alone say it changes (#2823). Each of these, and a script file, is a run even handed no
     // word (Dan, #4332: "Fix it in #4332"): what it starts writes what it likes either way. The one
     // exception is a tool whose own flags say it changes nothing it is handed (TOOL_EDITS, #1827):
-    // prettier or eslint with no edit flag only prints, so it is no run, as before.
+    // prettier or eslint with no edit flag only prints, so it is no run, as before. With one
+    // (`npx eslint --fix`) it rewrites the files it finds by itself, so it is a run handed none.
     const pyModule = startsAs(args[0], 'a module') ? readProgram(args, undefined).module : undefined
     const tool = runner ?? pyModule ?? (deno ? ('tool' in deno ? { name: deno.tool, args: deno.args } : undefined) : kind === undefined ? toolRunOf(name, args) : undefined)
     if (tool) {
@@ -2099,7 +2107,8 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
         : named === 'deno eval' ? 'inline code deno runs'
         : deno ? 'a tool deno runs'
         : `a tool run through ${name}`
-      if (handed.length || !TOOL_EDITS.has(named)) runs.push({ what, script: tool.name, tool: true, args: handed, ...tests, ...ranWith })
+      const modes = TOOL_EDITS.get(named)
+      if (handed.length || !modes || mayEdit(modes, words)) runs.push({ what, script: tool.name, tool: true, args: handed, ...tests, ...ranWith })
     }
     // #3478: a script file, a module, a tool, a test runner and a command xargs hands its words to
     // change files this reader gives no write or change for, whatever each is handed.

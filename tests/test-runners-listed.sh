@@ -8,8 +8,10 @@
 #   - Scans those places from the files' own text, and fails on any runner named there and missing
 #     from RUNNERS (L96: a list nobody checks covers only what someone remembered). A scan finding
 #     fewer names than it did when it was written, or a place it cannot find, is a failure (L100).
-#   - Runs each RUNNERS entry's example, handed a file, through the real reader, and fails on one read
-#     as only reading, and on a command that only reads being read as anything else.
+#   - Runs each RUNNERS entry's examples, handed a file and handed nothing, through the real reader,
+#     and fails on one read as only reading, and on a command that only reads being read as anything
+#     else. A tool whose own flags say when it edits (TOOL_EDITS) must have an example with each edit
+#     flag and nothing after it, so the same two checks read it.
 #   - Runs the scan on sources changed on purpose, a runner added in each place and not to the list,
 #     and must fail there (L1).
 #
@@ -38,7 +40,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-runners-listed.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=14
+EXPECTED=16
 
 cat >"$TMP/read.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
@@ -129,12 +131,14 @@ say('every runner the reader names elsewhere is on the one list', found.missing.
 // Against the real reader. A run marked unknown is a program the reader does not know: a wrapper it
 // stopped looking past, or a runner it no longer reads as one, which the area check leaves unjudged.
 const read = c => commandWrites(c, '/w/app', '/Users/dan')
-const quietIn = (reader, after = ' src/a.txt') => Object.entries(list).filter(([, r]) => {
+// Each entry once per example it gives: its own, and each further one (`more`).
+const examples = Object.entries(list).flatMap(([k, r]) => [r.example, ...(r.more ?? [])].map(example => [k, { ...r, example }]))
+const quietIn = (reader, after = ' src/a.txt') => examples.filter(([, r]) => {
   const c = `${r.example}${after}`
   const w = reader(c)
   return !(w.runs ?? []).length && !w.unnamed.length && !pipeline(c).some(x => x.unread !== undefined)
 })
-const misreadIn = reader => Object.entries(list).filter(([, r]) => {
+const misreadIn = reader => examples.filter(([, r]) => {
   const runs = reader(`${r.example} src/a.txt`).runs ?? []
   return runs.some(x => x.unknown) || (r.starts.includes('a test runner') && !runs.some(x => x.tests !== undefined))
 })
@@ -143,6 +147,17 @@ say("every runner's example, handed a file, is read as a run whose writes are no
 // Dan, #4332, 2026-12-04: "1.2 Fix it in #4332". Handed nothing after it, a runner starts the same code.
 const bare = quietIn(read, '')
 say("every runner's example, handed nothing, is read as a run whose writes are not known", Object.keys(list).length > 0 && bare.length === 0, `read as only reading: ${bare.map(([k, r]) => `${k} (${r.example})`).join(', ')}`)
+// A tool whose own flags say when it edits (TOOL_EDITS) only prints without one, so it is on the list
+// only by an example: each of its edit flags with nothing after it, read by the two checks above.
+const editFlagsIn = src => {
+  const at = src.indexOf('const TOOL_EDITS: ReadonlyMap<string, Flags> = new Map(Object.entries({')
+  if (at < 0) return null
+  const body = src.slice(at, src.indexOf('\n}))', at))
+  return [...body.matchAll(/^\s*(\w+): \{ edits: new Set\(\[([^\]]*)\]\)/gm)].flatMap(m => [...m[2].matchAll(/'([^']+)'/g)].map(f => `${m[1]} ${f[1]}`))
+}
+const unshownIn = src => (editFlagsIn(src) ?? []).filter(tool => !examples.some(([, r]) => r.example.endsWith(` ${tool}`)))
+const editFlags = editFlagsIn(real.writes)
+say('every tool whose flags say when it edits has an example with each edit flag and nothing after it', editFlags !== null && editFlags.length >= 4 && unshownIn(real.writes).length === 0, editFlags === null ? 'TOOL_EDITS was not found in writes.ts' : `${editFlags.length} edit flags found, with no example: ${unshownIn(real.writes).join(', ') || 'none'}`)
 const misread = misreadIn(read)
 say("every runner's example is read as the runner it is: never a program the reader does not know, and a test runner's run carries tests", misread.length === 0, `misread: ${misread.map(([k, r]) => `${k} (${r.example})`).join(', ')}`)
 const busy = ['ls src', 'cat app.txt | grep one', 'git status', "awk '{print $1}' app.txt", 'sed -n 1p app.txt', 'node --version', 'python3 --version', 'bash -c "ls src"'].filter(c => {
@@ -160,6 +175,10 @@ control('control: a wrapper added to commands.ts alone is caught', 'commands', r
 control("control: an interpreter added to program.ts's patterns alone is caught", 'program', real.program.replace("  [/^deno$/, 'deno'],\n", "  [/^deno$/, 'deno'],\n  [/^(?:fakelang|fakelang2)$/, 'node'],\n"), 'fakelang2')
 control("control: a word that runs text added to writes.ts alone is caught", 'writes', real.writes.replace("const RUNS_TEXT = new Set(['eval', 'source', '.'])", "const RUNS_TEXT = new Set(['eval', 'source', '.', 'fakeword'])"), 'fakeword')
 control("control: a test runner's run named in testRunner and not on the list is caught", 'writes', real.writes.replace("{ name: 'bun test', args:", "{ name: 'bun faketest', args:"), 'bun faketest')
+{
+  const changed = real.writes.replace("  prettier: { edits: new Set(['--write', '-w']),", "  faketool: { edits: new Set(['--fake']), outputs: new Set([]) },\n  prettier: { edits: new Set(['--write', '-w']),")
+  say('control: a tool with an edit flag added to TOOL_EDITS with no example is caught', changed !== real.writes && unshownIn(changed).includes('faketool --fake'), changed === real.writes ? 'the source was not changed, so nothing was tried' : `the check passed: with no example ${unshownIn(changed).join(', ') || 'nothing'}`)
+}
 // The reader itself, with commands.ts no longer looking past nohup: its example is then a program the
 // reader does not know, which the check above must see.
 if (controlHooks) {

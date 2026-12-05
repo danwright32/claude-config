@@ -3799,6 +3799,12 @@ sources in turn as before. The design round guard reads a run handed no word as 
 of its words, so a script that sources a file the guard read whole is not held for that (its
 argumentUnreached), as before.
 
+prettier and eslint run as a tool are the one exception, since without an edit flag they only print
+(#1827). With one (`--write`, `-w`, `--fix`, `--init`) and nothing after it, `npx eslint --fix` is a
+run handed none like any other tool's (Dan, 2026-12-04: "1.1 Fix in #4332"), and the list of runners
+carries an example of each such flag, which tests/test-runners-listed.sh requires for every tool on
+that table.
+
 **What this cannot catch**, said so it is never claimed (L460): a runner the reader handles by a
 rule that names it in no table or comparison the check scans; a program the reader does not know at
 all (read as one it does not know, #3323, which already hands on the words that spell a path); a
