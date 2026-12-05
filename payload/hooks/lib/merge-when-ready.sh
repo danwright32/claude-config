@@ -440,7 +440,7 @@ fi
 # writers do nothing, and every run of this counts as busy, as before.
 # shellcheck source=merge-phase.sh
 if ! . "$MWR_LIB/merge-phase.sh" 2>/dev/null; then
-  mp_set(){ return 1; }; mp_clear(){ return 0; }
+  mp_set(){ return 1; }; mp_clear(){ return 0; }; mp_suites_clear(){ return 0; }
 fi
 # A place in the line is given up however this run ends: a stop, a signal, or the end of the
 # script. Only a kill that cannot be caught leaves it, and the next run passes it over (see
@@ -462,9 +462,22 @@ ut_stop_runner(){
   while kill -0 "$ut_pid" 2>/dev/null && [ "$i" -lt 5 ]; do "$SLEEP" 1; i=$((i + 1)); done
   kill -KILL -- "-$ut_pid" 2>/dev/null; kill -KILL "$ut_pid" 2>/dev/null
   wait "$ut_pid" 2>/dev/null
-  ut_pid=""; return 0
+  ut_pid=""; ut_hold_clear; return 0
 }
-ut_cleanup(){ ut_stop_runner; [ -z "$ut_dir" ] || rm -rf "$ut_dir"; ut_dir=""; return 0; }
+ut_cleanup(){ ut_stop_runner; ut_hold_clear; [ -z "$ut_dir" ] || rm -rf "$ut_dir"; ut_dir=""; return 0; }
+# While the suites run, a "suites" record tells lib/mac-hold.sh, which an agent reads before a long
+# run, that this Mac is held (claude-config#3927, see lib/merge-phase.sh). It names the runner's own
+# process rather than this run, so a kill this run cannot catch leaves a record that holds only while
+# those suites still run, and its until, their bound plus slack, ends it even then.
+ut_hold=""
+ut_hold_set(){   # $1 = now
+  local until=$(( $1 + UT_MAX + ${MP_SLACK_SECONDS:-60} ))
+  ut_hold="$ut_pid"
+  ( TURN_PID="$ut_pid"; TURN_PID_START=""; mp_set suites "the suites the checks left untested at ${head:0:7} of $slug#$pr" "$1" "$until" ) \
+    || say "Could not record in $(mp_dir 2>/dev/null || echo 'the merge phase folder') that these suites are running, so lib/mac-hold.sh reads this Mac as free while they run."
+  return 0
+}
+ut_hold_clear(){ [ -z "$ut_hold" ] || mp_suites_clear "$ut_hold"; ut_hold=""; return 0; }
 # The folder expected_runs hands its reader (claude-config#4317), removed however the run ends.
 ex_dir=""
 ex_cleanup(){ [ -z "$ex_dir" ] || rm -rf "$ex_dir"; ex_dir=""; return 0; }
@@ -1256,6 +1269,7 @@ untested_step(){
     HOOK_TESTS_UNMEASURED_FILE="$ut_dir/still.tsv" bash "$runner") > "$ut_dir/run.out" 2>&1 </dev/null &
   ut_pid=$!
   started="$(now)"; said="$started"; ut_ran=1
+  ut_hold_set "$started"
   while kill -0 "$ut_pid" 2>/dev/null; do
     t="$(now)"
     if [ $(( t - started )) -ge "$UT_MAX" ]; then
@@ -1269,7 +1283,7 @@ untested_step(){
     fi
     "$SLEEP" "$(( HEARTBEAT < 5 ? HEARTBEAT : 5 ))"
   done
-  wait "$ut_pid"; rc=$?; ut_pid=""
+  wait "$ut_pid"; rc=$?; ut_pid=""; ut_hold_clear
   if [ "$rc" -eq 0 ] && grep -qxF "ALL $k SUITES PASSED" "$ut_dir/run.out"; then
     lines="$(cat "$ut_dir/still.tsv" 2>/dev/null || true)"
     while IFS=$'\t' read -r s still; do
