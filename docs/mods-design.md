@@ -7965,9 +7965,11 @@ facts and the bar are unchanged.
 - **A subagent's held command says what to hand back (#3856).** A subagent decides its own holds,
   but an orchestrated agent's brief keeps a hold on a command for the main session, and the hold
   said only how to decide, so such an agent stopped with nothing to hand over. The refusal of a
-  subagent's Bash command now ends by saying that an agent whose brief does not let it decide
-  neither decides nor sends the command another way, and hands back the command, the call's id and
-  the reason (`handBack` in `rules.ts`). The decide tool still takes a decision only from the agent
+  subagent's Bash command now ends by saying that an agent whose brief keeps holds on commands for
+  the main session neither decides nor sends the command another way, and hands back the command,
+  the call's id and the reason (`handBack` in `rules.ts`). Since #4339 the shared agent rules make
+  an area check hold on a command the agent's own by default, so the sentence first says the hold is
+  not a refusal and is the agent's to decide unless its brief keeps it. The decide tool still takes a decision only from the agent
   the call was held for, so the main session runs the command itself, deciding the hold on its own
   call, or tells the agent it may decide. The sentence changes nothing about which command is
   held (the same issue's other half, names of mods after the folder of `tools/check-mods.sh`, does,
