@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from '../hooks/offer-format-1.ts'
+import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from '../hooks/offer.ts'
 import { OWED_SOURCE } from '../hooks/owed.ts'
 import { pairingStands, pairingsPath } from '../hooks/pairings-file.ts'
 import { PAIRINGS_FILE, PAIRINGS_FORMAT, readPairings } from '../hooks/pairings-format-1.ts'

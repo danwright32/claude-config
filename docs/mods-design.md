@@ -9491,9 +9491,15 @@ edits as little as it can of anybody else's.
 - **The test helpers take new cases by adding.** `tests/world.ts` gets a new stand in or a new
   switch on `ctl`; `tests/fixtures.ts` gets a new fixture. Neither has an existing one changed.
 - **A rule about what an offer may hold changes by adding a format, never by editing one.** A
-  phase that tightens a rule, adds a field or changes either list of labels leaves
-  `hooks/offer-format-1.ts` as it is and makes every change below, in the change that ships the
-  new format. Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of step 3
+  phase that tightens a rule, adds a field or changes either list of labels leaves every format
+  module there is as it is and makes every change below, in the change that ships the new
+  format. Format 2 was added this way (#4364, "The picker of two versions, format 2 and the
+  page" below), so the steps are written as that change made them, and the next format takes
+  them with its own number: `hooks/offer-format-3.ts`, `STORED_FORMAT` 3, a third reader. The
+  test "the fixed lists the offer tool offers are the lists of the format a new offer is stored
+  under" in `tests/offer.test.ts` fails when step 3 is left out, which nothing asked for before:
+  it holds the tool's lists to the very lists of the module `STORED_FORMAT` names.
+  Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of step 3
   where the new format's offer differs in type, for the type arguments of step 5 once its entry
   is there, and for step 6. The frozen suite asks for step 7, and then for the entry of step 5.
   Nothing asks for the rest of step 3.
@@ -9659,6 +9665,87 @@ one call carry its session and their times, never the call's own id, so two Arti
 at once in one session are not told apart. The order of the three lines in the file is the order
 the writes finished in; in the tests' engine the permission check runs inside the call's hand on, so
 a call's lines are `tool.call`, `tool.check`, `result` (`tests/artifact-shapes.test.ts`).
+
+### The picker of two versions, format 2 and the page (#4364)
+
+Dan, 2026-12-03, on the picker of two versions: "this isn't super helpful. can we update it to
+directly compare. like instead of one list each it would say as asked does x and bigger does y."
+The settled designs are `docs/design/bigger-is-better-offer.html` (the picker, decisions D1 to D18)
+and `docs/design/bigger-is-better-explainer.html` (the page, P1 to P11). Where this section and a
+bullet above it differ about the picker of two versions, this section is the newer: the picture of
+the two lists, the lines "Size", "Removes", "Safety controls", "Ceiling" and "Promises", and the 22
+row allowance now describe the picker of no bigger version only, which keeps its wording.
+
+- **One builder draws every table (`hooks/table.ts`).** `questionText` joins facts with a rule of
+  76 box drawing characters, then a rule, a blank line and "Recommended: <label>. <why>".
+  `versionsFact` draws one fact as a table: a row naming the two versions, then a row a fact, a
+  label in the first 16 columns and one cell for each version, wrapped inside its own column. A
+  fact the same in both versions is written once, across both. `answerLabels` puts the
+  recommended answer first and marks it. Widths are counted by mod-kit's `columnsIn`, the widths
+  `rowsAt` counts with, and `rowsAt` counts a box drawing character as one column.
+  `hooks/asked.ts` takes its recommendation line and its labels from the same module.
+- **What the picker of two versions shows.** "Takes away", only when either version takes
+  something away, one entry a row, a version taking nothing reading "nothing"; "Risk";
+  "Recurring cost"; and "You get", labeled "You get (now <figure>)" where the offer has a figure
+  both versions start from, each cell holding what the version gets and, on its second row, the
+  change from that figure. It has no question sentence and no description on an answer. The
+  answers are "As asked", "Bigger" and "Explain in a page", read by their labels and never by
+  their place, since the recommended one is first.
+- **It must fit the window.** `pickerFault` refuses an offer of two versions whose question is
+  over 15 rows: 24 window rows, less the dialog's own 10 and the 3 answers, plus the 4 dialog rows
+  above the question that may be hidden while the row naming the versions stays in view. The
+  refusal names every cell that runs past one row, the reason included.
+- **Format 2 (`hooks/offer-format-2.ts`)** is format 1 with what the table and the page need, on
+  an offer of two versions only: `subject`; `now` (`text`, and `number` where there is one);
+  `asked.gets` (the same two); `change` on each version, where there is a `now`; and `plan`,
+  `breaks` and `noticedBy` on each version. What the bigger version gets is
+  `bigger.promises.text`, its one home. `now.number` and `asked.gets.number` come together or not
+  at all, and only beside `bigger.promises.number`. A plan is held to 600 characters, and
+  `subject`, `breaks` and `noticedBy` to 160. `STORED_FORMAT` is 2, and an offer stored under
+  format 1 is still read by format 1's reader. One of two versions still waiting under format 1
+  is asked as the table with two answers and no "Explain in a page", since it holds no plan to
+  draw a page from, and its "You get" cell for the version asked for is empty (Dan, 2026-12-05:
+  "Keep, table without Explain").
+- **"Explain in a page" is no pick.** The guard writes the page from the stored offer
+  (`hooks/page.ts` `pageOf`, through `pageFor` in `hooks/offer.ts`) to `pages/<offer id>.html`
+  in the records folder, whole each time, by `writePage` in `hooks/records.ts`. It writes a
+  decisions line `explained` with the offer, `shown: "page"` and the page's path, records no
+  pick, and tells the session to publish that file as it is as a private artifact, to open the
+  published page for him with the Artifact tool's open action (with no Artifact tool, to run
+  `open -a "Google Chrome"` on the file), and then to ask again with the same call. Every
+  `offered` line says `shown: "picker"`. Where the page cannot be written the session is told so,
+  no page is claimed, and the offer still waits.
+- **The page** is one column: a title "Two versions of <subject>" with the day in Eastern time,
+  the two plans side by side, the three figures as bars measured against the largest (the same
+  three rows as words, with no bars, where the offer has no numbers: Dan, 2026-12-05, "Looks
+  right, keep it"), what could break with each version and who would notice, the recommendation,
+  and "The question is waiting in the terminal." It is drawn in grays, light and dark, and every
+  field is escaped. The design drew no dark scheme and no form for a published artifact; both
+  were added here.
+- **A changed page is not published (`hooks/published.ts`, #4195's R15).** A hook on each
+  Artifact call that publishes reads the local files it names: the page, a list of files, the
+  files beside the page. One in the pages folder is held to the page `pageFor` draws from the
+  stored offer it is named for. The same text is passed on. A changed one is refused before the
+  tool runs, said in a `publish-refused` events line (`offer`, `why`), and written again from
+  the offer, so the same call then publishes the right page. One named for no offer on record,
+  or for an offer with no plan to explain, is refused and left as it is. A read, a list, an open
+  and a publish naming no file of that folder are passed on with nothing read. Where the check
+  cannot be made, that is the guard's own failure, said, and the publish goes ahead with the
+  session told it was not checked. Not held: a copy of the page kept anywhere else, a page the
+  session words itself, a file changed after the check and before the tool reads it (measured on
+  Read on 2026-12-02: nothing holds a file between a hook and the tool), and whether a publish
+  that was passed on succeeded.
+- **What the page check rests on, measured on the work MacBook on 2026-12-05.** A mod's
+  `tool.call` hook fires on an Artifact publish (the job watcher mod's line came back on one),
+  and such a hook is handed the published file's path and can read the file (the manual steps
+  mod's hook does both, and its refusal is in three sessions' records). A hook's refusal
+  stopping a call was measured on Read, not on Artifact, and `tool.check` on Artifact has not
+  been seen, so the check is at `tool.call` alone. The guard's own hooks have not yet been seen
+  on a real Artifact call: no session that loaded the guard has made one (4 calls since the
+  shape log was installed, all in sessions that began before the guard). The shape log above
+  records the first. A page published by a dispatched agent opened nothing on Dan's screen (the
+  front app stayed as it was, and Chrome's history has no visit to it), which is why the session
+  is told to open it. The personal MacBook is not measured.
 
 ### The watcher reads what a command changed (#4206)
 

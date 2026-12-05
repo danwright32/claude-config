@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { STORED_FORMAT, WINDOW_ROWS, askInput, offerProblem, pickedBy, pickerFault, pickerOf, pickerRows, readOffer, storedOffer } from '../hooks/offer.ts'
+import { STORED_FORMAT, TABLE_ROWS, WINDOW_ROWS, askInput, offerProblem, pickedBy, pickerFault, pickerOf, pickerRows, readOffer, storedOffer } from '../hooks/offer.ts'
 import { rowsAt } from '../hooks/mod-kit/shown.ts'
 import { PAGE_WAITING, pageOf } from '../hooks/page.ts'
 import offerSample from './bigger-is-better-offer.fixture.ts'
@@ -154,6 +154,8 @@ test('D14: the settled picker is 25 rows of dialog in a 24 row window, so only i
 test('D14: a picker whose row of names would still be in the window is taken at 15 rows of question, and refused at 16 naming the fields that run past a row', () => {
   const fits = withPath(SAMPLE, 'bigger.removes', ['the export to a spreadsheet', 'the print view'])
   expect(rowsAt(question(fits))).toBe(15)
+  // The number the skill gives a session is the one the refusal turns on.
+  expect(TABLE_ROWS).toBe(15)
   expect(pickerFault(readOffer(fits))).toBeUndefined()
   const tall = withPath(SAMPLE, 'bigger.removes', ['the export to a spreadsheet', 'the print view', 'the weekly email'])
   expect(offerProblem(tall)).toBeUndefined()

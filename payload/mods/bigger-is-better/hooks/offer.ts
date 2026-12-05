@@ -287,6 +287,14 @@ export const WINDOW_ROWS = 24
 const DESCRIPTION_COLUMNS = 75
 // The dialog's own rows that stand above the question: a blank row, a rule, the chip, a blank row.
 const ROWS_ABOVE_QUESTION = 4
+// The answers under the table of two versions: each version and the page that explains them.
+const TABLE_ANSWERS = 3
+/**
+ * The rows the table of two versions and its recommendation may take under those answers: the most
+ * that leave the row naming the versions in the window. pickerFault refuses by pickerRows, which
+ * tests/offer-picker.test.ts holds to this number.
+ */
+export const TABLE_ROWS = WINDOW_ROWS - DIALOG_OWN_ROWS - TABLE_ANSWERS + ROWS_ABOVE_QUESTION
 
 /**
  * The rows a picker takes as the dialog draws it, and how many of them a window of WINDOW_ROWS

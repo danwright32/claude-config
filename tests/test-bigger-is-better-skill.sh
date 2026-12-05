@@ -134,7 +134,7 @@ const making = to === -1 ? '' : skill.slice(from, to)
   n++
   // The rows are held as numbers, in whatever sentence gives them: every count of rows the section
   // writes in figures is one the code holds, and the two that bound a picker are both there.
-  const held = { 'every picker': K.MAX_QUESTION_ROWS, 'more for this picker': K.MAX_SPARE_ROWS, 'the window': O.WINDOW_ROWS }
+  const held = { 'every picker': K.MAX_QUESTION_ROWS, 'more for this picker': K.MAX_SPARE_ROWS, 'the window': O.WINDOW_ROWS, 'the table of two versions': O.TABLE_ROWS }
   const numbers = Object.values(held)
   const given = [...making.matchAll(/\b(\d+) (?:more )?rows?\b/g)].map(m => Number(m[1]))
   const wants = [`${K.QUESTION_COLUMNS} columns`, `${K.MAX_QUESTION.toLocaleString('en-US')} characters`]

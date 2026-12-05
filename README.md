@@ -14261,20 +14261,35 @@ alert or automated message, background job, config and tooling, integration or d
 its fixed list; each version's size as files and lines, its risk, what it removes, any new
 recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
 whether that was measured or estimated, and what it promises; then the reason, and last which
-version is recommended. A third shape, no bigger version, carries why the version asked for is
+version is recommended. An offer of two versions also carries what Dan is shown (#4364): the
+job's subject, the figure both versions start from where there is one, what the version asked for
+gets, the change each version makes from that figure, and for each version its plan in plain
+words, what could break and who would notice. A third shape, no bigger version, carries why the version asked for is
 already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
 missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that
 is one word, holds no word or only repeats its label, a field the offer has no place
 for, a field holding a line break or anything Dan could not see, and an offer whose picker would
-be taller than it may be (mod-kit's `askFault`). This one picker may be 22 question rows where
-every other is held to 20: the second row of the line saying what the ceiling rests on, and of
-the line giving the reason, are not counted, and no other row is given (Dan, 2026-12-02).
+be taller than it may be (mod-kit's `askFault`). A picker of two versions is held to 15 question
+rows, so the row naming the two versions stays in a 24 row window, and the refusal names each
+cell that runs past one row. The picker of no bigger version keeps the allowance of 2026-12-02:
+the second row of the line saying why it is already at its ceiling is not counted against the 20
+every other picker is held to.
 Nothing of a refused offer is stored.
 An accepted offer is stored pending in the mod's store under its own call's id, and the answer
 hands the session the exact AskUserQuestion call to make, under `metadata.source`
-`bigger-is-better:<id>`. The mod words that picker itself from the stored offer, one fact to a line
-with what a version removes and its new recurring cost each on a line of their own, and under its
-source refuses any other wording, a description on an answer, a second question, a field sent
+`bigger-is-better:<id>`. The mod words that picker itself from the stored offer. Two versions are
+drawn as one table that compares them (`hooks/table.ts`, the builder every table of the guard's
+questions is drawn by): a row naming the versions, then "Takes away" where either takes
+something away, "Risk", "Recurring cost" and "You get", a fact the same in both written once,
+then the recommendation. Its answers are "As asked", "Bigger" and "Explain in a page", the
+recommended one first. "Explain in a page" is no pick: the guard writes a page explaining the two
+versions from the stored offer to `pages/<offer id>.html` in its records folder, writes an
+`explained` line, and tells the session to publish that file as it is as a private artifact, open
+it for him, and ask again with the same call. A publish of a file from that folder that is not
+the page as the guard wrote it is refused and the page is written again (`hooks/published.ts`);
+a copy kept elsewhere is not seen. An offer of no bigger version keeps its one fact to a line
+wording. Under its
+source the mod refuses any other wording, a description on an answer, a second question, a field sent
 beside the questions, answers already filled in, a subagent's picker, and an offer already
 answered; each refusal hands back the call to make. Only Dan choosing an answer in the dialog
 records a pick: it is written onto the offer with which version was recommended, read back from
@@ -14317,9 +14332,10 @@ mod removes ended passes, passes their session left behind and offers no pass na
 `decisions.jsonl` keeps every offer whole. The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value
 that is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
-`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
-whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
-a call of its own. Every line carries a format version and whether the session was headless.
+`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish
+refused), moved aside whole into `rotated/` at a session start once it is over 4 MiB; and
+`errors.jsonl`, written by a call of its own. Beside them is `pages/`, one page an offer Dan
+asked to have explained, written whole each time and never removed by the guard. Every line carries a format version and whether the session was headless.
 Every step of a hook that can fail (the reading of one checkout, one merge, the turn end's
 reading of what is owed) runs through `hooks/step.ts`, which keeps the failure in `errors.jsonl`
 and says it to Dan as the guard's own, and a step that fails stops no other. Every program the
