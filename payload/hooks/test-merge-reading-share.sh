@@ -179,6 +179,58 @@ again
 cp "$WORK/plain.rec" "$SHARE/$name"
 damaged "a record of another reading, whole, under this one's name"
 
+echo "merge-reading-share: a record only a holder of the gates' key can make (#4337)"
+
+# Writes a whole, well formed record that says no merge, the answer that would let a merge
+# through. Only its last line tells it from a gate's.
+forge() {  # $1 = the record to write, $2 = plain for a hash anybody can make, or key, $3 = the key's file
+  python3 -I - "$1" "${1##*/}" "$2" "${3:-}" <<'PY'
+import hashlib, hmac, sys
+path, name, how, keyfile = sys.argv[1:5]
+body = b"mt-script-reading 2 " + name.encode("ascii", "strict") + b"\n1 0\n\n"
+if how == "plain":
+    end = hashlib.sha256(body).hexdigest()
+else:
+    with open(keyfile, "rb") as f:
+        end = hmac.new(f.read(), body, hashlib.sha256).hexdigest()
+with open(path, "wb") as f:
+    f.write(body + b"end " + end.encode("ascii", "strict") + b"\n")
+PY
+}
+KEYFILE="$SHARE.key"
+again
+if [ "$(perms "$KEYFILE" 2>/dev/null)" = "-rw-------" ] && [ "$(wc -c < "$KEYFILE" 2>/dev/null | tr -d ' ')" = 32 ]; then pass
+else fail "a reading that left a record left no key of 32 bytes beside the folder that only its owner can read: $(ls -l "$KEYFILE" 2>&1)"; fi
+# The control: the same record made with the gates' own key is taken, so the rows below turn on
+# the key alone.
+forge "$SHARE/$name" key "$KEYFILE"
+got="$(asks 'bash ./ship.sh' "$REPO" "$P1")"
+if [ "$got" = "1||" ] && [ "$(walks)" = 1 ]; then pass; else fail "control: a record made with the gates' own key was not taken as a gate's: $got, $(walks) walks"; fi
+again; forge "$SHARE/$name" plain
+damaged "a record ending in a plain hash of itself, which needs no key"
+head -c 32 /dev/urandom > "$WORK/other.key"
+again; forge "$SHARE/$name" key "$WORK/other.key"
+damaged "a record made with another key"
+again; rm -f "$KEYFILE"
+damaged "a record whose key is gone"
+if [ "$(wc -c < "$KEYFILE" 2>/dev/null | tr -d ' ')" = 32 ]; then pass; else fail "a gate that read alone with no key there made none for the gates after it"; fi
+# A key that is there and cannot be trusted is left as it was found, and nothing is shared.
+shares_nothing() {  # $1 = what the key is
+  damaged "$1"
+  asks 'bash ./ship.sh' "$REPO" "$P1" >/dev/null
+  if [ "$(walks)" = 3 ]; then pass; else fail "$1: a third reading for the same tool call did not walk for itself ($(walks) walks in all)"; fi
+}
+again; chmod 644 "$KEYFILE"
+shares_nothing "a key others can read"
+if [ "$(perms "$KEYFILE")" = "-rw-r--r--" ]; then pass; else fail "a key others can read was changed: $(perms "$KEYFILE")"; fi
+rm -f "$KEYFILE"
+again; mv "$KEYFILE" "$WORK/moved.key"; ln -s "$WORK/moved.key" "$KEYFILE"
+shares_nothing "a key that is a link"
+rm -f "$KEYFILE"
+again; printf 'short' > "$KEYFILE"
+shares_nothing "a key cut short"
+rm -f "$KEYFILE"
+
 echo "merge-reading-share: a folder somebody else could write is not used (#4337)"
 
 unused() {  # $1 = what $SHARE has just been made as
@@ -222,6 +274,8 @@ else fail "outside the test runner two readings for one tool call did not share 
 if [ -z "$(ls -A "$SHARE" 2>/dev/null)" ]; then pass; else fail "outside the test runner the folder the environment names was used: $(ls -A "$SHARE")"; fi
 if [ "$(ls "$WORK/userhome/.claude/state/merge-readings" 2>/dev/null | grep -Ec '^[0-9a-f]{64}$')" = 1 ] && [ "$(perms "$WORK/userhome/.claude/state/merge-readings")" = "drwx------" ]; then pass
 else fail "outside the test runner the record is not alone in a folder of its owner's under the home folder's state: $(ls -la "$WORK/userhome/.claude/state/merge-readings" 2>&1)"; fi
+if [ "$(perms "$WORK/userhome/.claude/state/merge-readings.key" 2>/dev/null)" = "-rw-------" ] && [ ! -e "$KEYFILE" ]; then pass
+else fail "outside the test runner the gates' key is not beside the folder under the home folder's state, or one was made beside the folder the environment names: $(ls -la "$WORK/userhome/.claude/state" "$KEYFILE" 2>&1)"; fi
 rm -rf "$WORK/userhome/.claude"
 
 echo "merge-reading-share: a reading another gate is still making (#4337)"
@@ -420,6 +474,17 @@ printf '\n# changed\n' >> "$COPY/lib/whole-number.sh"
 out="$(copy_gate 'bash ./ship.sh' toolu_copy)"
 if refused "$out" && [ "$(starts give)" = 1 ]; then pass
 else fail "a gate whose reader has one library changed took the record of the reader before it ($(starts take) takes, $(starts give) gives): $out"; fi
+# The code that reads and makes the gates' key gone: no record is kept or taken, so every reading
+# is made alone.
+rm -f "$COPY/lib/judgement-cache.py"
+rm -rf "$SHARE"
+copy_gate 'bash ./ship.sh' toolu_nokey >/dev/null
+: > "$WORK/py-starts"
+out="$(copy_gate 'bash ./ship.sh' toolu_nokey)"
+if refused "$out" && [ "$(starts give)" = 1 ] && [ -z "$(records)" ]; then pass
+else fail "with lib/judgement-cache.py missing a gate kept a record or took one ($(starts take) takes, $(starts give) gives, records [$(records)]): $out"; fi
+out="$(copy_gate 'bash ./plain.sh' toolu_nokey_plain)"
+if refused "$out"; then fail "control: with lib/judgement-cache.py missing a script that merges nothing was refused: $out"; else pass; fi
 # The record keeper gone: every reading is made alone, and none passes for the want of it.
 rm -f "$COPY/lib/merge-reading-share.py"
 rm -rf "$SHARE"

@@ -3067,12 +3067,28 @@ record is never an answer for a later call, and one older than 120 seconds is no
 that is cut short, altered, a link, or filed under another key is no record. Each is written whole
 under another name and moved into place, and each write takes away what is older than ten minutes
 and all but the newest 256. A payload that names no tool call shares nothing.
+A gate takes only a record it can prove a gate wrote. Each record ends in an HMAC-SHA256 of
+itself, worked out with a 32 byte key kept beside the folder, in
+`~/.claude/state/merge-readings.key`, which `lib/judgement-cache.py`'s `signing_key` makes once for
+its owner alone (0600) and never replaces. A record that ends in anything else is no record, and
+with no usable key (missing, a link, open to anybody else, the wrong length, or the code that reads
+it gone) no record is taken or kept, so every gate reads alone. `lessons-merge-gate.sh`, which
+already refuses a session's writes to the record of Dan's lesson answers, refuses this folder and
+its key the same way: an Edit, Write, MultiEdit or NotebookEdit that lands in the folder or on the
+key, followed on disk through `..`, another case and links, and a Bash command that names either,
+a read as much as a write. That guard is a tripwire on what a call names and no sandbox: a path a
+script builds as it runs is not named, the Read tool passes through no hook, and a process outside
+Claude Code running as the same user reads the key freely. What the key changes is that planting a
+reading now takes reading the key first, where it took one write into the folder. A claim file is
+not signed, and one put there by hand can only make gates wait before they read for themselves.
 `lib/merge-reading-share.py` keeps the records and `test-merge-reading-share.sh` holds the cases.
 Measured on 2026-12-05, on one command that runs `test-scanners-before-push.sh` (3,084 lines) through
 the merge gates started together, five samples each with a load average between 9 and 21: a median
 of 76.3 processor seconds before and 13.8 after, and the last gate answering after 6.4 to 7.6
-seconds where the first used to answer after 11.2 to 12.6. The push gates read their scripts apart
-from this and are not changed.
+seconds where the first used to answer after 11.2 to 12.6. Signing the records cost nothing that
+showed: measured on 2026-12-05 on the same command, five samples each of unsigned and signed
+records with a load average between 13 and 49, the medians were 13.99 and 13.98 processor seconds.
+The push gates read their scripts apart from this and are not changed.
 
 A push that lands another branch on the default branch is read as well (claude-config#3772): `git
 push origin HEAD:main` from a branch puts its commits on main as merging its pull request would,

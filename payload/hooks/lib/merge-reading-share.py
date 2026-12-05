@@ -21,9 +21,16 @@ the one tool call whose gates run together, and to everything the reading was ma
 The key is a SHA-256 of the tool call's id, the folder the reader's libraries are in and every
 program in it, the session's folder, the command, what the cut printed, and the bytes of each script
 file the cut names. A record is used only when it is a regular file of this user's, no older than
-MAX_AGE, whole to its last line, and says the key it is filed under; anything else is no record.
+MAX_AGE, whole to its last line, says the key it is filed under, and ends in a code only a holder of
+the gates' secret can work out; anything else is no record.
+
+The secret is a file beside the folder, <folder>.key, made and read by lib/judgement-cache.py's
+signing_key as that cache's own is: for its owner alone, made once, never replaced. With no usable
+secret no record is taken and none is kept, so each gate reads for itself.
 """
 import hashlib
+import hmac
+import importlib.util
 import json
 import os
 import re
@@ -31,7 +38,7 @@ import stat
 import sys
 import time
 
-FORMAT = b"mt-script-reading 1"
+FORMAT = b"mt-script-reading 2"
 # A chosen setting, past the time the gates of one tool call are given to answer in: a record older
 # than it was read for a moment that has passed.
 MAX_AGE = 120
@@ -40,6 +47,21 @@ KEEP = 256
 MAX_RECORD = 1 << 20
 NAME = re.compile(r"^[0-9a-f]{64}(\.claim|\.[0-9]+\.tmp)?$")
 KEY = re.compile(r"^[0-9a-f]{64}$")
+
+# Loading lib/judgement-cache.py by path must leave no bytecode beside it in the installed lib/.
+sys.dont_write_bytecode = True
+
+
+def secret(directory, create):
+    """The bytes the records in directory are signed with, or None where there is no usable secret."""
+    try:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judgement-cache.py")
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location("mt_judgement_cache", path))
+        mod.__spec__.loader.exec_module(mod)
+        return mod.signing_key(directory, create)
+    # Whatever stops the secret being read stops records being shared, and never a gate's own reading.
+    except Exception:
+        return None
 
 
 def folder(path, make):
@@ -94,9 +116,9 @@ def key_of(call, lib, session, command, cut):
     return h.hexdigest()
 
 
-def record(key, rc, why):
+def record(key, rc, why, signed_with):
     body = FORMAT + b" " + key.encode("ascii", "strict") + b"\n" + rc + b" " + str(len(why)).encode("ascii", "strict") + b"\n" + why + b"\n"
-    return body + b"end " + hashlib.sha256(body).hexdigest().encode("ascii", "strict") + b"\n"
+    return body + b"end " + hmac.new(signed_with, body, hashlib.sha256).hexdigest().encode("ascii", "strict") + b"\n"
 
 
 def sound(rc, why):
@@ -104,8 +126,9 @@ def sound(rc, why):
     return (rc == b"0" and why != b"") or (rc == b"1" and why == b"")
 
 
-def read(path, key):
+def read(directory, key):
     """The answer a record holds, as (rc, sentence), or None when it is no record of this key."""
+    path = os.path.join(directory, key)
     try:
         st = os.lstat(path)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_size > MAX_RECORD:
@@ -125,7 +148,10 @@ def read(path, key):
         return None
     rc, size = fields[0], int(fields[1])
     why = rest[:size]
-    if len(why) != size or not sound(rc, why) or data != record(key, rc, why):
+    if len(why) != size or not sound(rc, why):
+        return None
+    signed_with = secret(directory, False)
+    if signed_with is None or not hmac.compare_digest(data, record(key, rc, why, signed_with)):
         return None
     return rc, why
 
@@ -171,7 +197,7 @@ def take(argv):
     if not call or not folder(directory, True):
         return "none"
     key = key_of(call, lib, parts[1], parts[2], parts[3])
-    got = read(os.path.join(directory, key), key)
+    got = read(directory, key)
     if got is not None:
         sys.stdout.buffer.write(("hit %s " % key).encode("ascii", "strict") + got[0] + b"\n" + got[1] + b"x")
         return ""
@@ -210,13 +236,14 @@ def give(argv):
         return 1
     path = os.path.join(directory, key)
     try:
-        if sound(rc, why) and b"\0" not in why:
+        signed_with = secret(directory, True) if sound(rc, why) and b"\0" not in why else None
+        if signed_with is not None:
             # Written whole under another name, then moved into place: a record is never seen half written.
             tmp = "%s.%s.tmp" % (path, pid.decode("ascii", "strict"))
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             try:
                 with os.fdopen(fd, "wb") as f:
-                    f.write(record(key, rc, why))
+                    f.write(record(key, rc, why, signed_with))
                 os.replace(tmp, path)
             except OSError:
                 os.unlink(tmp)
