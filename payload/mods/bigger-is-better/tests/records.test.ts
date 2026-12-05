@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { DECISIONS, DIR_ENV, ERRORS, EVENTS, FORMAT, READ_SCRIPT, ROTATE_BYTES, ROTATE_SCRIPT, appendArgv, lineOf, linesIn, readArgv, readRecords, recordFolder, rotateArgv, rotationStamp } from '../hooks/records.ts'
+import { DECISIONS, DIR_ENV, ERRORS, EVENTS, FORMAT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, READ_SCRIPT, ROTATE_BYTES, ROTATE_SCRIPT, appendArgv, lineOf, linesIn, pageMost, readArgv, readPage, readRecords, recordFolder, rotateArgv, rotationStamp } from '../hooks/records.ts'
 import { TWO } from './fixtures.ts'
 import { DIR, HOME, KIT, T0, ask, handed, offer, start, world, type T$ } from './world.ts'
 
@@ -214,6 +214,40 @@ test('a file that cannot be read, or comes back cut short, is a throw and never 
   expect(await reading({ exitCode: 1, stderr: 'Permission denied\nmore' }).read(EVENTS)).toBe('threw: events.jsonl could not be read: Permission denied')
   expect(await reading({ exitCode: 2 }).read(EVENTS)).toBe('threw: events.jsonl could not be read: exit 2')
   expect(await reading({ stdout: '{"v":1}\n{"v":1,"ki', isStdoutTruncated: true }).read(EVENTS)).toBe('threw: events.jsonl holds more than could be read whole')
+})
+
+// readPage called directly on the same bare engine: one run, answered as the test says.
+const pageReading = async (page: string, answer: { exitCode?: number; stdout?: string; stderr?: string; isStdoutTruncated?: boolean }) => {
+  const ran: string[][] = []
+  const $ = {
+    env: { get: async (name: string) => (name === 'HOME' ? HOME : undefined) },
+    process: { run: async (argv: string[]) => (ran.push(argv), { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, ...answer }) },
+  }
+  try {
+    return { ran, got: (await readPage($ as never, 'o1', page)) as unknown }
+  } catch (err) {
+    return { ran, got: `threw: ${err instanceof Error ? err.message : String(err)}` as unknown }
+  }
+}
+
+test('the read of a page is handed one more than the most bytes the page can be, three for each character, with one exit for a file not there and another for a file over that', async () => {
+  const page = '<main>é</main>'
+  const r = await pageReading(page, { stdout: page })
+  expect(r.got).toBe(page)
+  expect(pageMost(page)).toBe(42)
+  expect(r.ran).toEqual([['/bin/sh', '-c', PAGE_READ_SCRIPT, 'bigger-is-better', `${DIR}/pages/o1.html`, String(PAGE_ABSENT), '43', String(PAGE_OVER)]])
+  expect(PAGE_OVER).not.toBe(PAGE_ABSENT)
+  expect(PAGE_OVER).toBeGreaterThan(1)
+})
+
+test('a file over the most the page can be is answered as that, with the most in bytes, and a file not there as undefined: neither is a throw', async () => {
+  expect((await pageReading('abcd', { exitCode: PAGE_OVER })).got).toEqual({ over: 12 })
+  expect((await pageReading('abcd', { exitCode: PAGE_ABSENT })).got).toBeUndefined()
+})
+
+test('a page that cannot be read, or comes back cut short though no larger than the page can be, is a throw', async () => {
+  expect((await pageReading('abcd', { exitCode: 1, stderr: 'Permission denied\nmore' })).got).toBe('threw: the page could not be read: Permission denied')
+  expect((await pageReading('abcd', { stdout: 'ab', isStdoutTruncated: true })).got).toBe('threw: the page holds more than could be read whole')
 })
 
 test('a read with nowhere to read from says why, and runs nothing', async () => {
