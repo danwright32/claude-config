@@ -145,10 +145,12 @@ INSIDE = ("Refused: this command holds a name of those records inside something 
 UNSPLIT = ("Refused: this command holds a name of those records in text that cannot be read",)
 # Two more shapes a gate refuses by the reading it always made, in its own words, whatever stands
 # behind them (each seen against the unchanged gate): a heredoc fed to sh, and for the records
-# check a name in a heredoc the shell expands.
+# check a name in a heredoc the shell expands. The heredoc fed to sh is read as sh's commands
+# (claude-config#4497), and its body holds a quote that never closes, so both gates refuse it as a
+# text only the crude cut can read.
 ALREADY = {
-    ("tree", "split"): ("REFUSED (temp-worktree-gate.sh): this call places a git worktree, and it hands a string to a shell that cannot be read",),
-    ("records", "split"): ("Refused: this command names those records beside sh, which runs commands no gate can read",),
+    ("tree", "split"): ("REFUSED (temp-worktree-gate.sh): this call places a git worktree, and only a crude cut can read it",),
+    ("records", "split"): ("Refused: this command names those records in a command holding a quote or substitution that never closes",),
     ("records", "one line"): ("Refused: this command names those records in a heredoc the shell expands",),
 }
 
