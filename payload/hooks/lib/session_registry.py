@@ -135,10 +135,10 @@ def claims(registry, self_id, shorts):
         if name.endswith(".json") and not name.startswith("."):
             sid = name[: -len(".json")]
             ids.setdefault(hashlib.sha256(sid.encode("utf-8")).hexdigest()[:12], []).append(sid)
-    # The registry moves a record to sessions-archive/<day>/ an hour after its session ends and keeps
-    # it at least 7 days, longer than a claim counts, so a claim whose session ended has its record
-    # in one of the two. One found in neither is unknown, never gone: it may be a running session
-    # the registry never recorded.
+    # The registry mod moves a record to sessions-archive/<day>/ an hour after its session ends and
+    # keeps it for its KEEP_MS (mods/session-registry/hooks/register.ts), which must stay longer than
+    # a claim counts, so a claim whose session ended has its record in one of the two. One found in
+    # neither is unknown, never gone: it may be a running session the registry never recorded.
     archived = set()
     archive = os.path.join(os.path.dirname(os.path.normpath(registry.path)), "sessions-archive")
     try:

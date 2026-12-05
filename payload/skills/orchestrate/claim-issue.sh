@@ -557,11 +557,6 @@ built_for() { # built_for <body>: does the body say its pull request is built fo
   shopt -u nocasematch
   return "$found"
 }
-# A pull request or a remote branch under the very name being claimed is this session's only when
-# its own claim accounts for it (name_is_ours, see "Whose a branch is" in the header). Then it is
-# said as a note. Otherwise it holds, whether or not the name carries the issue's number: a name
-# already on GitHub that this session did not make is no name to start a builder on
-# (claude-config#3804; until then both were passed over as the caller's own, whoever made them).
 # How long ago a branch's last commit was, said beside each pull request or branch that holds the
 # issue, so a reader can tell a hold left behind from one in hand. The hold stands either way, so a
 # read that fails says the time is unknown and changes nothing else. The commit's own time is read,
@@ -585,6 +580,11 @@ last_commit() { # last_commit <branch>: ", last commit <age>" for appending to a
     echo ", last commit time could not be read (${why:-gh gave no time})"
   fi
 }
+# A pull request or a remote branch under the very name being claimed is this session's only when
+# its own claim accounts for it (name_is_ours, see "Whose a branch is" in the header). Then it is
+# said as a note. Otherwise it holds, whether or not the name carries the issue's number: a name
+# already on GitHub that this session did not make is no name to start a builder on
+# (claude-config#3804; until then both were passed over as the caller's own, whoever made them).
 own_note="this session's own, by its claim on the issue"
 not_ours="the branch name being claimed, which no claim of this session's accounts for"
 notes=()
