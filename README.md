@@ -1900,7 +1900,10 @@ A phrase quoted as a word, inside backticks or double quotes closed on the same 
 at most, is a mention and is not judged (#2133). A phrase in Title Case run straight on from another
 capitalised word, outside a markdown heading, ends a proper name (a calendar event type, say) and is
 not judged either (#3019). `deferral-edit-check.sh` says the same thing at the
-moment the text is written.
+moment the text is written, except about a file nothing will ever push (#3987): one that sits in
+no git repository and outside the installed config the sync sends from (a top level file of
+`~/.claude`, or anything under a tree in `lib/synced-trees.sh`). A memory note or a draft in a
+plain folder is such a file. When it cannot tell, it speaks.
 
 </td><td>
 
@@ -3047,6 +3050,49 @@ refuses a command naming one of its records while the filter is missing.
 `test-merge-script-route.sh` holds the cases, with a row for every merge gate the hooks block
 registers.
 
+The merge gates of one tool call read its script files once between them
+(claude-config#4337). Each gate is a process of its own, and each used to walk every command of
+every script the call runs. Now the first gate to ask claims the reading, walks, and leaves its
+answer as a record in `~/.claude/state/merge-readings`; the gates beside it wait for that record
+for as long as the claiming process lives and holds its claim, and until the waiting gate has
+itself run 20 seconds, which a row of the suite holds ten seconds under the shortest time a merge
+gate is registered with, and take it. The wait is counted on the waiting gate's own clock, as its
+time for reading GitHub is: it stands in for that gate's own walk of the same files, which is
+counted there too and takes at least as long. A gate whose wait ends with no record walks for
+itself, so no gate ever passes a command for the want of one. The folder
+is made for its owner alone (0700), and one that is a link, another user's, or open to anybody else
+is not used: every gate then reads alone, as before. A record is filed under a SHA-256 of the tool
+call's id, the reader's library folder and every program in it, the session's folder, the command,
+what the reader cut from the script files, and the bytes of each of those files, so a changed
+script, a changed reader, another folder and another tool call each get no record. It is bound to
+the one tool call because a walk also asks git about the checkout, which no hash of files covers: a
+record is never an answer for a later call, and one older than 120 seconds is not read. A record
+that is cut short, altered, a link, or filed under another key is no record. Each is written whole
+under another name and moved into place, and each write takes away what is older than ten minutes
+and all but the newest 256. A payload that names no tool call shares nothing.
+A gate takes only a record it can prove a gate wrote. Each record ends in an HMAC-SHA256 of
+itself, worked out with a 32 byte key kept beside the folder, in
+`~/.claude/state/merge-readings.key`, which `lib/judgement-cache.py`'s `signing_key` makes once for
+its owner alone (0600) and never replaces. A record that ends in anything else is no record, and
+with no usable key (missing, a link, open to anybody else, the wrong length, or the code that reads
+it gone) no record is taken or kept, so every gate reads alone. `lessons-merge-gate.sh`, which
+already refuses a session's writes to the record of Dan's lesson answers, refuses this folder and
+its key the same way: an Edit, Write, MultiEdit or NotebookEdit that lands in the folder or on the
+key, followed on disk through `..`, another case and links, and a Bash command that names either,
+a read as much as a write. That guard is a tripwire on what a call names and no sandbox: a path a
+script builds as it runs is not named, the Read tool passes through no hook, and a process outside
+Claude Code running as the same user reads the key freely. What the key changes is that planting a
+reading now takes reading the key first, where it took one write into the folder. A claim file is
+not signed, and one put there by hand can only make gates wait before they read for themselves.
+`lib/merge-reading-share.py` keeps the records and `test-merge-reading-share.sh` holds the cases.
+Measured on 2026-12-05, on one command that runs `test-scanners-before-push.sh` (3,084 lines) through
+the merge gates started together, five samples each with a load average between 9 and 21: a median
+of 76.3 processor seconds before and 13.8 after, and the last gate answering after 6.4 to 7.6
+seconds where the first used to answer after 11.2 to 12.6. Signing the records cost nothing that
+showed: measured on 2026-12-05 on the same command, five samples each of unsigned and signed
+records with a load average between 13 and 49, the medians were 13.99 and 13.98 processor seconds.
+The push gates read their scripts apart from this and are not changed.
+
 A push that lands another branch on the default branch is read as well (claude-config#3772): `git
 push origin HEAD:main` from a branch puts its commits on main as merging its pull request would,
 and names no merge. The same filter sends a payload naming a push on to the reader
@@ -3242,9 +3288,12 @@ sections are no entry's change and are never asked about. The refusal names one 
 question must hold: a line saying how many entries are added, changed, removed and moved, with
 their numbers, then each added or changed entry's rule and SHORT line word for word, whenever the
 question those lines make reaches him as written (claude-config#3583). Whether it does is the
-shared picker check's answer (`lib/picker-check.mjs`, mod-kit's own row count and limits, asked
-with a closing line of the session's own counted in), and no row of the dialog is counted in the
-gate. The count and summary question (the count line and a line starting "The change: " in the
+shared picker check's answer (`lib/picker-check.mjs`, mod-kit's own row count and limits, asked of
+those lines by themselves, claude-config#3959), and no row of the dialog is counted in the gate.
+The same check says whether a closing line of the session's own fits beside them: where it does the
+refusal says how many rows the session may add, and where the lines fill the question (six plain
+added entries take all 20 rows) it says to add none, so the lines and the two answers are the whole
+question. The count and summary question (the count line and a line starting "The change: " in the
 session's words) is asked only for a sweep whose full question is past the dialog's size, a sweep
 being what #3343 counted as one: more than 15 rows of 72 characters of count line, rules and SHORT
 lines. A question past the dialog's size for fewer lines than that, one entry in letters two
@@ -4765,6 +4814,16 @@ One more gate holds a rule the briefs give every agent, for everyone:
   below), so a worktree placed on the rest of a line after a `#` the shell reads inside a word is
   judged, and a command naming a worktree add or move that holds a line the reader names is refused
   as one whose path could not be read.
+  The quoted arguments of an issue spool note (`bash ~/.claude/hooks/lib/issue-spool.sh note .
+  "<finding>" "<who>"`) are data, since the helper runs none of them, so a finding that quotes a
+  worktree command is no longer refused as one (#3952). Which calls these are is the shared reader's
+  `data_call_spans`, the one reading `check-wrapped-commands.sh` makes of the same call through
+  `data_set_aside`: only arguments quoted whole, only that script and subcommand, only as a pipeline
+  of the line itself, piped into nothing but grep, head, tail or cut. A `$` or a backtick inside the
+  note's double quotes, which the shell runs before the helper starts, a real worktree command
+  beside the note, a note piped into a shell, and any other script handed the same words are judged
+  as before. Beside an older shared reader that lacks `data_call_spans`, the gate judges every call
+  as it did before.
 
 And one holds the rule CLAUDE.md gives every worktree session about a stale base:
 
@@ -12689,7 +12748,12 @@ since #1158 a checkout or restore of a `.tsx` or `.jsx` file is judged by the li
 with `git cat-file blob` from where git puts the file back, by the same rule as an Edit and one run
 of changed lines at a time, so undoing an edit the guard let through passes; since #2704 a file a
 merge left unmerged, which has no copy in the index, is read from this branch's side of the merge
-and judged against that side rather than the conflict on disk; since #2777 one run first on its line
+and judged against that side rather than the conflict on disk, and since #3920 so is an Edit,
+MultiEdit or Write of a file holding a merge's conflict markers, a mod's `.ts` hook file included,
+with the mod's other hook files in conflict read from that side too, so a resolution that draws
+nothing new passes and one that brings in a look this branch lacks is still asked about, never
+during a rebase, and with the refusal saying why wherever that side cannot be read; since #2777
+one run first on its line
 is measured the same way, since nothing after it can change what it puts back, and since #2830 one
 chained, piped, backgrounded or paired with another is too, wherever every command before or beside
 it only reads (cat, grep, git status, git log) or is another restore of named paths; one git cannot
@@ -14204,13 +14268,22 @@ repository of the saving session, or the one the save names in `repository` when
 none, in `~/.claude/state/handoff/github/<owner>/<name>/` on this Mac (never synced), one file per
 saving session, so a save replaces only that session's earlier handoff and never another line of
 work's. At the next new interactive session start in that repository (never a compaction, a resume
-or a reload), the band shows the newest one, `Handoff saved 3h ago: <title>`, with Use and Dismiss,
-after re-reading from GitHub every issue, PR and milestone it names: each one closed, merged or
-changed since gets a grey line of its own (`changed since: #615 closed`), and one GitHub cannot be
-asked about says so. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
+or a reload), the band lists every one saved, newest first, each as `Handoff saved 3h ago: <title>`
+with Use, Hide and Dismiss, after re-reading from GitHub every issue, PR and milestone it names:
+each one closed, merged or changed since gets a grey line of its own (`changed since: #615 closed`),
+and one GitHub cannot be asked about says so. The band draws three handoffs at once and counts the
+rest in one line (`+9 more: type /handoff list to see all`), and two changed lines for each handoff
+with the rest counted (`+3 more changed`, capped 2026-12-05), so it is 16 terminal lines at most;
+one saved after the
+start is never added. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
 or Dismiss moves it into `archive/` in one step, so two sessions cannot both take it, and nothing is
-ever deleted. The save asks mod-kit's screen first, so a handoff carrying a secret is never written.
-One saved before #4330, in `~/.claude/state/handoff/<folder>/current.json`, is still offered there.
+ever deleted. Hide takes it off this session's band only: it stays saved, other sessions are still
+offered it, and a resume or a compaction of the same session keeps it hidden (kept in the mod's
+store under the session's id). `/handoff list` names every saved handoff and where it stands in
+this session, and `/handoff unhide <number>` puts a hidden one back on the band (`/handoff unhide`
+every hidden one).
+The save asks mod-kit's screen first, so a handoff carrying a secret is never written. One saved
+before #4330, in `~/.claude/state/handoff/<folder>/current.json`, is still offered there.
 
 </td><td>
 
@@ -14886,22 +14959,50 @@ its fixed list; each version's size as files and lines, its risk, what it remove
 each file it deletes (`removesPaths`, a list of its own, empty or left out when it deletes none),
 any new recurring cost and the safety controls it touches; for the bigger one, what its ceiling
 rests on, whether that was measured or estimated, and what it promises; then the reason, and last
-which version is recommended. A third shape, no bigger version, carries why the version asked for is
+which version is recommended. An offer of two versions also carries what Dan is shown (#4364): the
+job's subject, the figure both versions start from where there is one, what the version asked for
+gets, the change each version makes from that figure, and for each version its plan in plain
+words, what could break and who would notice. A third shape, no bigger version, carries why
+the version asked for is
 already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
 missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that
 is one word, holds no word or only repeats its label, a file it deletes listed as anything but
 that one file's path from the root of the repository, a field the offer has no place
 for, a field holding a line break or anything Dan could not see, and an offer whose picker would
-be taller than it may be (mod-kit's `askFault`). This one picker may be 22 question rows where
-every other is held to 20: the second row of the line saying what the ceiling rests on, and of
-the line giving the reason, are not counted, and no other row is given (Dan, 2026-12-02).
+be taller than it may be (mod-kit's `askFault`). A picker of two versions is held to 15 question
+rows, so the row naming the two versions stays in a 24 row window, and the refusal names each
+cell that runs past one row. The picker of no bigger version keeps the allowance of 2026-12-02:
+the second row of the line saying why it is already at its ceiling is not counted against the 20
+every other picker is held to.
 Nothing of a refused offer is stored.
 An accepted offer is stored pending in the mod's store under its own call's id, and the answer
 hands the session the exact AskUserQuestion call to make, under `metadata.source`
-`bigger-is-better:<id>`. The mod words that picker itself from the stored offer, one fact to a line
-with what a version removes and its new recurring cost each on a line of their own and the files
-it deletes on one more where it lists any, and under its
-source refuses any other wording, a description on an answer, a second question, a field sent
+`bigger-is-better:<id>`. The mod words that picker itself from the stored offer. Two versions are
+drawn as one table that compares them (`hooks/table.ts`, which draws it; `hooks/asked.ts` takes
+only its recommendation line and answer labels from there): a row naming the versions, then
+"Takes away" where either takes
+something away, "Deletes" where either lists a file it deletes, "Risk", "Recurring cost" and
+"You get", a fact the same in both written once, then the recommendation. The "Deletes" row gives
+each version's count of files and its first two by path ("5 files: a, b and 3 more", or "no
+file"), so a long list makes the table no taller, and a version that deletes files shows them
+before Dan can pick it; the page lists every one. Its answers are "As asked", "Bigger" and
+"Explain in a page", the recommended one first. "Explain in a page" is no pick: the guard writes
+a page explaining the two versions from the stored offer to `pages/<offer id>.html` in its
+records folder, with a part "Files deleted" naming every file of each version where either
+deletes one, writes an `explained` line, and tells the session to publish that file as it is as
+a private artifact, open it for him, and ask again with the same call. It writes neither the
+page nor the line for an answer a pick would not be recorded from: a dialog that answered for
+other words than the guard sent, or an offer no longer waiting as it was asked. A publish of a
+file from
+that folder that is not the page as the guard wrote it is refused and the page is written again
+(`hooks/published.ts`), and one naming a page that is not there is refused as that, a file not
+there, with the page written from the offer; a file there of more bytes than the guard's page can
+be is refused as that, with the size it was held to, and the page written again; a copy kept
+elsewhere is not seen. An offer of no bigger version keeps
+its one fact to a line wording, with what the version removes and its new recurring cost each on
+a line of their own and the files it deletes on one more where it lists any. Under its
+source the mod refuses any other wording, a description on an answer, a second question, a
+field sent
 beside the questions, answers already filled in, a subagent's picker, and an offer already
 answered; each refusal hands back the call to make. Only Dan choosing an answer in the dialog
 records a pick: it is written onto the offer with which version was recommended, read back from
@@ -14944,9 +15045,11 @@ mod removes ended passes, passes their session left behind and offers no pass na
 `decisions.jsonl` keeps every offer whole. The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value
 that is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
-`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
-whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
-a call of its own. Every line carries a format version and whether the session was headless.
+`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish
+refused), moved aside whole into `rotated/` at a session start once it is over 4 MiB; and
+`errors.jsonl`, written by a call of its own. Beside them is `pages/`, one page an offer Dan
+asked to have explained, written whole each time and never removed by the guard. Every line
+of the three files carries a format version and whether the session was headless.
 Every step of a hook that can fail (the reading of one checkout, one merge, the turn end's
 reading of what is owed) runs through `hooks/step.ts`, which keeps the failure in `errors.jsonl`
 and says it to Dan as the guard's own, and a step that fails stops no other. Every program the

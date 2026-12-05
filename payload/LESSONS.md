@@ -5838,6 +5838,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L889. Error text from a database, CRM or partner API can repeat the value it refused, so any
+  alert, log or chat post that quotes it must treat it as personal data and post the error kind
+  and record id, never the raw text.**
+  (bidspoke#4502, 2026-12-05)
+  NO CHECK: each project posts errors through its own senders, so no one shared check can see every raw error that reaches a channel
+  SHORT: Upstream error text can repeat the refused value, so an alert quoting it posts the error kind and record id, never the raw text.
 - **L868. A key carried in a page address is read by every script on that page and by any app
   hosting the browser, so swap a link's key for a cookie and redirect to a clean address before
   the page renders. Otherwise whoever those scripts report to holds the key.**
