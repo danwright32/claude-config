@@ -1637,16 +1637,16 @@ report_deferred_plugin_servers(){
   while IFS= read -r name || [ -n "$name" ]; do
     name="${name%%#*}"; name="$(printf '%s' "$name" | tr -d '[:space:]')"
     [ -n "$name" ] || continue
-    plug="$(jq -r --arg n "$name" '.plugins // {} | keys[] | select(split("@")[0] == $n)' "$reg" 2>/dev/null | head -1 || true)"
+    plug="$(jq -r --arg n "$name" '[.plugins // {} | keys[] | select(split("@")[0] == $n)] | first // empty' "$reg" 2>/dev/null || true)"
     [ -n "$plug" ] || continue
     # With no enablement recorded, or no settings file, every installed plugin loads.
     if [ ! -e "$settings" ]; then state=true
     else state="$(jq -r --arg k "$plug" 'if has("enabledPlugins") | not then "true" else (.enabledPlugins[$k] | tostring) end' "$settings" 2>/dev/null)" || state=unknown; fi
     [ "$state" = true ] || continue
     # The version Claude Code loads is the one the install record names, never the newest folder.
-    ip="$(jq -r --arg k "$plug" '.plugins[$k][]? | select(.installPath) | .installPath' "$reg" 2>/dev/null | head -1 || true)"
+    ip="$(jq -r --arg k "$plug" '[.plugins[$k][]? | select(.installPath) | .installPath] | first // empty' "$reg" 2>/dev/null || true)"
     mcp="$ip/.mcp.json"
-    server="$(jq -r '.mcpServers // {} | to_entries[] | select(.value.url? | type == "string") | .key' "$mcp" 2>/dev/null | head -1 || true)"
+    server="$(jq -r '[.mcpServers // {} | to_entries[] | select(.value.url? | type == "string") | .key] | first // empty' "$mcp" 2>/dev/null || true)"
     url="$(jq -r --arg s "$server" '.mcpServers[$s].url' "$mcp" 2>/dev/null || true)"
     if [ -z "$ip" ] || [ -z "$server" ] || [ -z "$url" ] || [ "$url" = null ]; then
       deferred_line "$name: whether its tools load in full is not known, because its server address could not be read from ${mcp}."
