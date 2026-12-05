@@ -3786,7 +3786,8 @@ run for it. So with checks listed, none open and no run unfinished, the helper w
 should get, once per head: a run of each workflow at the head that triggers on `pull_request`, with
 its branches, paths and types filters judged against the pull request and its changed files
 (`hooks/lib/mwr-expected-workflows.py`) and any workflow GitHub lists as disabled left out; and, while
-GitHub reads the pull request as blocked, each check the base branch's rules require. One still
+GitHub reads the pull request as blocked or has not yet worked out whether it is, each check the
+base branch's rules require. One still
 missing is waited for by name ("no run yet of tests (.github/workflows/tests.yml)") until the run's
 deadline, whose stop names it, since a first run has come as late as 43 minutes (the longest of 240 pull requests here, measured
 2026-12-05). A workflow left out

@@ -1232,9 +1232,18 @@ out="$(run 7 --squash)"; rc=$?
 check_eq "#4317 a workflows read that keeps failing stops without merging" "1 0" "$rc $(count gh-calls 'pr merge')"
 check "#4317 naming the read" "could not read the workflows at #7's head ${OLD:0:7}" "$out"
 
+# Only the workflows folder may be missing. A 404 for the changed files is not "no files", which
+# would skip every paths filtered workflow: it stops.
+fresh "$OLD" 0 "$DEPENDABOT"
+ex_wf account-limits-app.yml "$WF_APP"
+printf 'gh: Not Found (HTTP 404)\n' > "$ST/pr-files-down"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4317 a 404 for the changed files stops without merging" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#4317 naming that read" "could not read the files #7 changes" "$out"
+
 # The filter reader on its own, for the patterns GitHub's filters use.
 exr(){ printf '%s' "$2" | python3 "$DIR/lib/mwr-expected-workflows.py" "$1" 2>&1; }
-exj(){ jq -nc --arg t "$1" --argjson f "$2" '{files: $f, disabled: [], workflows: [{path: ".github/workflows/w.yml", text: $t}]}'; }
+exj(){ jq -nc --arg t "$1" --argjson f "$2" '{files: $f, disabled: {}, workflows: [{path: ".github/workflows/w.yml", text: $t}]}'; }
 check_eq "#4317 reader: ** crosses folders, a later ! pattern takes a file back out" \
   "skip	.github/workflows/w.yml	w	none of the 1 file(s) this pull request changes match its paths filter" \
   "$(exr main "$(exj $'name: w\non:\n  pull_request:\n    paths: [\'docs/**\', \'!docs/internal/**\']\n' '["docs/internal/a/b.md"]')")"

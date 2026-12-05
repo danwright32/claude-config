@@ -1345,35 +1345,39 @@ no_checks_wait(){
 # while GitHub reads the pull request as blocked or has not worked out whether it is, a report of
 # each check the base's rules require (in any other state none is outstanding, and the rules stay
 # unread). There is no fixed wait, since a first run can come 43 minutes after the pull request
-# opens (the longest of 240 claude-config pull requests, measured 2026-12-05): one still missing is waited for by name until the run's deadline, whose stop names it. With
-# nothing expected the gates decide, and that is said. Workflows, changed files and rules are read
-# once per head. A read that fails, or an answer that is not the list asked for, stops, since not
-# knowing what the head should get is not knowing it is green. Returns 5 to look again; sets
-# waiting, or leaves it empty for the gates.
+# opens (the longest of 240 claude-config pull requests, measured 2026-12-05): one still missing is
+# waited for by name until the run's deadline, whose stop names it. With nothing expected the gates
+# decide, and that is said. Workflows, changed files and rules are read once per head. A read that
+# fails, or an answer that is not the list asked for, stops, since not knowing what the head should
+# get is not knowing it is green; a 404 is "none" only for the workflows folder, which a repository
+# without Actions workflows does not have. Returns 5 to look again; sets waiting, or leaves it empty
+# for the gates.
 EX_READER="$MWR_LIB/mwr-expected-workflows.py"
 ex_for=""; ex_rows=""; ex_nowf=""; ex_rules_for=""; ex_req=""; runs_paths=""
 ex_read(){
   local rc
   ex_ans="$(gh_as api "${ex_q[@]}" 2>&1 </dev/null)"; rc=$?
   [ "$rc" -eq 0 ] && return 0
-  case "$ex_ans" in *"(HTTP 404)"*) ex_ans=""; return 0 ;; esac
+  [ -n "$ex_none_ok" ] && case "$ex_ans" in *"(HTTP 404)"*) ex_ans=""; return 0 ;; esac
   read_err="${ex_ans:0:300}"
   ghp_rate_limited "$read_err" && return 5
   mt_gh_read_class "$ex_ans" "$account"
 }
 ex_unknown(){ stop 1 "Stopped: $1, so which checks #$pr's head ${head:0:7} should get is not known, and it is not green until they have reported. Nothing was merged."; }
-ex_get(){   # ex_get <what is read> <gh api arguments>: 0 with the answer in ex_ans (empty for a 404), 5 to look again
+ex_get(){   # ex_get <what is read> <gh api arguments>: 0 with the answer in ex_ans, 5 to look again
   local rrc
   ex_q=("${@:2}")
   with_retries "$1" ex_read; rrc=$?
   [ "$rrc" -eq 5 ] && return 5
   [ "$rrc" -eq 0 ] || ex_unknown "$(signin_or_unread "$1" "$rrc")"
 }
+ex_none_ok=""
+ex_get_none(){ local rc; ex_none_ok=1; ex_get "$@"; rc=$?; ex_none_ok=""; return "$rc"; }   # ex_get, with a 404 read as none
 EX_LIST='if type == "array" then .[] else error("not a list") end'
 expected_runs(){
   local list wfs='[]' p u files off rows rc names k n why req="" missing="" req_missing="" b
   if [ "$ex_for" != "$head" ]; then
-    ex_get "the workflows at #$pr's head ${head:0:7}" "repos/$slug/contents/.github/workflows?ref=$head" || return 5
+    ex_get_none "the workflows at #$pr's head ${head:0:7}" "repos/$slug/contents/.github/workflows?ref=$head" || return 5
     list="$(printf '%s' "$ex_ans" | jq -r "$EX_LIST"' | select(.type == "file" and (.name | test("\\.ya?ml$"))) | [.path, (.path | split("/") | map(@uri) | join("/"))] | @tsv' 2>&1)" \
       || ex_unknown "GitHub's answer for the workflows at #$pr's head ${head:0:7} was not a list of files (${list:0:200})"
     ex_nowf=1; rows=""

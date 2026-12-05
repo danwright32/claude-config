@@ -4,8 +4,9 @@
 merge-when-ready.sh asks this before it calls a head green, so a finished check from something else
 (Dependabot's, a commit status) is never read as the head's own CI having run.
 
-Usage: mwr-expected-workflows.py <base branch> < {"files": [...], "disabled": [...],
-"workflows": [{"path": ..., "text": ...}]}
+Usage: mwr-expected-workflows.py <base branch> < {"files": [...], "disabled": {path: state},
+"workflows": [{"path": ..., "text": ...}]}, where disabled maps each workflow GitHub lists as not
+active to its state, which the skip line names.
 
 Prints one line per workflow that runs on pull_request, tab separated: "run" or "skip", its path, its
 name (its path when it has none, as GitHub names it), and why ("" for a plain run). A workflow not
@@ -236,8 +237,6 @@ def main():
     given = json.load(sys.stdin)
     files = given.get("files") or []
     disabled = given.get("disabled") or {}
-    if isinstance(disabled, list):
-        disabled = {p: "disabled" for p in disabled}
     for wf in given.get("workflows") or []:
         row = judge(wf, base, files, disabled)
         if row:
