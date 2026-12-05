@@ -370,14 +370,31 @@ def survey(session, transcript):
         if ran is None:
             why = 'no-command'
         elif not own:
-            if marks.ties(calls, span):
+            tied = marks.ties(calls, span)
+            if not marks.listed:
+                why = 'unlisted'
+            elif tied:
                 continue  # the shell recorded a command the agent did not ask for: another's, as above
-            why = 'untied'
+            else:
+                why = 'untied'
         else:
-            shells = marks.started_with(ran, min(span(c)[0] for c in own), max(span(c)[1] for c in own))
+            # Every call of that command whose span runs into this one's is counted with it, and
+            # the shells over all of their spans: the same command asked for twice running leaves
+            # two shells a moment apart, and both are the agent's.
+            chain = list(own)
+            first, last = min(span(c)[0] for c in chain), max(span(c)[1] for c in chain)
+            grew = True
+            while grew:
+                grew = False
+                for c in calls:
+                    if ran in c['commands'] and not any(c is x for x in chain) and span(c)[0] <= last and span(c)[1] >= first:
+                        chain.append(c)
+                        first, last = min(first, span(c)[0]), max(last, span(c)[1])
+                        grew = True
+            shells = marks.started_with(ran, first, last)
             if shells is None:
                 why = 'unlisted'
-            elif shells > len(own):
+            elif shells > len(chain):
                 why = 'shared'
             elif oldest > max(span(c)[1] for c in own):
                 why = 'late'
@@ -395,8 +412,8 @@ UNPLACED = {
     'no-command': 'that shell recorded no command the check could read (a shell started before commands were recorded, or a '
                   'group a time limit runner recorded), so whether the command of agent %s\'s running at the time or another '
                   'agent\'s started it could not be told',
-    'unlisted': 'that shell ran a command of agent %s\'s, but this session\'s marker folder could not be listed, so whether '
-                'another shell was started with that same command at that time could not be told',
+    'unlisted': 'this session\'s marker folder could not be listed, so the other shells started while that command of agent '
+                '%s\'s was running could not be read, and whose shell it was could not be told',
     'shared': 'more shells of this session were started with that same command at that time than agent %s made calls of it, '
               'so which shell was its own could not be told',
     'untied': 'that shell recorded a command the transcript of agent %s does not show, and none of agent %s\'s own commands '
@@ -515,7 +532,7 @@ def gate(payload):
             lines = []
             for p in unnamed:
                 lines.append('  %s' % line_of(p))
-                lines.append('    from your Bash command begun %s, which its shell recorded: %s'
+                lines.append('    from your Bash command begun %s, matched to the command its shell recorded: %s'
                              % (et(p['call']['began']), short(p['call']['command'], 120)))
             text = ('REFUSED (agent-leftovers-gate.sh): %d process%s your commands started %s still running.\n%s\n'
                     'Stop each one you do not need by its process id (kill %d, then ps -p %d to see it has gone), or keep it and '

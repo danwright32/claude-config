@@ -4366,7 +4366,8 @@ by the process id traced to it (L1011).
   was started with, which ends in the command it was started to run. It is one builtin and one
   redirection: no process is started, nothing is printed, and with the folder gone it fails in
   silence and the command still runs (the suite runs the line in bash and in zsh). The folder is
-  readable by this user alone.
+  readable by this user alone, and one that was already there is closed to others when the session
+  starts, since a marker holds a command.
 - `hooks/lib/agent-leftovers.py` reads the process table and that record.
 - `hooks/agent-leftovers-gate.sh` (PreToolUse on SubagentHandback, and SubagentStop) says what the
   reader finds.
@@ -4431,8 +4432,9 @@ What a session now sees:
   the agent's. That is so when its shell recorded no command (a session whose shells began
   recording before 2026-12-05 keeps the older line until its next start, resume, clear or
   compaction; a time limit runner's group never holds one), when the same command was started in
-  more shells at that time than the agent made calls of it (or the marker folder could not be
-  listed to count them), when no command of the agent's could
+  more shells at that time than the agent made calls of it (calls of one command that ran one
+  after another are counted together), when the marker folder could not be listed, so the other
+  shells could not be read at all, when no command of the agent's could
   be matched to any shell, and when every process left in the group started after the agent's
   command ended. The notice says to stop one only once no agent still running turns out to have
   started it.

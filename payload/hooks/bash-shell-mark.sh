@@ -100,6 +100,8 @@ esac
 
 dir="$root/$session"
 ( umask 077; mkdir -p "$dir" ) 2>/dev/null || unrecorded "the marker folder $dir could not be made"
+# mkdir leaves a folder that was already there as it found it, and each marker holds a command.
+chmod 700 "$dir" 2>/dev/null || unrecorded "the marker folder $dir could not be kept to this user alone"
 
 line="{ \\builtin printf '%s' \"\${ZSH_EXECUTION_STRING-}\${BASH_EXECUTION_STRING-}\" >| '$dir/'\$\$; } 2>/dev/null"
 # SessionStart fires again at a resume, a clear and a compaction, and the env file is the same

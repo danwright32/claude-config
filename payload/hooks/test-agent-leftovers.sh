@@ -160,6 +160,11 @@ $(cat "$ENVF")
   [ "$ran" = "echo \"it's ran as \$\$\"" ] && check "$sh: and the reader reads the command back from it, quotes and all" ok \
     || check "$sh: and the reader reads the command back from it, quotes and all" "it read: $ran"
 done
+# Each marker holds a command, so a marker folder that was already there, open to others, is closed.
+mkdir -p "$ROOT/sess-loose"; chmod 755 "$ROOT/sess-loose"
+printf '{"session_id":"sess-loose","hook_event_name":"SessionStart"}' | env CLAUDE_ENV_FILE="$WORK/envfile-loose" AGENT_LEFTOVERS_ROOT="$ROOT" bash "$MARK" >/dev/null 2>&1
+mode="$(python3 -c 'import os, sys; print("%o" % (os.stat(sys.argv[1]).st_mode & 0o777))' "$ROOT/sess-loose")"
+[ "$mode" = 700 ] && check "a marker folder already there and open to others is kept to this user alone" ok || check "a marker folder already there and open to others is kept to this user alone" "mode $mode"
 # A session open when commands began to be recorded has the older line, which made an empty file,
 # and gets this one after it at its next SessionStart.
 ENVO="$WORK/envfile-older"
@@ -447,7 +452,9 @@ said "with why: more shells ran that command than the agent's own calls of it" "
 # the other shells started with that command cannot be counted.
 fixture unlisted <<'EOF'
 proc 8810 1 8800 -99 sleep 240
+proc 8830 1 8820 -98 sleep 241
 mark sess-list 8800 -99.6 make unlisted-test
+mark sess-list 8820 -98.6 make something-else
 bash u1.jsonl t1 -100 -90 make unlisted-test
 bash u2.jsonl t1 -100 -90 make unlisted-test
 EOF
@@ -461,11 +468,27 @@ else
     || check "a marker folder that cannot be listed never refuses over a count it could not make" "rc=$RC err=$ERR"
   said "the process is said as one that could not be placed" "$OUT" 'could not be placed.*pid 8810'
   said "with why: the folder could not be listed" "$OUT" 'could not be listed'
+  said "and so is one whose shell recorded another command, since the match could not be checked either" "$OUT" 'could not be placed.*pid 8830'
+  lacks "never with a claim that none of the agent's commands matched, which was not measured" "$OUT" 'none of agent'
   # The control: the same world read through u2's identical transcript once the folder can be listed.
   GATE_SESSION="sess-list" gate unlisted PreToolUse u2 "Done."
   [ "$RC" -eq 2 ] && check "and with the folder listed again the same process is refused as the agent's own (the control)" ok \
     || check "and with the folder listed again the same process is refused as the agent's own (the control)" "rc=$RC out=$OUT err=$ERR"
+  lacks "and the one whose shell recorded another command is passed over as another agent's" "$OUT$ERR" '8830'
 fi
+# w1 asked for the same command twice running, so two shells a moment apart recorded it, and both
+# are w1's own.
+fixture twice <<'EOF'
+proc 8910 1 8900 -99 sleep 240
+mark sess-one 8900 -99.6 make twice-test
+mark sess-one 8920 -89.4 make twice-test
+bash w1.jsonl t1 -100 -90 make twice-test
+bash w1.jsonl t2 -89.5 -80 make twice-test
+EOF
+gate twice PreToolUse w1 "Done."
+[ "$RC" -eq 2 ] && check "the same command asked for twice running is still the agent's own, and refused" ok \
+  || check "the same command asked for twice running is still the agent's own, and refused" "rc=$RC out=$OUT err=$ERR"
+has "naming its process" "$ERR" 'pid 8910'
 # q1's call was running when shell 8600 started. 8600 recorded a command q1's transcript does not
 # show, and no shell recorded any command of q1's either, so the match itself may not be working:
 # 8610 is not passed over as another agent's.
