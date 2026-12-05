@@ -37,6 +37,7 @@ import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick, type TwoVersions } from './offer-format-1.ts'
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
+import { handedOf } from './handed.ts'
 import { OFFER_FIRST, callFor, owe, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
 import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, type Answer, type Pass } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged } from './records.ts'
@@ -763,21 +764,35 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
 /** A job the store holds a live pass for, with the offer it is built under. */
 type Standing = { offer: string; picked: StoredPick | 'released'; subject: string; lasting: boolean }
 
-// A released job's pass names no offer, so its offer is read from the question its release left.
-async function standing($: EngineInterface): Promise<{ jobs: Standing[]; unread: number }> {
+// A released job's pass names no offer, so its offer is read from the question its release left,
+// or, for an agent's branch, from the record its claim kept beside the pass (handed.ts). A record
+// that does not read leaves out only its own job, which is released and so never held, and is
+// counted in `handedUnread` with the first reason.
+async function standing($: EngineInterface): Promise<{ jobs: Standing[]; unread: number; handedUnread: { count: number; why: string } }> {
   const kept = await passesKept($, await $.store.keys())
   const jobs: Standing[] = []
+  const handedUnread = { count: 0, why: '' }
   let released: Map<string, string> | undefined
   for (const p of kept.passes) {
     if (!live(p)) continue
     if (p.kind === 'claimed' && p.offer !== undefined && p.picked !== undefined) jobs.push({ offer: p.offer, picked: p.picked, subject: p.subject, lasting: p.lasting })
     else if (p.kind === 'released') {
       released ??= await releasedFrom($)
-      const offer = released.get(p.subject)
+      let offer = released.get(p.subject)
+      if (offer === undefined && p.agent !== null) {
+        try {
+          const h = await handedOf($, p.subject)
+          if (h?.at === p.at) offer = h.released
+        } catch (err) {
+          handedUnread.count += 1
+          if (!handedUnread.why) handedUnread.why = readable(err)
+          continue
+        }
+      }
       if (offer !== undefined) jobs.push({ offer, picked: 'released', subject: p.subject, lasting: p.lasting })
     }
   }
-  return { jobs, unread: kept.unread }
+  return { jobs, unread: kept.unread, handedUnread }
 }
 
 type Pull = { number: number; state: string; head: string; closes: number[]; additions: number; deletions: number; changedFiles: number; files: { path: string; deleted: boolean }[] }
@@ -1030,8 +1045,8 @@ const heldSaid = (holds: readonly Hold[]): string => {
 async function mergeJudged($: EngineInterface, callId: unknown, command: string): Promise<{ deny?: string; after: After[] }> {
   const after: After[] = []
   const judged = await step($, 'judge a merge before it ran', 'the merge was not held', async (): Promise<{ deny?: string; after: After[] }> => {
-    const { jobs, unread } = await standing($)
-    if (!jobs.length && !unread) return { after }
+    const { jobs, unread, handedUnread } = await standing($)
+    if (!jobs.length && !unread && !handedUnread.count) return { after }
     const cwd = await $.session.cwd()
     const home = (await $.env.get('HOME')) ?? ''
     const holds: Hold[] = []
@@ -1043,6 +1058,13 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string)
       if (jobs.length) holds.push(...(await mergeHeld($, callId, gh, c.folder === undefined ? cwd : c.folder, jobs, after)))
     }
     if (merges && unread) await fault($, `read ${unread} of the passes it keeps before a merge`, 'a merge for a job built under one of them was not held', new Error('a stored pass no longer reads as one'))
+    if (merges && handedUnread.count)
+      await fault(
+        $,
+        `read what ${many(handedUnread.count, 'agent branch', 'agent branches')} ${handedUnread.count === 1 ? 'is' : 'are'} built under before a merge`,
+        `a released job built on ${handedUnread.count === 1 ? 'it' : 'one of them'} is not sized at its merge, and this is said at each merge command until ${handedUnread.count === 1 ? 'the record reads' : 'the records read'}`,
+        new Error(handedUnread.why),
+      )
     const first = holds[0]
     if (first === undefined) return { after }
     if (typeof callId === 'string') {

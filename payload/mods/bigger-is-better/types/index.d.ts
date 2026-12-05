@@ -60,6 +60,11 @@ export type BiggerIsBetterGoneTold = { session: string; folders: string[] }
  * `folder-gone` events line.
  */
 export type BiggerIsBetterFoldersGone = string[]
+/**
+ * The records beside an agent's pass that do not read, by store key, that `session` has been told
+ * of, so each is said once a session. A session with another id is told again.
+ */
+export type BiggerIsBetterHandedUnreadTold = { session: string; told: string[] }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -77,6 +82,7 @@ declare module 'claude-code' {
       programsFound: BiggerIsBetterProgramsFound
       goneTold: BiggerIsBetterGoneTold
       foldersGone: BiggerIsBetterFoldersGone
+      handedUnreadTold: BiggerIsBetterHandedUnreadTold
     }
   }
 }

@@ -48,8 +48,20 @@ back.
   `**/claude-config-sync/payload/CLAUDE.md`, or the pull refuses the file. It is
   edited in the repo, never published back from a Mac, and a pull writes each value into
   `settings.json` (refusing the whole file, by name, if it holds any key not on the allowlist in
-  `claude-sync`, or a value Claude Code would not act on). Off is `false`, never a deletion; the one
-  deletion is that stated `null` under `env`. A `/effort` pick on one Mac
+  `claude-sync`, or a value Claude Code would not act on). Off is `false`, never a deletion; the
+  deletions are that stated `null` under `env` and a `null` `promptCacheTtl`. And `promptCacheTtl`,
+  `1h` since #4409: the prompt cache length of the main conversation, headless `claude -p` runs
+  included. Claude Code keeps the main conversation on the 1 hour cache only inside the plan's
+  included usage and drops to 5 minutes on usage credits unless this asks for `1h`, so a session
+  paused for more than 5 minutes paid to write its whole conversation again. The value is `1h`,
+  `5m` or `null`, which deletes the key from each Mac's `settings.json`; any other value refuses the
+  file. A variable on a launch (`CLAUDE_CODE_PROMPT_CACHE_TTL`, `FORCE_PROMPT_CACHING_5M`) ranks
+  above the setting, so a headless launch that sets `5m` stays on 5 minutes.
+  `hooks/lib/headless-claude-config.py` makes every launch in this repository decide: `5m`, no
+  cache (`DISABLE_PROMPT_CACHING=1`), or a `# prompt-cache-ok: <reason>` comment, and a launch
+  excused that way takes the 1 hour setting. `subagentPromptCacheTtl` is
+  refused by name: a subagent stays on the 5 minute cache. **Claude Code older than 2.1.242 ignores
+  `promptCacheTtl`**, so on such a version the main conversation keeps the old default. A `/effort` pick on one Mac
   lasts until the next pull puts the shared level back; change the level here instead.
   Because `settings.json` names an alias (`opus`), `claude-sync status` asks the claude command
   which full model that alias runs on this Mac (`claude -p --bare /model`, answered locally at no
@@ -10581,6 +10593,40 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
 - Tests: `hooks/test-context-size-notice.sh`, `tools/test-cache-usage.sh`,
   `tools/test-transcript-shares.sh`, `tools/test-builder-load.sh`.
 
+## Usage by kind of session
+
+`python3 tools/cache-usage.py --days 7` also reports what each kind of session costs (#4408, the
+first phase of the milestone to lower usage per request). A kind is `cli` (interactive), `sdk-cli`
+(a headless `claude -p` run) or `subagent:<type>`, the type read from the `agent-<id>.meta.json`
+beside each subagent transcript. Each request is counted once, by its message id.
+
+- **WEIGHTED and DAY.** Weighted units (input 1, 5 minute cache write 1.25, 1 hour write 2, cache
+  read 0.1, output 5), requests, units per request, per prompt and per session, the split by token
+  type, and one row per kind for each day in Eastern time. The weights are set by the tool,
+  not measured.
+- **WRITE and FINDING.** 1 hour cache writes by kind, and those no later request of the same
+  transcript read within the hour. Any 1 hour write by a headless run or a subagent is printed as a
+  FINDING, since neither should ever ask for the 1 hour cache. The two cache lifetimes are the
+  platform's, not measured.
+- **LOSS.** Cached context lost between two requests of one transcript, by the pause before the
+  later one (under 5 minutes, 5 to 60, over an hour) and by what changed in its `api-request`
+  record (model, cache length asked, tool list, system prompt, another change to the request's
+  shape, a compaction, a request record missing on one side, or nothing). The cutoff
+  for a lost pair is chosen from the measured spread of lost fractions and printed with it. The
+  pause buckets are set by the tool, not measured.
+- **START.** The size of each part of a transcript's first request (system blocks, built in tools,
+  connector tools, message blocks), from its `api-request-shape` and `api-request-blob` records,
+  beside the tokens its usage says it sent.
+- **UNMEASURED, never zero.** A transcript with no `api-request` record is unmeasured for LOSS and
+  START, and one with no usage field for everything.
+- **`--post`** prints only totals by kind and by part, and is the only form to paste into an issue:
+  no session, project, path or connector name, and a subagent type only when it is built in or
+  defined in `~/.claude/agents` (`--agents`), otherwise `subagent:other`. Every field is checked
+  against that grammar before anything prints, and a field that fails stops the run with POST
+  REFUSED. No form prints anything a session said, and the tool writes no file.
+- **Cost.** A week of the work MacBook's records took 45 seconds of processor time and 0.9 GB of
+  memory on 2026-12-04, against 40 seconds and 0.6 GB for the tool before these rows.
+
 ## Mods
 
 A mod is a Claude Code plugin folder (`.claude-plugin/plugin.json` plus a hooks module) kept in
@@ -13568,7 +13614,12 @@ that loop's last request went, every request under way was sent after the mod la
 change (a `/login` in the session, or one made elsewhere and seen at the next prompt or re-read of
 the context, #1202, #1235), and the login file still names the same account; otherwise nothing is
 filed (`hooks/replies.ts`). A figure is dated by when its request went. A loop silent for 15 minutes
-is taken as over. Each Mac
+is taken as over. A limit of any other kind that carries a kind name and a share used is never
+dropped without a word: the first time a session is handed each such kind, the mod says once in the
+transcript the kind as given, its percent used and its reset in the Mac's time ("Account room:
+Claude Code handed this session a limit it does not show yet: ..."), and files nothing of it
+(#4404). A limit missing its kind name or a numeric share is skipped without a word, as the 5 hour
+and week readings skip one. Each Mac
 writes only its own file, `readings/<LocalHostName>.json` in a private GitHub repository (the
 `readingsRepo` setting, default `danwright32/account-room-readings`, through `gh api` over the
 file's sha so a stale write is refused, never forced), and only when a figure the card shows moved
@@ -14280,23 +14331,39 @@ shell finds it.
 `tests/test-bigger-is-better-steps.sh` and `tests/test-bigger-is-better-programs.sh` fail on a
 step or a program run any other way (#4344).
 Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
-`mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, the offer Dan
-picked a version on, or an exemption, and the mod draws the line he sees. The builder, whose
+`mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, one of five
+routes, and the mod draws the line he sees (#4331): `offer`, an offer Dan picked a version on;
+`released`, an offer this session released, only while the release tool's own test says he is
+away; `urgent`, a patch the urgent tool declared, the patch only and for one issue, which the
+first dispatch under it writes onto the patch's own question (format 5); `pairing`,
+a pairing `pairings.json` lists; or `exempt`, a small mechanical edit or notes only. Under a
+release nothing is dispatched or built once he is back or has answered its question, and under
+a pairing nothing once its entry is gone. A dispatch is stored as format 2, and one written
+under format 1 still reads. Each kind of pass has a route or is named as needing none
+(`predates-guard`), and a test fails on a kind with neither. The builder, whose
 worktree branch names no issue, makes one call first: the claim tool with the issue's number,
 which gives its branch a pass only under a dispatch its own main session recorded. With none it
-is told to stop and hand back both versions to the main session, and a subagent can put a pass
-on record no other way. A reviewer's throwaway branch is not judged, and is logged `not-judged`
-once a session: its shape is one constant in `hooks/agents.ts`, which the orchestrate skill's
-suite reads its brief against. Dispatch records `KEEP_DAYS` days old go at a session start.
+is told to stop and hand back both versions to the main session, with each route and when it
+fits, and a subagent can put a pass on record no other way. A claim under a release or an
+urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the agent's branch is judged
+at its merge as the main session's own: the deeper fix comes due when that branch merges, and a
+released job is sized against the version asked for. A reviewer's throwaway branch is not
+judged, and is logged `not-judged` once a session: its shape is one constant in
+`hooks/agents.ts`, which the orchestrate skill's suite reads its brief against. Dispatch
+records `KEEP_DAYS` days old go at a session start, and so do the records beside an agent's
+pass that old, once the pass is gone or has ended.
 Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
 session that this Claude Code is too old for it to judge changes and which release it needs.
 After that line a claim, cover or exempt call is refused in a few words that point back to it,
 and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
 The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
 that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
-session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
-rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it
-from the top: the chip and up to six rows of the question (the line of labels, then the start
+session. A record beside an agent's pass that does not read stays in the store and is said two
+ways: at every merge command, in one line per command, where the merge is judged; and once a
+session for each such record where a waiting urgent patch looks for its agent's branch.
+Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own rows
+are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it from
+the top: the chip and up to six rows of the question (the line of labels, then the start
 of the version asked for) are above the top edge, the dialog says how many lines are above, and
 the bigger version, the recommendation and the answers stay in view.
 Since #4195 the mod logs the shape of each Artifact call and never a value: at the permission
@@ -14308,15 +14375,17 @@ first writes the question it owes him to the store (`owed:<id>`) and reads it ba
 that record cannot be kept no pass is made. `mcp__bigger-is-better__urgent` takes `broken`, one
 sentence saying what is broken and for whom, and passes a patch at once. The deeper fix comes
 due when the mod sees the patch merge (its pass ended by a merge, or gh listing the branch's
-pull request as merged) or the is it live card says live, never on the session's word.
+pull request as merged, the branch an agent built it on included) or the is it live card says
+live, never on the session's word.
 `mcp__bigger-is-better__release` takes a stored offer's id and passes the version asked for
 only where nobody can answer: the session start said nobody is at the prompt, or scope modes
 says asleep or away (scope modes not loaded reads as home and awake). A release is a pass of
 kind `released` and a `released` line in `decisions.jsonl`, never a pick, and the offer stays
 pending. What is owed is listed to Dan at every session start in that repository until he
 answers, and noted for the morning report while he is asleep. A patch whose checkout has no
-GitHub remote is told to him once, then listed as one that never comes due by itself; any
-other failure to ask gh is said each time. A question that has come due
+GitHub remote is told to him once, then listed as one whose deeper fix comes due only from a
+merge the guard sees itself (the declaring checkout's, or the branch an agent built the patch
+on); any other failure to ask gh is said each time. A question that has come due
 also holds the turn's end, once per question in a chain of turn ends, where the start said
 somebody is at the prompt and scope modes says neither asleep nor away. The hold hands the
 session the question to ask under a `bigger-is-better-owed:<id>` source, in the mod's own
