@@ -35,8 +35,14 @@ export type AreaCheckHeld = {
   under?: string
 }[]
 
+/**
+ * The calls the check could not judge this session (#4469), each held until it is judged or decided.
+ * The shape of `Unjudged` in hooks/unjudged.ts, written out here as `AreaCheckHeld` is.
+ */
+export type AreaCheckUnjudged = { key: string; agent: string | null; what: string; why: string; id: string; at: number; times: number; proceed?: { reason: string } }[]
+
 declare module 'claude-code' {
   interface PluginState {
-    'area-check': { judged: AreaCheckJudged; errors: AreaCheckErrors; held: AreaCheckHeld }
+    'area-check': { judged: AreaCheckJudged; errors: AreaCheckErrors; held: AreaCheckHeld; unjudged: AreaCheckUnjudged }
   }
 }

@@ -281,8 +281,11 @@ export type ModKit = {
    * or a version (#1475: `pr10` or `pr-10`, `guard-costs/2026-09-03`, `tsx-4.23.12`); an `i` glued
    * to three digits or more is one (`i2968-render`). Null when the
    * path is in no checkout. A branch git cannot read, a detached head, or no main working tree is
-   * `unreadable`, saying which, with `main` where git named it. Rejects as `workingTree` does. Asked
-   * of git with three reads at once, each bounded at 3 seconds. The one reading every mod uses (L613).
+   * `unreadable`, saying which, with `main` where git named it, and `isDetached` on a detached head
+   * alone, so a reader can tell that state of the checkout from a read git failed (#4469). Rejects as
+   * `workingTree` does. Asked of git with four reads at once, each bounded at 3 seconds, and answered
+   * again for the same checkout with no process started while its HEAD file, its origin/HEAD file and a
+   * linked worktree's `.git` file read as they did (#4469). The one reading every mod uses (L613).
    */
   branch: (input: { path: string }) => Promise<ModKitBranch | null>
   /**
@@ -372,7 +375,7 @@ export type ModKitRepo = { github: string | null; name: string | null }
 /** Where a checkout stands, as `$.modkit.branch` reads it, or why that could not be read. */
 export type ModKitBranch =
   | { root: string; main: string; branch: string; defaultBranch: string | null; isDefault: boolean; issues: number[] }
-  | { root: string; main: string | null; unreadable: string }
+  | { root: string; main: string | null; unreadable: string; isDetached?: true }
 /** The login file's account fields a /login is followed by, each present only where the file has it as a string. */
 export type ModKitAccount = { accountUuid?: string; organizationUuid?: string; displayName?: string; emailAddress?: string; organizationName?: string; organizationType?: string }
 /** A /login in this session: the account the login file names after it, or null when it could not be read. */
