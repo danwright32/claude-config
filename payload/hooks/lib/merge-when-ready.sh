@@ -465,7 +465,10 @@ ut_stop_runner(){
   ut_pid=""; return 0
 }
 ut_cleanup(){ ut_stop_runner; [ -z "$ut_dir" ] || rm -rf "$ut_dir"; ut_dir=""; return 0; }
-trap 'mwr_rc=$?; turn_leave; mp_clear; rr_cleanup; ut_cleanup; log_result "$mwr_rc"' EXIT
+# The folder expected_runs hands its reader (claude-config#4317), removed however the run ends.
+ex_dir=""
+ex_cleanup(){ [ -z "$ex_dir" ] || rm -rf "$ex_dir"; ex_dir=""; return 0; }
+trap 'mwr_rc=$?; turn_leave; mp_clear; rr_cleanup; ut_cleanup; ex_cleanup; log_result "$mwr_rc"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 for t in gh jq git; do
   command -v "$t" >/dev/null 2>&1 || early "$t is not on PATH. Nothing was merged."
@@ -750,12 +753,13 @@ read_pr(){   # sets view_env
 # The workflow runs GitHub has created for the head and not finished (claude-config#1087): sets
 # runs_pending, runs_failed (the head's runs that finished as a failure), which
 # rerun_failed_start reads (claude-config#2537), and runs_done (the names of those that finished any
-# other way), which no_checks_wait reads (claude-config#3254). Asked as the account this run merges as, once
+# other way), which no_checks_wait reads (claude-config#3254), and runs_paths (the workflow file of
+# each run), which expected_runs reads (claude-config#4317). Asked as the account this run merges as, once
 # resolve_merger has chosen it, and before that as the one that could see the pull request (#2629).
 read_runs(){
   local rc
   mt_unfinished_runs "$slug" "$head" "$account"; rc=$?
-  runs_pending="$MT_RUNS_PENDING"; runs_failed="$MT_RUNS_FAILED"; runs_done="${MT_RUNS_DONE:-}"; read_err="$MT_RUNS_ERR"
+  runs_pending="$MT_RUNS_PENDING"; runs_failed="$MT_RUNS_FAILED"; runs_done="${MT_RUNS_DONE:-}"; runs_paths="${MT_RUNS_PATHS:-}"; read_err="$MT_RUNS_ERR"
   [ "$rc" -ne 0 ] && ghp_rate_limited "$read_err" && return 5
   return "$rc"
 }
@@ -1334,6 +1338,111 @@ no_checks_wait(){
   else
     waiting="checks still running (none reported yet)"
   fi
+}
+# A FINISHED CHECK THAT IS NOT THE HEAD'S CI (claude-config#4317). A head whose only check is
+# another app's (Dependabot's, a commit status) has nothing open and, before GitHub creates its runs,
+# no run unfinished, and no_checks_wait waits only on an empty list. So with checks listed, nothing
+# open and no run unfinished, the head waits for what it should get: a run of each workflow at the
+# head that runs on its pull request, with its branches, paths and types filters judged against this
+# pull request (mwr-expected-workflows.py) and the workflows GitHub lists as disabled left out; and,
+# while GitHub reads the pull request as blocked or has not worked out whether it is, a report of
+# each check the base's rules require (in any other state none is outstanding, and the rules stay
+# unread). There is no fixed wait, since a first run can come 43 minutes after the pull request
+# opens (the longest of 240 claude-config pull requests, measured 2026-12-05): one still missing is
+# waited for by name until the run's deadline, whose stop names it. With nothing expected the gates
+# decide, and that is said. Workflows, changed files and rules are read once per head. A read that
+# fails, or an answer that is not the list asked for, stops, since not knowing what the head should
+# get is not knowing it is green; a 404 is "none" only for the workflows folder, which a repository
+# without Actions workflows does not have. Returns 5 to look again; sets waiting, or leaves it empty
+# for the gates.
+EX_READER="$MWR_LIB/mwr-expected-workflows.py"
+ex_for=""; ex_rows=""; ex_nowf=""; ex_rules_for=""; ex_req=""; runs_paths=""
+ex_read(){
+  local rc
+  ex_ans="$(gh_as api "${ex_q[@]}" 2>&1 </dev/null)"; rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  [ -n "$ex_none_ok" ] && case "$ex_ans" in *"(HTTP 404)"*) ex_ans=""; return 0 ;; esac
+  read_err="${ex_ans:0:300}"
+  ghp_rate_limited "$read_err" && return 5
+  mt_gh_read_class "$ex_ans" "$account"
+}
+ex_unknown(){ stop 1 "Stopped: $1, so which checks #$pr's head ${head:0:7} should get is not known, and it is not green until they have reported. Nothing was merged."; }
+ex_get(){   # ex_get <what is read> <gh api arguments>: 0 with the answer in ex_ans, 5 to look again
+  local rrc
+  ex_q=("${@:2}")
+  with_retries "$1" ex_read; rrc=$?
+  [ "$rrc" -eq 5 ] && return 5
+  [ "$rrc" -eq 0 ] || ex_unknown "$(signin_or_unread "$1" "$rrc")"
+}
+ex_none_ok=""
+ex_get_none(){ local rc; ex_none_ok=1; ex_get "$@"; rc=$?; ex_none_ok=""; return "$rc"; }   # ex_get, with a 404 read as none
+EX_LIST='if type == "array" then .[] else error("not a list") end'
+expected_runs(){
+  local list p u n=0 err rows names k why req="" missing="" req_missing="" b
+  if [ "$ex_for" != "$head" ]; then
+    ex_get_none "the workflows at #$pr's head ${head:0:7}" "repos/$slug/contents/.github/workflows?ref=$head" || return 5
+    list="$(printf '%s' "$ex_ans" | jq -r "$EX_LIST"' | select(.type == "file" and (.name | test("\\.ya?ml$"))) | [.path, (.path | split("/") | map(@uri) | join("/"))] | @tsv' 2>&1)" \
+      || ex_unknown "GitHub's answer for the workflows at #$pr's head ${head:0:7} was not a list of files (${list:0:200})"
+    ex_nowf=1; rows=""
+    if [ -n "$list" ]; then
+      ex_nowf=""
+      # What the reader judges goes to it as files in one folder, never as arguments, which a
+      # system caps in size and a repository's workflows can outgrow.
+      ex_cleanup
+      ex_dir="$(mktemp -d "${TMPDIR:-/tmp}/mwr-expected.XXXXXX")" || ex_unknown "could not make a folder to judge its workflows in"
+      while IFS=$'\t' read -r p u; do
+        ex_get "workflow $p at #$pr's head ${head:0:7}" "repos/$slug/contents/$u?ref=$head" -H "Accept: application/vnd.github.raw" || return 5
+        n=$((n + 1)); printf '%s' "$ex_ans" > "$ex_dir/wf$n"; printf '%s\t%s\n' "$n" "$p" >> "$ex_dir/workflows.tsv"
+      done <<< "$list"
+      ex_get "the files #$pr changes" "repos/$slug/pulls/$pr/files?per_page=100" --paginate || return 5
+      err="$({ printf '%s' "$ex_ans" | jq -rs "map($EX_LIST | .filename) | .[]" > "$ex_dir/files.txt"; } 2>&1)" \
+        || ex_unknown "GitHub's answer for the files #$pr changes was not a list of them (${err:0:200})"
+      ex_get "the workflows GitHub lists for $slug" "repos/$slug/actions/workflows?per_page=100" --paginate || return 5
+      err="$({ printf '%s' "$ex_ans" | jq -cs "map(.workflows | $EX_LIST | select(.state != \"active\") | {key: .path, value: .state}) | from_entries" > "$ex_dir/disabled.json"; } 2>&1)" \
+        || ex_unknown "GitHub's answer for the workflows it lists for $slug was not a list of them (${err:0:200})"
+      rows="$(python3 "$EX_READER" "$base" "$ex_dir" 2>&1)" \
+        || ex_unknown "could not judge which workflows run on it ($EX_READER: ${rows:0:300})"
+      rows="$(grep -E $'^(run|skip)\t' <<< "$rows")"
+      ex_cleanup
+    fi
+    ex_rows="$rows"; ex_for="$head"
+    while IFS=$'\t' read -r k p n why; do
+      [ "$k" = skip ] && say "Not waiting for $n ($p) on ${head:0:7}: $why."
+    done <<< "$ex_rows"
+  fi
+  case "$(printf '%s' "$view" | jq -r '.mergeStateStatus // ""')" in
+    BLOCKED|UNKNOWN)
+      if [ "$ex_rules_for" != "$head" ]; then
+        b="$(jq -rn --arg b "$base" '$b | @uri')"
+        ex_get "the rules in force on $base in $slug" "repos/$slug/rules/branches/$b?per_page=100" || return 5
+        ex_req="$(printf '%s' "$ex_ans" | jq -r "[$EX_LIST"' | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context] | unique | .[]' 2>&1)" \
+          || ex_unknown "GitHub's answer for the rules in force on $base in $slug was not a list of them (${ex_req:0:200})"
+        ex_rules_for="$head"
+      fi
+      req="$ex_req" ;;
+  esac
+  while IFS=$'\t' read -r k p n why; do
+    [ "$k" = run ] || continue
+    grep -qxF -- "$p" <<< "$runs_paths" && continue
+    missing="${missing:+$missing, }$n ($p)${why:+, as $why}"
+  done <<< "$ex_rows"
+  if [ -n "$req" ]; then
+    names="$(printf '%s' "$view" | jq -r '.statusCheckRollup[]? | (.name // .context // empty)')"
+    while IFS= read -r k; do
+      [ -n "$k" ] && ! grep -qxF -- "$k" <<< "$names" && req_missing="${req_missing:+$req_missing, }$k"
+    done <<< "$req"
+  fi
+  [ -z "$missing" ] || waiting="no run yet of $missing"
+  if [ -n "$req_missing" ]; then
+    case "$req_missing" in *", "*) k="required checks" ;; *) k="required check" ;; esac
+    waiting="${waiting:+$waiting, and }$k not reported yet: $req_missing ($base's rules require it)"
+  fi
+  [ -z "$waiting" ] || return 0
+  if ! grep -q '^run' <<< "$ex_rows" && [ -z "$req" ]; then
+    why="no workflow at this head runs on this pull request"; [ -z "$ex_nowf" ] || why="$slug has no workflows at this head"
+    say_once "none:$head" "Head ${head:0:7}: no check is expected beyond the $checks_total listed: $why, and no check $base's rules require is outstanding, so the merge gates decide."
+  fi
+  return 0
 }
 # A JOB THAT WAITED FOR A RUNNER (claude-config#2714). GitHub runs at most a fixed number of jobs at
 # once on its hosted runners for an account's plan (20 on the Free plan, "Total concurrent jobs" on
@@ -3043,6 +3152,8 @@ EOF_VIEW
       waiting="checks still running ($rerun_said)"
     elif [ "$checks_total" -eq 0 ]; then
       no_checks_wait
+    else
+      expected_runs || continue
     fi
     # Every run of the head has finished: say any of its jobs that waited for a runner.
     [ -n "$waiting" ] || pool_note
