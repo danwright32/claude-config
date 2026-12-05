@@ -8478,6 +8478,22 @@ milestone.
   unread them fails there. `tests/test-bigger-is-better-format-frozen.sh`, at the repository's
   root, holds the module to the text it shipped with and fails on any edit to it, saying that a
   rule change is a new format. "How a later part is added" below says how one is added.
+- **Format 2 lists the files a version deletes (#4334).** `hooks/offer-format-2.ts` is format 1
+  with one field more on each version: `removesPaths`, the path of each file the version
+  deletes, beside the sentences in `removes`. The tool takes it as optional and a stored offer
+  always holds it, empty where the version deletes no file. An entry is one file's path from the
+  root of the repository, as git names it: a path from outside the repository, one with a `.` or
+  `..` part, a folder, a pattern and a path listed twice are each refused naming the entry,
+  since a listed path is compared whole with a deleted file's and any of these would match no
+  file while reading as if it covered some. The picker words the list on a line of its own,
+  Deletes files, under the Removes line of its version, and only where the version lists any:
+  an offer that deletes no file is worded as it was, a format 1 offer is worded to the
+  character as format 1 worded it, and the row is kept for a fact that says something. The line
+  is counted like any other, so a list that runs the picker past its rows is refused naming
+  `removesPaths`. New offers are stored under format 2. An offer stored under format 1 is read
+  by format 1's reader, is never written again under format 2, and has no list of paths.
+  `tests/stored-format-2.ts` holds offers as format 2 wrote them, and the frozen suite holds
+  both modules.
 - **Only his choice in the dialog is a pick.** Answers already filled in and a subagent's picker
   are refused before he is asked. A dialog that closed by itself and an empty answer record
   nothing. Words he typed record nothing and are kept in no file of the mod's: mod-kit's
@@ -9068,10 +9084,11 @@ with one answer, and makes the answer reach the branch as a pass.
   Last it writes a `design-settled` line to `decisions.jsonl` naming the offer, the direction and
   the file. A reader that exits any other way, prints more than can be read whole or cannot be
   found is the mod's own failure, kept and said to Dan, and binds nothing.
-- **No format changed.** The pass is format 1's `claimed` pass and the offer is format 1's offer,
-  so `hooks/offer-format-1.ts` is as it was and nothing is added to the frozen suite's list.
-  `hooks/design.ts` takes `OFFER_ID`, `isFields` and the type `StoredPick` from format 1, as
-  `hooks/passes.ts` does, and moves with step 3 of "How a later part is added" below.
+- **No format changed.** The pass is format 1's `claimed` pass and the offer is the stored offer
+  as it is, so no offer format module changed for it and nothing was added to the frozen suite's
+  list. `hooks/design.ts` takes `OFFER_ID`, `isFields` and the type `StoredPick` from the current
+  offer format's module, as `hooks/passes.ts` does, and moves with step 3 of "How a later part
+  is added" below.
 - **The warning.** `make-settled.py` warns on stderr, and still writes, when a spec gives no
   `"howFar"`. It is a warning because the guard refuses nothing yet; #4185 turns the first change
   with no pass into a refusal, and that is what a design with no record then meets.
@@ -9265,22 +9282,30 @@ for such a job is held until it has. What ran in real sessions is under
   is open, is the work of that job (its branch, an issue it closes, or an issue its branch names
   where this session read that branch), and one of these stands: no result is recorded; the
   result is short or not judged and Dan has not answered; he chose Keep going and no new result
-  is recorded; the pull request deletes a file the picked version did not name and he has not
-  answered, or chose to keep the files. A result due after shipping, a met one, and one he
+  is recorded; the pull request deletes a file whose exact path the picked version did not list
+  among the files it deletes and he has not answered, or chose to keep the files. A result due after shipping, a met one, and one he
   answered with ship as is, fall back or "It met the promise" hold nothing.
 - **A held merge** is refused before it runs, with every reason and, where a question waits,
   the exact call that asks it. mod-kit's blocked card is drawn under the held call's id, with
   the first reason in Dan's words.
 - **The removal check.** A deleted file is one gh lists with `changeType` DELETED; a renamed
-  file is not one. It counts as listed where an entry of the picked version's `removes` holds
-  its path or its own file name, in any case. That is loose for a short name: a file named
-  `a.ts` is listed by any entry holding those four characters. Every other deleted file is
+  file is not one. It counts as listed only where the picked version's `removesPaths` holds its
+  path, whole and to the character (#4334): a file of the same name in another folder, a path
+  in another case and a sentence under `removes` that names the file each list nothing. A name
+  is not looked for inside a sentence, since an entry reading "drop the old data.ts loader"
+  holds the name of any `a.ts`. An offer stored under format 1 holds no list of paths, and under
+  one every deleted file is asked about, in words that say the version was offered before an
+  offer listed files by path (Dan, by picker on 2026-12-04, recorded on #4334: "Ask about each
+  deleted file"). Every deleted file that is not listed is
   asked about in one question (allow the deletion, or keep the files), kept on the result with
   the pull request and the files it asked about. Allowed files are kept on the result and not
   asked about again; a different set of files is a new question. The check runs once a result
-  is on record, since the question is kept on the result. gh lists at most the first 100 files
-  of a pull request, so one with more is said to be read short and nothing is held for the
-  rest. Where the stored offer cannot be read, the deletions are not checked and Dan is told.
+  is on record, since the question is kept on the result. The `removed` line of
+  `decisions.jsonl` carries the paths listed and the offer's format. gh lists at most the first
+  100 files of a pull request, so one with more is said to be read short and nothing is held
+  for the rest. Where the stored offer cannot be read, the deletions are not checked and Dan is
+  told. Not covered: a removal that deletes no file (a setting, a column, a route), which
+  nothing checks.
 - **Size is logged and never held.** Once a merge has returned unrefused, the pull request's
   files and its added plus deleted lines are written to `events.jsonl` (`merge-size`) beside the
   size the picked version stated: the bigger version's for a bigger pick, and the version asked
@@ -9533,43 +9558,44 @@ edits as little as it can of anybody else's.
 - **The test helpers take new cases by adding.** `tests/world.ts` gets a new stand in or a new
   switch on `ctl`; `tests/fixtures.ts` gets a new fixture. Neither has an existing one changed.
 - **A rule about what an offer may hold changes by adding a format, never by editing one.** A
-  phase that tightens a rule, adds a field or changes either list of labels leaves
-  `hooks/offer-format-1.ts` as it is and makes every change below, in the change that ships the
-  new format. Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of step 3
-  where the new format's offer differs in type, for the type arguments of step 5 once its entry
-  is there, and for step 6. The frozen suite asks for step 7, and then for the entry of step 5.
-  Nothing asks for the rest of step 3.
-  1. It adds `hooks/offer-format-2.ts`, a module that imports nothing and carries the whole of
-     the new format's rules, its own lists of labels included, with its own `readOffer2`,
-     `readStored2` and `Stored2`, whose `v` is 2.
-  2. It moves `STORED_FORMAT` in `hooks/offer.ts` to 2, and points what a new offer is checked
-     with (`read`) at `readOffer2`.
-  3. It imports from the new module, in place of format 1's, everything in `hooks/offer.ts` that
+  phase that tightens a rule, adds a field or changes either list of labels leaves every
+  `hooks/offer-format-<n>.ts` there is as it is and makes every change below, in the change that
+  ships the new format. Format 2 was added this way (#4334), so the next is format 3, and the
+  steps name it. Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of
+  step 3 where the new format's offer differs in type, and for step 6. The frozen suite asks for
+  step 7, and then for the entry of step 5. Nothing asks for the rest of step 3.
+  1. It adds `hooks/offer-format-3.ts`, a module that imports nothing and carries the whole of
+     the new format's rules, its own lists of labels included, with its own `readOffer3`,
+     `readStored3` and `Stored3`, whose `v` is 3.
+  2. It moves `STORED_FORMAT` in `hooks/offer.ts` to 3, and points what a new offer is checked
+     with (`read`) at `readOffer3`.
+  3. It imports from the new module, in place of format 2's, everything in `hooks/offer.ts` that
      describes the format a new offer is taken under: the lists of labels the tool's schema
      offers and the module exports, `ASKED` and `BIGGER`, `OFFER_ID`, `isFields`, and the types
-     `Offer`, `Version`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Only `readStored1`
-     and `Stored1` are still taken from format 1. Where the new format only adds a label, the mod
-     type checks with the lists still taken from format 1, and the tool's schema goes on offering
-     format 1's labels, so nothing but this step moves them. Every other module that imports
-     from `hooks/offer-format-1.ts` moves with this step, each found by a search of `hooks/` for
-     that import.
-  4. It makes `Stored` the union of every format's stored offer (`Stored1 | Stored2`), since
-     `storedOffer` hands back an offer of any format. Pointed at `Stored2` alone, `Stored` fails
-     where `storedOffer` returns format 1's offer, and left at `Stored1`, the new offer's
+     `Offer`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Of an earlier format only its
+     reader and its stored type are still taken (`readStored1` and `Stored1`, `readStored2` and
+     `Stored2`). Where the new format only adds a label, the mod type checks with the lists
+     still taken from the format before, and the tool's schema goes on offering that format's
+     labels, so nothing but this step moves them. Every other module that imports from
+     `hooks/offer-format-2.ts` moves with this step, each found by a search of `hooks/` for that
+     import. `hooks/pairings-format-1.ts` does not: it is a frozen format of its own, and takes
+     the lists of labels from the offer format it was written beside.
+  4. It adds the new format's stored offer to the union `Stored` (`Stored1 | Stored2 | Stored3`),
+     since `storedOffer` hands back an offer of any format. Left as it is, the new offer's
      `v: STORED_FORMAT` fails. `StoredReader` is written against `Stored`, so the union reaches
      the result it allows a reader.
-  5. It adds `[2, readStored2]` to `STORED_READERS`, beside format 1's, and gives that `Map` its
-     type arguments (`new Map<number, StoredReader>`): inferred from format 1's entry alone, the
-     map refuses format 2's reader.
-  6. Where the new format narrows what a field may hold, an offer stored under format 1 is no
-     longer the current `Offer`, and the compiler names each place a stored offer reaches a
-     function taking the current one (`pickerOf`, `pickedBy`, `recommendedOf`). Each is widened
-     to the offer of every format the store can hold.
+  5. It adds `[3, readStored3]` to `STORED_READERS`, beside the others.
+  6. A stored offer of an earlier format is not the current `Offer` wherever the formats differ
+     in type. A function a stored offer reaches (`pickerOf`, `pickedBy`, `recommendedOf`) takes
+     `AnyOffer`, the offer of every format the store can hold, which follows `Stored`. The
+     compiler names each place that reads a field one format lacks, and each decides there what
+     an offer without it means: `deletesLines` words no line for a list a version does not carry,
+     and `listedBy` in `hooks/results.ts` gives a format 1 offer no list of paths.
   7. It adds the new module to the list in `tests/test-bigger-is-better-format-frozen.sh` with
      the digest of its text, with a file of offers as the new format wrote them beside
-     `tests/stored-format-1.ts`. That suite fails when a format module on disk is missing from
-     its list, when one imports anything, and when `hooks/offer.ts` reads a listed format through
-     anything but the module's own reader.
+     `tests/stored-format-1.ts` and `tests/stored-format-2.ts`. That suite fails when a format
+     module on disk is missing from its list, when one imports anything, and when
+     `hooks/offer.ts` reads a listed format through anything but the module's own reader.
 
 Four rules of the engine shaped this, each a load that failed when it was tried on Claude Code
 2.1.334, with the engine naming the rule:

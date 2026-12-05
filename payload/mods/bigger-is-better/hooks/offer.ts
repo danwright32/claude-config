@@ -8,7 +8,7 @@
 // source. When the mod itself fails, the call goes ahead and a line says so to Dan, every time.
 //
 // What an offer's fields may hold, and how one lies in the store, is a format, and each format is
-// a module of its own (offer-format-1.ts). A new offer is checked by the current format's module,
+// a module of its own (offer-format-<n>.ts). A new offer is checked by the current format's module,
 // and a stored one is read by the module of the format that wrote it, so what a new offer must
 // satisfy can change without changing how an offer Dan already answered is read.
 //
@@ -34,22 +34,25 @@ import {
   RECOMMENDED,
   WHAT_IT_IS_FOR,
   isFields,
-  readOffer1,
-  readStored1,
+  readOffer2,
+  readStored2,
   type Fields,
   type Offer,
   type Promises,
   type Recommended,
-  type Stored1,
+  type Stored2,
   type StoredPick,
-  type Version,
-} from './offer-format-1.ts'
+} from './offer-format-2.ts'
+import { readStored1, type Stored1 } from './offer-format-1.ts'
 import { DECISIONS, event, failed, headlessOf, logged, readRecords } from './records.ts'
 
 // The lists of the format a new offer is taken under, for the tool's schema and for whoever reads
 // the tool from outside.
 export { CEILING_LABELS, DIRECTIONS, KINDS_OF_WORK, RECOMMENDED, WHAT_IT_IS_FOR }
 export type { Offer }
+/** The offer of any format the store can hold: what a function handed a stored offer takes. */
+export type AnyOffer = Stored['offer']
+type AnyVersion = AnyOffer['asked']
 
 export type Picker = { question: string; header: string; options: { label: string; description: string }[]; multiSelect: false }
 /** What Dan's choice of an answer means. `look-again` is his refusal of "no bigger version", and is no pick. */
@@ -64,6 +67,11 @@ const versionProperties = (v: string) => ({
   size: { type: 'object', description: `The size of ${v}, as two whole numbers.`, properties: { files: count('How many files it changes.'), lines: count('About how many lines it changes.') } },
   risk: words(`What could go wrong with ${v}.`),
   removes: { type: 'array', items: { type: 'string' }, description: `What ${v} takes away that people use, one entry each; an empty list when it takes nothing away.` },
+  removesPaths: {
+    type: 'array',
+    items: { type: 'string' },
+    description: `The path of each file ${v} deletes, written from the root of the repository exactly as git names it, one file to an entry; an empty list when it deletes no file. At the merge, a deleted file whose exact path is not in this list is asked about: a folder, a pattern, a file's name alone or a sentence under removes covers no file.`,
+  },
   recurringCost: words(`Any new cost of ${v} that recurs (a scheduled job, a paid service, upkeep somebody must do); "none" when there is none.`),
   safetyControls: words(`The security, permission, compliance or data safety controls ${v} touches; "none touched" when it touches none.`),
 })
@@ -113,7 +121,7 @@ export const OFFER_SCHEMA = {
 
 export const OFFER_DESCRIPTION =
   'Offer Dan two versions of a job before it starts: the one he asked for and a bigger one, the best the job could realistically be. ' +
-  'Each version states its size, its risk, what it removes, any new recurring cost and the safety controls it touches; the bigger one also states what its ceiling rests on, whether that was measured or estimated, and what it promises. ' +
+  'Each version states its size, its risk, what it removes, the path of each file it deletes, any new recurring cost and the safety controls it touches; the bigger one also states what its ceiling rests on, whether that was measured or estimated, and what it promises. ' +
   'Write the fields in the order given, the recommendation last. Where the version asked for is already at its ceiling, send noBigger with why, in place of bigger. ' +
   'An offer with a field missing, a label outside its list, a size that is not numbers, or a reason that says nothing is refused and nothing is stored. ' +
   'An accepted offer is stored, and the answer hands you the exact AskUserQuestion call to make: the guard words that picker itself and refuses any other text under its source. ' +
@@ -125,7 +133,7 @@ export const OFFER_DESCRIPTION =
 // of its texts would reach Dan as written on the screen of the day. A phase that tightens a rule
 // adds a format, as docs/mods-design.md ("How a later part is added") lists, and leaves the module
 // of a format already stored as it is.
-const read = (input: unknown) => readOffer1(input, text => shownFault(text))
+const read = (input: unknown) => readOffer2(input, text => shownFault(text))
 
 const refusal = (problems: readonly string[]): string =>
   `The bigger is better guard refused this offer: ${problems.join('; ')}. Nothing was stored. Put ${problems.length === 1 ? 'that' : 'each of those'} right and send the whole offer again.`
@@ -148,11 +156,18 @@ export const readOffer = (input: unknown): Offer => {
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 type Line = { path?: string; text: string }
-const versionLines = (key: 'asked' | 'bigger', name: string, v: Version): Line[] => [
+const DELETES_LINE = '  Deletes files: '
+// A version that lists no path has no line for them: an offer of a format without the list is
+// worded as its own format worded it, to the character, and an offer that deletes no file keeps
+// the row for a fact that says something.
+const deletesLines = (key: 'asked' | 'bigger', v: AnyVersion): Line[] =>
+  'removesPaths' in v && v.removesPaths.length ? [{ path: `${key}.removesPaths`, text: `${DELETES_LINE}${v.removesPaths.join('; ')}` }] : []
+const versionLines = (key: 'asked' | 'bigger', name: string, v: AnyVersion): Line[] => [
   { path: `${key}.what`, text: `${name}: ${v.what}` },
   { path: `${key}.size`, text: `  Size: ${many(v.size.files, 'file')}, about ${many(v.size.lines, 'line')}` },
   { path: `${key}.risk`, text: `  Risk: ${v.risk}` },
   { path: `${key}.removes`, text: `  Removes: ${v.removes.length ? v.removes.join('; ') : 'nothing'}` },
+  ...deletesLines(key, v),
   { path: `${key}.recurringCost`, text: `  New recurring cost: ${v.recurringCost}` },
   { path: `${key}.safetyControls`, text: `  Safety controls: ${v.safetyControls}` },
 ]
@@ -163,11 +178,11 @@ const BIGGER_NAME = 'Bigger'
 
 // Every line of the question, each beside the field it words, so a refusal can name the field
 // that runs long. What a version removes and what it newly costs each have a line of their own in
-// both versions. A field is worded here and nowhere else, so the picker and a refusal that names
-// the field cannot come to word it differently. The lines for what the ceiling rests on
-// and for the reason begin as mod-kit's hooks/biggerisbetter.ts says, which is how their second
-// rows are found (biggerSpareRows).
-const linesOf = (offer: Offer): Line[] => {
+// both versions, and the files it deletes have one where it lists any. A field is worded here and
+// nowhere else, so the picker and a refusal that names the field cannot come to word it
+// differently. The lines for what the ceiling rests on and for the reason begin as mod-kit's
+// hooks/biggerisbetter.ts says, which is how their second rows are found (biggerSpareRows).
+const linesOf = (offer: AnyOffer): Line[] => {
   const labels = `${offer.kindOfWork}, ${offer.whatItIsFor}`
   if (!('bigger' in offer))
     return [
@@ -191,7 +206,7 @@ const linesOf = (offer: Offer): Line[] => {
  * line break inside a description as a replacement mark and runs the lines together (seen drawn
  * in 2.1.334), so a fact could not have a line of its own there.
  */
-export const pickerOf = (offer: Offer): Picker => {
+export const pickerOf = (offer: AnyOffer): Picker => {
   const question = linesOf(offer).map(l => l.text).join('\n')
   if (!('bigger' in offer))
     return { question, header: 'One version', options: [{ label: 'Go ahead as asked', description: '' }, { label: 'Look for a bigger version', description: '' }], multiSelect: false }
@@ -260,7 +275,7 @@ export const pickerFault = (offer: Offer): string | undefined => {
 }
 
 /** What choosing an answer means, by its exact label; undefined for anything else, which is words Dan typed. */
-export const pickedBy = (offer: Offer, label: string): Picked | undefined => {
+export const pickedBy = (offer: AnyOffer, label: string): Picked | undefined => {
   const at = pickerOf(offer).options.findIndex(o => o.label === label)
   if (at === -1) return undefined
   if ('bigger' in offer) return at === 0 ? 'asked' : 'bigger'
@@ -309,21 +324,21 @@ const clipped = (text: string) => (text.length > CLIPPED_MAX ? `${text.slice(0, 
  * and is read by that format's module and no other, so a rule a later format adds cannot unread an
  * offer Dan already answered. A format's module is never edited once offers are stored under it:
  * a rule that changes is a new format, and docs/mods-design.md ("How a later part is added") lists
- * every change adding one takes in this file, the Stored alias and the imports from
- * offer-format-1.ts among them. tests/stored-format-1.ts holds offers as format 1 wrote them, read
- * back under test.
+ * every change adding one takes in this file, the Stored alias and the imports from the format
+ * modules among them. tests/stored-format-<n>.ts holds offers as format n wrote them, read back
+ * under test.
  */
-export const STORED_FORMAT = 1
-/** An offer as the store holds it, under `offer:<id>`, in the format new offers are stored under. */
-export type Stored = Stored1
+export const STORED_FORMAT = 2
+/** An offer as the store holds it, under `offer:<id>`, written by any format this version reads. */
+export type Stored = Stored1 | Stored2
 const keyOf = (id: string) => `offer:${id}`
-const recommendedOf = (offer: Offer): Recommended => ('bigger' in offer ? offer.recommended : 'none-bigger')
+const recommendedOf = (offer: AnyOffer): Recommended => ('bigger' in offer ? offer.recommended : 'none-bigger')
 
 type StoredReader = (id: string, kept: unknown) => { stored: Stored } | { unread: string }
 
 // One reader a format, each its format module's own function with nothing put around it, so a
 // stored offer is judged by nothing a new offer is checked with.
-const STORED_READERS: ReadonlyMap<number, StoredReader> = new Map([[1, readStored1]])
+const STORED_READERS: ReadonlyMap<number, StoredReader> = new Map<number, StoredReader>([[1, readStored1], [2, readStored2]])
 
 /**
  * An offer as the store holds it, or undefined where nothing is stored under the id. Anything else
