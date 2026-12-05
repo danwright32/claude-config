@@ -676,14 +676,18 @@ export type ModKitWrites = {
    */
   byGit?: { word: string; path?: string; does: 'write' | 'remove'; tree?: true; from?: string }[]
   /**
-   * A script file the command runs (#1586), present when one is handed any argument: an interpreter's
-   * script operand (`python3 gen.py`, `bash x.sh`, `node build.mjs`, never inline code, a script on
-   * standard input, or awk's or sed's program file), a script run by its own name (one ending in a
-   * script language's extension, or named by `./` or `../`), and since #1682 a module run with
-   * `python -m` and a tool run through `npx` (`script` the module or tool, with no `path`; npx's `-c`
-   * command line is not read), and since #4332 every runner on writes.ts RUNNERS: a tool bunx or pnpm
-   * runs, a test runner typed alone, and deno's inline code (`script` 'deno eval', a run even handed
-   * no word, since nothing reads that code). What it writes cannot be read
+   * A script file the command runs (#1586), present when it runs one: an interpreter's script operand
+   * (`python3 gen.py`, `bash x.sh`, `node build.mjs`, never inline code a judge in code.ts reads or a
+   * script on standard input), a script run by its own name (one ending in a script language's
+   * extension, or named by `./` or `../`), and since #1682 a module run with `python -m` and a tool
+   * run through `npx` (`script` the module or tool, with no `path`; npx's `-c` command line is not
+   * read), and since #4332 every runner on writes.ts RUNNERS: a file run with `.` or `source`, an awk
+   * or sed program file, a tool bunx, pnpm or deno runs, a test runner typed alone, and deno's inline
+   * code (`script` 'deno eval', its `what` starting 'inline code', since nothing reads that code).
+   * Each is a run even handed no word, with `args` empty, since what it starts writes what it likes
+   * either way. The one exception is prettier or eslint run as a tool with no edit flag, which only
+   * prints. Inline code is a word of the command's own text, so a guard reading a script's text
+   * judges such a run with `args` empty too. What a run writes cannot be read
    * before it runs, so each word after it that may name a file is given in `args`: as written, with
    * its absolute path where its words name one, a cd and a variable the command set followed, or the
    * `folder` a pattern lands in; an option's value written `--name=value` is that value, and an

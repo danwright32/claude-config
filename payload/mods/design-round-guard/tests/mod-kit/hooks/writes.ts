@@ -808,9 +808,12 @@ const READ_BY_RULE: ReadonlySet<string> = new Set(['printf', 'npx', ...RUNS_TEXT
 //                          as a module's is (Dan, #4332: "Include them now"), and carries `tests`, the
 //                          words it changes by its own flags (#2823), read from `flags` here
 //   text                   text the shell runs now or later, read as commands where it can be
-//   the command after it   a wrapper: commands.ts reads the command it runs as that command
+//   the command after it   a wrapper: commands.ts reads the command it runs as that command. builtin
+//                          is the one it leaves in place: it looks past builtin only to a word that
+//                          runs text (eval, source, a trap, an alias), and this file leaves builtin
+//                          off the front of a command's words, so the shell word after it is read
 // tests/test-runners-listed.sh fails when a runner named in program.ts, commands.ts or the tables
-// above is missing here, and when an example, handed a file, is read as only reading. A program no
+// above is missing here, and when an example, handed a file or nothing, is read as only reading. A program no
 // list here names is read as one the reader does not know (#3323), which also hands on its words.
 type Starts = 'a script file' | 'a sourced script file' | 'a module' | 'a program file' | 'a tool' | 'inline code' | 'a test runner' | 'text' | 'the command after it'
 // A test runner's flags (#2823), from each runner's own documentation, in every spelling its parser
@@ -1676,7 +1679,9 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     }
     if (raw[0] === ')') continue
     // builtin runs the shell word after it (#4332, on RUNNERS), so the command is read as that word.
-    const { rest: args, files: inputs } = splitInputs(words[0] === 'builtin' ? words.slice(1) : words, comparing)
+    // `comparing` counts places in `words`, so each moves down with the words when builtin is left off.
+    const led = words[0] === 'builtin' ? 1 : 0
+    const { rest: args, files: inputs } = splitInputs(words.slice(led), led ? new Set([...comparing].map(i => i - led)) : comparing)
     const name = baseOf(args[0] ?? '')
     const kind = kindOf(args[0])
     const rest = args.slice(1)

@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
 import { pipeline } from '../hooks/commands.ts'
-import { callShell, commandWrites, comparisonsSoFar, pipelineIn, READ_ONLY, RUNNERS } from '../hooks/writes.ts'
+import { callShell, commandWrites, comparisonsSoFar, pipelineIn, READ_ONLY, RUNNERS, writes } from '../hooks/writes.ts'
 
 // The one reader of which files a Bash call writes (#705, L613): ask before saving kept its own and
 // missed inline scripts, rsync, install, ln, dd, a patch, every file but the last of a sed -i, and a
@@ -823,7 +823,7 @@ describe('writes: a script run from a file, with the arguments it is handed (#15
     expect(paths(`echo hi > "$OUT/big.ts"`)).toEqual(['(as written) $OUT/big.ts'])
     expect(paths(`cd "$D" && echo hi > a.txt`)).toEqual(['(as written) a.txt'])
   })
-  // awk -f was here until #4332, which reads a program file as the run it is.
+  // A program file (awk -f gen.awk) is not among these: its code can write any file, so it is a run.
   test('what is no script file run names no run: inline code, standard input, a plain command', () => {
     for (const command of [
       "python3 -c 'print(1)' app/page.tsx",
@@ -3025,6 +3025,14 @@ describe('writes: an arithmetic test and a [[ ]] comparison redirect nothing (#3
     expect(pipeline('[[ a > b ]] > out.txt').map(c => c.compares)).toEqual([[false, false, true, false, false, false, false]])
     expect(pipeline('[[ a == b ]] > out.txt').map(c => c.compares)).toEqual([undefined])
     expect(pipeline('dash -c "[[ a > b ]]"').map(c => c.compares)).toEqual([undefined])
+  })
+  // builtin is left off a command's words before its inputs are read, and a comparison is found by
+  // its place among those words, so the place is counted without builtin too.
+  test('a comparison keeps its place when builtin is left off the front of the command', () => {
+    const plain = writes([{ words: ['[[', 'a', '<', 'b', ']]'], compares: [false, false, true, false, false] }], CWD, HOME)
+    const led = writes([{ words: ['builtin', '[[', 'a', '<', 'b', ']]'], compares: [false, false, false, true, false, false] }], CWD, HOME)
+    expect(plain.runs?.map(r => r.args.map(a => a.word))).toEqual([['a', '<', 'b']])
+    expect(led).toEqual(plain)
   })
 })
 
