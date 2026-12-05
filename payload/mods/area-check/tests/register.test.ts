@@ -735,16 +735,55 @@ test('a detached head is a state of the checkout, not a failure: the edit passes
   expect(w.records(ERRORS)).toEqual([])
 })
 
-test('a failure the mod cannot count is held as a first one every time, so a store that is down never lets a call through', KIT, async ($, on) => {
+// The mod's own store refusing its reads and writes while `down()` says so: every key of it, or the
+// list of calls not judged alone.
+const storeDown = (on: Parameters<typeof world>[1], down: () => boolean, key?: string) => {
+  const refused = (e: unknown) => down() && (e as { plugin?: string }).plugin === 'area-check' && (key === undefined || (e as { key?: string }).key === key)
+  on('state.get', async ($, e, next) => (refused(e) ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  on('state.set', async ($, e, next) => (refused(e) ? ({ deny: 'state store unavailable' } as never) : next(e)))
+}
+
+test('with its store down, a call the check could not judge still reaches the decision: held, held again with the decision offered, then let through once on a reason, on record', KIT, async ($, on) => {
+  const w = world($, on)
+  storeDown(on, () => true)
+  expect(refusal(await edit($ as never, w, SLACK))).toContain('so it is held: nothing was decided about it. Send it again, unchanged')
+  const second = refusal(await edit($ as never, w, SLACK, {}, 'c2'))
+  expect(second).toContain('The area check could not judge this Edit to src/lib/slack.ts a second time')
+  expect(second).toContain('mcp__area-check__decide with {"call": "c2", "decision": "proceed", "reason": "<why this change adds no structural problem to the file>"}')
+  expect(w.passed).toEqual([])
+  expect(refusal(await decide($ as never, { call: 'c2', decision: 'proceed', reason: 'n/a' }))).toContain('is a placeholder')
+  expect((await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON })).result).toBe('Recorded: this Edit to src/lib/slack.ts goes ahead once without being judged. Send it again, unchanged.')
+  expect((await edit($ as never, w, SLACK, {}, 'c3')).result).toBe('done')
+  expect(w.passed).toEqual([`Edit ${SLACK}`])
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ kind: 'unjudged', path: SLACK, decision: 'proceed', reason: REASON, times: 2 })])
+  // The pass is spent: the next failure is held as a first one.
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c4'))).toContain('so it is held: nothing was decided about it')
+  expect(w.passed).toEqual([`Edit ${SLACK}`])
+})
+
+test('a count kept while the store was down carries over once the store answers again', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.branchThrows = true
-  on('state.set', async ($, e, next) => ((e as { plugin?: string; key?: string }).plugin === 'area-check' && (e as { key?: string }).key === 'unjudged' ? ({ deny: 'state store unavailable' } as never) : next(e)))
-  const first = 'The area check could not judge this Edit to src/lib/slack.ts (git could not be asked), so it is held: nothing was decided about it. Send it again, unchanged, and the check judges it then.'
-  expect(refusal(await edit($ as never, w, SLACK))).toBe(first)
-  expect(refusal(await edit($ as never, w, SLACK, {}, 'c2'))).toBe(first)
-  expect(refusal(await edit($ as never, w, SLACK, {}, 'c3'))).toBe(first)
-  expect(refusal(await decide($ as never, { call: 'c3', decision: 'proceed', reason: REASON }))).toContain('No edit of yours is held under c3')
+  let down = true
+  storeDown(on, () => down)
+  expect(refusal(await edit($ as never, w, SLACK))).toContain('so it is held: nothing was decided about it')
+  down = false
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c2'))).toContain('a second time')
   expect(w.passed).toEqual([])
+})
+
+test('a decision taken while the list could not be kept is dropped once the check answers, as one in the store is', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = 2
+  storeDown(on, () => true, 'unjudged')
+  await edit($ as never, w, SLACK)
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c2'))).toContain('a second time')
+  await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON })
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c3'))).toContain('The area check held this Edit')
+  w.ctl.branchThrows = true
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c4'))).toContain('so it is held: nothing was decided about it')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
 })
 
 // The count behind "no edit passes unjudged" (#4469): the ways this world can make the check fail

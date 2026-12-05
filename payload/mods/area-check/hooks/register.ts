@@ -631,9 +631,38 @@ const commandKey = async (command: string, agent: string | null) => {
 // How long a command is kept in the log line of one let through on a decision.
 const COMMAND_KEPT = 500
 
+// The same list, kept by this module alone for as long as the store cannot keep it, so a call held
+// while the store is down still reaches its decision. An entry here is newer than the store's for
+// its key, and moves into the store with the next failure the store can count.
+let aside: Unjudged[] = []
+
+// The clock, or this machine's where the session's cannot be asked: the window still closes.
+const nowOr = async ($: EngineInterface) => {
+  try {
+    return await $.clock.now()
+  } catch {
+    return Date.now()
+  }
+}
+
+// One more failure counted in the store, what this module kept aside for the call carried into it.
+const countedInStore = async ($: EngineInterface, f: Unjudged, now: number): Promise<ReturnType<typeof nextUnjudged>> => {
+  for (let i = 0; i < 5; i++) {
+    const s = await $.state.get(unjudgedRef)
+    const kept = aside.find(u => u.key === f.key)
+    const tried = nextUnjudged(kept ? [kept, ...(s.value ?? []).filter(u => u.key !== f.key)] : s.value ?? [], f, now)
+    if ((await $.state.set(unjudgedRef, tried.list, { ifVersion: s.version })).isSet) {
+      aside = aside.filter(u => u.key !== f.key)
+      return tried
+    }
+  }
+  throw new Error(UNJUDGED_BUSY)
+}
+
 // The check failed while judging a call: kept in the error file and said (unless `recorded` says
 // it was), then held with the way on, or let through once where whoever was held decided so after
-// it failed twice, on record. A failure that cannot be counted is held as a first one.
+// it failed twice, on record. Where the store cannot keep the count this module keeps it, so the
+// second failure still offers the decision.
 const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded = false): Promise<{ deny: string } | typeof PASS> => {
   const why = msg(err)
   if (!recorded) await failed($, c.path, err, c.tool !== 'Bash' ? 'held' : c.reader ? 'shell' : 'run')
@@ -644,38 +673,36 @@ const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded
     // The whole path names it then.
   }
   const first: Unjudged = { key: c.key, agent: c.agent, what, why, id: c.id, at: 0, times: 1 }
+  const now = await nowOr($)
+  troubled.add(c.key)
+  let next: ReturnType<typeof nextUnjudged>
   try {
-    const now = await $.clock.now()
-    troubled.add(c.key)
-    let next: ReturnType<typeof nextUnjudged> | undefined
-    for (let i = 0; i < 5 && !next; i++) {
-      const s = await $.state.get(unjudgedRef)
-      const tried = nextUnjudged(s.value ?? [], first, now)
-      if ((await $.state.set(unjudgedRef, tried.list, { ifVersion: s.version })).isSet) next = tried
-    }
-    if (!next) throw new Error(UNJUDGED_BUSY)
-    if ('passed' in next) {
-      troubled.delete(c.key)
-      await logged($, c.path, {
-        v: 1,
-        kind: 'unjudged',
-        at: new Date(now).toISOString(),
-        session: await $.session.id(),
-        agent: c.agent,
-        path: c.path,
-        ...(c.command !== undefined ? { command: c.command.slice(0, COMMAND_KEPT) } : {}),
-        why,
-        decision: 'proceed',
-        reason: next.passed.proceed?.reason,
-        times: next.passed.times,
-      })
-      return PASS
-    }
+    next = await countedInStore($, first, now)
+  } catch {
+    next = nextUnjudged(aside, first, now)
+    aside = next.list
+  }
+  if ('entry' in next) {
     await card($, c.id, unjudgedCard(next.entry))
     return { deny: unjudgedRefusal(next.entry) }
-  } catch {
-    return { deny: unjudgedRefusal(first) }
   }
+  troubled.delete(c.key)
+  // The session's id where it can be asked: the pass is on record either way.
+  const session = await $.session.id().catch(() => null)
+  await logged($, c.path, {
+    v: 1,
+    kind: 'unjudged',
+    at: new Date(now).toISOString(),
+    session,
+    agent: c.agent,
+    path: c.path,
+    ...(c.command !== undefined ? { command: c.command.slice(0, COMMAND_KEPT) } : {}),
+    why,
+    decision: 'proceed',
+    reason: next.passed.proceed?.reason,
+    times: next.passed.times,
+  })
+  return PASS
 }
 
 // A call judged after all: whatever its earlier failures left is dropped, a decision among it, so
@@ -683,6 +710,7 @@ const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded
 const judgedNow = async ($: EngineInterface, key: string) => {
   if (!troubled.has(key)) return
   troubled.delete(key)
+  aside = aside.filter(u => u.key !== key)
   try {
     for (let i = 0; i < 5; i++) {
       const s = await $.state.get(unjudgedRef)
@@ -695,17 +723,29 @@ const judgedNow = async ($: EngineInterface, key: string) => {
   }
 }
 
-// The decision on a call that failed twice: proceed alone, with a reason, by whoever was held.
+// The decision on a call that failed twice: proceed alone, with a reason, by whoever was held. It
+// is recorded where the call is kept: aside for one kept there, and for one the store holds but
+// cannot now write.
 const decideUnjudged = async ($: EngineInterface, u: Unjudged, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> => {
   if (input.decision !== 'proceed') return { deny: notJudgedProblem(u) }
   const problem = reasonProblem(input.reason)
   if (problem !== undefined) return { deny: problem }
-  const now = await $.clock.now()
-  for (let i = 0; i < 5; i++) {
-    const s = await $.state.get(unjudgedRef)
-    if ((await $.state.set(unjudgedRef, proceeded(s.value ?? [], u.id, String(input.reason).trim(), now), { ifVersion: s.version })).isSet) return { result: proceedRecorded(u) }
+  const reason = String(input.reason).trim()
+  const now = await nowOr($)
+  if (aside.some(a => a.id === u.id)) {
+    aside = proceeded(aside, u.id, reason, now)
+    return { result: proceedRecorded(u) }
   }
-  throw new Error(UNJUDGED_BUSY)
+  try {
+    for (let i = 0; i < 5; i++) {
+      const s = await $.state.get(unjudgedRef)
+      if ((await $.state.set(unjudgedRef, proceeded(s.value ?? [], u.id, reason, now), { ifVersion: s.version })).isSet) return { result: proceedRecorded(u) }
+    }
+  } catch {
+    // Kept aside below, as a write that kept losing is.
+  }
+  aside = [...aside.filter(a => a.key !== u.key), { ...u, at: now, proceed: { reason } }]
+  return { result: proceedRecorded(u) }
 }
 
 // One edit's verdict as the call meets it: refused with the facts and how to decide, or let through.
@@ -1572,6 +1612,10 @@ export const register: Register = on => {
     const decideId = x.tool_use_id
     const agent = typeof x.agentId === 'string' ? x.agentId : null
     const call = String(input.call ?? '')
+    // A call the check could not judge twice, kept by this module while the store could not keep
+    // it, is decided before the store is asked anything, since the store may still be down (#4469).
+    const kept = decidable(aside, call, agent, await nowOr($))
+    if (kept) return decideUnjudged($, kept, input)
     const h = await heldOf($, call)
     // Only a held call, and only its own: no file can be cleared ahead of its edit.
     if (!h || h.agent !== agent) {

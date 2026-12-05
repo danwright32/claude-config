@@ -8170,8 +8170,12 @@ facts and the bar are unchanged.
     failed. If the check answers on the resend, the call is judged and the decision is dropped
     unused. `fold` and `restructure` are refused for such a hold, since there are no issues to act
     on.
-  - A count the mod cannot keep (its own `$.state` failing) refuses as a first failure every time,
-    so a store that is down never turns into a pass.
+  - A count the store cannot keep (the mod's own `$.state` failing) is kept by the module itself
+    for as long as it is loaded, so the second failure still offers the decision and a decided call
+    still goes through once, on record (decided on #4492: a call must never stay held with no
+    decision to take). A store that is down never turns into a pass by itself: the two failures and the
+    reason are still needed. What the module kept moves into the store with the next failure the
+    store can count, and is dropped when the call is judged.
   - What still passes by rule and is no failure: a file in no checkout, a file that is neither
     source nor test, a new file, a checkout with no GitHub origin and a detached head (both logged
     `unjudged` with why). A branch git failed to read for any other reason is a failure and holds:
