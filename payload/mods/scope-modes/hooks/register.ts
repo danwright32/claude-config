@@ -93,7 +93,7 @@ import { transcriptPlaces } from './mod-kit/projects.ts'
 import { inputTexts } from './mod-kit/inputs.ts'
 import { patchedPaths } from './mod-kit/patch.ts'
 import { answerMidTurn, drivenStop, midTurn, midTurnToast, resetMidTurn, startNight, takeNotes, turnEnded } from './midturn.ts'
-import { bootOf, bootSessionOf, endSaid, endedNameOf, etDate, etWhen, goalOf, interruptedSaid, isDaytimeEt, needsFileOf, nightOf, notesOf, readSleep, sleepDir, sleepInterrupted, untilOf, type Boot, type SleepReading, type SleepRecord } from './sleep.ts'
+import { awakeFileOf, bootOf, bootSessionOf, endSaid, endedNameOf, etDate, etWhen, goalOf, interruptedSaid, isDaytimeEt, macReading, needsFileOf, nightOf, notesOf, readingFor, readSleep, sleepDir, sleepInterrupted, untilOf, type Boot, type SessionReading, type SleepReading, type SleepRecord } from './sleep.ts'
 import {
   awakeAsk,
   BBEDIT,
@@ -148,6 +148,7 @@ import {
 } from './branchasked.ts'
 import { alreadyPut, ASLEEP_DELIVERY, deliveryOf, heldAsleep, heldUntilWake, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
 import { reportBase, reportTitle } from './reportname.ts'
+import { awakeMark, giveBack, hereNote, herePrompt, hereUndelivered, leaveNight, notPutHere, placeMark, sleepWhileHere, type PutHere, type QueueLeft } from './wakehere.ts'
 import { scopesAskedOffIn, triggersIn, type Trigger } from './triggers.ts'
 import { acknowledge, ackOff, ackOffSaid, ackOn, ackOnSaid, MODE_DEF } from './modes.ts'
 import { isNewer, placeFile, placeSaid, placeText, readPlace, type PlaceHow, type PlaceOutcome } from './place.ts'
@@ -311,8 +312,11 @@ const keepBoot = (oid: BootOid, r: { exitCode: number; stdout: string; stderr: s
 }
 // Whether this session has a person at its prompt, from its start: a -p or detached run never works overnight.
 let interactive = false
-// The last state the band was given, so the minute's tick redraws it only when sleep began or ended.
-let shownAsleep: boolean | undefined
+// The last state the band was given, so the minute's tick redraws it only when sleep began or ended,
+// here or for the whole Mac.
+type NightBand = 'asleep' | 'awake-here' | 'off'
+const nightBand = (r: SessionReading): NightBand => (r.state === 'asleep' || r.state === 'awake-here' ? r.state : 'off')
+let shownNight: NightBand | undefined
 // The night this session last asked Dan whether he is up (#837), by its generation: once a night. In
 // $.state (#1703), which the engine holds for the session across a hot reload: kept in the module, a
 // reload asked him again. This module holds the night it asked too, which decides while it holds
@@ -358,7 +362,7 @@ const thisBoot = async ($: EngineInterface): Promise<{ boot: Boot; timeWhy?: str
 
 // The one predicate, read live (L83, L175): the record as it stands on disk now, asked of readSleep.
 // A failure to read is a reading of its own, never "no record" (L215), and reads as awake.
-const sleepNow = async ($: EngineInterface): Promise<SleepReading> => {
+const macSleepNow = async ($: EngineInterface): Promise<SleepReading> => {
   try {
     const p = await sleepPaths($)
     if (!(await $.fs.exists(p.current))) return { state: 'none' }
@@ -373,6 +377,18 @@ const sleepNow = async ($: EngineInterface): Promise<SleepReading> => {
     return readSleep(text, await $.clock.now(), (await thisBoot($)).boot)
   } catch (err) {
     return { state: 'unreadable', why: `the sleep record could not be read (${msg(err)})` }
+  }
+}
+// What this session reads: the Mac's reading, but awake-here once it left the night (#4437). Every
+// decision about this session asks this one; what is the Mac's own (the keep awake hold, the
+// night's report, ending the night) asks macReading of it.
+const sleepNow = async ($: EngineInterface): Promise<SessionReading> => {
+  const mac = await macSleepNow($)
+  if (mac.state !== 'asleep') return mac
+  try {
+    return await readingFor(mac, { home: (await sleepPaths($)).home, session: () => $.session.id(), exists: path => $.fs.exists(path) })
+  } catch {
+    return mac
   }
 }
 const isAsleep = async ($: EngineInterface) => (await sleepNow($)).state === 'asleep'
@@ -1557,7 +1573,7 @@ const restorePlace = async ($: EngineInterface, record: SleepRecord | null, how:
 // A record past its noon or from another boot no longer holds (L523). The first session to see it
 // moves it aside, notes why and notifies Dan once; one that loses the move does nothing. A record
 // that is no longer the one judged (a new sleep began meanwhile) is put back, never ended.
-const endIfOver = async ($: EngineInterface, reading: SleepReading) => {
+const endIfOver = async ($: EngineInterface, reading: SessionReading) => {
   if (reading.state !== 'expired' && reading.state !== 'other-boot') return
   const reason = reading.state === 'expired' ? 'it was past noon ET' : 'the Mac restarted'
   const moved = await moveAside($, 'limit')
@@ -1762,6 +1778,9 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   if (startedBoot === null) return `Sleep mode did not start: this boot's start could not be read (${b.timeWhy ?? 'sysctl gave no reason'}).`
   let reading = await sleepNow($)
   if (reading.state === 'asleep') return `Sleep mode is already on: ${await startedWhere($, reading.record)}. Nothing changed.`
+  // A session that left the night is not put back by /sleep, and never starts a second night over
+  // the one still running for every other session (#4437).
+  if (reading.state === 'awake-here') return sleepWhileHere(await startedWhere($, reading.record))
   if (reading.state === 'unreadable') {
     const p = await sleepPaths($).catch(() => null)
     if (p && (await $.fs.exists(p.current))) return `A sleep record is already there but cannot be read (${reading.why}). Nothing changed; /wake clears it.`
@@ -1770,6 +1789,7 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
     await endIfOver($, reading)
     reading = await sleepNow($)
     if (reading.state === 'asleep') return `Sleep mode is already on: ${await startedWhere($, reading.record)}. Nothing changed.`
+    if (reading.state === 'awake-here') return sleepWhileHere(await startedWhere($, reading.record))
   }
   const p = await sleepPaths($)
   // On battery a night of work drains the Mac, so sleep does not start; unknown power is said, never
@@ -1812,7 +1832,7 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   const tookOver = claim.tookOver && leftHere === undefined ? ` ${leftBy} since ${etWhen(claim.tookOver.at)} was taken over.` : ''
   // Another /sleep may have placed its record between the read above and this claim: read it again,
   // so the bedtime questions are never asked for a night that has already begun.
-  const again = await sleepNow($)
+  const again = await macSleepNow($)
   if (again.state === 'asleep') {
     await releaseMarker($, p.preparing, claim.claimed)
     return `Sleep mode is already on: ${await startedWhere($, again.record)}. Nothing changed.`
@@ -1918,7 +1938,7 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
     if ((await $.fs.read(tmp)) !== text) return 'Sleep mode did not start: the record did not read back as written.'
     const ln = await run($, ['ln', tmp, p.current])
     if (ln.exitCode !== 0) {
-      const there = await sleepNow($)
+      const there = await macSleepNow($)
       if (there.state === 'asleep') {
         placed = there.record.generation === generation
         return `Sleep mode is already on: ${await startedWhere($, there.record)}. Nothing changed.`
@@ -2652,8 +2672,9 @@ const BACKLOG_MS = 14 * 24 * 60 * MIN
 // it was open to offer, claimed and offered in a turn of their own. A night still asleep is skipped,
 // and a notes file named by no time is left alone.
 let backlogChecked = false
-const offerBacklog = async ($: EngineInterface, reading: SleepReading) => {
-  if (backlogChecked || reading.state === 'asleep' || reading.state === 'unreadable') return
+const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
+  // A session that left the night offers no backlog either: the night's proposals wait for its end (#4437).
+  if (backlogChecked || reading.state === 'asleep' || reading.state === 'awake-here' || reading.state === 'unreadable') return
   backlogChecked = true
   const mine = (await repoOf($)).slug
   if (!mine) return
@@ -2758,6 +2779,61 @@ const wakeHeldOf = async ($: EngineInterface): Promise<HeldDelivery[]> => (await
 let morningInFlight: { generation: string | null; held: HeldItem[] } | null = null
 // One asking at a time: a minute's prompt that has not gone in yet is not asked again beside it.
 let askingMorning = false
+// What /wake-here put to Dan from this session's held list (#4437), by the night it left: in memory,
+// and in $.state for a reload. `hereInFlight` is what its turn carries while that has not gone in,
+// so neither a minute nor a wake puts the same things to him beside it.
+const putHereRef = { plugin: 'scope-modes', key: 'hereDelivered' } as const
+let putHere: PutHere | null | undefined
+let hereInFlight: PutHere | null = null
+// What this session still holds for a night's morning: its held list less what /wake-here put, or
+// is putting, to Dan in that night. What was put is taken out of the list here as well: a list its
+// clearing failed on would be put again once the night is no longer the one remembered.
+const heldForMorning = async ($: EngineInterface, generation: string | null): Promise<HeldItem[]> => {
+  const held = [...(await heldList($))]
+  let put: PutHere | null = null
+  try {
+    if (putHere === undefined) putHere = (await $.state.get(putHereRef)).value ?? null
+    put = putHere
+  } catch (err) {
+    $.ui.log(`scope-modes: what /wake-here already put to Dan could not be read from this session's state (${msg(err)}), so its held list is taken whole`, { to: 'debug' })
+  }
+  const left = notPutHere(put, generation, held)
+  if (left.length !== held.length)
+    await changeHeld($, h => notPutHere(put, generation, h)).catch(err => $.ui.log(`scope-modes: what /wake-here already put to Dan could not be cleared from this session's held list (${msg(err)})`, { to: 'debug' }))
+  return notPutHere(hereInFlight, generation, left)
+}
+// What a session that left the night held goes to Dan in a turn of its own (#4437), started once
+// /wake-here has answered: from inside the command the prompt would wait on the turn the command
+// holds. Recorded as put by a write of its own before the list is cleared, so a clearing that fails
+// never has a reload put it again. One that does not go in is said, and stays held: /wake-here
+// again, or this session's morning, puts it to him.
+const putHeldHere = async ($: EngineInterface, generation: string): Promise<number> => {
+  const held = await heldForMorning($, generation)
+  if (!held.length) return 0
+  const carried: PutHere = { generation, calls: held.map(h => h.call) }
+  const prompt = herePrompt(held)
+  hereInFlight = carried
+  $.clock.after(0, () => {
+    watchMorningPickers(prompt)
+    void whileHeld(heldBy($, 'morning', 'the prompt putting to Dan what this session held overnight'), () => $.prompt.submit({ text: prompt }))
+      .then(
+        async () => {
+          putHere = { generation, calls: [...(putHere?.generation === generation ? putHere.calls : []), ...carried.calls] }
+          await $.state.set(putHereRef, putHere).catch(err => $.ui.log(`scope-modes: what /wake-here put to Dan could not be recorded (${msg(err)}), so a reload may put it to him again`, { to: 'debug' }))
+          await changeHeld($, h => without(h, held)).catch(err => $.ui.log(`scope-modes: what /wake-here put to Dan could not be cleared from this session's held list (${msg(err)})`, { to: 'debug' }))
+        },
+        async err => {
+          morningPickers = undefined
+          await $.ui.toast(hereUndelivered(msg(err)))
+        },
+      )
+      .catch(err => $.ui.log(`scope-modes: the turn putting to Dan what this session held could not be settled (${msg(err)})`, { to: 'debug' }))
+      .finally(() => {
+        if (hereInFlight === carried) hereInFlight = null
+      })
+  })
+  return held.length
+}
 // This session's morning turn, its pickers counted while it runs (#1285): one left unanswered, or a
 // turn that ended other than by answering, has the unanswered ones asked again with Dan's next
 // message here, by this mod (lessons review: a rule only in the prompt is a hope, L27).
@@ -2914,13 +2990,14 @@ const morningDone = async ($: EngineInterface, entered: boolean) => {
 // in a turn of its own, unless it has nothing to put. Only no record is a wake: one that cannot be
 // read may still be asleep, and a new night replaces the one remembered, keeping what was held for
 // its own morning. A prompt that does not go in keeps it all, put to Dan again at the next minute.
-const morningAtMinute = async ($: EngineInterface, reading: SleepReading) => {
+const morningAtMinute = async ($: EngineInterface, reading: SessionReading) => {
   if (morningInFlight || askingMorning) return
   // Taken before the first wait, so two minutes overlapping never both ask (lessons review of #1284).
   askingMorning = true
   try {
     const self = await $.session.id()
-    if (reading.state === 'asleep') {
+    // A session that left the night (#4437) still has that night's morning coming when it ends.
+    if (reading.state === 'asleep' || reading.state === 'awake-here') {
       const g = reading.record.generation
       const seen = await nightNow($)
       if (typeof g === 'string' && seen?.generation !== g) await setNight($, { generation: g, worker: Array.isArray(reading.record.workers) && reading.record.workers.includes(self), offers: false })
@@ -2928,7 +3005,7 @@ const morningAtMinute = async ($: EngineInterface, reading: SleepReading) => {
     }
     if (reading.state !== 'none') return
     const seen = await nightNow($)
-    const held = [...(await heldList($))]
+    const held = await heldForMorning($, seen?.generation ?? null)
     if (!seen && !held.length) return
     // A morning this session already put (#1383): its night, or what it carried, left in $.state by a
     // mark that failed and read by a copy of the mod with fresh memory. Never put again; only the
@@ -3275,18 +3352,31 @@ const endedAtWake = async ($: EngineInterface, record: SleepRecord | null): Prom
   return `${ENDED_SAID}${failed ? ` The other sessions could not be told (${failed}), so each takes it off at its next minute once the night reads ended.` : ''}${off ? ` It could not be taken off this session's card (${off}).` : ''}`
 }
 
+// The step off the card of a session that left the night (#4437): Dan is at it, so it no longer
+// needs telling to end sleep mode. Only this session's own card, and only a step it pinned: the
+// night stays noted as waiting on its morning, so every sleeping session keeps its own.
+const unpinHere = async ($: EngineInterface, record: SleepRecord) => {
+  const { generation, night } = record
+  if (typeof generation !== 'string' || typeof night !== 'string') return
+  if (!(await isMarked($, pinnedSet($), generation, false)) || (await isMarked($, takenOffSet($), generation, true))) return
+  const off = await takeOff($, { generation, night })
+  if (off) $.ui.log(`scope-modes: the reminder to end sleep mode could not be taken off the card of this session, which left the night (${off}); tried again at the next minute`, { to: 'debug' })
+}
+
 // Each minute, in every session (#1283). Asleep, the night's step is pinned on this session's card
 // once, the night noted as waiting first so something always takes it off. Every pending night but
 // the one asleep now has ended, however it ended (a session that died mid wake included), so it is
 // noted ended; a sleep record that cannot be read may still be asleep, so then nothing is. And a
 // night ended anywhere has its step taken off here. A record of the nights that cannot be read
 // changes nothing on a guess (L215).
-const reminderMinute = async ($: EngineInterface, reading: SleepReading) => {
+const reminderMinute =async ($: EngineInterface, here: SessionReading) => {
   let all = await readReviews($)
   if (!Array.isArray(all)) {
     $.ui.log(`scope-modes: the record of the morning reviews could not be read (${all.unreadable})`, { to: 'debug' })
     return
   }
+  // Which night is running is the Mac's reading: a session that left it must never note it ended.
+  const reading = macReading(here)
   const asleep = reading.state === 'asleep' && typeof reading.record.generation === 'string' ? { generation: reading.record.generation, night: reading.record.night } : null
   // A record asleep that names no generation cannot say which night is current, so it closes nothing either (lessons review).
   if (reading.state !== 'unreadable' && !(reading.state === 'asleep' && !asleep)) {
@@ -3299,7 +3389,8 @@ const reminderMinute = async ($: EngineInterface, reading: SleepReading) => {
       else all = close(all)
     }
   }
-  if (interactive && asleep && typeof asleep.night === 'string' && !(await isMarked($, pinnedSet($), asleep.generation, true))) {
+  if (here.state === 'awake-here') await unpinHere($, here.record)
+  else if (interactive && asleep && typeof asleep.night === 'string' && !(await isMarked($, pinnedSet($), asleep.generation, true))) {
     const night = { generation: asleep.generation, night: asleep.night }
     const known = all.find(x => x.generation === night.generation)
     const failed = known ? null : await changeReviews($, a => withPending(a, night))
@@ -3380,7 +3471,7 @@ const wake = async ($: EngineInterface, fromPhone = false): Promise<Woke | null>
   // it held overnight (#1284), kept until that turn has gone in and meanwhile out of the minute's
   // own asking. Noted as offering first, so a turn that never goes in leaves the minute to offer them.
   const night = endedNight(record, self)
-  const held = [...(await heldList($))]
+  const held = await heldForMorning($, night.generation)
   morningInFlight = { generation: night.generation, held }
   try {
     await setNight($, night)
@@ -3401,12 +3492,25 @@ const wake = async ($: EngineInterface, fromPhone = false): Promise<Woke | null>
 // and every result until wake besides (#1284).
 const showModes = async ($: EngineInterface) => {
   const scope = await scopeOf($)
-  const asleep = await isAsleep($)
-  shownAsleep = asleep
-  const modes = [...(asleep ? ['ASLEEP' as const] : []), ...(scope ? [scope] : []), ...(!asleep && (await placeOf($)) === 'away' ? ['AWAY' as const] : [])]
+  const night = nightBand(await sleepNow($))
+  shownNight = night
+  const asleep = night === 'asleep'
+  const rest = [...(scope ? [scope] : []), ...(!asleep && (await placeOf($)) === 'away' ? ['AWAY' as const] : [])]
+  const modes = [...(asleep ? ['ASLEEP' as const] : night === 'awake-here' ? ['AWAKE HERE' as const] : []), ...rest]
   try {
     await $.statusbar.setModes({ modes })
   } catch (err) {
+    // A status bar loaded before it knew the label refuses the whole line, which would leave the
+    // band saying asleep in a session that left the night: shown without the label instead.
+    if (night === 'awake-here') {
+      try {
+        await $.statusbar.setModes({ modes: rest })
+        $.ui.log(`scope-modes: the band could not say this session is awake here (${msg(err)}), so it shows its other modes only`, { to: 'debug' })
+        return
+      } catch {
+        // Said below, with the first refusal's words.
+      }
+    }
     // The mode still holds; only its label is missing. Said once, never silently (fail loud).
     if (!statusNoted) {
       statusNoted = true
@@ -3505,7 +3609,7 @@ type Enrolled = { record: SleepRecord; self: string; home: string; dir: string; 
 
 // Driven only while the Mac sleeps and the record names this session a worker (#840, H4).
 // `seen` is a reading this minute already took, so the tick reads the record once (L91).
-const enrolledNow = async ($: EngineInterface, seen?: SleepReading): Promise<Enrolled | null> => {
+const enrolledNow = async ($: EngineInterface, seen?: SessionReading): Promise<Enrolled | null> => {
   const reading = seen ?? (await sleepNow($))
   if (reading.state !== 'asleep') return null
   const self = await $.session.id()
@@ -3674,7 +3778,7 @@ const refsNow = async ($: EngineInterface, root: string | null, claim: ClaimRead
 }
 
 // Ends a claim through the queue, which writes the matching note (#905): null when ended, else why not.
-const endClaim = async ($: EngineInterface, en: Enrolled, root: string | null, rel: Release): Promise<string | null> => {
+const endClaim = async ($: EngineInterface, en: Enrolled, root: string | null, rel: Omit<Release, 'state'> & { state: Release['state'] | 'free' }): Promise<string | null> => {
   if (!root) return 'this session is not in a repository, so the queue cannot name the claim'
   // Marked as the driver's, so the queue's note of this end is never read back as the session's progress.
   let r
@@ -3711,6 +3815,18 @@ const writeNotes = async ($: EngineInterface, en: Enrolled, notes: Note[], extra
       $.ui.log(`scope-modes: the overnight driver's ${n.kind} note could not be written: ${msg(err)}`, { to: 'debug' })
     }
   }
+}
+
+// A night worker leaving the queue at /wake-here (#4437), read from the Mac's record: the session no
+// longer reads as asleep, so enrolledNow has stopped naming it a worker. Undefined for a session the
+// record does not name one. What it gives back and what it notes are decided in wakehere.ts.
+const leaveQueue = async ($: EngineInterface, record: SleepRecord, fresh: boolean): Promise<QueueLeft | undefined> => {
+  const self = await $.session.id()
+  if (!Array.isArray(record.workers) || !record.workers.includes(self)) return undefined
+  const p = await sleepPaths($)
+  const en: Enrolled = { record, self, home: p.home, dir: p.dir, current: p.current, now: await $.clock.now() }
+  const where = await repoOf($)
+  return giveBack({ claims: () => claimNow($, en), free: (issue, why) => endClaim($, en, where.root, { issue, state: 'free', why }), note: notes => writeNotes($, en, notes), repo: where.slug }, fresh)
 }
 
 // One at a time in this session: a Stop, an API error and the minute's tick each read the counter,
@@ -3840,7 +3956,7 @@ const driveFailure = ($: EngineInterface, error: string, message: string): Promi
 // Each minute: start a session again once its wait is over, and park a claim held past its active
 // time even mid turn (the watchdog), said at the next Stop. The session is started again outside
 // the one at a time queue, so the turn it starts can reach its own Stop.
-const driverTick = async ($: EngineInterface, seen: SleepReading) => {
+const driverTick = async ($: EngineInterface, seen: SessionReading) => {
   // The words it is started again with, as resumeWords picks them: after an API error's wait, a rest
   // for mods out of step (#1281), or a rest on its own background work (#2511).
   const resume = await oneAtATime(async (): Promise<string | null> => {
@@ -5007,7 +5123,7 @@ const isBranchName = (s: string) => /^[\w][\w./-]*$/.test(s) && !s.includes('..'
 // A question for Dan while he sleeps is noted for his morning report, never asked (#841). Each caller
 // reads the sleep predicate itself and hands it in, so the route that asks names it where
 // tests/test-sleep-silence.sh reads it.
-const askedWhileAsleep = async ($: EngineInterface, sleeping: SleepReading, question: string, still: string): Promise<string | null> => {
+const askedWhileAsleep = async ($: EngineInterface, sleeping: SessionReading, question: string, still: string): Promise<string | null> => {
   if (sleeping.state !== 'asleep') return null
   const failed = await noteQuestion($, [question])
   return `Dan is asleep (sleep mode), so he was not asked and nothing was recorded: ${still}. ${
@@ -5761,7 +5877,8 @@ export const register: Register = on => {
     // Asleep (#840) holds what away holds on the Mac, whatever a session's own place. The engine refuses
     // handing `built` to a helper, so the record is read here with its own calls, through the same
     // readSleep every other decision asks; a read that fails is awake, as readSleep's unreadable is.
-    const nounReading = async (): Promise<{ home: string; reading: SleepReading } | null> => {
+    // A session that left the night reads as awake to every mod asking, by the same readingFor (#4437).
+    const nounReading = async (): Promise<{ home: string; reading: SessionReading } | null> => {
       try {
         const home = await built.env.get('HOME')
         if (!home) return null
@@ -5770,7 +5887,8 @@ export const register: Register = on => {
         const text = await built.fs.read(current)
         // Under Claude Code's 10 s cut off for a noun call (#744); sysctl answers in milliseconds.
         for (const oid of bootUnread()) keepBoot(oid, await built.process.run(['sysctl', '-n', oid], { timeoutMs: BOOT_MS }))
-        return { home, reading: readSleep(text, await built.clock.now(), bootNow()) }
+        const mac = readSleep(text, await built.clock.now(), bootNow())
+        return { home, reading: await readingFor(mac, { home, session: () => built.session.id(), exists: path => built.fs.exists(path) }) }
       } catch {
         return null
       }
@@ -5823,6 +5941,7 @@ export const register: Register = on => {
       ['home', 'Home: every session delivers on the Mac again.'],
       ['sleep', 'Sleep: the whole Mac goes quiet until noon ET; interactive sessions are enrolled to work overnight.'],
       ['wake', 'Wake: sleep mode off, every session back where it was.'],
+      ['wake-here', 'Wake here: this session leaves sleep mode; every other session sleeps on.'],
     ] as const)
       await $.command.register({ name, description, immediate: true })
     interactive = e.isInteractive === true
@@ -5912,12 +6031,12 @@ export const register: Register = on => {
         }
         // Sleep's record read each minute too: the first session to find it over ends it, and the
         // band follows it on and off whichever session started or ended it (#840).
-        let seen: SleepReading = { state: 'none' }
+        let seen: SessionReading = { state: 'none' }
         try {
           const reading = await sleepNow($)
           seen = reading
           await endIfOver($, reading)
-          if ((reading.state === 'asleep') !== shownAsleep) {
+          if (nightBand(reading) !== shownNight) {
             await showModes($)
             await showHeld($)
           }
@@ -5930,9 +6049,10 @@ export const register: Register = on => {
         } catch (err) {
           $.ui.log(`scope-modes: the overnight driver's minute failed: ${msg(err)}`, { to: 'debug' })
         }
-        // Asleep, a change of power source is notified once (#1545).
+        // Asleep, a change of power source is notified once (#1545): the Mac's own night, so a
+        // session that left it still takes its turn at the watch.
         try {
-          await powerMinute($, seen)
+          await powerMinute($, macReading(seen))
         } catch (err) {
           $.ui.log(`scope-modes: the overnight power check's minute failed: ${msg(err)}`, { to: 'debug' })
         }
@@ -5943,9 +6063,10 @@ export const register: Register = on => {
         } catch (err) {
           $.ui.log(`scope-modes: the minute's check for this session's morning failed: ${msg(err)}`, { to: 'debug' })
         }
-        // Asleep, this session's own report named once it has news (#1287).
+        // Asleep, this session's own report named once it has news (#1287); a session that left the
+        // night keeps the report of what it did in it.
         try {
-          await reportMinute($, seen)
+          await reportMinute($, macReading(seen))
         } catch (err) {
           $.ui.log(`scope-modes: the minute's check for this session's sleep report failed: ${msg(err)}`, { to: 'debug' })
         }
@@ -5966,8 +6087,9 @@ export const register: Register = on => {
     }
     const started = await next(e)
     await announce($)
-    // The band shows ASLEEP from the start in a session opened while the Mac sleeps.
-    if (await isAsleep($)) await showModes($)
+    // The band shows ASLEEP from the start in a session opened while the Mac sleeps, and AWAKE HERE
+    // in one that left the night before its mod was loaded again.
+    if (nightBand(await sleepNow($)) !== 'off') await showModes($)
     return started
   })
 
@@ -6025,6 +6147,28 @@ export const register: Register = on => {
           .catch(err => $.ui.log(`scope-modes: /wake's morning turn could not be settled (${msg(err)})`, { to: 'debug' }))
       })
     return commandAnswer($, woke.off ? { text: woke.said, context: [ackOn('wake')] } : { text: woke.said })
+  })
+  // One session out of the night (#4437): what it does, in what order, and what it says are
+  // leaveNight's (wakehere.ts); these are the calls that reach the Mac. Only a call that took the
+  // session out is acknowledged as a switch.
+  on('command.run', { command: 'wake-here' }, async $ => {
+    const left = await leaveNight({
+      reading: await sleepNow($),
+      now: await $.clock.now(),
+      mark: async night => {
+        const self = await $.session.id()
+        const io = { run: (argv: string[]) => run($, argv), write: (path: string, text: string) => $.fs.write(path, text), read: (path: string) => $.fs.read(path) }
+        return placeMark(io, awakeFileOf((await sleepPaths($)).home, night, self), awakeMark(night, self, await $.clock.now()))
+      },
+      queue: (record, fresh) => leaveQueue($, record, fresh),
+      shown: async record => {
+        await showModes($)
+        await showHeld($)
+        await unpinHere($, record)
+      },
+      held: night => putHeldHere($, night),
+    })
+    return commandAnswer($, left.left ? { text: left.said, context: [ackOn('wake-here')] } : { text: left.said })
   })
   on('command.run', { command: 'away' }, async ($, e) => commandAnswer($, await switchPlace($, 'away', e.origin)))
   on('command.run', { command: 'home' }, async ($, e) => commandAnswer($, await switchPlace($, 'home', e.origin)))
@@ -6126,6 +6270,12 @@ export const register: Register = on => {
     if (scope) notes.push(SCOPE_NOTE[scope])
     let asking: string | undefined
     const sleeping = await sleepNow($)
+    // A session that left the night (#4437) is told so with every prompt: everything else on this
+    // Mac still says asleep, its own earlier turns included.
+    if (sleeping.state === 'awake-here') {
+      const { until, workers } = sleeping.record
+      notes.push(hereNote(until, await $.clock.now(), Array.isArray(workers) && workers.includes(await $.session.id())))
+    }
     if (sleeping.state === 'asleep') {
       notes.push(sleepPromptNote(sleeping.record, await $.session.id(), await $.clock.now()))
       // A worker names its report as its first prompt asleep goes in (#1287), before any note it
@@ -6668,9 +6818,12 @@ export const register: Register = on => {
     markSaid = undefined
     morningPickers = undefined
     morningLeftUnanswered = false
+    putHere = null
+    hereInFlight = null
     await $.state.set(wakeHeldRef, [] as HeldDelivery[])
     await $.state.set(nightSeenRef, null)
     await $.state.set(morningPutRef, null)
+    await $.state.set(putHereRef, null)
     await $.state.set(morningUnansweredRef, false)
     prSeen.clear()
     await $.state.set(placeRef, 'home')

@@ -532,7 +532,7 @@ command -v python3 >/dev/null 2>&1 || deny "$WHAT: $(ps_detector_absent_why "pyt
 rule_args=(judge --repo "$api_slug" --pr "$number" --base "$SCRATCH/base.md" --head "$SCRATCH/head.md" --record-dir "$RECORD_DIR")
 [ -n "$transcript" ] && [ -n "$session_id" ] && rule_args+=(--transcript "$transcript" --session "$session_id")
 [ -n "$agent_id" ] && rule_args+=(--agent)
-sleep_active && rule_args+=(--asleep)
+sleep_active --session "$session_id" && rule_args+=(--asleep)
 verdict_json="$(python3 "$RULE" "${rule_args[@]}" 2>"$SCRATCH/rule.err")"; rule_rc=$?
 verdict="$(printf '%s' "$verdict_json" | jq -r '.verdict // ""' 2>/dev/null)"
 case "$rule_rc:$verdict" in

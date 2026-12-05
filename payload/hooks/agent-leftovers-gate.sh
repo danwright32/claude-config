@@ -71,7 +71,7 @@ if payload_match "$payload" '"transcript_path"[[:space:]]*:[[:space:]]*"([^"\]*)
 say() {
   local text="$1" keep="${2-}" asleep=0
   # Asked only here, when there is something to say, so the common silent stop costs nothing more.
-  . "$HOOK_DIR/lib/sleep.sh" 2>/dev/null && sleep_active && asleep=1
+  . "$HOOK_DIR/lib/sleep.sh" 2>/dev/null && sleep_active --payload "$payload" && asleep=1
   [ "$asleep" -eq 1 ] && keep="$text"
   if [ -n "$keep" ]; then
     if bash "$HOOK_DIR/lib/issue-spool.sh" note "${cwd:-.}" "$keep" "agent-leftovers-gate.sh" "$parent" >/dev/null 2>&1; then
