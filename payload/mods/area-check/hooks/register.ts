@@ -628,9 +628,6 @@ const commandKey = async (command: string, agent: string | null) => {
   }
 }
 
-// How long a command is kept in the log line of one let through on a decision.
-const COMMAND_KEPT = 500
-
 // The same list, kept by this module alone for as long as the store cannot keep it, so a call held
 // while the store is down still reaches its decision. An entry here is newer than the store's for
 // its key, and moves into the store with the next failure the store can count.
@@ -689,6 +686,8 @@ const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded
   troubled.delete(c.key)
   // The session's id where it can be asked: the pass is on record either way.
   const session = await $.session.id().catch(() => null)
+  // A command is on record by its hash, never its words, which can carry a secret.
+  const commandKey = c.command === undefined ? undefined : await shellKey(c.command).catch(() => `shell:unhashed:${c.command?.length ?? 0}`)
   await logged($, c.path, {
     v: 1,
     kind: 'unjudged',
@@ -696,7 +695,7 @@ const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded
     session,
     agent: c.agent,
     path: c.path,
-    ...(c.command !== undefined ? { command: c.command.slice(0, COMMAND_KEPT) } : {}),
+    ...(commandKey !== undefined ? { commandKey } : {}),
     why,
     decision: 'proceed',
     reason: next.passed.proceed?.reason,

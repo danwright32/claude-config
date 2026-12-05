@@ -1813,7 +1813,9 @@ test('a reader that fails holds the command, kept in the error file and said onc
   expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON })).result).toBe('Recorded: this Bash command goes ahead once without being judged. Send it again, unchanged.')
   expect((await bash($ as never, w, SED, {}, 'b3')).result).toBe('done')
   expect(w.passed).toEqual([`Bash ${SED}`])
-  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ kind: 'unjudged', path: '/w/app', why: 'the command could not be read', decision: 'proceed', reason: REASON, command: SED })])
+  // The command is on record by its hash, never its words, which can carry a secret.
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ kind: 'unjudged', path: '/w/app', why: 'the command could not be read', decision: 'proceed', reason: REASON, commandKey: expect.stringMatching(/^shell:[0-9a-f]{64}$/) })])
+  expect(JSON.stringify(unjudgedIn(w))).not.toContain(SED)
 })
 
 // #2636: the end of turn review's clear line names the project folder only as the project whose spool
