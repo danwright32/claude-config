@@ -426,7 +426,7 @@ test('a save naming another repository than the one the session is in is refused
   expect(Object.keys(w.files)).toEqual([])
 })
 
-test('the next session start shows the handoff with its age, amber lead, then Use and Dismiss', withKit, async ($, on) => {
+test('the next session start shows the handoff with its age, amber lead, then Use, Hide and Dismiss', withKit, async ($, on) => {
   const w = world(on, { files: { [LINE_B]: line('sess-b') }, gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
   await start($, w.clock)
   const ui = await mount($)
