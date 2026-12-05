@@ -40,8 +40,9 @@
 # NO OVERRIDE. The remedy is always open: Dan's answer.
 #
 # THE WAYS ROUND IT (claude-config#3583). It is also registered for Edit, Write, MultiEdit and
-# NotebookEdit, where it does one thing: refuse a write of a file in the record's folder
-# (lm_write_tool_judged). A file list naming the lessons file under another spelling is refused
+# NotebookEdit, where it does one thing: refuse a write of a file in the record's folder, or in the
+# folder of the merge gates' readings of script files or on the key beside it (lm_write_tool_judged;
+# claude-config#4337). A shell command naming either folder is refused too. A file list naming the lessons file under another spelling is refused
 # (ANOTHER SPELLING OF THE LESSONS FILE, below), and so is another spelling the files at the two
 # commits show added, changed or removed, which is read whatever the list named
 # (other_spellings_refused). And the rule believes no line of the record on its
@@ -54,7 +55,8 @@
 # Seams, each honoured only with HOOK_TESTS_RUNNING=1 (claude-config#2231, #2317), since this hook
 # reads Claude Code's own environment: LM_MERGE_RECORD_DIR (the record's folder), LM_MERGE_RULE (the
 # rule's file), LM_MERGE_MAX_BYTES (the largest lessons file read, 20,000,000), LM_MERGE_SLEEP (the
-# wait between reads), LM_MERGE_READ_TRIES (3). LM_MERGE_READ_BUDGET_SECONDS, or
+# wait between reads), LM_MERGE_READ_TRIES (3), MT_READING_DIR (the folder of the merge gates'
+# readings, as lib/merge-target.sh takes it). LM_MERGE_READ_BUDGET_SECONDS, or
 # MT_GATE_READ_BUDGET_SECONDS, which merge-when-ready.sh sets, is the read budget, clamped to 25
 # against a hook timeout of 45: settings, not measurements.
 
