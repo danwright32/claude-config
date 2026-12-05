@@ -730,6 +730,629 @@ EOF
 cp /tmp/x $FIX/dev/payload/LESSONS.md" "$FIX/dev"
 refused "#2080 with the command reading failing, a write after a heredoc is still refused"
 HOOK="$HOOK_SAVED"
+# With the shared reader missing, or failing as it loads, the gate still finishes on its own
+# readings, so a write into the config folder whose text names no payload/ path (a cd first, a bare
+# folder name, a file named from inside the folder) is refused as that write. Ending in an error
+# instead is a reading that ended early, which names no write and refuses every command, the
+# harmless ones too (claude-config#3872).
+mkdir -p "$FIX/noreader" "$FIX/raisingreader"
+cp "$HOOK" "$FIX/noreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/noreader/lib"
+rm -f "$FIX/noreader/lib/shell-words.py"
+cp "$HOOK" "$FIX/raisingreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/raisingreader/lib"
+printf 'raise RuntimeError("broken for the test")\n' > "$FIX/raisingreader/lib/shell-words.py"
+[ ! -e "$FIX/noreader/lib/shell-words.py" ] && [ "$(grep -c . "$FIX/raisingreader/lib/shell-words.py")" = 1 ] \
+  && check "#3872 the two hooks with no working reader are in place" ok \
+  || check "#3872 the two hooks with no working reader are in place" "the reader is still there, or still whole"
+for _state in "noreader:the reader missing" "raisingreader:the reader failing as it loads"; do
+  HOOK="$FIX/${_state%%:*}/payload-write-gate.sh"; _w="#3872 with ${_state#*:},"
+  runbash "cd payload && echo x > hooks/x.sh" "$FIX/dev"
+  refused "$_w a write after a cd into the config folder is refused"
+  says "$_w and it is refused as that write, naming the file" "REFUSED a write to $FIX/dev/payload/hooks/x.sh"
+  runbash "cd payload; rm -r hooks" "$FIX/dev"
+  refused "$_w a delete after a cd into the config folder is refused"
+  runbash "rm LESSONS.md" "$FIX/dev/payload"
+  refused "$_w a delete typed inside the config folder is refused"
+  runbash "echo x > x.sh" "$FIX/dev/payload/hooks"
+  refused "$_w a write typed inside the config folder is refused"
+  runbash "cp tests/a.sh payload" "$FIX/dev"
+  refused "$_w a copy into the config folder named bare is refused"
+  runbash "mv tests/a.sh payload" "$FIX/dev"
+  refused "$_w a move into the config folder named bare is refused"
+  runbash "git checkout main -- payload" "$FIX/dev"
+  refused "$_w a git checkout of the config folder named bare is refused"
+  runbash "pushd payload; rm LESSONS.md" "$FIX/dev"
+  refused "$_w a delete after a pushd into the config folder is refused"
+  runbash "echo x > payload/hooks/x.sh" "$FIX/dev"
+  refused "$_w a write that names its payload/ path is refused"
+  runbash "git apply x.patch" "$FIX/dev"
+  refused "$_w a patch file the gate cannot read the commands around is refused"
+  runbash "git diff main -- tests | git apply -R" "$FIX/dev"
+  refused "$_w a piped patch is refused"
+  runbash "ls" "$FIX/dev"
+  allowed "$_w control: a command that writes nothing is allowed"
+  runbash "echo x > $FIX/elsewhere/f" "$FIX/elsewhere"
+  allowed "$_w control: a write outside every checkout is allowed"
+done
+# Beside a reader that loads whole and has no setting for pushd, popd and chdir (one written
+# before follow_stack, which an install holds when the gate arrives ahead of its reader), the gate
+# keeps that reader's reading of git, so a write is still judged in the folder git -C names.
+# Judged where the session is instead, it is let through (claude-config#3872). The reader is the
+# real one with that one name taken out, so it cannot drift from the real one.
+mkdir -p "$FIX/olderreader"
+cp "$HOOK_SAVED" "$FIX/olderreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/olderreader/lib"
+printf '\ndel follow_stack\n' >> "$FIX/olderreader/lib/shell-words.py"
+python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+whole = all(hasattr(m, name) for name in ("git_command", "GIT_VALUED", "commands", "every_command"))
+sys.exit(0 if whole and not hasattr(m, "follow_stack") else 1)
+' "$FIX/olderreader/lib/shell-words.py" 2>/dev/null \
+  && check "#3872 the reader older than the pushd setting is in place" ok \
+  || check "#3872 the reader older than the pushd setting is in place" "it does not load whole, or it still has follow_stack"
+HOOK="$FIX/olderreader/payload-write-gate.sh"; _w="#3872 beside a reader older than the pushd setting,"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
+says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+runbash "git -C $FIX/dev rm -r payload" "$FIX/elsewhere"
+refused "$_w a git -C rm of the config folder typed outside every checkout is refused"
+says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+runbash "git -C $FIX/elsewhere checkout -- payload" "$FIX/elsewhere"
+allowed "$_w control: a git -C checkout in a folder outside every checkout is allowed"
+runbash "ls" "$FIX/dev"
+allowed "$_w control: a command that writes nothing is allowed"
+# A reader that has the setting and fails when asked about it cannot say whether a reading was
+# left following pushd, popd and chdir, so no answer about the command can be trusted: what was
+# found is still refused as itself, and the whole command is refused in a checkout at risk, in
+# words of its own. Ending in an error instead is a reading that ended early, which names no
+# write and refuses the command outside every checkout as well (claude-config#3872). The reader
+# is the real one with that one function replaced.
+mkdir -p "$FIX/badfollowreader"
+cp "$HOOK_SAVED" "$FIX/badfollowreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/badfollowreader/lib"
+printf '\ndef follow_stack(on):\n    raise TypeError("broken for the test")\n' >> "$FIX/badfollowreader/lib/shell-words.py"
+python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+whole = all(hasattr(m, name) for name in ("git_command", "GIT_VALUED", "commands", "every_command"))
+try:
+    m.follow_stack(False)
+    raised = False
+except TypeError:
+    raised = True
+sys.exit(0 if whole and raised else 1)
+' "$FIX/badfollowreader/lib/shell-words.py" 2>/dev/null \
+  && check "#3872 the reader whose pushd setting fails when asked is in place" ok \
+  || check "#3872 the reader whose pushd setting fails when asked is in place" "it does not load whole, or follow_stack does not raise"
+HOOK="$FIX/badfollowreader/payload-write-gate.sh"; _w="#3872 beside a reader whose pushd setting fails when asked,"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
+says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+# Asked of a command that writes nothing, with the hook itself started in the checkout, and
+# told apart from the refusal for a reading that ended early by the words of each: both refuse
+# this command, and only the first says what the reader could not be asked.
+runbash_there(){ # runbash_there <command> <cwd>: as runbash, with the hook started in <cwd>
+  local back="$PWD"
+  cd "$2" || { OUT="could not enter $2"; RC=99; return; }
+  runbash "$1" "$2"
+  cd "$back" || exit 1
+}
+runbash_there "ls payload/" "$FIX/dev"
+refused "$_w a command in a checkout at risk is refused, since no reading of it can be trusted"
+says "$_w and the refusal says the reader could not be asked" "REFUSED a command payload-write-gate.sh read with a reader that could not say whether it was left following pushd, popd and chdir"
+case "$OUT" in
+  *"could not finish reading"*|*"could not work out which files it writes"*) check "$_w and it is not the refusal for a reading that ended early" "it said the reading ended early" ;;
+  *) check "$_w and it is not the refusal for a reading that ended early" ok ;;
+esac
+runbash "ls" "$FIX/elsewhere"
+allowed "$_w control: a command outside every checkout is allowed"
+# reader_asks <reader file> <what telling it what to follow does>: true when the reader loads
+# whole and does that, written answers:<what it gives back> or raises:<the exception's name>.
+reader_asks(){
+  python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+whole = all(hasattr(m, name) for name in ("git_command", "GIT_VALUED", "commands", "every_command"))
+try:
+    did = "answers:%r" % (m.follow_stack(False),)
+except BaseException as e:
+    did = "raises:" + type(e).__name__
+sys.exit(0 if whole and did == sys.argv[2] else 1)
+' "$1" "$2" 2>/dev/null
+}
+# A reader found still following pushd, popd and chdir when the gate asks at its end is refused in
+# the words for that: some reading may have placed a command in a folder the shell never entered.
+# The reader is the real one with a follow_stack that always answers that it was following.
+mkdir -p "$FIX/leftfollowingreader"
+cp "$HOOK_SAVED" "$FIX/leftfollowingreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/leftfollowingreader/lib"
+printf '\ndef follow_stack(on):\n    return True\n' >> "$FIX/leftfollowingreader/lib/shell-words.py"
+reader_asks "$FIX/leftfollowingreader/lib/shell-words.py" "answers:True" \
+  && check "#3872 the reader that says it was left following is in place" ok \
+  || check "#3872 the reader that says it was left following is in place" "it does not load whole, or follow_stack does not answer True"
+HOOK="$FIX/leftfollowingreader/payload-write-gate.sh"; _w="#3872 beside a reader found left following pushd, popd and chdir,"
+runbash "ls" "$FIX/dev"
+refused "$_w a command in a checkout at risk is refused"
+says "$_w and the refusal says what the reader was left doing" "REFUSED a command payload-write-gate.sh read with its reader left following pushd, popd and chdir"
+runbash "ls" "$FIX/elsewhere"
+allowed "$_w control: a command outside every checkout is allowed"
+# A reader that cannot be asked cannot be asked about any command, so that refusal is of every
+# command typed in the checkout and says which of the ways on it lists still is one: a hold typed
+# there is refused as the command was, and one typed outside every checkout is not.
+HOOK="$FIX/badfollowreader/payload-write-gate.sh"; _w="#3872 beside a reader whose pushd setting fails when asked,"
+runbash "claude-sync hold 120 why" "$FIX/dev"
+refused "$_w a hold typed in the checkout is refused as every command there is"
+says "$_w and the refusal says a hold typed there is not a way on" "a hold among them"
+runbash "claude-sync hold 120 why" "$FIX/elsewhere"
+allowed "$_w a hold typed outside every checkout is allowed"
+# Whatever the reader raises when told what to follow, the gate still judges what it found and
+# refuses the rest as unknown: a name whose lookup raises, and a setting that ends the program
+# when asked by raising an exit, with either code, or an interrupt, which no except for an
+# Exception catches. Let through, each ends the program before its last line, and the refusal
+# for that names no write (claude-config#3872). Each reader is the real one with the text given
+# added at its end.
+unanswering_reader(){ # unanswering_reader <name> <python added to the real reader> <what telling it does> <words for the rows>
+  mkdir -p "$FIX/$1"
+  cp "$HOOK_SAVED" "$FIX/$1/payload-write-gate.sh"
+  cp -R "$DIR/lib" "$FIX/$1/lib"
+  printf '\n%b' "$2" >> "$FIX/$1/lib/shell-words.py"
+  reader_asks "$FIX/$1/lib/shell-words.py" "$3" \
+    && check "#3872 the reader $4 is in place" ok \
+    || check "#3872 the reader $4 is in place" "it does not load whole, or telling it what to follow does not do that"
+  HOOK="$FIX/$1/payload-write-gate.sh"; _w="#3872 beside a reader $4,"
+  runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+  refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
+  says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+  runbash "ls" "$FIX/dev"
+  refused "$_w a command in a checkout at risk is refused, since no reading of it can be trusted"
+  says "$_w and the refusal says the reader could not be asked" "REFUSED a command payload-write-gate.sh read with a reader that could not say whether it was left following pushd, popd and chdir"
+}
+unanswering_reader lookupraisesreader 'globals().pop("follow_stack", None)\ndef __getattr__(name):\n    if name == "follow_stack":\n        raise RuntimeError("broken for the test")\n    raise AttributeError(name)\n' \
+  "raises:RuntimeError" "whose pushd setting raises when looked up"
+unanswering_reader exitzeroreader 'def follow_stack(on):\n    raise SystemExit(0)\n' \
+  "raises:SystemExit" "whose pushd setting ends the program with code 0 when asked"
+unanswering_reader exitonereader 'def follow_stack(on):\n    raise SystemExit(1)\n' \
+  "raises:SystemExit" "whose pushd setting ends the program with code 1 when asked"
+unanswering_reader interruptreader 'def follow_stack(on):\n    raise KeyboardInterrupt()\n' \
+  "raises:KeyboardInterrupt" "whose pushd setting interrupts the program when asked"
+# The name's lookup can end the program as the asking can, and no except for an Exception
+# catches that either: asked the same two commands.
+unanswering_reader lookupexitreader 'globals().pop("follow_stack", None)\ndef __getattr__(name):\n    if name == "follow_stack":\n        raise SystemExit(0)\n    raise AttributeError(name)\n' \
+  "raises:SystemExit" "whose pushd setting ends the program with code 0 when looked up"
+unanswering_reader lookupinterruptreader 'globals().pop("follow_stack", None)\ndef __getattr__(name):\n    if name == "follow_stack":\n        raise KeyboardInterrupt()\n    raise AttributeError(name)\n' \
+  "raises:KeyboardInterrupt" "whose pushd setting interrupts the program when looked up"
+# A command that runs a file and holds pushd is read once more with pushd followed, and the
+# reader is told to follow and then told to stop inside that reading, which none of the
+# commands above reach. A reader that ends the program at either telling must cost what the
+# command writes no refusal: asked of one that runs a file after pushd and then removes the
+# config folder, typed in the checkout. The second reader can be turned on and ends the program
+# only when turned off, so it is the telling to stop that meets it.
+unanswering_reader offexitreader '_real_fs = follow_stack\ndef follow_stack(on):\n    if on:\n        return _real_fs(on)\n    raise SystemExit(0)\n' \
+  "raises:SystemExit" "whose pushd setting can be turned on and ends the program with code 0 when turned off"
+python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+sys.exit(0 if m.follow_stack(True) is False else 1)
+' "$FIX/offexitreader/lib/shell-words.py" 2>/dev/null \
+  && check "#3872 and that reader can be turned on" ok \
+  || check "#3872 and that reader can be turned on" "telling it to follow did not answer False, what it was set to before"
+runbash_there "pushd tests && bash a.sh && rm -rf ../payload" "$FIX/dev"
+refused "$_w a command that runs a file after pushd and then removes the config folder is refused"
+says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+HOOK="$FIX/exitzeroreader/payload-write-gate.sh"; _w="#3872 beside a reader whose pushd setting ends the program with code 0 when asked,"
+runbash_there "pushd tests && bash a.sh && rm -rf ../payload" "$FIX/dev"
+refused "$_w a command that runs a file after pushd and then removes the config folder is refused"
+says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+# The answer can fail where the asking does not: a reader that sets what it is told and answers
+# with a value whose truth cannot be taken, by raising or by ending the program with code 0.
+# Whether the reader was left following is then as unknown as when the asking fails.
+unanswering_reader notruthreader 'class _NoTruth:\n    def __repr__(self):\n        return "notruth"\n    def __bool__(self):\n        raise RuntimeError("broken for the test")\n_real_fs = follow_stack\ndef follow_stack(on):\n    _real_fs(on)\n    return _NoTruth()\n' \
+  "answers:notruth" "whose answer about pushd raises when its truth is taken"
+unanswering_reader truthexitreader 'class _NoTruth:\n    def __repr__(self):\n        return "notruth"\n    def __bool__(self):\n        raise SystemExit(0)\n_real_fs = follow_stack\ndef follow_stack(on):\n    _real_fs(on)\n    return _NoTruth()\n' \
+  "answers:notruth" "whose answer about pushd ends the program with code 0 when its truth is taken"
+# THE PROGRAM THAT READS A COMMAND ENDED BEFORE ITS LAST LINE (claude-config#3872). The reader
+# runs inside that program, so one that ends the process and raises nothing (os._exit) ends it
+# past every guard in it, with nothing it found written out. Ended with code 0 that read as a
+# command that writes nothing, and with any other code as a reading that failed, which was
+# refused only where the text held payload/. The program now writes a last line, and without
+# it, or with an exit code other than 0, the hook refuses the command wherever it is typed and
+# whatever it names, unless a hold covers the session.
+reader_ends(){ # reader_ends <reader file> <python run once it is loaded> <exit code> <what is printed>: true when the process ends with that code having printed only that
+  local said rc
+  said="$(python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+print("loaded", flush=True)
+exec(sys.argv[2])
+print("went on", flush=True)
+' "$1" "$2" 2>/dev/null | tr '\n' ' '; exit "${PIPESTATUS[0]}")"; rc=$?
+  [ "$said" = "$4" ] && [ "$rc" = "$3" ]
+}
+ending_reader(){ # ending_reader <name> <python added to the real reader> <python that meets it> <exit code> <what is printed> <words for the rows>
+  mkdir -p "$FIX/$1"
+  cp "$HOOK_SAVED" "$FIX/$1/payload-write-gate.sh"
+  cp -R "$DIR/lib" "$FIX/$1/lib"
+  printf '\n%b' "$2" >> "$FIX/$1/lib/shell-words.py"
+  reader_ends "$FIX/$1/lib/shell-words.py" "$3" "$4" "$5" \
+    && check "#3872 the reader $6 is in place" ok \
+    || check "#3872 the reader $6 is in place" "it does not load, or the process does not end there with code $4"
+  HOOK="$FIX/$1/payload-write-gate.sh"; _w="#3872 beside a reader $6,"
+}
+NO_VERDICT="REFUSED a command payload-write-gate.sh could not finish reading"
+ending_reader endszeroreader 'import os as _os_end\ndef follow_stack(on):\n    _os_end._exit(0)\n' \
+  "m.follow_stack(False)" 0 "loaded " "whose pushd setting ends the process with code 0 and raises nothing"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
+says "$_w and the refusal says the reading ended early" "$NO_VERDICT"
+runbash_there "rm -rf payload" "$FIX/dev"
+refused "$_w a removal of the config folder typed in the checkout is refused"
+runbash "ls" "$FIX/elsewhere"
+refused "$_w a command that writes nothing, typed outside every checkout, is refused too, since nothing was read of it"
+says "$_w and that refusal says a hold refused in the same words is one only a terminal can take" "only a hold typed by hand in a terminal is a way on"
+SID="$ME"
+printf '%s %s host session=%s my work\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" "$ME" > "$HOLD"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+allowed "$_w the same command is allowed under a hold of the session itself"
+printf '%s %s host session=%s their work\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" "$THEM" > "$HOLD"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+refused "$_w and refused under a hold of another session only"
+says "$_w in the words for a reading that ended early" "$NO_VERDICT"
+rm -f "$HOLD"; SID=""
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere" "$NOPIDF"
+allowed "$_w control: with no watcher on this Mac the same command is allowed"
+ending_reader endsonereader 'import os as _os_end\ndef follow_stack(on):\n    _os_end._exit(1)\n' \
+  "m.follow_stack(False)" 1 "loaded " "whose pushd setting ends the process with code 1 and raises nothing"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
+says "$_w and the refusal says the reading ended early" "$NO_VERDICT"
+runbash_there "rm -rf payload" "$FIX/dev"
+refused "$_w a removal of the config folder typed in the checkout is refused"
+# Any function of the reader can end the program, with code 0 and by an exit that is raised
+# too: no reading of script files is guarded against that, here or on main.
+ending_reader everyexitreader 'def every_command(*a, **k):\n    raise SystemExit(0)\n' \
+  "m.every_command(\"ls\", \"\")" 0 "loaded " "whose reading of script files ends the program with code 0"
+runbash_there "bash tests/a.sh && rm -rf payload" "$FIX/dev"
+refused "$_w a command that runs a file and then removes the config folder is refused"
+says "$_w and the refusal says the reading ended early" "$NO_VERDICT"
+# The last line alone is not the whole answer: a program that wrote it and then ended with a
+# code other than 0 did not end as one that finished does.
+ending_reader afterlastreader 'import atexit as _at_end, os as _os_end, sys as _sys_end\ndef _end_after_last():\n    _sys_end.stdout.flush()\n    _os_end._exit(3)\n_at_end.register(_end_after_last)\n' \
+  "pass" 3 "loaded went on " "that ends the process with code 3 after the last line is written"
+runbash "ls" "$FIX/elsewhere"
+refused "$_w a command typed outside every checkout is refused"
+says "$_w and the refusal says the reading ended early" "$NO_VERDICT"
+# With no path to the reader at all there is no reader to ask, which is not a failure to answer:
+# the gate finishes on its own readings, as it does with the reader missing.
+mkdir -p "$FIX/nopathreader"
+cp "$HOOK_SAVED" "$FIX/nopathreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/nopathreader/lib"
+sed -i.bak 's|^PS_SHELL_WORDS=.*$|PS_SHELL_WORDS=""|' "$FIX/nopathreader/lib/push-scope.sh"
+[ "$(grep -c '^PS_SHELL_WORDS=""$' "$FIX/nopathreader/lib/push-scope.sh")" = 1 ] && [ "$(grep -c '^PS_SHELL_WORDS=' "$FIX/nopathreader/lib/push-scope.sh")" = 1 ] \
+  && check "#3872 the hook with no path to its reader is in place" ok \
+  || check "#3872 the hook with no path to its reader is in place" "the line that sets the path was not the one line replaced"
+HOOK="$FIX/nopathreader/payload-write-gate.sh"; _w="#3872 with no path to the reader,"
+runbash "cd payload && echo x > hooks/x.sh" "$FIX/dev"
+refused "$_w a write after a cd into the config folder is refused"
+says "$_w and it is refused as that write, naming the file" "REFUSED a write to $FIX/dev/payload/hooks/x.sh"
+runbash "ls" "$FIX/dev"
+allowed "$_w control: a command that writes nothing is allowed"
+HOOK="$HOOK_SAVED"
+# The tool call is written here with printf, so nothing but the hook is started in the folder
+# asked about and no setting given reaches anything but the hook.
+ask_in(){ # ask_in <folder the hook is started in> <tool call JSON> [NAME=value for the hook alone]...
+  OUT="$(printf '%s' "$2" | ( cd "$1" && env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" "${@:3}" bash "$HOOK" 2>&1 ))"; RC=$?
+}
+bash_json(){ # bash_json <command with nothing JSON escapes> <cwd>
+  printf '{"tool_name":"Bash","session_id":"","cwd":"%s","tool_input":{"command":"%s"}}' "$2" "$1"
+}
+# NOTHING THIS GATE STARTS PYTHON3 WITH IS OVER 65,536 BYTES IN ONE PIECE (claude-config#3872).
+# Linux refuses to start a program one of whose arguments, or one setting of whose environment,
+# is over 131,071 bytes, and a Mac has no such limit: a program grown past it starts on every
+# Mac and on no Linux machine, where the gate then refuses every command as one whose reading
+# ended early. So the sizes are measured here, on whichever machine this runs, as the shell
+# passes them: a python3 placed first on PATH writes down the bytes of what it was started with
+# and then runs the real one. Every program the file hands over with -c, as the scans of inline
+# programs read them (lib/python_c_programs.py), must be among those seen started, so a call
+# added later that these askings do not reach fails here and is not left unmeasured. The ceiling
+# is half the limit, so this fails on a Mac long before a push would fail on a Linux runner.
+ARG_CEILING=65536
+ARGPY="$FIX/argpy"; ARGLOG="$FIX/argpy.log"
+mkdir -p "$ARGPY"
+REAL_PY="$(command -v python3)"
+printf '%s\n' '#!/bin/bash' \
+  '# Writes down what python3 was started with (the bytes of the program after -c, of the largest' \
+  '# argument and of the largest setting of the environment), then runs the real one.' \
+  'c=-; big=0; prev=' \
+  'for a in "$@"; do' \
+  '  n="$(printf %s "$a" | LC_ALL=C wc -c | tr -d " ")"' \
+  '  [ "$n" -gt "$big" ] && big="$n"' \
+  '  [ "$prev" = -c ] && [ "$c" = - ] && c="$n"' \
+  '  prev="$a"' \
+  'done' \
+  'e="$(LC_ALL=C awk "BEGIN { m = 0; for (k in ENVIRON) { n = length(k) + 1 + length(ENVIRON[k]); if (n > m) m = n } print m }")"' \
+  'printf "%s %s %s\n" "$c" "$big" "$e" >> "$ARG_LOG"' \
+  'exec "$ARG_REAL_PY" "$@"' > "$ARGPY/python3"
+chmod +x "$ARGPY/python3"
+argsized(){ # argsized <tool call JSON>: ask the hook, started in the fixture's checkout, with the python3 that writes sizes down first on PATH
+  ask_in "$FIX/dev" "$1" PATH="$ARGPY:$PATH" ARG_LOG="$ARGLOG" ARG_REAL_PY="$REAL_PY"
+}
+: > "$ARGLOG"
+_w="#3872 with a python3 that writes down what it is started with,"
+argsized "$(bash_json "echo x > payload/hooks/x.sh" "$FIX/dev")"
+refused "$_w a write under the config folder is refused as ever"
+says "$_w and it is refused as that write, naming the file" "REFUSED a write to $FIX/dev/payload/hooks/x.sh"
+argsized "$(printf '{"tool_name":"Edit","session_id":"","cwd":"%s","tool_input":{"file_path":"%s"}}' "$FIX/dev" "$FIX/dev/payload/LESSONS.md")"
+refused "$_w an edit of a payload file is refused as ever"
+# line and bytes of each program the file hands python3 with -c, as the shell joins the word.
+C_PROGRAMS="$(python3 -I -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from python_c_programs import programs
+for line, _, _, prog in programs(open(sys.argv[2], "rb").read()):
+    print(line, -1 if prog is None else len(prog))
+' "$DIR/lib" "$HOOK" 2>/dev/null)"
+c_count="$(printf '%s\n' "$C_PROGRAMS" | grep -c '^[0-9][0-9]* [0-9][0-9]*$')"
+[ "$c_count" -ge 4 ] \
+  && check "#3872 the programs payload-write-gate.sh hands python3 with -c are found, each read whole" ok \
+  || check "#3872 the programs payload-write-gate.sh hands python3 with -c are found, each read whole" "found $c_count where there were 4 on 2026-11-30: $(printf '%s' "$C_PROGRAMS" | tr '\n' ';')"
+c_unseen=""
+while read -r c_line c_bytes; do
+  [ -n "$c_line" ] || continue
+  grep -q "^$c_bytes " "$ARGLOG" || c_unseen="$c_unseen the one at line $c_line ($c_bytes bytes);"
+done <<< "$C_PROGRAMS"
+[ -z "$c_unseen" ] \
+  && check "#3872 and each of them was seen started, at the bytes the shell passed" ok \
+  || check "#3872 and each of them was seen started, at the bytes the shell passed" "not seen started by these askings:$c_unseen so its size as the shell passes it was not measured"
+read -r arg_big env_big py_starts <<< "$(awk '{ if ($2 > a) a = $2; if ($3 > e) e = $3 } END { print a + 0, e + 0, NR }' "$ARGLOG")"
+[ "$py_starts" -ge 4 ] \
+  && check "#3872 the gate started python3 through it for both askings" ok \
+  || check "#3872 the gate started python3 through it for both askings" "it was started $py_starts times, so nothing was measured"
+[ "$arg_big" -gt 0 ] && [ "$arg_big" -le "$ARG_CEILING" ] \
+  && check "#3872 no argument payload-write-gate.sh starts python3 with is over $ARG_CEILING bytes, half of what Linux allows one argument" ok \
+  || check "#3872 no argument payload-write-gate.sh starts python3 with is over $ARG_CEILING bytes, half of what Linux allows one argument" "the largest was $arg_big bytes. Linux refuses to start a program with an argument over 131071 bytes, and every command is then refused there. Hand that program to python3 on a file descriptor, as the program that reads a shell command is, and do not shorten it to fit"
+[ "$env_big" -gt 0 ] && [ "$env_big" -le "$ARG_CEILING" ] \
+  && check "#3872 and no setting of the environment it starts python3 with is over that either" ok \
+  || check "#3872 and no setting of the environment it starts python3 with is over that either" "the largest was $env_big bytes, and Linux holds a setting of the environment to the limit it holds an argument to: a program held in a shell variable must never be exported"
+# THE READING PROGRAM REACHES PYTHON3 THROUGH NO TEMPORARY FILE (claude-config#3872). bash writes a
+# here string to a temporary file before the command it feeds is started, so a program handed over
+# that way needs room for the whole of it where bash keeps those files, and with less room than
+# that the program never starts and every command is refused: ls, a hold, and the rm that would
+# free the room. A pipe needs no file. The state is staged with no disk filled: the hook is
+# started with the signal for a file grown too large ignored and a limit of 1 KB on any file it
+# writes, which every program it starts inherits, so a write past the limit fails as one to a full
+# disk does and bash goes on. The control comes first: under the staging this bash must fail to
+# feed a here string of the program's size and still feed a small one, or the staging stages
+# nothing on this machine and the rows are unmeasured, never passed.
+small_files_only(){ # small_files_only <folder the hook is started in> <tool call JSON>: as ask_in, able to write no file over 1 KB
+  OUT="$(printf '%s' "$2" | ( trap '' XFSZ; ulimit -f 1 2>/dev/null || exit 97; cd "$1" && env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" bash "$HOOK" 2>&1 ))"; RC=$?
+}
+# A REFUSAL WITH NO ROOM FOR ITS WORDS STILL SAYS WHAT IT REFUSED. Each message of the gate is a
+# here document, which bash writes to a temporary file before the cat that prints it starts, and
+# the words of a refusal are over 1 KB: with no room for that file the refusal said nothing but
+# bash's own line about the file. Every message must carry the words said in its place, so the
+# count of messages is held against the count that do.
+UNWRITTEN="The rest of what payload-write-gate.sh had to say could not be written"
+msgs="$(grep -c 'cat >&2 <<' "$HOOK_SAVED")"
+msgs_backed="$(grep -c 'cat >&2 <<MSG || unwritten "' "$HOOK_SAVED")"
+[ "$msgs" -ge 11 ] && [ "$msgs" = "$msgs_backed" ] \
+  && check "#3872 every message payload-write-gate.sh writes through a here document has its first line said when the here document cannot be made" ok \
+  || check "#3872 every message payload-write-gate.sh writes through a here document has its first line said when the here document cannot be made" "$msgs messages are written through a here document and $msgs_backed of them go on to unwritten when it fails, where there were 11 of each: one without it says nothing on a disk with no room"
+ask_in "$FIX/dev" "$(bash_json "echo x > payload/hooks/x.sh" "$FIX/dev")"
+refused "#3872 control: with room for its words, a write under the config folder is refused"
+case "$OUT" in
+  *"$UNWRITTEN"*) check "#3872 control: and the refusal does not say its words could not be written" "it said so with room for them" ;;
+  *) check "#3872 control: and the refusal does not say its words could not be written" ok ;;
+esac
+STAGED="$( ( trap '' XFSZ; ulimit -f 1 2>/dev/null || exit 97
+  bash -c 'sized="$(printf "%*s" 140000 "")"; cat <<<"$sized" >/dev/null 2>&1 && echo whole; cat <<<small 2>/dev/null' ) 2>/dev/null )"
+# THE WORDS SAID IN A MESSAGE'S PLACE ARE REACHED ONLY WHERE THE MESSAGE CANNOT BE WRITTEN. The
+# control above asks about a here string of the reading program's size. A refusal is a hundredth
+# of that, and a bash that hands a here document over through a pipe when it fits the pipe's
+# buffer writes a refusal whole under the same limit, with nothing left to say in its place. So
+# the rows that look for those words have a control of their own: under the staging, a here
+# document of that refusal's own size, written as the gate writes its messages, cannot be made
+# while a small one still is. Where it can be made those rows are unmeasured, never passed, and
+# the rows that hold either way (refused, and naming what was refused) are still counted.
+here_doc_unmade(){ # here_doc_unmade <bytes>: under the staging this bash cannot make a here document of that many bytes, and still makes a small one
+  [ "$( ( trap '' XFSZ; ulimit -f 1 2>/dev/null || exit 97
+    HERE_BYTES="$1" bash -c 'sized="$(printf "%*s" "$HERE_BYTES" "")"
+cat >/dev/null 2>&1 <<MSG && echo whole
+$sized
+MSG
+cat 2>/dev/null <<MSG
+small
+MSG' ) 2>/dev/null )" = small ]
+}
+said_bytes(){ printf '%s' "$OUT" | LC_ALL=C wc -c | tr -d ' '; }
+whole_or_said(){ # whole_or_said <description> <the same refusal as it is written with room for it>
+  local last="${2##*$'\n'}"
+  case "$OUT" in
+    *"$UNWRITTEN"*) check "$1" ok ;;
+    *) if [ -n "$last" ] && [ "${OUT%"$last"*}" != "$OUT" ]; then check "$1" ok
+       else check "$1" "it ended before its last line and did not say that the rest could not be written"; fi ;;
+  esac
+}
+words_unreached=""
+if [ "$STAGED" = small ]; then
+  _w="#3872 able to write no file over 1 KB,"
+  small_files_only "$FIX/dev" "$(bash_json "ls" "$FIX/dev")"
+  allowed "$_w a command that writes nothing is allowed"
+  small_files_only "$FIX/dev" "$(bash_json "claude-sync hold 120 why" "$FIX/dev")"
+  allowed "$_w a hold is allowed"
+  small_files_only "$FIX/dev" "$(bash_json "rm $FIX/elsewhere/large" "$FIX/dev")"
+  allowed "$_w the removal of a file outside the config folder, which is what frees the room, is allowed"
+  small_files_only "$FIX/dev" "$(bash_json "rm -rf payload" "$FIX/dev")"
+  refused "$_w a removal of the config folder typed in the checkout is refused as ever"
+  small_files_only "$FIX/dev" "$(bash_json "echo x > payload/hooks/x.sh" "$FIX/dev")"
+  refused "$_w a write under the config folder is refused as ever"
+  # The words of that refusal are near 1 KB and their size moves with the fixture's path, so the
+  # file asked about next has a name long enough to put them well past it wherever this runs.
+  long_name="$(printf '%*s' 200 '' | tr ' ' x)"
+  long_json="$(bash_json "echo x > payload/hooks/$long_name/$long_name.sh" "$FIX/dev")"
+  ask_in "$FIX/dev" "$long_json"
+  write_whole="$OUT"; write_bytes="$(said_bytes)"
+  [ "$write_bytes" -gt 1024 ] \
+    && check "#3872 control: with room for its words, the refusal of a write to a file with a long name is over 1 KB of them" ok \
+    || check "#3872 control: with room for its words, the refusal of a write to a file with a long name is over 1 KB of them" "it was $write_bytes bytes, so the 1 KB limit below does not stand in the way of it"
+  small_files_only "$FIX/dev" "$long_json"
+  refused "$_w a write under the config folder whose refusal is over 1 KB of words is refused"
+  says "$_w and the refusal still names the file, with no room for the file bash writes its words through" "REFUSED a write to $FIX/dev/payload/hooks/$long_name/$long_name.sh"
+  whole_or_said "$_w and the refusal is written whole, or says that the rest of its words could not be written" "$write_whole"
+  if here_doc_unmade "$write_bytes"; then
+    says "$_w and it says the rest of its words could not be written" "$UNWRITTEN"
+  else
+    words_unreached="$words_unreached the refusal of a write;"
+  fi
+else
+  echo "SUITE-PART-UNMEASURED #3872 the hook able to write no file over 1 KB: under a 1 KB limit on a file's size this bash did not fail to feed a here string of 140,000 bytes while still feeding a small one (it gave '$STAGED'), so a folder with room for small files only cannot be staged here, and whether the reading program reaches python3 through no temporary file was not measured"
+fi
+# A PROGRAM THAT REACHES PYTHON3 CUT SHORT, OR NOT AT ALL, IS A READING THAT DID NOT FINISH
+# (claude-config#3872). What feeds the pipe is a process of its own, which may never write, may
+# write a part, or may be ended from outside. Each copy of the hook below has that one process
+# replaced, and its control is that exactly one place in the file was.
+FEED_HOOK="$FIX/cutfeed/payload-write-gate.sh"
+mkdir -p "$FIX/cutfeed"
+cp -R "$DIR/lib" "$FIX/cutfeed/lib"
+fed_by(){ # fed_by <what feeds the program in place of the hook's own printf> <words for the rows>
+  rm -f "$FEED_HOOK"
+  python3 -I -B -c '
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+was = "printf \x27%s\x27 \"$READ_COMMAND_PY\" | {"
+if src.count(was) != 1:
+    sys.exit(1)
+open(sys.argv[2], "w", encoding="utf-8").write(src.replace(was, sys.argv[3] + " | {"))
+' "$HOOK_SAVED" "$FEED_HOOK" "$1" 2>/dev/null
+  _w="#3872 with the reading program $2,"
+  [ -s "$FEED_HOOK" ] \
+    && check "$_w the hook is in place with that one process replaced" ok \
+    || check "$_w the hook is in place with that one process replaced" "the process that feeds the program was not found exactly once in payload-write-gate.sh, so nothing below asked what it says"
+  HOOK="$FEED_HOOK"
+  runbash "ls" "$FIX/dev"
+  refused "$_w a command that writes nothing is refused"
+  says "$_w and the refusal says the reading did not finish" "$NO_VERDICT"
+  runbash "rm -rf payload" "$FIX/dev"
+  refused "$_w a removal of the config folder typed in the checkout is refused"
+  HOOK="$HOOK_SAVED"
+}
+fed_by ":" "never fed to python3"
+fed_by "printf '%s' \"\${READ_COMMAND_PY:0:60000}\"" "fed as its first 60,000 characters"
+fed_by "printf '%s' \"\${READ_COMMAND_PY%print(*}\"" "fed whole but for its last line"
+fed_by "{ printf '%s' \"\${READ_COMMAND_PY:0:60000}\"; sh -c 'kill -9 \"\$PPID\"'; }" "fed by a process ended from outside part way"
+if [ "$STAGED" = small ]; then
+  _w="#3872 with the reading program fed in part and no file over 1 KB writable,"
+  HOOK="$FEED_HOOK"
+  ask_in "$FIX/dev" "$(bash_json "ls" "$FIX/dev")"
+  unread_whole="$OUT"; unread_bytes="$(said_bytes)"
+  [ "$unread_bytes" -gt 1024 ] \
+    && check "#3872 control: with room for its words, the refusal of a command whose reading did not finish is over 1 KB of them" ok \
+    || check "#3872 control: with room for its words, the refusal of a command whose reading did not finish is over 1 KB of them" "it was $unread_bytes bytes, so the 1 KB limit below does not stand in the way of it"
+  small_files_only "$FIX/dev" "$(bash_json "ls" "$FIX/dev")"
+  refused "$_w a command that writes nothing is refused"
+  says "$_w and the refusal still says the reading did not finish" "$NO_VERDICT"
+  whole_or_said "$_w and the refusal is written whole, or says that the rest of its words could not be written" "$unread_whole"
+  if here_doc_unmade "$unread_bytes"; then
+    says "$_w and it says the rest of its words could not be written" "$UNWRITTEN"
+  else
+    words_unreached="$words_unreached the refusal of a command whose reading did not finish;"
+  fi
+  HOOK="$HOOK_SAVED"
+  [ -z "$words_unreached" ] || echo "SUITE-PART-UNMEASURED #3872 the words payload-write-gate.sh says in place of a refusal it cannot write (unwritten): under a 1 KB limit on a file's size this bash still made a here document of the refusal's own size, so the refusal was written whole and unwritten was never reached, for:$words_unreached a bash that hands a here document over through a pipe when it fits the pipe's buffer writes no temporary file for one this small, so a limit on a file's size cannot stage the state here, and the rows that expect those words were not counted"
+fi
+# WHAT PYTHON3 LOADS IS NOT THE SESSION'S TO CHANGE (claude-config#3872). Started plainly, python3
+# looks for a module first in the folder it is started in, which is the session's, and then in
+# the folders PYTHONPATH names. An empty file there named for a module the gate loads was loaded
+# in its stead. Named for one the program that reads a shell command loads, that program ended
+# early and every command was refused, a hold and a cd out of the folder among them. Named for
+# one the two small readers of the tool call load, the call could not be read at all, and a
+# removal of the config folder typed in the checkout was allowed with nothing said. Each file is
+# empty, as the least a session may leave, and the names are those python 3.9 to 3.14 load here.
+READ_NAMES="shlex importlib typing contextlib collections warnings threading"
+ALL_NAMES="$READ_NAMES json re enum glob fnmatch stat os functools"
+plant(){ # plant <folder> <module names>: an empty file named for each
+  local name
+  for name in $2; do : > "$1/$name.py"; done
+}
+unplant(){ local name; for name in $2; do rm -f "$1/$name.py"; done; }
+mkdir -p "$FIX/besideread" "$FIX/besideall"
+plant "$FIX/besideread" "$READ_NAMES"
+plant "$FIX/besideall" "$ALL_NAMES"
+# Measured only where jq reads the command out of the tool call for lib/push-scope.sh: with no
+# jq that library starts a python3 of its own to read it, which is not this gate's to start.
+HAVE_JQ=1; command -v jq >/dev/null 2>&1 || HAVE_JQ=0
+[ "$HAVE_JQ" = 1 ] || echo "SUITE-PART-UNMEASURED #3872 files named for the modules the gate loads: there is no jq here, so lib/push-scope.sh reads the command with a python3 of its own"
+for beside in besideread besideall; do
+  [ "$HAVE_JQ" = 1 ] || continue
+  [ "$beside" = besideread ] && names="$READ_NAMES" || names="$ALL_NAMES"
+  [ "$beside" = besideread ] && _w="#3872 beside empty files named for the modules the reading program loads," \
+    || _w="#3872 beside empty files named for every module the gate loads,"
+  # Standing in a folder outside every checkout that holds them.
+  ask_in "$FIX/$beside" "$(bash_json "ls" "$FIX/$beside")"
+  allowed "$_w outside every checkout, a command that writes nothing is allowed"
+  ask_in "$FIX/$beside" "$(bash_json "git -C $FIX/dev checkout -- payload" "$FIX/$beside")"
+  refused "$_w a git -C checkout of the config folder is refused"
+  says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+  # Standing in the checkout, with them at its top.
+  plant "$FIX/dev" "$names"
+  ask_in "$FIX/dev" "$(bash_json "ls" "$FIX/dev")"
+  allowed "$_w in the checkout, a command that writes nothing is allowed"
+  ask_in "$FIX/dev" "$(bash_json "cd $FIX/elsewhere" "$FIX/dev")"
+  allowed "$_w a cd out of the checkout is allowed"
+  ask_in "$FIX/dev" "$(bash_json "claude-sync hold 120 why" "$FIX/dev")"
+  allowed "$_w a hold typed in the checkout is allowed"
+  ask_in "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/beside.txt" "$FIX/dev")"
+  allowed "$_w a write outside every checkout is allowed"
+  ask_in "$FIX/dev" "$(bash_json "rm -rf payload" "$FIX/dev")"
+  refused "$_w a removal of the config folder typed in the checkout is refused"
+  says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+  ask_in "$FIX/dev" "$(printf '{"tool_name":"Edit","session_id":"","cwd":"%s","tool_input":{"file_path":"%s"}}' "$FIX/dev" "$FIX/dev/payload/LESSONS.md")"
+  refused "$_w an edit of a payload file is refused"
+  says "$_w and it is refused as that write, naming the file" "REFUSED a write to $FIX/dev/payload/LESSONS.md."
+  unplant "$FIX/dev" "$names"
+  # The same folder named by PYTHONPATH, wherever the session stands.
+  ask_in "$FIX/elsewhere" "$(bash_json "ls" "$FIX/elsewhere")" PYTHONPATH="$FIX/$beside"
+  allowed "$_w in a folder PYTHONPATH names, a command that writes nothing is allowed"
+  ask_in "$FIX/dev" "$(bash_json "rm -rf payload" "$FIX/dev")" PYTHONPATH="$FIX/$beside"
+  refused "$_w in a folder PYTHONPATH names, a removal of the config folder typed in the checkout is refused"
+  says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+done
+[ -z "$(find "$FIX/dev" -maxdepth 1 -name '*.py' 2>/dev/null)" ] \
+  && check "#3872 the planted files are gone from the checkout again" ok \
+  || check "#3872 the planted files are gone from the checkout again" "left: $(find "$FIX/dev" -maxdepth 1 -name '*.py' | tr '\n' ' ')"
+# THE READING PROGRAM STOPPED FROM OUTSIDE (claude-config#3872). A program that is killed, or that
+# the shell could not start, wrote no last line either, with a healthy gate and a healthy reader:
+# the refusal for that must not send its reader to look for a fault in either. Here python3 is
+# killed when it is started for the reading program (the one start with -B and without -S) and
+# is the real one for every other start.
+KILLPY="$FIX/killpy"
+mkdir -p "$KILLPY"
+printf '%s\n' '#!/bin/bash' \
+  'case " $* " in *" -S "*) ;; *" -B "*) kill -9 $$ ;; esac' \
+  'exec "$KILL_REAL_PY" "$@"' > "$KILLPY/python3"
+chmod +x "$KILLPY/python3"
+_w="#3872 with the program that reads a command killed as it starts,"
+ask_in "$FIX/elsewhere" "$(bash_json "ls" "$FIX/elsewhere")" PATH="$KILLPY:$PATH" KILL_REAL_PY="$REAL_PY"
+refused "$_w a command that writes nothing, typed outside every checkout, is refused"
+says "$_w in the words for a reading that ended early" "$NO_VERDICT"
+says "$_w and the refusal says it is no finding about the command" "This is not a finding about what the command does"
+case "$OUT" in
+  *"a fault in the gate or its reader"*) check "$_w and it does not put the fault in the gate or its reader, where it is not" "it said 'a fault in the gate or its reader'" ;;
+  *) check "$_w and it does not put the fault in the gate or its reader, where it is not" ok ;;
+esac
+ask_in "$FIX/elsewhere" "$(bash_json "ls" "$FIX/elsewhere")" PATH="$KILLPY:$PATH" KILL_REAL_PY="$REAL_PY" SYNC_WATCH_PID_FILE="$NOPIDF"
+allowed "$_w control: with no watcher on this Mac the same command is allowed"
 # restore --staged rewrites only the index, never the file, and -s names a commit, not a path.
 runbash "git restore --staged LESSONS.md" "$FIX/dev/payload"
 allowed "a git restore --staged of a payload file writes no file, so it is allowed"
@@ -759,8 +1382,9 @@ prepost(){ # prepost <event> <command> <cwd> <tool use id> [pid file] [tool name
 import json, sys
 print(json.dumps({"hook_event_name": sys.argv[1], "tool_name": sys.argv[6], "cwd": sys.argv[3],
                   "tool_use_id": sys.argv[4], "session_id": sys.argv[5], "tool_input": {"command": sys.argv[2]}}))
-' "$1" "$2" "$3" "$4" "$SID" "${6:-Bash}" | env SYNC_WATCH_PID_FILE="$pidf" SYNC_HOLD_FILE="$HOLD" PAYLOAD_WRITE_STATE_DIR="$STATE" bash "$HOOK" 2>&1)"; RC=$?
+' "$1" "$2" "$3" "$4" "$SID" "${6:-Bash}" | ${PREPOST_UNDER:-} env SYNC_WATCH_PID_FILE="$pidf" SYNC_HOLD_FILE="$HOLD" PAYLOAD_WRITE_STATE_DIR="$STATE" bash "$HOOK" 2>&1)"; RC=$?
 }
+small_room(){ ( trap '' XFSZ; ulimit -f 1 2>/dev/null || exit 97; "$@" ); } # PREPOST_UNDER=small_room prepost ...: the hook able to write no file over 1 KB
 # The installed config the report compares against, empty until a case fills it, so every case
 # above the next section is judged as it was before a file could match (claude-config#1211).
 INST="$FIX/installed"
@@ -831,6 +1455,105 @@ prepost PreToolUse "python3 $FIX/w.py" "$FIX/elsewhere" t8
 printf 'far\n' > "$FIX/elsewhere/notes.md"
 prepost PostToolUse "python3 $FIX/w.py" "$FIX/elsewhere" t8
 allowed "a call outside any checkout, writing outside one, is silent"
+echo "payload write gate: no list is walked through a here document, which a folder with room for small files only cannot make (claude-config#3872)"
+# NO LIST THIS GATE WALKS IS FED TO ITS LOOP THROUGH A HERE DOCUMENT (claude-config#3872). bash
+# writes a here document to a temporary file before the loop it feeds starts, and with no room
+# for that file the loop is skipped whole: nothing in the list is judged, and the call is allowed
+# with bash's own line the only word of it. A find's folders are read as destinations, so a find
+# over a few long paths beside a write under the config folder made the list too large for a
+# folder with room for small files only, and the write went through. The staging is the one
+# above, no file over 1 KB writable. The control is that under it this bash cannot make a here
+# document the size of the five long paths: where it can, a loop fed that way is fed, the state
+# is not reached, and the rows are unmeasured, never passed.
+long_dir="$(printf '%*s' 250 '' | tr ' ' a)"; wide_dir="$(printf '%*s' 150 '' | tr ' ' b)"
+LONGS="$FIX/l/$long_dir/1 $FIX/l/$long_dir/2 $FIX/l/$long_dir/3 $FIX/l/$long_dir/4 $FIX/l/$long_dir/5"
+L24=""; n24=0
+while [ "$n24" -lt 24 ]; do n24=$((n24 + 1)); L24="$L24 $FIX/w/$wide_dir/$n24"; done
+L24="${L24# }"
+if [ "$STAGED" = small ] && here_doc_unmade "${#LONGS}"; then
+  _w="#3872 able to write no file over 1 KB, beside a find over five long paths,"
+  small_files_only "$FIX/dev" "$(bash_json "rm -rf payload; find $LONGS -delete" "$FIX/dev")"
+  refused "$_w a removal of the config folder is refused"
+  says "$_w and it is refused as that removal, naming the folder" "REFUSED a write to $FIX/dev/payload."
+  small_files_only "$FIX/dev" "$(bash_json "rm -rf payload && find $LONGS -name x.pyc -delete" "$FIX/dev")"
+  refused "$_w a removal of the config folder joined to it by && is refused"
+  small_files_only "$FIX/dev" "$(bash_json "rm payload/hooks/a.sh; find $LONGS -type f -exec rm {} +" "$FIX/dev")"
+  refused "$_w a removal of a file under the config folder is refused, the find running rm"
+  small_files_only "$FIX/dev" "$(bash_json "echo x > payload/hooks/x.sh; find $LONGS -delete" "$FIX/dev")"
+  refused "$_w a redirect to a file under the config folder is refused"
+  small_files_only "$FIX/dev" "$(bash_json "find $LONGS -delete; rm -rf payload" "$FIX/dev")"
+  refused "$_w a removal of the config folder written after the find is refused"
+  small_files_only "$FIX/dev" "$(bash_json "cp tests/a.sh payload/hooks/b.sh; find $LONGS -delete" "$FIX/dev")"
+  refused "$_w a copy to a file under the config folder is refused"
+  small_files_only "$FIX/dev" "$(bash_json "git rm payload/hooks/a.sh; find $LONGS -delete" "$FIX/dev")"
+  refused "$_w a git rm of a file under the config folder is refused"
+  _w="#3872 able to write no file over 1 KB, beside a find over twenty four long paths,"
+  small_files_only "$FIX/dev" "$(bash_json "rm -rf payload; find $L24 -name x.pyc -delete" "$FIX/dev")"
+  refused "$_w a removal of the config folder is refused"
+  small_files_only "$FIX/dev" "$(bash_json "rm payload/hooks/a.sh && find $L24 -type d -name __pycache__ -exec rm -rf {} +" "$FIX/dev")"
+  refused "$_w a removal of a file under the config folder is refused"
+  # The list that asks whether any destination's real path is wanted. A link to a FILE, kept in a
+  # folder outside every checkout: its words place it nowhere at risk, and a link to a folder
+  # would be seen through by the judging of the words, so only the real path refuses this one.
+  _w="#3872 able to write no file over 1 KB, beside a find over five long paths,"
+  mkdir -p "$FIX/elsewhere"
+  ln -s "$FIX/dev/payload/LESSONS.md" "$FIX/elsewhere/lessons-by-link"
+  ask_in "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/lessons-by-link; find $LONGS -delete" "$FIX/dev")"
+  refused "#3872 control: with room for every file, a write through a link to a file under the config folder beside that find is refused"
+  ask_in "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/lessons-not-a-link; find $LONGS -delete" "$FIX/dev")"
+  allowed "#3872 control: and a write to a file beside the link, which is no link, is allowed, so only the real path refused it"
+  small_files_only "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/lessons-by-link; find $LONGS -delete" "$FIX/dev")"
+  refused "$_w a write through a link to a file under the config folder is refused"
+  rm -f "$FIX/elsewhere/lessons-by-link"
+  # The list of folders the note before a call is taken for.
+  PREPOST_UNDER=small_room prepost PreToolUse "python3 $FIX/w.py; find $LONGS -delete" "$FIX/dev" big1
+  allowed "$_w a script file run from the checkout is not refused before it runs"
+  [ -f "$STATE/big1.roots" ] \
+    && check "$_w and the note of what the config folder holds is still taken for the check after the call" ok \
+    || check "$_w and the note of what the config folder holds is still taken for the check after the call" "no note was written, so nothing the call changes under the config folder is reported after it"
+  printf 'big\n' > "$FIX/dev/payload/LESSONS.md"
+  prepost PostToolUse "python3 $FIX/w.py; find $LONGS -delete" "$FIX/dev" big1
+  if [ "$RC" -eq 2 ]; then check "$_w and a payload file changed while it ran is reported afterwards" ok
+  else check "$_w and a payload file changed while it ran is reported afterwards" "exit $RC, said: ${OUT:0:160}"; fi
+  says "$_w and the report names the file" "$FIX/dev/payload/LESSONS.md"
+  # The list of files that changed while a call ran, walked by the check after it.
+  _w="#3872 able to write no file over 1 KB after a call that changed five files with long names,"
+  prepost PreToolUse "python3 $FIX/w.py" "$FIX/dev" big2
+  for n24 in 1 2 3 4 5; do printf 'x\n' > "$FIX/dev/payload/$long_dir$n24"; done
+  PREPOST_UNDER=small_room prepost PostToolUse "python3 $FIX/w.py" "$FIX/dev" big2
+  if [ "$RC" -eq 2 ]; then check "$_w the change is reported" ok
+  else check "$_w the change is reported" "exit $RC, said: ${OUT:0:160}"; fi
+  says "$_w and the report says how many files changed" "5 file(s) changed under a development checkout's payload/ while that command ran"
+  for n24 in 1 2 3 4 5; do rm -f "$FIX/dev/payload/$long_dir$n24"; done
+  # The list of checkouts a call was noted for, walked once for each file that changed, to find
+  # the file's place under its checkout and so its installed copy. Five more checkouts at long
+  # paths are named before the call, with room for the note, so the list is over 1 KB when the
+  # check after the call walks it with room for small files only. A loop that could not be fed
+  # finds no place for the file, and a file that matches its installed copy is reported.
+  _w="#3872 able to write no file over 1 KB after a call noted for six checkouts, five at long paths,"
+  roots_cmd="ls"
+  for n24 in 1 2 3 4 5; do
+    mkdir -p "$FIX/l/$long_dir/$n24/payload"; : > "$FIX/l/$long_dir/$n24/claude-sync"
+    git init -q "$FIX/l/$long_dir/$n24" 2>/dev/null
+    roots_cmd="$roots_cmd $FIX/l/$long_dir/$n24/payload/"
+  done
+  prepost PreToolUse "$roots_cmd" "$FIX/dev" big3
+  roots_bytes="$(LC_ALL=C wc -c < "$STATE/big3.roots" 2>/dev/null | tr -d ' ')"
+  [ "${roots_bytes:-0}" -gt 1024 ] \
+    && check "#3872 control: the note of a call that names five more checkouts at long paths lists over 1 KB of checkouts" ok \
+    || check "#3872 control: the note of a call that names five more checkouts at long paths lists over 1 KB of checkouts" "the list was ${roots_bytes:-0} bytes, so the 1 KB limit below does not stand in the way of a here document of it"
+  printf 'not as installed\n' > "$FIX/dev/payload/LESSONS.md"; printf 'installed\n' > "$INST/LESSONS.md"
+  PREPOST_UNDER=small_room prepost PostToolUse "$roots_cmd" "$FIX/dev" big3
+  if [ "$RC" -eq 2 ]; then check "#3872 control: in that state a file that changed and differs from its installed copy is reported" ok
+  else check "#3872 control: in that state a file that changed and differs from its installed copy is reported" "exit $RC, said: ${OUT:0:160}"; fi
+  prepost PreToolUse "$roots_cmd" "$FIX/dev" big4
+  printf 'installed\n' > "$FIX/dev/payload/LESSONS.md"
+  PREPOST_UNDER=small_room prepost PostToolUse "$roots_cmd" "$FIX/dev" big4
+  allowed "$_w a file that changed and matches its installed copy is still left out of the report"
+  rm -f "$INST/LESSONS.md"; rm -rf "$FIX/l"
+else
+  echo "SUITE-PART-UNMEASURED #3872 the lists payload-write-gate.sh walks, in a folder with room for small files only: under a 1 KB limit on a file's size this bash still made a here document the size of five long paths, or the limit could not be set, so a loop fed through a here document would be fed here and is never skipped, the state is not reached, and the rows that ask what the gate decides in it were not counted"
+fi
 echo "payload write gate: files that already match the installed config are left out of the report (claude-config#1211)"
 # On 2026-10-15 a fast forward pull of the checkout, right after the same commit was installed,
 # listed 27 files that all matched ~/.claude byte for byte: the daemon had nothing to revert. A
@@ -1406,6 +2129,42 @@ runbash "cd $P2128/pri && bash -c 'touch payload/LESSONS.md'" "$WT2128"
 refused "#2128 with the wrapped reading failing, a wrapped write after a cd into the primary checkout is refused"
 HOOK="$HOOK_SAVED"
 
+echo "payload write gate: pushd, popd and chdir are followed where the shell follows them (claude-config#3872)"
+
+# A command after chdir (the name zsh also gives cd) runs where the chdir went, and a script file
+# run after a pushd is the one in the folder the pushd went to, so each is judged there as well as
+# where the session is. Asked from the #2128 builder worktree and from a folder outside any
+# checkout.
+printf '#!/bin/bash\nln -s payload/hooks made-link\n' > "$P2128/pri/rel.sh"
+runbash "chdir $P2128/pri; echo x > payload/LESSONS.md" "$WT2128"
+refused "#3872 a redirect after a chdir into the primary checkout is refused"
+says "#3872 and names the primary checkout's file" "$P2128/pri/payload/LESSONS.md"
+runbash "chdir $P2128/pri && rm payload/LESSONS.md" "$WT2128"
+refused "#3872 a remove joined to that chdir by && is refused"
+runbash "bash -c 'chdir $P2128/pri; rm payload/LESSONS.md'" "$WT2128"
+refused "#3872 a chdir inside a command string moves the commands after it"
+runbash "chdir $P2128/pri; python3 -c \"open('payload/LESSONS.md','w')\"" "$WT2128"
+refused "#3872 an inline script after a chdir into the primary checkout is refused"
+runbash "pushd $P2128/pri; bash rel.sh" "$FIX/elsewhere"
+refused "#3872 a script file run after a pushd is read from the folder the pushd went to"
+runbash "pushd $P2128/pri && bash rel.sh" "$FIX/elsewhere"
+refused "#3872 the same joined by &&"
+runbash "chdir $P2128/pri; bash rel.sh" "$FIX/elsewhere"
+refused "#3872 a script file run after a chdir is read from the folder the chdir went to"
+runbash "pushd $FIX/elsewhere; popd; bash rel.sh" "$P2128/pri"
+refused "#3872 control: a script file run after a pushd and its popd is read from where the shell came back to"
+runbash "chdir tests; echo x > t.txt" "$WT2128"
+allowed "#3872 twin: a chdir inside the worktree and a write there is let through"
+runbash "pushd $FIX/elsewhere; bash rel.sh" "$WT2128"
+allowed "#3872 twin: a script that is in neither folder, with no payload path named, is let through"
+runbash "chdir $WT2128; rm payload/LESSONS.md" "$P2128/pri"
+refused "#3872 control: a shell with no chdir stays where it was, so the session folder is still judged"
+runbash "pushd $FIX/elsewhere && bash $P2128/pri/rel.sh" "$P2128/pri"
+refused "#3872 control: the script file is still read from the session folder as well, as it always was"
+runbash "cd $P2128/pri; bash rel.sh" "$FIX/elsewhere"
+refused "#3872 control: a script file run after a cd was always read from where the cd went"
+rm -f "$P2128/pri/rel.sh"
+
 echo "payload write gate: the files of a worktree a command removed are not edits at risk (claude-config#3165)"
 
 # On 2026-11-17 a session ran git worktree remove on a detached worktree of main under
@@ -1571,6 +2330,14 @@ says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
 PATH="$BADPS:$PATH" runbash "cp /tmp/x \"\$P/payload/LESSONS.md\"" "$FIX/dev"
 refused "#3547 and so is a write to a path only the shell can work out"
 says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
+# A reading that ended before its last line claims no live watcher either (claude-config#3872).
+HOOK_KEPT="$HOOK"; HOOK="$FIX/endszeroreader/payload-write-gate.sh"
+PATH="$BADPS:$PATH" runbash "ls" "$FIX/elsewhere"
+refused "#3872 with a ps that fails, a command whose reading ended early is refused"
+says "#3872 naming what was refused" "$NO_VERDICT"
+says "#3872 saying the watcher could not be read" "$UNREAD_WORDS"
+unsaid "#3872 and it does not claim a watcher is live, which nothing measured" "$LIVE_WORDS"
+HOOK="$HOOK_KEPT"
 PATH="$QUIETPS:$PATH" edit "$FIX/dev/payload/LESSONS.md" "$FIX/dev"
 refused "#3547 a ps that exits 0 and says nothing of a running process is refused the same way"
 says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"

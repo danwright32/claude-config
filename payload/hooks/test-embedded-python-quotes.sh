@@ -332,7 +332,7 @@ GATE="$DIR/payload-write-gate.sh"
 added=""
 if [ -r "$GATE" ]; then
   cp "$GATE" "$TMPROOT/probe/gate-plain.sh"
-  awk -v q="'" '{ print } !done && /python3 +-c +.$/ { print "# the gate" q "s own reader of the payload"; done = NR + 1 }
+  awk -v q="'" '{ print } !done && /python3( +-[A-Za-z]+)* +-c +.$/ { print "# the gate" q "s own reader of the payload"; done = NR + 1 }
     END { if (done) print done > "/dev/stderr" }' "$GATE" > "$TMPROOT/probe/gate-added.sh" 2> "$TMPROOT/gate-added.line"
   added="$(cat "$TMPROOT/gate-added.line")"
 fi

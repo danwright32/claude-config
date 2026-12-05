@@ -74,6 +74,19 @@
 # With it: xargs running a command that writes is given the words the pipeline before it names,
 # and a symbolic link's relative target is read from the folder the link is made in.
 #
+# Four routes more are read, each only ever adding a refusal (claude-config#3872). A find that
+# deletes, or that runs a command, names its files only by the folders it searches, so it is judged
+# as that remove or that command on each folder, also when xargs runs the find. A cd the shell may
+# never make (one a list or an if makes conditional, one to a folder that is not there, or one
+# written in a form the shell itself refuses) leaves the next command where the shell already was,
+# so a command after one is judged in every folder it may run in; where there are more such ways
+# than are followed, the command is refused in a checkout at risk. A patch typed into the command
+# writes the files it names, in its +++ and --- lines and in its headers, so those names are read,
+# and a typed patch whose names cannot be read is refused. And pushd, popd and chdir move the shell
+# as cd does, so one more reading follows them. The readings that were there go on following cd
+# alone: what they refuse rests on it, and following the others in them would let some of that
+# through.
+#
 # The questions come from lib/sync-clone.sh, shared with the warning hook, so the two cannot come
 # to two different answers about whether a hold is in force (L370).
 #
@@ -90,6 +103,73 @@ set -uo pipefail
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat 2>/dev/null || true)"
+
+# WORDS THIS GATE COULD NOT WRITE. Each message below is a here document, which bash writes to a
+# temporary file before the cat that prints it starts. With no room for that file the cat never
+# runs, and all that is said is bash's own line about the file. printf is part of the shell and
+# writes to the stream itself, so the first line of the message is still said, with why the rest
+# is not.
+unwritten(){ # unwritten <the first line of the message that could not be written>
+  printf '%s\n' "$1" "" "The rest of what payload-write-gate.sh had to say could not be written: bash writes it through a temporary file and could not make one, for the reason in its own line above (a disk with no room left does this). What this gate decided stands all the same. Make room on the disk, then run the command again to read the whole of it." >&2
+}
+
+# A LIST THIS GATE WALKS IS TAKEN APART IN THE SHELL, NEVER FED THROUGH A HERE DOCUMENT
+# (claude-config#3872). With no room for a here document's temporary file bash skips the loop it
+# feeds, whole, and goes on: nothing in the list is judged, and the hook ends by allowing the call
+# with bash's own line the only word of it. So each loop below over a list held in a variable
+# starts a walk with list_from, asks list_next for its lines and ends when none is left. That
+# needs no file and no other process, and it runs in this shell, so what a loop sets is still set
+# after it. An empty line is walked as it was; only the empty line a here document added after a
+# list's last one is not, and every loop passed over that one.
+#
+# The list is split into its lines once, on its newlines and on nothing else: globbing is off
+# while it is split, so a pattern in a line is not matched against files, and a space is a
+# character of the line it stands in. That costs about what a loop that reads the list costs.
+# Splitting drops an empty line, so a list that holds one is cut line by line instead (list_cut),
+# each line off a small block: to cut the first line off a string bash reads the whole string, so
+# blocks of 2,048 characters are cut off a part of 65,536 and parts off the list. The cut reads a
+# block again for every line, which is why no other list is walked by it.
+#
+# ONE WALK AT A TIME: the walk's variables are its own, so a loop inside a loop that walks by
+# list_next must not walk by it too.
+list_from(){ # list_from <list>: start a walk of its lines
+  LIST_LINES=(); LIST_COUNT=0; LIST_AT=0
+  case "$1" in
+    "") return 0 ;;
+    $'\n'*|*$'\n\n'*) list_cut "$1"; return 0 ;;
+  esac
+  local IFS=$'\n'
+  case "$-" in
+    *f*) LIST_LINES=($1) ;;
+    *) set -f; LIST_LINES=($1); set +f ;;
+  esac
+  LIST_COUNT=${#LIST_LINES[@]}
+}
+list_cut(){ # list_cut <list>: its lines into LIST_LINES, an empty one where one stands
+  local rest="$1" part="" block="" line
+  while :; do
+    case "$block" in
+      *$'\n'*)
+        line="${block%%$'\n'*}"; block="${block:$((${#line} + 1))}"
+        LIST_LINES[LIST_COUNT]="$line"; LIST_COUNT=$((LIST_COUNT + 1)); continue ;;
+    esac
+    if [ -z "$part" ]; then
+      if [ -z "$rest" ]; then
+        [ -n "$block" ] || return 0
+        LIST_LINES[LIST_COUNT]="$block"; LIST_COUNT=$((LIST_COUNT + 1)); return 0
+      fi
+      part="${rest:0:65536}"; rest="${rest:65536}"
+    fi
+    block="$block${part:0:2048}"; part="${part:2048}"
+  done
+}
+# A line is dropped once it is handed back: the bash macOS ships finds a line by its number by
+# counting from the first one it still holds, so a list kept whole costs more the further down it
+# a walk is.
+list_next(){ # the list's next line into LIST_LINE; fails when none is left
+  [ "$LIST_AT" -lt "$LIST_COUNT" ] || return 1
+  LIST_LINE="${LIST_LINES[LIST_AT]}"; unset "LIST_LINES[LIST_AT]"; LIST_AT=$((LIST_AT + 1))
+}
 
 # A LIBRARY THIS GATE CANNOT LOAD IS NOT NOTHING TO CHECK (claude-config#1900, L10, L1033).
 #
@@ -115,7 +195,7 @@ unloaded(){   # $1 = the library file that could not be loaded
   case "$payload" in *SKIP_PAYLOAD_WRITE_CHECK=1*) exit 0 ;; esac
   after_call && exit 0
   case "$payload" in *payload/*) ;; *) exit 0 ;; esac
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED a write that may be under a development checkout's payload/."
 claude-sync: REFUSED a write that may be under a development checkout's payload/.
 
 payload-write-gate.sh could not load lib/$1 from $HOOK_DIR/lib, and that library is how it tells whether a watch daemon could revert this write and whether a hold covers it. A library this gate cannot load is not a sign there is nothing to check, so a call naming payload/ is refused until it is back. Reinstall the hooks with: claude-sync pull
@@ -187,7 +267,7 @@ refuse_watcher_unread(){   # $1 = what is refused, as the first line names it; $
 
 "
   others_note "the second way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED $1: this gate could not read whether a watch daemon is live on this Mac."
 claude-sync: REFUSED $1: this gate could not read whether a watch daemon is live on this Mac.
 
 ${about}$(sc_watcher_unread_sentence) A watcher this gate cannot read is not one it can rule out, so the write is refused rather than allowed (claude-config#3547). A live one mirrors ~/.claude up over payload/ and pushes, so an edit made to payload/ in a development checkout is not merged with the config, it is overwritten by it, silently and with no conflict to notice. On 2026-09-03 that reverted 84 files of a day's work in one commit. Which clone a watcher runs from is read the same way, so the clone it runs from is refused with every other until this can be read.
@@ -246,7 +326,7 @@ refuse_unread(){
   sc_hold_covers "$sid" && exit 0
   watcher_seen || refuse_watcher_unread "a write that may be under a development checkout's payload/" "${1//@WATCHER@/$WATCHER_UNREAD_CLAUSE}"
   others_note "the second way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED a write that may be under a development checkout's payload/."
 claude-sync: REFUSED a write that may be under a development checkout's payload/.
 
 ${1//@WATCHER@/$WATCHER_SEEN_CLAUSE}
@@ -269,7 +349,15 @@ UNREAD="payload-write-gate.sh could not read this tool call: the hook payload co
 
 # Read as jq reads it: a byte that is not UTF-8 becomes U+FFFD rather than raising, on the way in
 # and on the way out (claude-config#1900).
-fields="$(printf '%s' "$payload" | python3 -c '
+#
+# Each python3 this file starts is started with -I (claude-config#3872). Without it python3 looks
+# for a module first in the folder it is started in, which is the session's, and then in the
+# folders PYTHONPATH names, so a file there named for a module loaded here (json.py, shlex.py) is
+# loaded in its stead: the reading fails, and what a failed reading is taken for is then decided
+# by a file the session wrote. That holds for this file only: lib/push-scope.sh, which this gate
+# sources, starts python3 without -I, and on a machine with no jq it reads the command of every
+# Bash call that way.
+fields="$(printf '%s' "$payload" | python3 -I -c '
 import json, re, sys
 sys.stdout.reconfigure(errors="replace")
 d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
@@ -392,7 +480,7 @@ if [ "$event" = "PostToolUse" ] || [ "$event" = "PostToolUseFailure" ]; then
       { for (i = 1; i <= n; i++) if (g[i] != "" && index($0, g[i] "/payload/") == 1 && !(g[i] in seen)) { seen[g[i]] = 1; o = o (o == "" ? "" : ", ") g[i] } }
       END { print o }')"
     [ "$1" -eq 0 ] || printf '\n' >&2
-    cat >&2 <<MSG
+    cat >&2 <<MSG || unwritten "claude-sync: $ln file(s) under payload/ had uncommitted changes when this command started, in a worktree whose folder is no longer there ($where)."
 claude-sync: $ln file(s) under payload/ had uncommitted changes when this command started, in a worktree whose folder is no longer there ($where):
 
 $shown_lost
@@ -431,13 +519,17 @@ To see why the watcher could not be read, run this in a terminal and fix what it
   # an installed copy merged with local settings included, since a match cannot be shown there.
   installed="${PAYLOAD_WRITE_INSTALLED_DIR:-$HOME/.claude}"
   differ=""; matched=0
-  while IFS= read -r f; do
+  list_from "$changed"
+  while list_next; do
+    f="$LIST_LINE"
     rel=""
-    while IFS= read -r root; do
+    # Cut off the whole of its list, which holds one line a checkout this call was noted for and
+    # is walked inside the walk above.
+    roots_left="$roots_list"
+    while [ -n "$roots_left" ]; do
+      root="${roots_left%%$'\n'*}"; roots_left="${roots_left:$((${#root} + 1))}"
       case "$f" in "$root/payload/"*) rel="${f#"$root/payload/"}"; break ;; esac
-    done <<LOOP_INPUT
-$roots_list
-LOOP_INPUT
+    done
     inst="$installed/$rel"
     if [ -n "$rel" ] && {
       { [ ! -e "$f" ] && [ ! -e "$inst" ]; } ||
@@ -446,9 +538,7 @@ LOOP_INPUT
           home_detok "$installed" < "$f" | cmp -s - "$inst"; }; }; }
     }; then matched=$((matched + 1)); else differ="$differ$f
 "; fi
-  done <<LOOP_INPUT
-$changed
-LOOP_INPUT
+  done
   changed="$(printf '%s' "$differ" | sed '/^$/d')"
   [ -n "$changed" ] || say_lost 0
   n="$(printf '%s\n' "$changed" | grep -c .)"
@@ -459,7 +549,7 @@ LOOP_INPUT
 
   $matched more already matched the installed config at $installed, so the daemon has nothing to revert there, and are left out."
   others_note "the command below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: $n file(s) changed under a development checkout's payload/ while that command ran, $post_state."
 claude-sync: $n file(s) changed under a development checkout's payload/ while that command ran, $post_state. What was measured is what changed while it ran, so another session or a parallel command writing there at the same moment would show here too:
 
 $shown
@@ -473,6 +563,50 @@ MSG
   say_lost 2
 fi
 
+# THE READING OF A SHELL COMMAND THAT ENDED BEFORE ITS LAST LINE (claude-config#3872).
+#
+# The program below that reads where a shell command writes loads lib/shell-words.py into itself,
+# so anything that file does happens inside the program: an exit it raises where no guard is
+# asked, or an end of the process that raises nothing, ends the program with whatever it had
+# found unwritten. Ended with code 0 that was an empty answer, which is what a command that
+# writes nothing gives, and every command was allowed with nothing said. Ended with any other
+# code it was refused as a call that could not be read, which is refused only where the raw text
+# holds payload/ and the session is not in a worktree of its own: enough for a payload that could
+# not be parsed, and too little here, where rm -rf payload typed in the checkout and git -C of a
+# checkout typed outside it hold no such text.
+#
+# So the program writes a last line when it has run to its end, and an answer without that line,
+# or from a program that ended with a code other than 0, is no answer: the command is refused
+# wherever it is typed and whatever it names, on the terms a path that cannot be placed is, while
+# a watcher could revert a write and no hold covers this session. Nothing narrower is known: the
+# folders the command reaches were in the answer that never came. What is not covered is a reader
+# that writes that last line itself before it ends the process: it runs inside the program and
+# can write whatever the program can.
+#
+# A program the shell could not start, or one killed from outside, gives no last line either,
+# beside a healthy gate and a healthy reader. So the words name every way the program may have
+# stopped and put the fault in no one place.
+refuse_no_verdict(){
+  sc_hold_covers "$sid" && { targets=""; return 0; }
+  local what="a command payload-write-gate.sh could not finish reading" about="The program this gate reads a shell command with did not finish: it never started, it ended in an error, or something ended it, before its last line or with an exit code other than 0. What it had found about this command is not taken, and a reading that did not finish is not one that found nothing, so the command is refused wherever it is typed and whatever it names, never allowed (claude-config#3872). This is not a finding about what the command does. The fault may be in the gate, in its reader, or in whatever stopped the program on this Mac."
+  watcher_seen || refuse_watcher_unread "$what" "$about"
+  others_note "the way below"
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED $what."
+claude-sync: REFUSED $what.
+
+$about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently.
+
+${OTHERS_NOTE}One way on:
+
+  Take a hold first, then run this again:
+
+     claude-sync hold 120 "why you are editing the checkout"
+
+  Where the hold is refused in these same words, the reading is ending early on every command, and only a hold typed by hand in a terminal is a way on.
+MSG
+  exit 2
+}
+
 # WHICH FILES this call would write. Two shapes, because two kinds of tool call write a file and
 # only covering the first would leave the gate silent on the way most of this session's own edits
 # were actually made (L247).
@@ -481,7 +615,7 @@ case "$tool" in
   Edit|Write|MultiEdit|NotebookEdit)
     # A reader that fails here is refused rather than taken for a call that writes nothing
     # (claude-config#1900, L1033).
-    targets="$(printf '%s' "$payload" | python3 -c '
+    targets="$(printf '%s' "$payload" | python3 -I -c '
 import json, sys
 sys.stdout.reconfigure(errors="replace")
 d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
@@ -517,7 +651,13 @@ for v in seen:
     # Judged by the DESTINATION (claude-config#647): a relative path is resolved against where the
     # command actually runs, the session's directory or a cd earlier in the same command, so a
     # write made from inside payload/ counts whether or not its words say payload.
-    targets="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -B -c '
+    #
+    # The program is held in a variable and python3 reads it from file descriptor 3, below. It is
+    # never handed over as one argument: Linux refuses to start a program with an argument over
+    # 131,071 bytes, a Mac has no such limit, and this program is larger than that. The variable
+    # is never exported, since Linux holds a setting of the environment to the same limit and
+    # every program this hook starts would then be refused.
+    READ_COMMAND_PY='
 import importlib.util, os, re, sys
 
 sys.stdout.reconfigure(errors="replace")
@@ -540,6 +680,34 @@ except Exception:
             if "git" in names and w in GIT_WRITERS:  # gh-reader: the crude reading, when there is no other
                 return (w, [], words[k + 1:])
         return None
+# Every reading below follows cd alone unless it asks that file for pushd, popd and chdir too,
+# and each that asks sets it back: a command after one of those words is judged where the
+# shell was, and where the word goes is judged beside that, never in its place (every_way,
+# below). Said here as well as being what that file gives unasked, so that no reading below
+# rests on what another reading left set.
+#
+# Said outside the try above, so that no answer to it can reach the except that swaps the
+# reading of git for the crude one: a reader with no such setting follows cd alone whatever it
+# is asked, and its reading of git is still the one that keeps the folder git -C names. An
+# answer that is an error is not judged here. The same question is asked again at the end,
+# where what it left unsettled is.
+def follow(on):
+    """Tell the reader whether to follow pushd, popd and chdir as it follows cd, and give back
+    what it was set to. Whatever the reader raises at that, an exit or an interrupt too, the
+    caller gets an Exception, so what this program has found is still written out and judged.
+    A reader that ends the process and raises nothing ends this program here, past this and
+    every other guard: the last line below is then never written, and the hook refuses the
+    command for that."""
+    try:
+        return _sw.follow_stack(on)
+    except Exception:
+        raise
+    except BaseException as e:
+        raise RuntimeError("the reader ended the program when told what to follow: %r" % (e,))
+try:
+    follow(False)
+except Exception:
+    pass
 cwd = os.environ.get("GATE_CWD") or os.getcwd()
 targets = []
 
@@ -999,40 +1167,155 @@ def fed_words(seg):
         return []
     return [w for w in past_launchers(words[k:])[1] if not w.startswith("-") and not re.match(r"[0-9&]*[<>]", w)]
 
-def xargs_writes(seg):
-    """Whether seg is xargs running a command that writes to the words it is given."""
+XARGS_FED = "\x05"
+
+def xargs_command(seg):
+    """(name, words) of the command seg runs through xargs, or None when seg runs no xargs."""
     words = seg.split()
     k = 0
     while k < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[k]):
         k += 1
     names = [w.lstrip("({").rsplit("/", 1)[-1] for w in words[k:]]
     if "xargs" not in names:
-        return False
+        return None
     at = k + names.index("xargs")
     # xargs is the command here, past sudo and the like, never a word given to another command:
     # a word put in its place is read as the command.
-    fed = "\x05"
-    if past_launchers(words[k:at] + [fed])[0] != fed:
-        return False
+    if past_launchers(words[k:at] + [XARGS_FED])[0] != XARGS_FED:
+        return None
     head, args = past_launchers(words[k:])
     if head == "xargs":
         head, args = past_launchers(words[at + 1:]) if words[at + 1:] else ("", [])
+    return head, args
+
+def xargs_writes(seg):
+    """Whether seg is xargs running a command that writes to the words it is given."""
+    run = xargs_command(seg)
+    if run is None:
+        return False
+    head, args = run
     found = git_command([head] + args) if head else None
     if found:
-        return bool(git_writes((found[0], found[1], list(found[2]) + [fed]), cwd))
-    return bool(head) and bool(plain_writes(head, args + [fed]))
+        return bool(git_writes((found[0], found[1], list(found[2]) + [XARGS_FED]), cwd))
+    return bool(head) and bool(plain_writes(head, args + [XARGS_FED]))
+
+XARGS_UNREAD = []
+
+def xargs_finds(seg):
+    """The words after find for each find seg runs through xargs, itself or in a string it hands a
+    shell. xargs puts the words it is fed where the find names its folders (find {} -delete), so
+    a caller judges the find with those words as the folders it searches."""
+    run = xargs_command(seg)
+    if run is None:
+        return []
+    if run[0] == "find":
+        return [" ".join(run[1])]
+    try:
+        string = _sw.wrapped(_sw.command_rest(seg)[0])
+    except Exception:
+        # The reader failed on what xargs runs, so whether it is a find cannot be told. Nothing
+        # else is sure to refuse the command for that, so it is noted here and refused once
+        # every folder the command may run in is known.
+        XARGS_UNREAD.append(seg)
+        string = None
+    out = []
+    for piece in (re.split(SEP, string[1]) if string and string[1] is not None else ()):
+        words = piece.split()
+        if words and past_launchers(words)[0] == "find":
+            out.append(" ".join(past_launchers(words)[1]))
+    return out
+
+HERE_STRING = re.compile(r"<<<\s*(\"[^\"]*\"|\x27[^\x27]*\x27|[^\s;&|<>()]+)")
+HANDED_BY_COMMAND = re.compile(r"<\(([^()]*)")
+
+def handed_words(text):
+    """The words a here string holds and the words the command of a process substitution names,
+    anywhere in text: an xargs reads either as it reads a pipe. Which command of text is handed
+    them is not followed, so a caller gives them to every find an xargs of text runs."""
+    out = []
+    for m in HERE_STRING.finditer(text):
+        out += m.group(1).strip("\"\x27").split()
+    for m in HANDED_BY_COMMAND.finditer(text):
+        for piece in re.split(SEP, m.group(1)):
+            out += fed_words(piece)
+    return out
+
+# A SEMICOLON THAT BELONGS TO A FIND (claude-config#3872). The cut at each separator takes every
+# semicolon for the end of a command. The one that ends what a find runs is a word the shell hands
+# the find, written escaped or alone in quotes, so a find was read only up to its first: an action
+# after it (-delete, a second -exec that removes) was a piece by itself that nothing took for part
+# of the find. So where the cut fell on such a word, the pieces either side of it are read once
+# more as the one command the shell runs, when that command is a find. It is read beside the
+# pieces, each of which is still read alone as it was, so a command after a semicolon that does
+# end the find is judged as before.
+OWN_SEMICOLON = re.compile(r"(?:^|\s)(\\|[\"\x27])$")
+
+def own_semicolon(before, after):
+    """Whether the semicolon cut out between two pieces is a word of the command before it and no
+    end of it: one escaped (\\;) or alone in quotes, with a blank or nothing after it."""
+    m = OWN_SEMICOLON.search(before)
+    if m is None:
+        return False
+    if m.group(1) == "\\":
+        return after[:1].strip() == ""
+    return after[:1] == m.group(1) and after[1:2].strip() == ""
+
+def whole_again(bits):
+    """{place in bits of a first piece: the command whole}, for each command the cut at each
+    separator split at a semicolon of its own. bits is the text cut with its separators kept."""
+    out, i = {}, 0
+    try:
+        while i < len(bits):
+            j, text = i, bits[i]
+            while j + 2 < len(bits) and bits[j + 1] == ";" and own_semicolon(bits[j], bits[j + 2]):
+                text += ";" + bits[j + 2]
+                j += 2
+            if j > i:
+                out[i] = text
+            i = j + 2
+    except Exception:
+        return {}
+    return out
+
+def find_typed(text):
+    """Whether the command text holds is a find, past what is set before it and what launches it."""
+    try:
+        words = text.split()
+        k = 0
+        while k < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[k]):
+            k += 1
+        return k < len(words) and past_launchers(words[k:])[0] == "find"
+    except Exception:
+        return False
 
 def segments_of(text):
     """text cut into segments at each separator, as it always was, with one more after each xargs
-    that runs a command that writes: that command given the words the pipeline before it names."""
+    that runs a command that writes: that command given the words the pipeline before it names.
+    And one more after the first piece of a find cut at a semicolon of its own (whole_again), to
+    be read in the folder that piece is read in."""
     bits = re.split("(" + SEP + ")", text)
+    whole = whole_again(bits)
     out, fed = [], []
     for i in range(0, len(bits), 2):
         seg = bits[i]
         out.append(seg)
+        if i in whole and find_typed(whole[i]):
+            out.append(Fed(whole[i]))
         try:
             if fed and xargs_writes(seg):
                 out.append(Fed(seg + " " + " ".join(fed)))
+            # A find that xargs runs is judged as that find over the words xargs is fed
+            # (claude-config#3872): they stand where the find names the folders it searches. The
+            # words come from the pipeline before it, from a here string and from a process
+            # substitution; a remove fed the last two is judged by those words where they stand
+            # in the command, and a find reads only the words before its first test.
+            finds = xargs_finds(seg) if "xargs" in seg else ()
+            # A find xargs runs itself, cut at a semicolon of its own, is read whole as well.
+            run = xargs_command(whole[i]) if finds and i in whole else None
+            if run is not None and run[0] == "find":
+                finds = merged(finds, [" ".join(run[1])])
+            given = merged(fed, handed_words(text)) if finds else []
+            out += [Fed("find " + " ".join(given) + " " + rest) for rest in (finds if given else ())]
             fed = fed + fed_words(seg) if bits[i + 1:i + 2] == ["|"] else []
         except Exception:
             fed = []
@@ -1050,8 +1333,9 @@ def segments_of(text):
 #
 # Which folder changes a shell undoes is asked of lib/shell-words.py, the reader every gate shares
 # (commands): it keeps a folder for each shell a command opens and drops it when that shell ends,
-# and says how each command ended. It reads cd alone. A pushd and a popd it does not know, so that
-# one rule is kept here, read the way it reads a cd (stack_change), over the same shells.
+# and says how each command ended. It gives one folder for a command, and a command here may run
+# in several, so the folders are kept here, over the same shells: each cd, pushd and popd is read
+# by that file (cd_target, stack_change) and stepped through every way the shell may be (stepped).
 #
 # What comes back is every folder the shell MAY run a command in, since two things cannot be read
 # from the command. A shell set to keep every cd on its list of folders (zsh autopushd) goes back
@@ -1060,41 +1344,107 @@ def segments_of(text):
 #
 # This reading is ADDED to the reading the loop makes, never put in its place: the loop still judges
 # every segment in the folder it always believed, so nothing it refused is let through by this.
+#
+# A FOLDER CHANGE THE SHELL MAY NEVER MAKE (claude-config#3872). That reading takes every cd it
+# meets in the session shell for one the shell makes. A cd to a folder that is not there fails, a
+# cd behind && or || or inside an if or a loop may never run, and chdir is a command only in zsh;
+# after each the shell runs what follows where it was. So the commands are read once more
+# (may_fail), keeping for each shell the folders it may be in when the last command ended well and
+# when it did not: a command after && runs only in the first, after || only in the second, and
+# after anything else in both. A cd leaves the folder it left among the second unless nothing makes
+# the cd conditional, it is written in the plain form (plain_move), the folder it names is there
+# now and can be entered, and every folder its path steps back out of with a .. is there too
+# (way_there). This reading too is only added.
 WORLDS_MAX = 16
-STACK_ENTRY = re.compile(r"[+-][0-9]+\Z")
+TOO_MANY_WAYS = "more ways than are followed"
+CONDITIONAL_OPENERS = ("if", "while", "until", "{")
+CONDITIONAL_HEADS = ("for", "case", "select", "function")
+CONDITIONAL_CLOSERS = ("fi", "done", "esac", "}")
 
-def stack_change(text):
-    """(pushd or popd, the word it is given or None) for a command that is one, read the way
-    lib/shell-words.py reads a cd (cd_target), or None."""
-    text = _sw.spaced(_sw.join_continuations(text))
+def leading(text):
+    """(the reserved words a command starts with, its own first word) as the shared reader reads
+    them before a cd."""
     try:
-        words = _sw.shell_split(text)
+        words = _sw.shell_split(_sw.spaced(_sw.join_continuations(text)))
     except ValueError:
         words = text.split()
-    i, n = 0, len(words)
-    while i < n and (words[i] in _sw.RESERVED or _sw.ASSIGNMENT.match(words[i])):
+    lead, i = [], 0
+    while i < len(words) and (words[i] in _sw.RESERVED or _sw.ASSIGNMENT.match(words[i])):
+        if words[i] in _sw.RESERVED:
+            lead.append(words[i])
         i += 1
-    if i >= n or words[i] not in ("pushd", "popd"):
-        return None
-    what, dest = words[i], None
+    return lead, (words[i] if i < len(words) else "")
+
+def merged(*lists):
+    out = []
+    for l in lists:
+        for w in l:
+            if w not in out:
+                out.append(w)
+    return out
+
+def plain_move(text):
+    """Whether a cd, pushd or popd is written in the one form a shell is sure to make when the
+    folder is there: the word, at most one folder after it for cd and pushd, and nothing more but
+    redirects. zsh refuses a second word, an option it does not know and a folder name that
+    begins or ends in a blank, and stays where it was; pushd -n moves nothing in any shell. Which
+    options a shell takes differs between shells, so a move given any is not one of these."""
+    try:
+        joined = _sw.join_continuations(text)
+        words = _sw.shell_split(_sw.spaced(joined))
+        # The same words with the redirects the shell itself reads taken out first. A word that
+        # only looks like one once its quotes are gone (a quoted or escaped >x) is left in here,
+        # as the shell leaves it: a second word of the move.
+        unquoted = _sw.shell_split(_sw.unredirected(joined)[0])
+    except ValueError:
+        return False
+    i = 0
+    while i < len(words) and (words[i] in _sw.RESERVED or _sw.ASSIGNMENT.match(words[i])):
+        i += 1
+    if i >= len(words) or words[i] not in ("cd", "pushd", "popd"):
+        return False
+    what, given = words[i], []
     i += 1
-    while i < n and dest is None:
+    while i < len(words):
         w = words[i]
-        if re.match(r"\d*[<>]", w):
-            # A redirect is not the folder, and neither is the word it sends its output to.
-            i += 2 if re.fullmatch(r"\d*[<>]+&?", w) else 1
-            continue
-        if STACK_ENTRY.match(w) or (what == "pushd" and not w.startswith("-")):
-            dest = w
         i += 1
-    return what, dest
+        if re.match(r"(?:\d*|&)[<>]", w):
+            # A redirect is no word of the move, and neither is the word it sends its output to.
+            i += 1 if re.fullmatch(r"(?:\d*|&)[<>]+&?", w) else 0
+            continue
+        given.append(w)
+    # Both readings must find the plain form: where they differ, the move is one that may fail.
+    if what not in unquoted or len(unquoted) - unquoted.index(what) - 1 > (0 if what == "popd" else 1):
+        return False
+    if what == "popd":
+        return not given
+    return len(given) < 2 and not any(
+        w[:1] in ("-", "+") or w.strip("\"\x27") != w.strip("\"\x27").strip() or re.search(r"[\x00-\x1f]", w)
+        for w in given)
+
+def way_there(dest, base):
+    """Whether every folder a move to dest passes through is there, when dest holds a .. step. A
+    shell asks about the folder before each .. as it reads the path and refuses the move when one
+    is missing or is no folder; the words alone (move) take the step out first and come to a
+    folder the shell never reaches. Asked both ways a shell may read the path, by its words and
+    through any link on it, and in doubt the answer is no."""
+    raw = unfolded(dest, base)
+    if raw is None:
+        return True
+    parts = raw.split("/")
+    for i, part in enumerate(parts):
+        if part == "..":
+            before = "/".join(parts[:i]) or "/"
+            if not (os.path.isdir(before) and os.path.isdir(os.path.normpath(before))):
+                return False
+    return True
 
 def stepped(world, change):
     """One way the shell may be after a folder change: (the folder it is in, the folders pushd
     left, whether this shell keeps every cd on that list too)."""
     d, stack, keeps = world
     what, dest = change
-    if dest is not None and STACK_ENTRY.match(dest):
+    if dest is not None and _sw.STACK_ENTRY.match(dest):
         # An entry of the list by its number, written as the shell writes one: only it knows it.
         return (UNKNOWN + "~" + dest, stack, keeps)
     if what == "cd":
@@ -1106,42 +1456,68 @@ def stepped(world, change):
         return (stack[-1], stack[:-1] + (d,), keeps) if stack else world
     return (stack[-1], stack[:-1], keeps) if stack else world
 
-def shell_runs(text, start, shown=None, depth=0):
+def shell_runs(text, start, shown=None, depth=0, may_fail=False, typed=None):
     """(folders, text) for each pipeline text runs, each string one of its commands hands a shell
     and each heredoc body it holds, with every folder the shell may run it in. shown is text with
-    the bodies that are only copied blanked, and is where a body is read from. Raises when the
+    the bodies that are only copied blanked, and is where a body is read from. may_fail reads a
+    folder change as one the shell may not make (above). typed, a list, is given [folders, the
+    commands of the pipeline, the heredoc bodies they are fed] for each pipeline. Raises when the
     shared reader cannot vouch for its reading, so the caller judges every folder there is."""
     parts, spans, heredocs, unsure = [], [], [], []
     found = _sw.commands(text, "", heredocs=heredocs, parts=parts, spans=spans, unsure=unsure)
     if unsure or len(found) != len(parts) or len(heredocs) != len(spans):
         raise ValueError("a reading lib/shell-words.py does not vouch for")
-    shells = {0: {"worlds": [(start, (), False), (start, (), True)], "pipe": [], "in": None, "piped": False}}
+    def shell(worlds):
+        # ok and fail: the ways the shell may be when its last command ended well, and when not.
+        return {"ok": list(worlds), "fail": [], "kept": ([], []), "prev": ";", "nested": 0,
+                "pipe": [], "at": [], "runs": None, "piped": False}
+    shells = {0: shell([(start, (), False), (start, (), True)])}
     def folders(worlds):
         out = []
         for w in worlds:
             if w[0] not in out:
                 out.append(w[0])
         return out
-    out, ran_in = [], []
-    for (_, t), p in zip(found, parts):
+    out, ran_in, fed = [], [], {}
+    def ended(f):
+        out.append((folders(f["runs"]), " | ".join(f["pipe"])))
+        if typed is not None:
+            typed.append([folders(f["runs"]), f["pipe"], []])
+            fed.update((k, typed[-1]) for k in f["at"])
+    for k, ((_, t), p) in enumerate(zip(found, parts)):
         scope = p["scope"]
         f = shells.get(scope[-1])
         if f is None:
             # A shell of its own starts where the shell that opened it is, and what it changes ends
             # with it: nothing is ever copied back.
             opened_by = next(shells[i] for i in reversed(scope[:-1]) if i in shells)
-            f = shells[scope[-1]] = {"worlds": list(opened_by["worlds"]), "pipe": [], "in": None, "piped": False}
-        worlds = f["worlds"]
+            f = shells[scope[-1]] = shell(merged(opened_by["ok"], opened_by["fail"]))
+            if not any(a <= p["start"] < b for q in parts for a, b, _ in q["inner"]):
+                # A group in brackets is a command of the list it stands in, and how it ends is
+                # not read here: the command after it is judged every way that list may be.
+                opened_by["prev"] = ";"
+        if f["runs"] is None:
+            # The first command of a pipeline: after && it runs only where the one before ended
+            # well, after || only where it did not, and the other ways wait for the next command.
+            prev = f["prev"] if may_fail else ";"
+            f["runs"] = f["ok"] if prev == "&&" else f["fail"] if prev == "||" else merged(f["ok"], f["fail"])
+            f["kept"] = (f["ok"] if prev == "||" else [], f["fail"] if prev == "&&" else [])
+        worlds = f["runs"]
         ran_in.append(folders(worlds))
-        if f["in"] is None:
-            f["in"] = folders(worlds)
         f["pipe"].append(t)
+        f["at"].append(k)
+        lead, head = leading(t) if may_fail else ([], "")
+        # Whether a folder change written here may never run: it starts with a reserved word, or
+        # stands inside an if, a loop, a case or a group in braces of this shell.
+        conditional = bool(lead) or f["nested"] > 0
+        opens = sum(1 for w in lead if w in CONDITIONAL_OPENERS) + (head in CONDITIONAL_HEADS or p["how"] == "case")
+        f["nested"] = max(0, f["nested"] + opens - (head in CONDITIONAL_CLOSERS))
         if p["how"] == "|":
             f["piped"] = True
             continue
-        dirs, members, piped = f["in"], f["pipe"], f["piped"]
-        f["pipe"], f["in"], f["piped"] = [], None, False
-        out.append((dirs, " | ".join(members)))
+        dirs, members, piped, kept = folders(worlds), f["pipe"], f["piped"], f["kept"]
+        ended(f)
+        f["pipe"], f["at"], f["runs"], f["piped"], f["prev"] = [], [], None, False, p["how"]
         if depth < 4:
             for member in members:
                 try:
@@ -1153,27 +1529,338 @@ def shell_runs(text, start, shown=None, depth=0):
                 # here, the string was read by nothing new and said nothing (L42).
                 if string and string[1] is not None:
                     for d in dirs:
-                        out += shell_runs(string[1], d, None, depth + 1)
+                        out += shell_runs(string[1], d, None, depth + 1, may_fail, typed)
         target = _sw.cd_target(t)
-        change = ("cd", target) if target is not None else stack_change(t)
+        change = ("cd", target) if target is not None else _sw.stack_change(t)
         if change is None or p["how"] == "&":
+            if may_fail:
+                f["ok"], f["fail"] = merged(worlds, kept[0]), merged(worlds, kept[1])
             continue
         moved = [stepped(w, change) for w in worlds]
-        f["worlds"] = []
-        for w in (worlds + moved if piped else moved):
-            if w not in f["worlds"]:
-                f["worlds"].append(w)
-        if len(f["worlds"]) > WORLDS_MAX:
-            raise ValueError("more ways than are followed")
+        if not may_fail:
+            f["ok"] = merged(worlds, moved) if piped else merged(moved)
+        elif piped or "!" in lead:
+            f["ok"] = f["fail"] = merged(worlds, moved, kept[0], kept[1])
+        else:
+            # Made for certain only where nothing makes it conditional, it is written in the form
+            # every shell makes (plain_move), the folder it goes to is there to enter at this
+            # moment, and every folder its path steps back out of with a .. is there too
+            # (way_there). In any doubt it is one that may not be made, and both folders are judged. A
+            # chdir is never one of the plain forms (plain_move takes cd, pushd and popd alone):
+            # bash has no such command and runs nothing for the word, so the folder the shell was
+            # in is always kept beside the one the chdir names.
+            sure = not conditional and plain_move(t) and all(
+                not w[0].startswith(UNKNOWN) and os.path.isdir(w[0]) and os.access(w[0], os.X_OK) for w in moved) and (
+                change[1] is None or all(way_there(change[1], w[0]) for w in worlds))
+            f["ok"], f["fail"] = merged(moved, kept[0]), merged([] if sure else worlds, kept[1])
+        if len(merged(f["ok"], f["fail"])) > WORLDS_MAX:
+            raise ValueError(TOO_MANY_WAYS)
     for f in shells.values():
         if f["pipe"]:
-            out.append((f["in"], " | ".join(f["pipe"])))
+            ended(f)
     for opener, body_start, body_end in spans:
         at = next((k for k, p in enumerate(parts) if any(o[0] == opener for o in p["openers"])), None)
         if at is None:
             raise ValueError("a heredoc body no command was found for")
         out.append((ran_in[at], (shown if shown is not None else text)[body_start:body_end]))
+        if at in fed:
+            fed[at][2].append(text[body_start:body_end])
     return out
+
+# A PATCH TYPED INTO THE COMMAND (claude-config#3872). git apply and patch fed a heredoc, a here
+# string or the output of an echo or printf write the files the patch names, and no word of the
+# command is a destination. Only the names a patch gives are read, never the patch: one naming a
+# payload path is judged as a write to that path, and as a write this gate cannot place in the
+# folder the patch is applied in; so is one applied inside a payload folder, and one whose names
+# cannot be read at all. A patch read from a file is in no word of the command and is left to the
+# check after the call. So is one read from the output of any other command, unless << or an echo
+# or printf with a single bar after it stands in the same command: that cannot be told from a
+# typed patch by the names alone, and is refused in words that say so.
+#
+# The names. A patch writes a file it names after +++ or ---, and git writes one named only in a
+# header: a rename, a copy, a mode change, an empty file made or removed and a binary patch carry
+# no +++ or --- line. Each is read wherever it stands in a line, since echo and printf hold a
+# whole patch in one. A name holding a value only the shell knows, or an escape (git reads a
+# quoted name with its escapes undone, printf writes them out), is one this gate cannot read, and
+# a patch holding one is refused. patch also takes a name after Index: or ***; those two stand in
+# ordinary text far more often than in a patch, so a word after one counts only when it is a
+# payload path, and is never what makes a patch one that cannot be read.
+PATCH_NAME_AFTER = re.compile(r"(?:\+\+\+|---)[ \t]+(\S+)")
+# Looked for at every place in the text, so a header standing later on the same line is read too:
+# printf handed each line of a patch as a word writes the whole patch on one line of the command.
+PATCH_NAMES_AFTER = re.compile(r"(?=(?:diff --git|rename from|rename to|copy from|copy to|Binary files)[ \t]+([^\n]*))")
+PRINTF_WORD = re.compile(r"(?<![\w.-])printf(?![\w.-])")
+PATCH_NAME_MAYBE = re.compile(r"(?:\*\*\*|Index:)[ \t]+(\S+)")
+PATCH_WHAT = "a patch typed into the command, applied by git apply or patch"
+# A patch command with no patch found for it, in a command that holds << or an echo or printf
+# with a bar after it: (what the refusal calls it, what could not be told, what to leave out).
+# The << may stand in quotes or in arithmetic and the bar in quotes, and the patch may be the
+# output of another command, none of which the names tell from a typed patch. So the refusal
+# claims only the characters that were seen, and says what passes.
+BESIDE_HEREDOC = ("git apply or patch beside << in one command",
+                  "that << hands the patch command a here document or a here string", "the part that holds <<")
+BESIDE_ECHO = ("git apply or patch beside an echo or printf with a | after it, in one command",
+               "that echo or printf is piped to the patch command", "that echo or printf")
+BESIDE_WHY = ("payload-write-gate.sh cannot tell whether %s, which would be a patch typed into the command, "
+              "and %s. Apply the patch from a file, or leave %s out of that command.")
+PAYLOAD_NAME = re.compile(r"(?i)(?:^|/)payload/")
+# The options of git apply that take a value as a word of its own, which is then no patch file.
+APPLY_VALUED = ("--directory", "--exclude", "--include", "--whitespace", "--build-fake-ancestor", "-p", "-C")
+APPLY_LONG = tuple(o for o in APPLY_VALUED if o.startswith("--"))
+LONG_START = re.compile(r"--[A-Za-z][A-Za-z-]*\Z")
+
+def long_option(word, names):
+    """The first of names that word spells, in full or cut short, with or without =value, or
+    None. git and patch take a long option cut short at any letter, and refuse a spelling that
+    more than one option starts with: such a spelling is read here as the one in names."""
+    opt = word.split("=", 1)[0]
+    if LONG_START.match(opt):
+        for name in names:
+            if name.startswith(opt):
+                return name
+    return None
+
+def patch_names(text):
+    """Every file name a patch in text gives, as written but for the quotes around it."""
+    # printf and echo -e write \n and \t out, so a name ends there as it does at a line end.
+    text = re.sub(r"\\[nt]", "\n", text)
+    names = PATCH_NAME_AFTER.findall(text)
+    for rest in PATCH_NAMES_AFTER.findall(text):
+        for w in rest.split():
+            names.append(w)
+            if w[-1:] in ("\"", "\x27"):
+                # The quote that closes the word echo or printf is handed: the line ends here.
+                break
+    names += [n for n in PATCH_NAME_MAYBE.findall(text) if PAYLOAD_NAME.search(n.strip("\"\x27"))]
+    return [n.strip("\"\x27") for n in names]
+
+OWN_INPUT = re.compile(r"(?:/dev/(?:stdin|fd/\d+)|/proc/(?:self|\d+)/fd/\d+|-)\Z")
+# echo or printf as the word a command opens on: bare, by a path, or after command or builtin.
+# ECHO_WORD ends the word where PRINTF_WORD does: echo-server and printf.sh are other commands.
+ECHO_WORD = r"(?:echo|printf)(?![\w.-])"
+ECHO_HEAD = r"\s*(?:(?:command|builtin)\s+)*(?:[^\s()]*/)?" + ECHO_WORD
+
+def own_input(word):
+    """Whether a word written where a patch file is named is the input the command is handed
+    (-, /dev/stdin, a descriptor by its number). The patch is then whatever the command is fed,
+    exactly as when no file is named."""
+    # normpath keeps two slashes at the start of a path, which the system reads as one.
+    return bool(OWN_INPUT.match(os.path.normpath(re.sub(r"/{2,}", "/", word.strip("\"\x27")) or "-")))
+
+def patch_command(member):
+    """(the folders it moves to before it applies, in order; the folders it puts before every
+    name; whether it names a file to read the patch from) for a command that is git apply or
+    patch, or None for any other command. git apply --directory puts its folder before every
+    name, counted from the top of the checkout wherever the command runs, so it is no folder to
+    move to. In doubt the command names no file, so it reads what it is handed."""
+    words = member.split()
+    k = 0
+    while k < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[k]):
+        k += 1
+    if k >= len(words):
+        return None
+    found = git_command(words[k:])
+    if found:
+        if found[0] != "apply":
+            return None
+        front, rest = found[1], list(found[2])
+        folders = [front[i + 1] for i in range(len(front) - 1) if front[i] == "-C"]
+        before, files, i = [], [], 0
+        while i < len(rest):
+            a = rest[i]
+            i += 1
+            if re.match(r"(?:\d*|&)[<>]", a):
+                # A redirect is no patch file, and neither is the word it names.
+                i += 1 if re.fullmatch(r"(?:\d*|&)[<>]+&?", a) else 0
+            elif a == "--directory" and i < len(rest):
+                before.append(rest[i])
+                i += 1
+            elif a.startswith("--directory="):
+                before.append(a.split("=", 1)[1])
+            elif a in APPLY_VALUED:
+                i += 1
+            elif long_option(a, APPLY_LONG):
+                # Cut short. With no = its value is the next word, which is then no patch file;
+                # a next word that opens on a dash is still read as an option as well, so a
+                # folder option written there is never lost.
+                folder = long_option(a, APPLY_LONG) == "--directory"
+                if "=" in a:
+                    before += [a.split("=", 1)[1]] if folder else []
+                elif i < len(rest):
+                    before += [rest[i]] if folder else []
+                    i += 0 if rest[i].startswith("-") else 1
+            elif not a.startswith("-") and not own_input(a):
+                files.append(a)
+        return folders, before, bool(files)
+    head, args = past_launchers(words[k:])
+    if head != "patch":
+        return None
+    folders, named = [], False
+    for i, a in enumerate(args):
+        if a in ("-d", "--directory") and i + 1 < len(args):
+            folders.append(args[i + 1])
+        elif a.startswith("--directory=") or re.match(r"-d.", a):
+            folders.append(a.split("=", 1)[1] if a.startswith("--") else a[2:])
+        elif a in ("-i", "--input"):
+            named = named or (i + 1 < len(args) and not own_input(args[i + 1]))
+        elif a.startswith("--input=") or re.match(r"-i.", a):
+            named = named or not own_input(a.split("=", 1)[1] if a.startswith("--") else a[2:])
+        elif long_option(a, ("--directory",)):
+            # Cut short. The option that names the patch file is not read cut short: in doubt
+            # the command names no file.
+            if "=" in a:
+                folders.append(a.split("=", 1)[1])
+            elif i + 1 < len(args):
+                folders.append(args[i + 1])
+    return folders, [], named
+
+def typed_patch(dirs, members, bodies):
+    for k, member in enumerate(members):
+        read = patch_command(member)
+        if read is None:
+            continue
+        folders, before, from_file = read
+        beside = None
+        # A process substitution that opens on echo or printf types the patch as a pipe from
+        # one does, whether it stands where a file is named or is sent to the input. =( is the
+        # form zsh writes to a file of its own; after any other character it is an assignment.
+        if "<<" in member or re.search(r"(?:<|(?<=\s)=)\(" + ECHO_HEAD, member) or any(
+                "<<" in m or re.match(ECHO_HEAD, m) for m in members[:k]):
+            typed_in = "\n".join(members[:k + 1] + bodies)
+            names = patch_names(typed_in)
+        elif from_file:
+            continue
+        else:
+            typed_in = cmd
+            # It reads what it is handed, and no heredoc, echo or printf of its own pipeline hands
+            # it a patch. It may stand in a group, a subshell, an if or a string a shell runs and
+            # take what that is fed, or be fed by another command. Which heredoc or echo feeds it,
+            # if any, is not followed: the names are looked for in the whole command, and with
+            # none, a << or an echo with a bar after it anywhere in it is taken for the patch.
+            names = patch_names(cmd)
+            if not names:
+                # No patch was found, only something that may hold one: the command may be fed by
+                # another command and type no patch at all, so the refusal says what was seen.
+                if "<<" in cmd:
+                    beside = BESIDE_HEREDOC
+                # A || is no pipe. Where no single bar is written after the place the letters echo
+                # or printf first stand in the command, and none of <( >( =( stands anywhere in
+                # it, no bar written after an echo or printf and no process substitution carries
+                # what one writes to the patch command. A file, a named pipe, a descriptor or a
+                # string for eval still can, as with no || at all. The three openings are looked
+                # for as characters, so an array or one of them in quotes keeps the refusal too.
+                elif re.search(r"(?:^|[\n;&|(])\s*" + ECHO_WORD + r"[^\n;&]*\|", cmd) and (
+                        re.search(r"(?<!\|)\|(?!\|)", cmd[re.search(r"echo|printf", cmd).start():])
+                        or re.search(r"[<>=]\(", cmd)):
+                    beside = BESIDE_ECHO
+                else:
+                    continue
+        folders, before = [f.strip("\"\x27") for f in folders], [f.strip("\"\x27") for f in before]
+        # A name holding a percent sign, in a patch a printf may have written, is a place printf
+        # fills from another word (a/%s), and no name of a file.
+        unread = not names or any(re.search(r"[$`\\]", w) for w in names + folders + before) or (
+            bool(PRINTF_WORD.search(typed_in)) and any("%" in n for n in names))
+        for d in dirs:
+            for f in folders:
+                d = move(f, d)
+            named = [n for n in names if PAYLOAD_NAME.search(n)]
+            for n in named:
+                add(n[PAYLOAD_NAME.search(n).start():].lstrip("/"), d)
+            if named or re.search(NAMES_PAYLOAD, member):
+                why = "It names a payload/ path, in the patch or in its own words, so applying it writes there."
+                saw = "the patch command names a payload/ path in its own words"
+            elif re.search(IN_PAYLOAD, d.lstrip(UNKNOWN)) or any(re.search(IN_PAYLOAD, f) for f in before):
+                why = "It is applied inside a payload folder."
+                saw = "the patch command is applied inside a payload folder"
+            elif unread:
+                why = ("payload-write-gate.sh could not read which files it changes: it gives no file name, or "
+                       "gives one, or the folder it is applied in, as a value only the shell knows, with an "
+                       "escape in it, or as a place printf fills in.")
+                saw = "it found no file name of a patch there to judge"
+            else:
+                continue
+            what = PATCH_WHAT
+            if beside:
+                what, why = beside[0], BESIDE_WHY % (beside[1], saw, beside[2])
+            t = UNTOLD + what + "\t" + why + "\t" + ("" if d.startswith(UNKNOWN) else d)
+            if t not in targets:
+                targets.append(t)
+
+# WHERE THE READING OF FOLDER CHANGES GIVES UP. shell_runs raises on a text the shared reader does
+# not vouch for and on one with more ways than it follows, and the segments are then judged by the
+# crude cut in the folders the text names (unread). That cut knows the folder each cd names and
+# the folder they all lead to, never one that only some of them lead to, and it reads no patch. So
+# what it cannot stand in for is refused here, never passed: a patch command anywhere in the text,
+# in every folder there is, whatever names it gives; and, when the reading that takes every cd for
+# made could be made and only this one gave up, the whole command, in every folder there is and
+# wherever it names a payload path.
+PATCH_WORD = re.compile(r"(?<![\w.-])(?:git\b[^\n;&|]*?[ \t]apply|patch)(?![\w.-])")
+MANY_WHAT = "a command with more folder changes the shell may not make than payload-write-gate.sh follows"
+UNREAD_MOVES_WHAT = "a command whose folder changes payload-write-gate.sh could not read as ones the shell may not make"
+MANY_WHY =("It could not tell which folder each command after them runs in, so it could not tell where a "
+            "write in it lands.")
+MANY_DO = (" Run it as more than one command, with fewer folder changes in each, or write full paths in "
+           "place of the folder changes.")
+# Said of any text PATCH_WORD meets, a listing of a file named patch among them, so the words
+# claim what the text holds and never that a patch is applied.
+PATCH_UNREAD_WHAT = ("a command payload-write-gate.sh could not follow, which holds the word patch, or git with "
+                     "the word apply after it")
+PATCH_UNREAD_WHY = ("It may apply a patch, and the gate could not tell which folder that would be in, so it could "
+                    "not tell which files it would change.")
+
+def gave_up(text, start, alone, many):
+    bases = ALL_BASES if start == cwd else [start]
+    notes, what = [], MANY_WHAT if many else UNREAD_MOVES_WHAT
+    # Fewer folder changes is a way on only where their number is what the reading gave up on.
+    why_moves = MANY_WHY + (MANY_DO if many else "")
+    if PATCH_WORD.search(text):
+        for d in bases:
+            for n in patch_names(text):
+                if PAYLOAD_NAME.search(n):
+                    add(n[PAYLOAD_NAME.search(n).start():].lstrip("/"), d)
+            notes.append((PATCH_UNREAD_WHAT, PATCH_UNREAD_WHY, d))
+    if alone:
+        notes += [(what, why_moves, d) for d in bases]
+    for about, why, d in notes:
+        t = UNTOLD + about + "\t" + why + "\t" + ("" if d.startswith(UNKNOWN) else d)
+        if t not in targets:
+            targets.append(t)
+    if alone:
+        untold(what, why_moves, start)
+
+def every_way(text, start, shown, unread, ran=None):
+    """The segments of text once for each folder the shell may run them in, by the reading that
+    takes every cd for made and then by the one that does not (may_fail). unread gives the
+    segments to judge instead when a reading is one the shared reader does not vouch for. ran, a
+    list, is given (folders, text) for each pipeline as the second reading places it, or None in
+    place of them all when that reading gave up."""
+    again, fell_back = [], False
+    for may_fail in (False, True):
+        typed, many = [] if may_fail else None, False
+        try:
+            follow(may_fail)
+            runs = shell_runs(text, start, shown, 0, may_fail, typed)
+        except Exception as e:
+            runs, many = None, str(e) == TOO_MANY_WAYS
+        try:
+            follow(False)
+        except Exception:
+            pass
+        if may_fail and ran is not None:
+            ran += [None] if runs is None else [(dirs, " | ".join(members)) for dirs, members, _ in typed]
+        if runs is None:
+            if may_fail:
+                gave_up(text, start, not fell_back, many)
+            if not fell_back:
+                again += unread()
+            fell_back = True
+            continue
+        for dirs, inner in runs:
+            for d in dirs:
+                again += [(CD_TO, d)] + segments_of(inner)
+        for dirs, members, bodies in typed or ():
+            typed_patch(dirs, members, bodies)
+    return again
 
 base = cwd
 CD_TO = object()  # marks a segment that is a directory the commands after it run in
@@ -1366,16 +2053,7 @@ def string_segments(text, b):
     # shell_runs). A string that reading cannot vouch for has each segment judged where the string
     # starts as well, whatever cd it holds.
     # Held back behind the AGAIN mark, as the same reading of the whole command is (below).
-    again = []
-    try:
-        for dirs, inner in shell_runs(text, b):
-            for d in dirs:
-                again += [(CD_TO, d)] + segments_of(inner)
-    except Exception:
-        again = []
-        for seg in own:
-            again += [(CD_TO, b), seg]
-    out.append((AGAIN, again))
+    out.append((AGAIN, every_way(text, b, None, lambda: [x for seg in own for x in ((CD_TO, b), seg)])))
     return out
 
 def program_is_value(text):
@@ -1549,18 +2227,12 @@ except Exception:
 # by itself and refuses on the first that is at risk, so a command is refused when ANY reading
 # of it names one.
 SINGLE_AMP = r"(?<![&>|<])&(?![&>])"
-again = []
-try:
-    for dirs, text in shell_runs(cmd, cwd, shell_text):
-        for d in dirs:
-            again += [(CD_TO, d)] + segments_of(text)
-except Exception:
-    again = []
-    for b in ALL_BASES:
-        for seg in crude:
-            for piece in dict.fromkeys([seg] + re.split(SINGLE_AMP, seg)):
-                again += [(CD_TO, b), piece]
-segments.append((AGAIN, again))
+# Where the reading of moves that may fail places each pipeline of the command, kept for the pass
+# over script files below.
+MAY_RUN = []
+segments.append((AGAIN, every_way(cmd, cwd, shell_text, lambda: [
+    x for b in ALL_BASES for seg in crude
+    for piece in dict.fromkeys([seg] + re.split(SINGLE_AMP, seg)) for x in ((CD_TO, b), piece)], MAY_RUN)))
 
 placed = set()
 # WHAT THE SEGMENTS OF THE COMMAND ITSELF PLACED, AND NOTHING A STRING ADDED (claude-config#3775). The read
@@ -1675,6 +2347,21 @@ for at, seg in in_turn():
         continue
     for w in plain_writes(head, args):
         add(w, base)
+    if head == "find":
+        # A DELETE DONE BY FIND (claude-config#3872). -delete removes what find comes to under the
+        # folders it searches, and -exec hands each to a command, with no word of the command
+        # naming a file. So -delete is judged as a remove of each folder searched, and a command
+        # find runs as that command given the folder (lib/shell-words.py, find_writes), by this
+        # loop, as the command an xargs is fed is. A search from above a payload folder is judged
+        # as a remove of that folder is, and is left to the check after the call.
+        try:
+            roots, deletes, runs = _sw.find_writes(args)
+        except Exception:
+            roots, deletes, runs = [w for w in args if not w.startswith("-")], True, []
+        for w in (roots if deletes else ()):
+            add(w, base)
+        for run in runs:
+            (segments if reading_held[0] else held_back).extend([(CD_TO, base), Fed(run)])
     # A symbolic link reads its target from its own folder (claude-config#3855, link_reads).
     for w, folder in link_reads(head, args, base):
         add(w, folder)
@@ -2128,18 +2815,69 @@ def heredoc_written():
     return out
 
 RUNS_A_FILE = re.compile(r"(?:^|[\s;&|(){}\"\x27`])(?:(?:ba|z|da|k)?sh|source|\.|python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun)(?:\s|$)|[^\s\"\x27=]*/[^\s\"\x27]*")
+def typed_marks(own_records, every_records):
+    """For each of every_records, whether it is a command the text itself holds (one of
+    own_records, each found once and in order) and no command of a script file."""
+    left, out = {}, []
+    for d, text, _, _, depth in own_records:
+        left[(d, text, depth)] = left.get((d, text, depth), 0) + 1
+    for d, text, _, _, depth in every_records:
+        out.append(left.get((d, text, depth), 0) > 0)
+        if out[-1]:
+            left[(d, text, depth)] -= 1
+    return out
+
 try:
     own = every = []
     read_by_reader = []
+    first_pass, typed_here = 0, []
     if RUNS_A_FILE.search(cmd):
         cwd_abs = cwd if os.path.isabs(cwd) else ""
         own = _sw.every_command(cmd, cwd_abs)
         every = own
         if any(w and _sw.script_file(why) for _, _, w, why, _ in own):
             every = _sw.every_command(cmd, cwd_abs, read_by_reader)
-    left = {}
-    for d, text, _, _, depth in own:
-        left[(d, text, depth)] = left.get((d, text, depth), 0) + 1
+        # The records of the reading that was always made, marked by themselves and counted. A
+        # reading added below is marked by itself too, so it cannot take a mark from a command of
+        # a script file read here, and only the records counted here say how many times the
+        # command runs a script file (own_scripts): one added below is the same run read from
+        # another folder, and counting it would take a second word out of the search for a
+        # payload path that follows.
+        first_pass, typed_here = len(every), typed_marks(own, every)
+        if re.search(r"pushd|popd|chdir", cmd):
+            # The same records again with pushd, popd and chdir followed, after the ones above
+            # (claude-config#3872): a script file run after one of those words is also read from
+            # the folder the word leaves the shell in. Those above are read as they always were.
+            follow(True)
+            try:
+                own_too = _sw.every_command(cmd, cwd_abs)
+                every_too = own_too
+                if any(w and _sw.script_file(why) for _, _, w, why, _ in own_too):
+                    every_too = _sw.every_command(cmd, cwd_abs, read_by_reader)
+            finally:
+                follow(False)
+            if own_too != own:
+                own, every, typed_here = own + own_too, every + every_too, typed_here + typed_marks(own_too, every_too)
+        # Both readings above take every cd they follow for made. A script file run after a move
+        # the shell may not make is run where the shell was, so each pipeline is read once more
+        # from every folder the reading of such moves places it in (claude-config#3872), after
+        # the records above and as commands of its own. Where that reading gave up, each command
+        # is read from every folder a cd in the command names, as its segments are.
+        if None in MAY_RUN:
+            more = [(ALL_BASES, text) for _, text, _, _, depth in list(own) if depth == 0]
+        else:
+            more = MAY_RUN
+        for dirs, text in more:
+            for d in dirs:
+                if d.startswith(UNKNOWN) or not os.path.isabs(d) or not RUNS_A_FILE.search(text):
+                    continue
+                own_more = _sw.every_command(text, d)
+                if all(r in own for r in own_more):
+                    continue
+                every_more = own_more
+                if any(w and _sw.script_file(why) for _, _, w, why, _ in own_more):
+                    every_more = _sw.every_command(text, d, read_by_reader)
+                own, every, typed_here = own + own_more, every + every_more, typed_here + typed_marks(own_more, every_more)
     files_read, unread, own_scripts = 0, [], []
     readings = set()
     # The shell named to run the script file whose commands stand one wrapper deeper, "" for any
@@ -2148,10 +2886,8 @@ try:
     runner = {}
     for at, (d, text, wrapper, why, depth) in enumerate(every):
         b = move(d, cwd) if d else cwd
-        is_own = left.get((d, text, depth), 0) > 0
-        if is_own:
-            left[(d, text, depth)] -= 1
-        else:
+        is_own = typed_here[at]
+        if not is_own:
             # A command of a script file: a link it makes, and what its output redirections write.
             shell_links(text, b)
             shell_redirections(text, b, runner.get(depth) in ("bash", "zsh"), depth, at)
@@ -2171,10 +2907,10 @@ try:
         elif _sw.compiled_program(path, d, wrapper):
             continue
         elif _sw.script_text(path, d, wrapper) is not None:
-            if is_own:
+            if is_own and at < first_pass:
                 own_scripts.append(path)
             continue
-        if is_own:
+        if is_own and at < first_pass:
             own_scripts.append(path)
         full, why_not = file_found(path, b)
         body = None
@@ -2240,12 +2976,88 @@ except Exception:
     untold("a command whose script files this gate could not read",
            "payload-write-gate.sh could not tell which script files this command runs: the reading of them failed partway.", cwd)
 
+def untold_everywhere(what, why):
+    """Note the whole command as one this gate could not tell the writes of, in every folder a
+    command of it may run in, whatever it names. What was found before stays."""
+    for d in ALL_BASES:
+        t = UNTOLD + what + "\t" + why + "\t" + ("" if d.startswith(UNKNOWN) else d)
+        if t not in targets:
+            targets.append(t)
+
+if XARGS_UNREAD:
+    untold_everywhere("a command xargs runs that payload-write-gate.sh could not read",
+                      "The reading of the command xargs is given failed, so it may be a find that deletes, or runs "
+                      "a command, in the folders xargs is fed, and which folders those are could not be told.")
+
+# Every reading above that asks the reader to follow pushd, popd and chdir sets it back to cd
+# alone when it ends. Found still set here, some reading after the one that left it followed
+# them unasked and may have placed a command in a folder the shell never entered. Refused in its
+# own words, never by ending in an error: a program that ends before its last line has every
+# command refused by the hook, wherever it is typed, in words that name nothing found here.
+# With the reader missing, failing as it loaded, or written before it had the setting, there is
+# no such setting to find, and asking for it must not be what ends this in an error: the targets
+# found above are still to be judged. That is told by the name alone, apart from the asking, so
+# that a setting that is there and fails when asked is never taken for one that is not there:
+# what it was left as is then unknown, which is refused as left following is, in words of its
+# own, and never by ending in an error either. That holds whatever the lookup, the asking or
+# the truth of the answer raises, an exit or an interrupt too: each is a setting that could not
+# be asked. It does not hold for a reader that ends the process and raises nothing, which no
+# guard here sees: the last line below is then never written, and the hook goes by that.
+left_following = could_not_ask = False
+try:
+    ask_following = _sw.follow_stack
+except (NameError, AttributeError):
+    ask_following = None
+except BaseException:
+    ask_following, could_not_ask = None, True
+if ask_following is not None:
+    try:
+        # The answer is made a plain value here, inside the guard: one whose truth raises, or
+        # ends the program, when it is taken is a setting that could not be asked as well.
+        left_following = bool(ask_following(False))
+    except BaseException:
+        could_not_ask = True
+if left_following:
+    untold_everywhere("a command payload-write-gate.sh read with its reader left following pushd, popd and chdir",
+                      "A reading that did not ask for them may have followed them, and placed a command in a folder "
+                      "the shell never entered, so no answer about this command can be trusted. This is a fault in "
+                      "the gate, not in the command.")
+# A reader that cannot be asked cannot be asked about any command, so this refusal is of every
+# command typed in the checkout, a hold among them, and the ways on printed under it are not all
+# ways on: the words say which still is.
+if could_not_ask:
+    untold_everywhere("a command payload-write-gate.sh read with a reader that could not say whether it was left following pushd, popd and chdir",
+                      "Asking the reader failed, so a reading that did not ask for them may have followed them, and "
+                      "placed a command in a folder the shell never entered, and no answer about this command can be "
+                      "trusted. This is a fault in the gate or its reader, not in the command. Every command typed "
+                      "in this checkout is refused as this one is while the reader is like that, a hold among them, "
+                      "so writing the command another way changes nothing, and a hold is a way on only when it is "
+                      "taken outside the checkout or by hand in a terminal.")
+
 seen = []
 for t in targets:
     if t not in seen:
         seen.append(t)
-print("\n".join(seen))
-' 2>/dev/null)" || refuse_unread "payload-write-gate.sh read this command and then could not work out which files it writes: the reading of where a shell command writes failed partway, and @WATCHER@. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#1900)."
+# THE LAST LINE (claude-config#3872). Written after everything found, as the one sign that this
+# program ran to its end. The reader runs inside this program, and any function of it can end
+# the process where no guard above is asked, with code 0 too: what was found is then never
+# written, and an empty answer is what a command that writes nothing gives. The hook takes the
+# answer only with this line at its end.
+print("\n".join(seen + ["\x06"]))
+'
+    # The program reaches python3 on descriptor 3 through a pipe, and standard input carries the
+    # command. A pipe, because an argument is held to a size on Linux that the program is over,
+    # and a here string or here document is written by bash to a temporary file before python3
+    # starts, so with no room for that file every command would be refused, the rm that frees
+    # the room among them. The printf that feeds the pipe is part of the shell, so the program
+    # is no argument of anything. The braces take the pipe as their standard input and give it
+    # to all they start as descriptor 3, where the second pipe leaves it for python3. A program
+    # that arrives cut short or not at all gives no last line, which the check below refuses.
+    targets="$(printf '%s' "$READ_COMMAND_PY" | { printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -I -B -c 'exec(compile(open(3, "rb").read(), "payload-write-gate.sh", "exec"))' 2>/dev/null; } 3<&0)" || targets=""
+    case "$targets" in
+      $'\x06'|*$'\n\x06') targets="${targets%$'\x06'}" ;;
+      *) refuse_no_verdict ;;
+    esac
     ;;
   *) exit 0 ;;
 esac
@@ -2282,14 +3094,14 @@ esac
 # settled that no watcher is live.
 real_path_wanted(){
   local line
-  while IFS= read -r line; do
+  list_from "$targets"
+  while list_next; do
+    line="$LIST_LINE"
     case "$line" in
       ""|"?"*|$'\x04'*|/dev/null|/dev/stdout|/dev/stderr|/dev/tty|/dev/fd/[0-9]*) ;;
       *) return 0 ;;
     esac
-  done <<WANTED
-$targets
-WANTED
+  done
   return 1
 }
 refuse_real_step(){
@@ -2297,7 +3109,7 @@ refuse_real_step(){
   local what="a write whose destination this gate could not read" about="payload-write-gate.sh could not read where this call's destinations really are: the step that asks the system for the real path of each one failed before it answered, so whether one of them is a file under a development checkout's payload/ by another name is unknown. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#3537)."
   watcher_seen || refuse_watcher_unread "$what" "$about"
   others_note "the second way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED $what."
 claude-sync: REFUSED $what.
 
 $about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently.
@@ -2312,7 +3124,7 @@ MSG
   exit 2
 }
 if real_path_wanted && sc_watcher_possible; then
-  targets="$(printf '%s\n' "$targets" | GATE_CWD="$cwd" python3 -B -S -c '
+  targets="$(printf '%s\n' "$targets" | GATE_CWD="$cwd" python3 -I -B -S -c '
 import errno, fcntl, glob, os, re, stat, sys
 
 sys.stdout.reconfigure(errors="replace")
@@ -2504,7 +3316,9 @@ refuse_path=""
 refuse_unplaced=""
 refuse_real=""
 refuse_untold=""
-while IFS= read -r t; do
+list_from "$targets"
+while list_next; do
+  t="$LIST_LINE"
   [ -n "$t" ] || continue
   case "$t" in
     # A part of the command this gate could not tell the writes of (claude-config#3689): a command
@@ -2565,9 +3379,7 @@ while IFS= read -r t; do
   sc_is_plain_copy "$root" && continue            # a copy with no repository around it (#2705)
   sc_hold_covers "$sid" && continue                # held off by THIS session, or a terminal (#1886)
   refuse_root="$root"; refuse_path="$t"; break
-done <<TARGETS
-$targets
-TARGETS
+done
 
 # BEFORE a Bash call it let through: a note of what each at risk payload/ holds, for the check after
 # it to compare against (claude-config#647). Taken only in the state that loses work, a live watcher
@@ -2583,7 +3395,11 @@ note_payload_before(){
   # source, so the check after the call still has its note (claude-config#3547).
   sc_watcher_possible || return 0
   sc_hold_covers "$sid" && return 0
-  while IFS= read -r dir; do
+  list_from "$cwd
+$(printf '%s\n' "$targets" | sed -n 's#/[^/]*$##p')
+$(printf '%s' "$cmd" | grep -oE "/[^[:space:]\"']*/payload/" | sed 's#/payload/$##' | LC_ALL=C sort -u)"
+  while list_next; do
+    dir="$LIST_LINE"
     [ -n "$dir" ] || continue
     root="$(sc_clone_root_of "$dir" 2>/dev/null)" || continue
     [ -n "$root" ] || continue
@@ -2597,11 +3413,7 @@ $root
 "*) continue ;; esac
     roots="${roots:+$roots
 }$root"
-  done <<DIRS
-$cwd
-$(printf '%s\n' "$targets" | sed -n 's#/[^/]*$##p')
-$(printf '%s' "$cmd" | grep -oE "/[^[:space:]\"']*/payload/" | sed 's#/payload/$##' | LC_ALL=C sort -u)
-DIRS
+  done
   [ -n "$roots" ] || return 0
   mkdir -p "$STATE_DIR" 2>/dev/null || return 0
   # A call another gate refused never reaches the check after it, so its note is left behind. One
@@ -2669,7 +3481,7 @@ if [ -n "$refuse_real" ]; then
   esac
   watcher_seen || refuse_watcher_unread "$real_what" "$real_about"
   others_note "the second way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED $real_what."
 claude-sync: REFUSED $real_what.
 
 $real_about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently.
@@ -2691,7 +3503,7 @@ if [ -n "$refuse_untold" ]; then
   untold_way="Run the command directly, where this gate can read it: the copy, move, redirect, remove or link itself as a shell command, with its paths written out in full."
   watcher_seen || refuse_watcher_unread "$untold_what" "$untold_about What this gate cannot tell is judged as the payload write it may be, never let through (claude-config#3689). $untold_way"
   others_note "the third way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED $untold_what."
 claude-sync: REFUSED $untold_what.
 
 $untold_about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently. What this gate cannot tell is judged as the payload write it may be, never let through (claude-config#3689).
@@ -2710,7 +3522,7 @@ fi
 if [ -n "$refuse_unplaced" ]; then
   watcher_seen || refuse_watcher_unread "a write to $refuse_unplaced, a path only the shell can work out" "Its words name payload/, but they hold a value this gate cannot read (a variable, a command's output, or a cd to one of those), so which checkout it lands in is unknown. A path that cannot be placed is judged as the payload write it may be, never let through (claude-config#2128). Writing the path out in full lets it be judged where it really lands."
   others_note "the third way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED a write to $refuse_unplaced, a path only the shell can work out."
 claude-sync: REFUSED a write to $refuse_unplaced, a path only the shell can work out.
 
 Its words name payload/, but they hold a value this gate cannot read (a variable, a command's output, or a cd to one of those), so which checkout it lands in is unknown, and a watch daemon is live on this Mac running from another clone. That daemon mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently. A path that cannot be placed is judged as the payload write it may be, never let through (claude-config#2128).
@@ -2733,7 +3545,7 @@ fi
 
 watcher_seen || refuse_watcher_unread "a write to $refuse_path" "This is a development checkout at $refuse_root."
 others_note "the second way below"
-cat >&2 <<MSG
+cat >&2 <<MSG || unwritten "claude-sync: REFUSED a write to $refuse_path."
 claude-sync: REFUSED a write to $refuse_path.
 
 This is a development checkout at $refuse_root, and a watch daemon is live on this Mac running from another clone. That daemon mirrors ~/.claude up over payload/ and pushes, so an edit made to payload/ here is not merged with the config, it is overwritten by it, silently and with no conflict to notice. On 2026-09-03 it reverted 84 files of a day's work in one commit and deleted a file that existed only in the repo.

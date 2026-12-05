@@ -2845,6 +2845,213 @@ piped or sent to the background, which the shared reader does not read as a shel
 two other gates the issue asked about are answered in the pull request, from a reading of their
 code.
 
+**Four of those are now refused (#3872).** A delete done by `find` names no file, so `-delete` is
+judged as a remove of each folder the `find` searches and a command it runs (`-exec`, `-execdir`,
+`-ok`, `-okdir`) as that command given the folder; which words are folders is read in
+`lib/shell-words.py` (`find_writes`), which takes the word after `--` as a folder and fills
+escaped braces as find does. A find that `xargs` runs, itself or in a string it hands a shell, is
+judged as that find over the words `xargs` is fed. Where the reader fails on the command `xargs`
+is given, the whole command is refused in a checkout at risk, whatever it names (`XARGS_UNREAD`):
+it may be a find that deletes in the folders `xargs` is fed. A search that starts above a
+payload folder is judged as a remove of that folder is, and so is still left to the check after the call: refusing every
+`find . -name x -delete` at the root of a checkout would refuse the commonest tidy up there is.
+
+A folder change the shell may never make. The second reading took every `cd` for made. It is now
+made twice: once as it was, and once keeping, for each shell, the folders it may be in when the
+last command ended well and when it did not. A command after `&&` is judged in the first, after
+`||` in the second, and after anything else in both. A `cd` leaves the folder it left among the
+second unless nothing makes it conditional (no reserved word before it, not inside an `if`, a
+loop, a `case` or a group in braces of its shell) and the folder it names is there to enter at
+the moment the gate reads the command, with every folder its path steps back out of by a `..`
+there as well (`way_there`: a shell refuses `cd gone/..`, though the path with the step taken out
+names a folder that is there). The test that the folder is there is a choice: without it, `cd worktree;`
+followed by a write on the next line would be refused from the primary checkout whenever the
+write names a relative payload path, and the count over recorded commands would say how often.
+An `exit` after `||` is not read as ending the shell, so `cd gone || exit 1; rm payload/x` is
+refused though the remove never runs: one refusal too many, in exchange for not reading `exit`.
+A move is also taken for made only when it is written in the one form every shell makes
+(`plain_move`): `cd` or `pushd` with at most one folder, or a bare `popd`, and nothing more but
+redirects. zsh refuses a second word, an option it does not know and a quoted folder name that
+ends in a blank, and stays where it was, and `pushd -n` moves nothing, so each of those is a move
+that may not be made and both folders are judged. A word that only reads as a redirect once its
+quotes are gone (`'>x'`, `\>x`) is a second word, as it is to the shell: the words are read both
+with the quotes gone and with the shell's own redirects taken out first, and both readings must
+find the plain form.
+
+Where that reading gives up. It follows at most 16 ways a shell may be, which four folder changes
+that may fail already pass, and the shared reader does not vouch for every text. The segments
+are then judged by the crude cut in the folders the text names, which knows the folder each `cd`
+names and the folder they all lead to but none that only some of them lead to, and which reads
+no patch. So what that cut cannot stand in for is refused, never passed (`gave_up`): a `git
+apply` or `patch` anywhere in the text, in every folder there is; and, when the reading that
+takes every `cd` for made could be made and only this one gave up, the whole command, in every
+folder there is and anywhere when it names a payload path.
+
+A patch typed into the command. `git apply` and `patch` fed a heredoc, a here string or the
+output of `echo` or `printf` are read only for the names the patch gives, never as a patch: the
+names after `+++` and `---`, and those in the headers git writes a file from with no such line
+(`diff --git`, `rename from`, `rename to`, `copy from`, `copy to`, a binary patch). A word after
+`Index:` or `***`, where `patch` also takes a name, counts only when it is a payload path: those
+two stand in ordinary text far more often than in a patch. An `echo` or `printf` counts when it
+is named by a path or written after the bare word `command` or `builtin` (not after `command -p`
+or `command --`), in a pipe and where it opens a process substitution (`<(`, and `=(` as zsh
+writes it). A name that goes on after the word with a letter, a digit, `_`, a dash or a dot
+(`echo-server`, `./printf-patch.sh`) is another command, and its output is not read as a typed
+patch, a function, an alias or a link of that name included (`echo-p(){ echo "$@"; }`), as under
+any other name; any other character ends the word (`echo$IFS`). A patch file named as the
+command's own input (`-`, `/dev/stdin`, a descriptor by its number, with any number of slashes)
+is no file.
+A name that is a payload path is judged as a write to it, and the patch as a write the gate
+cannot place in the folder it is applied in, so it is refused in a checkout at risk and let
+through in a builder's own worktree. A patch applied inside a payload folder (the folder `git
+apply --directory` names is read as that folder, with the option spelled in full or cut short the
+way git and `patch` take it, `--dir=payload`), and one whose names cannot be read (a value, an
+escape, no name at all, or a name holding a percent sign in a patch a `printf` may have written,
+which is a place `printf` fills in), are refused the same way. The headers are looked for at
+every place in the command, not only at the start of a line, since one `printf` may write
+several on a line. A `git apply` or `patch` that names no
+patch file and is fed by no heredoc, `echo` or `printf` of its own pipeline may stand in a group,
+a subshell, an `if` or a string a shell runs and take what that is fed; which heredoc or echo
+that is, is not followed, so the names are looked for in the whole command, and with none found
+the characters `<<` anywhere in the command, or a bare `echo` or `printf` with a bar after it,
+are taken for the patch. That `echo` or `printf` is one written first in the command or on a
+line, or straight after `;`, `&`, `|` or `(`, and its bar, which may be one of the two of a
+`||`, stands before the next `;`, `&` or line end. The `<<` is taken wherever it stands, in
+quotes and in arithmetic too, and so is a bar inside quotes. A `||` is no pipe, though, so one
+more test is made: the refusal stays only where a single bar is written somewhere after the
+place the letters `echo` or `printf` first stand in the command, or where the command holds
+`<(`, `>(` or `=(` anywhere. Those three are looked for as characters, so an array (`files=(a
+b)`) and the same characters inside quotes keep the refusal as a process substitution does. So
+`git diff main -- tests | git apply -R && echo ok || echo failed` is let through. So is a typed
+patch that reaches the patch command by a route those two tests do not look for, a file, a named
+pipe, a descriptor, a coprocess or a string for `eval` (`printf ... > f || exit 1; git apply <
+f`), where the gate reads no name from the command (with a payload name written plainly in it,
+the same command is refused, since the names are looked for in the whole command), exactly as
+with no `||` in the command: a patch written to a file and applied by the same
+command is left to the check after the call. The refusal also meets a command no patch is typed
+into: `git diff main -- tests
+| git apply -R && git commit -m "$(cat <<'EOF' ...)"` is refused in a checkout at risk, since
+the gate cannot tell the commit message from a patch. Its refusal claims only what was seen
+(`git apply or patch beside << in one command`, or `beside an echo or printf with a | after
+it`), says what the gate could not tell, and says what passes: the patch applied from a file, or
+that part left out of the command. Telling a piped patch from a typed one is a reading of its
+own and is not made. `--check`, `--stat` and `--dry-run` are not read, so those are refused too.
+A patch read from a file is in no word of the command and stays with the check after the call,
+and so does one read from the output of another command when neither stands in the command.
+
+The shared reader can now follow `pushd`, `popd` and `chdir` wherever it follows `cd`
+(`cd_target`, `stack_change`, `folder_change`, `changed`), but only for a caller that asks:
+`follow_stack(True)`. Unasked it follows `cd` alone, exactly as on main, so every other gate
+reads as it did. The shell does not make every one of the three that is written (`pushd -n`
+moves nothing, a `pushd` to a folder that is not there fails, bash has no `chdir`), and a gate
+that takes one answer from a reading that follows them places the next command in a folder the
+shell never entered: with the three followed for everyone, the gate for worktrees under a temp
+folder let through commands it refuses on main. Following them is for a caller that
+judges a command both ways and keeps the stricter answer, and this gate is the only one that
+asks. It asks twice, and sets the reader back to `cd` alone after each: for the second pass of
+the reading of folder changes above (`every_way`), and for a second pass over the script files a
+command runs. Every reading it had runs with `cd` alone, unchanged, so `chdir worktree; rm
+payload/x` from the primary checkout and a script file run after `pushd` are still judged in the
+session folder as on main. Giving the other gates both readings is a change of its own.
+
+The gate also tells the reader to follow `cd` alone before its first reading and asks it once
+more at the end, and whatever the reader raises at being told or asked, an exit or an interrupt
+too, or when the truth of its answer is taken, that costs the gate no reading it already has
+(`follow`). What no guard in the program can see is a reader that ends the process and raises
+nothing, or one that raises an exit where no guard is asked (as it loads, or in its reading of
+script files): the program ends with what it found unwritten. So the program writes a last line
+when it has run to its end, and the hook takes an answer only with that line and an exit code
+of 0. Without them the command is refused wherever it is typed and whatever it names, unless a
+hold covers the session (`refuse_no_verdict`), where main allows every command when its program
+ends with code 0 and nothing written. Not covered: a reader that writes that last line itself
+before it ends the process. That program is held in a shell variable (`READ_COMMAND_PY`) and
+python3 reads it from file descriptor 3, with standard input still carrying the command; it is
+never handed over as one argument. Linux refuses to start a program one of whose arguments, or
+one setting of whose environment, is over 131,071 bytes, and a Mac has no such limit, so a
+program past that size started on every Mac and on no Linux machine, where every command was
+then refused as one whose reading ended early. The gate's suite measures what python3 is really
+started with and fails, on a Mac too, when one argument or one setting is over 65,536 bytes.
+Descriptor 3 is a pipe that a `printf` of the shell writes the program into, never a here string
+or a here document: bash writes those to a temporary file before the command starts (in
+`/var/tmp` on the bash macOS ships, whatever `TMPDIR` says), so the gate would need room there for
+the whole program to read any command, and with room for small files only, which a disk passes
+through as it fills, it refused `ls`, a hold and the `rm` that frees the room, where main allowed
+them. The process that feeds the pipe is part of the pipeline, so one that fails or is ended
+early fails the reading, and a program that arrives cut short or not at all gives no last line.
+The lists the gate loops over are fed to their loops through no here document either: the
+destinations it judges, the question whether any of them needs its real path, the folders the
+note before a call is taken for, and the files that changed while a call ran. bash skips a loop
+whose here document it cannot make and goes on, so with room for small files only a list over
+that size was never judged and the call was allowed, with bash's own line the only word of it.
+Main has the same loops, but here a `find`'s folders are read as destinations, so a find over a
+few long paths beside a payload write made this gate's list too large where main's still fitted,
+and main refused what this gate allowed. Each loop now takes its lines from the list in the shell
+(`list_next`) and ends when none is left, which needs no file and no other process. The list is
+split into its lines once (`list_from`), on its newlines and on nothing else, with globbing off
+while it is split. A split drops an empty line, so a list that holds one is cut line by line
+instead (`list_cut`): each line off a block of 2,048 characters, the blocks off a part of 65,536
+and the parts off the list, never each line off the whole list, because bash reads a whole string
+to cut its first line off. The walk took three forms on 2026-11-30, each measured on the bash
+macOS ships. The plain cut, each line off the whole list, took 54 seconds under load to walk 2,000
+lines of 200 characters where a loop that reads them took a tenth of a second; with it the whole
+hook took 76 seconds on a `touch` of 2,000 names where main took 21, and the check after a call
+that made 500 files took 4.9 seconds where main took 0.8, with ten seconds allowed. The cut off
+blocks took about one second for the same lines, a quarter of a millisecond a line over the loop
+that reads, and that put the check after a call past its ten seconds a little sooner than main's
+own: by processor seconds at about 2,035 files changed by one call, against about 2,100. The split
+takes 0.07 processor seconds for those 2,000 lines, against 0.03 for the loop that reads them and
+0.94 for the cut off blocks. `test-payload-write-gate-list-walk.sh` holds the walk three ways: its
+lines against a loop that reads the same list, for names a shell could take for something else,
+in the C locale and in a UTF-8 one; what it makes bash handle, counted from bash's own trace so
+that the machine's load does not move it (no more than 6 characters for each character of a list,
+and growth no faster than the list's, where the cut off blocks handled 43 and grew faster); and
+its time, held to 300 times a loop that reads. What the split rests on is how an unquoted
+expansion treats the bytes the gate marks a line with. That is right on the bash macOS ships, the
+one this hook runs under on both Macs, and was run on no other, so those bytes stand in the
+suite's rows, where any other bash that runs the suite is held to them. The levers not pulled
+(L308): a `for` loop over the split lines in place of `list_next`, a hundredth of a second cheaper
+in 2,000 lines, which under `set -u` ends the hook on a list with no lines on the bash macOS
+ships; and a list that holds an empty line still pays for the cut off blocks. The one loop inside
+another, over the checkouts a call was noted for, still cuts each line off its whole list, which
+is one line a checkout.
+One here document is left on a command's path in the gate's own shell, the four fields of the
+tool call, which is as long as the folder's path and about fifty bytes more. Where bash cannot
+make even that, the working folder is left unset and the hook ends with code 1 on every call,
+which the settings file asks Claude Code to take as a refusal before a call (`onFailure: block`),
+on main and here alike. `lib/sync-clone.sh` still feeds two loops that way, for the names of the
+other sessions holding the watcher, which are words of a refusal and decide nothing; the here
+documents of `lib/push-scope.sh` are in functions this gate does not call. Each
+message the gate prints is a here document too, so with no room for it the first line of the
+message is said by `printf` in its place (`unwritten`), with why the rest is not.
+Every python3 the gate starts is started with `-I`, so python3 looks for modules neither in the
+folder the session stands in nor in the folders `PYTHONPATH` names. Without it an empty file
+there named for a module the gate loads was loaded in its stead: named `shlex.py`, the reading
+program ended early and every command was refused, a hold and a `cd` out of the folder among
+them; named `json.py`, the tool call could not be read and `rm -rf payload` typed in the
+checkout was allowed with nothing said, as on main. `lib/push-scope.sh` still starts its own
+python3 without `-I`, which the gate reaches for an ordinary tool call only on a machine with
+no jq.
+A reader with no such setting
+(none loaded, or one written before `follow_stack`, which an install holds when the gate arrives
+ahead of its reader) follows `cd` alone whatever it is asked, so there is nothing to find: its
+reading of git is kept, with the folder `git -C` names. Every pass that asks the reader what to
+follow is taken for a reading that failed, and the pass that follows `cd` alone in the reading
+of folder changes is one of them, since it asks too (`every_way`). So beside such a reader the
+gate has that reader's reading of git and the crude cut, and neither of its two readings of
+folder changes. Of 182 commands measured there it allows none that main refuses, and it refuses
+one harmless one that main allows, `cd payload && cd .. && rm tests/a.sh`, because the crude cut
+takes the first `cd` for where the delete lands. That one is not the whole cost: outside those
+182 it also refuses `cd payload/hooks && bash test-s.sh` typed in the checkout, which main
+allows, as a script file it could not read, because with no reading of the `cd` the file is
+looked for in the session folder. `bash payload/hooks/test-s.sh` is allowed there. A setting that is there and found left on, or that cannot be asked (the asking or the truth of
+its answer raises, an exit too, or looking the name up raises anything but that it is missing), means some reading
+may have placed a command in a folder the shell never entered: the whole command is refused in
+every checkout at risk, each in words of its own, beside whatever was found. A reader that
+cannot be asked cannot be asked about any command, so that refusal is of every command typed in
+the checkout, a hold and a pull among them, and its words say the way on is a hold taken outside
+the checkout or by hand. Two answers are not taken for a setting that cannot be asked: a setting
+that answers nothing is read as not left following, and a name that holds nothing as no setting.
+
 The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
 php, deno or bun script, a file run by its path whose first line names no shell, and a shell
 script too large for the shared reader); a shell script that reader takes is not counted. What
