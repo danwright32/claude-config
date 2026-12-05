@@ -31,10 +31,10 @@ is always in a command that names it).
 
 WHAT IS DATA. The arguments of an issue spool note, `bash ~/.claude/hooks/lib/issue-spool.sh note
 <folder> "<finding>" "<who>"`, are handed to a script that runs none of them, so a finding that
-quotes a worktree command places no worktree (claude-config#3952). Arguments of that call that are
-quoted whole are left out before the call is asked whether it names a worktree add or move. Every
-other command on the line is read as usual, and so is a substitution inside the note's double
-quotes, which the shell runs before the script starts.
+quotes a worktree command places no worktree (claude-config#3952). Such a call is not refused for
+the words inside its arguments quoted whole (data_calls). Every other command on the line is read
+as usual, and so is a substitution inside the note's double quotes, which the shell runs before
+the script starts.
 
 A REPOSITORY ALREADY IN A TEMP FOLDER loses nothing more by its worktree being there, so a worktree
 of one passes. The repository is the folder git names for `rev-parse --git-common-dir` from where the
@@ -269,20 +269,27 @@ def bash(s, cwd):
     return got
 
 
-def names_a_place(text, depth):
-    """Whether the text of a command whose string cannot be read names a worktree add or move.
+def data_calls(s):
+    """How many commands of each text, among the line's own, are a declared data call (DATA_CALLS)
+    that names no worktree add or move outside its quoted arguments, by the reading the reader is
+    giving now. The script of such a call runs none of its arguments, so the words inside one
+    quoted whole place no worktree.
 
-    A declared data call (DATA_CALLS) is judged with every argument quoted whole left out, since
-    its script runs none of them. Only as a command of the line itself, never inside a string
-    handed to a shell, where the quotes it shows are not the ones the outer shell reads. And only
-    in the shape lib/shell-words.py data_blanked reads in full, plain words and closed quotes: a $
-    or a backtick inside double quotes is run by the shell before the script starts, so a call
-    holding one is judged on all its words."""
-    if depth == 0:
-        shown = sw.data_blanked(text, DATA_CALLS, os.path.expanduser("~"))
-        if shown is not None:
-            text = shown
-    return bool(PLACES.search(text))
+    Which calls these are is lib/shell-words.py data_call_spans', the reading
+    check-wrapped-commands.sh makes of the same call: a pipeline of the line itself, never inside
+    a subshell or a string handed to a shell, read in full as plain words and closed quotes, piped
+    into nothing that could run what the script prints. A $ or a backtick inside double quotes is
+    run by the shell before the script starts, so a call holding one is none of these.
+
+    A reader without data_call_spans, which a sync can leave beside this file for a while, names
+    no call: every command is then judged on all its words, which refuses more and never less."""
+    spans_of = getattr(sw, "data_call_spans", None)
+    if not callable(spans_of):
+        return {}
+    found = {}
+    for start, _end, first_end in spans_of(s, DATA_CALLS, os.path.expanduser("~"), PLACES) or ():
+        found[s[start:first_end]] = found.get(s[start:first_end], 0) + 1
+    return found
 
 
 def _read(s, cwd):
@@ -293,10 +300,15 @@ def _read(s, cwd):
         raise Unread("the shell reader could not read it (%s)" % e)
     if crude and PLACES.search(s):
         raise Unread("only a crude cut can read it (a quote that never closes, or the like)")
+    data = data_calls(s)
     for d, text, wrap, rest, _assigns, _field, depth in records:
         why = wrap.partition("\x1d")[2]
-        if why and names_a_place(text, depth):
-            raise Unread("it hands a string to a shell that cannot be read: %s" % why)
+        if why and PLACES.search(text):
+            # Each declared data call excuses one command of its text, so the same words run a
+            # second time in any other shape are still refused.
+            if depth or not data.get(text):
+                raise Unread("it hands a string to a shell that cannot be read: %s" % why)
+            data[text] -= 1
         # The words git gets: a redirection among them is no word, so the path is never one (#3322).
         words = sw.tool_words(rest)
         reading = sw.git_read(words)

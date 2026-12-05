@@ -243,6 +243,14 @@ unread_refused "#3952: another script file handed the same words" 'bash ./notes.
 unread_refused "#3952: a note inside a string handed to a shell" "bash -c '$NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\"'"
 unread_refused "#3952: a note with a variable set in front" "WHO=me $NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\""
 unread_refused "#3952: a note with its output sent to a file" "$NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" >/dev/null"
+# The call is the whole pipeline it stands in: what the helper prints may go to grep, head, tail or
+# cut, which only read it, and never to a program that could run it.
+allowed "#3952: a note with its output searched" "$NOTE \"the gate refused git worktree add /tmp/x -b y\" \"a reviewer\" 2>&1 | grep -c 'worktree add'"
+unread_refused "#3952: a note piped into bash" "$NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" | bash"
+unread_refused "#3952: a note piped into sh" "$NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" | sh"
+unread_refused "#3952: the same note twice, once piped into a shell" "$NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" | tail -1; $NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" | bash"
+unread_refused "#3952: a note inside a subshell" "( $NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\" )"
+unread_refused "#3952: a note on a line that sets BASH_ENV" "export BASH_ENV=./env.sh; $NOTE \"git worktree add /tmp/x -b y\" \"a reviewer\""
 # The reading of the helper that makes its arguments data is recorded where the wrapped commands
 # guard declares it. Dropped there, the call must stop being set aside here too.
 DECLARED_HERE="$(python3 -c '
@@ -259,6 +267,50 @@ if grep -qxF "  \"$DECLARED_HERE\"" "$DIR/check-wrapped-commands.sh" 2>/dev/null
   check "#3952: the call set aside is one the wrapped commands guard declares as data" ok
 else
   check "#3952: the call set aside is one the wrapped commands guard declares as data" "'$DECLARED_HERE' is not among DATA_ARGUMENT_SCRIPTS in check-wrapped-commands.sh"
+fi
+# A sync can leave the gate's reader newer than the shared reader beside it. Beside one that cannot
+# say which calls are data, the gate judges every command on all its words: nothing more is let
+# through, and no other worktree command is refused for it.
+OLDER="$WORK/older-reader"; mkdir -p "$OLDER"
+cp "$GATE" "$OLDER/temp-worktree-gate.sh"
+cp -R "$DIR/lib" "$OLDER/lib"
+printf '\ndel data_call_spans\n' >> "$OLDER/lib/shell-words.py"
+run_older() { # run_older <command>
+  local errf; errf="$(mktemp "$WORK/err.XXXXXXXX")"
+  OUT="$(bash_payload "$1" | PATH="$WORK/bin:$PATH" bash "$OLDER/temp-worktree-gate.sh" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+if python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+sw = importlib.util.module_from_spec(spec); sys.dont_write_bytecode = True; spec.loader.exec_module(sw)
+sys.exit(0 if not hasattr(sw, "data_call_spans") and hasattr(sw, "data_blanked") else 1)
+' "$OLDER/lib/shell-words.py" 2>/dev/null; then
+  check "#3952: the stand in for an older reader lacks only the new function" ok
+else
+  check "#3952: the stand in for an older reader lacks only the new function" "it still has data_call_spans, or does not load"
+fi
+run_older "$NOTE \"the gate refused git worktree add /tmp/x -b y\" \"a reviewer\""
+case "$RC:$ERR" in
+  "2:REFUSED (temp-worktree-gate.sh):"*"cannot be read: it runs the script file"*) check "#3952: beside an older reader a note quoting a worktree add is refused as before" ok ;;
+  *) check "#3952: beside an older reader a note quoting a worktree add is refused as before" "exit $RC, stderr: ${ERR:0:400}" ;;
+esac
+run_older "$NOTE \"x\" \"y\"; git worktree add /tmp/x -b y"
+case "$RC:$ERR" in
+  "2:REFUSED (temp-worktree-gate.sh):"*"$SUGGEST_X"*) check "#3952: beside an older reader a real worktree add is refused by its path" ok ;;
+  *) check "#3952: beside an older reader a real worktree add is refused by its path" "exit $RC, stderr: ${ERR:0:400}" ;;
+esac
+run_older 'git worktree add .claude/worktrees/fix-2528 -b fix/2528 origin/main'
+if [ "$RC" -eq 0 ] && [ -z "$ERR" ]; then
+  check "#3952: beside an older reader a worktree in the repository goes through" ok
+else
+  check "#3952: beside an older reader a worktree in the repository goes through" "exit $RC, stderr: ${ERR:0:400}"
+fi
+run_older "bash ./notes.sh \"x\"; git worktree add .claude/worktrees/fix-2528 -b fix/2528"
+if [ "$RC" -eq 0 ] && [ -z "$ERR" ]; then
+  check "#3952: beside an older reader a script file beside a worktree in the repository goes through" ok
+else
+  check "#3952: beside an older reader a script file beside a worktree in the repository goes through" "exit $RC, stderr: ${ERR:0:400}"
 fi
 
 # ---------------------------------------------------------------------------------------------
