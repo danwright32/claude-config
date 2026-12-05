@@ -9265,9 +9265,9 @@ due, and records only his own choice.
   own pass ended as merged or its own pull request merged ("Every route a builder starts under"
   above). gh is asked at a session start in that repository and, off the
   turn end's own path, no more than once in ten minutes for a question and three questions at a
-  time; a start that asked counts toward the ten minutes. A patch on no branch, or one whose
-  branch never gets a pull request, never comes due by itself: it is listed as waiting at every
-  start, and the session can still ask its question so Dan can settle it.
+  time; a start that asked counts toward the ten minutes. A patch the main session made on no
+  branch never comes due by itself: it is listed as waiting at every start, and the session can
+  still ask its question so Dan can settle it.
 - **A checkout with no GitHub remote is said once.** A failure to ask gh is placed before it is
   said. It is permanent where gh's own first words say the checkout has no remote it can ask
   about ("no git remotes found", or "none of the git remotes configured for this repository
@@ -9674,6 +9674,13 @@ edits as little as it can of anybody else's.
   `logged` a line of another file, `readRecords` reads one back, and `failed` keeps and says the
   mod's own failure. A new kind of line needs no change there. A new file or a change to what
   every line carries does, and so does a new format version.
+- **`hooks/step.ts` is the only way a hook says its own failure (#4344).** A step that can fail
+  is run by `step`, which hands back its value or the line it said, and never throws; a failure
+  found without a throw is said by `fault`. Only step.ts and records.ts call `failed`, and
+  `tests/test-bigger-is-better-steps.sh` fails on any other file that does.
+- **`hooks/programs.ts` is the only way to start a program (#4344).** A new git or gh call goes
+  through step.ts's `ran`, never the engine's process call, and
+  `tests/test-bigger-is-better-programs.sh` fails on one that does not.
 - **`hooks/feature.ts`** holds the names the mod is said by and what a feature's function is
   handed. **`types/index.d.ts`** holds the state the mod keeps, one key to a line.
 - **The test helpers take new cases by adding.** `tests/world.ts` gets a new stand in or a new
@@ -10014,6 +10021,80 @@ installed on both Macs. What is live after this part:
   against a named list (the two version offer, owner #4364; each picker not moved yet with the
   issue that moves it), and fails on a line not listed, a listed one gone, and any write of
   format 4 or of the record beside a result.
+
+### One step helper and one program runner (#4344, with #4407's deeper fix), built 2026-12-04
+
+Dan picked "Bigger: one shared step (Recommended)" for #4344 and "Bigger, built with #4344
+(Recommended)" for #4407, both on 2026-12-04. Before it, each hook caught its own failures its own
+way: gh that could not be started ended the judging of a Bash call, one checkout whose reading
+failed ended the readings of the others, a turn end that failed said nothing, a merge was sized
+from a reading taken before it ran, and a merge behind a folder mod-kit could not follow was read
+in the session's folder.
+
+- **`hooks/step.ts`.** `step($, doing, so, work)` runs one step and hands back its value, or the
+  line it said for the failure and the failure itself. It never throws, so the step after it
+  runs. `fault` says a failure found without a throw (a reading that came back with a part it
+  could not read, a hook cut short). `so` may be a function, read once the step has failed, for a
+  step whose work undoes part of itself before it throws (a cover, a release, a result): the undo
+  runs first and the line names what it left. Every hook runs its steps through it, and
+  `tests/test-bigger-is-better-steps.sh` scans every file under the mod's `hooks/` with none
+  exempt.
+- **What the step scan holds, and what it cannot.** It fails on a call or import of `failed`
+  outside step.ts and records.ts, and on a catch that hands its error to `fault`, or to `step` on
+  the same line. It cannot see a catch that says nothing at all: the route a failure is said by is
+  held, not that every failure is said.
+- **`hooks/programs.ts`.** `started` is the one call of the engine's process call. A folder that
+  is gone is never started in: given a folder to fall back to, the program runs there, and
+  step.ts's `ran` logs `folder-gone` once a session for that folder; with none it throws
+  `FolderGone`, said once a session for that folder and kept in `errors.jsonl` each time. The
+  read of a pull request around a merge falls back to the main working tree of the checkout the
+  merge ran in, so a worktree removed by the merge is still sized, but only where the pull
+  request is named: by the merge command's own word for it, or else by the number the reading
+  before the merge found. gh naming no pull request answers for the branch of the folder it runs
+  in, and the main working tree is on another branch, so a merge named by neither whose folder
+  is gone is not sized and that is said at the merge. A second reading that answers for another
+  number than the first is not sized either, and is said. The watcher's own read of a
+  merge it waits on keeps #4415's way: run from `/` with `--repo`. A program the engine cannot start by name is looked for the way the
+  Bash tool finds one, in the PATH of the newest shell snapshot under `~/.claude/shell-snapshots`,
+  and started by that path for the rest of the session (`programsFound` in `$.state`, kept with
+  the session's id, as the folders logged gone are, so a later session looks again). Where that
+  finds none either, the failure names both. Where the kept path cannot be read or written, the
+  program is still looked for and run, and `ran` says the failure to keep it as the guard's own:
+  the path is only a saved lookup, and a reading ended there would leave the guard holding
+  nothing it reads by.
+- **What each fallback gets wrong.** The program found from the snapshot is the real one, never
+  the work names wrapper the Bash tool puts first on its PATH (`hooks/bin/gh`); the guard only
+  reads (`gh pr view`, `gh pr list`, `gh auth token`), which the wrapper does not judge. The pull
+  request read by its name in the main working tree in place of a worktree that is gone answers
+  for the same repository, unless that main working tree's gh default repository was set to
+  another one by hand, which the mod cannot see. A merge naming no pull request, for a job with
+  no bigger pick (so read by nobody before it ran), in a worktree gone when it returns, is left
+  unsized. No git question about a working tree's own files falls back.
+- **Where gh is found.** Every kind of session that could be started on the work MacBook had the
+  real gh on the PATH the engine was started with; a session the desktop app starts could not be
+  ([where gh was found](#what-was-measured-of-where-gh-is-found)).
+- **The merge is sized only once GitHub says it merged.** The pull request is read again after
+  the command has returned, and a state other than `MERGED` is logged as `merge-unsized` and not
+  sized. A merge whose folder mod-kit cannot follow is logged `merge-unread` with why
+  `unfollowed-folder`, never read in the session's folder.
+- **A command in a folder mod-kit cannot follow is read in no checkout.** Where such a command
+  may have changed a file, or is a git command that can change the working tree and names no
+  absolute folder, no folder stands in for its own: the call is logged `unjudged` with why
+  `unfollowed-folder` and the count of such commands, and that is said once a call. A write of
+  the whole call that mod-kit names no folder for is still read in the session's folder, since
+  mod-kit leaves the folder out there both for a write that has none and for one behind a cd it
+  could not follow.
+
+### What was measured of where gh is found
+
+Measured on Claude Code 2.1.337, the version installed on the work MacBook (at 2:35 PM ET on
+2026-12-04) when the processes were read, at about 5:12 PM ET that day. Each session read was
+started under whichever version was current when it began, which was not recorded. Only reads
+were made: each running claude process's own environment (`ps -E`) and the plists of the launchd
+jobs. A session started from a terminal and a background session started from one both had
+`/opt/homebrew/bin`, where gh is, on the PATH the engine was started with, and so did every
+launchd job's plist. The desktop app is not installed on that Mac, so a session it starts was not
+measured; launchd's own PATH for an app is unset, which macOS reads as one with no gh on it.
 
 ## Not design decisions
 
