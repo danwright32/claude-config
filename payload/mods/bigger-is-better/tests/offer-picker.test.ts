@@ -164,7 +164,8 @@ test('D14: a picker whose row of names would still be in the window is taken at 
   expect(fault).toContain('its picker would not reach Dan as written')
   expect(fault).toContain('16 rows')
   expect(fault).toContain('up to 15')
-  expect(fault).toContain('"bigger.removes" (3 rows)')
+  // The Takes away row is there only for the bigger version's three entries, so it is counted with the rule it adds.
+  expect(fault).toContain('"bigger.removes" (4 rows, with the rule its row adds)')
   expect(fault).toContain('"asked.risk" (2 rows)')
   expect(fault).toContain('"bigger.risk" (3 rows)')
   expect(fault).not.toContain('"asked.recurringCost"')

@@ -170,7 +170,17 @@ export const OFFER_DESCRIPTION =
 // of its texts would reach Dan as written on the screen of the day. A phase that tightens a rule
 // adds a format, as docs/mods-design.md ("How a later part is added") lists, and leaves the module
 // of a format already stored as it is.
-const read = (input: unknown) => readOffer3(input, text => shownFault(text))
+const read = (input: unknown): ReturnType<typeof readOffer3> => {
+  const r = readOffer3(input, text => shownFault(text))
+  if (r.offer === undefined || !('bigger' in r.offer) || r.offer.now !== undefined) return r
+  // A version's change is its change from the figure both start from, so a new offer gives one only
+  // beside that figure. The format's own reader takes one alone, and an offer stored that way is
+  // still read by it.
+  const { asked, bigger } = r.offer
+  const alone = [...(asked.change !== undefined ? ['asked'] : []), ...(bigger.change !== undefined ? ['bigger'] : [])]
+  if (!alone.length) return r
+  return { problems: alone.map(v => `"${v}.change" is given and "now" is not: a version's change is its change from the figure both versions start from, so give "now" or leave the change out`) }
+}
 
 const refusal = (problems: readonly string[]): string =>
   `The bigger is better guard refused this offer: ${problems.join('; ')}. Nothing was stored. Put ${problems.length === 1 ? 'that' : 'each of those'} right and send the whole offer again.`
@@ -248,7 +258,9 @@ const twoAnswers = (offer: Two): { chose: 'asked' | 'bigger' | 'explain'; label:
 ]
 
 type TableCell = { path: string; cell: Cell }
-type TableRow = { label: string; labelPath?: string; asked: TableCell; bigger: TableCell }
+type TableRow = { label: string; labelPath?: string; only?: string; asked: TableCell; bigger: TableCell }
+// The one field a row is there for, where only one version has anything to put in it.
+const onlyFor = (asked: boolean, bigger: boolean, field: string): { only?: string } => (asked === bigger ? {} : { only: `${asked ? 'asked' : 'bigger'}.${field}` })
 
 // What stands in a version's cell of the Deletes row when only the other version deletes a file.
 const DELETES_NOTHING = 'no file'
@@ -274,8 +286,12 @@ const tableOf = (offer: Two): TableRow[] => {
   const now = explainable(offer) ? offer.now : undefined
   const result = (text: string, change: string | undefined): Cell => (change === undefined ? text : [text, change])
   return [
-    ...(asked.removes.length || bigger.removes.length ? [{ label: 'Takes away', asked: takes('asked', asked), bigger: takes('bigger', bigger) }] : []),
-    ...(pathsOf(asked).length || pathsOf(bigger).length ? [{ label: 'Deletes', asked: deletes('asked', asked), bigger: deletes('bigger', bigger) }] : []),
+    ...(asked.removes.length || bigger.removes.length
+      ? [{ label: 'Takes away', ...onlyFor(asked.removes.length > 0, bigger.removes.length > 0, 'removes'), asked: takes('asked', asked), bigger: takes('bigger', bigger) }]
+      : []),
+    ...(pathsOf(asked).length || pathsOf(bigger).length
+      ? [{ label: 'Deletes', ...onlyFor(pathsOf(asked).length > 0, pathsOf(bigger).length > 0, 'removesPaths'), asked: deletes('asked', asked), bigger: deletes('bigger', bigger) }]
+      : []),
     { label: 'Risk', asked: { path: 'asked.risk', cell: asked.risk }, bigger: { path: 'bigger.risk', cell: bigger.risk } },
     { label: 'Recurring cost', asked: { path: 'asked.recurringCost', cell: asked.recurringCost }, bigger: { path: 'bigger.recurringCost', cell: bigger.recurringCost } },
     {
@@ -358,23 +374,25 @@ const NOT_STORED = 'Nothing was stored. Send the whole offer again.'
 
 // Why the table of two versions is too tall, or undefined when it is not: the row that names the
 // two versions is its first, and a table Dan reads without those names is two columns of facts he
-// cannot tell apart. Every field that takes more than a row is named with its rows.
+// cannot tell apart. Every field that takes more than a row is named with its rows. A field its
+// row is there only for is named with all it adds to the table, the row and the rule over it,
+// which is what the other fields must give back for the table to fit.
 const tableTooTall = (offer: Two, picker: Picker): string | undefined => {
   const rows = pickerRows(picker)
   if (rows.hidden <= ROWS_ABOVE_QUESTION) return undefined
   const most = rows.question - (rows.hidden - ROWS_ABOVE_QUESTION)
   const long = tableOf(offer).flatMap(r => {
     const took = versionRowRows({ label: r.label, asked: r.asked.cell, bigger: r.bigger.cell })
-    const cells = [
+    const cells: { path: string; rows: number; rule?: boolean }[] = [
       { path: r.asked.path, rows: took.asked },
       { path: r.bigger.path, rows: took.bigger },
       // A label is named only where it is what makes its row tall.
       ...(r.labelPath !== undefined && took.label > Math.max(took.asked, took.bigger, 2) ? [{ path: r.labelPath, rows: took.label }] : []),
     ]
-    return cells.filter(c => c.rows > 1)
+    return cells.filter(c => c.rows > 1).map(c => (c.path === r.only ? { path: c.path, rows: Math.max(took.label, took.asked, took.bigger) + 1, rule: true } : c))
   })
   const reason = rowsAt(recommendLine(NAMES[offer.recommended], offer.reason))
-  const named = [...long, ...(reason > 1 ? [{ path: 'reason', rows: reason }] : [])].map(c => `"${c.path}" (${c.rows} rows)`)
+  const named = [...long, ...(reason > 1 ? [{ path: 'reason', rows: reason }] : [])].map(c => `"${c.path}" (${c.rows} rows${c.rule ? ', with the rule its row adds' : ''})`)
   const shorten = named.length ? ` These take more than one row: ${named.join(', ')}. Shorten some of them.` : ''
   return `${NOT_AS_WRITTEN} Its table and recommendation take ${rows.question} rows, and the row that names the two versions stays in a window of ${WINDOW_ROWS} rows only up to ${most}.${shorten} ${NOT_STORED}`
 }

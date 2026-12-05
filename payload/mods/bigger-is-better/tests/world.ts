@@ -308,18 +308,18 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     }
     // A read of one page, answered as the script answers: with the exit the call names where no
     // page is at that path, with the exit it names for a file of as many bytes as the most it
-    // reads, and otherwise with the page as it stands. A print longer than the engine keeps comes
-    // back cut and marked, as the engine hands it over.
+    // reads, and otherwise with the page as it stands. The read must name a most under what the
+    // engine keeps of a print, so no page it answers with can come back cut.
     if (argv[0] === '/bin/sh' && argv[2] === PAGE_READ_SCRIPT) {
       if (argv[5] !== String(PAGE_ABSENT)) throw new Error(`a page read that names no exit for a page not there: ${argv.join(' ')}`)
       const reads = Number(argv[6])
       if (!/^[1-9][0-9]*$/.test(argv[6] ?? '') || argv[7] !== String(PAGE_OVER)) throw new Error(`a page read that names no most to read, or no exit for a file over it: ${argv.join(' ')}`)
+      if (reads > ENGINE_KEEPS) throw new Error(`a page read of up to ${reads} bytes, more than the ${ENGINE_KEEPS} the engine keeps of a print: ${argv.join(' ')}`)
       if (ctl.recordsUnread) return answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' })
       const page = pages[argv[4] as string]
       if (page === undefined) return answer({ exitCode: PAGE_ABSENT, stdout: '', stderr: '' })
       const bytes = utf8.encode(page).length
       if (bytes >= reads) return answer({ exitCode: PAGE_OVER, stdout: '', stderr: '' })
-      if (bytes > ENGINE_KEEPS) return { value: { ...ok(page.slice(0, ENGINE_KEEPS)), isStdoutTruncated: true, isStderrTruncated: false } } as never
       return answer(ok(page))
     }
     // A read of one record file, answered with what the world has appended to it.
