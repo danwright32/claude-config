@@ -117,7 +117,7 @@ export type Ahead = {
   storeGet?: (e: StoreAsk) => unknown
   storeSet?: (e: StoreAsk) => unknown
   storeDelete?: (e: StoreAsk) => unknown
-  run?: (argv: string[]) => unknown
+  run?: (argv: string[], cwd?: string) => unknown
 }
 
 export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) => {
@@ -161,6 +161,9 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     // One read of the mod's state answered late: the nth read of `key` from now (1 is the next) gets
     // what the state held when it was asked, and gets it only once `until` resolves.
     stateLate?: { key: string; nth: number; until: Promise<void> }
+    // The next write of the mod's state at `key` kept as `change` makes it, as a store written by an
+    // earlier build of the mod would hold it.
+    stateWritten?: { key: string; change: (value: unknown) => unknown }
     // What a hook beneath the mod answers a turn's end with, as another mod's hold would.
     stopBlock?: string
     // The record files failing every read.
@@ -204,7 +207,13 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     return { value: { tool: `mcp__bigger-is-better__${x.name}` } } as never
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
-  on('state.set', ($, e, next) => (ctl.stateFails ? ({ deny: 'the state could not be kept' } as never) : next(e)))
+  on('state.set', ($, e, next) => {
+    if (ctl.stateFails) return { deny: 'the state could not be kept' } as never
+    const rewrite = ctl.stateWritten
+    if (rewrite === undefined || rewrite.key !== e.key) return next(e)
+    ctl.stateWritten = undefined
+    return next({ ...e, value: rewrite.change(e.value) } as never)
+  })
   on('state.get', async ($, e, next) => {
     if (ctl.stateUnread?.includes(e.key)) return { deny: 'the state could not be read' } as never
     const late = ctl.stateLate
@@ -235,7 +244,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   on('process.run', async ($, e) => {
     const argv = e.argv.map(String)
     const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
-    const first = ahead.run?.(argv)
+    const first = ahead.run?.(argv, e.init?.cwd)
     if (first !== undefined) return first as never
     if (argv[0] === '__modkit') {
       const input = JSON.parse(argv[2] as string) as Record<string, unknown>
@@ -452,7 +461,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // The text of the mod's exempt pairings file, where it is not the empty list, and the file failing to be read with these words.
     pairings?: string
     pairingsFails?: string
+    // Folders removed from disk: a program started in one fails to start, as the engine's spawn
+    // does, and the engine answers that each is not there.
+    gone?: string[]
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
+  const isGone = (path: string) => (tctl.gone ?? []).some(g => path === g || path.startsWith(`${g}/`))
   // Each path the exempt pairings file was read at, in order.
   const pairingReads: string[] = []
   // Each blocked card the mod asked mod-kit to draw, as it was asked.
@@ -496,6 +509,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const ok = (stdout: string): Run => ({ exitCode: 0, stdout, stderr: '' })
   const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
 
+  // A checkout is there until a test removes it, and so is the root folder; nothing else is.
+  on('fs.exists', ($, e) => ({ value: !isGone(e.path) && (e.path === '/' || rootOf(e.path) !== undefined) }) as never)
   on('fs.read', ($, e) => {
     if (e.path.endsWith('/pairings.json')) {
       pairingReads.push(e.path)
@@ -574,7 +589,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     delete versions[e.key]
     return { value: { isDeleted: true, version: 0 } }
   }
-  const run = (argv: string[]) => {
+  const run = (argv: string[], cwd?: string) => {
+    // A hook that throws is skipped, so the run is refused here, which rejects it as a start that failed does.
+    if (cwd !== undefined && isGone(cwd)) return { deny: `ENOENT: no such file or directory, posix_spawn '${argv[0]}'` } as never
     if (argv[0] === '__modkit' && !['screen', 'typedAnswer'].includes(argv[1] as string)) {
       const what = argv[1] as string
       const input = JSON.parse(argv[2] as string) as Asked

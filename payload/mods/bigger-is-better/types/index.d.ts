@@ -15,9 +15,15 @@ export type BiggerIsBetterSubjects = Record<
 /**
  * What the watcher has logged this session, so a line is written once: the would have held lines
  * (`held`), the files judged in each subject (`seen`), and the pull requests found open after their
- * merge command, to ask about again (`waiting`).
+ * merge command, to ask about again (`waiting`). A merge waited on keeps its repository as
+ * owner/name (`repo`) and the main working tree its passes are kept under (`main`), so it can be read
+ * once its own folder is gone; an entry kept without them is still read.
  */
-export type BiggerIsBetterWatch = { held: string[]; seen: Record<string, string[]>; waiting: { root: string; args: string[]; pr: string; next: number; until: number }[] }
+export type BiggerIsBetterWatch = {
+  held: string[]
+  seen: Record<string, string[]>
+  waiting: { root: string; args: string[]; pr: string; next: number; until: number; repo?: string; main?: string }[]
+}
 /**
  * What the owed feature keeps for its session: the questions a turn end was held for in the chain
  * of turn ends now running (`held`), and when GitHub was last asked about each urgent patch not yet

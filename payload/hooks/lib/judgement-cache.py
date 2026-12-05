@@ -97,6 +97,8 @@ MODULES = {
     "ast": "proxied", "bisect": "pure", "fnmatch": "pure", "functools": "pure", "json": "pure", "re": "pure",
     "shlex": "pure", "signal": "pure", "sys": "pure", "time": "pure", "warnings": "pure", "zlib": "pure",
     "faulthandler": "pure", "hashlib": "pure", "tomllib": "pure", "atexit": "pure",
+    # Only gc.disable() at the gate's start, which touches no file.
+    "gc": "pure",
     # generate_tokens over text in memory; tokenize.open would read a file, through the builtin open,
     # which the audit hook sees.
     "tokenize": "pure",

@@ -888,6 +888,125 @@ test("the bigger is better guard's picker naming no issue asks nothing of the re
   expect(w.edits.map(x => `${x.repo}#${x.issue}`)).toEqual(['o/r#7'])
 })
 
+// #4375: a question the bigger is better guard owes Dan, asked under its owed source, is recorded
+// by the guard alone. Nothing of it goes onto an issue it names: no pick, no words he typed in
+// place of picking, and no open item for /sleep to ask in other words. He and the session are told.
+// Each case asks the same words under another source too, where they are written, so a world that
+// writes nothing at all cannot pass it.
+const OWED = { source: 'bigger-is-better-owed:q1' }
+const OWED_QUESTION = 'Bug fix jobs for a background job have been exempt since 2026-12-01 (issue #12).\nSwitch it back, so these jobs get an offer of two versions again?'
+const owedSaid = (issues: string) => `Picker manners did not add this question to ${issues} Open questions: a question the bigger is better guard asks is recorded by the guard alone, and nothing of it is written onto an issue.`
+const OWED_TOLD = " The dialog's result is as it came back; only the note on that issue is left out."
+
+test('words Dan typed at a question the bigger is better guard owes are written onto no issue it names, and he and the session are told (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'not sure what this is asking', { 12: SECTION })
+  const r = await askWith($ as never, OWED_QUESTION, OWED)
+  expect(r.result?.answers).toEqual({ [OWED_QUESTION]: 'not sure what this is asking' })
+  await w.settle()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[12]).toBe(SECTION)
+  expect(w.repoAsked).toBe(0)
+  expect(w.logs).toEqual([owedSaid("issue #12's")])
+  expect(context(r)).toBe(`${owedSaid("issue #12's")}${OWED_TOLD}`)
+  await askWith($ as never, OWED_QUESTION, { source: 'next-issue' })
+  await w.settle()
+  expect(w.edits.length).toBe(1)
+  expect(w.edits[0]?.body).toContain('(answered 1969-12-31 ET: not sure what this is asking)')
+})
+
+test('an answer Dan picked at a question the bigger is better guard owes is written onto no issue it names (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'Switch it back', { 12: SECTION })
+  const r = await askWith($ as never, OWED_QUESTION, OWED)
+  expect(r.result?.answers).toEqual({ [OWED_QUESTION]: 'Switch it back' })
+  await w.settle()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[12]).toBe(SECTION)
+  expect(w.logs).toEqual([owedSaid("issue #12's")])
+  await askWith($ as never, OWED_QUESTION)
+  await w.settle()
+  expect(w.edits.length).toBe(1)
+  expect(w.edits[0]?.body).toContain('(answered 1969-12-31 ET: Switch it back)')
+})
+
+test('a question the bigger is better guard owes that Dan left unanswered adds no open item to an issue it names (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, null, { 12: SECTION })
+  const r = await askWith($ as never, OWED_QUESTION, OWED)
+  await w.settle()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[12]).toBe(SECTION)
+  expect(w.logs).toEqual([owedSaid("issue #12's")])
+  expect(context(r)).toBe(`${owedSaid("issue #12's")}${OWED_TOLD}`)
+  // A dialog that closed while he was away is no answer either, whatever it closed on.
+  w.answer = 'Switch it back'
+  w.away = true
+  await askWith($ as never, OWED_QUESTION, OWED)
+  await w.settle()
+  expect(w.edits).toEqual([])
+  w.answer = null
+  w.away = false
+  await askWith($ as never, OWED_QUESTION)
+  await w.settle()
+  expect(w.edits.length).toBe(1)
+  expect(w.edits[0]?.body).toContain('- [ ] ')
+  expect(w.edits[0]?.body).toContain('(choices: 1 day / 7 days)')
+})
+
+test('typed words that name another issue, in the question or in the answer, write nothing there under the owed source (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'see x/y#30 first', { 9: SECTION, 12: SECTION, 30: SECTION })
+  // The next asking of a question shows what he typed the time before, so his words stand in the question too.
+  const asked = `${OWED_QUESTION.split('\n')[0]}\nYou typed: is this the same as o/r#9?\nSwitch it back, so these jobs get an offer of two versions again?`
+  const r = await askWith($ as never, asked, OWED)
+  expect(r.result?.answers).toEqual({ [asked]: 'see x/y#30 first' })
+  await w.settle()
+  expect(w.edits).toEqual([])
+  expect([w.bodies[9], w.bodies[12], w.bodies[30]]).toEqual([SECTION, SECTION, SECTION])
+  expect(w.logs).toEqual([owedSaid("o/r#9's, issue #12's")])
+  await askWith($ as never, asked, { source: 'next-issue' })
+  await w.settle()
+  expect(w.edits.map(x => `${x.repo}#${x.issue}`).sort()).toEqual(['o/r#12', 'o/r#9'])
+})
+
+test('a question the bigger is better guard owes that names no issue asks nothing of the repository and says nothing (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'Keep it', { 12: SECTION })
+  const r = await askWith($ as never, 'The bigger version came in short of what it promised. Keep it, keep going, or roll it back?', OWED)
+  expect(r.result?.answers).toEqual({ 'The bigger version came in short of what it promised. Keep it, keep going, or roll it back?': 'Keep it' })
+  await w.settle()
+  expect(w.repoAsked).toBe(0)
+  expect(w.edits).toEqual([])
+  expect(w.logs).toEqual([])
+  expect(context(r)).toBe('')
+})
+
+test('a question under the owed source naming an issue is still refused where Dan could not read it whole, in words that claim no write (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'Yes', { 7: SECTION })
+  const fits = await askWith($ as never, tallPicker(20, 1, 1), OWED)
+  expect(fits.deny).toBeUndefined()
+  const r = await askWith($ as never, tallPicker(21, 1, 1), OWED)
+  expect(r.deny).toContain('it takes 21 rows in a window 76 columns wide, and text is asked only up to 20 rows')
+  expect(r.deny).toContain('so nothing was asked and nothing is recorded')
+  expect(r.deny).not.toContain('is written onto')
+  expect(r.result).toBeUndefined()
+  // The owed source earns no row past 20, whatever its lines begin with.
+  const basis = await askWith($ as never, tallPicker(21, 2, 1), OWED)
+  expect(basis.deny).toContain('text is asked only up to 20 rows')
+  const other = await askWith($ as never, tallPicker(21, 1, 1), { source: 'next-issue' })
+  expect(other.deny).toContain('is written onto')
+  await w.settle()
+  expect(w.edits).toEqual([])
+})
+
+test('a source that only looks like the owed one is any other picker, written onto its issue as before (#4375)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, 'Switch it back', { 12: SECTION })
+  for (const source of ['bigger-is-better-owed', 'xbigger-is-better-owed:q1', 'Bigger-Is-Better-Owed:q1']) {
+    w.bodies[12] = SECTION
+    const r = await askWith($ as never, OWED_QUESTION, { source })
+    await w.settle()
+    expect(context(r)).toBe('')
+  }
+  expect(w.edits.length).toBe(3)
+  expect(w.logs).toEqual([])
+})
+
 test('whatever escapes the work done off the dialog is said, never left unhandled (#1279 lessons review)', async () => {
   // Only the two nouns it uses: the scheduled work runs at once, and the first transcript line ends
   // the wait, so a missing catch fails as an unhandled rejection rather than a timed guess.
