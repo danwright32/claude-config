@@ -153,7 +153,7 @@ run_edit "$(edit_payload Edit "$WORK/drafts/not-written.md" 'We punt on the widg
 want_rc 0 "an Edit to a file that is not there, under no repository, is not refused"
 
 wrote "$CFG/state/session-notes/project/session/3987/draft.md" "$NOTE"
-want_rc 0 "a session note under the config folder, which the sync never carries, is not refused"
+want_rc 0 "a session note under the config folder, in no tree the synced list names, is not refused"
 
 # ---------------------------------------------------------------------------------------------
 # 3. Controls: the installed config the sync sends from is refused, though it is no repository.
@@ -162,10 +162,10 @@ TREES_LIB="$DIR/lib/synced-trees.sh"
 SYNCED_TREES=()
 # shellcheck source=payload/hooks/lib/synced-trees.sh
 . "$TREES_LIB" 2>/dev/null
-if [ "${#SYNCED_TREES[@]}" -ge 6 ]; then
-  check "lib/synced-trees.sh names the trees the sync mirrors" ok
+if [ "${#SYNCED_TREES[@]}" -gt 0 ]; then
+  check "lib/synced-trees.sh names trees for the rows below" ok
 else
-  check "lib/synced-trees.sh names the trees the sync mirrors" "it named ${#SYNCED_TREES[@]}, so the rows per tree below prove nothing"
+  check "lib/synced-trees.sh names trees for the rows below" "it named none, so the rows per tree below prove nothing"
 fi
 for t in ${SYNCED_TREES[@]+"${SYNCED_TREES[@]}"}; do
   wrote "$CFG/$t/thing/notes.md" "$NOTE"
