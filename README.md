@@ -6283,6 +6283,53 @@ the rest of that file. Each Mac has different projects checked out, so exporting
 would turn a fix here into a regression there. Set it on each Mac by hand, and read
 `claude-sync status`, which prints what this Mac has on and off so the two can be compared.
 
+### A plugin's tools can wait behind tool search (per Mac, #4410)
+
+The monitoring plugin stays on in every project on the work MacBook, but its server marks about 21
+of its tools to load in full: about 37,000 characters at the start of every session, and of every
+subagent that carries connectors. Its other tools already wait behind tool search. Setting
+`"alwaysLoad": false` on the server defers all of them, and each one can still be found with tool
+search and called.
+
+Where the setting goes was measured on Claude Code 2.1.337, by counting the plugin's full tool
+definitions in the first request of a `claude -p` run:
+
+- In the plugin's own `.mcp.json`: 21 without it, 0 with it, and every tool name still searchable.
+  But that file is in the plugin's cache folder, and each plugin update installs a fresh folder, so
+  the setting would be lost at the next update without a word.
+- In settings, under `pluginConfigs.<plugin>.mcpServers.<server>`: still 21. That key holds a
+  plugin's user configuration values, not server settings.
+- In a user scope server of the Mac's own, at the plugin's exact address: 0, because Claude Code
+  then suppresses the plugin's copy as a duplicate of a server configured by hand. This is the route
+  in use. With `?toolsets=` added to the address the two no longer match and the plugin's copy loads
+  again in full, so the address is kept exactly as the plugin's `.mcp.json` has it.
+
+The entry lives in `~/.claude.json`, which the sync never carries, so each Mac sets it up once, with
+the server name and address from the installed plugin's `.mcp.json`:
+
+    claude mcp add-json --scope user <server> '{"type":"http","url":"<address>","alwaysLoad":false}'
+
+`claude-sync status` prints that command with the real name and address filled in. The tools then go
+by the entry's name, `mcp__<server>__<tool>`, where the plugin's copy named them
+`mcp__plugin_<plugin>_<server>__<tool>`, so the allowed tool entries in that Mac's
+`~/.claude/settings.json` need the new names as well. The allow list is per Mac too: the sync
+carries only deny rules.
+
+Which plugins a Mac defers this way is its own list, `~/.claude/deferred-plugin-servers.local.txt`:
+one plugin name per line, as `installed_plugins.json` keys it before the `@`, with `#` starting a
+comment. It is a `*.local.txt`, so the sync never carries it and no plugin is named in this public
+repository. For each listed plugin that is enabled, `status` prints one line under "plugins whose
+tools wait behind tool search" when:
+
+- no user scope server at the plugin's address has `alwaysLoad` false, so its tools load in full
+  again; or
+- the address in the plugin's `.mcp.json`, read from the version `installed_plugins.json` names,
+  differs from the entry's, so both servers load and the plugin's loads in full.
+
+Each line ends with the command that puts it right. A file it cannot read is named as not known,
+never passed. A Mac with no list, or whose listed plugins are not installed or not enabled, gets no
+section.
+
 ## A skill provided twice
 
 `claude-sync check-skills` fails when a skill name is provided by an installed plugin AND by
