@@ -690,6 +690,36 @@ test('a command held because the file it writes could not be judged is said as t
   expect(w.logs.filter(l => l.includes('area check'))).toEqual([`The area check could not judge a shell command (${SILENT}), so it held the command; the error is kept in ~/.claude-area-check/errors.jsonl.`])
 })
 
+const FIND_SED = "find src -name '*.ts' -exec sed -i '' 's/a/b/' {} +"
+
+test('a command reaching a folder whose files could not be listed twice in a row is offered the decision, and decided, goes through once', KIT, async ($, on) => {
+  const w = world($, on)
+  // The folder itself passes by rule (it is no source file); listing what is under it is what fails.
+  w.ctl.branchSays = { root: APP, main: null, unreadable: 'git could not list its worktrees: aborted' }
+  expect(refusal(await bash($ as never, w, FIND_SED))).toContain('so it is held: nothing was decided about it')
+  expect(refusal(await bash($ as never, w, FIND_SED, {}, 'f2'))).toContain('The area check could not judge this Bash command a second time')
+  expect((await decide($ as never, { call: 'f2', decision: 'proceed', reason: REASON })).result).toBe('Recorded: this Bash command goes ahead once without being judged. Send it again, unchanged.')
+  expect((await bash($ as never, w, FIND_SED, {}, 'f3')).result).toBe('done')
+  expect(w.passed).toEqual([`Bash ${FIND_SED}`])
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ kind: 'unjudged', decision: 'proceed', reason: REASON, times: 2 })])
+})
+
+test('a file under a folder that is judged after all drops the decision taken while it could not be', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.existsFails.push(`${APP}/src/big.ts`, SLACK, `${APP}/src/pay/stripe.ts`)
+  await bash($ as never, w, SRC_SCRIPT)
+  expect(refusal(await bash($ as never, w, SRC_SCRIPT, {}, 'g2'))).toContain('a second time')
+  await decide($ as never, { call: 'g2', decision: 'proceed', reason: REASON })
+  // The looks answer now: the folder's files are judged, and held for what the facts say.
+  w.ctl.existsFails.splice(0)
+  expect(refusal(await bash($ as never, w, SRC_SCRIPT, {}, 'g3'))).toContain('The area check held')
+  // The looks fail again: the decision taken earlier lets nothing through.
+  w.ctl.existsFails.push(`${APP}/src/big.ts`, SLACK, `${APP}/src/pay/stripe.ts`)
+  expect(refusal(await bash($ as never, w, SRC_SCRIPT, {}, 'g4'))).toContain('could not judge')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
 test('in a checkout whose branch git failed to read, a file that is neither source nor test passes by rule, as it does anywhere', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.branchSays = { root: APP, main: APP, unreadable: 'git could not read the branch: aborted: still running after 3000ms' }

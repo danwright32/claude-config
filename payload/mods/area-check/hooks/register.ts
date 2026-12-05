@@ -712,15 +712,17 @@ const decideUnjudged = async ($: EngineInterface, u: Unjudged, input: Record<str
 // Its own failure holds the edit, said as the check's failure and never as the edit's (#4469).
 const gate = async ($: EngineInterface, tool: string, id: string, path: string, agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS> => {
   const v = await tryGate($, tool, id, path, agent, declined)
-  return 'threw' in v ? couldNotJudge($, { id, tool, agent, key: unjudgedKey(path, agent), path }, v.threw) : v
+  if ('threw' in v) return couldNotJudge($, { id, tool, agent, key: unjudgedKey(path, agent), path }, v.threw)
+  await judgedNow($, unjudgedKey(path, agent))
+  return v
 }
 
-// The judging itself, its failure handed back for the caller to hold the call on.
+// The judging itself, its failure handed back for the caller to hold the call on. What an earlier
+// failure left is dropped by the caller, once everything it judges under that key has answered.
 const tryGate = async ($: EngineInterface, tool: string, id: string, path: string, agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS | { threw: unknown }> => {
   try {
     if (!(await $.fs.exists(path))) return PASS
     const v = await judgeEdit($, tool, id, path, agent, declined)
-    await judgedNow($, unjudgedKey(path, agent))
     if ('pass' in v) return PASS
     await card($, id, holdCard(v.held))
     return { deny: holdRefusal(v.held) }
@@ -955,24 +957,35 @@ const gatePath = async ($: EngineInterface, id: string, t: Extract<ShellTarget, 
   const v = await tryGate($, 'Bash', id, t.path, agent, declined)
   if ('deny' in v) return v
   const r = await gateUnder($, id, t, agent, declined)
-  if (!('threw' in v)) return r
+  const sent: Sent = { id, tool: 'Bash', agent, key: unjudgedKey(t.path, agent), path: t.path }
+  // What the path reaches could not be read: the command is held for that (#4469), counted under
+  // the path's key, which nothing has dropped since the path alone answering is not the whole of it.
+  if ('threw' in r) {
+    if ('threw' in v) await failed($, t.path, v.threw, 'run')
+    return couldNotJudge($, sent, r.threw)
+  }
+  if (!('threw' in v)) {
+    await judgedNow($, sent.key)
+    return r
+  }
   // The path's own judging threw. Where nothing else holds the command, it is held for that (#4469);
   // where the path is held anyway, as a folder or as one that cannot be named, the failure is kept
   // beside that hold, which is decided as it always was.
-  if ('pass' in r) return couldNotJudge($, { id, tool: 'Bash', agent, key: unjudgedKey(t.path, agent), path: t.path }, v.threw)
+  if ('pass' in r) return couldNotJudge($, sent, v.threw)
   await failed($, t.path, v.threw, 'run')
   return r
 }
 
-// What a path a command writes reaches beyond itself: the files under it where it is a folder.
-const gateUnder = async ($: EngineInterface, id: string, t: Extract<ShellTarget, { path: string }>, agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS | Unread> => {
+// What a path a command writes reaches beyond itself: the files under it where it is a folder. A
+// look or a listing that throws is handed back for gatePath to hold the command on.
+const gateUnder = async ($: EngineInterface, id: string, t: Extract<ShellTarget, { path: string }>, agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS | Unread | { threw: unknown }> => {
   let at = plain(t.path)
   if (!t.tree) {
     let kind: Awaited<ReturnType<typeof folderAt>>
     try {
       kind = await folderAt($, at)
     } catch (err) {
-      return couldNotJudge($, { id, tool: 'Bash', agent, key: unjudgedKey(t.path, agent), path: t.path }, err)
+      return { threw: err }
     }
     if (kind === false) return PASS
     if ('unread' in kind) return { word: t.word, unread: `${t.word} may be a folder whose files it writes, and what it is cannot be read (${kind.unread})`, folder: at }
@@ -991,7 +1004,7 @@ const gateUnder = async ($: EngineInterface, id: string, t: Extract<ShellTarget,
   try {
     under = await underTree($, at, FOLDER_JUDGE_MAX)
   } catch (err) {
-    return couldNotJudge($, { id, tool: 'Bash', agent, key: unjudgedKey(t.path, agent), path: t.path }, err)
+    return { threw: err }
   }
   if ('unread' in under) return { word: t.word, unread: `${t.word} reaches every file under it, and ${under.unread}`, folder: t.path }
   return gateFolder($, id, t.word, under.paths, agent, declined)
@@ -1045,6 +1058,8 @@ const gateFolder = async ($: EngineInterface, id: string, word: string, paths: r
     try {
       if (!(await $.fs.exists(p))) continue
       const v = await judgeEdit($, 'Bash', id, p, agent)
+      // Judged after all: a decision taken while this file could not be is dropped with its count.
+      await judgedNow($, unjudgedKey(p, agent))
       if ('held' in v) held.push(v.held)
     } catch (err) {
       await failed($, p, err, 'run')
