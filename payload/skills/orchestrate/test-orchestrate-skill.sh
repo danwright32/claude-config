@@ -130,8 +130,7 @@ check "#3173 agent rules keep a refusal that names no such route final" "$(has "
 check "#3173 agent rules say the run under the wrapper is a call of its own, after only a cd" "$(has "$RULES" 'in a call of its own, with the path it names as the first word of that command and nothing before it but a cd')"
 check "#3173 agent rules say nothing follows the wrapped command in that call" "$(has "$RULES" 'nothing after that command but its output sent to a file (no pipe, no second command, no second line)')"
 check "#3173 agent rules say a filter or a second step goes inside the wrapped command" "$(has "$RULES" 'A filter or a second step goes inside the wrapped command')"
-# On 2026-11-16 two builders decided area check holds on commands their briefs did not cover, and
-# the auto mode safety check refused what followed, so the exception for a resent hold is bounded.
+# A call is resent only after a hold the agent may decide; any other hold is reported like a refusal.
 check "#3028 only a hold that is the agent's to decide is resent" "$(has "$RULES" 'A hold that is yours to decide, you decide')"
 check "#3028 a hold the brief does not cover is reported, not decided" "$(has "$RULES" 'is not yours to decide: stop and report it like any other refusal')"
 # An agent that reads a hold as a refusal hands back with its work unfinished, and the area check can
