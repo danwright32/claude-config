@@ -110,16 +110,28 @@ UNREPORTED_KEPT = 20  # how many unreported test connections a receipt lists; it
 # sent), close it, and answer with the port and whether the connect worked. It ends when its
 # input closes, so a supervisor that is killed leaves no beat program behind.
 BEAT_LOOP = 'while read -r n; do { :; } 3<>"/dev/udp/198.51.100.1/$n"; echo "$n $?"; done'
-BEAT_FINISH_S = 2 * BEAT_RUN_MAX_S + 1 + SETTLE_S + BEAT_STOP_S
+BEAT_FINISH_S = 2 * BEAT_RUN_MAX_S + 1 + SETTLE_S + 2 * BEAT_STOP_S
 
 
 def finish_budget_s(egress_s):
     """The longest Monitor.finish can take: the heartbeat's last test connection and one more, canaries
     until egress_s, the last one started just before it and running its whole limit, the wait for
-    reports still outstanding, then stopping the beat program and the stream and joining its reader
-    (which may be in the middle of one lsof). Whoever waits for a supervisor's stop adds this (the
-    #1571 review)."""
-    return egress_s + CANARY_RUN_MAX_S + 3 * STREAM_STOP_S + BEAT_FINISH_S
+    reports still outstanding, then stopping the beat program and the stream (each asked, then
+    killed and waited for once more) and joining its reader (which may be in the middle of one
+    lsof). Whoever waits for a supervisor's stop adds this (the #1571 review)."""
+    return egress_s + CANARY_RUN_MAX_S + 4 * STREAM_STOP_S + BEAT_FINISH_S
+
+
+def wait_within(proc, limit_s):
+    """How `proc` ended, waited for no longer than limit_s, or None when it had not been collected
+    by then. Every wait on a child of the monitor's stop goes through this: Popen.wait with no
+    timeout blocks on the Popen's own lock, so a lock left held (a stop signal raised inside an
+    earlier wait leaves it so) is a stop that never returns however dead the child is
+    (claude-config#3806)."""
+    try:
+        return proc.wait(timeout=limit_s)
+    except subprocess.TimeoutExpired:
+        return None
 CANARY = ("import os, socket\n"
           "s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
           "s.connect(('198.51.100.1', 9))\n"
@@ -561,10 +573,8 @@ class Monitor:
 
     def _beat_exit(self, proc, within):
         """How the beat program ended, in words, or None when it is still running after `within` s."""
-        try:
-            return exit_words(proc.wait(timeout=within))
-        except subprocess.TimeoutExpired:
-            return None
+        status = wait_within(proc, within)
+        return None if status is None else exit_words(status)
 
     def _beat_stderr(self):
         try:
@@ -653,15 +663,14 @@ class Monitor:
             except OSError:
                 pass
             killed = False
-            try:
-                status = proc.wait(timeout=BEAT_STOP_S)
-            except subprocess.TimeoutExpired:
+            status = wait_within(proc, BEAT_STOP_S)
+            if status is None:
                 killed = True
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     pass
-                status = proc.wait()
+                status = wait_within(proc, BEAT_STOP_S)  # None: killed, and still not collected
             try:
                 proc.stdout.close()
             except OSError:
@@ -695,6 +704,9 @@ class Monitor:
         why = None
         if early is not None:
             why = "the beat program ended by itself (%s) before the run was over" % exit_words(early)
+        elif killed and status is None:
+            why = ("the beat program did not end within %ss of its input closing, was killed, and had still not ended"
+                   " %ss later" % (BEAT_STOP_S, BEAT_STOP_S))
         elif killed:
             why = "the beat program did not end within %ss of its input closing and was killed" % BEAT_STOP_S
         elif status != 0:
@@ -732,15 +744,14 @@ class Monitor:
                 os.killpg(self.proc.pid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError):
                 pass
-            try:
-                status = self.proc.wait(timeout=STREAM_STOP_S)
-            except subprocess.TimeoutExpired:
+            status = wait_within(self.proc, STREAM_STOP_S)
+            if status is None:
                 killed = True
                 try:
                     os.killpg(self.proc.pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     pass
-                status = self.proc.wait()
+                status = wait_within(self.proc, STREAM_STOP_S)  # None: killed, and still not collected
         if self.stream_exit is None:
             self.stream_exit = {"exit": status, "early": early is not None, "killed": killed}
             try:
