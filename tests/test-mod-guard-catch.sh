@@ -566,10 +566,10 @@ if [ -d "$ROOT/payload/mods" ]; then
     && check "and the real is it live with its declared pass taken off fails it" ok \
     || check "and the real is it live with its declared pass taken off fails it" "exit $code: $out"
 
-  # 7c. The real mods' hooks before a tool call and at a submitted message (#4043). Auto session
-  #     name's message hook only names the session, so it needs no catch and the real run above
-  #     passes it; made to block a message in a copy, it must be read and fail, or the reader was
-  #     passing it unread.
+  # 7c. The real mods' hooks at a submitted message (#4043); no real mod registers one before a
+  #     tool call, so section 2b's fixtures are what hold that event. Auto session name's message
+  #     hook only names the session, so it needs no catch and the real run above passes it; made to
+  #     block a message in a copy, it must be read and fail, or the reader was passing it unread.
   SUBMIT="$TMP/submit"; mkdir -p "$SUBMIT"
   cp -R "$ROOT/payload/mods/mod-kit" "$SUBMIT/mod-kit"
   cp -R "$ROOT/payload/mods/auto-session-name" "$SUBMIT/auto-session-name"

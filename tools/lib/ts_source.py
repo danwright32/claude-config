@@ -921,7 +921,7 @@ KIT_NAME_IMPORT = r"import\s*\{(?:[^}]*,)?\s*%s\s*(?:,[^}]*)?\}\s*from\s*['\"]\.
 # own lines can refuse ends in a catch of the mod's own answered through neverThrows, or in
 # cutPasses, the declared pass of mod-kit's hooks/cutpass.ts. One whose lines never refuse needs no
 # catch; a catch it keeps all the same must still be one of those two or watchesOnly.
-# What OTHER_REFUSES cannot see: a refusal made in a function the hook calls, one under a computed
+# What OTHER_REFUSES and PRE_TOOL_REFUSES cannot see: a refusal made in a function the hook calls, one under a computed
 # key ({ ['block']: ... }), and one assigned to a property (r.block = ...). Each reads as a hook
 # that never refuses.
 OTHER_EVENTS = ("classic.PreToolUse", "classic.UserPromptSubmit", "classic.Stop", "classic.SubagentStop", "classic.PermissionRequest", "classic.PermissionDenied")
@@ -989,7 +989,7 @@ def _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold):
     passed = CATCH_PASS.match(code, caught.end())
     if CATCH_WATCH.match(code, caught.end()):
         if refuses:
-            return None, f"the {event} hook is declared watchesOnly and its own lines can refuse (a block, a decision, a retry, a deny or an ask): end it in a catch of its own answered through neverThrows, or in .catch(() => cutPasses('why'))"
+            return None, f"the {event} hook is declared watchesOnly and its own lines can refuse ({'a deny or an ask' if event == 'classic.PreToolUse' else 'a block, a decision, a retry'}): end it in a catch of its own answered through neverThrows, or in .catch(() => cutPasses('why'))"
         name, kit_file, kind = "watchesOnly", "hold", "watch"
     elif CATCH_OWN.match(code, caught.end()):
         name, kit_file, kind = "neverThrows", "hold", "own"
