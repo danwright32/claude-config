@@ -21,8 +21,9 @@
 # and it depends on the input's size. This is grep's own answer and is deterministic.
 #
 # Override: SKIP_GREP_QV_CHECK=1 git push ...
-# Fails OPEN on a git error, which allows the push. A hook payload it cannot parse is refused when
-# its raw text names a push (claude-config#1922).
+# Fails OPEN on a git error, which allows the push, except where ps_set_apart refuses a push whose
+# merge of main differs here or could not be worked out from the objects alone. A hook payload it
+# cannot parse is refused when its raw text names a push (claude-config#1922).
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
@@ -37,6 +38,10 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
   echo "BLOCKED: check-grep-quiet-invert.sh could not load $HOOK_DIR/lib/push-scope.sh, which reads whether this command pushes and what it carries, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_GREP_QV_CHECK=1 <the same command>" >&2
   exit 2
 }
+# What ps_set_apart's refusal says after its first line. It decides nothing, so without it this
+# gate judges as before, and that refusal keeps its first line and names the file.
+# shellcheck source=lib/merge-refusal-words.sh
+. "$HOOK_DIR/lib/merge-refusal-words.sh" 2>/dev/null || true
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
@@ -92,16 +97,15 @@ else
 fi
 # A line is this push's only when the branch itself adds it (claude-config#3015): what a merge of
 # the default branch brought in is set apart by the shared answer every push gate reads, and a line
-# the conflict resolution adds is still judged. When it cannot be set apart the whole range is read
-# as before, and the refusal says why.
+# the conflict resolution adds is still judged. Where that merge cannot be worked out from the
+# repository's objects alone, or this checkout answers differently from them, ps_set_apart refuses
+# the push itself. The whole range is read, and the refusal says why, only where git cannot say
+# whether the push merges the default branch (none is known, say).
 from="$mb"
 merge_unsplit=""
 if [ -n "$mb" ]; then
-  apart="$(ps_merged_apart "$mb")"
-  case "$apart" in
-    "apart "*) apart="${apart#apart }"; from="${apart%% *}" ;;
-    "whole "*) merge_unsplit="${apart#whole }" ;;
-  esac
+  ps_set_apart "$mb"
+  from="$PS_APART_FROM"; merge_unsplit="$PS_APART_WHOLE"
 fi
 diff=""
 [ -n "$from" ] && diff="$(git diff "$from" HEAD 2>/dev/null)"

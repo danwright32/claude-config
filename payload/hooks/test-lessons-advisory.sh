@@ -1121,9 +1121,16 @@ esac
 if [ "$NOPY_RC" = 1 ]; then PASS=$((PASS+1));
 else FAIL=$((FAIL+1)); echo "FAIL: the advisory says it on the non blocking exit 1 rather than blocking or vanishing (exited $NOPY_RC)"; fi
 
-# It stays an advisory: it never refuses, and it never decides the permission.
+# It stays an advisory: with its reader missing it does not refuse, and it never decides the
+# permission.
 if [ "$NOPY_RC" != 2 ]; then PASS=$((PASS+1));
 else FAIL=$((FAIL+1)); echo "FAIL: the advisory must not turn into a gate when its reader is missing"; fi
+
+# test-gates-fail-closed.sh reads a hook's whole text, comments included, and takes either of
+# these strings anywhere in it as a refusal, so this hook's text holds neither.
+if grep -q -E 'exit 2|"deny"' "$HOOK"; then
+  FAIL=$((FAIL+1)); echo "FAIL: the advisory's text holds a string the fail closed suite reads as a refusal: $(grep -n -m 3 -E 'exit 2|"deny"' "$HOOK")"
+else PASS=$((PASS+1)); fi
 
 # A push with NOTHING matched stays silent: there was no advice to lose, so there is nothing to
 # report, and an advisory that spoke here would speak on every push on such a machine (L36, L324).
@@ -1160,7 +1167,7 @@ assert_contains "and still raises the destructive operation lesson" 'L5' "$out"
 # reads (ps_merged_apart, #3015); a line the conflict resolution adds is still the branch's.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/merged-main-fixture.sh"
 DESTROY_LINE='rm -rf /var/data/customers'
-mk_merged() {  # mk_merged <name> <clean|conflict> [line the resolution adds]
+mk_merged() {  # mk_merged <name> <clean|conflict|both> [line the resolution adds]
   mmf_repo "$WORK/merged-$1" "$2" scripts/clean.sh "$DESTROY_LINE
 " scripts/shared.sh "${3:-}${3:+
 }"
@@ -1176,6 +1183,49 @@ out=$(run_hook "git push" "$M")
 assert_contains "#3054 a line the conflict resolution adds is still the branch's, and raises its lesson" 'L5' "$out"
 assert_contains "#3054 and names the file the resolution added it to" 'scripts/shared.sh' "$out"
 assert_absent "#3054 and not main's file beside it" 'scripts/clean.sh' "$out"
+
+# Nothing set in the checkout answers for git in that merge (claude-config#3908). The pushed commit
+# and main each changed scripts/shared.sh, the merge is clean, and the matching line is in a commit
+# of the branch's own that was never pushed. A merge driver in the repository's own settings that
+# writes the pushed file made the set apart merge already hold that line, so nothing was raised.
+M="$(mk_merged mm3908 both "$DESTROY_LINE")"
+if mmf_built "$M" scripts/clean.sh && grep -qF -- "$DESTROY_LINE" "$M/scripts/shared.sh"; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3908 the fixture did not build"; fi
+out=$(run_hook "git push" "$M")
+assert_contains "#3908 control: a line in the branch's own unpushed commit, in a file both sides changed, raises its lesson" 'L5' "$out"
+assert_contains "#3908 control: and names the branch's file" 'scripts/shared.sh' "$out"
+# The driver is made the default for every merge (merge.default) and named in no attributes file:
+# this hook reads a file's merge attribute for a question of its own, whether the file is generated
+# (claude-config#1525), and a file it takes as generated raises no lesson whatever the merge gave.
+git -C "$M" config merge.pushedfile.driver "git show HEAD:scripts/shared.sh > %A"
+git -C "$M" config merge.default pushedfile
+if mmf_driver_answers "$M" scripts/shared.sh; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+# The control just raised this finding and the hook stays quiet on a repeat of the same one, so
+# its stamps go first, or silence here would be the cooldown's.
+rm -f "$WORK/tmp"/.claude-lessons-advisory-*
+# The checkout's merge is then not the one worked out alone, so nothing is read from either. This
+# hook advises and does not end the push for it: it says in one line that the push got no advice, and the
+# gates on the same push are what refuse it (claude-config#3939).
+NOT_ADVISED="LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh could not tell what this push merges of the default branch from what the branch itself changed (the push gates refuse such a push and say what to do), so this push was not checked against the lessons."
+not_advised() {   # $1 = what the push is  $2 = the work tree  $3... = variables for the hook's process
+  local what="$1" w="$2" p out err rc; shift 2
+  p="$(payload "git push" "$w")"
+  out="$(printf '%s' "$p" | env -u CLAUDE_DETACHED_RUN TMPDIR="$WORK/tmp" "$@" "$HOOK" 2>"$WORK/not-advised.err")"; rc=$?
+  err="$(cat "$WORK/not-advised.err")"
+  if [ "$rc" = 0 ]; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3939 $what: the hook does not end the push (exit $rc)"; fi
+  if [ "$err" = "$NOT_ADVISED" ]; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3939 $what: standard error holds one line and no other, saying the push got no advice and why (got: $err)"; fi
+  assert_json_field "#3939 $what: and that same line is the notice the hook hands over" systemMessage "$NOT_ADVISED" "$out"
+  assert_absent "#3939 $what: and no lesson is raised from either merge" 'L5' "$out"
+}
+not_advised "with a merge driver set that writes the pushed file into the merge" "$M"
+# With the driver gone the lesson is raised again, so the missing advice was the setting's doing.
+git -C "$M" config --unset merge.pushedfile.driver; git -C "$M" config --unset merge.default
+# The same where git cannot be asked alone for the merge at all: no folder to ask it in.
+not_advised "with no folder to ask git alone in, on a push that merges main" "$M" "TMPDIR=$WORK/nowhere"
+rm -f "$WORK/tmp"/.claude-lessons-advisory-*
+out=$(run_hook "git push" "$M")
+assert_contains "#3939 control: with the driver gone the same push raises its lesson" 'L5' "$out"
+assert_contains "#3939 control: and names the branch's file" 'scripts/shared.sh' "$out"
+assert_absent "#3939 control: and nothing says the push got no advice" 'LESSONS ADVISORY DID NOT RUN' "$out"
 
 # When the merge cannot be set apart (no default branch known), the range is scanned whole as
 # before, never not at all, and the advice says part of it came in through the merge (L93).

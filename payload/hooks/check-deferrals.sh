@@ -90,6 +90,10 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
   echo "BLOCKED: check-deferrals.sh could not load $HOOK_DIR/lib/push-scope.sh, which reads whether this command pushes and what it carries, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_DEFERRAL_CHECK=1 <the same command>" >&2
   exit 2
 }
+# What ps_set_apart's refusal says after its first line. It decides nothing, so without it this
+# gate judges as before, and that refusal keeps its first line and names the file.
+# shellcheck source=lib/merge-refusal-words.sh
+. "$HOOK_DIR/lib/merge-refusal-words.sh" 2>/dev/null || true
 DETECTOR="$HOOK_DIR/lib/deferrals.py"
 
 payload="$(ps_read_payload)"
@@ -180,15 +184,15 @@ EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
 # this gate refused branches for lines already on main that they never wrote and must not edit. So
 # what that merge brought in is set apart by the shared answer the other push gates read
 # (ps_merged_apart); a line the conflict resolution adds is still the branch's and still judged.
-# When it cannot be set apart the whole range is judged as before, and the refusal says why.
+# Where that merge cannot be worked out from the repository's objects alone, or this checkout
+# answers differently from them, ps_set_apart refuses the push itself. The whole range is judged,
+# and the refusal says why, only where git cannot say whether the push merges the default branch
+# (none is known, say).
 from="$mb"
 merge_unsplit=""
 if [ -n "$mb" ]; then
-  apart="$(ps_merged_apart "$mb")"
-  case "$apart" in
-    "apart "*) apart="${apart#apart }"; from="${apart%% *}" ;;
-    "whole "*) merge_unsplit="${apart#whole }" ;;
-  esac
+  ps_set_apart "$mb"
+  from="$PS_APART_FROM"; merge_unsplit="$PS_APART_WHOLE"
 fi
 committed_diff=""
 [ -n "$from" ] && committed_diff="$(git diff "${CTX[@]}" "$from" HEAD -- . "${EXCLUDES[@]}" 2>/dev/null)"

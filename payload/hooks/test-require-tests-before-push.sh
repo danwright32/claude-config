@@ -320,13 +320,13 @@ mk_repo() {
 CODE=0
 ERR=""
 OUT=""
-# run_hook <cwd> <command> [PATH to use]
+# run_hook <cwd> <command> [PATH to use] [one VARIABLE=value for the hook's process alone]
 run_hook() {
   local cwd="$1" cmd="$2" usepath="${3:-$PATH_STUB}" payload errf
   errf="$(mktemp)"
   payload="$(HK_CMD="$cmd" HK_CWD="$cwd" python3 -c 'import json,os,sys
 sys.stdout.write(json.dumps({"tool_input":{"command":os.environ["HK_CMD"]},"cwd":os.environ["HK_CWD"],"tool_use_id":os.environ.get("HK_ID","toolu_test")}))')"
-  OUT="$(printf '%s' "$payload" | env PATH="$usepath" bash "$HOOK" 2>"$errf")"
+  OUT="$(printf '%s' "$payload" | env PATH="$usepath" ${4:+"$4"} bash "$HOOK" 2>"$errf")"
   CODE=$?
   ERR="$(cat "$errf")"
   rm -f "$errf"
@@ -1467,16 +1467,192 @@ want_code 2 "#2028 with no default branch known, the whole push is judged"
 in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "with no default branch known, main's change is judged too"
 want_stderr "could not set apart" "#2028 the refusal says the merged changes could not be set apart"
 
-# The merge cannot be worked out (git merge-tree fails): the same, everything is judged and said so.
+# The merge cannot be worked out (git merge-tree fails): the push is refused outright, with the
+# state named, and the judge is never called (claude-config#3939). Nothing stands in for the merge.
 GIT_REAL="$(command -v git)"
 FAKE_GIT_DIR="$TMPROOT/fake-git-2028"; mkdir -p "$FAKE_GIT_DIR"
 printf '#!/usr/bin/env bash\n[ "${1:-}" = merge-tree ] && exit 128\nexec "%s" "$@"\n' "$GIT_REAL" > "$FAKE_GIT_DIR/git"; chmod +x "$FAKE_GIT_DIR/git"
 JUDGE_LOG="$TMPROOT/judge-log-2028f"; mkdir -p "$JUDGE_LOG"
 W="$(mk_repo)"; mk_merged_main "$W" own
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$FAKE_GIT_DIR:$PATH_STUB"
-want_code 2 "#2028 when the merge cannot be worked out, the whole push is judged"
-in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "when the merge cannot be worked out, main's change is judged too"
-want_stderr "could not set apart" "#2028 the refusal says why main's changes were judged"
+want_code 2 "#2028 when the merge cannot be worked out, the push is refused"
+want_stderr "PUSH BLOCKED: This push merges" "#3939 when the merge cannot be worked out, the refusal is the one for a merge git could not be asked alone for"
+want_stderr "git merge-tree could not work out the merge" "#3939 when the merge cannot be worked out, the refusal names the state"
+want_stderr "use a newer git.*then push again" "#3939 when the merge cannot be worked out, the refusal says what to do"
+if [ ! -e "$JUDGE_LOG/call.1" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 when the merge cannot be worked out, the judge was called, though the gate has no start to judge from"; fi
+
+# --- claude-config#3908: nothing set in the checkout answers for git in that merge ------------------
+# The pushed commit and main each changed lib/nine.js, the merge is clean, and the untested change
+# is in a commit of the branch's own that was never pushed. A merge driver set in the checkout must
+# not change what the push is judged from: with one that writes the pushed file, the push is
+# refused or judged the same as without it. The stub refuses whatever shows it the mark.
+. "$DIR/lib/merged-main-fixture.sh"
+OWN_UNTESTED='export const own = 22; // OWN_UNTESTED_MARK'
+BOTH_RULES="$TMPROOT/judge-rules-3908"
+printf 'OWN_UNTESTED_MARK\t%s\n' '{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"lib/nine.js line 3 has no test\"]}"}' > "$BOTH_RULES"
+JUDGE_LOG="$TMPROOT/judge-log-3908a"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the branch's own untested line must be in lib/nine.js, which both sides changed, through one clean merge"; fi
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3908 control: an untested change in the branch's own unpushed commit, in a file both sides changed, is refused"
+want_stderr "lib/nine\.js line 3 has no test" "#3908 control: the refusal names the branch's change"
+if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control: the judge was not shown the branch's own line (or never called)"; fi
+mmf_pushed_file_driver "$W" lib/nine.js
+if mmf_driver_answers "$W" lib/nine.js; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3908b"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting, and the judge is never called (claude-config#3939).
+want_stderr "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
+want_stderr "a merge driver \(merge\.pushedfile\.driver\)" "#3939 and names the merge driver"
+want_stderr "Files the two merges give differently: lib/nine\.js" "#3939 and the file the two merges give differently"
+want_stderr "then push again" "#3939 and what to do"
+not_in_stderr "has no test" "#3939 with the merge driver set the gate judges nothing from either merge"
+if [ ! -e "$JUDGE_LOG/call.1" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the merge driver set the judge was called, though the gate has no start to judge from"; fi
+# Main's line is read from the repository the gate reads, so the absence below and the control
+# after it search for one text, and a fixture reworded later moves both.
+MAIN_LINE="$(sed -n 9p "$W/lib/nine.js" 2>/dev/null)"
+PUSHED_NINE="$(git -C "$W" show '@{u}:lib/nine.js' 2>/dev/null)"
+if [ -n "$MAIN_LINE" ] && [ -n "$PUSHED_NINE" ] && [ "$MAIN_LINE" != "$(sed -n 9p <<< "$PUSHED_NINE")" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: line 9 of lib/nine.js must be a line the merge of main brought, which the pushed commit does not hold"; fi
+# With nothing set, main's line is set apart: the judge of the first run above was not shown it.
+if [ -f "$TMPROOT/judge-log-3908a/call.1" ] && ! grep -qF "$MAIN_LINE" "$TMPROOT/judge-log-3908a/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 with nothing set the judge was shown main's line, which should be set apart (or the judge was never called)"; fi
+# With the driver set, no line of main's is blamed on the branch: the refusal names the setting
+# and the file, and quotes no line (claude-config#3939).
+if [ -n "$MAIN_LINE" ] && ! grep -qF "$MAIN_LINE" <<< "$ERR"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the merge driver set the refusal quoted main's line: [$ERR]"; fi
+# The refusal is the setting's doing: with the driver gone the same push is judged again.
+git -C "$W" config --unset merge.pushedfile.driver
+JUDGE_LOG="$TMPROOT/judge-log-3939u"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3939 control: with the driver gone the push is judged again, and refused for the branch's change"
+want_stderr "lib/nine\.js line 3 has no test" "#3939 control: the refusal names the branch's change"
+not_in_stderr "This checkout does not merge as git merges" "#3939 control: and says nothing of the checkout merging differently"
+if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1" && ! grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 control: with the driver gone the judge was meant to be shown the branch's own line and not main's (or was never called)"; fi
+# The control for that absence: the same history with no default branch known, where main's
+# changes cannot be set apart, so the judge is shown main's line and the same search finds it.
+JUDGE_LOG="$TMPROOT/judge-log-3908c"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control fixture: the history with no default branch must be built as the cases above build it"; fi
+# With no default branch known the tests this branch pushed earlier are not counted, and a push
+# holding no test is refused before the judge is asked. A test in an unpushed commit gets it asked.
+( cd "$W" && printf 'test("own", () => { expect(2).toBe(2); });\n' > tests/own.test.js && git add tests/own.test.js && git commit -qm "a test of the branch's own" ) >/dev/null 2>&1
+( cd "$W" && git remote set-head origin -d; git update-ref -d refs/remotes/origin/main; git update-ref -d refs/remotes/origin/master ) >/dev/null 2>&1
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3908 control: with no default branch known the push is still refused for the branch's change"
+want_stderr "could not set apart" "#3908 control: with no default branch known, main's changes are not set apart"
+if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control: with no default branch known the judge was not shown the branch's own line (or never called): [$ERR]"; fi
+if [ -f "$JUDGE_LOG/call.1" ] && [ -n "$MAIN_LINE" ] && grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control: main's line is not in what the judge is shown when main's changes are not set apart, so its absence above proves nothing"; fi
+
+# A local merge driver that drops a line from the checkout's merge (claude-config#3939). The
+# checkout's merge and the one asked alone then differ, and with two answers for the merge the push
+# is refused outright, with the setting named.
+DROP_RULES="$TMPROOT/judge-rules-3939d"
+printf 'shared line 5\t%s\n' '{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"lib/nine.js line 5 has no test\"]}"}' > "$DROP_RULES"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "shared line 3" tests/nine.test.js
+if mmf_both_built "$W" lib/nine.js "shared line 3" && [ "$(git -C "$W" show '@{u}:lib/nine.js' 2>/dev/null | sed -n 5p)" = "shared line 5" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the pushed commit and HEAD must both hold line 5 of lib/nine.js, which both sides changed, through one clean merge"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3939d1"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#3939 control: a push that only merged main, with nothing set, is allowed"
+mmf_dropping_driver "$W" lib/nine.js "shared line 5"
+DROPPED_NINE="$(mmf_checkout_merge_file "$W" lib/nine.js)"
+case "$DROPPED_NINE" in
+  *"shared line 5"*|"") fail=$((fail+1)); echo "FAIL: #3939 fixture: the merge driver was meant to make the checkout's merge lack line 5 of lib/nine.js" ;;
+  *) pass=$((pass+1)) ;;
+esac
+JUDGE_LOG="$TMPROOT/judge-log-3939d2"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3939 a merge driver that drops a line from the checkout's merge: the push is refused"
+want_stderr "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 with the dropping driver the refusal says this checkout does not merge as the objects alone do"
+want_stderr "a merge driver \(merge\.dropping\.driver\)" "#3939 with the dropping driver the refusal names the merge driver"
+want_stderr "Files the two merges give differently: lib/nine\.js" "#3939 with the dropping driver the refusal names the file"
+if [ ! -e "$JUDGE_LOG/call.1" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the dropping driver the judge was called, though the gate has no start to judge from"; fi
+mmf_index_hook "$W"
+if mmf_index_hook_answers "$W"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3939d3"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3939 the dropping driver and a hook that rewrites every index: the push is refused all the same"
+want_stderr "a merge driver \(merge\.dropping\.driver\)" "#3939 with the dropping driver and the hook file the refusal is the same one"
+if [ ! -e "$JUDGE_LOG/call.1" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the dropping driver and the hook file the judge was called, though the gate has no start to judge from"; fi
+# An override typed on the command does not lift this refusal: the gate reads the range before it
+# reads the override, and the range is where the refusal is.
+JUDGE_LOG="$TMPROOT/judge-log-3939d4"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "SKIP_TEST_CHECK=1 git push"
+want_code 2 "#3939 the dropping driver, and the gate's override on the command: the push is refused all the same"
+want_stderr "a merge driver \(merge\.dropping\.driver\)" "#3939 with the override on the command the refusal is the same one"
+
+# A post-index-change hook the checkout holds, which makes every index git writes there hold
+# HEAD's tree. A tree built through an index with git asked in the checkout comes out as HEAD's
+# own with this hook, and the judge is then shown none of the branch's own untested change. Where
+# git cannot be asked alone no tree is built: the push is refused outright, in words that name the
+# state, and the judge is never called, so no test file reads as added by a push that added none.
+own_refused_3939() {  # <what> <state's words, an ERE> : the last run_hook was refused for the state, and the judge never called
+  want_code 2 "#3939 $1: the push is refused"
+  want_stderr "PUSH BLOCKED: This push merges" "#3939 $1: the refusal is the one for a merge git could not be asked alone for"
+  want_stderr "$2" "#3939 $1: the refusal names the state"
+  want_stderr "then push again" "#3939 $1: the refusal says what to do"
+  not_in_stderr "has no test|judged more strictly|every file the branch holds" "#3939 $1: the gate judges nothing from a start standing in for the merge"
+  if [ ! -e "$JUDGE_LOG/call.1" ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3939 $1: the judge was called, though the gate has no start to judge from"; fi
+}
+LONE_3939="$TMPROOT/lone-git-3939"; mkdir -p "$LONE_3939"
+printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$LONE_3939/git"; chmod +x "$LONE_3939/git"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+mmf_index_hook "$W"
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED" && mmf_index_hook_answers "$W"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3939k1"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$PATH_STUB" "TMPDIR=$TMPROOT/names-no-folder"
+own_refused_3939 "a hook that rewrites every index, TMPDIR naming no folder" "a folder to ask git in could not be made"
+JUDGE_LOG="$TMPROOT/judge-log-3939k2"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$LONE_3939:$PATH_STUB"
+own_refused_3939 "a hook that rewrites every index, git failing when asked alone" "git could not list the commits being pushed"
+# A row per state, on the same history with nothing set in the checkout.
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the history for the states where git cannot be asked alone must be built as the cases above build it"; fi
+for ua_state in $MMF_UNASKED_STATES; do
+  ua_bin="$(mmf_unasked_bin "$ua_state" "$TMPROOT/unasked-bin")"
+  if [ -n "$ua_bin" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3939 $ua_state fixture: the stand in for the state could not be made"; fi
+  JUDGE_LOG="$TMPROOT/judge-log-3939u-$ua_state"; mkdir -p "$JUDGE_LOG"
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$ua_bin:$PATH_STUB"
+  own_refused_3939 "state $ua_state" "$(mmf_unasked_words "$ua_state")"
+done
+# The control: with git as installed the same push reaches the judge and is refused for the change.
+JUDGE_LOG="$TMPROOT/judge-log-3939u-norm"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3939 control: with git as installed the same push is judged, and refused for the branch's change"
+want_stderr "lib/nine\.js line 3 has no test" "#3939 control: and the refusal names the branch's change"
+not_in_stderr "PUSH BLOCKED: This push merges" "#3939 control: and it is not the refusal for a state"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+mmf_index_hook "$W" "$TMPROOT/hooks-elsewhere-3939"
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED" && mmf_index_hook_answers "$W" && [ ! -e "$W/.git/hooks/post-index-change" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the hook was meant to be found through core.hooksPath alone"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3939k3"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$PATH_STUB" "TMPDIR=$TMPROOT/names-no-folder"
+own_refused_3939 "the same hook under core.hooksPath, TMPDIR naming no folder" "a folder to ask git in could not be made"
+W="$(GIT_DEFAULT_HASH=sha256 mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+mmf_index_hook "$W"
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED" && mmf_index_hook_answers "$W" && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: a SHA-256 repository holding the hook"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3939k4"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+own_refused_3939 "a hook that rewrites every index, in a SHA-256 repository" "git could not list the commits being pushed"
 
 # --- claude-config#3901: the judge is told how to read a subject, and is still shown every one ----
 # The rows above (#2028) are the controls for a plain merge of main: its changes leave the DIFF. A

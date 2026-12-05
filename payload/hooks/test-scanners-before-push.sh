@@ -2641,6 +2641,51 @@ out="$(wn_fire "$RD" "git push -u origin rename-unarmed")"; rc=$?
   && ! grep -q -F "tests/test-old.sh" <<< "$out" && ! grep -q -F "could not be read from the tree" <<< "$out" \
   && check "#2330 a push renaming an unarmed suite is refused under its new name, the old name not read" ok \
   || check "#2330 a push renaming an unarmed suite is refused under its new name, the old name not read" "exit=$rc out=$out"
+# Nothing set in the checkout answers for git in the merge that sets main's changes apart
+# (claude-config#3908). A published suite that arms, which the pushed commit and main each changed;
+# a commit of the branch's own that was never pushed takes its arming out, and the branch merges
+# main. That suite, which both sides changed and whose arming the branch's own commit took out,
+# must not escape judgement through a merge driver set in the checkout that writes the pushed file.
+. "$DIR/lib/merged-main-fixture.sh" || check "#3908 lib/merged-main-fixture.sh loads" "it is missing"
+dl_shared(){   # $1 = arm | bare  $2 = its line 7  $3 = its line 11 (two lines fewer when bare)
+  { printf '#!/usr/bin/env bash\n'
+    [ "$1" = arm ] && printf '. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || exit 1\nsuite_deadline_arm || exit $?\n'
+    printf 'echo one\necho two\necho three\n%s\necho five\necho six\necho seven\n%s\n' "$2" "$3"; } > "$RD/tests/test-shared.sh"
+}
+git -C "$RD" checkout -q main; dl_shared arm "echo four" "echo eight"; commit_all "$RD"
+git -C "$RD" push -q origin main >/dev/null 2>&1; git -C "$RD" fetch -q origin >/dev/null 2>&1
+dl_branch both-sides; dl_shared arm "echo four" "echo eight, branch"; commit_all "$RD"
+git -C "$RD" push -q -u origin both-sides >/dev/null 2>&1
+git -C "$RD" checkout -q main; dl_shared arm "echo four, main" "echo eight"; commit_all "$RD"
+git -C "$RD" push -q origin main >/dev/null 2>&1; git -C "$RD" fetch -q origin >/dev/null 2>&1
+git -C "$RD" checkout -q both-sides; dl_shared bare "echo four" "echo eight, branch"; commit_all "$RD"
+git -C "$RD" merge -q --no-edit origin/main >/dev/null 2>&1
+[ "$(git -C "$RD" rev-list --merges --count '@{u}..HEAD' 2>/dev/null)" = 1 ] && [ -z "$(git -C "$RD" status --porcelain 2>/dev/null)" ] \
+  && grep -q -F "four, main" "$RD/tests/test-shared.sh" && grep -q -F "eight, branch" "$RD/tests/test-shared.sh" \
+  && ! grep -q -F "suite_deadline_arm" "$RD/tests/test-shared.sh" \
+  && check "#3908 fixture: one clean merge of main, and the suite both sides changed no longer arms" ok \
+  || check "#3908 fixture: one clean merge of main, and the suite both sides changed no longer arms" "it did not build"
+out="$(wn_fire "$RD" "git push")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "tests/test-shared.sh" <<< "$out" && grep -q -F "$DL_WHY" <<< "$out" \
+  && check "#3908 (control) a suite the branch's own unpushed commit stopped arming, in a file both sides changed, is refused" ok \
+  || check "#3908 (control) a suite the branch's own unpushed commit stopped arming, in a file both sides changed, is refused" "exit=$rc out=$out"
+mmf_pushed_file_driver "$RD" tests/test-shared.sh
+mmf_driver_answers "$RD" tests/test-shared.sh \
+  && check "#3908 fixture: the merge driver makes git's plain merge hold the pushed file" ok \
+  || check "#3908 fixture: the merge driver makes git's plain merge hold the pushed file" "it does not"
+out="$(wn_fire "$RD" "git push")"; rc=$?
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting (claude-config#3939).
+[ "$rc" -eq 2 ] && grep -q -F "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" <<< "$out" \
+  && grep -q -F "a merge driver (merge.pushedfile.driver)" <<< "$out" \
+  && grep -q -F "Files the two merges give differently: tests/test-shared.sh" <<< "$out" \
+  && check "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge" ok \
+  || check "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge" "exit=$rc out=$out"
+grep -q -F "$DL_WHY" <<< "$out" \
+  && check "#3939 and no suite is judged from either merge" "out=$out" \
+  || check "#3939 and no suite is judged from either merge" ok
+git -C "$RD" config --unset merge.pushedfile.driver >/dev/null 2>&1; rm -f "$RD/.git/info/attributes"
+git -C "$RD" checkout -q main
 # A listing of the push that git FAILED refuses it (claude-config#2349). lib/push-changes.sh once
 # answered it as a push carrying nothing, so this check judged no suite and an unarmed one went on to
 # CI. git is a stand in here that fails only that listing; the same push with the real git is the
