@@ -468,14 +468,18 @@ export const readTyped = (v: unknown): Typed | undefined => {
 
 /**
  * Which of the session's own words the dialog would cut to their row: `reply`, `why`, both or
- * neither. The tool that takes them refuses these, so the session shortens what it wrote.
+ * neither, each with the columns its row leaves it (`room`). The tool that takes them refuses
+ * these, so the session shortens what it wrote.
  */
-export const sessionCuts = (a: Asked): ('reply' | 'why')[] => {
+export const sessionCuts = (a: Asked): { part: 'reply' | 'why'; room: number }[] => {
   const reply = a.typed.at(-1)?.reply
   const picked = a.recommend === undefined ? undefined : a.answers.find(x => x.chose === a.recommend?.chose)
+  const room = (before: string) => QUESTION_COLUMNS - columnsIn(before)
   return [
-    ...(reply !== undefined && plainFact(replyLine(reply.text)).length > ASKED_ROWS.reply ? (['reply'] as const) : []),
-    ...(picked !== undefined && a.recommend !== undefined && plainFact(recommendLine(picked.label, a.recommend.why)).length > ASKED_ROWS.recommendation ? (['why'] as const) : []),
+    ...(reply !== undefined && plainFact(replyLine(reply.text)).length > ASKED_ROWS.reply ? [{ part: 'reply' as const, room: room(replyLine('')) }] : []),
+    ...(picked !== undefined && a.recommend !== undefined && plainFact(recommendLine(picked.label, a.recommend.why)).length > ASKED_ROWS.recommendation
+      ? [{ part: 'why' as const, room: room(recommendLine(picked.label, '')) }]
+      : []),
   ]
 }
 

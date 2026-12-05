@@ -1502,7 +1502,11 @@ const recommendedOn = (was: Owed, x: Recommending, at: string, session: string):
   if ('fault' in made) return { why: 'unworded', deny: `${made.fault} Nothing was recorded.` }
   const cuts = sessionCuts(made.asked)
   if (cuts.length) {
-    const said = cuts.map(c => (c === 'why' ? `"why" is cut to its one row beside the answer's label, so Dan would not read it whole. Shorten it` : '"reply" is cut to its one row, so Dan would not read it whole. Shorten it'))
+    const said = cuts.map(c =>
+      c.part === 'why'
+        ? `"why" is cut to its one row beside the answer's label, so Dan would not read it whole. Shorten it to ${c.room} characters or fewer`
+        : `"reply" is cut to its one row, so Dan would not read it whole. Shorten it to ${c.room} characters or fewer`,
+    )
     return { why: 'cut', deny: refusal('recommendation', said) }
   }
   return { next: { ...was, parts: made.asked } }
@@ -1698,7 +1702,15 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
     if (back?.answer?.chose !== chose) throw new Error(`the store did not keep it: read back, the question ${back === undefined ? 'is gone' : 'holds no such answer'}`)
     return back
   })
-  if ('said' in recorded) return say(`${recorded.said} Dan chose ${chosen}, and it is not recorded. Tell him so in one line; then, where the question is still owed, ask him again with the same call: AskUserQuestion with ${call}`)
+  if ('said' in recorded) {
+    const unrecorded = `${recorded.said} Dan chose ${chosen}, and it is not recorded. Tell him so in one line`
+    // A question built from parts can have been worded again while the dialog was open, so the
+    // session is handed it as the store holds it now, never the call that was just refused.
+    // Where it cannot be read again, the failure above is already said and the call he was asked with is handed back.
+    const now = owed.parts === undefined ? undefined : (await owedAt($, id).catch(() => undefined))?.owed
+    if (now !== undefined && now.answer === undefined && now.parts !== undefined) return say(`${unrecorded}; then ask him again as the question now stands. ${askSaid(now)}`)
+    return say(`${unrecorded}; then, where the question is still owed, ask him again with the same call: AskUserQuestion with ${call}`)
+  }
   const kept: Owed = recorded.value
   await answerLine($, kept, chose)
   return say(`${tells(kept, chose)} Recorded on ${id}.`)

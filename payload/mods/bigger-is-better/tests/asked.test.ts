@@ -218,7 +218,13 @@ test('R4: the recommended answer is first and marked, its one row is the last of
   expect(last.startsWith(`Recommended: ${MET.label}. the nightly export`)).toBe(true)
   expect(last.endsWith(CUT_MARK)).toBe(true)
   expect(columnsIn(last)).toBeLessThanOrEqual(QUESTION_COLUMNS)
-  expect(sessionCuts(long)).toEqual(['why'])
+  // The room named is what the row leaves beside "Recommended: <label>. ", and a why of that length is drawn whole.
+  const room = QUESTION_COLUMNS - columnsIn(`Recommended: ${MET.label}. `)
+  expect(sessionCuts(long)).toEqual([{ part: 'why', room }])
+  const fits = made({ ...SHORT, recommend: { chose: 'met', why: 'x'.repeat(room), at: AT, session: 's1' } })
+  expect(sessionCuts(fits)).toEqual([])
+  expect(dialogText(fits).split('\n').at(-1)?.endsWith('x'.repeat(room))).toBe(true)
+  expect(sessionCuts(made({ ...SHORT, recommend: { chose: 'met', why: 'x'.repeat(room + 1), at: AT, session: 's1' } }))).toEqual([{ part: 'why', room }])
   expect(sessionCuts(a)).toEqual([])
   expect(faultOf({ ...SHORT, recommend: { chose: 'met', why: prose(400), at: AT, session: 's1' } })).toContain('rows')
   expect(faultOf({ ...SHORT, recommend: { chose: 'met', why: 'first line\nsecond line', at: AT, session: 's1' } })).toContain('one line')
@@ -238,7 +244,7 @@ test('R6: the newest typed entry and its reply open the question, each on one ro
   const reply = dialogText(long).split('\n')[1] ?? ''
   expect(reply.startsWith('Reply: the nightly export')).toBe(true)
   expect(reply.endsWith(CUT_MARK)).toBe(true)
-  expect(sessionCuts(long)).toEqual(['reply'])
+  expect(sessionCuts(long)).toEqual([{ part: 'reply', room: QUESTION_COLUMNS - columnsIn('Reply: ') }])
   expect(faultOf({ ...SHORT, typed: [{ at: AT, day: '2026-12-03', words: 'huh', reply: { at: AT, text: prose(300) } }] })).toContain('rows')
 })
 

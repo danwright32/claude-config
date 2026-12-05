@@ -806,15 +806,35 @@ async function synced($: EngineInterface, r: Result, callId?: unknown): Promise<
     r = (await resultAt($, r.offer)).result ?? r
   }
   r = (await judgeSettled($, callId, r)).result
-  const open = [r.question !== undefined && r.answer === undefined ? r.question : undefined, r.removal !== undefined && r.removal.answer === undefined ? r.removal.question : undefined]
+  const mine = r.question !== undefined && r.answer === undefined ? r.question : undefined
+  const open = [mine, r.removal !== undefined && r.removal.answer === undefined ? r.removal.question : undefined]
   const answers = new Map<string, Chosen>()
   for (const id of open) {
     if (id === undefined) continue
     const q = await questionAt($, id)
-    if (q?.answer !== undefined) answers.set(id, { at: q.answer.at, chose: q.answer.chose })
+    if (q?.answer === undefined) continue
+    // Before his answer is kept on the result, after which this question is read no more.
+    if (id === mine) await typedBeside($, r, q)
+    answers.set(id, { at: q.answer.at, chose: q.answer.chose })
   }
   if (!answers.size) return r
   return (await changedResult($, r.offer, was => withAnswers(was, answers))) ?? r
+}
+
+// What Dan typed at a result's question before he answered it, copied beside the result, which
+// outlasts the question. An entry already there is not copied again, so a call that stopped after
+// this write is finished by the next. Throws where the record does not read or the write is refused.
+async function typedBeside($: EngineInterface, r: Result, q: Owed): Promise<void> {
+  const typed = q.parts?.typed ?? []
+  if (!typed.length) return
+  const which: Step = q.parts?.step ?? 'decide'
+  const beside = await besideAt($, r.offer)
+  const was = beside.asked?.typed ?? []
+  const fresh = typed.filter(t => !was.some(x => x.step === which && x.at === t.at)).map(t => ({ ...t, step: which }))
+  if (!fresh.length) return
+  const opening = openingOf(r, await offerFor($, r.offer))
+  const next: ResultAsked = { ...(beside.asked ?? { v: RESULT_ASKED_FORMAT, offer: r.offer, about: { kind: 'happened', what: opening.name, day: opening.day } }), typed: [...was, ...fresh].slice(-TYPED_KEPT) }
+  if (!(await storeWrite($, resultAskedKey(r.offer), next, beside.version))) throw new Error('another write got there first')
 }
 
 // ---- The result tool ----

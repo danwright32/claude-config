@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { OWED_SOURCE, readOwed } from '../hooks/owed.ts'
+import { OWED_SOURCE, callFor, readOwed } from '../hooks/owed.ts'
 import { handedKey } from '../hooks/handed.ts'
 import { KEEP_DAYS, passKey } from '../hooks/passes.ts'
 import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, results as resultsFeature } from '../hooks/results.ts'
@@ -87,10 +87,10 @@ const RECOMMEND = 'mcp__bigger-is-better__recommend'
 // A why shares one row with "Recommended: <label>. ", so it is short.
 const WHY = 'Short by more than half.'
 /** The session's recommendation given on the question `text` names, and the call the guard then hands over. */
-const recommended = async ($: T$, text: string | undefined, chose: string, why = WHY) => {
+const recommended = async ($: T$, text: string | undefined, chose: string, why = WHY, reply?: string) => {
   const question = /"question": "([^"]+)"/.exec(text ?? '')?.[1]
   if (question === undefined) throw new Error(`no question to recommend on in: ${text}`)
-  const r = (await $.tool.call({ tool: RECOMMEND, tool_use_id: `rec-${question}`, question, why, recommend: chose } as never)) as R
+  const r = (await $.tool.call({ tool: RECOMMEND, tool_use_id: `rec-${question}`, question, why, ...(reply !== undefined ? { reply } : {}), recommend: chose } as never)) as R
   expect(r.deny).toBeUndefined()
   return callIn(said(r).replace('exactly this input: ', 'exactly this input:\n'))
 }
@@ -321,6 +321,220 @@ test('R5, R10: Partly or no records his judgment, owes the decide step at once w
   expect(await merge($, w)).toEqual(RAN)
   // His judgment is his own answer in the dialog: each step's decisions line says which step it was.
   expect(of(w.decisions(), 'owed-answered').map(l => [l.step, l.chose, l.recommended])).toEqual([['judge', 'not-met', 'not-met'], ['decide', 'ship', 'ship']])
+})
+
+/** Words Dan types in the dialog in place of choosing, and what the session is told then. */
+const typedAt = async ($: T$, w: TW, call: object, words: string) => {
+  w.ctl.answer = words
+  const r = await ask($, call)
+  expect(r.deny).toBeUndefined()
+  return said(r)
+}
+/** Everything the guard wrote to a record file. */
+const files = (w: TW) => JSON.stringify([w.decisions(), w.events(), w.errors()])
+
+test('R6: what Dan typed at each step of a result is copied beside the result once he answers that step, with the reply he was given, and reaches no record file', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, WORDS_ONLY)
+  const r = await result($, WORDY)
+  const judge = await recommended($, said(r), 'not-met', 'One load showed a wait.')
+  const first = await typedAt($, w, judge, 'which load was slow')
+  expect(w.kept('resultAsked:')[0]?.typed).toEqual([])
+  const judgeAgain = await recommended($, first, 'not-met', 'One load showed a wait.', 'The third, right after a deploy.')
+  expect(textOf(judgeAgain).split('\n').slice(0, 2)).toEqual(['You typed on 2026-12-02: "which load was slow"', 'Reply: The third, right after a deploy.'])
+  const told = await chose($, w, judgeAgain, 'Partly or no, ask me what next (Recommended)')
+  const JUDGE_TYPED = { at: expect.any(String), day: '2026-12-02', words: 'which load was slow', wording: 1, reply: { at: expect.any(String), text: 'The third, right after a deploy.' }, step: 'judge' }
+  expect(w.kept('resultAsked:')[0]?.typed).toEqual([JUDGE_TYPED])
+  const decide = await recommended($, said(told), 'ship', 'One slow load in ten.')
+  const second = await typedAt($, w, decide, 'can it ship behind a switch')
+  const decideAgain = await recommended($, second, 'ship', 'One slow load in ten.', 'Yes, off until you turn it on.')
+  await chose($, w, decideAgain, 'Ship it as it is (Recommended)')
+  expect(kept(w)[0]).toMatchObject({ answer: { chose: 'ship' } })
+  expect(w.kept('resultAsked:')[0]?.typed).toEqual([
+    JUDGE_TYPED,
+    { at: expect.any(String), day: '2026-12-02', words: 'can it ship behind a switch', wording: 1, reply: { at: expect.any(String), text: 'Yes, off until you turn it on.' }, step: 'decide' },
+  ])
+  // Read again, as a merge and a later session start do, his words are not copied twice.
+  w.tctl.prs['34'] = pr()
+  expect(await merge($, w)).toEqual(RAN)
+  await again($, w, 's2')
+  expect(w.kept('resultAsked:')[0]?.typed).toHaveLength(2)
+  for (const words of ['which load was slow', 'right after a deploy', 'behind a switch', 'off until you turn it on']) expect(files(w)).not.toContain(words)
+  expect(of(w.decisions(), 'owed-typed').map(l => l.step)).toEqual(['judge', 'decide'])
+  expect(of(w.decisions(), 'owed-answered').map(l => [l.step, l.typed])).toEqual([['judge', 1], ['decide', 1]])
+})
+
+test('R6: what Dan typed at the one question of a result short by its number is kept beside that result, in a record that names no judge step', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  const r = await result($, FORTY)
+  const call = await recommended($, said(r), 'keep-going')
+  expect(w.kept('resultAsked:')).toEqual([])
+  const typed = await typedAt($, w, call, 'how far off is it')
+  await chose($, w, await recommended($, typed, 'keep-going', WHY, 'It writes 40 of the 100 rows.'), 'Keep building until it meets it (Recommended)')
+  expect(w.kept('resultAsked:')).toEqual([
+    {
+      v: 1,
+      offer: 'o1',
+      about: { kind: 'happened', what: NAME, day: '2026-12-02' },
+      typed: [{ at: expect.any(String), day: '2026-12-02', words: 'how far off is it', wording: 1, reply: { at: expect.any(String), text: 'It writes 40 of the 100 rows.' }, step: 'decide' }],
+    },
+  ])
+  // A question he answered with nothing typed leaves no record beside its result.
+  await built($, w, HUNDRED, 'o2', 'Bigger (Recommended)')
+  const other = await tool($, RESULT, { offer: 'o2', path: FILE, ...FORTY }, { tool_use_id: 't2' })
+  await chose($, w, await recommended($, said(other), 'ship'), 'Ship it as it is (Recommended)')
+  expect(w.kept('resultAsked:')).toHaveLength(1)
+})
+
+test('R7: typed, replied, asked again and answered, with the job naming one issue and his words another, his words and the reply reach no record file and no note for the morning report', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, { ...HUNDRED, subject: 'the export of issue #12' })
+  const r = await result($, FORTY)
+  const call = await recommended($, said(r), 'keep-going')
+  expect(call.metadata.source).toBe(`${OWED_SOURCE}:t1`)
+  expect(textOf(call).split('\n')[0]).toContain('The bigger version of the export of issue #12')
+  const TYPED = 'is this the same shortfall as issue #77'
+  const REPLY = 'No, #77 is the import, and it is fixed.'
+  const typed = await typedAt($, w, call, TYPED)
+  const next = await recommended($, typed, 'ship', 'It is close to the promise.', REPLY)
+  expect(textOf(next).split('\n').slice(0, 2)).toEqual([`You typed on 2026-12-02: "${TYPED}"`, `Reply: ${REPLY}`])
+  // Asleep, the question is noted for the morning by what a record keeps of it.
+  w.tctl.asleep = true
+  expect((await end($, w)).block).toBeUndefined()
+  w.tctl.asleep = false
+  expect(w.tctl.notes).toHaveLength(1)
+  expect(String(w.tctl.notes[0]?.text)).toContain('The bigger version of the export of issue #12 is not live yet and short of its promise: what now?')
+  await chose($, w, next, 'Ship it as it is (Recommended)')
+  expect(kept(w)[0]).toMatchObject({ answer: { chose: 'ship' } })
+  const records = `${files(w)}${JSON.stringify(w.tctl.notes)}`
+  for (const words of [TYPED, '#77', REPLY, 'It is close to the promise.', WHY]) expect(records).not.toContain(words)
+  // The control: the record files do hold the question, so they were read.
+  expect(records).toContain('issue #12')
+  expect(of(w.decisions(), 'owed-answered')).toMatchObject([{ owed: 't1', chose: 'ship', recommended: 'ship', wording: 2, typed: 1 }])
+  // His words stand in the store alone, with the question and beside the result.
+  expect(JSON.stringify(w.store['owed:t1'])).toContain(TYPED)
+  expect(JSON.stringify(w.store['resultAsked:o1'])).toContain(TYPED)
+})
+
+test('R11: an answer to a wording another session replaced while the dialog was open is not recorded, and the session is handed the question as it now stands', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  const r = await result($, FORTY)
+  const call = await recommended($, said(r), 'keep-going')
+  w.ctl.whileOpen = () => {
+    const q = w.store['owed:t1'] as { parts: { wording: number; recommend: object } }
+    w.store['owed:t1'] = { ...q, parts: { ...q.parts, wording: q.parts.wording + 1, recommend: { ...q.parts.recommend, chose: 'ship', why: 'It is close enough.' } } }
+    w.ctl.whileOpen = undefined
+  }
+  const told = await chose($, w, call, 'Keep building until it meets it (Recommended)')
+  expect(said(told)).toContain('the question was worded again while this dialog was open')
+  expect(said(told)).toContain('Dan chose Keep building until it meets it (Recommended), and it is not recorded.')
+  expect((w.store['owed:t1'] as { answer?: unknown }).answer).toBeUndefined()
+  expect(kept(w)[0]?.answer).toBeUndefined()
+  expect(of(w.decisions(), 'owed-answered')).toEqual([])
+  const now = callIn(said(told).replace('exactly this input: ', 'exactly this input:\n'))
+  expect(labelsOf(now)[0]).toBe('Ship it as it is (Recommended)')
+  expect(textOf(now)).toContain('Recommended: Ship it as it is. It is close enough.')
+  await chose($, w, now, 'Ship it as it is (Recommended)')
+  expect(kept(w)[0]).toMatchObject({ answer: { chose: 'ship' } })
+  expect(of(w.decisions(), 'owed-answered')).toMatchObject([{ wording: 2, recommended: 'ship' }])
+})
+
+/** A result's question as the format before parts kept it: worded whole, under the same id, written and due when `fresh` was. */
+const asFormat2 = (fresh: unknown, options: readonly (readonly [string, string])[]) => {
+  const { v: _v, called: _called, parts: _parts, ...rest } = fresh as Record<string, unknown>
+  return {
+    ...rest,
+    v: 2,
+    worded: {
+      about: `the result for ${SHOWN}`,
+      lines: ['The export wrote 40 rows a second, and 100 were promised.', 'What now?'],
+      header: 'Result',
+      options: options.map(([chose, label]) => ({ chose, label, description: 'What it did, as it was worded then.', tells: 'what the session was told then.' })),
+    },
+  }
+}
+const readOwedOf = (id: string, kept: unknown) => {
+  const r = readOwed(id, kept)
+  if ('unread' in r) throw new Error(`the question did not read: ${r.unread}`)
+  return r.owed
+}
+const OLDER_SHORT = [['keep-going', 'Keep going'], ['ship', 'Ship as is'], ['fall-back', 'Fall back']] as const
+const OLDER_UNJUDGED = [['met', 'It met it'], ['keep-going', 'Keep going'], ['ship', 'Ship as is']] as const
+
+test('R9: the question of a short result kept under the older format is rewritten in place at the next session start, under the same id and as it would be owed today, and is then asked and answered under that id', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, FORTY)
+  const fresh = w.store['owed:t1']
+  w.store['owed:t1'] = asFormat2(fresh, OLDER_SHORT)
+  expect(readOwed('t1', w.store['owed:t1'])).toMatchObject({ owed: { v: 2, id: 't1' } })
+  await again($, w, 's2')
+  expect(w.store['owed:t1']).toEqual(fresh)
+  expect(Object.keys(w.store).filter(k => k.startsWith('owed:'))).toEqual(['owed:t1'])
+  expect(of(w.events(), 'owed-converted')).toMatchObject([{ owed: 't1', from: 2, to: 4 }])
+  expect(kept(w)[0]).toMatchObject({ question: 't1' })
+  const call = await recommended($, '"question": "t1"', 'ship')
+  expect(textOf(call)).toBe(SHORT_TEXT.replace('Keep building until it meets it', 'Ship it as it is'))
+  await chose($, w, call, 'Ship it as it is (Recommended)')
+  expect(kept(w)[0]).toMatchObject({ question: 't1', answer: { chose: 'ship' } })
+  // A second start converts nothing more.
+  await again($, w, 's3')
+  expect(of(w.events(), 'owed-converted')).toHaveLength(1)
+})
+
+test('R9: the older question of a result the guard could not judge becomes its judge step before the dialog opens: the record beside the result names it, the result lets go of it, and the older words are never asked', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, WORDS_ONLY)
+  await result($, WORDY)
+  const fresh = w.store['owed:t1']
+  const beside = w.store['resultAsked:o1']
+  const older = asFormat2(fresh, OLDER_UNJUDGED)
+  w.store['owed:t1'] = older
+  delete w.store['resultAsked:o1']
+  w.store['result:o1'] = { ...(w.store['result:o1'] as object), question: 't1' }
+  const olderCall = JSON.parse(callFor(readOwedOf('t1', older)))
+  expect(olderCall.questions[0].options.map((o: { label: string }) => o.label)).toEqual(['It met it', 'Keep going', 'Ship as is'])
+  w.ctl.answer = 'Ship as is'
+  const dialogs = w.asked.length
+  const r = await ask($, olderCall)
+  expect(r.deny).toContain(`Nothing was asked and nothing is recorded. ${NEEDS}`)
+  expect(w.asked).toHaveLength(dialogs)
+  expect(w.store['owed:t1']).toEqual(fresh)
+  expect(w.store['resultAsked:o1']).toEqual(beside)
+  expect(kept(w)[0]?.question).toBeUndefined()
+  expect(kept(w)[0]?.answer).toBeUndefined()
+  expect(of(w.events(), 'owed-converted')).toMatchObject([{ owed: 't1', from: 2, to: 4 }])
+  const call = await recommended($, r.deny, 'met', 'Each load was under a second.')
+  await chose($, w, call, 'Yes, it met it, let it ship (Recommended)')
+  expect(kept(w)[0]).toMatchObject({ answer: { chose: 'met' } })
+})
+
+test('R9, R13: an older question that cannot be rewritten holds the merge and stays as it was stored, and is rewritten at the next merge; one Dan already answered in its older words settles its result as it did then', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  await result($, FORTY)
+  const fresh = w.store['owed:t1']
+  const older = asFormat2(fresh, OLDER_SHORT)
+  w.store['owed:t1'] = older
+  w.tctl.writesLeft = 0
+  const held = await merge($, w)
+  expect(held.deny).toContain('Its result waits on an answer from Dan. The bigger is better guard could not read or word the question the result of offer o1 owes Dan')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['question-unread'] })
+  expect(w.store['owed:t1']).toEqual(older)
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  w.tctl.writesLeft = undefined
+  expect((await merge($, w)).deny).toContain(`Its result came in short of what was promised and Dan has not answered. ${NEEDS}`)
+  expect(w.store['owed:t1']).toEqual(fresh)
+  // Answered in its older words before this version read it: the answer stands, and nothing is rewritten.
+  const answer = { at: iso(T0), session: 's1', chose: 'ship' }
+  w.store['owed:t1'] = { ...older, answer }
+  expect(await merge($, w)).toEqual(RAN)
+  expect(w.store['owed:t1']).toEqual({ ...older, answer })
+  expect(kept(w)[0]).toMatchObject({ question: 't1', answer: { chose: 'ship' } })
+  expect(of(w.events(), 'owed-converted')).toHaveLength(1)
 })
 
 test("Dan's choice on a short result is read from the dialog, kept on the question, and the session is told what it means", KIT, async ($, on) => {

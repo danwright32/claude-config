@@ -83,7 +83,8 @@ test('the recommend tool refuses what is no recommendation, each said in its own
     [{ ...GIVEN, why: 'It is over.\nBy a lot.' }, {}, '"why" must be one line that says why', 'input'],
     [{ ...GIVEN, also: 1 }, {}, 'the recommend tool has no place for "also"', 'input'],
     [{ ...GIVEN, reply: REPLY }, {}, 'Dan typed nothing at it that waits for a reply, so leave "reply" out', 'no-typed'],
-    [{ ...GIVEN, why: long }, {}, `"why" is cut to its one row beside the answer's label, so Dan would not read it whole. Shorten it`, 'cut'],
+    // "Recommended: Partly or no. " takes 27 of the row's 76 columns.
+    [{ ...GIVEN, why: long }, {}, `"why" is cut to its one row beside the answer's label, so Dan would not read it whole. Shorten it to 49 characters or fewer`, 'cut'],
   ] as const) {
     const r = await recommend($, input, extra)
     expect(r.deny).toContain(words)
@@ -124,6 +125,10 @@ test('R6: words Dan types at a question built from parts are kept with it in the
   expect(again.deny).toContain('Dan typed in place of choosing, so it needs your reply and your recommendation first.')
   expect(w.events().filter(e => e.kind === 'owed-ask-refused').at(-1)?.why).toBe('typed-unreplied')
   expect((await recommend($, GIVEN)).deny).toContain('Dan typed at it and his words have no reply yet, so "reply" must be one line that answers them')
+  // "Reply: " takes 7 of the row's 76 columns.
+  const wordy = await recommend($, { ...GIVEN, reply: `${REPLY} It was refreshed from the real one and then cut down to size.` })
+  expect(wordy.deny).toContain('"reply" is cut to its one row, so Dan would not read it whole. Shorten it to 69 characters or fewer')
+  expect(partsOf(w.store['owed:r4']).typed[0]?.reply).toBeUndefined()
 
   const next = await recommend($, { ...GIVEN, reply: REPLY, recommend: 'met', why: 'The Monday copy is the real size.' })
   expect(next.deny).toBeUndefined()
