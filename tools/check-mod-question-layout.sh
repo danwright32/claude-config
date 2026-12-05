@@ -4,8 +4,9 @@
 #
 # Why: a question a guard asks Dan is read in the terminal and in the Claude phone app. The phone
 # shows the same text in a proportional font about 30 letters wide, so text padded into columns
-# drifts apart and a rule 76 characters wide wraps into six rows. The bigger is better guard's
-# table of two versions reached him that way. A question is laid out by mod-kit's
+# drifts apart and a rule 76 characters wide wraps into six rows (measured on 2026-12-05 from a
+# screenshot of the phone app: 31 to 32 letters and 15 box drawing characters a row). The bigger is
+# better guard's table of two versions reached him that way. A question is laid out by mod-kit's
 # hooks/questionlayout.ts, which places nothing by spaces and draws no rule, and this fails the next
 # mod that does either one itself (L613: the shared layout, and the scan for the next hand rolled
 # one).
