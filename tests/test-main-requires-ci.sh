@@ -10,8 +10,11 @@
 # writes nothing; show only reads; apply creates the ruleset once and updates that one ever after,
 # so running it twice leaves one ruleset; what it sends names main, the fan in job of the tests
 # workflow and the app that reports it; it reads back what is live and fails when that is not what
-# it sent; it refuses before writing when the check does not report on main, when two rulesets
-# carry its name, or when GitHub cannot be read; and off turns the rule off and keeps the ruleset.
+# it sent; it reads the rules in force again when that listing trails the write, and fails only
+# when the rule never appears there; it refuses before writing when the check does not report on
+# main, when two rulesets carry its name, or when GitHub cannot be read; off turns the rule off
+# and keeps the ruleset; and the check the tool requires is the tests workflow's fan in job, which
+# runs on every pull request.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
