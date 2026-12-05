@@ -27,7 +27,7 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
-import { QuestionUnread, QuestionUnwritable, RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
+import { QuestionUnread, QuestionUnwritable, RELEASE_TOOL, URGENT_TOOL, absence, loadFirst, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
 import { HANDED_FORMAT, HANDED_PREFIX, keepHanded, sweptHanded } from './handed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
@@ -411,7 +411,7 @@ const urgentOtherIssue = ($: EngineInterface, id: string, tied: { issue: number;
     $,
     'dispatch',
     'urgent-other-issue',
-    `The urgent patch under question ${id} is for ${issueNamed(tied.subject, main)}: the first dispatch under it named that issue, and one urgent patch is one issue's. For another issue, declare its own patch with ${URGENT_TOOL}, which keeps a new question beside this one, and dispatch under the question it names; or make the offer with ${OFFER_TOOL}.`,
+    `The urgent patch under question ${id} is for ${issueNamed(tied.subject, main)}: the first dispatch under it named that issue, and one urgent patch is one issue's. For another issue, declare its own patch with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside this one, and dispatch under the question it names; or make the offer with ${OFFER_TOOL}.`,
     { owed: id, issue: tied.issue, tiedTo: tied.subject },
   )
 
@@ -501,14 +501,14 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     } catch (err) {
       if (err instanceof QuestionUnread)
         return {
-          deny: `${await failed($, `read question ${id}`, 'nothing was dispatched', err)} It will not read however often the dispatch is sent again. Declare the patch again with ${URGENT_TOOL}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${id} does not read.`,
+          deny: `${await failed($, `read question ${id}`, 'nothing was dispatched', err)} It will not read however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${id} does not read.`,
         }
       return { deny: `${await failed($, `read question ${id}`, 'nothing was dispatched', err)} Send the dispatch again, and if it fails again tell Dan.` }
     }
     if (o === undefined || o.kind !== 'urgent' || o.broken === undefined)
-      return refused($, 'dispatch', 'unknown-urgent', `No urgent patch is kept under question ${id}. Declare the patch with ${URGENT_TOOL} first, and dispatch under the question it names.`, { owed: id })
+      return refused($, 'dispatch', 'unknown-urgent', `No urgent patch is kept under question ${id}. Declare the patch with ${loadFirst(URGENT_TOOL)} first, and dispatch under the question it names.`, { owed: id })
     if (o.session !== session)
-      return refused($, 'dispatch', 'another-session', `The urgent patch under question ${id} was declared in another session, and a dispatch is for a patch this session declared. Declare it here with ${URGENT_TOOL}.`, { owed: id })
+      return refused($, 'dispatch', 'another-session', `The urgent patch under question ${id} was declared in another session, and a dispatch is for a patch this session declared. Declare it here with ${loadFirst(URGENT_TOOL)}.`, { owed: id })
     if (o.due !== undefined || o.answer !== undefined) return urgentDone($, id)
     // The question itself holds which issue its patch is for. It is written once the dispatch is
     // kept, below, and read again for that write, so a dispatch refused before it ties nothing.
@@ -581,7 +581,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
       const why = await failed($, `keep on question ${tieTo} which issue its urgent patch is dispatched for`, 'nothing was dispatched', err)
       if (!before) return { deny: `${why} Send the dispatch again, and if it fails again tell Dan.` }
       const tell = err instanceof QuestionUnread ? 'does not read' : 'cannot hold the issue its patch is dispatched for'
-      return { deny: `${why} It will not change however often the dispatch is sent again. Declare the patch again with ${URGENT_TOOL}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${tieTo} ${tell}.` }
+      return { deny: `${why} It will not change however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${tieTo} ${tell}.` }
     }
     if ('gone' in tie) {
       await dispatchTakenBack($, kept.kept, kept.replaced, `is refused, since the urgent patch under question ${tieTo} has already merged or been settled`)
@@ -618,7 +618,7 @@ async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | '
     if (s.state === 'picked')
       return refused($, tool, 'answered', `Dan answered offer ${id} after this dispatch, so nothing is built under its release. Stop here and change no file: the main session dispatches again under his pick.`, { ...rest, offer: id })
   } else {
-    if (s === undefined) return refused($, tool, 'unknown-offer', `No offer is stored under ${id}. A job is dispatched under a release only once its offer is stored and released with ${RELEASE_TOOL}.`, { offer: id })
+    if (s === undefined) return refused($, tool, 'unknown-offer', `No offer is stored under ${id}. A job is dispatched under a release only once its offer is stored and released with ${loadFirst(RELEASE_TOOL)}.`, { offer: id })
     if (s.state === 'picked') return refused($, tool, 'answered', `Offer ${id} was already answered by Dan, so it is no longer released: dispatch under "offer": "${id}", and the agent builds what he chose.`, { offer: id })
     if (s.state === 'declined')
       return refused($, tool, 'declined', `Offer ${id} was closed with no pick: Dan does not accept that there is no bigger version. Work out a bigger version and make a new offer with ${OFFER_TOOL}.`, { offer: id })
@@ -634,7 +634,7 @@ async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | '
   }
   if (!releases.length)
     return tool === 'dispatch'
-      ? refused($, tool, 'not-released', `Offer ${id} was not released, so no question for Dan's return stands behind it. Release it with ${RELEASE_TOOL} while he is away, or ask him.`, { offer: id })
+      ? refused($, tool, 'not-released', `Offer ${id} was not released, so no question for Dan's return stands behind it. Release it with ${loadFirst(RELEASE_TOOL)} while he is away, or ask him.`, { offer: id })
       : refused($, tool, 'not-released', `The dispatch names the release of offer ${id}, and the guard keeps no question for Dan's return behind it. ${HAND_BACK} ${ROUTES_TOLD}`, { ...rest, offer: id })
   // Any answered release refuses: releasing again after Dan answered writes a new, unanswered question.
   if (releases.some(o => o.answer !== undefined))

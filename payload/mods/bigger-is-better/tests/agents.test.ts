@@ -595,8 +595,12 @@ test('R7: a release dispatches only an offer this session released and Dan has n
   const w = await app($, on)
   w.tctl.place = 'away'
   expect((await offer($, TWO, 'o1')).deny).toBeUndefined()
-  expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toContain('Offer o1 was not released')
-  expect((await tool($, DISPATCH, { issue: 15, released: 'o9', path: APP })).deny).toContain('No offer is stored under o9')
+  const notReleased = (await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny
+  expect(notReleased).toContain('Offer o1 was not released')
+  expect(notReleased).toContain('load it with ToolSearch first: query "select:mcp__bigger-is-better__release"')
+  const unknown = (await tool($, DISPATCH, { issue: 15, released: 'o9', path: APP })).deny
+  expect(unknown).toContain('No offer is stored under o9')
+  expect(unknown).toContain('load it with ToolSearch first: query "select:mcp__bigger-is-better__release"')
   await answered($, w, 'o2')
   expect((await tool($, DISPATCH, { issue: 15, released: 'o2', path: APP })).deny).toContain('Offer o2 was already answered by Dan')
   expect(dispatchesKept(w)).toEqual([])
@@ -755,7 +759,9 @@ test('R8: a dispatch under an urgent patch this session declared passes its buil
 
 test('R8: an urgent dispatch names a patch this session declared that still waits: an unknown question, a release question, and a settled patch dispatch nothing', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  expect((await tool($, DISPATCH, { issue: 18, urgent: 'q9', path: APP })).deny).toContain('No urgent patch is kept under question q9')
+  const unknownUrgent = (await tool($, DISPATCH, { issue: 18, urgent: 'q9', path: APP })).deny
+  expect(unknownUrgent).toContain('No urgent patch is kept under question q9')
+  expect(unknownUrgent).toContain('load it with ToolSearch first: query "select:mcp__bigger-is-better__urgent"')
   await releasedAway($, w)
   expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toContain('No urgent patch is kept under question t1')
   w.tctl.place = undefined
@@ -791,7 +797,7 @@ test('R8: a refused urgent dispatch for another issue names the tied issue with 
   expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeUndefined()
   const r = await tool($, DISPATCH, { issue: 19, urgent: 't1', path: APP })
   expect(r.deny).toContain('The urgent patch under question t1 is for issue #18 of app: the first dispatch under it named that issue')
-  expect(r.deny).toContain(`For another issue, declare its own patch with ${URGENT}, which keeps a new question beside this one, and dispatch under the question it names; or make the offer with mcp__bigger-is-better__offer.`)
+  expect(r.deny).toContain(`For another issue, declare its own patch with ${URGENT} (load it with ToolSearch first: query "select:${URGENT}"), which keeps a new question beside this one, and dispatch under the question it names; or make the offer with mcp__bigger-is-better__offer.`)
   const again = await tool($, URGENT, { broken: OTHER_BROKEN, path: APP }, { tool_use_id: 't2' })
   expect(again.deny).toBeUndefined()
   expect(said(again)).toContain('question t2')
@@ -862,7 +868,7 @@ test('R8: an urgent question whose format cannot hold the issue refuses the disp
   w.store['owed:t1'] = built
   const r = await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })
   expect(r.deny).toContain('nothing was dispatched')
-  expect(r.deny).toContain(`It will not change however often the dispatch is sent again. Declare the patch again with ${URGENT}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question t1 cannot hold the issue its patch is dispatched for.`)
+  expect(r.deny).toContain(`It will not change however often the dispatch is sent again. Declare the patch again with ${URGENT} (load it with ToolSearch first: query "select:${URGENT}"), which keeps a new question beside it, dispatch under the question it names, and tell Dan question t1 cannot hold the issue its patch is dispatched for.`)
   expect(r.deny).not.toContain('Send the dispatch again')
   const again = await tool($, URGENT, { broken: BROKEN, path: APP }, { tool_use_id: 't2' })
   expect(again.deny).toBeUndefined()
@@ -975,7 +981,7 @@ test('R8: an urgent question whose record does not read refuses the urgent dispa
   const r = await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })
   expect(r.deny).toContain(`${FAILED}read question t1 (what the store holds as question t1 no longer reads as one: it does not say which issue its patch was dispatched for)`)
   expect(r.deny).toContain('nothing was dispatched')
-  expect(r.deny).toContain(`It will not read however often the dispatch is sent again. Declare the patch again with ${URGENT}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question t1 does not read.`)
+  expect(r.deny).toContain(`It will not read however often the dispatch is sent again. Declare the patch again with ${URGENT} (load it with ToolSearch first: query "select:${URGENT}"), which keeps a new question beside it, dispatch under the question it names, and tell Dan question t1 does not read.`)
   expect(r.deny).not.toContain('Send the dispatch again')
   expect(dispatchesKept(w)).toEqual([])
   expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
