@@ -14296,7 +14296,8 @@ After that line a claim, cover or exempt call is refused in a few words that poi
 and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
 The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
 that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
-session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
+session, except a record beside an agent's pass that does not read, which stays in the store and
+is said once a session for each such record. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
 rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it
 from the top: the chip and up to six rows of the question (the line of labels, then the start
 of the version asked for) are above the top edge, the dialog says how many lines are above, and

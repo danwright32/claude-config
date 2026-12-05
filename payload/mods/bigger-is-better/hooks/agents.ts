@@ -27,7 +27,7 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
-import { RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
+import { QuestionUnread, RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
 import { HANDED_FORMAT, HANDED_PREFIX, keepHanded, sweptHanded } from './handed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
@@ -395,6 +395,47 @@ export async function sweptDispatches($: EngineInterface): Promise<void> {
 
 const asked = (s: Stored): string => versionOf(s).name.replace('you asked', 'Dan asked')
 
+// An issue by its subject: its number and its repository, by name where that is the one at `main`
+// and in full where it is another.
+const issueNamed = (subject: string, main: string): string => {
+  const m = /^issue:(.+)#([1-9][0-9]*)$/.exec(subject)
+  return m === null ? subject : `issue #${m[2]} of ${m[1] === main ? base(main) : m[1]}`
+}
+
+const urgentDone = ($: EngineInterface, id: string): Promise<Answer> =>
+  refused($, 'dispatch', 'urgent-done', `The urgent patch under question ${id} has already merged or been settled with Dan, so there is no patch left to dispatch. A deeper fix is a new job: make the offer with ${OFFER_TOOL}.`, { owed: id })
+
+// A question tied to one issue keeps it, and a patch declared again from the same checkout keeps a new question beside it.
+const urgentOtherIssue = ($: EngineInterface, id: string, tied: { issue: number; subject: string }, main: string): Promise<Answer> =>
+  refused(
+    $,
+    'dispatch',
+    'urgent-other-issue',
+    `The urgent patch under question ${id} is for ${issueNamed(tied.subject, main)}: the first dispatch under it named that issue, and one urgent patch is one issue's. For another issue, declare its own patch with ${URGENT_TOOL}, which keeps a new question beside this one, and dispatch under the question it names; or make the offer with ${OFFER_TOOL}.`,
+    { owed: id, issue: tied.issue, tiedTo: tied.subject },
+  )
+
+/**
+ * Takes back a dispatch kept under an urgent patch that could then not be tied to its issue: what
+ * it replaced is written back, or the record removed, only while the store still holds this one.
+ * Where that fails, the record may stand, and a claim under it is refused since its patch is not
+ * tied to that issue. Never throws.
+ */
+async function dispatchTakenBack($: EngineInterface, kept: Dispatch, replaced: Dispatch | undefined): Promise<void> {
+  try {
+    const key = await dispatchKey(kept.subject)
+    for (let i = 0; i < TRIES; i++) {
+      const held = await dispatchAt($, kept.subject)
+      const d = held.dispatch
+      if (d === undefined || d.at !== kept.at || d.session !== kept.session || d.urgent?.owed !== kept.urgent?.owed) return
+      if (replaced !== undefined ? await setAt($, key, replaced, held.version) : await deleteAt($, key, held.version)) return
+    }
+    throw new Error('the dispatch was changed by another write each time it was tried')
+  } catch (err) {
+    await failed($, `take back the dispatch it kept for ${kept.subject}`, 'that record may still stand, and a claim under it is refused because its urgent patch is not tied to that issue', err)
+  }
+}
+
 async function takeDispatch($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
   if (agent !== null) return refused($, 'dispatch', 'subagent', `Only the main session records a dispatch. ${SUBAGENT}`, { agent })
   const problem = dispatchProblem(input)
@@ -425,6 +466,8 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
   const first = `Tell the agent to make ${CLAIM_TOOL} its first call, with issue ${issue} and a path inside its worktree. The record is for agents this session sends.`
   // What each route records, the line Dan is shown, the fields of its decisions line, and what the session is told.
   let to: { next: Dispatch; line: string; record: Record<string, unknown>; result: string }
+  // The urgent question this dispatch ties to its issue once it is kept.
+  let tieTo: string | undefined
   if (route === 'offer') {
     const id = input.offer as string
     const offer = await pickedHere($, id, 'dispatch', covered?.kind === 'claimed' && covered.offer === id)
@@ -454,30 +497,21 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     try {
       o = await questionAt($, id)
     } catch (err) {
+      if (err instanceof QuestionUnread)
+        return {
+          deny: `${await failed($, `read question ${id}`, 'nothing was dispatched', err)} It will not read however often the dispatch is sent again. Declare the patch again with ${URGENT_TOOL}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${id} does not read.`,
+        }
       return { deny: `${await failed($, `read question ${id}`, 'nothing was dispatched', err)} Send the dispatch again, and if it fails again tell Dan.` }
     }
     if (o === undefined || o.kind !== 'urgent' || o.broken === undefined)
       return refused($, 'dispatch', 'unknown-urgent', `No urgent patch is kept under question ${id}. Declare the patch with ${URGENT_TOOL} first, and dispatch under the question it names.`, { owed: id })
     if (o.session !== session)
       return refused($, 'dispatch', 'another-session', `The urgent patch under question ${id} was declared in another session, and a dispatch is for a patch this session declared. Declare it here with ${URGENT_TOOL}.`, { owed: id })
-    // The question itself holds which issue its patch is for, written by the first dispatch under
-    // it, and is read again for that write, so a patch settled since the read above is caught here.
-    let tie: Awaited<ReturnType<typeof urgentTied>>
-    try {
-      tie = await urgentTied($, id, name, issue)
-    } catch (err) {
-      return { deny: `${await failed($, `keep on question ${id} which issue its urgent patch is dispatched for`, 'nothing was dispatched', err)} Send the dispatch again, and if it fails again tell Dan.` }
-    }
-    if ('gone' in tie)
-      return refused($, 'dispatch', 'urgent-done', `The urgent patch under question ${id} has already merged or been settled with Dan, so there is no patch left to dispatch. A deeper fix is a new job: make the offer with ${OFFER_TOOL}.`, { owed: id })
-    if ('other' in tie)
-      return refused(
-        $,
-        'dispatch',
-        'urgent-other-issue',
-        `The urgent patch under question ${id} is for issue #${tie.other}: the first dispatch under it named that issue, and one urgent patch is one issue's. For another issue, make the offer with ${OFFER_TOOL}, or declare its own urgent patch with ${URGENT_TOOL}.`,
-        { owed: id, issue: tie.other },
-      )
+    if (o.due !== undefined || o.answer !== undefined) return urgentDone($, id)
+    // The question itself holds which issue its patch is for. It is written once the dispatch is
+    // kept, below, and read again for that write, so a dispatch refused before it ties nothing.
+    if (o.dispatched !== undefined && o.dispatched.subject !== name) return urgentOtherIssue($, id, o.dispatched, main)
+    tieTo = id
     const broken = o.broken
     to = {
       next: { ...common, kindOfWork: 'bug fix', urgent: { owed: id, broken } },
@@ -531,6 +565,25 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
       `${of} is already dispatched under Dan's pick (offer ${kept.standing.offer}), and ${NOT_HIS[route as Exclude<RouteField, 'offer'>]} never replaces his answer. The agent builds under that dispatch.`,
       { subject: name },
     )
+  if (tieTo !== undefined) {
+    // Another dispatch under the question may have tied it, or the patch been settled, since it was
+    // read above; this dispatch is then taken back and refused like one refused before it was kept.
+    let tie: Awaited<ReturnType<typeof urgentTied>>
+    try {
+      tie = await urgentTied($, tieTo, name, issue)
+    } catch (err) {
+      await dispatchTakenBack($, kept.kept, kept.replaced)
+      return { deny: `${await failed($, `keep on question ${tieTo} which issue its urgent patch is dispatched for`, 'nothing was dispatched', err)} Send the dispatch again, and if it fails again tell Dan.` }
+    }
+    if ('gone' in tie) {
+      await dispatchTakenBack($, kept.kept, kept.replaced)
+      return urgentDone($, tieTo)
+    }
+    if ('other' in tie) {
+      await dispatchTakenBack($, kept.kept, kept.replaced)
+      return urgentOtherIssue($, tieTo, tie.other, main)
+    }
+  }
   const replaced = kept.replaced !== undefined ? { replaced: routeOf(kept.replaced) } : {}
   await $.ui.log(to.line)
   await logged($, DECISIONS, 'dispatched', { ...to.record, ...replaced }, `write the decisions line for the dispatch of issue #${issue}`, `the dispatch stands in the guard's store and is missing from ${DECISIONS}`)
@@ -696,6 +749,10 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
     }
     if (o === undefined || o.kind !== 'urgent' || o.due !== undefined || o.answer !== undefined)
       return refused($, 'claim', 'urgent-done', `The dispatch for ${of} names the urgent patch under question ${id}, and that patch has merged, been settled with Dan, or is no longer kept. ${HAND_BACK} ${ROUTES_TOLD}`, { agent, issue, owed: id })
+    // A dispatch is kept before its question is tied to its issue and taken back where the tie
+    // fails, so one a failed take back left standing passes no builder.
+    if (o.dispatched?.subject !== d.subject)
+      return refused($, 'claim', 'urgent-untied', `The dispatch for ${of} names the urgent patch under question ${id}, and that patch is not dispatched for this issue. ${HAND_BACK} ${ROUTES_TOLD}`, { agent, issue, owed: id })
     const unkept = await handedFailed({ urgent: id })
     if (unkept !== undefined) return unkept
     try {

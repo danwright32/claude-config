@@ -8863,9 +8863,19 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
     question has come due, been answered or is gone. One patch is dispatched for one issue, and
     the question itself holds which (Dan, 2026-12-04, "On the urgent question (Recommended)"):
     the first dispatch under it writes its issue onto the question (`urgentTied`), a later one
-    for another issue is refused, and one for the same issue passes. Other dispatch records,
-    readable or not, play no part. A question whose record does not read refuses the urgent
-    dispatch as the guard's own failure, naming that question. The dispatch's result says the
+    for another issue is refused, and one for the same issue passes. The tie is written only once
+    the dispatch record is kept, and read again for that write: where another dispatch tied the
+    question first, or the patch was settled, meanwhile, the record just kept is taken back
+    (`dispatchTakenBack`: what it replaced is written back, only while the store still holds it)
+    and the dispatch refused, so a refused dispatch never ties a question. A claim under an urgent
+    dispatch whose question is not tied to that issue is refused, which covers a record a failed
+    take back left. The refusal for another issue names the tied issue and its repository, and
+    the way out: a patch declared again from the same checkout keeps a new question beside one a
+    dispatch has tied (`takeUrgent` reuses only an untied one), and that question is dispatched
+    for the other issue. Other dispatch records, readable or not, play no part. A question whose
+    record does not read refuses the urgent dispatch as the guard's own failure, naming that
+    question, and says to declare the patch again, since sending the same dispatch reads it no
+    better (`QuestionUnread`). The dispatch's result says the
     deeper fix comes due once the guard sees the declaring checkout merge, or the agent's branch
     merge while the pass its claim kept there stands, and that a merge of that branch after it is
     claimed again makes nothing due, so the patch stays listed as waiting until Dan settles it.
@@ -8880,9 +8890,16 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
   An urgent question tied to its issue is rewritten under question format 5
   (`DISPATCHED_FORMAT`, read by `readOwed5`): format 1's urgent question, with or without format
   3's `remoteless`, and `dispatched`, the issue, its subject and when. Being marked as having no
-  remote, and GitHub answering again, keep it under format 5, the one format holding the tie.
+  remote, and GitHub answering again, keep it under format 5, the one format holding the tie:
+  those two rewrites keep the format the question has, and only `urgentTied` sets format 5.
   The readers of formats 1 to 4 are unchanged, so a question stored under any of them still
   reads, and an urgent one declared before this is tied by the first dispatch under it after.
+  Format 4's reader drops `dispatched` and format 5's drops `parts` and `called`, so no format
+  carries both. Every rewrite of a stored question goes through `changedOwed`, which now refuses
+  (throws) a change that would not read back whole under the format it names (`fieldsDropped`),
+  rather than write it: a format 4 urgent question is never tied, never marked as having no
+  remote, and a format 5 one is never rewritten under format 4. Nothing writes format 4 yet; the
+  part of #4375 that writes urgent questions under it needs a format that carries both first.
 - **A kind of pass with no route.** `unrouted` returns each kind in `PASS_KINDS` that no route
   writes and `NEEDS_NO_ROUTE` does not name, and a test fails when it returns any. The one kind
   named is `predates-guard`: it is seeded for a job already under way when the guard began, never
@@ -8904,19 +8921,23 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
   leaves out only its own job, which is released and so never held, and is said as the guard's
   own failure at each merge command while it does not read, in one line per command that says
   so; every other job is still judged, so no merge hold is lost to it. Looking for the records of
-  an urgent patch, one that does not read is passed over and said once a check, as the guard's
-  own failure, since if it is one of that patch's its branch's merge makes nothing due.
+  an urgent patch, one that does not read is passed over and said as the guard's own failure,
+  since if it is one of that patch's its branch's merge makes nothing due. It stays in the store
+  and every waiting urgent patch meets it at every start and turn end, so each such record is
+  said once a session, in one line of its own, by whichever patch meets it first (the session's
+  `handedUnreadTold` state); a new session says it again once. Where that state cannot be read
+  or kept, it is said again rather than left unsaid.
 - **What ends a record.** `sweptDispatches` clears the records beside a pass with the dispatch
   records: one is removed once it is `KEEP_DAYS` days old and its pass is gone, replaced or
   ended, and kept at any age while its pass stands. One that does not read is counted in the
   `dispatches-swept` line and stays.
 - **The review** counts a release and a dispatched agent's claim under it as one release, and an
   urgent patch handed to an agent as one patch.
-- **What this part does not see or stop.** An urgent question is tied to its issue before the
-  dispatch record is written, so a dispatch that then fails leaves the question tied to that
-  issue: sending it again for the same issue passes, and another issue is refused. An urgent
-  question already dispatched by a version before this one is tied only by its first dispatch
-  after it. gh is asked about an agent's branch only where the checkout
+- **What this part does not see or stop.** An urgent question already dispatched by a version
+  before this one is tied only by its first dispatch after it. A patch declared again from the
+  same checkout after its question was tied, to change its words, keeps a new question rather
+  than rewording the tied one, and the new one comes due only when the declaring checkout's own
+  patch merges, or once Dan settles it. gh is asked about an agent's branch only where the checkout
   that declared the patch is on a branch, since `sought` asks nothing for a patch on none. A
   question comes due only at a start or a turn end, so in the turn the agent's branch merges a
   second urgent dispatch for the same issue still passes. A record is kept by subject, so a claim

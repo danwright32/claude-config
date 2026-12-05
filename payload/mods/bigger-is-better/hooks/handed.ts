@@ -67,25 +67,22 @@ export async function handedOf($: EngineInterface, subject: string): Promise<Han
 }
 
 /**
- * Every record kept for the urgent patch under question `owed`, and how many records do not read,
- * with why the first does not. Those are counted, not thrown on: one stays in the store for good,
- * and failing on it would stop every urgent patch an agent built from coming due by its merge.
+ * Every record kept for the urgent patch under question `owed`, and each record that does not
+ * read, by its store key, with why. Those are listed, not thrown on: one stays in the store for
+ * good, and failing on it would stop every urgent patch an agent built from coming due by its merge.
  * Throws when the store fails.
  */
-export async function handedUrgent($: EngineInterface, owed: string): Promise<{ handed: Handed[]; unread: number; why: string }> {
+export async function handedUrgent($: EngineInterface, owed: string): Promise<{ handed: Handed[]; unread: { key: string; why: string }[] }> {
   const handed: Handed[] = []
-  let unread = 0
-  let why = ''
+  const unread: { key: string; why: string }[] = []
   for (const key of (await $.store.keys()).filter(k => k.startsWith(HANDED_PREFIX))) {
     const r = await readAt($, key)
     const subject = isFields(r.value) && typeof r.value.subject === 'string' ? r.value.subject : undefined
     const read = subject !== undefined ? readHanded(subject, r.value) : { unread: 'names no subject' }
-    if ('unread' in read) {
-      unread += 1
-      why ||= `what the store holds ${subject !== undefined ? `for ${subject}` : `under ${key}`} ${read.unread}`
-    } else if (read.handed.urgent === owed) handed.push(read.handed)
+    if ('unread' in read) unread.push({ key, why: `what the store holds ${subject !== undefined ? `for ${subject}` : `under ${key}`} ${read.unread}` })
+    else if (read.handed.urgent === owed) handed.push(read.handed)
   }
-  return { handed, unread, why }
+  return { handed, unread }
 }
 
 /**

@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, owed as owedFeature, readOwed, remotelessSaid } from '../hooks/owed.ts'
+import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, fieldsDropped, owed as owedFeature, readOwed, remotelessSaid } from '../hooks/owed.ts'
+import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, issueSubject, readPass } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { APP, HANDED, KIT, KIT_SCOPE_LIVE, T0, answered, ask, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
@@ -588,6 +589,28 @@ test('the saying comes before the record of it: where the question cannot be wri
   await w.clock.advance(11 * MINUTES)
   await end($, w)
   expect(w.logs.filter(l => l === NO_REMOTE_SAID)).toHaveLength(2)
+})
+
+test("no rewrite drops a field another format holds: format 5 drops a question's parts, format 4 drops its tie to an issue, and either is refused rather than written", async () => {
+  const urgent = { v: 1, id: 't1', kind: 'urgent', subject: `${APP}@hotfix-signin`, main: APP, branch: 'hotfix-signin', lasting: false, shown: 'hotfix-signin in app', at: iso(T0), session: 's1', headless: false, broken: BROKEN } as const
+  const fromParts = { ...urgent, v: 4, called: 'the deeper fix for hotfix-signin in app', parts: FORMAT_4_JUDGE.parts } as const
+  const tie = { issue: 18, subject: issueSubject(APP, 18), at: iso(T0) }
+  expect(readOwed('t1', fromParts)).toMatchObject({ owed: { v: 4 } })
+  expect(fieldsDropped('t1', { ...fromParts, v: 5, dispatched: tie } as never)).toEqual(['called', 'parts'])
+  expect(fieldsDropped('t1', { ...urgent, v: 4, called: fromParts.called, parts: fromParts.parts, dispatched: tie } as never)).toEqual(['dispatched'])
+  expect(fieldsDropped('t1', { ...urgent, v: 5, dispatched: tie } as never)).toEqual([])
+  expect(fieldsDropped('t1', { ...fromParts, remoteless: { at: iso(T0), why: 'no-remote' } } as never)).toEqual([])
+})
+
+test('an urgent question built from parts, marked as having no remote, is left as it was rather than rewritten under format 3, which drops its parts, and the failure is said', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const fromParts = { ...owedKept(w)[0], v: 4, called: 'the deeper fix for hotfix-signin in app', parts: FORMAT_4_JUDGE.parts }
+  w.store['owed:t1'] = fromParts
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  expect(owedKept(w)[0]).toEqual(fromParts)
+  expect(w.errors().filter(e => e.doing === 'keep on question t1 that it said its checkout has no GitHub remote').map(e => e.error)).toEqual(['format 3 would drop called, parts from question t1'])
 })
 
 test('a line that could not be shown is not recorded as said: the question is left as it was, nothing is written to the store, and the failure is kept', async () => {

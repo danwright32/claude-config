@@ -506,11 +506,14 @@ export const releaseProblem = (input: Record<string, unknown>): string | undefin
 const PREFIX = 'owed:'
 const keyOf = (id: string) => `${PREFIX}${id}`
 
+/** What a stored question that does not read is thrown as, apart from a store that failed: sending the same call again reads it no better. */
+export class QuestionUnread extends Error {}
+
 async function owedAt($: EngineInterface, id: string): Promise<{ version: number; owed?: Owed }> {
   const r = await storeRead($, keyOf(id))
   if (r.value === undefined || r.value === null) return { version: r.version }
   const read = readOwed(id, r.value)
-  if ('unread' in read) throw new Error(`what the store holds as question ${id} no longer reads as one: ${read.unread}`)
+  if ('unread' in read) throw new QuestionUnread(`what the store holds as question ${id} no longer reads as one: ${read.unread}`)
   return { version: r.version, owed: read.owed }
 }
 
@@ -544,13 +547,32 @@ async function keepOwed($: EngineInterface, o: Owed): Promise<number> {
   return back.version
 }
 
-// One change to a stored question, written over the version it was read at.
+/**
+ * Each field `o` holds that the reader of the format it names would not read back, in key order.
+ * Formats 4 and 5 each hold a field the other's reader drops (`parts` and `called`, `dispatched`),
+ * so a rewrite from one to the other would lose it silently.
+ */
+export function fieldsDropped(id: string, o: Owed): string[] {
+  const read = readOwed(id, o)
+  const back: Record<string, unknown> = 'owed' in read ? read.owed : {}
+  return Object.entries(o)
+    .filter(([k, v]) => v !== undefined && back[k] === undefined)
+    .map(([k]) => k)
+    .sort()
+}
+
+// One change to a stored question, written over the version it was read at. A change its format
+// cannot read back whole is refused, never written.
 async function changedOwed($: EngineInterface, id: string, change: (o: Owed) => Owed | undefined): Promise<Owed | undefined> {
   for (let i = 0; i < TRIES; i++) {
     const held = await owedAt($, id)
     if (held.owed === undefined) return undefined
     const next = change(held.owed)
     if (next === undefined) return undefined
+    const read = readOwed(id, next)
+    if ('unread' in read) throw new Error(`question ${id} as changed would not read under format ${next.v}: ${read.unread}`)
+    const dropped = fieldsDropped(id, next)
+    if (dropped.length) throw new Error(`format ${next.v} would drop ${dropped.join(', ')} from question ${id}`)
     if (await storeWrite($, keyOf(id), next, held.version)) return next
   }
   throw new Error('the question was changed by another write each time it was tried')
@@ -606,22 +628,23 @@ export async function questionAt($: EngineInterface, id: string): Promise<Owed |
 }
 
 /**
- * Ties urgent question `id` to the issue a dispatch under it names. The first dispatch writes its
- * issue onto the question, under DISPATCHED_FORMAT; a later one must name the same. Answers `tied`
- * where the question is now tied to `subject`, `other` with the issue it is tied to where that is
- * another, and `gone` where it is no longer an urgent question still waiting. Throws when the
- * store fails or does not keep the write, and when what it holds as the question does not read.
+ * Ties urgent question `id` to the issue a dispatch under it names, once that dispatch is kept.
+ * The first dispatch writes its issue onto the question, under DISPATCHED_FORMAT; a later one must
+ * name the same. Answers `tied` where the question is now tied to `subject`, `other` with the issue
+ * and subject it is tied to where that is another, and `gone` where it is no longer an urgent
+ * question still waiting. Throws when the store fails or does not keep the write, when what it
+ * holds as the question does not read, and when the question's format cannot hold the tie.
  */
-export async function urgentTied($: EngineInterface, id: string, subject: string, issue: number): Promise<{ tied: true } | { other: number } | { gone: true }> {
+export async function urgentTied($: EngineInterface, id: string, subject: string, issue: number): Promise<{ tied: true } | { other: { issue: number; subject: string } } | { gone: true }> {
   const at = iso(await $.clock.now())
-  let found: { tied: true } | { other: number } | { gone: true } = { gone: true }
+  let found: { tied: true } | { other: { issue: number; subject: string } } | { gone: true } = { gone: true }
   const next = await changedOwed($, id, was => {
     if (was.kind !== 'urgent' || was.due !== undefined || was.answer !== undefined) {
       found = { gone: true }
       return undefined
     }
     if (was.dispatched !== undefined) {
-      found = was.dispatched.subject === subject ? { tied: true } : { other: was.dispatched.issue }
+      found = was.dispatched.subject === subject ? { tied: true } : { other: { issue: was.dispatched.issue, subject: was.dispatched.subject } }
       return undefined
     }
     return { ...was, v: DISPATCHED_FORMAT, dispatched: { issue, subject, at } }
@@ -721,6 +744,30 @@ async function markDue($: EngineInterface, o: Owed, by: DueBy, pr: number | unde
 // as an urgent patch. A later claim on the same branch replaces the pass and fails both.
 const urgentPassOf = (p: Pass | undefined, h: Handed): boolean => p !== undefined && p.at === h.at && p.kind === 'exempt' && p.exempt?.reason === URGENT_REASON
 
+// The engine lists what a module keeps from the words of its reference, so the plugin is spelled out here.
+const handedToldRef = { plugin: 'bigger-is-better', key: 'handedUnreadTold' } as const
+const HANDED_TOLD_MAX = 200
+
+// Of the records that do not read, those this session has not yet been told of, marked as told now.
+// Where the session cannot read or keep what it was told, every one is said again rather than left unsaid.
+async function untold($: EngineInterface, unread: { key: string; why: string }[]): Promise<{ key: string; why: string }[]> {
+  if (!unread.length) return []
+  try {
+    const session = await $.session.id()
+    for (let i = 0; i < TRIES; i++) {
+      const held = await $.state.get(handedToldRef)
+      const kept = isFields(held.value) && held.value.session === session && Array.isArray(held.value.told) ? held.value.told.filter((k): k is string => typeof k === 'string') : []
+      const fresh = unread.filter(r => !kept.includes(r.key))
+      if (!fresh.length) return []
+      const told = [...kept, ...fresh.map(r => r.key)].slice(-HANDED_TOLD_MAX)
+      if ((await $.state.set(handedToldRef, { session, told }, { ifVersion: held.version })).isSet) return fresh
+    }
+  } catch {
+    // Said below, every one of them.
+  }
+  return unread
+}
+
 // A waiting urgent question whose pass the guard ended at a merge it saw is due: the pass of the
 // checkout that declared it, or of a branch an agent built it on, while that pass is still the one
 // the agent's claim kept beside its record. Never throws.
@@ -731,13 +778,15 @@ async function passDue($: EngineInterface, o: Owed): Promise<Owed> {
     const pass = await passOf($, o.subject, o.lasting, o.session)
     if (mergedSince(pass)) return await markDue($, o, 'merged', pass?.ended?.pr)
     const records = await handedUrgent($, o.id)
-    // Said here once a check, and passed over where gh is asked about the same records after it.
-    if (records.unread)
+    // A record that does not read stays in the store for good and is met by every waiting patch at
+    // every start and turn end, so each one is said once a session, by whichever patch meets it
+    // first; where gh is asked about the same records after this, it is passed over unsaid.
+    for (const r of await untold($, records.unread))
       await failed(
         $,
-        `read ${many(records.unread, 'record')} of what an agent branch is built under, while looking for one built under the urgent patch for ${clip(o.shown)}`,
-        `if ${records.unread === 1 ? 'it is one' : 'one of them is'}, that branch's merge does not make the deeper fix after it due`,
-        new Error(records.why),
+        `read a record of what an agent branch is built under, while looking for one built under the urgent patch for ${clip(o.shown)}`,
+        `if it is one of that patch's, that branch's merge does not make the deeper fix after it due, and this is said once a session for this record`,
+        new Error(r.why),
       )
     for (const h of records.handed) {
       const built = await passOf($, h.subject, h.lasting, h.session)
@@ -799,8 +848,8 @@ export async function remotelessSaid($: EngineInterface, o: Owed, why: Remoteles
     const at = iso(await $.clock.now())
     const next = await changedOwed($, o.id, was => {
       if (was.kind !== 'urgent' || was.remoteless !== undefined || was.due !== undefined || was.answer !== undefined) return undefined
-      // Only the format that holds the issue a dispatch named keeps it.
-      if (was.dispatched !== undefined) return { ...was, v: DISPATCHED_FORMAT, remoteless: { at, why } }
+      // A question tied to its issue stays in the one format that holds the tie, which holds this too.
+      if (was.dispatched !== undefined) return { ...was, remoteless: { at, why } }
       return { ...was, v: REMOTELESS_FORMAT, remoteless: { at, why } }
     })
     const back = (await owedAt($, o.id)).owed
@@ -822,7 +871,7 @@ async function remoteFound($: EngineInterface, o: Owed): Promise<Owed> {
     const next = await changedOwed($, o.id, was => {
       if (was.remoteless === undefined) return undefined
       const { remoteless: _said, ...rest } = was
-      if (was.dispatched !== undefined) return { ...rest, v: DISPATCHED_FORMAT }
+      if (was.dispatched !== undefined) return rest
       return { ...rest, v: OWED_FORMAT }
     })
     if (next === undefined) return (await owedAt($, o.id)).owed ?? o
@@ -1100,11 +1149,12 @@ async function takeUrgent($: EngineInterface, input: Record<string, unknown>, ca
   const now = await $.clock.now()
   const session = await $.session.id()
   const headless = await headlessOf($)
-  // The question first: a patch declared again for the same branch keeps the one it has, with the newer words.
+  // The question first: a patch declared again for the same branch keeps the one it has, with the
+  // newer words. One a dispatch has tied to an issue stays that patch's, so a new question is kept.
   let id: string
   let written: number | undefined
   try {
-    const again = (await allOwed($)).owed.find(o => o.kind === 'urgent' && o.subject === subject.key && o.session === session && o.due === undefined && o.answer === undefined)
+    const again = (await allOwed($)).owed.find(o => o.kind === 'urgent' && o.subject === subject.key && o.session === session && o.due === undefined && o.answer === undefined && o.dispatched === undefined)
     if (again !== undefined) {
       id = again.id
       const next = await changedOwed($, id, was => ({ ...was, broken }))
