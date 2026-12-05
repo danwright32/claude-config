@@ -1290,8 +1290,12 @@ exr_bad="$(mktemp -d "$WORKDIR/exr.XXXXXX")"
 printf 'name: w\non:\n  pull_request:\n    paths: [src/**]\n' > "$exr_bad/wf1"
 printf '1\t.github/workflows/w.yml\n' > "$exr_bad/workflows.tsv"
 printf 'src/caf\351.ts\n' > "$exr_bad/files.txt"; printf '{}' > "$exr_bad/disabled.json"
-python3 "$DIR/lib/mwr-expected-workflows.py" main "$exr_bad" >/dev/null 2>&1; exr_rc=$?
+exr_out="$(python3 "$DIR/lib/mwr-expected-workflows.py" main "$exr_bad" 2>&1)"; exr_rc=$?
 check_eq "#4317 reader: a changed file name that is not UTF-8 is refused, never judged" "1" "$exr_rc"
+check "#4317 reader: and the refusal is the decode of that name" "UnicodeDecodeError" "$exr_out"
+printf 'src/cafe.ts\n' > "$exr_bad/files.txt"
+check_eq "#4317 reader: control: the same fixture with a UTF-8 name is judged" "run	.github/workflows/w.yml	w	" \
+  "$(python3 "$DIR/lib/mwr-expected-workflows.py" main "$exr_bad" 2>&1)"
 
 # =================================================================================================
 # 10. The changelog record gate is asked too (claude-config#1178). Nine Slate pull requests merged
