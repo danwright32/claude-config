@@ -60,7 +60,7 @@ describe('readingFor: one session out of the night, against the fixture set the 
     expect(macReading({ state: 'none' })).toEqual({ state: 'none' })
   })
   test('the mark is one file per night and session under the sleep folder', () => {
-    expect(awakeFileOf('/Users/x/', 'g1', 's1')).toBe('/Users/x/.claude/state/sleep/awake/g1/s1.json')
+    expect(awakeFileOf('/h/', 'g1', 's1')).toBe('/h/.claude/state/sleep/awake/g1/s1.json')
   })
   test('a look for the mark that fails leaves the session asleep, never awake on a guess', async () => {
     const r = await askedBy(left, async () => {

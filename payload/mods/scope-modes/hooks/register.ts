@@ -3352,12 +3352,6 @@ const endedAtWake = async ($: EngineInterface, record: SleepRecord | null): Prom
   return `${ENDED_SAID}${failed ? ` The other sessions could not be told (${failed}), so each takes it off at its next minute once the night reads ended.` : ''}${off ? ` It could not be taken off this session's card (${off}).` : ''}`
 }
 
-// Each minute, in every session (#1283). Asleep, the night's step is pinned on this session's card
-// once, the night noted as waiting first so something always takes it off. Every pending night but
-// the one asleep now has ended, however it ended (a session that died mid wake included), so it is
-// noted ended; a sleep record that cannot be read may still be asleep, so then nothing is. And a
-// night ended anywhere has its step taken off here. A record of the nights that cannot be read
-// changes nothing on a guess (L215).
 // The step off the card of a session that left the night (#4437): Dan is at it, so it no longer
 // needs telling to end sleep mode. Only this session's own card, and only a step it pinned: the
 // night stays noted as waiting on its morning, so every sleeping session keeps its own.
@@ -3369,7 +3363,13 @@ const unpinHere = async ($: EngineInterface, record: SleepRecord) => {
   if (off) $.ui.log(`scope-modes: the reminder to end sleep mode could not be taken off the card of this session, which left the night (${off}); tried again at the next minute`, { to: 'debug' })
 }
 
-const reminderMinute = async ($: EngineInterface, here: SessionReading) => {
+// Each minute, in every session (#1283). Asleep, the night's step is pinned on this session's card
+// once, the night noted as waiting first so something always takes it off. Every pending night but
+// the one asleep now has ended, however it ended (a session that died mid wake included), so it is
+// noted ended; a sleep record that cannot be read may still be asleep, so then nothing is. And a
+// night ended anywhere has its step taken off here. A record of the nights that cannot be read
+// changes nothing on a guess (L215).
+const reminderMinute =async ($: EngineInterface, here: SessionReading) => {
   let all = await readReviews($)
   if (!Array.isArray(all)) {
     $.ui.log(`scope-modes: the record of the morning reviews could not be read (${all.unreadable})`, { to: 'debug' })
