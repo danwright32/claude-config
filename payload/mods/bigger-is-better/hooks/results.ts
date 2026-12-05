@@ -28,6 +28,7 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterResults } from '../types/index.d.ts'
+import { readAbout, readTyped, type About, type Step, type Typed } from './asked.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
 import { cutCall, cutOwn } from './mod-kit/hold.ts'
@@ -240,6 +241,81 @@ export const readResult = (offer: string, kept: unknown): { result: Result } | {
   const reader = typeof format === 'number' ? RESULT_READERS.get(format) : undefined
   if (reader === undefined)
     return { unread: typeof format === 'number' && Number.isInteger(format) ? `it was written under format ${format}, and this version of the guard reads only format ${[...RESULT_READERS.keys()].join(', ')}` : 'it names no format it was written under' }
+  return reader(offer, x)
+}
+
+// ---- What a result's questions are asked with ----
+
+/**
+ * The format of the record kept beside a result, under its own key, so the result's own format and
+ * the hold that reads it stay as they are. A stored one names the format that wrote it (`v`) and is
+ * read by that format's reader and no other. This version of the guard reads it and writes none
+ * (#4375).
+ */
+export const RESULT_ASKED_FORMAT = 1
+/** The answers of the judge step: Dan judged it met, or partly or not met. */
+const JUDGED = ['met', 'not-met'] as const
+// Each step keeps its newest typed entries, so the record holds at most this many of both.
+const TYPED_KEPT = 6
+
+/**
+ * Beside a result: what its questions open with (`about`, kept once, so it reads after the offer
+ * is swept), the judge step's question and Dan's answer to it, at the wording he was shown and with
+ * the answer that was recommended, and the words he typed at either step, copied once each
+ * question was answered. Dan's words are kept here, in this Mac's store, and nowhere else.
+ */
+export type ResultAsked = {
+  v: 1
+  offer: string
+  about: About
+  judge?: { question: string; answer?: { at: string; session: string; chose: (typeof JUDGED)[number]; wording: number; recommended?: string } }
+  typed: (Typed & { step: Step })[]
+}
+
+/** The key the record beside the result of `offer` is kept under. */
+export const resultAskedKey = (offer: string) => `resultAsked:${offer}`
+
+type ResultAskedReader = (offer: string, kept: Fields) => { asked: ResultAsked } | { unread: string }
+
+const readResultAsked1: ResultAskedReader = (offer, x) => {
+  if (x.offer !== offer) return { unread: 'it is kept beside the result of another offer' }
+  const about = readAbout(x.about)
+  if (about === undefined) return { unread: 'it does not say what the questions are about' }
+  const out: ResultAsked = { v: 1, offer, about, typed: [] }
+  if (x.judge !== undefined) {
+    const j = isFields(x.judge) ? x.judge : {}
+    if (!isId(j.question)) return { unread: 'it names its judge step by no id a question has' }
+    out.judge = { question: j.question }
+    if (j.answer !== undefined) {
+      const a = isFields(j.answer) ? j.answer : {}
+      if (!isTime(a.at) || !words(a.session) || !isCount(a.wording) || !among(JUDGED, a.chose) || (a.recommended !== undefined && !among(JUDGED, a.recommended)))
+        return { unread: "its record of Dan's answer at the judge step does not read" }
+      out.judge.answer = { at: a.at, session: a.session, chose: a.chose, wording: a.wording, ...(a.recommended !== undefined ? { recommended: a.recommended } : {}) }
+    }
+  }
+  const typed: unknown[] = Array.isArray(x.typed) ? x.typed : []
+  if (!Array.isArray(x.typed) || typed.length > TYPED_KEPT) return { unread: `its typed entries are no list of at most ${TYPED_KEPT}` }
+  for (const t of typed) {
+    const step = isFields(t) ? t.step : undefined
+    const entry = readTyped(t)
+    if (entry === undefined || (step !== 'judge' && step !== 'decide')) return { unread: 'one of its typed entries does not read' }
+    out.typed.push({ ...entry, step })
+  }
+  return { asked: out }
+}
+
+const RESULT_ASKED_READERS: ReadonlyMap<number, ResultAskedReader> = new Map([[1, readResultAsked1]])
+
+/**
+ * A value the store holds beside the result of `offer`, read again, all of it, or the reason it is
+ * none. One naming a format with no reader here, or none, is judged by no reader.
+ */
+export const readResultAsked = (offer: string, kept: unknown): { asked: ResultAsked } | { unread: string } => {
+  const x: Fields = isFields(kept) ? kept : {}
+  const format: unknown = x.v
+  const reader = typeof format === 'number' ? RESULT_ASKED_READERS.get(format) : undefined
+  if (reader === undefined)
+    return { unread: typeof format === 'number' && Number.isInteger(format) ? `it was written under format ${format}, and this version of the guard reads only format ${[...RESULT_ASKED_READERS.keys()].join(', ')}` : 'it names no format it was written under' }
   return reader(offer, x)
 }
 

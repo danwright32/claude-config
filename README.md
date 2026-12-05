@@ -10593,6 +10593,40 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
 - Tests: `hooks/test-context-size-notice.sh`, `tools/test-cache-usage.sh`,
   `tools/test-transcript-shares.sh`, `tools/test-builder-load.sh`.
 
+## Usage by kind of session
+
+`python3 tools/cache-usage.py --days 7` also reports what each kind of session costs (#4408, the
+first phase of the milestone to lower usage per request). A kind is `cli` (interactive), `sdk-cli`
+(a headless `claude -p` run) or `subagent:<type>`, the type read from the `agent-<id>.meta.json`
+beside each subagent transcript. Each request is counted once, by its message id.
+
+- **WEIGHTED and DAY.** Weighted units (input 1, 5 minute cache write 1.25, 1 hour write 2, cache
+  read 0.1, output 5), requests, units per request, per prompt and per session, the split by token
+  type, and one row per kind for each day in Eastern time. The weights are set by the tool,
+  not measured.
+- **WRITE and FINDING.** 1 hour cache writes by kind, and those no later request of the same
+  transcript read within the hour. Any 1 hour write by a headless run or a subagent is printed as a
+  FINDING, since neither should ever ask for the 1 hour cache. The two cache lifetimes are the
+  platform's, not measured.
+- **LOSS.** Cached context lost between two requests of one transcript, by the pause before the
+  later one (under 5 minutes, 5 to 60, over an hour) and by what changed in its `api-request`
+  record (model, cache length asked, tool list, system prompt, another change to the request's
+  shape, a compaction, a request record missing on one side, or nothing). The cutoff
+  for a lost pair is chosen from the measured spread of lost fractions and printed with it. The
+  pause buckets are set by the tool, not measured.
+- **START.** The size of each part of a transcript's first request (system blocks, built in tools,
+  connector tools, message blocks), from its `api-request-shape` and `api-request-blob` records,
+  beside the tokens its usage says it sent.
+- **UNMEASURED, never zero.** A transcript with no `api-request` record is unmeasured for LOSS and
+  START, and one with no usage field for everything.
+- **`--post`** prints only totals by kind and by part, and is the only form to paste into an issue:
+  no session, project, path or connector name, and a subagent type only when it is built in or
+  defined in `~/.claude/agents` (`--agents`), otherwise `subagent:other`. Every field is checked
+  against that grammar before anything prints, and a field that fails stops the run with POST
+  REFUSED. No form prints anything a session said, and the tool writes no file.
+- **Cost.** A week of the work MacBook's records took 45 seconds of processor time and 0.9 GB of
+  memory on 2026-12-04, against 40 seconds and 0.6 GB for the tool before these rows.
+
 ## Mods
 
 A mod is a Claude Code plugin folder (`.claude-plugin/plugin.json` plus a hooks module) kept in
@@ -12109,7 +12143,34 @@ never a name the command gives, and a file is skipped only where the commit bein
 exactly as the newest commit it shares with that branch does (`git merge-base`, then
 `git diff --name-status` between the two), so a merge of another branch, or of a local main that is
 ahead of the remote's, is still asked about everything it holds beyond the default branch, and each
-skip is written to the guard's log; a cherry-pick, a revert, a switch, a checkout, a hard reset and
+skip is written to the guard's log; since #3990 part 2 (Dan, 2026-12-03, "Close 2, 4 and 5, leave
+1") such a file is asked about all the same where the checkout reads its history through a graft
+or a replaced commit's parents (the shared commit is asked for again reading only stored history,
+and the two must match), where a merge program is named for the file (`merge.<name>.driver`, by
+the file's `merge` attribute or by `merge.default`), where the command gives merge settings of
+its own or changes which attributes git reads (`core.attributesFile`, `attr.tree`,
+`core.ignoreCase`, `--attr-source`), or where a command on the same line that can reach the
+merge may write a file git reads its settings or attributes from (a redirect, `sort -o`, `uniq`
+with a second file or a reading git command's `--output`, into `.git`, to a `.gitattributes` or
+to a settings file, to a file git says a setting reads in, or to a name the guard cannot read,
+where a file git writes by its own `--output` is placed only by its whole path; a write to any
+other file, such as a log or `sort -o /tmp/sorted.txt`, changes nothing; every command before
+the merge can reach it, and one after it only where the line puts a command in the background
+with `&`, where the merge feeds it through a pipe, where any command on the line, the merge or
+another, does not stand where the reader lists it (one read out of a shell's text, an `eval` or
+`xargs`, fed a here document, or behind a word in front of it such as `rtk`, `env`, `sudo` or
+`timeout`, so `sh -c 'git merge origin/main' > .git/info/attributes` is asked about, as its
+redirect empties the file before the merge starts, and so is `git merge origin/main && rtk npm
+test > "$LOG"`), or where the line is no plain one, holding a
+group, a subshell, a `$(...)` or a word a compound command is written with anywhere on it, `done`
+among them, so `git merge origin/main; git status > "$OUT"` runs and `git merge origin/main; echo
+done > "$LOG"` is asked about), and the refusal says first that the merge, run as its own command
+with nothing else on its line, is judged without the write the line makes, and then which; a
+checkout whose record of where
+the default branch stands
+was moved by hand is not detected, which Dan left open that day because closing it means asking
+the remote on every such merge (docs/mods-design.md, "What #3990 part 2 changed"); a cherry-pick,
+a revert, a switch, a checkout, a hard reset and
 a stash are asked as before whatever commit they name, and so is a merge where the checkout records
 no default branch, never fetched it, stands on a detached head, or git cannot answer (a merge held
 on a detached head is told to run on a throwaway named branch, `git switch -c <name>`, where the
@@ -12143,7 +12204,22 @@ substitution begins the word or sits inside it (`eval "c$(echo ommand) git merge
 whether that word starts a command of the text or stands behind a
 further word that runs it (`eval "noglob $(echo git merge x)"`), and so is text that names git
 in a command begun with a redirect (`eval ">out git merge x"`), while `eval "$(ssh-agent -s)"`
-and every substitution that names no git run; a git word
+and every substitution that names no git run; since #3990 part 2 a git command with a redirect
+written before its own command word (`git > .git/info/attributes merge origin/main`,
+`git 2>&1 merge origin/feat`), where mod-kit's reader takes the redirect for the git command, is
+read again without the redirect and the file it names, and held where what is left is a move, a
+word that may be an alias for one, a setting the guard holds or a word it cannot read, or where
+more than four such redirects stand, told to write the redirect after the command's own words
+and to run a move with no redirect; a command that begins with a redirect and goes on to name
+git (`> file rtk git merge x`, and a shell or an eval handed the move as text, `2>&1 sh -c 'git
+merge x'`, `2>&1 eval 'git merge x'`) is read again as text the same way, and so is a git command
+mod-kit's reader cuts in two at an input descriptor copied or closed (`git <&- merge
+origin/feat`), put back together first and told to leave that redirect out, while `git 2>&1
+status`, `>out git status` and `git status <&-` run, and such a line inside a script handed to
+`sh -c` is not read, nor a leading redirect before a shell fed the move by a here document or a
+pipe (`2>&1 bash <<'EOF'` with the merge in the body, `2>&1 echo 'git merge x' | sh`), nor zsh's
+`git {fd}<&0 merge x` and `git <&p merge x`, each of which runs as on main (docs/mods-design.md
+"Not closed, and known"); a git word
 the guard does not know as git's own may be an alias, so it asks git for it in the checkout the
 command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
 stands for, through a second alias too, as that command written alone, while a word that is no
@@ -12178,9 +12254,13 @@ one set to `never`
 (`git -c remote.origin.url=https://github.com/o/r.git fetch`); a form held here can run, as on
 main, behind spellings found so far that leave the rest of a command unread, each named in
 docs/mods-design.md by the forms measured, and nothing beyond those forms was measured: anything
-a git command holds after `--config-env` or `--attr-source` written with its value as a second
-word, for the values the design record names (#4120; a value that begins with a dash is read
-past); the whole command behind a word in front of it that zsh takes as a setting and mod-kit's
+a git command holds after `--attr-source` written with its value as a second
+word, for the values the design record names (#4338; a value that begins with a dash is read
+past; the same spelling of `--config-env` holds the git command whatever it is since #3990 part
+2, told to write the setting in one word, #4120, for the word as written: one a shell fills in,
+such as `--config-env$E` with `E` empty, `$O` holding `--config-env` or `$(echo --config-env)`,
+still runs, docs/mods-design.md "Not closed, and known");
+the whole command behind a word in front of it that zsh takes as a setting and mod-kit's
 reader takes for the command (`FOO+=x git merge x`, #4149; `é=1 git merge x`;
 `1=x git merge x`; in the plain command and in text eval or rtk runs), and behind
 `FOO=(a b)`, `FOO=${X:-a b}`, `env a.b=1` and `sudo a.b=1`; zsh's short loops and `if`
@@ -13329,8 +13409,11 @@ guard's words asked any other way is never written as settled (#2253, #2261). Th
 guard's picker (a `bigger-is-better:<id>` source) is written only onto an issue in the session's own
 repository, named as `owner/name#N` or as `issue #N`; an issue in any other repository is left
 off, and so is every issue when the session's repository cannot be told. Dan is told in a line
-which were left off and the session in the dialog's result (Dan, 2026-12-02, #4178). Every other
-picker is written as before. That picker also gets up to two more question rows from the check
+which were left off and the session in the dialog's result (Dan, 2026-12-02, #4178). A question
+that guard owes Dan (a `bigger-is-better-owed:<id>` source) is written onto no issue, answered,
+typed at or left open, since the guard records it alone; where it names an issue, Dan is told in
+a line and the session in the dialog's result that it was left off (#4375). Every other picker is
+written as before. That picker also gets up to two more question rows from the check
 of whether Dan could read it, the same two its own mod gives it. Picker manners also
 gives `$.designRound` a do nothing default, since a hook on a noun no loaded mod gives stops the mod
 loading.
@@ -13531,7 +13614,12 @@ that loop's last request went, every request under way was sent after the mod la
 change (a `/login` in the session, or one made elsewhere and seen at the next prompt or re-read of
 the context, #1202, #1235), and the login file still names the same account; otherwise nothing is
 filed (`hooks/replies.ts`). A figure is dated by when its request went. A loop silent for 15 minutes
-is taken as over. Each Mac
+is taken as over. A limit of any other kind that carries a kind name and a share used is never
+dropped without a word: the first time a session is handed each such kind, the mod says once in the
+transcript the kind as given, its percent used and its reset in the Mac's time ("Account room:
+Claude Code handed this session a limit it does not show yet: ..."), and files nothing of it
+(#4404). A limit missing its kind name or a numeric share is skipped without a word, as the 5 hour
+and week readings skip one. Each Mac
 writes only its own file, `readings/<LocalHostName>.json` in a private GitHub repository (the
 `readingsRepo` setting, default `danwright32/account-room-readings`, through `gh api` over the
 file's sha so a stale write is refused, never forced), and only when a figure the card shows moved
@@ -14201,7 +14289,10 @@ When Claude Code cuts the picker's hook after he answered, the
 mod reads its store and says, to him and to the session, whether his answer is recorded: one
 that is not is asked again, and nothing is built on it. Picker manners writes this picker onto
 an issue it names only when the issue is in the repository the session is working in, and says
-which issues it left off; every other picker is written as before.
+which issues it left off. A question the guard owes Dan is written onto no issue at all, and Dan
+and the session are told when it named one (#4375). Every other picker is written as before.
+This version reads a question built from parts (format 4 of the store) and the record kept
+beside a result, and writes neither: the guard still asks every question as before (#4375).
 Since #4179 a change is made under a pass, one a subject: a branch of a repository, one issue of
 it, or a checkout on no branch, read from git once for a checkout and its HEAD. More tools
 write one, for the main session only. `mcp__bigger-is-better__claim` binds an offer Dan picked a
