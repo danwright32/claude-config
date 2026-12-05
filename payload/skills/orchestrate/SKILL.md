@@ -70,7 +70,7 @@ A claimed item that ends any way other than a merged pull request that closes it
 
     bash ~/.claude/skills/orchestrate/claim-issue.sh release <owner/repo> <issue number> <branch> "<reason>"
 
-A claim with no release stops counting after 24 hours; an open pull request built for the issue, or a remote branch naming it, blocks whatever the claim's age.
+A claim with no release stops counting after 24 hours; an open pull request built for the issue, or a remote branch naming it, blocks whatever the claim's age. A session still working an issue about 20 hours after claiming it runs `claim` again, which renews its own live claim (`RENEWED`) so it counts from then, and a claim from this Mac whose session has closed is printed stale and blocks nothing (claude-config#4040).
 
 ### Which model a builder runs on
 
