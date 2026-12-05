@@ -134,8 +134,8 @@ check "#3173 agent rules say a filter or a second step goes inside the wrapped c
 # the auto mode safety check refused what followed, so the exception for a resent hold is bounded.
 check "#3028 only a hold that is the agent's to decide is resent" "$(has "$RULES" 'A hold that is yours to decide, you decide')"
 check "#3028 a hold the brief does not cover is reported, not decided" "$(has "$RULES" 'is not yours to decide: stop and report it like any other refusal')"
-# On 2026-12-03 three agents read an area check hold on a command as a refusal and handed back
-# unfinished, and one, told to decide, stopped again at a second hold of the same command.
+# An agent that reads a hold as a refusal hands back with its work unfinished, and the area check can
+# hold a resent command again under a new id, so the rules say whose a hold is and that both are its own.
 check "#4339 agent rules say a hold is not a refusal" "$(has "$RULES" 'The first is a hold, which is not a refusal')"
 check "#4339 agent rules make an area check hold on a command the agent's own to answer" "$(has "$RULES" 'An area check hold, on an edit or a command, is yours to answer')"
 check "#4339 agent rules answer a second hold of the resent call the same way" "$(has "$RULES" 'answer a new hold on the resent call, under a new id, the same way')"
