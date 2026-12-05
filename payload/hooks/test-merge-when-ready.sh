@@ -1183,12 +1183,13 @@ check_eq "#4317 exactly one merge" "1" "$(count gh-calls 'pr merge')"
 check "#4317 after waiting for that run" "waiting, no run yet of ci (.github/workflows/ci.yml)" "$out"
 check_eq "#4317 the workflows are read once for the head, not at every look" "1" "$(count gh-calls 'contents/.github/workflows?')"
 
-# A workflow larger than a system lets a command's arguments carry (1 MB on macOS) is read whole.
-fresh "$OLD" 0 "$DEP_CI_GREEN"
+# A workflow larger than a system lets a command's arguments carry (1 MB on macOS) is read whole:
+# with no run of it yet, it is waited for by name, which only a judged workflow can be.
+fresh "$OLD" 0 "$DEPENDABOT"
 ex_wf ci.yml "$WF_CI$(printf '# %01000d\n' $(seq 1 1300))"
-printf '%s' "$RUNS_CI_DONE" > "$ST/runs"
-out="$(run 7 --squash)"; rc=$?
-check_eq "#4317 a 1.3 MB workflow is judged, its run found, and the head merged" "0 1" "$rc $(count gh-calls 'pr merge')"
+out="$(MWR_DEADLINE_SECONDS=900 run 7 --squash)"; rc=$?
+check_eq "#4317 a 1.3 MB workflow is judged: no run of it, so nothing merged" "3 0" "$rc $(count gh-calls 'pr merge')"
+check "#4317 and it is waited for by name" "no run yet of ci (.github/workflows/ci.yml)" "$out"
 check_not "#4317 with no argument list too long" "too long" "$out"
 
 # The only pull request workflow has a paths filter none of the changed files match: GitHub makes
