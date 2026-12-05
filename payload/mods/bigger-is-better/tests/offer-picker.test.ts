@@ -235,6 +235,9 @@ test('D13: choosing Explain in a page records no pick, writes the page from the 
   expect(told).toContain('offer o1 is still waiting on his choice')
   expect(told).toContain(PAGE)
   expect(told).toContain('private')
+  // A publish alone opened nothing on his screen when it was measured, so the session is told to open it.
+  expect(told).toContain("then open the published page for him with that tool's open action")
+  expect(told).toContain('the guard refuses a publish of that file once it is changed')
   expect(told).toContain(`open -a "Google Chrome" "${PAGE}"`)
   expect(told).toContain(`AskUserQuestion with ${JSON.stringify(call)}`)
   // The same call is asked again, and a version chosen then is his pick.

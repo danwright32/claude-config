@@ -12,6 +12,7 @@ import { offer } from './offer.ts'
 import { listed, owed } from './owed.ts'
 import { pairings } from './pairings.ts'
 import { passes, swept } from './passes.ts'
+import { published } from './published.ts'
 import { keepHeadless, opened } from './records.ts'
 import { results, resultsWaiting } from './results.ts'
 import { step } from './step.ts'
@@ -32,6 +33,9 @@ export const register: Register = on => {
   passes(on, tool)
   watcher(on, tool)
   artifactShapes(on, tool)
+  // After the shape log: of two hooks on one tool the engine asks the one registered first, so a
+  // publish this check refuses is still logged as it arrived.
+  published(on, tool)
   design(on, tool)
   owed(on, tool)
   results(on, tool)

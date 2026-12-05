@@ -216,6 +216,22 @@ export async function writePage($: EngineInterface, id: string, html: string): P
   if (r.exitCode !== 0) throw new Error(`the page could not be written: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
   return argv[argv.length - 1] as string
 }
+/** The folder the pages are kept in, as writePage names it. Throws where the records folder cannot be had. */
+export async function pagesFolder($: EngineInterface): Promise<string> {
+  const { dir } = await folderOf($)
+  return `${dir}/${PAGES}`
+}
+/**
+ * The page that explains offer `id` as the file stands now, which is empty where there is none. It
+ * throws when the file cannot be read, or holds more than one call can hand back.
+ */
+export async function readPage($: EngineInterface, id: string): Promise<string> {
+  const { dir } = await folderOf($)
+  const { r } = await started($, readArgv(dir, `${PAGES}/${id}.html`), { timeoutMs: READ_MS })
+  if (r.exitCode !== 0) throw new Error(`the page could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  if (r.isStdoutTruncated) throw new Error('the page holds more than could be read whole')
+  return r.stdout
+}
 
 /**
  * Every line of one of the record files (DECISIONS, EVENTS or ERRORS), as linesIn reads them. A

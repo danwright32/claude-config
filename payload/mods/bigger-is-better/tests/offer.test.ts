@@ -1,10 +1,15 @@
 import { expect } from 'claude-code/testing'
 import type { Register } from 'claude-code'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import * as currentFormat from '../hooks/offer-format-2.ts'
 import {
+  CEILING_LABELS,
   DIALOG_OWN_ROWS,
+  DIRECTIONS,
   KINDS_OF_WORK,
   OFFER_SCHEMA,
+  RECOMMENDED,
+  STORED_FORMAT,
   WHAT_IT_IS_FOR,
   WINDOW_ROWS,
   askInput,
@@ -390,6 +395,31 @@ test('the tool takes evidence before verdicts: the labels, the job, each version
   expect(top.kindOfWork.enum).toEqual([...KINDS_OF_WORK])
   expect(top.whatItIsFor.enum).toEqual([...WHAT_IT_IS_FOR])
   expect(OFFER_SCHEMA.required).toEqual(['kindOfWork', 'whatItIsFor', 'asked'])
+})
+
+// Every list of fixed words anywhere in a schema.
+const enumsIn = (schema: unknown): unknown[][] =>
+  typeof schema !== 'object' || schema === null
+    ? []
+    : Object.entries(schema).flatMap(([key, inner]) => (key === 'enum' && Array.isArray(inner) ? [inner as unknown[]] : enumsIn(inner)))
+
+test('the fixed lists the offer tool offers are the lists of the format a new offer is stored under: that format module own lists, in every place the schema names one', () => {
+  // currentFormat is the module STORED_FORMAT names. A new format moves this line and that import together.
+  expect(STORED_FORMAT).toBe(2)
+  // The very lists, not lists that read the same: two formats can hold equal words today and differ tomorrow.
+  expect(KINDS_OF_WORK).toBe(currentFormat.KINDS_OF_WORK)
+  expect(WHAT_IT_IS_FOR).toBe(currentFormat.WHAT_IT_IS_FOR)
+  expect(CEILING_LABELS).toBe(currentFormat.CEILING_LABELS)
+  expect(DIRECTIONS).toBe(currentFormat.DIRECTIONS)
+  expect(RECOMMENDED).toBe(currentFormat.RECOMMENDED)
+  const top = OFFER_SCHEMA.properties
+  expect(top.kindOfWork.enum).toEqual([...currentFormat.KINDS_OF_WORK])
+  expect(top.whatItIsFor.enum).toEqual([...currentFormat.WHAT_IT_IS_FOR])
+  expect(top.bigger.properties.ceilingLabel.enum).toEqual([...currentFormat.CEILING_LABELS])
+  expect(top.bigger.properties.promises.properties.direction.enum).toEqual([...currentFormat.DIRECTIONS])
+  expect(top.recommended.enum).toEqual([...currentFormat.RECOMMENDED])
+  // A list the schema gains is held here too, or this count says it is not.
+  expect(enumsIn(OFFER_SCHEMA)).toHaveLength(5)
 })
 
 // ---- The tool and the dialog, through the engine ----

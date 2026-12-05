@@ -304,8 +304,12 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       pages[file] = e.init?.stdin ?? ''
       return answer(ok(''))
     }
-    // A read of one record file, answered with what the world has appended to it.
-    if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) return ctl.recordsUnread ? answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' }) : answer(ok(appended[argv[4] as string] ?? ''))
+    // A read of one record file, answered with what the world has appended to it, or of one page,
+    // answered with the page as it stands.
+    if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) {
+      const file = argv[4] as string
+      return ctl.recordsUnread ? answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' }) : answer(ok(pages[file] ?? appended[file] ?? ''))
+    }
     throw new Error(`unexpected run: ${argv.join(' ')}`)
   })
   const dir = init.dir ?? DIR

@@ -494,6 +494,16 @@ const builds = (s: Stored): string => {
   return `${said}: build the version he asked for (${bare(offer.asked.what)}).${s.picked?.picked === 'none-bigger-confirmed' ? ' He agrees there is no bigger version.' : ''} Recorded on offer ${s.id}.`
 }
 
+/**
+ * The page that explains a stored offer, drawn by pageOf and by nothing else, so the page written
+ * and the page a publish is held to are one. Undefined for an offer with no plan to explain: one of
+ * no bigger version, or one stored before offers carried a plan.
+ */
+export const pageFor = (s: Stored): string | undefined => {
+  const offer: AnyOffer = s.offer
+  return 'noBigger' in offer || !explainable(offer) ? undefined : pageOf(offer, s.at)
+}
+
 const HANDED = 'exactly this input:'
 // What Dan was shown an offer in, on its decisions lines: `offered` says the picker, and
 // `explained`, written each time he asks for the page, says the page.
@@ -507,21 +517,21 @@ const SHOWN_PAGE = 'page'
  */
 const explained = async ($: EngineInterface, ready: Ready): Promise<string> => {
   const { id, stored, call } = ready
-  const offer: AnyOffer = stored.offer
   const noPick = `Dan chose ${EXPLAIN_NAME}, which is no pick: nothing is recorded and offer ${id} is still waiting on his choice.`
   const again = `ask him again with the same call: AskUserQuestion with ${call}`
   const doing = `write the page that explains offer ${id}`
   const wrote = await step($, doing, 'no page was written', async () => {
-    if ('noBigger' in offer || !explainable(offer)) throw new Error('the stored offer holds no plan to explain')
-    return writePage($, id, pageOf(offer, stored.at))
+    const page = pageFor(stored)
+    if (page === undefined) throw new Error('the stored offer holds no plan to explain')
+    return writePage($, id, page)
   })
   if ('said' in wrote) return `${wrote.said} ${noPick} Tell him in one line that the page could not be made, explain the two versions to him in your own words, then ${again}`
   const page: string = wrote.value
   await logged($, DECISIONS, 'explained', { offer: id, shown: SHOWN_PAGE, page }, `write the decisions line for the page that explains offer ${id}`, `the page is written and its line is missing from ${DECISIONS}`)
   return (
     `${noPick} The guard wrote the page that explains the two versions to ${page}. ` +
-    `Publish that file as it is, as a private artifact, with the Artifact tool, which shows it to him; with no Artifact tool, run: open -a "Google Chrome" "${page}". ` +
-    `Change nothing in the file and publish nothing else for this offer: the page is worded from the offer on record. Then ${again}`
+    `Publish that file as it is, as a private artifact, with the Artifact tool, then open the published page for him with that tool's open action; with no Artifact tool, run: open -a "Google Chrome" "${page}". ` +
+    `Change nothing in the file and publish nothing else for this offer: the page is worded from the offer on record, and the guard refuses a publish of that file once it is changed. Then ${again}`
   )
 }
 
