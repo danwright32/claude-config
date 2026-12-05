@@ -4,6 +4,7 @@ import { OWED_SOURCE, callFor, readOwed } from '../hooks/owed.ts'
 import { handedKey } from '../hooks/handed.ts'
 import { KEEP_DAYS, passKey } from '../hooks/passes.ts'
 import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, results as resultsFeature } from '../hooks/results.ts'
+import { tally } from '../hooks/review.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
 import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
@@ -439,6 +440,33 @@ test('R11: an answer to a wording another session replaced while the dialog was 
   await chose($, w, now, 'Ship it as it is (Recommended)')
   expect(kept(w)[0]).toMatchObject({ answer: { chose: 'ship' } })
   expect(of(w.decisions(), 'owed-answered')).toMatchObject([{ wording: 2, recommended: 'ship' }])
+})
+
+/** The weekly review's counts over the record files this world's guard wrote, read at `now`. */
+const reviewed = (w: TW, now: number) => {
+  const read = (lines: Record<string, unknown>[]) => ({ state: 'read' as const, texts: [`${lines.map(l => JSON.stringify(l)).join('\n')}\n`] })
+  return tally({ decisions: read(w.decisions()), events: read(w.events()), errors: read(w.errors()) }, { pairings: [] }, { now })
+}
+
+test('R12, R14: the weekly review counts from the lines the guard itself wrote: a judge step left a day is unanswered for over a day, and once both steps are answered each recommendation and each time he typed is counted', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, WORDS_ONLY)
+  const r = await result($, WORDY)
+  const judge = await recommended($, said(r), 'met', 'Each load was under a second.')
+  expect(reviewed(w, T0 + HOUR).owed).toEqual({ unanswered: 1, overdue: 0, notDue: 0 })
+  expect(reviewed(w, T0 + DAY + HOUR).owed).toEqual({ unanswered: 1, overdue: 1, notDue: 0 })
+  const typed = await typedAt($, w, judge, 'was the cache warm')
+  expect(reviewed(w, T0 + DAY + HOUR).owed).toEqual({ unanswered: 1, overdue: 1, notDue: 0 })
+  const again = await recommended($, typed, 'met', 'Each load was under a second.', 'No, it was cold on every load.')
+  const told = await chose($, w, again, 'Partly or no, ask me what next')
+  const decide = await recommended($, said(told), 'ship', 'He judged it close.')
+  expect(reviewed(w, T0 + DAY + HOUR).owed).toEqual({ unanswered: 1, overdue: 1, notDue: 0 })
+  await chose($, w, decide, 'Ship it as it is (Recommended)')
+  const t = reviewed(w, T0 + DAY + HOUR)
+  expect(t.owed).toEqual({ unanswered: 0, overdue: 0, notDue: 0 })
+  expect(t.recommended).toEqual({ answered: 2, followed: 1, judge: { met: 1, metFollowed: 0, notMet: 0, notMetFollowed: 0 } })
+  expect(t.typed).toEqual({ times: 1, questions: 1 })
+  expect(t.files.decisions.unread).toBe(0)
 })
 
 /** A result's question as the format before parts kept it: worded whole, under the same id, written and due when `fresh` was. */

@@ -3,17 +3,15 @@
 # parts, by hooks/asked.ts. Most of its pickers are never one object a scan could match, so this
 # reads the code that writes a question, in the mod's hooks/*.ts:
 #   - every caller of owe(, which keeps a question in the words a feature hands it;
-#   - every write of an owed question under an older format number, and every literal format number
-#     in hooks/owed.ts;
+#   - every write of an owed question under a format number, the format built from parts included,
+#     and every literal format number in hooks/owed.ts;
 #   - every `header:`, which is where a picker is worded by hand.
 # Each line found must be on the named list below, once: the offer's two pickers, which
-# hooks/offer.ts words from the offer's own store (#4364); a
-# picker NOT YET MOVED onto the constructor, each with the issue that moves it; or a line that only
-# reads (a type, a reader, the constructor's own parts). A line found that is not listed fails, and
-# a listed one that is gone fails, so the list shrinks as each change lands and cannot go stale.
-#
-# Nothing in the mod writes a format 4 question or the record beside a result yet: the writers come
-# in the second part of #4375, which deletes the rule saying so (NOT_YET_WRITTEN below).
+# hooks/offer.ts words from the offer's own store (#4364); the PARTS a feature hands the
+# constructor and the two places that keep what it built; a picker NOT YET MOVED onto the
+# constructor, each with the issue that moves it; or a line that only reads (a type, a reader, the
+# constructor's own parts). A line found that is not listed fails, and a listed one that is gone
+# fails, so the list shrinks as each change lands and cannot go stale.
 #
 # Each rule is seen to fail in every run, on a copy of the hooks changed the way it guards against.
 set -u
@@ -36,21 +34,19 @@ trap 'rm -rf "$TMP"' EXIT
 
 # What is looked for, each an extended regular expression a line of hooks/*.ts is matched against.
 OWE='(^|[^A-Za-z0-9_.])owe\('
-WRITER='v: (OWED_FORMAT|WORDED_FORMAT|REMOTELESS_FORMAT|DISPATCHED_FORMAT)([^A-Za-z0-9_]|$)'
+WRITER='v: (OWED_FORMAT|WORDED_FORMAT|REMOTELESS_FORMAT|DISPATCHED_FORMAT|ASKED_FORMAT)([^A-Za-z0-9_]|$)'
 LITERAL='(^|[^A-Za-z0-9_])v: [0-9]+([^0-9]|$)'
 HEADER='(^|[^A-Za-z0-9_])header:'
-# A write of format 4 or of the record beside a result, which nothing makes yet (#4375).
-NOT_YET_WRITTEN='v: (ASKED_FORMAT|RESULT_ASKED_FORMAT)([^A-Za-z0-9_]|$)|resultAskedKey\('
 
 # The named list. One line an entry: kind | file | a regular expression the line's text, its
 # leading spaces taken off, matches | how many lines it covers | the issue | the reason.
-# A kind is OFFER, NOT YET MOVED or READS. No expression holds a "|".
+# A kind is OFFER, PARTS, NOT YET MOVED or READS. No expression holds a "|".
 read -r -d '' LIST <<'EOF' || true
 OFFER|offer.ts|^return \{ question: oneVersionLines\(offer\)\.map.*header: 'One version'|1|#4364|the picker of no bigger version keeps the wording it had, by Dan's decision of 2026-12-05, and is worded by offer.ts from the offer's own store
 OFFER|offer.ts|^return \{ question: twoVersionsQuestion\(offer\), header: 'Two versions'|1|#4364|the picker of two versions is worded by offer.ts from the offer's own store, and its table is drawn by table.ts
-NOT YET MOVED|results.ts|header: 'Result'|4|#4375|the four result pickers, moved by the second part of #4375
-NOT YET MOVED|results.ts|^if \(asks\) asked = await owe\(|1|#4375|a result picker owed when a result is recorded
-NOT YET MOVED|results.ts|offer: job\.offer, worded: resultQuestion\(|1|#4375|a result picker owed again by the merge hold
+PARTS|results.ts|header: 'Result'|3|#4375|the parts of the four result pickers, which hooks/asked.ts builds each question from
+PARTS|owed.ts|^v: ASKED_FORMAT,$|1|#4375|oweAsked keeps a question the constructor built from parts
+PARTS|owed.ts|^return \{ \.\.\.rest, v: ASKED_FORMAT, called, parts: made\.asked \}$|1|#4375|converted rewrites an older question in place as one the constructor built from parts
 NOT YET MOVED|results.ts|^header: 'Removal',$|1|#4402|the deleted file question
 NOT YET MOVED|results.ts|worded: removalQuestion\(|1|#4402|the deleted file question owed by the merge hold
 NOT YET MOVED|pairings.ts|^header: 'Pairing',$|2|#4402|the two pairing questions
@@ -113,17 +109,13 @@ judged(){   # $1 = the hooks folder
   if [ -z "$out" ]; then echo ok; else echo "${out# }"; fi
 }
 
-# "ok" where nothing writes format 4 or the record beside a result, or the lines that do.
-unwritten(){   # $1 = the hooks folder
-  local lines
-  lines="$(grep -n -E "$NOT_YET_WRITTEN" "$1"/*.ts 2>/dev/null | sed "s|^$1/||" | cut -c1-140)"
-  if [ -z "$lines" ]; then echo ok; return; fi
-  echo "this version of the guard reads format 4 and the record beside a result and writes neither, so a session on the version before it can read what the next one writes (#4375): $(printf '%s' "$lines" | tr '\n' ' ')"
-}
-
 expected=3
 check "every question writer and every header in the guard's hooks is on the named list, once" "$(judged "$HOOKS")"
-check "nothing writes a format 4 question or the record beside a result yet" "$(unwritten "$HOOKS")"
+# The four result pickers are off the list of pickers not moved yet, and stay off it.
+case "$(printf '%s\n' "$LIST" | grep -c '^NOT YET MOVED|.*|#4375|')" in
+  0) check "no picker waits on #4375 to be moved" ok ;;
+  *) check "no picker waits on #4375 to be moved" "the list still names a picker NOT YET MOVED under #4375, which moved the four result pickers" ;;
+esac
 entries="$(printf '%s\n' "$LIST" | grep -c .)"
 moved="$(printf '%s\n' "$LIST" | grep -c '^NOT YET MOVED|.*|#4[0-9]\{3\}|')"
 not_moved="$(printf '%s\n' "$LIST" | grep -c '^NOT YET MOVED|')"
@@ -154,12 +146,23 @@ else
   esac
 fi
 copy writes
-printf '\nexport const early = { v: ASKED_FORMAT }\n' >>"$TMP/writes/owed.ts"
-said="$(unwritten "$TMP/writes")"
+printf '\nexport const byHand = (was: never) => ({ ...was, v: ASKED_FORMAT, parts: { header: %s } })\n' "'Result'" >>"$TMP/writes/pairings.ts"
+said="$(judged "$TMP/writes")"
 case "$said" in
-  *"writes neither"*"owed.ts:"*) check "a write of format 4 fails" ok ;;
-  *) check "a write of format 4 fails" "a copy of owed.ts writing format 4 was answered with: ${said:0:200}" ;;
+  *"hooks/pairings.ts:"*"is not on the list"*) check "a question kept as built from parts outside the two listed writers fails" ok ;;
+  *) check "a question kept as built from parts outside the two listed writers fails" "a copy of pairings.ts writing a question as built from parts was answered with: ${said:0:200}" ;;
 esac
+copy back
+sed "s/const owed = await oweAsked(/const owed = await owe(/" "$HOOKS/results.ts" >"$TMP/back/results.ts"
+if cmp -s "$TMP/back/results.ts" "$HOOKS/results.ts"; then
+  check "a result picker owed in handed words again fails" "the edit this check makes matched nothing in hooks/results.ts, so nothing was proved"
+else
+  said="$(judged "$TMP/back")"
+  case "$said" in
+    *"hooks/results.ts:"*"is not on the list"*) check "a result picker owed in handed words again fails" ok ;;
+    *) check "a result picker owed in handed words again fails" "a copy of results.ts owing a result question through owe( was answered with: ${said:0:200}" ;;
+  esac
+fi
 copy dispatched
 printf '\nexport const tiedAgain = (was: never) => ({ ...was, v: DISPATCHED_FORMAT, remoteless: null })\n' >>"$TMP/dispatched/results.ts"
 said="$(judged "$TMP/dispatched")"
@@ -167,7 +170,7 @@ case "$said" in
   *"hooks/results.ts:"*"is not on the list"*) check "a format 5 write built by hand outside the one listed fails" ok ;;
   *) check "a format 5 write built by hand outside the one listed fails" "a copy of results.ts writing format 5 was answered with: ${said:0:200}" ;;
 esac
-expected=$((expected + 4))
+expected=$((expected + 5))
 
 # Judged by the count run against the count expected, so a check that never ran is a failure.
 ran=$((pass + fail))
