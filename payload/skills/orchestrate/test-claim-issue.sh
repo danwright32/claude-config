@@ -29,6 +29,9 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="${CLAIM_ISSUE_SCRIPT:-$DIR/claim-issue.sh}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+# A session registry nobody writes, for every run of the script that names none of its own, so no
+# run reads this Mac's real registry. run points each case at a folder of that case's own.
+export CLAUDE_SESSION_REGISTRY_DIR="$TMP/no-registry"
 
 pass=0
 fail=0
@@ -173,8 +176,7 @@ new_case() { # a fresh fixture folder for each case
   : >"$FAKE/calls"
 }
 run() { # run <args...>   sets out and code
-  # The session registry is the case's own folder, absent unless the case writes one, so no case
-  # reads this Mac's real registry.
+  # The session registry is the case's own folder, absent unless the case writes one.
   out="$(PATH="$TMP/bin:$PATH" FAKE="$FAKE" CLAIM_NOW="${NOW_OVERRIDE:-$NOW}" CLAIM_READBACK_WAIT=0 CLAIM_HOST="${HOST_OVERRIDE:-$THIS_MAC}" CLAUDE_CODE_SESSION_ID="${SESSION_OVERRIDE:-$SESSION}" CLAUDE_SESSION_REGISTRY_DIR="$FAKE/registry" bash "$SCRIPT" "$@" 2>&1)"
   code=$?
 }
@@ -1376,7 +1378,8 @@ done
 renewed() { echo "$((NOW - $1)) <!-- orchestrate-renewed branch=${4:-$MINE} host=$3 at=$((NOW - $2)) -->"; }
 OTHER_MAC_WORD="Dans-MacBook-Pro,session=$OSID"
 
-# 14a. Read: posted 30 hours ago and renewed 2 hours ago, it holds for another session.
+# 14a. Read: posted 30 hours ago and renewed 2 hours ago, it holds for another session. The times
+# in section 14 are fixture times this suite sets, not measured.
 new_case
 { marker 108000 claim "$MINE" "$OTHER_MAC_WORD"; renewed 108000 7200 "$OTHER_MAC_WORD"; } >"$FAKE/markers"
 run check "$REPO" 3317 fix/3317-second-try
@@ -1410,7 +1413,8 @@ is "#4040 a renewed claim then released: exit 0" 0 "$code"
 has "#4040 a renewed claim then released: free" "FREE" "$out"
 
 # 14b. Write then read: the session posts its claim 30 hours ago, runs claim again 10 hours ago
-# while that claim is live, and another session checking now is held by it.
+# while that claim is live, and another session checking now is held by it (fixture times, not
+# measured).
 new_case
 NOW_OVERRIDE=$((NOW - 108000)) run claim "$REPO" 3317 "$MINE"
 has "#4040 claim posted 30 hours ago" "CLAIMED:" "$out"
@@ -1439,7 +1443,8 @@ has "#4040 renewed a second time" "RENEWED" "$out"
 is "#4040 a second renewal leaves one renewal marker" 1 "$(grep -c 'orchestrate-renewed' "$FAKE/edited.1")"
 is "#4040 a second renewal leaves one sentence about it" 1 "$(grep -c 'Renewed by the same session' "$FAKE/edited.1")"
 has "#4040 a second renewal carries its own time" "at=$((NOW - 3600)) -->" "$(cat "$FAKE/edited.1")"
-# The control for 14b: with no renewal, the claim posted 30 hours ago no longer holds.
+# The control for 14b: with no renewal, the claim posted 30 hours ago no longer holds (fixture
+# times, not measured).
 new_case
 NOW_OVERRIDE=$((NOW - 108000)) run claim "$REPO" 3317 "$MINE"
 SESSION_OVERRIDE="$OTHER_SESSION" run check "$REPO" 3317 fix/3317-second-try

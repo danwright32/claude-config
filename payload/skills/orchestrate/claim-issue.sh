@@ -247,7 +247,8 @@ live_claims() {
   awk -v window="$((STALE_HOURS * 3600))" -v again="$AGAIN_SECONDS" '
     function since(k) { return ((k in renewed) && renewed[k] > when[k]) ? renewed[k] : when[k] }
     NF == 7 && $2 == "<!--" && $3 == "orchestrate-renewed" && $7 == "-->" &&
-      $1 ~ /^[0-9]+$/ && $4 ~ /^branch=/ && $5 ~ /^host=[^,]+,session=[0-9a-f]+$/ && $6 ~ /^at=[0-9]+$/ {
+      $1 ~ /^[0-9]+$/ && $6 ~ /^at=[0-9]+$/ &&
+      $4 ~ /^branch=/ && $5 ~ /^host=[^,]+,session=[0-9a-f]+$/ {
       b = substr($4, 8); h = substr($5, 6)
       if (length(h) - index(h, ",session=") - 8 != 12) next
       s = substr(h, index(h, ",session=") + 9); h = substr(h, 1, index(h, ",session=") - 1)
@@ -303,19 +304,18 @@ live_claims() {
 }
 
 # Prints nothing. Fills these globals from the claims: blocking (one line per claim that holds the
-# issue against this call), stale (one line per claim past the stale window, which does not block),
-# first_holder ("ours" or "other" for whoever holds the first live claim GitHub lists, "" for none),
-# takeover (the branch of each unreleased claim from this Mac with no session recorded, which this
-# session can take over if it is its own) and name_is_ours (yes when the branch name being claimed
-# is this session's, so a pull request or a remote branch under it is its own).
+# issue against this call), stale (one line per claim that does not block: past the stale window
+# counted from its renewal or else its post, or from this Mac with its session gone by the session
+# registry), first_holder ("ours" or "other" for whoever holds the first live claim GitHub lists, ""
+# for none), takeover (the branch of each unreleased claim from this Mac with no session recorded,
+# which this session can take over if it is its own), name_is_ours (yes when the branch name being
+# claimed is this session's, so a pull request or a remote branch under it is its own) and own_since
+# (when this session's live claim on the branch counts from, its renewal or else its post).
 blocking=()
 stale=()
 takeover=()
 first_holder=""
 name_is_ours=no
-# Returns non zero, with the reason in $tmp/live.err, when the claims could not be read out of the
-# issue: no claim seen is then not the same as no claim there (claude-config#3788).
-# own_since: when this session's live claim on the branch counts from (its renewal, else its post).
 own_since=""
 # Whether the session behind each other session's claim from this Mac is still open, read from the
 # session registry into $tmp/registry as "<short name> TAB open|gone|unknown TAB why". A reader that
@@ -326,14 +326,16 @@ read_registry() {
     "$tmp/live" 2>/dev/null | sort -u >"$tmp/shorts"
   [ -s "$tmp/shorts" ] || return 0
   if ! python3 "$REGISTRY_READER" claims "$((now * 1000))" "$session_id" <"$tmp/shorts" >"$tmp/registry" 2>"$tmp/registry.err"; then
-    local why
+    local why s
     why="the session registry reader failed: $(tr '\n' ' ' <"$tmp/registry.err")"
     : >"$tmp/registry"
     while read -r s; do printf '%s\tunknown\t%s\n' "$s" "$why" >>"$tmp/registry"; done <"$tmp/shorts"
   fi
 }
+# Returns non zero, with the reason in $tmp/live.err, when the claims could not be read out of the
+# issue: no claim seen is then not the same as no claim there (claude-config#3788).
 judge_claims() {
-  local kind t b h s r who since state why junk
+  local kind t b h s r who since state why junk answer
   blocking=(); stale=(); takeover=(); first_holder=""; name_is_ours=no; own_since=""
   live_claims >"$tmp/live" 2>"$tmp/live.err" || return 1
   read_registry
@@ -355,7 +357,8 @@ judge_claims() {
       takeover+=("$b")
     elif [ "$h" = "$host" ] && [ "$s" != "$session" ]; then
       who="another session on $who"
-      IFS=$'\t' read -r junk state why < <(grep "^$s"$'\t' "$tmp/registry" 2>/dev/null)
+      answer="$(grep "^$s"$'\t' "$tmp/registry" 2>/dev/null)"
+      IFS=$'\t' read -r junk state why <<<"$answer"
       case "$state" in open|gone|unknown) ;; *) state=unknown; why="the session registry reader gave no answer for it" ;; esac
     fi
     if [ $((now - since)) -gt $((STALE_HOURS * 3600)) ]; then
@@ -648,7 +651,10 @@ renew() {
   gh api --paginate "repos/$repo/issues/$issue/comments?per_page=100" \
     --jq ".[] | select(.body | contains($marker_json)) | .id" >"$tmp/ids" 2>"$tmp/renew.err" || return 1
   id="$(tail -n 1 "$tmp/ids")"
-  [[ "$id" =~ ^[0-9]+$ ]] || { echo "no comment carrying this session's claim on branch $branch was found" >"$tmp/renew.err"; return 1; }
+  if ! [[ "$id" =~ ^[0-9]+$ ]]; then
+    echo "no comment carrying this session's claim on branch $branch was found" >"$tmp/renew.err"
+    return 1
+  fi
   # A body edited on github.com comes back with CRLF line ends, which the issue read strips too.
   gh api "repos/$repo/issues/comments/$id" --jq '.body | gsub("\r"; "")' >"$tmp/body" 2>"$tmp/renew.err" || return 1
   # Never edit a comment that is not this session's claim, whatever the filter matched.
