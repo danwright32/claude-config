@@ -132,8 +132,14 @@ check "#3173 agent rules say nothing follows the wrapped command in that call" "
 check "#3173 agent rules say a filter or a second step goes inside the wrapped command" "$(has "$RULES" 'A filter or a second step goes inside the wrapped command')"
 # On 2026-11-16 two builders decided area check holds on commands their briefs did not cover, and
 # the auto mode safety check refused what followed, so the exception for a resent hold is bounded.
-check "#3028 only a hold the brief lets the agent decide is resent" "$(has "$RULES" 'a hold your brief lets you decide')"
+check "#3028 only a hold that is the agent's to decide is resent" "$(has "$RULES" 'A hold that is yours to decide, you decide')"
 check "#3028 a hold the brief does not cover is reported, not decided" "$(has "$RULES" 'is not yours to decide: stop and report it like any other refusal')"
+# On 2026-12-03 three agents read an area check hold on a command as a refusal and handed back
+# unfinished, and one, told to decide, stopped again at a second hold of the same command.
+check "#4339 agent rules say a hold is not a refusal" "$(has "$RULES" 'The first is a hold, which is not a refusal')"
+check "#4339 agent rules make an area check hold on a command the agent's own to answer" "$(has "$RULES" 'An area check hold, on an edit or a command, is yours to answer')"
+check "#4339 agent rules answer a second hold of the resent call the same way" "$(has "$RULES" 'answer a new hold on the resent call, under a new id, the same way')"
+check "#4339 agent rules hand back a hold that should be restructured, naming it" "$(has "$RULES" 'hand back naming the hold')"
 
 # claude-config#3390: measured on 2026-11-21, of 1,102 builder runs that made a commit, 11 loaded
 # the skill the test first rule named, while 509 wrote a test, ran it and saw it fail before the
