@@ -3816,8 +3816,8 @@ for the full suite slot, up to 900 seconds, was counted inside the same 1800. Th
   verdict runs after `report_when_lock_released`.
 
 The lever not pulled here (L308): running fewer suites, or more lanes. Either would let a receive
-finish inside 1800 seconds on a quiet Mac without verifying everything or by competing harder with
-whatever else is running; phase 2 of #4432 makes a stopped receive resume instead.
+finish inside its deadline without verifying everything or by competing
+harder with whatever else is running; phase 2 of #4432 makes a stopped receive resume instead.
 
 ## The watcher receives on a timer, and unverified config reaches the session (#3396)
 

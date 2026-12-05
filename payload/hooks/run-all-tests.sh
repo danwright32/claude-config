@@ -677,7 +677,7 @@ unset HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE
 # installed config for a receive, or its whole path when it is outside it, encoded as suite_key
 # encodes, so two paths never share a name.
 results_name(){   # results_name <suite path> -> the name, with no extension
-  _rn="$1"
+  local _rn="$1"
   case "$_rn" in /*) ;; *) _rn="$PWD/$_rn" ;; esac
   case "$_rn" in "${SELF_DIR%/*}"/*) _rn="${_rn#"${SELF_DIR%/*}"/}" ;; esac
   printf '%s' "$_rn" | sed 's/%/%25/g; s#/#%2F#g'

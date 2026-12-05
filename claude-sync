@@ -11376,7 +11376,7 @@ hook_suite_results_table(){   # $1 = the runner's output -> the lines, or nothin
   local list="$HOOK_TESTS_RESULTS_DIR/suites"
   [ -f "$list" ] || return 0
   awk -F '\t' -v dir="$HOOK_TESTS_RESULTS_DIR" '
-    FNR == NR {
+    FILENAME == ARGV[1] {
       if (match($0, /^  (ok|FAIL|NOT RUN|UNMEASURED) +[^ ]+/)) {
         line = substr($0, 3, RLENGTH - 2)
         verdict = line; sub(/ +[^ ]+$/, "", verdict)

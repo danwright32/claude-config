@@ -138,19 +138,20 @@ check "and no result at all for the suite that did not finish" \
 
 # ---- 2. the record names every suite, and holds none of the runner's source ----
 check ".hook-tests names the suite that passed, with its exit status and seconds" \
-  "printf '%s\n' \"\$rec1\" | grep -qE '^suite	test-rs-a\\.sh	exited 0	[0-9]+s\$'" "$rec1"
+  "grep -qE '^suite	test-rs-a\\.sh	exited 0	[0-9]+s\$' <<< \"\$rec1\"" "$rec1"
 check ".hook-tests names the suite that failed, with its exit status and seconds" \
-  "printf '%s\n' \"\$rec1\" | grep -qE '^suite	test-rs-b\\.sh	exited 1	[0-9]+s\$'" "$rec1"
+  "grep -qE '^suite	test-rs-b\\.sh	exited 1	[0-9]+s\$' <<< \"\$rec1\"" "$rec1"
 check ".hook-tests names the suite that was still running when the run was stopped" \
-  "printf '%s\n' \"\$rec1\" | grep -qE '^suite	test-rs-c\\.sh	did not finish	-\$'" "$rec1"
+  "grep -qE '^suite	test-rs-c\\.sh	did not finish	-\$' <<< \"\$rec1\"" "$rec1"
 check ".hook-tests holds none of the runner's own source, which bash quotes when it reports a killed lane" \
-  "! printf '%s\n' \"\$rec1\" | grep -qE '_src|Killed|HOOK_TESTS_SLOTS='" "$rec1"
+  "! grep -qE '_src|Killed|HOOK_TESTS_SLOTS=' <<< \"\$rec1\"" "$rec1"
 
 # ---- 3. the deadline starts once the full suite slot is taken ----
 # A stand in builder's run holds the slot. The runner's slot wait moves the shared clock on 120
 # seconds a look and the holder ends once ten minutes have passed on it; the pull's own reads move
-# it 120 seconds once suite c has started. Before this, those ten minutes of queueing came out of the
-# pull's 1800 seconds, so the suite had about 1200 of them; now it has the whole 1800 after the slot.
+# it 120 seconds once suite c has started. Every number here is set by this suite, not measured.
+# Before #4432 those ten minutes of queueing came out of the pull's 1800 seconds; now the suite has
+# the whole 1800 after the slot.
 SLOT="$WORK/slot"
 printf '%s\n' 1000000 > "$T/now"; rm -f "$T/c-started"
 cat > "$T/clock-move" <<CLK
@@ -188,7 +189,7 @@ printf '%s\n' '. "$1" || exit 1; TURN_PID="$2"; TURN_PID_START=""' \
   'turn_look "$(cat "$4")" 999999' > "$T/hold.drive"
 bash "$T/hold.drive" "$PAY/lib/merge-turn.sh" "$(cat "$T/holder")" "$SLOT" "$T/now" > /dev/null 2>&1
 check "(fixture) the stand in holder's ticket is in the slot's queue" \
-  "ls '$SLOT/full-run' 2>/dev/null | grep -q -E '^[0-9]+\$'"
+  "grep -q -E '^[0-9]+\$' <<< \"\$(ls '$SLOT/full-run' 2>/dev/null)\""
 arrive three
 out3="$(rs_pull RS_HANG=1 SYNC_TEST_SUITE_CLOCK="$T/pull-clock" HOOK_TESTS_SLOT_NOW="$T/slot-clock" \
   HOOK_TESTS_SLOT_POLL=0.2 HOOK_TESTS_SLOT_SAY_EVERY=600 HOOK_TESTS_SLOT_HOLD=999999)"
@@ -212,9 +213,9 @@ rec4="$(cat "$R/.hook-tests" 2>/dev/null)"
 check "(fixture) the run reached its report and failed on b" "grep -q '^outcome=failed' '$R/.hook-tests'" "$out4
 $rec4"
 check "the record gives the runner's own verdict for each suite, with its seconds" \
-  "printf '%s\n' \"\$rec4\" | grep -qE '^suite	test-rs-a\\.sh	ok	[0-9]+s\$' \
-   && printf '%s\n' \"\$rec4\" | grep -qE '^suite	test-rs-b\\.sh	FAIL	[0-9]+s\$' \
-   && printf '%s\n' \"\$rec4\" | grep -qE '^suite	test-rs-c\\.sh	ok	[0-9]+s\$'" "$rec4"
+  "grep -qE '^suite	test-rs-a\\.sh	ok	[0-9]+s\$' <<< \"\$rec4\" \
+   && grep -qE '^suite	test-rs-b\\.sh	FAIL	[0-9]+s\$' <<< \"\$rec4\" \
+   && grep -qE '^suite	test-rs-c\\.sh	ok	[0-9]+s\$' <<< \"\$rec4\"" "$rec4"
 
 # ---- where the writes landed (L322) ----
 check "every result this suite caused is inside the fixture clone" \
