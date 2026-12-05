@@ -151,6 +151,48 @@ case "$ov_wd" in
 esac
 
 # ---------------------------------------------------------------------------
+# A suite the watchdog may not signal-test is still watched to its deadline (claude-config#4163).
+# ---------------------------------------------------------------------------
+# kill -0 exits 1 for a process the shell may not signal (under a sandbox that refuses signals) as
+# for one that has gone. A watchdog that read the refusal as gone stopped watching at once, and the
+# suite ran on past its deadline. The suite exports a kill that refuses kill -0 of the suite's own
+# pid while it lives, in bash's words, and passes every other signal to the real kill, so the
+# watchdog it starts can still stop it, and a suite that has gone still reads as gone.
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'echo "$$" > %q\n' "$TMPROOT/refused.pid"
+  printf 'kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat %q 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }\n' "$TMPROOT/refused.pid"
+  printf 'export -f kill\n'
+  printf '. %q\n' "$LIB"
+  printf 'suite_deadline_arm 60 || exit $?\n'
+  printf 'out="$(bash %q %q)"\n' "$HOLDER" "$TMPROOT/refused.child"
+  printf 'echo finished\n'
+} > "$TMPROOT/refused.sh"
+LOAD_AVERAGE_CMD="$QUIET_LOAD" LOAD_AVERAGE_CORES=12 \
+SUITE_WALL_STARTED=$(( now - 1000 )) SUITE_WALL_POLL=0.05 SUITE_WALL_PIDFILE="$TMPROOT/refused.wd" \
+  bash "$TMPROOT/refused.sh" > "$TMPROOT/refused.out" 2>&1 &
+rf=$!
+ALL_PIDS="$ALL_PIDS $rf"
+wait_file "$TMPROOT/refused.child" && rf_child="$(cat "$TMPROOT/refused.child")" || rf_child=""
+ALL_PIDS="$ALL_PIDS $rf_child"
+if wait_gone "$rf"; then wait "$rf"; rf_rc=$?; else rf_rc="still running after ${HANG_S}s"; fi
+[ "$rf_rc" = 124 ] \
+  && check "#4163 a suite whose kill -0 is refused is still stopped at its deadline, exit 124" ok \
+  || check "#4163 a suite whose kill -0 is refused is still stopped at its deadline, exit 124" "exit=$rf_rc out=$(cat "$TMPROOT/refused.out")"
+case "$(cat "$TMPROOT/refused.out")" in
+  *"FAIL: refused.sh ran past its own wall clock of 60s"*) check "#4163 and it says why it was stopped" ok ;;
+  *) check "#4163 and it says why it was stopped" "out=$(cat "$TMPROOT/refused.out")" ;;
+esac
+rf_wd="$(cat "$TMPROOT/refused.wd" 2>/dev/null || true)"
+case "$rf_wd" in
+  ''|*[!0-9]*) check "#4163 control: the watchdog ends once the suite has really gone" "pidfile held '$rf_wd'" ;;
+  *) ALL_PIDS="$ALL_PIDS $rf_wd"
+     wait_gone "$rf_wd" \
+       && check "#4163 control: the watchdog ends once the suite has really gone" ok \
+       || check "#4163 control: the watchdog ends once the suite has really gone" "pid $rf_wd is still running" ;;
+esac
+
+# ---------------------------------------------------------------------------
 # A deadline missed on a machine busier than its cores is UNMEASURED, not a failure (#1330).
 # ---------------------------------------------------------------------------
 # On 2026-10-18 seven suites ran past their deadlines in one full run at a load average of about 30

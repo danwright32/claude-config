@@ -314,6 +314,24 @@ wg="$(cat "$case_dir/f.wgroup" 2>/dev/null)"
 if [ -n "$wg" ] && group_empty "$wg"; then ok; else bad "#1618 and so are its workers (group '$wg')"; fi
 says "#1618 the record's end says so" "cut off at its 3s ceiling" "$(record)"
 
+# 7b. A command the shell may not signal-test is still held to the ceiling (claude-config#4163).
+# kill -0 exits 1 for a process the shell may not signal, under a sandbox that refuses signals, as
+# for one that has gone, and the window read the refusal as the command finishing. The stand in
+# refuses kill -0 of the command's own process while it lives, in bash's words, and passes the rest
+# to the real kill, so a command that has finished still reads as finished.
+LW_REFUSING_KILL='kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && builtin kill -0 "$2" 2>/dev/null; then case "$(ps -ww -o command= -p "$2" 2>/dev/null)" in *load-window-command*) echo "bash: kill: ($2) - Operation not permitted" >&2; return 1 ;; esac; fi; builtin kill "$@"; }'
+run_refused(){ OUT="$(eval "$LW_REFUSING_KILL"; export -f kill; bash "$TOOL" "$@" 2>&1)"; RC=$?; }
+fresh refusedceiling
+run_refused --seconds 3 --workers 1 -- bash "$W/forever.sh" "$case_dir/f"
+eq "#4163 a command whose kill -0 is refused is still cut off at the ceiling with 124" 124 "$RC"
+says "#4163 and says it was cut off rather than finished" "cut off at its 3s ceiling, the command still running" "$OUT"
+fp="$(cat "$case_dir/f.pid" 2>/dev/null)"
+if [ -n "$fp" ] && gone "$fp"; then ok; else bad "#4163 and the command is gone when the helper returns (pid '$fp')"; fi
+fresh refusedfinish
+run_refused --seconds 10 --workers 1 -- bash "$W/report.sh" "$case_dir/r" 3
+eq "#4163 control: a command that has finished still ends the window with its own exit" 3 "$RC"
+says "#4163 control: and it ran" "the command ran" "$OUT"
+
 # =================================================================================================
 # 8. A merge or full suite starting DURING the window: the window yields. One its own command starts
 #    is not counted: the table is written with the helper as that process's ancestor.

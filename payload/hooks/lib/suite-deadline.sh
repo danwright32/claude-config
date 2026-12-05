@@ -204,10 +204,23 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   return 0
 }
 
+# How the waiter and the watchdog below look at the suite, when this file is RUN rather than
+# sourced: through pid_running (pid-lock.sh), whose third answer, could not tell, is what kill -0
+# gives for a suite this shell may not signal, under a sandbox that refuses signals. Could not tell
+# is taken as still running: the suite is watched on to its deadline and its folder is kept, and a
+# suite that has gone still reads as gone, since kill -0 of a pid nobody holds says so even there.
+# A copy with no pid-lock.sh beside it reads a refusal as gone.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  # shellcheck source=pid-lock.sh
+  . "$_suite_deadline_dir/pid-lock.sh" 2>/dev/null
+  command -v pid_running >/dev/null 2>&1 || pid_running(){ kill -0 "$1" 2>/dev/null || return 1; }
+  _suite_deadline_not_gone(){ pid_running "$1"; [ "$?" -ne 1 ]; }
+fi
+
 # The waiter for a suite with no deadline, when this file is RUN rather than sourced: it waits for
 # the suite to go and removes the folder arming made for it, and touches nothing else.
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--reap" ]; then
-  while kill -0 "$2" 2>/dev/null; do sleep "${4:-2}"; done
+  while _suite_deadline_not_gone "$2"; do sleep "${4:-2}"; done
   _suite_deadline_remove_isolated "${3:-}"
   exit 0
 fi
@@ -217,7 +230,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
   target="$2"; limit="$3"; started="$4"; poll="$5"; pidfile="${6:-}"; isolated="${7:-}"
   # However the watch ends, its throwaway folder goes too once the suite has (#3253), and not while
   # the suite still runs, as it would if the watchdog itself were signalled.
-  trap 'kill -0 "$target" 2>/dev/null || _suite_deadline_remove_isolated "$isolated"' EXIT
+  trap '_suite_deadline_not_gone "$target" || _suite_deadline_remove_isolated "$isolated"' EXIT
   # Seconds a stopped suite is given at each step of the escalation below, what twenty polls were at
   # the default poll of 2. Not tied to the poll, which tests shorten (claude-config#1454).
   grace=40
@@ -245,7 +258,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
       }'
   }
   known=""; known_at=""
-  while kill -0 "$target" 2>/dev/null; do
+  while _suite_deadline_not_gone "$target"; do
     if [ $(( $(date +%s) - started )) -ge "$limit" ]; then
       # Stopped while its tree is walked, so it cannot start a replacement for what is killed
       # underneath it, which is the race lib/kill-tree.sh records (#174).
@@ -266,14 +279,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
       # 800 runs under load ended 143 with no line, measured 2026-10-21). A suite that finishes
       # waits none of it.
       grace_until=$(( $(date +%s) + grace ))
-      while kill -0 "$target" 2>/dev/null && [ "$(date +%s)" -lt "$grace_until" ]; do sleep "$poll"; done
+      while _suite_deadline_not_gone "$target" && [ "$(date +%s)" -lt "$grace_until" ]; do sleep "$poll"; done
       kill -TERM "$target" 2>/dev/null
       grace_until=$(( $(date +%s) + grace ))
-      while kill -0 "$target" 2>/dev/null && [ "$(date +%s)" -lt "$grace_until" ]; do sleep "$poll"; done
+      while _suite_deadline_not_gone "$target" && [ "$(date +%s)" -lt "$grace_until" ]; do sleep "$poll"; done
       kill -KILL "$target" 2>/dev/null
       # Until it has gone, so the EXIT trap above finds it gone and takes its folder (#3253).
       grace_until=$(( $(date +%s) + grace ))
-      while kill -0 "$target" 2>/dev/null && [ "$(date +%s)" -lt "$grace_until" ]; do sleep "$poll"; done
+      while _suite_deadline_not_gone "$target" && [ "$(date +%s)" -lt "$grace_until" ]; do sleep "$poll"; done
       exit 0
     fi
     # Kept only when the suite was still alive AFTER the table was read. A table read just after it
@@ -283,7 +296,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
     # Its time taken BEFORE the read, so every process in it was running at least that long ago.
     seen_at="$(date +%s)"
     seen="$(table | descendants "$target")"
-    kill -0 "$target" 2>/dev/null && { known="$seen"; known_at="$seen_at"; }
+    pid_running "$target" && { known="$seen"; known_at="$seen_at"; }
     # What it has seen, beside the pidfile, so a test can wait until the watchdog knows a child
     # rather than guessing how long that takes (L290).
     [ -n "$pidfile" ] && printf '%s\n' "$known" > "$pidfile.seen"

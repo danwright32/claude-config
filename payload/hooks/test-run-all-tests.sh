@@ -349,6 +349,41 @@ overlaps "$P" aaa ccc \
   && check "and one at a time they do not overlap, so the test can tell the difference" "they overlapped anyway" \
   || check "and one at a time they do not overlap, so the test can tell the difference" ok
 
+# A lane whose suite the runner may not signal-test is not freed (claude-config#4163). kill -0 exits
+# 1 for a process the shell may not signal, under a sandbox that refuses signals, as for one that has
+# gone, and the runner freed the lane and ran more suites at once than its cap. The first suite to
+# start names its lane's process; the stand in refuses kill -0 of it while it lives, in bash's words,
+# counts each refusal, and passes the rest to the real kill. The first suite waits for two looks at
+# its lane, or for the second suite to start beside it, and says which came first.
+LR="$TMPROOT/dir-lane-refused"
+mkdir -p "$LR"
+LR_LIB="$DIR/lib/hang-wait.sh"
+mk_lane_suite(){ # mk_lane_suite <name>
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'if mkdir %q 2>/dev/null; then\n' "$LR/first"
+    printf '  echo "$PPID" > %q\n' "$LR/refused.pid"
+    printf '  . %q\n' "$LR_LIB"
+    printf '  hang_wait %q 0.05\n' "[ \"\$(wc -l < '$LR/looks' 2>/dev/null || echo 0)\" -ge 2 ] || [ -e '$LR/second.started' ]"
+    printf '  if [ -e %q ]; then echo overlapped > %q; else echo apart > %q; fi\n' "$LR/second.started" "$LR/verdict" "$LR/verdict"
+    printf 'else\n'
+    printf '  touch %q\n' "$LR/second.started"
+    printf 'fi\n'
+    printf 'echo "SUITE-RESULT passed=1 failed=0"\n'
+  } > "$LR/test-$1.sh"
+  chmod +x "$LR/test-$1.sh"
+}
+mk_lane_suite lanea
+mk_lane_suite laneb
+out_lr="$(kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat "$LR/refused.pid" 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "$2" >> "$LR/looks"; echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }
+  export -f kill; export LR; HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=0 HOOK_TESTS_JOBS=1 bash "$RUNNER" "$LR" 2>&1)"; code_lr=$?
+[ "$(cat "$LR/verdict" 2>/dev/null)" = apart ] \
+  && check "#4163 a lane whose suite cannot be signal-tested is not freed, so one at a time stays one at a time" ok \
+  || check "#4163 a lane whose suite cannot be signal-tested is not freed, so one at a time stays one at a time" "verdict=$(cat "$LR/verdict" 2>/dev/null) looks=$(wc -l < "$LR/looks" 2>/dev/null) exit=$code_lr"
+[ "$code_lr" -eq 0 ] && [ -e "$LR/second.started" ] \
+  && check "#4163 control: once that suite has gone its lane is freed and the next suite runs" ok \
+  || check "#4163 control: once that suite has gone its lane is freed and the next suite runs" "exit=$code_lr out=$out_lr"
+
 # A failure among them still fails the run and is still named, even though it finishes first.
 PF="$TMPROOT/dir-parallel-fail"
 mk_slow_suite "$PF" slow 2 0 0
@@ -597,7 +632,7 @@ mkdir -p "$DEP"
 cp "$RUNNER" "$DEP/run-all-tests.sh"
 # The libraries it cannot run without, as an installed copy always has them beside it (#1948,
 # #2156: the list of throwaway records every suite is handed).
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DEP/lib" whole-number.sh suite-isolation.sh >/dev/null \
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DEP/lib" whole-number.sh suite-isolation.sh pid-lock.sh >/dev/null \
   || check "#2204 the runner's helpers could be installed with what they source" "the install refused"
 mk_suite "$DEP" plain 0
 mk_notrun_suite "$DEP" auditsrepo "needs the repository, and there is none here"
@@ -2311,6 +2346,17 @@ case "$out_ls5" in
   *)
     check "#272 and the change is reported rather than passed over in silence" "out=$out_ls5" ;;
 esac
+# The same marker, with the runner's kill -0 of its pid refused (claude-config#4163). kill -0 exits 1
+# for a process the shell may not signal, under a sandbox that refuses signals, as for one that has
+# gone, and the runner read the refusal as a dead watcher and blamed a suite. The stand in refuses
+# kill -0 of that one pid while it lives, in bash's words, and passes the rest to the real kill.
+# The marker is removed first, so the suite's write is a change the runner has to judge.
+rm -f "$LS/watch.pid"
+out_ls5r="$(kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$RUN_ALL_REFUSED_PID" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }
+  export -f kill; export RUN_ALL_REFUSED_PID="$$"; ls_run)"; code_ls5r=$?
+[ "$code_ls5r" -eq 0 ] \
+  && check "#4163 a watcher marker whose pid the runner may not signal-test does not fail the run" ok \
+  || check "#4163 a watcher marker whose pid the runner may not signal-test does not fail the run" "exit=$code_ls5r out=$out_ls5r"
 
 # The rule files have a legitimate writer too, and it is the sync itself (claude-config#277). The
 # watch daemon pulls whatever the other Mac recorded and applies it into the live config, which is
@@ -2979,6 +3025,40 @@ esac
   && check "#245 and the run is still red after a hung recheck" ok \
   || check "#245 and the run is still red after a hung recheck" "exit=$code_hg"
 rm -f "$HG_MARKER"
+
+# The same hang, with the runner's kill -0 of the recheck refused (claude-config#4163). kill -0 exits
+# 1 for a process the shell may not signal, under a sandbox that refuses signals, as for one that has
+# gone, and the runner read the refusal as the recheck finished and waited on it with no deadline.
+# The recheck names its own process; the stand in refuses kill -0 of it while it lives, in bash's
+# words, and passes the rest to the real kill. The hang ends by itself after about eight seconds, so
+# the old reading costs that once rather than holding this suite.
+HGR="$TMPROOT/hangs-refused"
+mkdir -p "$HGR"
+HGR_MARKER="$TMPROOT/hang-refused-marker"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'if [ -e %q ]; then\n' "$HGR_MARKER"
+  printf '  echo "$PPID" > %q\n' "$HGR/refused.pid"
+  printf '  i=0; while [ "$i" -lt 40 ] && kill -0 %s 2>/dev/null; do sleep 0.2 & wait "$!" || true; i=$((i + 1)); done\n' "$$"
+  printf 'fi\n'
+  printf 'touch %q\n' "$HGR_MARKER"
+  printf 'echo "FAIL: it failed, and it will hang if run again"\n'
+  printf 'echo "SUITE-RESULT passed=0 failed=1"\n'
+  printf 'exit 1\n'
+} > "$HGR/test-hangsrefused.sh"
+chmod +x "$HGR/test-hangsrefused.sh"
+rm -f "$HGR_MARKER"
+out_hgr="$(kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat "$HGR/refused.pid" 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }
+  export -f kill; export HGR; HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 HOOK_TESTS_FLAKE_RECHECK_MAX=2 \
+  HOOK_TESTS_FLAKE_RECHECK_POLL=0.05 bash "$RUNNER" "$HGR" 2>&1)"; code_hgr=$?
+case "$out_hgr" in
+  *"recheck timed out"*) check "#4163 a hung recheck the runner may not signal-test is still cut off at its allowance" ok ;;
+  *) check "#4163 a hung recheck the runner may not signal-test is still cut off at its allowance" "out=$out_hgr" ;;
+esac
+[ "$code_hgr" -ne 0 ] \
+  && check "#4163 and the run is still red" ok \
+  || check "#4163 and the run is still red" "exit=$code_hgr"
+rm -f "$HGR_MARKER"
 
 # The control: a suite that fails BOTH times is a failure, not a flake. Without this the word
 # FLAKY would attach to every red suite and stop meaning anything (L159).
