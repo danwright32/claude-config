@@ -152,7 +152,7 @@ for (const [name, record, why, needle] of [
   ['changed since it was sealed', says('not sealed: it has changed since make-settled.py sealed it'), 'not-sealed', 'it has changed since make-settled.py sealed it'],
   ['recording no how far to go round', says('no how far record: it records no how far to go round'), 'no-record', 'it records no how far to go round'],
   ['recording a reason it had no such round', ok(HOW_FAR_NONE), 'no-round', 'One confirmation line, with no further direction to take it in'],
-  ['recording a reason it had no such round, which sends the session to the exempt tool through tool search', ok(HOW_FAR_NONE), 'no-round', 'or say why the job needs none with mcp__bigger-is-better__exempt, loading it with ToolSearch first (query "select:mcp__bigger-is-better__exempt").'],
+  ['recording a reason it had no such round, which sends the session to the exempt tool through tool search', ok(HOW_FAR_NONE), 'no-round', 'or say why the job needs none with mcp__bigger-is-better__exempt (load it with ToolSearch first: query "select:mcp__bigger-is-better__exempt").'],
   ['whose record does not read', ok('{"chose": "further", "offer": "o1"}\n'), 'unread-record', 'which direction'],
 ] as const)
   test(`a settled design ${name} binds nothing and says why`, KIT, async ($, on) => {

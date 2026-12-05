@@ -22,12 +22,12 @@
 // list hold at the claim; and sweptDispatches never throwing.
 
 import type { EngineInterface, On } from 'claude-code'
-import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
+import { GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
-import { QuestionUnread, QuestionUnwritable, RELEASE_TOOL, URGENT_TOOL, absence, loadFirst, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
+import { QuestionUnread, QuestionUnwritable, RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
 import { HANDED_FORMAT, HANDED_PREFIX, keepHanded, sweptHanded } from './handed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
@@ -506,7 +506,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
       return { deny: `${await failed($, `read question ${id}`, 'nothing was dispatched', err)} Send the dispatch again, and if it fails again tell Dan.` }
     }
     if (o === undefined || o.kind !== 'urgent' || o.broken === undefined)
-      return refused($, 'dispatch', 'unknown-urgent', `No urgent patch is kept under question ${id}. Declare the patch with ${loadFirst(URGENT_TOOL)} first, and dispatch under the question it names.`, { owed: id })
+      return refused($, 'dispatch', 'unknown-urgent', `No urgent patch is kept under question ${id}. Declare the patch with ${loadFirst(URGENT_TOOL)}, then dispatch under the question it names.`, { owed: id })
     if (o.session !== session)
       return refused($, 'dispatch', 'another-session', `The urgent patch under question ${id} was declared in another session, and a dispatch is for a patch this session declared. Declare it here with ${loadFirst(URGENT_TOOL)}.`, { owed: id })
     if (o.due !== undefined || o.answer !== undefined) return urgentDone($, id)

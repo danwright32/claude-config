@@ -13,7 +13,7 @@
 // with a reason of its own.
 
 import type { EngineInterface, On } from 'claude-code'
-import { GUARD, MOD, type OffersTool } from './feature.ts'
+import { GUARD, MOD, loadFirst, type OffersTool } from './feature.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type StoredPick } from './offer-format-1.ts'
@@ -159,7 +159,7 @@ async function takeDesign($: EngineInterface, input: Record<string, unknown>, ag
     return refused(
       $,
       'no-round',
-      `${shown} records that the design had no how far to go round (${clip(record.none, WHY_MAX)}), so it holds no pick of Dan's. ${NOTHING} Before the first change, make the offer with ${OFFER_TOOL} and put it to Dan, or say why the job needs none with ${EXEMPT_TOOL}, loading it with ToolSearch first (query "select:${EXEMPT_TOOL}").`,
+      `${shown} records that the design had no how far to go round (${clip(record.none, WHY_MAX)}), so it holds no pick of Dan's. ${NOTHING} Before the first change, make the offer with ${OFFER_TOOL} and put it to Dan, or say why the job needs none with ${loadFirst(EXEMPT_TOOL)}.`,
     )
 
   const id = record.offer

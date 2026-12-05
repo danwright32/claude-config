@@ -470,9 +470,6 @@ export const RELEASE_DESCRIPTION =
 
 export const URGENT_TOOL = `mcp__${MOD}__urgent`
 export const RELEASE_TOOL = `mcp__${MOD}__release`
-// Urgent and release load on demand (feature.ts UP_FRONT), so a refusal that sends a session to one
-// names how to load it, or the session spends a failed call finding out.
-export const loadFirst = (tool: string): string => `${tool} (load it with ToolSearch first: query "select:${tool}")`
 
 const strangers = (input: Record<string, unknown>, schema: { properties: object }, name: string): string[] =>
   Object.keys(input)

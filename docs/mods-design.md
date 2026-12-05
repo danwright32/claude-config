@@ -9778,7 +9778,7 @@ other tool of the mod deferred, so a feature never sets this itself.
   `exempt`.** Dan approved each by name on 2026-12-04 (#4411). A refusal or hold that sends a
   session to one of them says how to load it in the same sentence: the design tool's refusal of a
   design with no how far round names `exempt`, the dispatch refusals name `urgent` and `release`
-  through `loadFirst` in `hooks/owed.ts`, and the review's call line names `pairing`. Every skill sentence that names one of them says to load it with ToolSearch, which
+  through `loadFirst` in `hooks/feature.ts`, and the review's call line names `pairing`. Every skill sentence that names one of them says to load it with ToolSearch, which
   `tests/test-bigger-is-better-skill.sh` holds across every Markdown file under `payload/skills`
   and `payload/CLAUDE.md`, reading the list from `UP_FRONT`. Together they were 7,826 of the
   19,126 characters the twelve up front mod tools loaded at each start, as measured for #4411.

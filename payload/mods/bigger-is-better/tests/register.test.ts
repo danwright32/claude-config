@@ -9,8 +9,7 @@ TOOLS.push('urgent', 'release')
 TOOLS.push('result')
 TOOLS.push('pairing')
 
-// The tools no refusal or hold names mid turn without saying to load them first; the guard names
-// offer, claim and result where a session would not think to search, so those stay up front.
+// Every tool but offer, claim and result, the ones UP_FRONT in hooks/feature.ts keeps in full.
 const LOADED_ON_DEMAND = ['dispatch', 'cover', 'exempt', 'design', 'urgent', 'release', 'pairing']
 
 test('a session start registers offer, claim and result in full and the seven others to load through tool search, the offer tool with its fields in their order', KIT, async ($, on) => {

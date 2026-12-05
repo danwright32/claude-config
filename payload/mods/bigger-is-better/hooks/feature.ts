@@ -34,5 +34,8 @@ export type Tool = Parameters<EngineInterface['tool']['register']>[0]
  */
 export const UP_FRONT: ReadonlySet<string> = new Set(['offer', 'claim', 'result'])
 
+/** A tool that loads on demand, named with how to load it, for a message that sends a session to it. */
+export const loadFirst = (tool: string): string => `${tool} (load it with ToolSearch first: query "select:${tool}")`
+
 /** How a feature's function hands over a tool it offers, for the session start to register. */
 export type OffersTool = (tool: Tool) => void
