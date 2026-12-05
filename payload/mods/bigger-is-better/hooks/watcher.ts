@@ -67,13 +67,18 @@ type Waiting = Watch['waiting'][number]
 // The engine lists what a module keeps from the words of its reference, so the plugin is spelled out here.
 const watchRef = { plugin: 'bigger-is-better', key: 'watch' } as const
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : [])
+// A repository as gh is handed one after --repo, and a main working tree as an absolute path.
+const isRepo = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_.][A-Za-z0-9_.-]*\/[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(v)
+const isMain = (v: unknown): v is string => typeof v === 'string' && v.startsWith('/')
 
 const watchIn = (kept: unknown): Watch => {
   const x = isFields(kept) ? kept : {}
   const seen: Record<string, string[]> = {}
   if (isFields(x.seen)) for (const [k, v] of Object.entries(x.seen)) seen[k] = texts(v)
   const waiting = (Array.isArray(x.waiting) ? x.waiting : []).flatMap((w: unknown): Waiting[] =>
-    isFields(w) && typeof w.root === 'string' && typeof w.pr === 'string' && typeof w.next === 'number' && typeof w.until === 'number' ? [{ root: w.root, args: texts(w.args), pr: w.pr, next: w.next, until: w.until }] : [],
+    isFields(w) && typeof w.root === 'string' && typeof w.pr === 'string' && typeof w.next === 'number' && typeof w.until === 'number'
+      ? [{ root: w.root, args: texts(w.args), pr: w.pr, next: w.next, until: w.until, ...(isRepo(w.repo) ? { repo: w.repo } : {}), ...(isMain(w.main) ? { main: w.main } : {}) }]
+      : [],
   )
   return { held: texts(x.held), seen, waiting }
 }
@@ -208,26 +213,34 @@ export async function originOf($: EngineInterface, root: string): Promise<string
   return (await $.modkit.repo({ root, remote: r.stdout.trim() })).github?.toLowerCase() ?? null
 }
 
-// What gh says of a pull request, and the passes ended when it has merged. It answers whether the
-// pull request is still open, so the caller asks again later.
-async function mergeRead($: EngineInterface, root: string, args: string[], pr: string): Promise<'open' | 'done'> {
-  const r = await askAnyAccount((argv, env) => $.process.run(argv, { cwd: root, timeoutMs: GH_MS, ...(env ? { env } : {}) }), args)
+const VIEW_FIELDS = 'number,state,headRefName,closingIssuesReferences'
+const viewArgs = (pr: string | undefined, repo: string | null) => ['pr', 'view', ...(pr !== undefined ? [pr] : []), ...(repo !== null ? ['--repo', repo] : []), '--json', VIEW_FIELDS]
+
+/** A merge to read: where it ran, what gh is asked, and what is known of where it lives. */
+type Asked = { root: string; args: string[]; pr: string; repo?: string; main?: string }
+type Read = 'done' | 'failed' | { open: number }
+
+// What gh says of a pull request, run from `cwd`, and the passes ended when it has merged.
+async function mergeRead($: EngineInterface, at: Asked, cwd: string, main: string | null): Promise<'done' | { open: number }> {
+  const r = await askAnyAccount((argv, env) => $.process.run(argv, { cwd, timeoutMs: GH_MS, ...(env ? { env } : {}) }), at.args)
   if ('failures' in r) {
     const why = r.failures[0]?.stderr.trim().split('\n')[0] || 'gh gave no reason'
-    await event($, 'merge-unread', { why: 'gh-failed', pr, error: why })
-    await failed($, `read whether pull request ${pr} merged`, 'a pass for its branch still passes', new Error(why))
+    await event($, 'merge-unread', { why: 'gh-failed', pr: at.pr, error: why })
+    await unreadSaid($, at, 'a pass for its branch still passes', new Error(why))
     return 'done'
   }
   const x: unknown = JSON.parse(r.stdout)
-  if (!isFields(x) || typeof x.number !== 'number' || typeof x.state !== 'string' || typeof x.headRefName !== 'string') throw new Error(`gh's answer for pull request ${pr} does not read as one`)
-  if (x.state === 'OPEN') return 'open'
+  if (!isFields(x) || typeof x.number !== 'number' || typeof x.state !== 'string' || typeof x.headRefName !== 'string') throw new Error(`gh's answer for pull request ${at.pr} does not read as one`)
+  if (x.state === 'OPEN') return { open: x.number }
   if (x.state !== 'MERGED') {
     await event($, 'merge-unread', { why: 'not-merged', pr: x.number, state: x.state })
     return 'done'
   }
-  const b = await $.modkit.branch({ path: root })
-  if (b === null || b.main === null) throw new Error(`git could not say which repository ${root} is a checkout of`)
-  const main = b.main
+  if (main === null) {
+    const b = await $.modkit.branch({ path: at.root })
+    if (b === null || b.main === null) throw new Error(`git could not say which repository ${at.root} is a checkout of`)
+    main = b.main
+  }
   // The issues the pull request closes, and those its branch names where this session read that branch.
   const closes = (Array.isArray(x.closingIssuesReferences) ? x.closingIssuesReferences : []).flatMap((i: unknown) => (isFields(i) && typeof i.number === 'number' && Number.isInteger(i.number) && i.number > 0 ? [i.number] : []))
   const read = await subjectsRead($)
@@ -243,6 +256,55 @@ async function mergeRead($: EngineInterface, root: string, args: string[], pr: s
   return 'done'
 }
 
+// A merge that could not be read is said once a session for its pull request, whatever the cause
+// and however often it is asked about; each attempt still writes its own events line.
+async function unreadSaid($: EngineInterface, at: Asked, so: string, err: unknown): Promise<void> {
+  const key = `merge-unread\n${at.repo ?? at.root}#${at.pr}`
+  try {
+    if ((await watchOf($)).held.includes(key)) return
+    await keepWatch($, w => ({ ...w, held: [...w.held, key] }))
+  } catch {
+    // Not knowing whether it was said, it is said again rather than left unsaid.
+  }
+  await failed($, `read whether pull request ${at.pr} merged`, so, err)
+}
+
+// Where gh is run for a merge and what main working tree its passes are under. Its own folder while
+// that is there. Once it is gone, gh is run from the root folder with the repository and the pull
+// request's number named, and the repository and main tree an entry kept without them are read from
+// the checkout this session read there. Null where any of the three cannot be found.
+async function placed($: EngineInterface, at: Asked): Promise<{ cwd: string; args: string[]; main: string | null } | null> {
+  if (await $.fs.exists(at.root)) return { cwd: at.root, args: at.args, main: at.main ?? null }
+  const number = at.args[2] !== undefined && /^[1-9][0-9]*$/.test(at.args[2]) ? at.args[2] : undefined
+  const given = at.args[at.args.indexOf('--repo') + 1]
+  let main = at.main ?? null
+  if (main === null) {
+    const read = await subjectsRead($)
+    main = 'unread' in read ? null : (read.subjects.find(s => s.root === at.root)?.main ?? null)
+  }
+  const repo = at.repo ?? (at.args.includes('--repo') && isRepo(given) ? given.toLowerCase() : main !== null && (await $.fs.exists(main)) ? await originOf($, main) : null)
+  if (number === undefined || repo === null || main === null) return null
+  return { cwd: '/', args: viewArgs(number, repo), main }
+}
+
+// One merge read, its failure its own: a merge that cannot be read is said once and asked again
+// later, and one whose folder is gone with nothing to read it by is dropped.
+async function asked($: EngineInterface, at: Asked): Promise<Read> {
+  try {
+    const where = await placed($, at)
+    if (where === null) {
+      await event($, 'merge-unread', { why: 'folder-gone', pr: at.pr, root: at.root })
+      await unreadSaid($, at, 'a pass for its branch still passes, and it is not asked about again', new Error(`the folder it was merged from, ${at.root}, is gone, and neither its repository nor its pull request's number is known`))
+      return 'done'
+    }
+    return await mergeRead($, { ...at, args: where.args }, where.cwd, where.main)
+  } catch (err) {
+    await event($, 'merge-unread', { why: 'read-failed', pr: at.pr, error: readable(err) })
+    await unreadSaid($, at, 'a pass for its branch still passes until it is read, and it is asked about again a minute on', err)
+    return 'failed'
+  }
+}
+
 async function mergeSeen($: EngineInterface, cwd: string, gh: MergeCommand): Promise<void> {
   const pr = gh.positionals[0] ?? 'of this branch'
   const root = await $.modkit.workingTree({ path: cwd })
@@ -250,14 +312,20 @@ async function mergeSeen($: EngineInterface, cwd: string, gh: MergeCommand): Pro
     await event($, 'merge-unread', { why: !root ? 'no-checkout' : 'unreadable-command', pr })
     return
   }
-  if (gh.named !== undefined && gh.named.toLowerCase() !== (await originOf($, root))) {
+  const repo = await originOf($, root)
+  if (gh.named !== undefined && gh.named.toLowerCase() !== repo) {
     await event($, 'merge-unread', { why: 'another-repository', pr, named: gh.named })
     return
   }
-  const args = ['pr', 'view', ...(gh.positionals[0] !== undefined ? [gh.positionals[0]] : []), ...(gh.named !== undefined ? ['--repo', gh.named] : []), '--json', 'number,state,headRefName,closingIssuesReferences']
-  if ((await mergeRead($, root, args, pr)) !== 'open') return
+  const at: Asked = { root, args: viewArgs(gh.positionals[0], repo), pr, ...(repo !== null ? { repo } : {}) }
+  const read = await asked($, at)
+  if (read === 'done') return
+  // Kept with the pull request's number and the main working tree, so it is read once its folder is
+  // gone. Where git cannot name the main tree, the entry is read as one kept without it.
+  const main = (await $.modkit.branch({ path: root }).catch(() => null))?.main
   const now = await $.clock.now()
-  await keepWatch($, w => ({ ...w, waiting: [...w.waiting.filter(x => !(x.root === root && x.pr === pr)), { root, args, pr, next: now + MERGE_ASK_AGAIN_MS, until: now + MERGE_WAIT_MS }] }))
+  const kept: Waiting = { ...at, ...(read !== 'failed' ? { args: viewArgs(String(read.open), repo) } : {}), ...(main ? { main } : {}), next: now + MERGE_ASK_AGAIN_MS, until: now + MERGE_WAIT_MS }
+  await keepWatch($, w => ({ ...w, waiting: [...w.waiting.filter(x => !(x.root === root && x.pr === pr)), kept] }))
   await event($, 'merge-waiting', { pr })
 }
 
@@ -266,8 +334,8 @@ async function waitingRead($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
   const due = (await watchOf($)).waiting.filter(w => now >= w.next)
   for (const w of due) {
-    const open = now < w.until && (await mergeRead($, w.root, w.args, w.pr)) === 'open'
-    await keepWatch($, k => ({ ...k, waiting: [...k.waiting.filter(x => !(x.root === w.root && x.pr === w.pr)), ...(open ? [{ ...w, next: now + MERGE_ASK_AGAIN_MS }] : [])] }))
+    const again = now < w.until && (await asked($, w)) !== 'done'
+    await keepWatch($, k => ({ ...k, waiting: [...k.waiting.filter(x => !(x.root === w.root && x.pr === w.pr)), ...(again ? [{ ...w, next: now + MERGE_ASK_AGAIN_MS }] : [])] }))
   }
 }
 

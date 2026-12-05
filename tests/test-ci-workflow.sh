@@ -1169,6 +1169,38 @@ r="$(cold_kept "$REAL")"
   && check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" ok \
   || check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" "$r"
 
+# THE PARTS JOB CHECKS OUT THE WHOLE HISTORY (#4054). The drafts gate's four cold cost cases are
+# held to a share over the gate of one pinned commit, unpacked from the checkout, and the list of
+# what a change touches is made against the commit it left main at. A shallow checkout holds
+# neither commit: the cases then fall back to their limits in units, which read up to 30 percent
+# apart by the runner's processor, and say so only in an unmeasured line under a passing suite.
+whole_history(){ # whole_history <workflow> -> ok, or why not
+  wf_job_block "$1" parts | awk '
+    function close_step() { if (co && !deep) bad = 1; co = 0; deep = 0 }
+    /^[[:space:]]*- / { close_step() }
+    /uses:[[:space:]]*actions\/checkout@/ { co = 1; seen = 1 }
+    co && /^[[:space:]]*fetch-depth:[[:space:]]*0[[:space:]]*$/ { deep = 1 }
+    END {
+      close_step()
+      if (!seen) print "the parts job has no actions/checkout step to read the depth of"
+      else if (bad) print "a checkout step of the parts job is not fetch-depth: 0, so the suites run without the pinned reference commit and without the commit a change left main at"
+      else print "ok"
+    }'
+}
+r="$(whole_history "$REAL")"
+check "#4054 the parts job checks out the whole history, which the drafts gate's cost cases take their reference gate and their list of changes from" "$r"
+grep -v '^[[:space:]]*fetch-depth:' "$REAL" > "$TMPROOT/shallow.yml"
+case "$(whole_history "$TMPROOT/shallow.yml")" in
+  *"is not fetch-depth: 0"*) check "#4054 a parts job whose checkout names no depth is refused" ok ;;
+  *) check "#4054 a parts job whose checkout names no depth is refused" "it answered: $(whole_history "$TMPROOT/shallow.yml")" ;;
+esac
+sed 's/^\([[:space:]]*fetch-depth:\)[[:space:]]*0[[:space:]]*$/\1 50/' "$REAL" > "$TMPROOT/depth-50.yml"
+case "$(grep -c 'fetch-depth: 50' "$TMPROOT/depth-50.yml")/$(whole_history "$TMPROOT/depth-50.yml")" in
+  0/*) check "#4054 a parts job whose checkout takes 50 commits is refused" "the real workflow has no fetch-depth: 0 line to turn into 50" ;;
+  */*"is not fetch-depth: 0"*) check "#4054 a parts job whose checkout takes 50 commits is refused" ok ;;
+  *) check "#4054 a parts job whose checkout takes 50 commits is refused" "it answered: $(whole_history "$TMPROOT/depth-50.yml")" ;;
+esac
+
 # THE SECOND CHECK, UNANSWERED TOO LONG (#3863). An unmeasured second answer leaves main green, so
 # the deal job counts the pushes to main in a row that had one, in a file the cache carries from
 # push to push, and the tool's settle mode answers red at its DRIFT_UNANSWERED setting. Held here:

@@ -739,7 +739,7 @@ test('a question GitHub cannot be asked about is stored under a format of its ow
     [{ kind: 'released', offer: 'o1', absent: 'away', asked: 'Cache the report query.', basis: 'Nothing bigger is in reach.' }, 'it is not an urgent patch, the one kind this format holds'],
     [{ broken: undefined }, 'it is an urgent patch and does not say what was broken'],
     [{ id: 't9' }, 'it is kept under another id than its own'],
-    [{ v: 4 }, 'it was written under format 4, and this version of the guard reads only format 1, 2, 3'],
+    [{ v: 4 }, 'it does not say what a list calls it'],
   ] as const)
     expect(readOwed('t1', { ...good, ...change })).toEqual({ unread: why })
   // Format 1 holds no such field: one written beside it is read as nothing, never taken on trust.
@@ -1056,9 +1056,9 @@ test('a stored question is read by the format that wrote it, field by field, and
   const good = owedKept(w)[0] as Record<string, unknown>
   expect(readOwed('t1', good)).toMatchObject({ owed: { id: 't1', kind: 'urgent' } })
   for (const [change, why] of [
-    [{ v: 4 }, 'it was written under format 4, and this version of the guard reads only format 1, 2, 3'],
+    [{ v: 4 }, 'it does not say what a list calls it'],
     [{ v: 2 }, 'it is not a question another feature of the guard worded, the one kind this format holds'],
-    [{ v: 5 }, 'it was written under format 5, and this version of the guard reads only format 1, 2, 3'],
+    [{ v: 5 }, 'it was written under format 5, and this version of the guard reads only format 1, 2, 3, 4'],
     [{ v: undefined }, 'it names no format it was written under'],
     [{ id: 't9' }, 'it is kept under another id than its own'],
     [{ kind: 'pick' }, 'its kind is none a question has'],
