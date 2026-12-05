@@ -14327,8 +14327,8 @@ mod starts (git, gh, its own scripts) is started by `hooks/programs.ts`, never i
 is gone: a pull request named by its merge command, or by the number read before the merge, is
 read from the main working tree instead (logged once a session as `folder-gone`), one named by
 neither is not sized and that is said, and anything else with nowhere to run is the guard's own
-failure, said once a session for that folder. A gh or git the engine cannot start is started where the Bash tool's
-shell finds it.
+failure, said once a session for that folder. A gh or git the engine cannot start is started
+where the Bash tool's shell finds it.
 `tests/test-bigger-is-better-steps.sh` and `tests/test-bigger-is-better-programs.sh` fail on a
 step or a program run any other way (#4344).
 Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
