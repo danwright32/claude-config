@@ -11355,7 +11355,7 @@ record_hook_suite_result(){   # $1 = outcome  $2 = exit status  $3 = a file of o
     # print a notice quoting the whole lane, about 25 lines of the runner's source, and two of them
     # filled all 50 lines (#4432). What the suites said is in the lines above and in the results.
     if [ -n "${3:-}" ] && [ -f "$3" ]; then
-      if [ "$1" = incomplete ]; then grep '^run-all-tests' "$3" 2>/dev/null | tail -20 >> "$tmp"
+      if [ "$1" = incomplete ]; then grep -E '^run-all-tests( progress)?: ' "$3" 2>/dev/null | tail -20 >> "$tmp"
       else tail -50 "$3" >> "$tmp"; fi
     fi
     if mv "$tmp" "$HOOK_TESTS_FILE" 2>/dev/null; then

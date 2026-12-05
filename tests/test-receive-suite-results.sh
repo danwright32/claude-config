@@ -143,8 +143,6 @@ check ".hook-tests names the suite that failed, with its exit status and seconds
   "grep -qE '^suite	test-rs-b\\.sh	exited 1	[0-9]+s\$' <<< \"\$rec1\"" "$rec1"
 check ".hook-tests names the suite that was still running when the run was stopped" \
   "grep -qE '^suite	test-rs-c\\.sh	did not finish	-\$' <<< \"\$rec1\"" "$rec1"
-check ".hook-tests holds none of the runner's own source, which bash quotes when it reports a killed lane" \
-  "! grep -qE '_src|Killed|HOOK_TESTS_SLOTS=' <<< \"\$rec1\"" "$rec1"
 
 # ---- 3. the deadline starts once the full suite slot is taken ----
 # A stand in builder's run holds the slot. The runner's slot wait moves the shared clock on 120
@@ -216,6 +214,46 @@ check "the record gives the runner's own verdict for each suite, with its second
   "grep -qE '^suite	test-rs-a\\.sh	ok	[0-9]+s\$' <<< \"\$rec4\" \
    && grep -qE '^suite	test-rs-b\\.sh	FAIL	[0-9]+s\$' <<< \"\$rec4\" \
    && grep -qE '^suite	test-rs-c\\.sh	ok	[0-9]+s\$' <<< \"\$rec4\"" "$rec4"
+
+# ---- 5. bash's notices for killed lanes never fill the record ----
+# A stand in runner prints what the real one printed when it was stopped on 2026-12-04: its own
+# lines, then for each lane killed under it bash's notice, which quotes the lane's whole source,
+# here 60 lines of it, more than the 50 the record used to keep. Then it never ends, and the pull
+# stops it. Its output is copied to a file too, the control that the notices were there to keep out.
+cat > "$R/payload/hooks/run-all-tests.sh" <<STANDIN
+#!/usr/bin/env bash
+{
+  echo "run-all-tests: launch order: test-rs-c.sh test-rs-b.sh test-rs-a.sh"
+  echo "run-all-tests progress: 1 of 3 suite(s) finished, 1s in, test-rs-b.sh exited 1"
+  i=0
+  while [ "\$i" -lt 2 ]; do
+    echo "\${BASH_SOURCE[0]}: line 2056: 6192\$i Killed: 9  ( _run_at=\"\\\$SECONDS\"; SECONDS=0;"
+    n=0
+    while [ "\$n" -lt 29 ]; do echo "    HOOK_TESTS_SLOTS=\"\\\${LANES[\\\$lane]}\" bash \"\\\$suite\" > \"\\\$WORK/\\\$idx.out\" 2>&1; _src=\\\$?"; n=\$(( n + 1 )); done
+    i=\$(( i + 1 ))
+  done
+} | tee "$T/standin-said"
+: > "$T/standin-hung"
+while :; do sleep 3600 & wait "\$!" || true; done
+STANDIN
+chmod +x "$R/payload/hooks/run-all-tests.sh"
+cat > "$T/standin-clock" <<CLK
+#!/usr/bin/env bash
+n="\$(cat "$T/now")"
+[ -f "$T/standin-hung" ] && "$T/clock-move" "\$(( n + 1000 ))"
+printf '%s\n' "\$n"
+CLK
+chmod +x "$T/standin-clock"
+out5="$(rs_pull SYNC_TEST_SUITE_CLOCK="$T/standin-clock")"
+rec5="$(cat "$R/.hook-tests" 2>/dev/null)"
+check "(fixture) the stand in printed bash's notices for two killed lanes, and was stopped" \
+  "[ \"\$(grep -c 'Killed: 9' '$T/standin-said')\" = 2 ] && [ \"\$(grep -c '_src=' '$T/standin-said')\" -gt 50 ] \
+   && grep -q '^outcome=incomplete' '$R/.hook-tests'" "$out5
+$rec5"
+check ".hook-tests from a stopped run holds none of the notices, which quote the runner's own source" \
+  "! grep -qE 'Killed: 9|_src=' <<< \"\$rec5\"" "$rec5"
+check "and it keeps the runner's own lines" \
+  "grep -q '^run-all-tests progress: 1 of 3 suite(s) finished' <<< \"\$rec5\"" "$rec5"
 
 # ---- where the writes landed (L322) ----
 check "every result this suite caused is inside the fixture clone" \
