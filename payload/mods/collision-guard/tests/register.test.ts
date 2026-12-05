@@ -564,7 +564,11 @@ type Disk = { has?: string[]; makes?: string[]; removes?: string[]; links?: stri
 // fails in Claude Code's own words for a noun it cut at 10 seconds, copied from the 12 refusals in
 // the personal MacBook's session records (read 2026-10-26 to 2026-11-26; the 12 fall on 2026-11-20
 // to 2026-11-25): 11 named the list, 1 mod-kit's git reader.
-type Opts = { self?: Record<string, unknown>; open?: unknown[]; unreadable?: string[]; judge?: Judge; repo?: string; branch?: string | { fails: string }; branchReaderFails?: string; sends?: Send[]; tail?: 'fails' | 'no-request'; ran?: Ran; gits?: Record<string, 'dir' | 'file'>; locked?: string; tmpdir?: string; listBreaks?: boolean; tops?: Record<string, string | null | { says: string }>; unanswered?: Record<string, number>; readFails?: Record<string, string>; disk?: Disk }
+// `selfId` (#4383) is the id the session registry names this session by, 'me' unless a test says:
+// null is what a registry module answers until its own start has finished, with this session's
+// record ('me') still listed open. `engineId` is the id Claude Code itself gives for the session a
+// call belongs to, 'me' unless a test says, or the words it fails in.
+type Opts = { self?: Record<string, unknown>; open?: unknown[]; unreadable?: string[]; judge?: Judge; repo?: string; branch?: string | { fails: string }; branchReaderFails?: string; sends?: Send[]; tail?: 'fails' | 'no-request'; ran?: Ran; gits?: Record<string, 'dir' | 'file'>; locked?: string; tmpdir?: string; listBreaks?: boolean; tops?: Record<string, string | null | { says: string }>; unanswered?: Record<string, number>; readFails?: Record<string, string>; disk?: Disk; selfId?: string | null; engineId?: string | { fails: string } }
 
 const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
 const cutNoun = (noun: string, mod: string) => ({ value: { exitCode: 1, stdout: '', stderr: `$.${noun}: ${mod} did not answer within 10000ms`, isStdoutTruncated: false, isStderrTruncated: false } })
@@ -634,7 +638,7 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
     }
     w.runs.push(e.argv.join(' '))
     if (cmd === '__sessions' && o.listBreaks) return ok('not json')
-    if (cmd === '__sessions') return ok(JSON.stringify({ open: [rec('me', o.self), ...(o.open ?? [])], closed: [], unreadable: o.unreadable ?? [], selfId: 'me' }))
+    if (cmd === '__sessions') return ok(JSON.stringify({ open: [rec('me', o.self), ...(o.open ?? [])], closed: [], unreadable: o.unreadable ?? [], selfId: o.selfId === undefined ? 'me' : o.selfId }))
     if (cmd === 'tail' && o.tail === 'fails') return { value: { exitCode: 1, stdout: '', stderr: 'Permission denied', isStdoutTruncated: false, isStderrTruncated: false } }
     if (cmd === 'tail' && o.tail === 'no-request') return ok(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: 'hi' } }) + '\n')
     if (cmd === 'tail') {
@@ -676,6 +680,11 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
     return { isDelivered: false, reason: outcome.refused } as never
   })
   on('session.cwd', () => ({ value: '/repo' }) as never)
+  on('session.id', () => {
+    const id = o.engineId ?? 'me'
+    if (typeof id === 'object') return { deny: id.fails } as never
+    return { value: id } as never
+  })
   // The .git entries on the disk, a folder or a linked worktree's file; anything else is no entry,
   // and a folder under `locked` is one the disk cannot read (a hook that throws is skipped by the
   // engine, so the world says so as a kind of its own, which the stand-in walk refuses on).
@@ -2450,4 +2459,124 @@ test('a settings hook decision on a call the guard lets through is passed on unc
   expect(decided).toEqual([{ allow: true, additionalContext: ['from a settings hook'] }])
   expect(refusal(r)).toBe('ran')
   expect(w.edits).toEqual(['/repo/notes.txt'])
+})
+
+// #4383: whose call this is. The session registry names this session by `selfId`, and a registry
+// module that has not finished starting answers null there while this session's own record still
+// reads open. Claude Code itself gives the id of the session a call belongs to, a subagent's call
+// its parent's, so the guard asks both, and a record under either id is this session's own.
+const SKILL = '/repo/tests/test-skill.sh'
+const subEdit = (path: string, id: string) => ({ tool: 'Edit', file_path: path, old_string: 'a', new_string: 'b', tool_use_id: id, agentId: 'agent-1' }) as never
+const noId = { fails: 'the session id could not be read' }
+const unplaced = (held: string, way = 'Try again, or ask Dan.') =>
+  `Blocked: The collision guard could not tell which session this call belongs to (the session registry named no session as this one, and Claude Code gave no session id: the session id could not be read). ${held}, and the guard cannot say whether that record is this session's own, so this was stopped. ${way}`
+
+test("an edit by this session's own subagent is never judged against this session's own record, while the registry names no session included (#4383)", withDeps, async ($, on) => {
+  const o: Opts = { self: { edits: [SKILL] }, judge: stopped, sends: [{ refused: 'no live session on this machine has id me' }, { refused: 'no live session on this machine has id me' }] }
+  const w = world($, on, o)
+  expect(refusal(await $.tool.call(subEdit(SKILL, 'e1')))).toBe('ran')
+  o.selfId = null
+  expect(refusal(await $.tool.call(subEdit(SKILL, 'e2')))).toBe('ran')
+  expect(w.reached).toEqual(['Edit', 'Edit'])
+  expect(w.prompts.length).toBe(0)
+  expect(w.sent).toEqual([])
+  expect(w.cards).toEqual([])
+})
+
+test("a shell write, a folder removal, a branch switch and a command that cannot be read are never judged against this session's own record while the registry names no session (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, self: { edits: ['/repo/notes.txt', '/repo/src/a.ts', '/repo/src/deep/b.ts'] }, judge: stopped })
+  for (const [i, command] of ['echo x >> notes.txt', 'rm -r src', 'git checkout main', 'eval "$BUILD_STEP"'].entries()) expect(refusal(await $.tool.call(bash(command, `own${i}`)))).toBe('ran')
+  expect(w.prompts.length).toBe(0)
+  expect(w.sent).toEqual([])
+  // What the two writes changed is noted as this session's own, as for any call that ran.
+  expect(w.edits).toEqual(['/repo/notes.txt', '/repo/src'])
+})
+
+test("what a call wrote is checked against this session's own root where only Claude Code names the session (#4383)", withDeps, async ($, on) => {
+  // The session's folder is /repo, which git gives as the root when no record is found; its own
+  // record says /elsewhere, and no .git on the disk makes a checkout of either.
+  const w = world($, on, { selfId: null, self: { cwd: '/elsewhere', repoRoot: '/elsewhere' }, gits: {} })
+  await $.tool.call(edit('/elsewhere/a.ts'))
+  expect(w.edits).toEqual(['/elsewhere/a.ts'])
+})
+
+test("a record under the id Claude Code gives is this session's own where the registry names this session by another id, and so is the one under the registry's (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: 'earlier', self: { edits: [SKILL] }, open: [rec('earlier', { edits: [SKILL] })], judge: stopped })
+  expect(refusal(await $.tool.call(subEdit(SKILL, 'two')))).toBe('ran')
+  expect(w.prompts.length).toBe(0)
+})
+
+test("an edit of a file another session's record holds is still judged and stopped while the registry names no session, and only the other session is named (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, self: { edits: [SKILL] }, open: [rec('them', { edits: [SKILL] })], judge: stopped })
+  const r = await $.tool.call(subEdit(SKILL, 'real'))
+  expect(w.reached).toEqual([])
+  expect(refusal(r)).toBe('Blocked: Another session is working on test-skill.sh. They have uncommitted work. Leave it to the other session, or ask Dan.')
+  expect(w.prompts.length).toBe(1)
+  expect(w.prompts[0]?.prompt).toContain('Other session them, working in /repo.')
+  expect(w.prompts[0]?.prompt).not.toContain('Other session me')
+  expect(w.sent.map(s => s.to)).toEqual(['them'])
+})
+
+test("a branch switch in a checkout another session works in is still judged and stopped while the registry names no session (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, open: [rec('them')], judge: stopped })
+  const r = await $.tool.call(bash('git checkout main'))
+  expect(w.reached).toEqual([])
+  expect(refusal(r)).toBe('Blocked: Another session is working in this checkout. They have uncommitted work. Leave it to the other session, or ask Dan.')
+  expect(w.prompts.length).toBe(1)
+  expect(w.prompts[0]?.prompt).toContain('Other session them, working in /repo.')
+  expect(w.prompts[0]?.prompt).not.toContain('Other session me')
+  expect(w.sent.map(s => s.to)).toEqual(['them'])
+})
+
+test("where neither the registry nor Claude Code says which session a call belongs to, an edit of a file an open record holds is refused as the guard's own failure, and no session is named, judged or told (#4383)", withDeps, async ($, on) => {
+  // The record that holds the file is this session's own on the first call and another session's
+  // on the second: the guard cannot tell them apart, and says the same of both.
+  const o: Opts = { selfId: null, engineId: noId, judge: stopped, self: { edits: [SKILL] } }
+  const w = world($, on, o)
+  for (const [i, holders] of [{ self: { edits: [SKILL] }, open: [] }, { self: {}, open: [rec('them', { edits: [SKILL] })] }].entries()) {
+    Object.assign(o, holders)
+    const r = await $.tool.call(subEdit(SKILL, `u${i}`))
+    expect(refusal(r)).toBe(unplaced("An open session's record holds test-skill.sh"))
+    expect(w.cards.length).toBe(i + 1)
+  }
+  // An id Claude Code answers empty names no session either, and is said apart from no answer.
+  o.engineId = ''
+  expect(refusal(await $.tool.call(subEdit(SKILL, 'u2')))).toBe(
+    "Blocked: The collision guard could not tell which session this call belongs to (the session registry named no session as this one, and Claude Code gave an empty session id). An open session's record holds test-skill.sh, and the guard cannot say whether that record is this session's own, so this was stopped. Try again, or ask Dan.",
+  )
+  expect(w.reached).toEqual([])
+  expect(w.prompts.length).toBe(0)
+  expect(w.sent).toEqual([])
+  expect(w.toasts).toEqual([])
+})
+
+test('a call the guard cannot place runs where no open record holds its file or sits in its checkout: there is nobody for it to collide with (#4383)', withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, engineId: noId, self: { cwd: '/mine', repoRoot: '/mine', edits: ['/mine/a.ts'] }, open: [rec('them', { cwd: '/other', repoRoot: '/other', edits: ['/other/b.ts'] })], judge: stopped })
+  expect(refusal(await $.tool.call(subEdit(SKILL, 'free')))).toBe('ran')
+  expect(refusal(await $.tool.call(bash('echo x >> notes.txt', 'free2')))).toBe('ran')
+  expect(refusal(await $.tool.call(bash('eval "$BUILD_STEP"', 'free3')))).toBe('ran')
+  expect(w.prompts.length).toBe(0)
+  expect(w.cards).toEqual([])
+})
+
+test("a shell write, a folder removal, a branch switch and a command that cannot be read are refused the same way where the guard cannot place the call and an open record holds the file or sits in the checkout (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, engineId: noId, self: { edits: ['/repo/notes.txt', '/repo/src/a.ts', '/repo/src/deep/b.ts'] }, judge: stopped })
+  const said = async (command: string, id: string) => refusal(await $.tool.call(bash(command, id)))
+  expect(await said('echo x >> notes.txt', 'p1')).toBe(unplaced("An open session's record holds notes.txt"))
+  expect(await said('rm -r src', 'p2')).toBe(unplaced("An open session's record holds 2 files in src"))
+  expect(await said('git checkout main', 'p3')).toBe(unplaced("An open session's record is in this checkout"))
+  expect(await said('eval "$BUILD_STEP"', 'p4')).toBe(unplaced("An open session's record is in this checkout"))
+  expect(w.reached).toEqual([])
+  expect(w.prompts.length).toBe(0)
+  expect(w.sent).toEqual([])
+  expect(w.cards.length).toBe(4)
+})
+
+test("a git command whose checkout cannot be told either, from a call the guard cannot place, is refused in the guard's own words and never says another session is open (#4383)", withDeps, async ($, on) => {
+  const w = world($, on, { selfId: null, engineId: noId, self: { cwd: '/other', repoRoot: null }, locked: '/other', tops: { [`${namedAlone} --show-toplevel`]: '/repo', [`${namedAlone} --absolute-git-dir`]: '/other/.git' } })
+  const r = await $.tool.call(bash('git --git-dir=/other/.git checkout main'))
+  expect(w.reached).toEqual([])
+  expect(refusal(r)).toBe(unplaced("An open session's record may be in the checkout git checkout main acts on, which could not be told either (the checkout around /other/.git could not be looked for: the disk cannot read /other/.git)"))
+  expect(w.prompts.length).toBe(0)
+  expect(w.sent).toEqual([])
 })
