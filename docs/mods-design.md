@@ -7626,9 +7626,32 @@ chosen afresh, and open to Dan changing:
   Mac has not started before (kept 14 days in the mod's store), so a compaction, a resume or a reload
   offers nothing, while /clear and a fork, which start a new id, do. A handoff that starts with a
   slash command is run by Use as that command, and the save refuses one the session does not have.
-  The band still draws one handoff, the newest; listing each with its own buttons, and a Hide that
-  takes one off this session only, wait on a design round (#4441). One saved before, in the folder's
-  `current.json`, is still read and offered where it was saved.
+  One saved before, in the folder's `current.json`, is still read and offered where it was saved.
+- Since #4441, built as its issue describes with no design round (Dan, 2026-12-05, "Skip them"):
+  - The band lists every handoff saved when the session started, newest first, each drawn as
+    before (its lead and title, a grey line for each thing changed, then its buttons), with a third
+    button, Hide, between Use and Dismiss. It draws three at once and counts the rest in one grey
+    line, "+9 more: type /handoff list to see all", so it never holds more than four rows of
+    handoffs: seven terminal lines when nothing named has changed, and one more for each named thing
+    that has, which has no cap. The lead is drawn whole, so a long title is the run that is cut.
+    One waiting behind the three moves up when one of them leaves, and only then is GitHub asked
+    about what it names. A handoff saved after the start is never added.
+  - Each button's id ends in its handoff's number among those offered at the start (`use:2`,
+    `hide:2`, `dismiss:2`), which never changes in the session, so a press reaches the handoff it
+    was drawn under whatever has left the band since. A band the earlier version drew, with one
+    handoff and no numbers, is still answered as number 1.
+  - Hide ("Hidden in this session only.") takes a handoff off this session's band and touches
+    nothing saved. What a session hid is kept in the mod's `$.store` under the session's id, one
+    key for each handoff (`hidden:<session>:<file>`), so a resume or a compaction, which keep the
+    id, keep it hidden, while a fork, /clear and every other session are offered it. The list
+    offered at the start is in `$.state`, so a resume in a new process, which offers nothing anyway,
+    starts without it. A hidden record is forgotten at the daily sweep once its handoff is no longer
+    saved. Dismiss keeps its meaning: gone for every session.
+  - Bare `/handoff` writes a new handoff, so the list is `/handoff list`: every handoff saved for
+    the repository, newest first, each with where it stands in this session (on the band, behind the
+    three, hidden with the command that puts it back, or not offered here). `/handoff unhide 2` puts
+    the hidden handoff of that number back on the band in its place, and `/handoff unhide` every
+    hidden one. Neither asks Claude for anything or lets the save tool write.
 
 ## Account room (#659), settled 2026-10-04
 

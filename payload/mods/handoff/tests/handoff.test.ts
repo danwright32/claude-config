@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { ageOf, bandLines, changesOf, keyOf, namesIn, readingOf, slashOf } from '../hooks/handoff.ts'
-import type { Reading } from '../hooks/handoff.ts'
+import { ageOf, BAND_MAX, bandLines, bandOf, changesOf, keyOf, namesIn, onBand, readingOf, slashOf } from '../hooks/handoff.ts'
+import type { Part, Reading } from '../hooks/handoff.ts'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -81,12 +81,35 @@ describe('keyOf', () => {
 })
 
 describe('bandLines', () => {
-  test('the amber lead and its title on one line, each change grey and indented under it, then Use and Dismiss', () => {
-    expect(bandLines({ age: '3h ago', title: 'Continue milestone 18 design rounds', changes: ['changed since: #615 closed'] })).toEqual([
-      [{ text: 'Handoff saved 3h ago: ', color: 'warning', bold: true }, { text: 'Continue milestone 18 design rounds' }],
+  test('the amber lead, drawn whole, and its title on one line, each change grey and indented under it, then Use, Hide and Dismiss under its own number', () => {
+    expect(bandLines({ n: 2, age: '3h ago', title: 'Continue milestone 18 design rounds', changes: ['changed since: #615 closed'] })).toEqual([
+      [{ text: 'Handoff saved 3h ago: ', color: 'warning', bold: true, whole: true }, { text: 'Continue milestone 18 design rounds' }],
       [{ text: 'changed since: #615 closed', dim: true, indent: 3 }],
-      [{ button: 'use', label: 'Use' }, { text: '  ' }, { button: 'dismiss', label: 'Dismiss' }],
+      [{ button: 'use:2', label: 'Use' }, { text: '  ' }, { button: 'hide:2', label: 'Hide' }, { text: '  ' }, { button: 'dismiss:2', label: 'Dismiss' }],
     ])
+  })
+})
+
+// What Dan reads as rows: one for each handoff drawn (its lead line) and one for the line counting the rest.
+const rowsOf = (lines: Part[][]) => lines.filter(l => l.some(p => 'text' in p && (p.text.startsWith('Handoff saved ') || p.text.startsWith('+')))).length
+const some = (count: number) => Array.from({ length: count }, (_, i) => ({ n: i + 1, age: `${i + 1}h ago`, title: `Line of work ${i + 1}`, changes: [] }))
+
+describe('bandOf', () => {
+  for (const [count, drawn, more, rows] of [[0, 0, 0, 0], [1, 1, 0, 1], [3, 3, 0, 3], [4, 3, 1, 4], [12, 3, 9, 4]] as const) {
+    test(`${count} offered draws ${drawn}, counts ${more} more, in ${rows} rows`, () => {
+      const cut = onBand(some(count))
+      expect([cut.shown.map(o => o.n), cut.more]).toEqual([some(drawn).map(o => o.n), more])
+      const lines = bandOf(cut.shown, cut.more)
+      expect(rowsOf(lines)).toBe(rows)
+      expect(rowsOf(lines)).toBeLessThanOrEqual(BAND_MAX + 1)
+      const last = lines[lines.length - 1]
+      if (more) expect(last).toEqual([{ text: `+${more} more: type /handoff list to see all`, dim: true }])
+      else if (last) expect(last[0]).toEqual({ button: `use:${drawn}`, label: 'Use' })
+    })
+  }
+  test('each handoff keeps its own number on its buttons, whichever are drawn', () => {
+    const lines = bandOf(onBand(some(5).slice(1)).shown, 1)
+    expect(lines.flatMap(l => l.flatMap(p => ('button' in p ? [p.button] : [])))).toEqual(['use:2', 'hide:2', 'dismiss:2', 'use:3', 'hide:3', 'dismiss:3', 'use:4', 'hide:4', 'dismiss:4'])
   })
 })
 

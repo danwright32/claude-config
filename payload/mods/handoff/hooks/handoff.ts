@@ -84,14 +84,32 @@ export const slashOf = (prompt: string): { command: string; args: string } | nul
 export const keyOf = (root: string): string => root.replace(/^\/+/, '').replace(/[^A-Za-z0-9._-]+/g, '_')
 
 /** A band row's parts, as mod-kit's contract spells them. */
-export type Part = { text: string; color?: string; bold?: boolean; dim?: boolean; indent?: number } | { button: string; label: string }
+export type Part = { text: string; color?: string; bold?: boolean; dim?: boolean; indent?: number; whole?: true } | { button: string; label: string }
+
+/** One handoff as the band draws it: `n` is its number among those offered at the session's start, 1 the newest. */
+export type Drawn = { n: number; age: string; title: string; changes: readonly string[] }
 
 /**
- * The band at session start (design rounds, 2026-10-04): the amber lead and the handoff's title on
- * one line, each change on a grey line of its own under it, then Use and Dismiss.
+ * One handoff on the band (design rounds, 2026-10-04): the amber lead and the handoff's title on
+ * one line, each change on a grey line of its own under it, then Use, Hide and Dismiss. Each button
+ * carries the handoff's number, which never changes while the session lasts, so a press reaches the
+ * handoff it was drawn under whatever else has left the band since. The lead is drawn whole, so a
+ * title too long for the band is the run that is cut, and several listed together keep their ages.
  */
-export const bandLines = (input: { age: string; title: string; changes: readonly string[] }): Part[][] => [
-  [{ text: `Handoff saved ${input.age}: `, color: 'warning', bold: true }, { text: input.title }],
+export const bandLines = (input: Drawn): Part[][] => [
+  [{ text: `Handoff saved ${input.age}: `, color: 'warning', bold: true, whole: true }, { text: input.title }],
   ...input.changes.map(c => [{ text: c, dim: true, indent: 3 }]),
-  [{ button: 'use', label: 'Use' }, { text: '  ' }, { button: 'dismiss', label: 'Dismiss' }],
+  [{ button: `use:${input.n}`, label: 'Use' }, { text: '  ' }, { button: `hide:${input.n}`, label: 'Hide' }, { text: '  ' }, { button: `dismiss:${input.n}`, label: 'Dismiss' }],
+]
+
+/** How many handoffs the band draws at once; the rest are counted in one line under them. */
+export const BAND_MAX = 3
+
+/** Which of the handoffs on offer the band draws, in the order given, and how many it only counts. */
+export const onBand = <T>(offered: readonly T[]): { shown: T[]; more: number } => ({ shown: offered.slice(0, BAND_MAX), more: Math.max(0, offered.length - BAND_MAX) })
+
+/** The whole band: each handoff drawn, then one grey line counting those it does not draw, when there are any. */
+export const bandOf = (shown: readonly Drawn[], more: number): Part[][] => [
+  ...shown.flatMap(bandLines),
+  ...(more > 0 ? [[{ text: `+${more} more: type /handoff list to see all`, dim: true }]] : []),
 ]
