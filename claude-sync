@@ -489,16 +489,16 @@ unset _mv
 # engine only writes one where none exists and leaves an existing one alone, so it is source.
 
 # A FILE EACH MAC WRITES FOR ITSELF INSIDE A MIRRORED TREE (claude-config#3389). "<tree>/<path>",
-# relative to ~/.claude. The builder agent type is rendered on each Mac from that Mac's own
-# installed rules (write_builder_type), by Dan's decision of 2026-11-25 ("Each Mac writes its own
+# relative to ~/.claude. The builder and reader agent types are rendered on each Mac from that Mac's own
+# installed rules (write_agent_types), by Dan's decision of 2026-11-25 ("Each Mac writes its own
 # (Recommended)"), and Claude Code reads agent types only from the agents folder, which is mirrored
-# with --delete in both directions. So the one written file is left out of every reading of that
+# with --delete in both directions. So each written file is left out of every reading of that
 # tree, on BOTH sides (L390, L625):
 #   a send never copies it into the payload, so the copy in a Mac's config folder is never
 #   published. The render carries every file that Mac's rules import as a top line of their own
 #   and every section the renderer's table does not name, so it can hold text only that Mac has,
 #   and the repository is public. This list does nothing for a copy already lying at
-#   payload/agents/builder.md in a clone: a send stages the whole payload, that copy included;
+#   payload/agents/builder.md or payload/agents/reader.md in a clone: a send stages the whole payload, that copy included;
 #   an apply never deletes it, though the payload does not hold it. The protection is this list,
 #   read on the receiving Mac, never something derived from what the payload carries;
 #   and it is not content a tree holds (tree_holds_files), so an agents folder holding only this
@@ -506,8 +506,9 @@ unset _mv
 # Unlike an anchored entry of COMMON_EXCLUDES, which is written once per mirrored tree, an entry
 # here names its tree, so it reaches that one path and nothing else: no file of the same name in
 # hooks, commands or any other tree, and nothing else under agents.
+# The reader agent type (claude-config#4412) is written and kept out the same way.
 # tests/test-builder-type-install.sh reads this line and proves both directions, twice over.
-WRITTEN_HERE=('agents/builder.md')
+WRITTEN_HERE=('agents/builder.md' 'agents/reader.md')
 written_here_excludes(){   # $1 = a mirrored tree name -> one anchored --exclude per line, for that tree's top
   local w
   for w in "${WRITTEN_HERE[@]}"; do
@@ -1608,6 +1609,86 @@ PLUGINPATHS
   [ -z "$off" ] || echo "  off at user scope, so only where a project turns it on: $off. The same holds in those projects (#3681)."
   [ -z "$unsure" ] || echo "  carries a mod, and whether it is enabled is not known, because $settings could not be read as JSON: $unsure"
   [ -z "$unread" ] || echo "  could not be read, so whether it carries a mod is not known: $unread"
+  return 0
+}
+
+# ---- a plugin's tools wait behind tool search (#4410) ----
+# A plugin's server can mark tools to load in full into every session (the monitoring plugin marks
+# about 21, about 37k characters). Settings cannot change that (pluginConfigs does not reach
+# alwaysLoad, measured), and the plugin's own .mcp.json is replaced by every plugin update. What
+# holds is a user scope server in ~/.claude.json at the plugin's exact address with alwaysLoad false:
+# Claude Code then suppresses the plugin's copy as a duplicate. Which plugins are deferred this way is
+# this Mac's own list, deferred-plugin-servers.local.txt (one plugin name per line, as the install
+# record keys it before the @), so no plugin is named in the public payload. For each listed plugin
+# that is enabled, status says when the entry is missing, does not defer, or no longer matches the
+# address the installed version serves, which brings the plugin's copy back beside it. Reads only.
+# One line of the section, with its heading before the first; $said and $head are the caller's.
+deferred_line(){ [ "$said" = 1 ] || echo "$head"; said=1; echo "  $1"; }
+report_deferred_plugin_servers(){
+  local list reg settings cj name plug ip mcp state server url entry entry_url entry_defers fix add
+  local head="--- plugins whose tools wait behind tool search (per Mac, never synced) ---" said=0
+  local host='ascii_downcase | sub("^[a-z]+://"; "") | split("/")[0] | split("?")[0] | split("#")[0]'
+  list="${SYNC_DEFERRED_PLUGIN_SERVERS:-$CLAUDE_HOME/deferred-plugin-servers.local.txt}"
+  reg="$CLAUDE_HOME/plugins/installed_plugins.json"
+  settings="$CLAUDE_HOME/settings.json"
+  # Another home's run never reads this user's own ~/.claude.json.
+  cj="$(store_for_this_home "${SYNC_CLAUDE_JSON:-}" "$HOME/.claude.json")"
+  [ -n "$cj" ] && [ -f "$list" ] && [ -f "$reg" ] || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  if ! jq -e . "$reg" >/dev/null 2>&1; then
+    deferred_line "whether the listed plugins' tools load in full is not known, because $reg could not be read as JSON."
+    return 0
+  fi
+  while IFS= read -r name || [ -n "$name" ]; do
+    name="${name%%#*}"; name="$(printf '%s' "$name" | tr -d '[:space:]')"
+    [ -n "$name" ] || continue
+    plug="$(jq -r --arg n "$name" '[.plugins // {} | keys[] | select(split("@")[0] == $n)] | first // empty' "$reg" 2>/dev/null || true)"
+    [ -n "$plug" ] || continue
+    # With no enablement recorded, or no settings file, every installed plugin loads.
+    if [ ! -e "$settings" ]; then state=true
+    else state="$(jq -r --arg k "$plug" 'if has("enabledPlugins") | not then "true" else (.enabledPlugins[$k] | tostring) end' "$settings" 2>/dev/null)" || state=unknown; fi
+    if [ "$state" = unknown ]; then
+      deferred_line "$name: whether its tools load in full is not known, because $settings could not be read as JSON."
+      continue
+    fi
+    [ "$state" = true ] || continue
+    # The version Claude Code loads is the one the install record names, never the newest folder.
+    ip="$(jq -r --arg k "$plug" '[.plugins[$k][]? | select(.installPath) | .installPath] | first // empty' "$reg" 2>/dev/null || true)"
+    if [ -z "$ip" ]; then
+      deferred_line "$name: whether its tools load in full is not known, because $reg names no folder for it."
+      continue
+    fi
+    mcp="$ip/.mcp.json"
+    server="$(jq -r '[.mcpServers // {} | to_entries[] | select(.value.url? | type == "string") | .key] | first // empty' "$mcp" 2>/dev/null || true)"
+    url="$(jq -r --arg s "$server" '.mcpServers[$s].url' "$mcp" 2>/dev/null || true)"
+    if [ -z "$server" ] || [ -z "$url" ] || [ "$url" = null ]; then
+      deferred_line "$name: whether its tools load in full is not known, because its server address could not be read from ${mcp}."
+      continue
+    fi
+    entry=""; entry_url=""; entry_defers=""
+    if [ -e "$cj" ]; then
+      if ! jq -e . "$cj" >/dev/null 2>&1; then
+        deferred_line "$name: whether its tools load in full is not known, because $cj could not be read as JSON."
+        continue
+      fi
+      # An entry is for the plugin's server when it is on the same host. One that defers comes first.
+      IFS="$(printf '\t')" read -r entry entry_url entry_defers <<<"$(jq -r --arg u "$url" "
+        (\$u | $host) as \$h
+        | [.mcpServers // {} | to_entries[] | select((.value.url? | type) == \"string\" and (.value.url | $host) == \$h)]
+        | (map(select(.value.alwaysLoad == false)) + .) | first // empty
+        | [.key, .value.url, (.value.alwaysLoad == false | tostring)] | @tsv" "$cj" 2>/dev/null || true)"
+    fi
+    add="claude mcp add-json --scope user ${entry:-$server} '{\"type\":\"http\",\"url\":\"$url\",\"alwaysLoad\":false}'"
+    fix="$add"
+    [ -z "$entry" ] || fix="claude mcp remove --scope user $entry && $add"
+    if [ "$entry_defers" != true ] && [ -z "$entry" ]; then
+      deferred_line "$name: its tools load in full into every session on this Mac, because no user scope server at $url has alwaysLoad false. To defer them behind tool search, run: $fix"
+    elif [ "$entry_defers" != true ]; then
+      deferred_line "$name: its tools load in full into every session on this Mac, because the user scope server $entry at its address does not have alwaysLoad false. To defer them behind tool search, run: $fix"
+    elif [ "$entry_url" != "$url" ]; then
+      deferred_line "$name: the installed plugin now serves $url, but the user scope server $entry points at $entry_url, so Claude Code no longer treats them as one and both load, the plugin's with its tools in full. To put it right, run: $fix"
+    fi
+  done < "$list"
   return 0
 }
 
@@ -5888,9 +5969,9 @@ PROT
   fi
   # After every tree has been judged, so this send's own decisions read the record the last run left.
   record_trees_seen
-  # The builder agent type, from the rules this Mac holds at this send (claude-config#3389). After
+  # The builder and reader agent types, from the rules this Mac holds at this send (claude-config#3389, #4412). After
   # the mirror, which leaves the file out either way (WRITTEN_HERE), and never staged.
-  write_builder_type
+  write_agent_types
   # hooks block of settings.json, with this Mac's home path tokenized, MERGED against what the
   # payload already holds rather than replacing it (claude-config#300). See merge_hook_blocks.
   if [ -f "$CLAUDE_HOME/settings.json" ]; then
@@ -6872,7 +6953,8 @@ write_mod_plugin_dirs(){   # $1 = keep-leftovers on a send, which never sweeps (
 # merge to get wrong. Only keys on SHARED_SETTINGS_ALLOWED are ever written: a file holding any other
 # key is refused whole, naming it, so it cannot become a way to carry the model or anything else
 # nobody chose to share. Off is false, never a deletion, so the apply never has to infer a removal.
-# The one removal is stated, never inferred: a variable under env set to null (#2949, below).
+# A removal is stated, never inferred: a variable under env set to null (#2949, below), or
+# promptCacheTtl set to null (#4409, below).
 #
 # Effort is shared PER MODEL (2026-10-06): Claude Code reads a user's effort from
 # modelSettings.<full model name>.effortLevel, where /effort saves it, and applies the top level
@@ -6937,8 +7019,18 @@ SHARED_SETTINGS_FILE="settings.shared.json"
 # any other rule is refused whole: Read(~/**) would stop every session on both Macs reading its
 # own project, and would stay until removed by hand on each.
 SHARED_DENY_RULES="Read(~/.ssh/**) Read(~/.sfdx/**) Read(~/Library/Preferences/.wrangler/config/**)"
-SHARED_SETTINGS_ALLOWED="ultracode modelSettings skillListingMaxDescChars outputStyle env claudeMdExcludes permissions"
-SHARED_SETTINGS_DESC="ultracode, modelSettings.<model>.effortLevel, skillListingMaxDescChars, outputStyle, env.CLAUDE_CODE_SUBAGENT_MODEL, claudeMdExcludes, permissions.deny"
+#
+# The main conversation's prompt cache length is shared (#4409). Claude Code keeps the main
+# conversation, headless -p runs included, on the 1 hour cache only inside the plan's included
+# usage, and drops to 5 minutes on usage credits unless promptCacheTtl asks for 1h, so a session
+# paused for more than 5 minutes wrote its whole conversation again. The value is "1h" or "5m",
+# the two Claude Code takes, or null, which deletes the key from settings.json: a top level key is
+# otherwise never deleted, so null is the way back. A variable on a launch
+# (CLAUDE_CODE_PROMPT_CACHE_TTL, FORCE_PROMPT_CACHING_5M) ranks above the setting, so a headless
+# launch that sets 5m keeps it. subagentPromptCacheTtl is refused by name, never just as an unknown
+# key: a subagent stays on the 5 minute cache. Claude Code older than 2.1.242 ignores the key.
+SHARED_SETTINGS_ALLOWED="ultracode modelSettings skillListingMaxDescChars outputStyle env claudeMdExcludes permissions promptCacheTtl"
+SHARED_SETTINGS_DESC="ultracode, modelSettings.<model>.effortLevel, skillListingMaxDescChars, outputStyle, env.CLAUDE_CODE_SUBAGENT_MODEL, claudeMdExcludes, permissions.deny, promptCacheTtl"
 SHARED_OUTPUT_STYLES="default Explanatory Learning"
 SHARED_ENV_ALLOWED="CLAUDE_CODE_SUBAGENT_MODEL"
 SHARED_MODEL_ALIASES="opus sonnet haiku fable"
@@ -6949,6 +7041,7 @@ SHARED_SETTINGS_APPLY_JQ='def apply_shared($s): reduce ($s | to_entries[]) as $e
     reduce ($e.value | to_entries[]) as $m (.; reduce ($m.value | to_entries[]) as $f (.; .modelSettings[$m.key][$f.key] = $f.value))
   elif $e.key == "env" then
     reduce ($e.value | to_entries[]) as $v (.; if $v.value == null then del(.env[$v.key]) else .env[$v.key] = $v.value end)
+  elif $e.key == "promptCacheTtl" and $e.value == null then del(.promptCacheTtl)
   elif $e.key == "permissions" then
     reduce (($e.value.deny // [])[]) as $r (.;
       (.permissions.deny // []) as $have
@@ -6979,6 +7072,10 @@ shared_settings_wanted(){
     echo "claude-sync: $SHARED_SETTINGS_FILE in the payload is not a JSON object, so no shared setting ($SHARED_SETTINGS_DESC) was written into settings.json. Fix it in the repo with 'jq . payload/$SHARED_SETTINGS_FILE'." >&2
     printf '{}'; return 0
   fi
+  if jq -e 'has("subagentPromptCacheTtl")' <<< "$obj" >/dev/null 2>&1; then
+    echo "claude-sync: refused $SHARED_SETTINGS_FILE because it carries subagentPromptCacheTtl, so nothing from it was written into settings.json. subagentPromptCacheTtl is never shared: a subagent stays on the 5 minute cache, and only the main conversation's promptCacheTtl travels. Remove subagentPromptCacheTtl from the file in the repo." >&2
+    printf '{}'; return 0
+  fi
   bad="$(jq -r --arg ok "$SHARED_SETTINGS_ALLOWED" 'keys - ($ok | split(" ")) | join(", ")' <<< "$obj" 2>/dev/null || true)"
   if [ -n "$bad" ]; then
     echo "claude-sync: refused $SHARED_SETTINGS_FILE because it carries $bad, which is not a setting the sync shares (only $SHARED_SETTINGS_DESC), so nothing from it was written into settings.json. Every other setting stays per Mac: remove $bad from the file in the repo." >&2
@@ -6992,6 +7089,7 @@ shared_settings_wanted(){
   bad="$(jq -r '
     def level: . == "low" or . == "medium" or . == "high" or . == "xhigh";
     [ (if has("ultracode") and (.ultracode | type) != "boolean" then "ultracode is not a boolean (true or false)" else empty end),
+      (if has("promptCacheTtl") and (.promptCacheTtl as $t | $t != null and $t != "1h" and $t != "5m") then "promptCacheTtl is \(.promptCacheTtl | tojson), not \"1h\", \"5m\" or null to remove it (the two lengths Claude Code takes)" else empty end),
       (if has("outputStyle") and ((.outputStyle | type) != "string" or (.outputStyle as $o | $styles | split(" ") | index($o) | not)) then "outputStyle is \(.outputStyle | tojson), not one of the built in styles (\($styles | split(" ") | join(", "))); a custom style is a file the sync does not carry" else empty end),
       (if has("modelSettings") then
         (.modelSettings | if type != "object" then "modelSettings is not an object of model names" else
@@ -7044,7 +7142,8 @@ write_settings_extras(){
   [ "$shared" = '{}' ] && [ -z "$want_sl" ] && [ "$sl_state" != unreadable ] && return 0
   # Every leaf by its path. Not paths(scalars): that keeps a path only where the filter's OUTPUT is
   # truthy, and for a false leaf the output is false, so a setting turned off went unnamed.
-  # A null leaf is a removal (only env carries one, #2949), so it is named as removed, never as written.
+  # A null leaf is a removal (a variable under env, #2949, or promptCacheTtl, #4409), so it is named
+  # as removed, never as written.
   # A list is one setting (claudeMdExcludes, #3635), named once rather than element by element.
   names="$(jq -r '. as $s | [paths(type | . != "object") as $p | select($p | any(type == "number") | not) |($p | map(tostring) | join(".")) + (if ($s | getpath($p)) == null then " removed" else "" end)] | join(", ")' <<< "$shared" 2>/dev/null || true)"
   tmp="$(scratch_file)"
@@ -7287,7 +7386,11 @@ resolve_claude_model_alias(){   # $1 = alias, or empty for the default
   # Each launch below keeps the rules out twice, by --bare here and CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
   # on the launch, and says why it leaves the prompt cache lifetime alone (claude-config#1681: the
   # scan finds these launches through "$bin" and the -p in args).
-  local args=(-p --bare --no-session-persistence)
+  # It is given no tool (--tools ""): /model is answered locally, so it has none to call. And it
+  # loads the user's settings, whose model is the question, and no project's (claude-config#4114):
+  # with --setting-sources user it still answers the user settings' model (measured on 2.1.336,
+  # 2026-12-04).
+  local args=(-p --bare --tools "" --setting-sources user --no-session-persistence)
   [ -n "$model" ] && args+=(--model "$model")
   args+=(--output-format stream-json --verbose /model)
   # Asked the way a new session on this Mac would resolve it, never with a model this process
@@ -7866,7 +7969,7 @@ rtk_exclusions_sentence(){
 # skills/orchestrate/render-builder-type.py. Dan chose on 2026-11-25 that each Mac writes its own
 # copy and the sync never carries it ("3.35.1 Each Mac writes its own (Recommended)"). So this runs
 # at every apply and every send, reads THIS Mac's installed rules and installed renderer (never the
-# payload's), and writes agents/builder.md, the file WRITTEN_HERE keeps out of the mirror both ways.
+# payload's), and writes agents/builder.md and agents/reader.md, the files WRITTEN_HERE keeps out of the mirror both ways.
 #
 # A copy installed once goes on being believed after its source moved (L423), which is why it is
 # every apply and every send rather than an install step somebody runs: the watcher sends on each
@@ -7882,15 +7985,28 @@ rtk_exclusions_sentence(){
 # stderr and in the sync log, and fails nothing: the earlier copy, if any, stays exactly as it was
 # (the renderer never writes a prompt it could not render whole), and the next apply or send tries
 # again. $1 = applied on an apply, which lists the file among what the pull changed.
-write_builder_type(){
-  local dir="$CLAUDE_HOME/skills/orchestrate" target="$CLAUDE_HOME/agents/builder.md" tmp err rc=0 why=""
+#
+# The reader type (claude-config#4412), for read and review work, is rendered by the same script
+# with --type reader and written the same way to agents/reader.md, the second WRITTEN_HERE entry.
+# Each type is written on its own, so a render that fails for one leaves the other as it is.
+write_agent_types(){
+  write_agent_type builder "${1:-}"
+  write_agent_type reader "${1:-}"
+}
+write_agent_type(){   # $1 = builder or reader  $2 = applied on an apply
+  local kind="$1" dir="$CLAUDE_HOME/skills/orchestrate" target="$CLAUDE_HOME/agents/$1.md" tmp err rc=0 why="" fallback
   [ -f "$dir/render-builder-type.py" ] || return 0
+  # A renderer from before the reader existed refuses --type, so the builder is rendered without
+  # it, and the reader only once its head, which arrived with --type, is installed beside it.
+  local typed=()
+  [ "$kind" = builder ] || { [ -f "$dir/$kind-type-head.md" ] || return 0; typed=(--type "$kind"); }
+  if [ "$kind" = builder ]; then fallback="sessions here dispatch builders as general purpose agents, as before"; else fallback="sessions here dispatch read and review work as general purpose agents, as before"; fi
   if ! command -v python3 >/dev/null 2>&1; then
     why="python3 is not on PATH"
-  elif ! tmp="$(mktemp "$CLAUDE_HOME/.claude-sync-builder-type.XXXXXX" 2>/dev/null)"; then
+  elif ! tmp="$(mktemp "$CLAUDE_HOME/.claude-sync-$kind-type.XXXXXX" 2>/dev/null)"; then
     why="a temporary file could not be made in $CLAUDE_HOME"
   else
-    err="$(python3 -I "$dir/render-builder-type.py" --rules "$CLAUDE_HOME" 2>&1 >"$tmp")" || rc=$?
+    err="$(python3 -I "$dir/render-builder-type.py" ${typed[@]+"${typed[@]}"} --rules "$CLAUDE_HOME" 2>&1 >"$tmp")" || rc=$?
     if [ "$rc" -ne 0 ]; then
       why="the renderer exited $rc: $(printf '%s\n' "$err" | tail -n 1)"
     elif [ ! -s "$tmp" ]; then
@@ -7901,14 +8017,14 @@ write_builder_type(){
     elif ! mkdir -p "$CLAUDE_HOME/agents" 2>/dev/null || ! mv -f "$tmp" "$target" 2>/dev/null; then
       why="$target could not be written"
     else
-      [ "${1:-}" = applied ] && record_applied updated "agents/builder.md (the builder agent type, written here from this Mac's rules and never sent)"
-      sync_log_line "wrote the builder agent type at $target from this Mac's rules"
+      [ "${2:-}" = applied ] && record_applied updated "agents/$kind.md (the $kind agent type, written here from this Mac's rules and never sent)"
+      sync_log_line "wrote the $kind agent type at $target from this Mac's rules"
       return 0
     fi
     rm -f "$tmp" 2>/dev/null || true
   fi
-  echo "claude-sync: the builder agent type at $CLAUDE_HOME/agents/builder.md was NOT written from this Mac's rules, because $why. $(if [ -f "$target" ]; then printf 'The copy already there was left exactly as it was, so builders of that type run on the rules as they stood when it was last written.'; else printf 'There is no copy on this Mac, so sessions here dispatch builders as general purpose agents, as before.'; fi) Nothing else was affected, and the next pull or send tries again. To see why by hand: python3 -I $dir/render-builder-type.py --rules $CLAUDE_HOME --check $target" >&2
-  sync_log_line "the builder agent type at $target was NOT written, because $why"
+  echo "claude-sync: the $kind agent type at $target was NOT written from this Mac's rules, because $why. $(if [ -f "$target" ]; then printf 'The copy already there was left exactly as it was, so agents of that type run on the rules as they stood when it was last written.'; else printf 'There is no copy on this Mac, so %s.' "$fallback"; fi) Nothing else was affected, and the next pull or send tries again. To see why by hand: python3 -I $dir/render-builder-type.py ${typed[*]+"${typed[*]} "}--rules $CLAUDE_HOME --check $target" >&2
+  sync_log_line "the $kind agent type at $target was NOT written, because $why"
   return 0
 }
 
@@ -8437,7 +8553,7 @@ $f
   write_lesson_index "$CLAUDE_HOME"
   # The builder agent type, from the rules as they now stand on this Mac: after the rule files and
   # the renderer have landed and the index they import has been written (claude-config#3389).
-  write_builder_type applied
+  write_agent_types applied
   # Derived from the hook that just landed, for the same reason and at the same moment
   # (claude-config#296).
   ensure_rtk_baseline
@@ -16719,6 +16835,7 @@ payload/$rel
   done <<< "$RECORDS"
   report_user_scope_plugins
   report_plugin_mods
+  report_deferred_plugin_servers
   report_managed_settings
   report_settings_extras
   report_rtk_exclusions

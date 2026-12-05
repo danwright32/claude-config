@@ -255,6 +255,7 @@ if [ -n "${STUB_CLAUDE_MEET:-}" ]; then
   esac
 fi
 [ -n "${STUB_CLAUDE_ARGS:-}" ] && printf '%s\n' "$@" > "$STUB_CLAUDE_ARGS"
+[ -n "${STUB_CLAUDE_MDS:-}" ] && printf '%s\n' "${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-unset}" > "$STUB_CLAUDE_MDS"
 # STUB_CLAUDE_CLOCK_AT, a file holding "<text><TAB><seconds>": a call whose input holds the text
 # writes the seconds into REQUIRE_TESTS_CLOCK_FILE, so the hook's clock jumps forward while that
 # reading runs, with no real wait (#3327).
@@ -347,13 +348,28 @@ want_allowed_notice() {   # want_allowed_notice <desc> [ERE, default the gate's 
   else fail=$((fail+1)); echo "FAIL: #1912 $1: expected exit 0 with the notice as a systemMessage, got exit $CODE. $why"; fi
 }
 want_stderr() {
-  if printf '%s' "$ERR" | grep -Eiq "$1"; then pass=$((pass+1));
+  if grep -Eiq "$1" <<< "$ERR"; then pass=$((pass+1));
   else fail=$((fail+1)); echo "FAIL: $2: stderr did not match /$1/. Got: [$ERR]"; fi
 }
 want_silent() {
   if [ -z "$ERR" ]; then pass=$((pass+1));
   else fail=$((fail+1)); echo "FAIL: $1: expected NO stderr, got: [$ERR]"; fi
 }
+# want_stderr finds text on the first line of a message bigger than a pipe holds (claude-config#3935).
+# A reader that leaves at its first match while a writer is still sending fails the pair under
+# pipefail, whatever was matched, so the helper has to hand the text over with no writer to cut off.
+# The helper's own FAIL line would print the whole message, so a short one is printed in its place.
+ERR="$(awk 'BEGIN { print "first-line-3935 is on the first line"; for (i = 0; i < 20000; i++) print "a filler line, fifty characters long, to fill it." }')"
+fail_before=$fail
+want_stderr "first-line-3935" "#3935 text on the first line of a long message" > /dev/null 2>&1
+[ "$fail" = "$fail_before" ] || echo "FAIL: #3935 want_stderr did not find text that is on the first line of a ${#ERR} character message, although it is there"
+# And it still fails on text that is not there: the failure it counts is taken back and one pass
+# counted in its place, so the helper is seen to tell the two apart.
+fail_before=$fail
+want_stderr "nowhere-3935" "#3935 text that is not in the message" > /dev/null 2>&1
+if [ "$fail" = "$((fail_before + 1))" ]; then fail=$fail_before; pass=$((pass + 1))
+else fail=$((fail_before + 1)); pass=$((pass - 1)); echo "FAIL: #3935 want_stderr found text that is nowhere in a ${#ERR} character message"; fi
+ERR=""
 
 # Stage a source change plus a real test file, committed against the upstream.
 seed_source_and_test() {
@@ -1188,26 +1204,33 @@ run_hook "$W" "git push"
 want_code 0 "a push level with its upstream does not re-judge the last pushed commit"
 want_silent "a push level with its upstream does not re-judge the last pushed commit"
 
-# --- the judge runs without the global config ------------------------------
-# `--setting-sources local` is what keeps the global CLAUDE.md and the lessons index out of the
-# judge: measured 14,802 input tokens with it against 56,808 without (claude-config#540). Nothing
-# else says so, so dropping the flag would quietly quadruple every judge call and hand it rules
-# meant for the session. Both launches are checked, since which one runs depends on whether a
-# timeout binary is on the PATH, and this suite's PATH normally has none.
+# --- the judge runs without the global config or any project's settings ----
+# CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 keeps the global CLAUDE.md and the lessons index out of the
+# judge: without them it took 14,802 input tokens against 56,808 (claude-config#540). Nothing else
+# says so, so dropping it would quietly quadruple every judge call and hand it rules meant for the
+# session. `--setting-sources ""` loads no settings file, so no project's settings can name a
+# program for it to run (claude-config#4114). Both launches are checked, since which one runs
+# depends on whether a timeout binary is on the PATH, and this suite's PATH normally has none.
 ARGS_FILE="$TMPROOT/judge-args"
 TIMEOUT_STUB_DIR="$TMPROOT/timeout-stub"; mkdir -p "$TIMEOUT_STUB_DIR"
 printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$TIMEOUT_STUB_DIR/timeout"; chmod +x "$TIMEOUT_STUB_DIR/timeout"
 for judge_path in "$PATH_STUB" "$TIMEOUT_STUB_DIR:$PATH_STUB"; do
   case "$judge_path" in "$TIMEOUT_STUB_DIR"*) how="with a timeout binary" ;; *) how="without a timeout binary" ;; esac
-  rm -f "$ARGS_FILE"
+  rm -f "$ARGS_FILE" "$ARGS_FILE.mds"
   W="$(mk_repo)"; seed_source_and_test "$W"
-  STUB_CLAUDE_ARGS="$ARGS_FILE" STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}' \
+  STUB_CLAUDE_ARGS="$ARGS_FILE" STUB_CLAUDE_MDS="$ARGS_FILE.mds" STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}' \
     run_hook "$W" "git push" "$judge_path"
   if [ -f "$ARGS_FILE" ] && grep -qx -- '--setting-sources' "$ARGS_FILE" \
-     && [ "$(grep -A1 -x -- '--setting-sources' "$ARGS_FILE" | tail -1)" = "local" ]; then
+     && [ "$(grep -A1 -x -- '--setting-sources' "$ARGS_FILE" | sed -n 2p)" = "" ] \
+     && [ "$(grep -A1 -x -- '--setting-sources' "$ARGS_FILE" | wc -l | tr -d ' ')" = "2" ]; then
     pass=$((pass + 1))
   else
-    fail=$((fail + 1)); echo "FAIL: the judge $how is not launched with --setting-sources local (flags: $(grep -- '^--' "$ARGS_FILE" 2>/dev/null | tr '\n' ' ' || echo 'judge never ran'))"
+    fail=$((fail + 1)); echo "FAIL: the judge $how is not launched with --setting-sources \"\" (flags: $(grep -- '^--' "$ARGS_FILE" 2>/dev/null | tr '\n' ' ' || echo 'judge never ran'))"
+  fi
+  if [ "$(cat "$ARGS_FILE.mds" 2>/dev/null)" = "1" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); echo "FAIL: the judge $how is not launched with CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 (it saw: $(cat "$ARGS_FILE.mds" 2>/dev/null || echo 'judge never ran'))"
   fi
 done
 

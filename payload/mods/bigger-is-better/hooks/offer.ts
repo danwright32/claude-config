@@ -8,7 +8,7 @@
 // source. When the mod itself fails, the call goes ahead and a line says so to Dan, every time.
 //
 // What an offer's fields may hold, and how one lies in the store, is a format, and each format is
-// a module of its own (offer-format-1.ts). A new offer is checked by the current format's module,
+// a module of its own (offer-format-<n>.ts). A new offer is checked by the current format's module,
 // and a stored one is read by the module of the format that wrote it, so what a new offer must
 // satisfy can change without changing how an offer Dan already answered is read.
 //
@@ -34,22 +34,26 @@ import {
   RECOMMENDED,
   WHAT_IT_IS_FOR,
   isFields,
-  readOffer1,
-  readStored1,
+  readOffer2,
+  readStored2,
   type Fields,
   type Offer,
   type Promises,
   type Recommended,
-  type Stored1,
+  type Stored2,
   type StoredPick,
-  type Version,
-} from './offer-format-1.ts'
-import { DECISIONS, event, failed, headlessOf, logged, readRecords } from './records.ts'
+} from './offer-format-2.ts'
+import { readStored1, type Stored1 } from './offer-format-1.ts'
+import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
+import { fault, step } from './step.ts'
 
 // The lists of the format a new offer is taken under, for the tool's schema and for whoever reads
 // the tool from outside.
 export { CEILING_LABELS, DIRECTIONS, KINDS_OF_WORK, RECOMMENDED, WHAT_IT_IS_FOR }
 export type { Offer }
+/** The offer of any format the store can hold: what a function handed a stored offer takes. */
+export type AnyOffer = Stored['offer']
+type AnyVersion = AnyOffer['asked']
 
 export type Picker = { question: string; header: string; options: { label: string; description: string }[]; multiSelect: false }
 /** What Dan's choice of an answer means. `look-again` is his refusal of "no bigger version", and is no pick. */
@@ -64,6 +68,11 @@ const versionProperties = (v: string) => ({
   size: { type: 'object', description: `The size of ${v}, as two whole numbers.`, properties: { files: count('How many files it changes.'), lines: count('About how many lines it changes.') } },
   risk: words(`What could go wrong with ${v}.`),
   removes: { type: 'array', items: { type: 'string' }, description: `What ${v} takes away that people use, one entry each; an empty list when it takes nothing away.` },
+  removesPaths: {
+    type: 'array',
+    items: { type: 'string' },
+    description: `The path of each file ${v} deletes, written from the root of the repository exactly as git names it, one file to an entry; an empty list when it deletes no file. At the merge, a deleted file whose exact path is not in this list is asked about: a folder, a pattern, a file's name alone or a sentence under removes covers no file.`,
+  },
   recurringCost: words(`Any new cost of ${v} that recurs (a scheduled job, a paid service, upkeep somebody must do); "none" when there is none.`),
   safetyControls: words(`The security, permission, compliance or data safety controls ${v} touches; "none touched" when it touches none.`),
 })
@@ -113,7 +122,7 @@ export const OFFER_SCHEMA = {
 
 export const OFFER_DESCRIPTION =
   'Offer Dan two versions of a job before it starts: the one he asked for and a bigger one, the best the job could realistically be. ' +
-  'Each version states its size, its risk, what it removes, any new recurring cost and the safety controls it touches; the bigger one also states what its ceiling rests on, whether that was measured or estimated, and what it promises. ' +
+  'Each version states its size, its risk, what it removes, the path of each file it deletes, any new recurring cost and the safety controls it touches; the bigger one also states what its ceiling rests on, whether that was measured or estimated, and what it promises. ' +
   'Write the fields in the order given, the recommendation last. Where the version asked for is already at its ceiling, send noBigger with why, in place of bigger. ' +
   'An offer with a field missing, a label outside its list, a size that is not numbers, or a reason that says nothing is refused and nothing is stored. ' +
   'An accepted offer is stored, and the answer hands you the exact AskUserQuestion call to make: the guard words that picker itself and refuses any other text under its source. ' +
@@ -125,7 +134,7 @@ export const OFFER_DESCRIPTION =
 // of its texts would reach Dan as written on the screen of the day. A phase that tightens a rule
 // adds a format, as docs/mods-design.md ("How a later part is added") lists, and leaves the module
 // of a format already stored as it is.
-const read = (input: unknown) => readOffer1(input, text => shownFault(text))
+const read = (input: unknown) => readOffer2(input, text => shownFault(text))
 
 const refusal = (problems: readonly string[]): string =>
   `The bigger is better guard refused this offer: ${problems.join('; ')}. Nothing was stored. Put ${problems.length === 1 ? 'that' : 'each of those'} right and send the whole offer again.`
@@ -148,11 +157,18 @@ export const readOffer = (input: unknown): Offer => {
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 type Line = { path?: string; text: string }
-const versionLines = (key: 'asked' | 'bigger', name: string, v: Version): Line[] => [
+const DELETES_LINE = '  Deletes files: '
+// A version that lists no path has no line for them: an offer of a format without the list is
+// worded as its own format worded it, to the character, and an offer that deletes no file keeps
+// the row for a fact that says something.
+const deletesLines = (key: 'asked' | 'bigger', v: AnyVersion): Line[] =>
+  'removesPaths' in v && v.removesPaths.length ? [{ path: `${key}.removesPaths`, text: `${DELETES_LINE}${v.removesPaths.join('; ')}` }] : []
+const versionLines = (key: 'asked' | 'bigger', name: string, v: AnyVersion): Line[] => [
   { path: `${key}.what`, text: `${name}: ${v.what}` },
   { path: `${key}.size`, text: `  Size: ${many(v.size.files, 'file')}, about ${many(v.size.lines, 'line')}` },
   { path: `${key}.risk`, text: `  Risk: ${v.risk}` },
   { path: `${key}.removes`, text: `  Removes: ${v.removes.length ? v.removes.join('; ') : 'nothing'}` },
+  ...deletesLines(key, v),
   { path: `${key}.recurringCost`, text: `  New recurring cost: ${v.recurringCost}` },
   { path: `${key}.safetyControls`, text: `  Safety controls: ${v.safetyControls}` },
 ]
@@ -163,11 +179,11 @@ const BIGGER_NAME = 'Bigger'
 
 // Every line of the question, each beside the field it words, so a refusal can name the field
 // that runs long. What a version removes and what it newly costs each have a line of their own in
-// both versions. A field is worded here and nowhere else, so the picker and a refusal that names
-// the field cannot come to word it differently. The lines for what the ceiling rests on
-// and for the reason begin as mod-kit's hooks/biggerisbetter.ts says, which is how their second
-// rows are found (biggerSpareRows).
-const linesOf = (offer: Offer): Line[] => {
+// both versions, and the files it deletes have one where it lists any. A field is worded here and
+// nowhere else, so the picker and a refusal that names the field cannot come to word it
+// differently. The lines for what the ceiling rests on and for the reason begin as mod-kit's
+// hooks/biggerisbetter.ts says, which is how their second rows are found (biggerSpareRows).
+const linesOf = (offer: AnyOffer): Line[] => {
   const labels = `${offer.kindOfWork}, ${offer.whatItIsFor}`
   if (!('bigger' in offer))
     return [
@@ -191,7 +207,7 @@ const linesOf = (offer: Offer): Line[] => {
  * line break inside a description as a replacement mark and runs the lines together (seen drawn
  * in 2.1.334), so a fact could not have a line of its own there.
  */
-export const pickerOf = (offer: Offer): Picker => {
+export const pickerOf = (offer: AnyOffer): Picker => {
   const question = linesOf(offer).map(l => l.text).join('\n')
   if (!('bigger' in offer))
     return { question, header: 'One version', options: [{ label: 'Go ahead as asked', description: '' }, { label: 'Look for a bigger version', description: '' }], multiSelect: false }
@@ -260,7 +276,7 @@ export const pickerFault = (offer: Offer): string | undefined => {
 }
 
 /** What choosing an answer means, by its exact label; undefined for anything else, which is words Dan typed. */
-export const pickedBy = (offer: Offer, label: string): Picked | undefined => {
+export const pickedBy = (offer: AnyOffer, label: string): Picked | undefined => {
   const at = pickerOf(offer).options.findIndex(o => o.label === label)
   if (at === -1) return undefined
   if ('bigger' in offer) return at === 0 ? 'asked' : 'bigger'
@@ -309,21 +325,21 @@ const clipped = (text: string) => (text.length > CLIPPED_MAX ? `${text.slice(0, 
  * and is read by that format's module and no other, so a rule a later format adds cannot unread an
  * offer Dan already answered. A format's module is never edited once offers are stored under it:
  * a rule that changes is a new format, and docs/mods-design.md ("How a later part is added") lists
- * every change adding one takes in this file, the Stored alias and the imports from
- * offer-format-1.ts among them. tests/stored-format-1.ts holds offers as format 1 wrote them, read
- * back under test.
+ * every change adding one takes in this file, the Stored alias and the imports from the format
+ * modules among them. tests/stored-format-<n>.ts holds offers as format n wrote them, read back
+ * under test.
  */
-export const STORED_FORMAT = 1
-/** An offer as the store holds it, under `offer:<id>`, in the format new offers are stored under. */
-export type Stored = Stored1
+export const STORED_FORMAT = 2
+/** An offer as the store holds it, under `offer:<id>`, written by any format this version reads. */
+export type Stored = Stored1 | Stored2
 const keyOf = (id: string) => `offer:${id}`
-const recommendedOf = (offer: Offer): Recommended => ('bigger' in offer ? offer.recommended : 'none-bigger')
+const recommendedOf = (offer: AnyOffer): Recommended => ('bigger' in offer ? offer.recommended : 'none-bigger')
 
 type StoredReader = (id: string, kept: unknown) => { stored: Stored } | { unread: string }
 
 // One reader a format, each its format module's own function with nothing put around it, so a
 // stored offer is judged by nothing a new offer is checked with.
-const STORED_READERS: ReadonlyMap<number, StoredReader> = new Map([[1, readStored1]])
+const STORED_READERS: ReadonlyMap<number, StoredReader> = new Map<number, StoredReader>([[1, readStored1], [2, readStored2]])
 
 /**
  * An offer as the store holds it, or undefined where nothing is stored under the id. Anything else
@@ -370,13 +386,11 @@ const declinedMeans = (id: string): string =>
 // the line and the store cannot say two things. Answers whether it was written; never throws.
 const decisionLine = async ($: EngineInterface, s: Stored): Promise<boolean> => {
   const rest: Record<string, unknown> = { offer: s.id, kindOfWork: s.offer.kindOfWork, whatItIsFor: s.offer.whatItIsFor }
-  try {
+  const worded = await step($, `word the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`, async () => {
     if (s.state === 'picked' && s.picked !== undefined) Object.assign(rest, { picked: s.picked.picked, recommended: s.picked.recommended })
     Object.assign(rest, { label: chose(s), question: pickerOf(s.offer).question })
-  } catch (err) {
-    await failed($, `word the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`, err)
-    return false
-  }
+  })
+  if ('said' in worded) return false
   return logged($, DECISIONS, s.state === 'declined' ? 'declined' : 'picked', rest, `write the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`)
 }
 
@@ -402,17 +416,17 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
     return { deny: refusal }
   }
   const offer = readOffer(input)
-  try {
+  const storing = await step($, 'store the offer', 'nothing was stored', async (): Promise<{ deny: string } | undefined> => {
     const before = await storedOffer($, id)
     if (before !== undefined && before.state !== 'pending') return { deny: `${answered(before)} Nothing was changed${before.state === 'declined' ? `: ${declinedMeans(id)}` : '. A new job gets a new offer.'}` }
     const kept: Stored = { v: STORED_FORMAT, id, state: 'pending', at: iso(await $.clock.now()), session: await $.session.id(), headless: await headlessOf($), agent, offer }
     await $.store.set(keyOf(id), kept)
     const back = await storedOffer($, id)
     if (back === undefined || back.state !== 'pending') throw new Error('the store did not keep it')
-  } catch (err) {
-    const said = await failed($, 'store the offer', 'nothing was stored', err)
-    return { deny: `${said} Send the offer again, and if it fails again tell Dan.` }
-  }
+    return undefined
+  })
+  if ('said' in storing) return { deny: `${storing.said} Send the offer again, and if it fails again tell Dan.` }
+  if (storing.value !== undefined) return storing.value
   const picker = pickerOf(offer)
   await logged(
     $,
@@ -488,8 +502,7 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
       return say(`Dan typed "${clipped(chosen)}" instead of choosing, so nothing is recorded, and ${parts.still}; mod-kit could not tell him so (${msg(err)}). Tell him that in one line, answer what he said, then ${parts.again}.`)
     }
   }
-  let kept: Stored
-  try {
+  const recorded = await step($, `record Dan's choice on offer ${id}`, `his choice of ${chosen} is not recorded`, async () => {
     // The dialog answers with the question it drew. Other words there mean he read something the
     // mod did not word, and that choice is not one of this offer.
     if (typeof shown === 'string' && shown !== own.question) throw new Error('the dialog answered for other words than the guard sent')
@@ -504,11 +517,11 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
     const back = await storedOffer($, id)
     if (back?.state !== next.state) throw new Error(`the store did not keep it: read back, the offer is ${back === undefined ? 'gone' : `still ${back.state}`}`)
     if (chose(back) !== chosen) throw new Error(`the store did not keep it: read back, the offer holds ${chose(back)}`)
-    kept = back
-  } catch (err) {
-    const said = await failed($, `record Dan's choice on offer ${id}`, `his choice of ${chosen} is not recorded`, err)
-    return say(`${said} Dan chose ${chosen}, and it is not recorded as his pick. Tell him so in one line; then, where the offer still waits, ask him again with the same call: AskUserQuestion with ${call}`)
-  }
+    return back
+  })
+  if ('said' in recorded)
+    return say(`${recorded.said} Dan chose ${chosen}, and it is not recorded as his pick. Tell him so in one line; then, where the offer still waits, ask him again with the same call: AskUserQuestion with ${call}`)
+  const kept: Stored = recorded.value
   await decisionLine($, kept)
   return say(builds(kept))
 }
@@ -530,16 +543,13 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
   const say = (text: string): R => ({ ...r, context: [...(r.context ?? []), text] })
   const cut = new Error(cutWhy(next.error))
   const neither = 'start on neither version on the strength of this answer. Tell Dan so in one line'
-  let s: Stored | undefined
-  try {
-    s = await storedOffer($, id)
-  } catch {
-    const said = await failed($, `record Dan's answer on offer ${id}`, 'whether his answer is recorded is not known', cut)
-    return say(`${said} So ${neither}, then send the same call again: an offer still waiting is asked again, and one already answered is refused naming his answer.`)
-  }
+  // A read that fails is said as the cut it follows, which is what left his answer unrecorded.
+  const read = await step($, `record Dan's answer on offer ${id}`, 'whether his answer is recorded is not known', () => storedOffer($, id).catch(() => Promise.reject(cut)))
+  if ('said' in read) return say(`${read.said} So ${neither}, then send the same call again: an offer still waiting is asked again, and one already answered is refused naming his answer.`)
+  const s: Stored | undefined = read.value
   if (s === undefined || s.state === 'pending') {
     await event($, 'unanswered', { offer: id, why: 'hook-cut' })
-    const said = await failed($, `record Dan's answer on offer ${id}`, 'his answer is not recorded', cut)
+    const said = await fault($, `record Dan's answer on offer ${id}`, 'his answer is not recorded', cut)
     const again = s === undefined ? `make the offer again with ${OFFER_TOOL}` : `ask him again with the same call: AskUserQuestion with ${JSON.stringify(askInput(id, pickerOf(s.offer)))}`
     return say(`${said} So ${neither}, then ${again}`)
   }
@@ -548,7 +558,7 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
   const shown = out.questions?.[0]?.question
   const gave = out.answers?.[typeof shown === 'string' ? shown : own] ?? out.answers?.[own]
   if (gave !== chose(s)) {
-    const said = await failed($, `record Dan's answer on offer ${id}`, 'his answer in this dialog is not recorded', cut)
+    const said = await fault($, `record Dan's answer on offer ${id}`, 'his answer in this dialog is not recorded', cut)
     return say(`${said} For the store holds ${chose(s)} for offer ${id}, and this dialog answered ${typeof gave === 'string' && gave.trim() ? clipped(gave) : 'nothing the guard can read'}. So ${neither}, with both answers, and build what he then says.`)
   }
   let line: string
@@ -558,7 +568,7 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
   } catch {
     line = `his choice stands in the guard's store, and whether ${DECISIONS} holds its line could not be read`
   }
-  const said = await failed($, `finish answering after Dan's choice on offer ${id}`, line, cut)
+  const said = await fault($, `finish answering after Dan's choice on offer ${id}`, line, cut)
   return say(`${said} ${builds(s)}`)
 }
 
@@ -568,7 +578,7 @@ const offerOf = (e: unknown): string | undefined => biggerOffer((e as AskInput |
 /** The offer feature: the offer tool, the hook that takes an offer, and the hook that asks Dan about one. */
 export const offer = (on: On, tool: OffersTool) => {
   // A headless session has it too: a subagent makes an offer with it.
-  tool({ name: 'offer', description: OFFER_DESCRIPTION, inputSchema: OFFER_SCHEMA, isDeferred: false })
+  tool({ name: 'offer', description: OFFER_DESCRIPTION, inputSchema: OFFER_SCHEMA })
 
   on('tool.call', { tool: OFFER_TOOL }, async ($, e) => {
     const refused = await $.modkit.screen(e)
@@ -589,16 +599,14 @@ export const offer = (on: On, tool: OffersTool) => {
       await event($, 'picker-refused', { offer: id, why: 'subagent' })
       return { deny: 'Only the main session asks Dan which version to build. Stop, and hand both versions and the offer id back to the main session in your report.' }
     }
-    let ready: Ready | Unready
-    try {
-      ready = await readied($, e as unknown as Record<string, unknown>, id)
-    } catch (err) {
+    const checked = await step($, `check the picker for offer ${id}`, 'the picker went ahead unchecked and its answer is not recorded', () => readied($, e as unknown as Record<string, unknown>, id))
+    if ('said' in checked) {
       // The mod's own failure never holds the dialog: it goes ahead as it was sent, and says so.
-      const said = await failed($, `check the picker for offer ${id}`, 'the picker went ahead unchecked and its answer is not recorded', err)
       const r = await next(e)
       if (r.deny !== undefined || r.isError) return r
-      return { ...r, context: [...(r.context ?? []), `${said} Whatever Dan answered here is not recorded as his pick. Tell him so in one line, and make the offer again with ${OFFER_TOOL}.`] }
+      return { ...r, context: [...(r.context ?? []), `${checked.said} Whatever Dan answered here is not recorded as his pick. Tell him so in one line, and make the offer again with ${OFFER_TOOL}.`] }
     }
+    const ready: Ready | Unready = checked.value
     if ('deny' in ready) {
       await event($, 'picker-refused', { offer: id, why: ready.why })
       return { deny: ready.deny }

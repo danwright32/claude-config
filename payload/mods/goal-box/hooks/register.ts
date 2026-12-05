@@ -161,7 +161,6 @@ const atIdsPath = async ($: EngineInterface): Promise<{ path: string } | { misse
 const inRegistry = async ($: EngineInterface): Promise<{ path: string } | { why: string }> => {
   try {
     const list = await $.sessions.list()
-    if (!list.selfId) return { why: 'the session registry has no record of this session' }
     const me = list.open.find(r => r.sessionId === list.selfId)
     const ended = list.closed.find(r => r.sessionId === list.selfId)
     const named = me?.transcriptPath ?? ended?.transcriptPath

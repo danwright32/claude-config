@@ -2341,11 +2341,15 @@ test('#3279: a merge or rebase that takes the default branch in runs unasked for
   expect(refusalOf(await call($, { tool: 'Bash', command: 'git merge origin/main' }))).toBe('')
   expect(w.ran.length).toBe(1)
   // Only questions that change nothing were asked of git, and none that reaches the network.
-  expect(w.gitRuns.filter(g => / (rev-parse|diff|merge-base) /.test(g))).toEqual([
+  // Since #3990 the shared commit is asked for once more, reading only stored history, and then
+  // which merge programs the checkout's settings hold (tests/merge-routes.test.ts).
+  expect(w.gitRuns.filter(g => / (rev-parse|diff|merge-base|config) /.test(g))).toEqual([
     `git -C /w/slate rev-parse --verify --quiet origin/main^{commit}`,
     `git -C /w/slate ${DIFF} HEAD...${TIP}`,
     `git -C /w/slate rev-parse --verify --quiet ${MAIN_REF}^{commit}`,
     `git -C /w/slate merge-base ${TIP} ${TIP}`,
+    `/usr/bin/env GIT_GRAFT_FILE=/dev/null/none git --no-replace-objects -C /w/slate merge-base ${TIP} ${TIP}`,
+    'git -C /w/slate config -z --get-regexp ^merge\\..*\\.driver$',
   ])
   expect(w.gitRuns.filter(g => /\b(fetch|pull|push|ls-remote|remote)\b/.test(g))).toEqual([])
   const commands = ['git rebase origin/main', 'git merge', 'git rebase', 'git merge --no-edit origin/main~3', 'git -C /w/slate merge origin/main', 'git status && git merge origin/main']
@@ -2365,9 +2369,9 @@ test('#3279: a merge or rebase that takes the default branch in runs unasked for
   expect(w.logged.some(l => l.text.includes('docs/notes.md'))).toBe(false)
   // Across every one of these merges and rebases, git was run for nothing but the questions the
   // guard's own comment on askGit names and the three mod-kit's branch reader asks: all of them read.
-  const READS = ['rev-parse', 'diff', 'merge-base', 'branch', 'worktree', 'symbolic-ref']
-  expect([...new Set(w.gitRuns.map(g => String(g.split(' ')[3])))].filter(sub => !READS.includes(sub))).toEqual([])
-  expect(w.gitRuns.filter(g => / merge-base /.test(g)).length).toBe(1 + commands.length)
+  const READS = ['rev-parse', 'diff', 'merge-base', 'branch', 'worktree', 'symbolic-ref', 'config']
+  expect([...new Set(w.gitRuns.map(g => String(g.replace('/usr/bin/env GIT_GRAFT_FILE=/dev/null/none git --no-replace-objects', 'git').split(' ')[3])))].filter(sub => !READS.includes(sub))).toEqual([])
+  expect(w.gitRuns.filter(g => / merge-base /.test(g)).length).toBe(2 * (1 + commands.length))
 })
 
 test('#3279: a look change that is on the default branch is still asked about when a cherry-pick, a revert, a switch, a checkout, a hard reset or a stash brings it in', withKit, async ($, on) => {
@@ -7844,6 +7848,8 @@ test('#2924 control: a script that may write what it is handed, or that the guar
     program: `${MC_TEXT}python3 -c 'import sys; open(sys.argv[1], "w").write("x")' "$like"\n`,
     runs: `${MC_TEXT}bash "$HERE/other.sh" "$like"\n`,
     xargs: `${MC_TEXT}printf '%s' "$like" | xargs -I{} cp "$gh_err" {}\n`,
+    // Inline code the shell writes the argument into, with no word after it (#4332).
+    inlineCode: `${MC_TEXT}deno eval "Deno.writeTextFileSync('$like', '<main/>')"\n`,
     // A file sourced that is not there, or that itself writes the argument.
     unsourced: MC_TEXT.replace('source "$HERE/catch-all.sh"', 'source "$HERE/missing.sh"'),
     sourcedWrites: MC_TEXT.replace('source "$HERE/catch-all.sh"', 'source "$HERE/writes.sh"'),

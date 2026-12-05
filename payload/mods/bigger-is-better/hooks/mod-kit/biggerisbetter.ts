@@ -18,6 +18,18 @@ export const BIGGER_IS_BETTER_SOURCE = 'bigger-is-better'
 export const biggerOffer = (source: unknown): string | undefined =>
   typeof source === 'string' && source.startsWith(`${BIGGER_IS_BETTER_SOURCE}:`) ? source.slice(BIGGER_IS_BETTER_SOURCE.length + 1) : undefined
 
+/** `metadata.source` of a question the guard owes Dan, followed by `:<the question's id>`. The offer's own picker has the source above. */
+export const BIGGER_IS_BETTER_OWED_SOURCE = 'bigger-is-better-owed'
+
+/**
+ * The question a picker's `metadata.source` names as one the guard owes Dan, or undefined for any
+ * other picker, the guard's offer of two versions included. Whatever follows the colon is the id,
+ * an empty one included, as biggerOffer reads its own. The guard records his answer to such a
+ * question itself, so a mod that records pickers reads this to leave it alone.
+ */
+export const biggerOwed = (source: unknown): string | undefined =>
+  typeof source === 'string' && source.startsWith(`${BIGGER_IS_BETTER_OWED_SOURCE}:`) ? source.slice(BIGGER_IS_BETTER_OWED_SOURCE.length + 1) : undefined
+
 // How the lines of the guard's picker that the spare rows are for begin. Held here for the guard
 // to word its picker with, so the reader below and the picker cannot come to differ.
 /** The line for what the bigger version's ceiling rests on: this, the ceiling's label, a colon and the basis. */

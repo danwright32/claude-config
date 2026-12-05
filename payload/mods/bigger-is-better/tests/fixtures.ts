@@ -32,6 +32,18 @@ export const TWO = {
   recommended: 'bigger',
 }
 
+/** Two versions whose bigger one promises a number where higher is better: a made up export of 100 rows a second. */
+export const HUNDRED = {
+  ...TWO,
+  bigger: { ...BIGGER, promises: { text: 'the export writes 100 rows a second', number: 100, unit: 'rows a second', direction: 'higher' } },
+}
+
+/** Two versions whose bigger one promises in words alone, with no number to compare. */
+export const WORDS_ONLY = {
+  ...TWO,
+  bigger: { ...BIGGER, promises: { text: 'the report opens without a visible wait' } },
+}
+
 /** The third shape: no bigger version, with why the asked one is already at its ceiling. */
 export const NONE = {
   kindOfWork: 'bug fix',
@@ -78,6 +90,33 @@ export const NONE_QUESTION = [
   'Already at its ceiling: one retry covers every refusal in 90 days of the export log, all of which cleared within a minute',
 ].join('\n')
 
+/** Two versions whose bigger one deletes two files and lists each by its path. */
+export const TWO_DELETES = {
+  ...TWO,
+  bigger: { ...BIGGER, removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'] },
+}
+
+/** The picker the mod words for TWO_DELETES, written out here as Dan reads it, never taken from the code under test. */
+export const TWO_DELETES_QUESTION = [
+  'Which version of this job (number goal, internal tool screen)?',
+  'As asked: Cache the report query for ten minutes.',
+  '  Size: 2 files, about 40 lines',
+  '  Risk: a stale figure for up to ten minutes',
+  '  Removes: nothing',
+  '  New recurring cost: none',
+  '  Safety controls: none touched',
+  'Bigger: Precompute the report nightly and serve it from a table.',
+  '  Size: 7 files, about 420 lines',
+  "  Risk: a failed nightly run leaves yesterday's figures",
+  '  Removes: the live query path; the date range filter beyond 90 days',
+  '  Deletes files: src/legacy/query.ts; src/legacy/range.ts',
+  '  New recurring cost: one scheduled job a night',
+  '  Safety controls: none touched',
+  '  Ceiling, measured: the page spends 3.1 of its 3.4 seconds in the query, timed over 20 loads',
+  '  Promises: the page loads in 0.4 seconds (target 0.4 seconds, lower is better)',
+  'Recommended: Bigger. The cache only hides the slow query, and the nightly table removes it.',
+].join('\n')
+
 /** A deep copy with one path changed (`undefined` deletes it), so a test names the one thing it moved. */
 export const withPath = (offer: unknown, path: string, value: unknown): Record<string, unknown> => {
   const copy = JSON.parse(JSON.stringify(offer)) as Record<string, unknown>
@@ -89,3 +128,10 @@ export const withPath = (offer: unknown, path: string, value: unknown): Record<s
   else at[last] = value
   return copy
 }
+
+// What the design rounds skill's reader prints for a settled design's how far record, one line
+// each. tests/test-bigger-is-better-design-rounds.sh fails when the real reader prints another line
+// for the same record, so each stays written out here whole.
+export const HOW_FAR_AMBITIOUS = '{"chose": "ambitious", "offer": "o1"}\n'
+export const HOW_FAR_EXPECTED = '{"chose": "expected", "offer": "o1"}\n'
+export const HOW_FAR_NONE = '{"none": "One confirmation line, with no further direction to take it in"}\n'

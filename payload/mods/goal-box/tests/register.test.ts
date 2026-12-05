@@ -229,7 +229,8 @@ type World = {
   /**
    * How the session registry holds this session (#2898): open, as a live session's record is; closed,
    * as the real registry lists a live session whose record a session end it outlived closed (no
-   * transcript looked up for it); or absent, with no id of its own (selfId null).
+   * transcript looked up for it); or absent, named as the caller with no record under its id (the
+   * registry always names the caller, #4476).
    */
   registry: 'open' | 'closed' | 'closed naming it' | 'absent'
   /** Where a transcript is on disk, by path; a string is the error checking that path gives. */
@@ -471,7 +472,7 @@ const world = (on: On, init: Partial<World> = {}) => {
       const me = { sessionId: 's1', transcriptPath: w.transcript || null, ...(w.transcript ? {} : { transcriptUnread: 'the transcript search was cut off' }) }
       if (w.registry === 'closed') return ok(JSON.stringify({ open: [], closed: [{ sessionId: 's1', transcriptPath: null }], unreadable: [], selfId: 's1' }))
       if (w.registry === 'closed naming it') return ok(JSON.stringify({ open: [], closed: [{ sessionId: 's1', transcriptPath: w.transcript }], unreadable: [], selfId: 's1' }))
-      if (w.registry === 'absent') return ok(JSON.stringify({ open: [], closed: [], unreadable: [], selfId: null }))
+      if (w.registry === 'absent') return ok(JSON.stringify({ open: [], closed: [], unreadable: [], selfId: 's1' }))
       return ok(JSON.stringify({ open: [me], closed: [], unreadable: [], selfId: 's1' }))
     }
     if (e.argv[0] === '__live') return ok(JSON.stringify({ owed: w.owed, verdicts: w.verdicts }))

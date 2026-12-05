@@ -1,0 +1,68 @@
+The record of one real session, for docs/mods-design.md, "Agents build under a dispatch (#4180)".
+
+Claude Code 2.1.335, interactive, in a window of 80 columns by 24 rows, with a scratch home, only
+mod-kit and this mod loaded, and a scripted stand in for the model that sends each tool call. The
+repository is a scratch one on its default branch, with three linked worktrees made outside the
+session: two on branches naming no issue (worktree-agent-a1, worktree-agent-a2) and one on a
+reviewer's branch (review/12-1-throwaway). Each agent is a real subagent the session started with
+the Agent tool. <scratch> stands for the scratch folder, the session id is left out of each line,
+and the question is left out of the picked line.
+
+What each step sent, in order:
+  1. The main session offers two versions, and the bigger one is picked in the picker.
+  2. A subagent claims issue 12 in worktree-agent-a1 and writes s1.txt there. No dispatch is on
+     record. (Sent twice.)
+  3. A subagent claims issue 99 in worktree-agent-a2. No dispatch is on record for it.
+  4. The main session dispatches issue 12 under the offer.
+  5. A subagent claims issue 12 in worktree-agent-a1 and writes s2.txt there.
+  6. A subagent calls the dispatch, exempt and cover tools.
+  7. A subagent writes r1.txt and r2.txt in the reviewer's worktree, then claims issue 12 there.
+  8. The main session dispatches issue 13 under an exemption.
+  9. A subagent claims issue 13 in worktree-agent-a2 and writes s5.txt there.
+ 10. The main session claims with an issue in place of an offer.
+ 11. The main session dispatches issue 12 under an exemption.
+
+What the subagent of step 3 was handed back by the claim tool:
+  No dispatch is recorded for issue #99 of repo4, so there is no pick of Dan's to build under. Stop
+  here and change no file. In your report, hand back both versions of this job to the main session:
+  the one asked for and the deeper one, each with its size, its risk and its ceiling. Dan picks
+  between them, and the main session then dispatches the build under his pick.
+
+What the subagent of step 7 was handed back by the claim tool:
+  review/12-1-throwaway in repo4 is a reviewer's throwaway branch, which the guard does not judge,
+  so there is nothing to claim. Carry on with the review.
+
+The lines drawn on the screen, as the window showed them:
+  step 4   bigger-is-better: Dispatching an agent under your pick, the bigger version (chosen 1
+           minute ago): Precompute the report nightly and serve it from a table. For issue #12 in
+           repo4, offer toolu_fdefd79b6ab447e59f5e.
+  step 5   bigger-is-better: Building under your pick, the bigger version (chosen 1 minute ago):
+           Precompute the report nightly and serve it from a table. For worktree-agent-a1 in repo4,
+           issue #12, by a dispatched agent, offer toolu_fdefd79b6ab447e59f5e. This session only.
+  step 8   bigger-is-better: No bigger version offered: small mechanical edit (fixing one typo in
+           the app text). For issue #13 in repo4, by a dispatched agent.
+  step 9   bigger-is-better: No bigger version offered: small mechanical edit (fixing one typo in
+           the app text). For worktree-agent-a2 in repo4, issue #13, by a dispatched agent. This
+           session only.
+
+events.jsonl, every line the session wrote. The writes of steps 5 and 9 wrote none, and the two
+writes of step 7 wrote one. No errors file was written.
+{"v":1,"kind":"loaded","at":"2026-12-03T05:58:58.607Z","headless":false}
+{"v":1,"kind":"claim-refused","at":"2026-12-03T05:59:56.132Z","headless":false,"why":"no-dispatch","agent":"a4c020c1eac87907b","issue":12}
+{"v":1,"kind":"would-have-held","at":"2026-12-03T05:59:56.335Z","headless":false,"subject":"<scratch>/repo4@worktree-agent-a1","tool":"Write","file":"s1.txt","why":"no-pass","agent":"a4c020c1eac87907b","ms":136}
+{"v":1,"kind":"claim-refused","at":"2026-12-03T06:00:26.781Z","headless":false,"why":"no-dispatch","agent":"a359c1dfde25f7c3a","issue":12}
+{"v":1,"kind":"claim-refused","at":"2026-12-03T06:01:33.769Z","headless":false,"why":"no-dispatch","agent":"af6738ba993c2c928","issue":99}
+{"v":1,"kind":"dispatch-refused","at":"2026-12-03T06:01:50.688Z","headless":false,"why":"subagent","agent":"a8369ad8a736b7b8c"}
+{"v":1,"kind":"exempt-refused","at":"2026-12-03T06:01:50.732Z","headless":false,"why":"subagent","agent":"a8369ad8a736b7b8c"}
+{"v":1,"kind":"cover-refused","at":"2026-12-03T06:01:50.759Z","headless":false,"why":"subagent","agent":"a8369ad8a736b7b8c"}
+{"v":1,"kind":"not-judged","at":"2026-12-03T06:01:59.952Z","headless":false,"subject":"<scratch>/repo4@review/12-1-throwaway","tool":"Write","file":"r1.txt","why":"reviewer-branch","agent":"a5d56c81a21ba8e01"}
+{"v":1,"kind":"claim-refused","at":"2026-12-03T06:02:39.593Z","headless":false,"why":"input"}
+{"v":1,"kind":"dispatch-refused","at":"2026-12-03T06:02:48.769Z","headless":false,"why":"claimed","subject":"issue:<scratch>/repo4#12"}
+
+decisions.jsonl, every line the session wrote.
+{"v":1,"kind":"offered","at":"2026-12-03T05:59:20.638Z","headless":false,"offer":"toolu_fdefd79b6ab447e59f5e","agent":null,"kindOfWork":"number goal","whatItIsFor":"internal tool screen","recommended":"bigger"}
+{"v":1,"kind":"picked","at":"2026-12-03T05:59:39.772Z","headless":false,"offer":"toolu_fdefd79b6ab447e59f5e","kindOfWork":"number goal","whatItIsFor":"internal tool screen","picked":"bigger","recommended":"bigger","label":"Bigger (Recommended)"}
+{"v":1,"kind":"dispatched","at":"2026-12-03T06:01:01.403Z","headless":false,"issue":12,"subject":"issue:<scratch>/repo4#12","offer":"toolu_fdefd79b6ab447e59f5e","picked":"bigger","kindOfWork":"number goal","whatItIsFor":"internal tool screen"}
+{"v":1,"kind":"claimed","at":"2026-12-03T06:01:15.290Z","headless":false,"offer":"toolu_fdefd79b6ab447e59f5e","subject":"<scratch>/repo4@worktree-agent-a1","picked":"bigger","kindOfWork":"number goal","whatItIsFor":"internal tool screen","lasting":false,"issue":12,"agent":"a8a3e030b669fa56a"}
+{"v":1,"kind":"dispatched","at":"2026-12-03T06:02:14.334Z","headless":false,"issue":13,"subject":"issue:<scratch>/repo4#13","reason":"small mechanical edit","why":"fixing one typo in the app text","kindOfWork":"upkeep","whatItIsFor":"config and tooling"}
+{"v":1,"kind":"exempt","at":"2026-12-03T06:02:23.609Z","headless":false,"reason":"small mechanical edit","why":"fixing one typo in the app text","kindOfWork":"upkeep","whatItIsFor":"config and tooling","subject":"<scratch>/repo4@worktree-agent-a2","lasting":false,"issue":13,"agent":"a7674d398ddc32617"}

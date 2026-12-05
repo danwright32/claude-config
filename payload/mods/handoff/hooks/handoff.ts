@@ -70,6 +70,16 @@ export const changesOf = (then: readonly Reading[], now: readonly Reading[]): st
   return out
 }
 
+/**
+ * The slash command a handoff starts with and the rest of it as that command's arguments, or null
+ * when it starts with words. Claude Code refuses a submitted prompt that starts with a slash, so
+ * such a handoff is run as its command (#4319).
+ */
+export const slashOf = (prompt: string): { command: string; args: string } | null => {
+  const m = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(prompt.trim())
+  return m ? { command: m[1] as string, args: (m[2] ?? '').trim() } : null
+}
+
 /** The folder name a repository's handoff lives under: its root, made safe as one file name. */
 export const keyOf = (root: string): string => root.replace(/^\/+/, '').replace(/[^A-Za-z0-9._-]+/g, '_')
 

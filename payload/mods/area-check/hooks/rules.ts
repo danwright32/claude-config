@@ -313,7 +313,13 @@ export const scriptReach = (w: ModKitWrites, folder: string, home?: string, scri
   // so counting them would have every script reach the whole folder it is handed, which #2407 and
   // #2565 ended. So a script that hands its folder to a program nobody has listed is not caught
   // here. This holds whenever the area check joins the rule for a command as typed.
-  const run = judgedRuns(w)[0]
+  // A run is judged by the words a command as typed is judged by (shellTargets): a test runner's by
+  // what its own flags say it changes (#2823, `tests`; Dan, #4332: "Keep #2823's exemption"), so a
+  // script running its tests with no update flag does not reach its folder. A run handed no word
+  // (#4332) names nothing to judge here: a script or file it runs or sources in turn is runsInTurn's.
+  // Inline code is the exception: it is a word of the script's own text, so the shell writes what
+  // the script is handed into the code itself, with no word after it.
+  const run = judgedRuns(w).find(r => (r.tests ?? r.args).length > 0 || r.what.startsWith('inline code'))
   if (run) return { reaches: `it runs ${run.what} (${run.script}), whose writes are not read` }
   const placed: ScriptPlaced[] = []
   const nowhere = (p: string) => p === SCRIPT_ROOT || p.startsWith(`${SCRIPT_ROOT}/`)
@@ -494,7 +500,9 @@ export const shellTargets = (w: ModKitWrites, home?: string): ShellTarget[] => {
     if (spoolNote(r, home)) continue
     const run: ShellRun = { what: r.what, ...(r.path ? { path: r.path } : {}), ...(r.tool ? { tool: true as const } : {}) }
     const keyOnly = spoolKeyOnly(r, home)
-    for (const [i, a] of r.args.entries()) {
+    // A test runner's run is judged by what its own flags say it changes (`tests`, #2823), never by
+    // every word it is handed, which mod-kit gives since #4332 (Dan, #4332: "Keep #2823's exemption").
+    for (const [i, a] of (r.tests ?? r.args).entries()) {
       if (keyOnly && i === 1) continue
       const literal = a.path ? undefined : quotedName(r, a)
       if (a.path) add({ word: a.word, path: a.path, runs: [run] })
