@@ -17710,11 +17710,10 @@ reap_scratch_if_due(){
 
 # ---------- the nightly full run of the hook suite (claude-config#4432) ----------
 # A receive runs only the installed suites what landed touches (hook_suite_select), so every suite is
-# run once a night by the launch agent com.claudesync.nightly-suite, which runs `nightly-suite`. Dan
-# picked this on #4432, with a missed run alert. It is `recheck` with its own limit: every suite,
-# recorded in .hook-tests as any run is, so a suite it fails is run again by every receive until one
-# passes it (hook_suite_select carries it). The limit is three hours, against the 2,317 seconds a
-# full run took on the personal MacBook on 2026-11-22 (DESIGN.md), and nobody waits on it.
+# run once a night by the launch agent com.claudesync.nightly-suite, which runs `nightly-suite`. It is
+# `recheck` with its own limit: every suite, recorded in .hook-tests as any run is, so a suite it
+# fails is run again by every receive until one passes it (hook_suite_select carries it). The limit
+# is far past what a whole run takes on a busy Mac (DESIGN.md), since nobody waits on it.
 #
 # This script, not the job, writes the record of each run (state/nightly-suite/last-run), so a run
 # that dies without a word still leaves its outcome, and `stuck` reads that record and the agent's

@@ -90,6 +90,13 @@ check "a suite naming a deleted file is chosen, saying the caller's change delet
 rm -f "$P/tree"; printf '%s\n' hooks/lib/a.sh > "$P/changed"; : > "$P/deleted"
 touched_suites_pick "$P" "$P/root" "this pull" 2>/dev/null; rc=$?
 check "a tree that cannot be read returns 2, the changed files could not be named" "[ $rc -eq 2 ]" "rc=$rc"
+cp "$P/tree.base" "$P/tree"; rm -f "$P/tree.base"; printf '%s\n' hooks/lib/gone.sh > "$P/deleted"
+touched_suites_pick "$P" "$P/root" "this pull" 2>/dev/null; rc=$?
+check "a deleted file with no tree it was deleted from returns 3" "[ $rc -eq 3 ]" "rc=$rc"
+: > "$P/deleted"; mv "$P/paths" "$P/paths.kept"
+touched_suites_pick "$P" "$P/root" "this pull" 2>/dev/null; rc=$?
+check "a list of suites that cannot be read returns 4" "[ $rc -eq 4 ]" "rc=$rc"
+mv "$P/paths.kept" "$P/paths"
 
 # 7. the merge helper reads its picking from this library, never a copy of its own
 check "lib/merge-when-ready.sh sources this library" \

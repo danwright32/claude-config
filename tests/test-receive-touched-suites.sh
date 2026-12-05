@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Which suites a receive runs (claude-config#4432).
 #
-# On the personal MacBook the whole hook suite took longer than the receive's 1800 second limit on
-# every run from 2026-11-09 to 2026-12-04 but one: the 288 installed suites summed to 4,037 to 9,234
-# seconds a run over four lanes. So a receive runs only the installed suites the files it wrote
-# touch, picked by the merge helper's own rule (lib/touched-suites.sh), and the nightly full run
-# checks every suite. This suite holds:
+# A whole run of the installed suites can outlast the receive's limit on a busy Mac (DESIGN.md), so a
+# receive runs only the installed suites the files it wrote touch, picked by the rule the merge
+# helper shares (lib/touched-suites.sh), and the nightly full run checks every suite. This suite
+# holds:
 #   1. A pull that changes one library runs only the suite that names it, and the record and the
 #      closing line say it ran that one of all the suites, and which.
 #   2. A pull writing a file the rule cannot place (one missing from the config's own list of files)
