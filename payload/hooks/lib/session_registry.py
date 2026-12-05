@@ -134,7 +134,7 @@ def claims(registry, self_id, shorts):
     for name in registry.names:
         if name.endswith(".json") and not name.startswith("."):
             sid = name[: -len(".json")]
-            ids.setdefault(hashlib.sha256(sid.encode("utf-8")).hexdigest()[:12], []).append(sid)
+            ids.setdefault(hashlib.sha256(sid.encode("utf-8", errors="surrogatepass")).hexdigest()[:12], []).append(sid)
     # The registry mod moves a record to sessions-archive/<day>/ an hour after its session ends and
     # keeps it for its KEEP_MS (mods/session-registry/hooks/register.ts), which must stay longer than
     # a claim counts, so a claim whose session ended has its record in one of the two. One found in
@@ -152,7 +152,7 @@ def claims(registry, self_id, shorts):
             continue
         for name in names:
             if name.endswith(".json") and not name.startswith("."):
-                archived.add(hashlib.sha256(name[: -len(".json")].encode("utf-8")).hexdigest()[:12])
+                archived.add(hashlib.sha256(name[: -len(".json")].encode("utf-8", errors="surrogatepass")).hexdigest()[:12])
     out = []
     for s in shorts:
         found = [(sid,) + registry.session(sid) for sid in ids.get(s, [])]
