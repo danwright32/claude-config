@@ -3779,7 +3779,21 @@ from its first look at the head) before asking the gates, which decide on the em
 in a repository that runs pull request workflows they refuse it and name why. With no checks listed and a run for the head finished other than as a failure, it says GitHub
 has not listed its checks yet and waits up to `MWR_CHECKS_LIST_SECONDS` (300, a setting, not a
 measurement), then says so, naming the run, and the gates decide on the empty list exactly as before.
-Only how long it waits changed, never what the gates allow. A job that waited for a runner is said (claude-config#2714): GitHub
+Only how long it waits changed, never what the gates allow. A head whose checks are all finished but
+none of them its own CI is waited on too (claude-config#4317): on 2026-12-02 the helper merged a pull
+request 29 seconds after it was opened, its only check Dependabot's, before GitHub had created any
+run for it. So with checks listed, none open and no run unfinished, the helper works out what the head
+should get, once per head: a run of each workflow at the head that triggers on `pull_request`, with
+its branches, paths and types filters judged against the pull request and its changed files
+(`hooks/lib/mwr-expected-workflows.py`) and any workflow GitHub lists as disabled left out; and, while
+GitHub reads the pull request as blocked, each check the base branch's rules require. One still
+missing is waited for by name ("no run yet of tests (.github/workflows/tests.yml)") until the run's
+deadline, whose stop names it, since a first run has come as late as 43 minutes. A workflow left out
+is said with why ("none of the 3 file(s) this pull request changes match its paths filter"), and with
+nothing expected at all the helper says so and the gates decide. A read it cannot make stops the run
+rather than merging. CI outside GitHub Actions is waited for only where the base's rules require it.
+`block-red-merge.sh` is unchanged and does not wait for these, so a merge typed by hand is not covered.
+A job that waited for a runner is said (claude-config#2714): GitHub
 runs at most 20 jobs at once on the Free plan's hosted runners (docs.github.com/en/actions/reference/limits),
 and on 2026-11-10 that pool was full twice and 15 jobs waited over a minute, up to 6.6 minutes, which
 read in the merge logs as slow tests. Once every run of the head has finished, each run the helper
