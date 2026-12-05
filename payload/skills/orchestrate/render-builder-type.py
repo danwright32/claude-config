@@ -34,7 +34,8 @@ only @NAME) is replaced by the file it names, which is how the lessons core arri
   drop<TAB>section<TAB>opening words<TAB>reason  one item of a carried section is left out
   keep<TAB>section<TAB>opening words<TAB>reason  one item of a left out section is carried
   leave-import<TAB>file<TAB>reason             a file CLAUDE.md imports at its top is not written out;
-                                               a file ending in * is a prefix, silent when it matches none
+                                               a file ending in * is a prefix, silent when it matches none.
+                                               An import no row names is written out, without a word
 
 An item is a bullet with the lines indented under it, or a paragraph. It is named by the words it
 opens with, after any list marker and bold marker.
@@ -46,10 +47,10 @@ reviewers included, and an agent of the type needs it even from a brief that doe
 section missing from the file, or there twice, stops the render with exit 2, and the previous
 prompt is kept.
 
-EVERY DOUBT IS SETTLED BY CARRYING. A section the table does not name is carried, and so is an
-import it does not name. A drop row that matches no item drops nothing, a leave-import row that
-names no import leaves nothing out, and a keep row that matches no item carries its whole section. Each is
-said on stderr, and is an error under --strict, which is what the suite holds the payload to: so a
+EVERY DOUBT IS SETTLED BY CARRYING. A section the table does not name is carried. A drop row that
+matches no item drops nothing, a leave-import row naming a file that is not imported leaves
+nothing out, and a keep row that matches no item carries its whole section. Each is said on
+stderr, and is an error under --strict, which is what the suite holds the payload to: so a
 new rule reaches builders the day it is written, and a pull request is where somebody decides
 otherwise.
 

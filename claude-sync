@@ -7889,7 +7889,7 @@ rtk_exclusions_sentence(){
 # skills/orchestrate/render-builder-type.py. Dan chose on 2026-11-25 that each Mac writes its own
 # copy and the sync never carries it ("3.35.1 Each Mac writes its own (Recommended)"). So this runs
 # at every apply and every send, reads THIS Mac's installed rules and installed renderer (never the
-# payload's), and writes agents/builder.md, the file WRITTEN_HERE keeps out of the mirror both ways.
+# payload's), and writes agents/builder.md and agents/reader.md, the files WRITTEN_HERE keeps out of the mirror both ways.
 #
 # A copy installed once goes on being believed after its source moved (L423), which is why it is
 # every apply and every send rather than an install step somebody runs: the watcher sends on each

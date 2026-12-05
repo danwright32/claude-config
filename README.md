@@ -10866,7 +10866,7 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   (`write_agent_types`). A pull lists the file among what it changed. A Mac with no renderer
   installed is left alone. A render that fails is said on stderr and in the sync log, fails
   nothing else, and leaves the earlier copy as it was.
-- **That one file is kept out of the sync, both ways.** `agents/` is mirrored with `--delete` in
+- **These two files are kept out of the sync, both ways.** `agents/` is mirrored with `--delete` in
   both directions, so without an exclusion a send would publish one Mac's copy and an apply would
   delete the copy from a Mac because the payload does not hold it. That copy carries every file
   the Mac's rules import as a top line of their own and every section the table below does not
