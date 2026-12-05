@@ -26,9 +26,9 @@ GOOD_CONTRACT='selfId: string'
 GOOD_REGISTRY='const out: SessionsList = { open: [], closed: [], unreadable: [], selfId }'
 GOOD_READER='export const others = async ($: EngineInterface) => { const list = await $.sessions.list(); return list.open.filter(o => o.sessionId !== list.selfId) }'
 
-# A mods folder with the registry and one reader: $2 the contract's selfId line, $3 the line of the
-# registry's code that gives selfId, $4 the reader's code.
-mods(){   # $1 = folder  $2 $3 $4 as above
+# A mods folder with the registry and one reader. Its arguments, in order: the folder, the contract's
+# selfId line, the line of the registry's code that gives selfId, the reader's code.
+mods(){
   mkdir -p "$1/session-registry/.claude-plugin" "$1/session-registry/types" "$1/session-registry/hooks" "$1/reader/.claude-plugin" "$1/reader/hooks"
   printf '{ "name": "session-registry" }\n' > "$1/session-registry/.claude-plugin/plugin.json"
   printf '{ "name": "reader" }\n' > "$1/reader/.claude-plugin/plugin.json"

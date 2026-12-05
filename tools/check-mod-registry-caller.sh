@@ -6,8 +6,9 @@
 # registry once answered `selfId: null` from a module that held no record (freshly loaded, its start
 # not finished or failed). Every record's id differs from null, so a reader then took this session's
 # own record for another session's: the collision guard refused a builder's edit as colliding with
-# its own parent session (#4383), and the same comparison sat in five more mods. The registry now
-# names the caller in every list or refuses the list, and this tool fails what would undo that.
+# its own parent session (#4383), and every other mod that reads `selfId` makes the same comparison.
+# The registry names the caller in every list or refuses the list, and this tool fails what would
+# undo that.
 #
 # What fails, each named with its file and line:
 #   - the registry's contract (session-registry/types/index.d.ts) declaring `selfId` as anything but
