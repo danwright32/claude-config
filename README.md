@@ -5509,13 +5509,14 @@ judges (`gh pr view --help`: real 0.08 to 0.12, guard 0.18 to 0.22), its python3
 write then pays the publish gate's own reads in the row above. Re-measure at a quieter load.
 
 Asking the merge gates from the guard (#4485), measured on 2026-12-05 against main's guard with a
-stand in gh, the two interleaved, at a load average of 55 to 137: a call that is no merge and holds
-neither `merge` nor `api` as an argument of its own gained a median of 2 to 6 milliseconds over 15
-pairs each (`gh run list` 19.9 to 24.4, `gh workflow list` 22.9 to 27.1, `gh run view 5 --json
-mergeable` 34.2 to 35.3). A `gh api` read that names a merge, a push or graphql loads the merge
-reader, and gained a median of about 0.65 seconds over 10 pairs (`gh api repos/<o>/<r>/pulls/7 --jq
-.mergeable`, 0.76 to 1.31), where one naming none of them gained 0.04. A merge itself pays every
-merge gate's own reads, which the hooks already cost a typed one. Re-measure at a quieter load.
+stand in gh, the two interleaved, at a load average of 15 to 19: a call that is no merge and holds
+neither `merge` nor `api` as an argument of its own gained a median of 2 to 3 milliseconds over 15
+pairs each (`gh run list` 11.3 to 14.3, `gh workflow list` 10.7 to 13.4, `gh run view 5 --json
+mergeable` 10.8 to 12.9). A `gh api` read that names a merge loads the merge reader, and gained a
+median of 0.14 seconds over 10 pairs (`gh api repos/<o>/<r>/pulls/7 --jq .mergeable`, 0.12 to 0.27);
+a graphql query gained 0.02, and a read naming none of them 0.002. The same pairs at a load average
+of 55 to 137 gained 2 to 6 milliseconds, 0.65 seconds, 0.05 and 0.04. A merge itself pays every
+merge gate's own reads, which the hooks already cost a typed one.
 
 Claude Code runs every matching hook in parallel ("All matching hooks run in parallel", the hooks
 reference), so a push waits for the SLOWEST gate, not for their sum, and the tool runs them together
