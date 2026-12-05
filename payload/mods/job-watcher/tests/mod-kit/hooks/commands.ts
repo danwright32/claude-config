@@ -1853,7 +1853,9 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
   // Why what it runs cannot be read (#3021, unreadOf), where nothing before it already said so.
   // `source` or `.` handed its own standard input as the script (#3496, SOURCE_UNREAD): the text
   // there, where it can be read, is run by the shell itself.
-  const sourced = (words[0] === 'source' || words[0] === '.') && STDIN_FILES.has(words[1] ?? '')
+  // `builtin source` runs source itself, so it is read past builtin, as unreadOf reads it.
+  const head = pastBuiltin(words)
+  const sourced = (words[head] === 'source' || words[head] === '.') && STDIN_FILES.has(words[head + 1] ?? '')
   const sourcedText = sourced && stdin && 'text' in stdin ? stdin.text : undefined
   const unread = feed.unread ?? unreadOf(words, { unexpanded, bare: splits, arithmetic: feed.arithmetic }) ?? feed.stops ?? (sourced && sourcedText === undefined ? SOURCE_UNREAD : undefined)
   out.push({

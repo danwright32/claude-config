@@ -38,7 +38,23 @@
 #   <!-- orchestrate-claim branch=<branch> host=<host>,session=<session> -->
 #   <!-- orchestrate-release branch=<branch> host=<host>,session=<session> -->
 # A claim with no release goes stale after CLAIM_STALE_HOURS (default 24) and stops blocking; it is
-# still printed. The open pull request and remote branch reads block whatever a claim's age.
+# still printed. The open pull request and remote branch reads block whatever a claim's age, and
+# each one held names how long ago its branch's last commit was, so an abandoned hold can be told
+# from a live one by whoever reads it. Nothing here takes a claim, a pull request or a branch over:
+# one that looks abandoned may be waiting on Dan's sign off.
+#
+# Telling a live claim from one left behind (claude-config#4040):
+#   - Renewal. claim run again by the session holding a live claim on that branch edits that claim's
+#     comment to add a line, and posts nothing new:
+#       <!-- orchestrate-renewed branch=<branch> host=<host>,session=<session> at=<epoch> -->
+#     The claim's age then counts from at= (this Mac's clock, as the age itself is), else from the
+#     comment's time. Every earlier version of this script reads a marker only when it is six words
+#     with the time, so it passes over this seven word line and keeps counting from the comment.
+#   - A claim from this Mac whose session the session registry (hooks/lib/session_registry.py, the
+#     one reading of its rule) says is gone is printed stale with the reason and does not block. The
+#     registry is this Mac's own and never synced, so a claim from the other Mac, or one recording no
+#     session, is judged by its age alone, and a registry that cannot vouch for itself turns nothing
+#     stale: the claim holds as before and the answer says the registry could not be read.
 #
 # Which session a claim belongs to (claude-config#3804). Until 2026-11-27 a claim was told from
 # another session's by the Mac and the branch name alone. Branch names are written from the issue's
@@ -120,6 +136,7 @@ AGAIN_SECONDS=600
 READBACK_WAIT="${CLAIM_READBACK_WAIT:-2}"
 READBACK_TRIES="${CLAIM_READBACK_TRIES:-3}"
 BRANCH_READER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/branch-issues.mjs"
+REGISTRY_READER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/session_registry.py"
 
 usage() {
   echo "usage: claim-issue.sh claim|check <owner/repo> <issue> <branch>" >&2
@@ -209,10 +226,15 @@ read_issue() { # fills $tmp/issue; returns non zero, with the reason in $tmp/iss
 
 # The claims on the issue, read out of its marker lines in the order GitHub shows them. Two kinds of
 # line come out:
-#   LIVE <epoch> <branch> <host> <session>   a claim no release has ended, stale or not, in the
+#   LIVE <epoch> <branch> <host> <session> <renewed>
+#                                            a claim no release has ended, stale or not, in the
 #                                            order of each claim's latest post, or of the post
-#                                            before it when the two are AGAIN_SECONDS or less apart
+#                                            before it when the two are AGAIN_SECONDS or less apart;
+#                                            <renewed> is its latest renewal's epoch, or "-"
 #   NAME <branch> <host> <session>           whose that branch name is (see "Whose a branch is")
+# A renewal line renews the live claim with the same branch, host and session, wherever it falls,
+# and a claim counts from the later of its post and its renewal, here and when judging whether a
+# later claim held the issue.
 # <session> is "-" for a claim posted before claims named their session. A claim is one branch, host
 # and session; a release ends the claim with the same three. A host word that is not a Mac's name
 # alone, or a Mac's name and ",session=" and 12 hex digits, is read whole as a Mac nobody here is.
@@ -223,6 +245,17 @@ read_issue() { # fills $tmp/issue; returns non zero, with the reason in $tmp/iss
 # awk, not a bash associative array, which the bash 3.2 macOS ships does not have.
 live_claims() {
   awk -v window="$((STALE_HOURS * 3600))" -v again="$AGAIN_SECONDS" '
+    function since(k) { return ((k in renewed) && renewed[k] > when[k]) ? renewed[k] : when[k] }
+    NF == 7 && $2 == "<!--" && $3 == "orchestrate-renewed" && $7 == "-->" &&
+      $1 ~ /^[0-9]+$/ && $6 ~ /^at=[0-9]+$/ &&
+      $4 ~ /^branch=/ && $5 ~ /^host=[^,]+,session=[0-9a-f]+$/ {
+      b = substr($4, 8); h = substr($5, 6)
+      if (length(h) - index(h, ",session=") - 8 != 12) next
+      s = substr(h, index(h, ",session=") + 9); h = substr(h, 1, index(h, ",session=") - 1)
+      key = b " " h " " s; at = substr($6, 4) + 0
+      if ((key in when) && (!(key in renewed) || at > renewed[key])) renewed[key] = at
+      next
+    }
     NF == 6 && $2 == "<!--" && $6 == "-->" &&
       $1 ~ /^[0-9]+$/ &&
       $4 ~ /^branch=/ && $5 ~ /^host=/ {
@@ -233,7 +266,7 @@ live_claims() {
       key = b " " h " " s
       if ($3 == "orchestrate-claim") {
         held = 1
-        for (k in when) if (k != key && $1 - when[k] <= window) held = 0
+        for (k in when) if (k != key && $1 - since(k) <= window) held = 0
         if (held) { if (!(b in name)) { m++; names[m] = b }; name[b] = h " " s }
         # A claim posted again over one its session judged over takes the place of this, its
         # latest post, never the place of the earlier one: another session that judged the same
@@ -260,52 +293,88 @@ live_claims() {
           if (ended == b " " h " " $1 && (b in name) && name[b] == h " -") name[b] = h " " s
           ended = ""
         }
-        delete when[key]
+        delete when[key]; delete renewed[key]
       }
     }
     END {
-      for (i = 1; i <= n; i++) { k = order[i]; if ((k in when) && pos[k] == i) print "LIVE", when[k], k }
+      for (i = 1; i <= n; i++) { k = order[i]; if ((k in when) && pos[k] == i) print "LIVE", when[k], k, ((k in renewed) ? renewed[k] : "-") }
       for (i = 1; i <= m; i++) print "NAME", names[i], name[names[i]]
     }
   ' "$tmp/issue"
 }
 
 # Prints nothing. Fills these globals from the claims: blocking (one line per claim that holds the
-# issue against this call), stale (one line per claim past the stale window, which does not block),
-# first_holder ("ours" or "other" for whoever holds the first live claim GitHub lists, "" for none),
-# takeover (the branch of each unreleased claim from this Mac with no session recorded, which this
-# session can take over if it is its own) and name_is_ours (yes when the branch name being claimed
-# is this session's, so a pull request or a remote branch under it is its own).
+# issue against this call), stale (one line per claim that does not block: past the stale window
+# counted from its renewal or else its post, or from this Mac with its session gone by the session
+# registry), first_holder ("ours" or "other" for whoever holds the first live claim GitHub lists, ""
+# for none), takeover (the branch of each unreleased claim from this Mac with no session recorded,
+# which this session can take over if it is its own), name_is_ours (yes when the branch name being
+# claimed is this session's, so a pull request or a remote branch under it is its own) and own_since
+# (when this session's live claim on the branch counts from, its renewal or else its post).
 blocking=()
 stale=()
 takeover=()
 first_holder=""
 name_is_ours=no
+own_since=""
+# Whether the session behind each other session's claim from this Mac is still open, read from the
+# session registry into $tmp/registry as "<short name> TAB open|gone|unknown TAB why". A reader that
+# fails leaves every one unknown, with its error as the why, so nothing turns stale on a failed read.
+read_registry() {
+  : >"$tmp/registry"
+  awk -v host="$host" -v me="$session" '$1 == "LIVE" && $4 == host && $5 != "-" && $5 != me { print $5 }' \
+    "$tmp/live" 2>/dev/null | sort -u >"$tmp/shorts"
+  [ -s "$tmp/shorts" ] || return 0
+  if ! python3 "$REGISTRY_READER" claims "$((now * 1000))" "$session_id" <"$tmp/shorts" >"$tmp/registry" 2>"$tmp/registry.err"; then
+    local why s
+    why="the session registry reader failed: $(tr '\n' ' ' <"$tmp/registry.err")"
+    : >"$tmp/registry"
+    while read -r s; do printf '%s\tunknown\t%s\n' "$s" "$why" >>"$tmp/registry"; done <"$tmp/shorts"
+  fi
+}
 # Returns non zero, with the reason in $tmp/live.err, when the claims could not be read out of the
 # issue: no claim seen is then not the same as no claim there (claude-config#3788).
 judge_claims() {
-  local kind t b h s who
-  blocking=(); stale=(); takeover=(); first_holder=""; name_is_ours=no
+  local kind t b h s r who since state why junk answer
+  blocking=(); stale=(); takeover=(); first_holder=""; name_is_ours=no; own_since=""
   live_claims >"$tmp/live" 2>"$tmp/live.err" || return 1
-  while read -r kind t b h s; do
+  read_registry
+  while read -r kind t b h s r; do
     if [ "$kind" = NAME ]; then # NAME <branch> <host> <session>, read here as t, b and h
       [ "$t" = "$branch" ] && [ "$b" = "$host" ] && [ "$h" = "$session" ] && name_is_ours=yes
       continue
     fi
     [ "$kind" = LIVE ] || continue
+    since="$t"
     who="$(mac_name "$h") claimed it at $(et_time "$t"), branch $b"
+    if [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -gt "$t" ]; then
+      since="$r"
+      who="$who, renewed at $(et_time "$r")"
+    fi
+    state=""
     if [ "$h" = "$host" ] && [ "$s" = - ]; then
       who="$who, with no session recorded"
       takeover+=("$b")
     elif [ "$h" = "$host" ] && [ "$s" != "$session" ]; then
       who="another session on $who"
+      answer="$(grep "^$s"$'\t' "$tmp/registry" 2>/dev/null)"
+      IFS=$'\t' read -r junk state why <<<"$answer"
+      case "$state" in open|gone|unknown) ;; *) state=unknown; why="the session registry reader gave no answer for it" ;; esac
     fi
-    if [ $((now - t)) -gt $((STALE_HOURS * 3600)) ]; then
-      stale+=("stale claim, older than $STALE_HOURS hours with no release, so not counted: $who")
+    if [ $((now - since)) -gt $((STALE_HOURS * 3600)) ]; then
+      stale+=("stale claim, older than $STALE_HOURS hours with no release or renewal, so not counted: $who")
       continue
+    fi
+    if [ "$state" = gone ]; then
+      stale+=("stale claim, its session has closed on this Mac ($why), so not counted: $who")
+      continue
+    fi
+    if [ "$state" = unknown ]; then
+      who="$who; whether its session is still open could not be read ($why), so it counts"
     fi
     if [ "$b" = "$branch" ] && [ "$h" = "$host" ] && [ "$s" = "$session" ]; then
       [ -n "$first_holder" ] || first_holder=ours
+      own_since="$since"
     elif [ "$h" = "$host" ] && [ "$s" = "$session" ]; then
       [ -n "$first_holder" ] || first_holder=other
       blocking+=("claim: this session's own claim, under another branch name, posted at $(et_time "$t"), branch $b: claim under that name, or release that claim first")
@@ -370,7 +439,7 @@ if [ "$mode" = release ] || [ "$mode" = takeover ]; then
   others=no
   name_held_by="" # whose the branch name is: "unnamed" (a claim from this Mac with no session), "ours", or neither
   live_claims >"$tmp/live" 2>"$tmp/live.err" || fail_read "the claims on the issue" "$tmp/live.err"
-  while read -r kind t b h s; do
+  while read -r kind t b h s renewal; do
     if [ "$kind" = NAME ]; then # NAME <branch> <host> <session>, read here as t, b and h
       if [ "$t" = "$branch" ] && [ "$b" = "$host" ]; then
         [ "$h" = - ] && name_held_by=unnamed
@@ -488,6 +557,29 @@ built_for() { # built_for <body>: does the body say its pull request is built fo
   shopt -u nocasematch
   return "$found"
 }
+# How long ago a branch's last commit was, said beside each pull request or branch that holds the
+# issue, so a reader can tell a hold left behind from one in hand. The hold stands either way, so a
+# read that fails says the time is unknown and changes nothing else. The commit's own time is read,
+# which is when it was made: a commit pushed long after it was made reads older than its push.
+ago() { # ago <seconds>
+  local s="$1" n unit
+  if [ "$s" -lt 60 ]; then echo "less than a minute ago"; return; fi
+  if [ "$s" -lt 5400 ]; then n=$((s / 60)); unit=minute
+  elif [ "$s" -lt 172800 ]; then n=$((s / 3600)); unit=hour
+  else n=$((s / 86400)); unit=day
+  fi
+  [ "$n" -eq 1 ] && echo "1 $unit ago" || echo "$n ${unit}s ago"
+}
+last_commit() { # last_commit <branch>: ", last commit <age>" for appending to a hold
+  local at why
+  if at="$(gh api "repos/$repo/branches/$1" --jq '.commit.commit.committer.date | fromdateiso8601' </dev/null 2>"$tmp/commit.err")" &&
+    [[ "$at" =~ ^[0-9]+$ ]]; then
+    if [ "$now" -ge "$at" ]; then echo ", last commit $(ago $((now - at)))"; else echo ", last commit just now"; fi
+  else
+    why="$(head -c 200 "$tmp/commit.err" | tr '\n' ' ')"
+    echo ", last commit time could not be read (${why:-gh gave no time})"
+  fi
+}
 # A pull request or a remote branch under the very name being claimed is this session's only when
 # its own claim accounts for it (name_is_ours, see "Whose a branch is" in the header). Then it is
 # said as a note. Otherwise it holds, whether or not the name carries the issue's number: a name
@@ -502,12 +594,12 @@ while IFS=$'\t' read -r n head title body; do
     if [ "$name_is_ours" = yes ]; then
       notes+=("$own_note: pull request #$n ($head)")
     else
-      blocking+=("pull request: #$n ($head) $title ($not_ours)")
+      blocking+=("pull request: #$n ($head) $title ($not_ours)$(last_commit "$head")")
     fi
     continue
   fi
   if names_it "$head" || [[ "$title" =~ $ref_re ]] || built_for "$body"; then
-    blocking+=("pull request: #$n ($head) $title")
+    blocking+=("pull request: #$n ($head) $title$(last_commit "$head")")
   elif [[ "$body" =~ $ref_re ]]; then
     notes+=("mentioned, not held: pull request #$n ($head) names #$issue without being built for it: $title")
   fi
@@ -518,11 +610,11 @@ while IFS= read -r b; do
     if [ "$name_is_ours" = yes ]; then
       notes+=("$own_note: remote branch $b")
     else
-      blocking+=("remote branch: $b ($not_ours)")
+      blocking+=("remote branch: $b ($not_ours)$(last_commit "$b")")
     fi
     continue
   fi
-  names_it "$b" && blocking+=("remote branch: $b")
+  names_it "$b" && blocking+=("remote branch: $b$(last_commit "$b")")
 done <"$tmp/branches"
 
 print_list() { local l; for l in "$@"; do echo "  $l"; done; }
@@ -549,8 +641,52 @@ if [ "${#blocking[@]}" -gt 0 ]; then
   exit 1
 fi
 
+# renew: edits this session's latest claim comment on the branch to carry a renewal line stamped now
+# (see "Telling a live claim from one left behind" in the header), replacing any earlier renewal, and
+# posts nothing. Returns non zero, with the reason in $tmp/renew.err, when the comment was not edited.
+renewed_marker="<!-- orchestrate-renewed branch=$branch host=$host,session=$session at=$now -->"
+renew() {
+  local id marker_json
+  marker_json="$(printf '%s' "$claim_marker" | jq -R . 2>"$tmp/renew.err")" || return 1
+  gh api --paginate "repos/$repo/issues/$issue/comments?per_page=100" \
+    --jq ".[] | select(.body | contains($marker_json)) | .id" >"$tmp/ids" 2>"$tmp/renew.err" || return 1
+  id="$(tail -n 1 "$tmp/ids")"
+  if ! [[ "$id" =~ ^[0-9]+$ ]]; then
+    echo "no comment carrying this session's claim on branch $branch was found" >"$tmp/renew.err"
+    return 1
+  fi
+  # A body edited on github.com comes back with CRLF line ends, which the issue read strips too.
+  gh api "repos/$repo/issues/comments/$id" --jq '.body | gsub("\r"; "")' >"$tmp/body" 2>"$tmp/renew.err" || return 1
+  # Never edit a comment that is not this session's claim, whatever the filter matched.
+  grep -q -x -F -- "$claim_marker" "$tmp/body" ||
+    { echo "comment $id does not carry this session's claim marker as a line of its own" >"$tmp/renew.err"; return 1; }
+  # The body less any earlier renewal and its trailing blank lines, then this renewal.
+  awk '!/^Renewed by the same session / && !/^<!-- orchestrate-renewed / { lines[++n] = $0 }
+    END { while (n > 0 && lines[n] == "") n--; for (i = 1; i <= n; i++) print lines[i] }' "$tmp/body" >"$tmp/renewed" 2>"$tmp/renew.err" || return 1
+  {
+    echo ""
+    echo "Renewed by the same session on $(mac_name "$host") at $(et_time "$now"): the claim counts from then and stops counting $STALE_HOURS hours later unless renewed or released."
+    echo ""
+    echo "$renewed_marker"
+  } >>"$tmp/renewed"
+  jq -Rs '{body: .}' "$tmp/renewed" >"$tmp/renewed.json" 2>"$tmp/renew.err" || return 1
+  gh api -X PATCH "repos/$repo/issues/comments/$id" --input "$tmp/renewed.json" --jq .body >"$tmp/stored" 2>"$tmp/renew.err" || return 1
+  # What GitHub answered is the comment as it now stands, so the renewal is only done if it is there.
+  grep -q -x -F -- "$renewed_marker" "$tmp/stored" ||
+    { echo "GitHub answered the edit with a comment that does not carry the renewal" >"$tmp/renew.err"; return 1; }
+}
+
 if [ "$first_holder" = ours ]; then
-  echo "ALREADY CLAIMED: $repo#$issue already carries this session's claim on branch $branch. Nothing posted."
+  if [ "$mode" = claim ]; then
+    if renew; then
+      echo "ALREADY CLAIMED: RENEWED: $repo#$issue carries this session's claim on branch $branch, which now counts from $(et_time "$now") and holds for $STALE_HOURS hours from then. The claim comment was edited; nothing new posted."
+    else
+      echo "ALREADY CLAIMED, NOT RENEWED: $repo#$issue carries this session's claim on branch $branch, but it could not be renewed, so it still counts from $(et_time "$own_since") and stops counting at $(et_time $((own_since + STALE_HOURS * 3600))). Nothing posted. Run claim again to renew it."
+      sed 's/^/  /' "$tmp/renew.err"
+    fi
+  else
+    echo "ALREADY CLAIMED: $repo#$issue already carries this session's claim on branch $branch. Nothing posted."
+  fi
   print_unheld
   exit 0
 fi
