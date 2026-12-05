@@ -938,7 +938,7 @@ async function removalJudged($: EngineInterface, callId: unknown, job: Standing,
 async function jobJudged($: EngineInterface, callId: unknown, job: Standing, main: string, pull: Pull): Promise<Hold[]> {
   const at = placedIn(job.subject, main) ?? { branch: null, shown: clip(job.subject) }
   const hold = (why: string, said: string, card: string, safe: string): Hold => ({ offer: job.offer, pr: pull.number, shown: at.shown, why, said, card, safe })
-  // The result holds its own copy of the promise, so only what the offer removes is lost with it.
+  // The result holds its own copy of the promise, so only the files the offer lists as deleted are lost with it.
   let stored: Awaited<ReturnType<typeof twoVersions>>
   let offerUnread: unknown
   try {

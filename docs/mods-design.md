@@ -9588,7 +9588,7 @@ edits as little as it can of anybody else's.
      in type. A function a stored offer reaches (`pickerOf`, `pickedBy`, `recommendedOf`) takes
      `AnyOffer`, the offer of every format the store can hold, which follows `Stored`. The
      compiler names each place that reads a field one format lacks, and each decides there what
-     an offer without it means: `linesOf` words no line for a list a version does not carry,
+     an offer without it means: `deletesLines` words no line for a list a version does not carry,
      and `listedBy` in `hooks/results.ts` gives a format 1 offer no list of paths.
   7. It adds the new module to the list in `tests/test-bigger-is-better-format-frozen.sh` with
      the digest of its text, with a file of offers as the new format wrote them beside
