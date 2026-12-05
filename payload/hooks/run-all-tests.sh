@@ -168,6 +168,17 @@ export HOOK_TESTS_RUNNING=1
 # that list sets it again with the other seams once the run's throwaway folder exists.
 . "$SELF_DIR/lib/suite-isolation.sh" || { echo "run-all-tests: refusing to run: lib/suite-isolation.sh is missing, so every suite would write into the real records." >&2; exit 1; }
 suite_isolation_no_claude
+# The one reading of whether a process is still there (pid-lock.sh's pid_running), with three answers:
+# running, gone, and could not tell, which is what kill -0 gives for a process this shell may not
+# signal, under a sandbox that refuses signals. Every look below takes could not tell as still
+# running: a lane is not freed, a recheck is held to its allowance, and a watcher marker is not
+# blamed on a suite. Refused rather than guessed without it, since a two answer reading is the fault.
+# shellcheck source=lib/pid-lock.sh
+if ! { . "$SELF_DIR/lib/pid-lock.sh" 2>/dev/null && command -v pid_running >/dev/null 2>&1; }; then
+  echo "run-all-tests: refusing to run: lib/pid-lock.sh is missing, so whether a suite is still running could not be read." >&2
+  exit 1
+fi
+pid_not_gone(){ pid_running "$1"; [ "$?" -ne 1 ]; }
 # No suite started from here writes bytecode beside what it imports, whatever was inherited: one
 # importing from lib/ beside test-work-names.sh failed that suite on an unrelated pull request
 # (claude-config#2751). Same list, same file, as a suite started on its own gets when it arms.
@@ -576,7 +587,7 @@ watch_marker_is_not_ours(){ # <marker path> -> 0 when something outside this run
   # without a trailing newline is exactly that, so the value is judged rather than the exit code.
   read -r pid < "$1" 2>/dev/null || true
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$pid" 2>/dev/null || return 1
+  pid_not_gone "$pid" || return 1
   p="$pid"
   while [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$hops" -lt 40 ]; do
     [ "$p" = "$$" ] && return 1
@@ -1948,13 +1959,13 @@ LIVECOPY
     # suite launching into a share that has just come free takes that share and the total in flight
     # stays put. bash 3.2 has no `wait -n`, so the lanes are polled; the sleep is short enough not
     # to matter beside a suite that takes seconds, and the loop can never spin free because it only
-    # continues once a pid has really gone.
+    # continues once a pid has really gone. A suite whose pid could not be tested keeps its lane.
     lane=0
     while [ "$lane" -eq 0 ]; do
       _l=1
       while [ "$_l" -le "$at_once" ]; do
         p="${lane_pid[$_l]:-}"
-        if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then lane="$_l"; break; fi
+        if [ -z "$p" ] || ! pid_not_gone "$p"; then lane="$_l"; break; fi
         _l=$(( _l + 1 ))
       done
       [ "$lane" -eq 0 ] && sleep 0.2
@@ -2501,10 +2512,10 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         if [ -n "$_fl_stop_at" ] && [ "$_fl_stop_at" -lt "$_fl_cut" ]; then
           _fl_cut="$_fl_stop_at"; _fl_by_deadline=1
         fi
-        while kill -0 "$_fl_pid" 2>/dev/null && [ "$SECONDS" -lt "$_fl_cut" ]; do
+        while pid_not_gone "$_fl_pid" && [ "$SECONDS" -lt "$_fl_cut" ]; do
           sleep "$FLAKE_RECHECK_POLL"
         done
-        if kill -0 "$_fl_pid" 2>/dev/null; then
+        if pid_not_gone "$_fl_pid"; then
           # It outlasted its deadline, so it is not a flake and it is not a clean failure either.
           # Said out loud rather than folded into the FAIL line, because a suite that hangs on the
           # second run is a different problem from one that fails on it (L11). And which deadline,
