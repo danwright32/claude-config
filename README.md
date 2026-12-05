@@ -4414,7 +4414,7 @@ How a process is tied to the agent that started it, measured on the personal Mac
   another agent's, or this conversation's own, and is passed over, as a marker made while no call
   of the agent's was running always was. The agent that did start it is asked at its own hand
   back. That reading is trusted only while some shell of the session recorded a command of the
-  agent's own (looked for in the agent's five latest calls): where none did, the match itself is
+  agent's own (looked for in the agent's latest calls, the reader's `TIE_CALLS` of them): where none did, the match itself is
   what failed, as it would if Claude Code changed how it starts a shell, and the process is said
   as one that could not be placed rather than passed over.
 
@@ -4459,9 +4459,9 @@ such groups (3 of them app helpers from login), and the whole hook took 100 to 1
 are read only once a group is tied to the session; with one process left and a 3.1 MB transcript
 it took 174 to 273 ms (3 runs). Since #4004 a tied group whose marker was made during one of the
 agent's calls also has the session's marker folder listed once (one stat per marker) and the
-markers made during the calls in question read (one longer than 256 KB is taken as holding no
-command), at most 100 of them for the check that some command of the agent's matches a shell at
-all. Listing
+markers made during the calls in question read (one longer than the reader's `MARK_BYTES` is taken as
+holding no command), and no more than `TIE_CALLS` times `TIE_MARKS` of them for the check that
+some command of the agent's matches a shell at all. Listing
 this session's own folder of 4,669 markers took 20 to 451 ms on 2026-12-05 (median 71 ms, 5
 runs, load average 546, the first run the slowest); reading the command out of one marker took
 0.5 to 0.8 ms.
