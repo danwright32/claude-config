@@ -76,6 +76,10 @@
 #   HOOK_TESTS_SLOT_WAIT      seconds the whole wait may last before refusing (unset: no bound;
 #                             claude-sync's pull sets it inside its own deadline, #2758)
 #   HOOK_TESTS_SLOT_HOLD      seconds a live holder keeps it before a waiter passes it over (2700)
+#   HOOK_TESTS_RESULTS        a folder where each suite's output, seconds and exit status are kept
+#                             the moment it ends, which outlives a stop (claude-sync's receive, #4432)
+#   HOOK_TESTS_BEGUN_FILE     a file written once the run holds the full suite slot, which the
+#                             receive starts its deadline from (#4432). Neither reaches a suite.
 #   HOOK_TESTS_SLOT_SAY_EVERY, HOOK_TESTS_SLOT_POLL   how often a wait says it is still waiting (60)
 #                             and looks (2); HOOK_TESTS_SLOT_NOW, HOOK_TESTS_SLOT_SLEEP, seams for tests
 #   CI                        "true" makes a suite refused its lock a FAIL rather than NOT RUN (#1083)
@@ -650,6 +654,71 @@ FLAKY_OUTPUT="${HOOK_TESTS_FLAKY_OUTPUT-${XDG_CACHE_HOME:-$HOME/.cache}/claude-c
 KEPT_OUTPUT_MAX_DAYS=30
 KEPT_OUTPUT_PER_LABEL=3
 KEPT_OUTPUT_MAX_KB=20480
+
+# Where each suite's result is kept the moment it ends, for a caller that may stop this run before
+# its report (claude-config#4432). claude-sync's receive sets it: it stops the run at its deadline,
+# and everything else a suite leaves is in WORK, which runner_cleanup removes on the way out, so a
+# stopped receive said nothing about any suite. Each result is the suite's output, seconds, load
+# and exit status, as WORK holds them, under results_name, the exit status written last, so a suite
+# killed mid write has no exit status there and reads as not finished. `suites` lists every suite
+# this run found, so a reader can name the ones that did not finish.
+#
+# And the moment the run has this Mac's full suite slot, written to HOOK_TESTS_BEGUN_FILE, which
+# claude-sync starts its deadline from, so the wait for the slot no longer comes out of the suite's
+# own time (#4432).
+#
+# Read into this run's own variables and taken out of the environment at once: a suite that starts
+# a runner over a fixture would otherwise empty and refill the receive's results with its fixture's.
+RESULTS="${HOOK_TESTS_RESULTS:-}"
+BEGUN_FILE="${HOOK_TESTS_BEGUN_FILE:-}"
+unset HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE
+
+# A result's file name: the suite's path inside the folder above this script, which is the
+# installed config for a receive, or its whole path when it is outside it, encoded as suite_key
+# encodes, so two paths never share a name.
+results_name(){   # results_name <suite path> -> the name, with no extension
+  _rn="$1"
+  case "$_rn" in /*) ;; *) _rn="$PWD/$_rn" ;; esac
+  case "$_rn" in "${SELF_DIR%/*}"/*) _rn="${_rn#"${SELF_DIR%/*}"/}" ;; esac
+  printf '%s' "$_rn" | sed 's/%/%25/g; s#/#%2F#g'
+}
+
+# Starts the results of a run that now holds the slot: what an earlier run left is removed and the
+# list of this run's suites written. Said, never silent, when the folder cannot be used, and the run
+# then keeps nothing there rather than half of it.
+results_begin(){
+  [ -n "$RESULTS" ] || return 0
+  if ! mkdir -p "$RESULTS" 2>/dev/null; then
+    echo "run-all-tests: could not create $RESULTS, so no suite's result is kept as it ends and a stopped run will say nothing about any suite." >&2
+    RESULTS=""
+    return 0
+  fi
+  find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.out' -o -name '*.sec' -o -name '*.load' -o -name '*.rc' -o -name '.keeping.*' -o -name suites \) -exec rm -f {} + 2>/dev/null
+  _rb_tmp="$RESULTS/.keeping.suites.$$"
+  : > "$_rb_tmp" 2>/dev/null || { echo "run-all-tests: could not write in $RESULTS, so no suite's result is kept as it ends." >&2; RESULTS=""; return 0; }
+  for _rb_s in ${suites[@]+"${suites[@]}"}; do
+    printf '%s\t%s\n' "$(results_name "$_rb_s")" "${_rb_s##*/}" >> "$_rb_tmp"
+  done
+  mv -f "$_rb_tmp" "$RESULTS/suites"
+}
+
+# Keeps one finished suite's result, from WORK, each file written beside its place and renamed
+# over it, the exit status last.
+results_keep(){   # results_keep <index> <suite path>
+  [ -n "$RESULTS" ] || return 0
+  local _rk_n _rk_e
+  _rk_n="$(results_name "$2")"
+  for _rk_e in out sec load rc; do
+    if [ -f "$WORK/$1.$_rk_e" ] && cp "$WORK/$1.$_rk_e" "$RESULTS/.keeping.$_rk_n.$_rk_e" 2>/dev/null \
+       && mv -f "$RESULTS/.keeping.$_rk_n.$_rk_e" "$RESULTS/$_rk_n.$_rk_e" 2>/dev/null; then
+      :
+    else
+      rm -f "$RESULTS/.keeping.$_rk_n.$_rk_e" 2>/dev/null
+      echo "run-all-tests: the $_rk_e of ${2##*/} could not be kept in $RESULTS, so it reads there as not finished." >&2
+      return 0
+    fi
+  done
+}
 
 # A record is keyed on the suite's path WITHIN the repo, so the same suite is recognised in a
 # worktree, in a second clone, and on the other Mac. A suite that is not under the repo has no such
@@ -1384,6 +1453,10 @@ if [ "$_take_slot" = 1 ]; then
     [ "$_slot_rc" -eq 0 ] || exit "$_slot_rc"
   fi
 fi
+# Only once the slot is held, so a second whole run queued behind this one never empties the
+# results of the run ahead of it.
+results_begin
+[ -z "$BEGUN_FILE" ] || : > "$BEGUN_FILE" 2>/dev/null || echo "run-all-tests: could not write $BEGUN_FILE, so the run that started this one cannot tell when the suites began." >&2
 if [ "$ran" -gt 0 ]; then
   # The share each suite may take. Worked out HERE, because it depends on how many suites there
   # actually are: naming one directory holding one suite gives that suite the whole machine, which
@@ -1921,6 +1994,7 @@ LIVECOPY
       # its output is judged below, by which time the moment has passed (claude-config#1083).
       load_average_one_minute > "$WORK/$idx.load" 2>/dev/null
       printf '%s' "$_src" > "$WORK/$idx.rc"
+      results_keep "$idx" "$suite"
       # Its place in the order suites finished, taken by creating done.<n>: mkdir either makes the
       # folder or fails because another suite just did, so two suites finishing at once never print
       # the same count. It starts from how many are taken already, so it is normally one mkdir, and
