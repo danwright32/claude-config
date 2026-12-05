@@ -13,9 +13,9 @@
 // pick in the repository the command runs in. Any other merge is passed on with no lookup ahead
 // of it. For a held job GitHub is asked once, with its own time limit: no result, a short or
 // unjudged result Dan has not answered, his choice to keep going, and a file the pull request
-// deletes that the picked version did not name under what it removes each hold the merge. A
-// lookup that fails, a command that cannot be read and the guard's own failure pass the merge and
-// say so to Dan.
+// deletes whose exact path the picked version did not list each hold the merge. A lookup that
+// fails, a command that cannot be read and the guard's own failure pass the merge and say so to
+// Dan.
 //
 // Once a merge has returned unrefused, the size of its pull request is written to the events file
 // beside the size the picked version stated, for every job with an offer on record, a released one
@@ -35,7 +35,7 @@ import { cutCall, cutOwn } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick, type TwoVersions } from './offer-format-1.ts'
+import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-2.ts'
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
 import { OFFER_FIRST, callFor, owe, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
@@ -433,17 +433,27 @@ const resultQuestion = (r: Result, askedWhat: string | undefined): Worded => {
 // The words for the deleted files of one question, which differ for one file and for several.
 const fileWords = (count: number) => (count === 1 ? { noun: 'file', go: 'The file goes', them: 'it', these: 'this file' } : { noun: 'files', go: 'The files go', them: 'them', these: 'these files' })
 
-const removalQuestion = (shown: string, pr: number, files: readonly string[], removes: readonly string[]): Worded => {
+/**
+ * What the picked version lists for a deleted file to be matched against: the paths of the files
+ * it deletes, or no list at all (`paths` undefined) where its offer is of a format that holds
+ * none, beside the sentences of what it removes and the format its offer was stored under.
+ */
+type Listed = { format: number; paths: readonly string[] | undefined; said: readonly string[] }
+
+// Why every deleted file is asked about under an offer whose format holds no list of paths, said
+// of the version Dan picked.
+const NO_PATHS = 'was offered before an offer listed the files it deletes by path'
+
+const removalQuestion = (shown: string, pr: number, files: readonly string[], listed: Listed): Worded => {
   const w = fileWords(files.length)
+  const count = many(files.length, 'file')
+  const [first, lists] =
+    listed.paths === undefined
+      ? [`Pull request #${pr} for ${shown} deletes ${count}. The bigger version ${NO_PATHS}, so each is asked about:`,`It said it removes: ${listed.said.length ? some(listed.said.map(x => quoted(x, QUOTED_TIGHT))) : 'nothing'}.`]
+      : [`Pull request #${pr} for ${shown} deletes ${count} the bigger version did not list among the files it deletes:`, listed.paths.length ? `It lists: ${some(listed.paths.map(showable))}.` : 'It lists no file.']
   return {
     about: `what pull request #${pr} deletes for ${shown}`,
-    lines: [
-      `Pull request #${pr} for ${shown} deletes ${many(files.length, 'file')} the bigger version did not list under what it removes:`,
-      ...files.slice(0, FILES_SAID).map(showable),
-      ...(files.length > FILES_SAID ? [`and ${files.length - FILES_SAID} more`] : []),
-      `It lists: ${removes.length ? some(removes.map(x => quoted(x, QUOTED_TIGHT))) : 'nothing'}.`,
-      `Allow the deletion, or keep the ${w.noun}?`,
-    ],
+    lines: [first, ...files.slice(0, FILES_SAID).map(showable), ...(files.length > FILES_SAID ? [`and ${files.length - FILES_SAID} more`] : []), lists, `Allow the deletion, or keep the ${w.noun}?`],
     header: 'Removal',
     options: [
       { chose: 'delete', label: 'Allow the deletion', description: `${w.go} as the pull request has it. The merge is no longer held for ${w.them}.`, tells: `the guard no longer holds the merge for ${w.these}.` },
@@ -576,10 +586,20 @@ async function passesKept($: EngineInterface, keys: readonly string[]): Promise<
   return { passes, unread }
 }
 
+type TwoOf<F> = F extends Stored ? F & { offer: Extract<F['offer'], { bigger: unknown }> } : never
+/** A stored offer of two versions, of whichever format wrote it, each format's fields kept apart. */
+type StoredTwo = TwoOf<Stored>
 // The offer a job was built under, where the store still holds it as one of two versions.
-async function twoVersions($: EngineInterface, offer: string): Promise<(Stored & { offer: TwoVersions }) | undefined> {
+async function twoVersions($: EngineInterface, offer: string): Promise<StoredTwo | undefined> {
   const s = await storedOffer($, offer)
-  return s !== undefined && 'bigger' in s.offer ? (s as Stored & { offer: TwoVersions }) : undefined
+  return s !== undefined && 'bigger' in s.offer ? (s as StoredTwo) : undefined
+}
+
+// A sentence of what a version removes names no file, so the one format whose offers hold only
+// those sentences lists none.
+const listedBy = (s: StoredTwo): Listed => {
+  const said = s.offer.bigger.removes
+  return s.v === 1 ? { format: s.v, paths: undefined, said } : { format: s.v, paths: s.offer.bigger.removesPaths, said }
 }
 
 // What Dan chose on the questions a result holds, read from the questions and kept on the result:
@@ -850,18 +870,15 @@ type Hold = { offer: string; pr: number; shown: string; why: string; said: strin
 const ASK = 'Ask him now with AskUserQuestion and exactly this input:'
 const SAFE_ASK = 'The session asks you the question, then sends the same merge again.'
 
-// Whether a deleted file is named under what the picked version removes: by its path, or by its own name.
-const listedUnder = (file: string, removes: readonly string[]): boolean => {
-  const path = file.toLowerCase()
-  const name = path.split('/').pop() ?? path
-  return removes.some(x => x.toLowerCase().includes(path) || x.toLowerCase().includes(name))
-}
+// Whether the picked version lists a deleted file: its path, whole and to the character, is one
+// of the paths listed. A file of the same name elsewhere is another file, and no list is no file.
+const listedUnder = (file: string, listed: Listed): boolean => listed.paths !== undefined && listed.paths.includes(file)
 const sameFiles = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n')
 
-// The files a pull request deletes that the picked version did not name, and Dan did not allow.
-async function removalJudged($: EngineInterface, callId: unknown, job: Standing, at: { branch: string | null; shown: string }, main: string, pull: Pull, r: Result, removes: readonly string[]): Promise<Hold[]> {
+// The files a pull request deletes that the picked version did not list, and Dan did not allow.
+async function removalJudged($: EngineInterface, callId: unknown, job: Standing, at: { branch: string | null; shown: string }, main: string, pull: Pull, r: Result, listed: Listed): Promise<Hold[]> {
   const unlisted = pull.files
-    .filter(f => f.deleted && !listedUnder(f.path, removes) && !(r.allowed ?? []).includes(f.path))
+    .filter(f => f.deleted && !listedUnder(f.path, listed) && !(r.allowed ?? []).includes(f.path))
     .map(f => f.path)
     .slice(0, FILES_KEPT)
   const was = r.removal
@@ -890,33 +907,36 @@ async function removalJudged($: EngineInterface, callId: unknown, job: Standing,
     ]
   let q = was !== undefined && same ? await questionAt($, was.question) : undefined
   if (q === undefined || q.answer !== undefined) {
-    const made = await owe($, { id: idOf(callId), subject: job.subject, main, branch: at.branch, lasting: job.lasting, shown: at.shown, offer: job.offer, worded: removalQuestion(at.shown, pull.number, unlisted, removes) })
+    const made = await owe($, { id: idOf(callId), subject: job.subject, main, branch: at.branch, lasting: job.lasting, shown: at.shown, offer: job.offer, worded: removalQuestion(at.shown, pull.number, unlisted, listed) })
     q = made
     await changedResult($, r.offer, x => ({ ...x, removal: { question: made.id, pr: pull.number, files: unlisted } }))
     await logged(
       $,
       DECISIONS,
       'removed',
-      { offer: job.offer, pr: pull.number, count: unlisted.length, files: unlisted.slice(0, FILES_SAID), listed: removes, subject: job.subject, owed: made.id },
+      { offer: job.offer, pr: pull.number, count: unlisted.length, files: unlisted.slice(0, FILES_SAID), listed: listed.paths ?? [], offerFormat: listed.format, subject: job.subject, owed: made.id },
       'write the decisions line for a deletion the picked version did not list',
       `the question stands in the guard's store and is missing from ${DECISIONS}`,
     )
   }
-  return [
-    hold(
-      'removal-unanswered',
-      `It deletes ${count} the picked version did not list under what it removes (${filesSaid(unlisted)}), and Dan has not answered. ${ASK}\n${callFor(q)}\n`,
-      `it deletes ${count} the bigger version for ${at.shown} did not list under what it removes, and you have not answered.`,
-      SAFE_ASK,
-    ),
-  ]
+  const [said, card] =
+    listed.paths === undefined
+      ? [
+          `It deletes ${count} (${filesSaid(unlisted)}). The picked version ${NO_PATHS}, so each is asked about, and Dan has not answered.`,
+          `it deletes ${count} for ${at.shown}. The bigger version ${NO_PATHS}, so each is asked about, and you have not answered.`,
+        ]
+      : [
+          `It deletes ${count} the picked version did not list among the files it deletes (${filesSaid(unlisted)}), and Dan has not answered.`,
+          `it deletes ${count} the bigger version for ${at.shown} did not list among the files it deletes, and you have not answered.`,
+        ]
+  return [hold('removal-unanswered', `${said} ${ASK}\n${callFor(q)}\n`, card, SAFE_ASK)]
 }
 
 // One job under a bigger pick, judged for the merge of its pull request: every reason to hold it.
 async function jobJudged($: EngineInterface, callId: unknown, job: Standing, main: string, pull: Pull): Promise<Hold[]> {
   const at = placedIn(job.subject, main) ?? { branch: null, shown: clip(job.subject) }
   const hold = (why: string, said: string, card: string, safe: string): Hold => ({ offer: job.offer, pr: pull.number, shown: at.shown, why, said, card, safe })
-  // The result holds its own copy of the promise, so only what the offer removes is lost with it.
+  // The result holds its own copy of the promise, so only the files the offer lists as deleted are lost with it.
   let stored: Awaited<ReturnType<typeof twoVersions>>
   let offerUnread: unknown
   try {
@@ -967,10 +987,10 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   }
   if (stored === undefined) {
     // With no list to read, a deleted file cannot be said to be missing from it.
-    if (pull.files.some(f => f.deleted)) await fault($, `read what offer ${job.offer} lists under what it removes`, `the files pull request ${pull.number} deletes were not checked against it`, offerUnread)
+    if (pull.files.some(f => f.deleted)) await fault($, `read the files offer ${job.offer} lists among those it deletes`, `the files pull request ${pull.number} deletes were not checked against it`, offerUnread)
     return holds
   }
-  holds.push(...(await removalJudged($, callId, job, at, main, pull, r, stored.offer.bigger.removes)))
+  holds.push(...(await removalJudged($, callId, job, at, main, pull, r, listedBy(stored))))
   return holds
 }
 
@@ -1023,7 +1043,7 @@ async function mergeHeld($: EngineInterface, callId: unknown, gh: MergeCommand, 
     await fault(
       $,
       `read every file of pull request ${pull.number} before its merge`,
-      'a deletion among the rest was not checked against what the picked version removes',
+      'a deletion among the rest was not checked against the files the picked version lists as deleted',
       new Error(`gh listed ${pull.files.length} of its ${pull.changedFiles} files`),
     )
   const holds: Hold[] = []
