@@ -29,7 +29,8 @@
 #
 # The reader is loaded only for a call that both filters send on: the first filter every merge gate
 # asks (mfw_may_merge), and mg__gh_could_merge, which is about gh's own arguments. Every other gh
-# call costs those two filters and nothing more, which is what keeps it fast.
+# call costs writing the call as text (mg_gh_text, which reads the names of the exported
+# variables) and those two filters, which is what keeps it fast.
 
 _MG_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MG_LIB" != "${BASH_SOURCE[0]}" ] || _MG_LIB=.
 # shellcheck source=merge-first-words.sh

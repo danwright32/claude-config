@@ -332,6 +332,16 @@ done
 
 echo "gh-merge-gates: the rule for which hooks are merge gates is written once (#4485)"
 
+# A suite that lists the gates through the harness loops over the list, so a library that did not
+# load must fail the suite: an empty list would ask every row of no gate and pass.
+mkdir -p "$WORK/nolib/hooks"
+cp -R "$HOOK_DIR/lib" "$WORK/nolib/hooks/lib"
+rm -f "$WORK/nolib/hooks/lib/merge-gates.sh"
+printf '%s "%s" && mpr_gates; echo "failed=$failed gates=[$merge_gates]"\n' . "$WORK/nolib/hooks/lib/merge-push-route-harness.sh" > "$WORK/nolib/lists-gates.sh"
+out="$(HOOK_DIR="$WORK/nolib/hooks" bash "$WORK/nolib/lists-gates.sh" 2>&1)"
+if holds "$out" "lib/merge-gates.sh did not load" && holds "$out" "gates=[]" && ! holds "$out" "failed=0"; then pass
+else fail "with lib/merge-gates.sh gone the harness did not fail the suite that lists the gates through it: $out"; fi
+
 # The rule is a grep of a hook's file for the reader's two names. A second copy of it lists the
 # gates its own way, and a gate one listing knows and another does not is a gate one route skips.
 # The folders read are this suite's own and, in the repository, the suites and tools beside it.

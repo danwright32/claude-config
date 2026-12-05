@@ -1939,10 +1939,10 @@ whether `merge` or `api` is an argument of its own, since gh takes a command's n
 argument. A gate that ran out of its own time decided nothing, so the guard asks it again (4 asks
 in all, 30 seconds apart, both settings), as the helper does (#2558): asked once, under a heavy
 load the helper's merge would be refused by the guard on a gate the helper had just been allowed
-by. The helper keeps its own loop and its own named gates. Each gate has a place in its run (the
-review gate is handed another command, four are asked before the wait, each has its own stop
-sentence), and the helper may not source what loads the reader (#3772), so the two share the gate
-files and the listing its suite holds it to, and not the asking code. What no guard on PATH can see (gh by its full path, curl to the merge
+by. The helper keeps its own loop and its own named gates. Each gate has its own place in the
+helper's run and its own stop sentence, and the helper may not source what loads the reader
+(#3772), so the two share the gate files and the listing its suite holds it to, and not the asking
+code. What no guard on PATH can see (gh by its full path, curl to the merge
 API inside a program, a session elsewhere) is GitHub's to refuse, through a ruleset on main
 requiring the `suite` check (`tools/main-requires-ci.sh`). That rule also refuses a commit pushed
 straight to main, which is how `claude-sync` publishes (46 of the 348 commits on main in the two

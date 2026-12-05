@@ -460,12 +460,18 @@ as_merge() { refused "$1" && { holds "$1" "the default branch" || holds "$1" "de
 
 # Listed from the hooks block, never by hand (L96): every hook on Bash that asks the reader whether
 # the command merges. The list is lib/merge-gates.sh's, the one the guard on gh asks the gates
-# from, so a suite here and that guard cannot come to hold different gates.
+# from, so a suite here and that guard cannot come to hold different gates. A library that did not
+# load leaves the list empty, and a suite looping over an empty list asks its rows of no gate, so
+# that is a failure here and not left to each suite's own control.
 . "$MPR_LIB/settings-file.sh"
-# shellcheck source=lib/merge-gates.sh
-. "$MPR_LIB/merge-gates.sh"
 SETTINGS_FILE="$(hook_settings_file "$HOOK_DIR/..")"
-merge_gates="$(mg_gate_files "$SETTINGS_FILE" "$HOOK_DIR")"
+merge_gates=""
+# shellcheck source=lib/merge-gates.sh
+if { . "$MPR_LIB/merge-gates.sh" 2>/dev/null && declare -F mg_gate_files >/dev/null; }; then
+  merge_gates="$(mg_gate_files "$SETTINGS_FILE" "$HOOK_DIR")"
+else
+  fail "lib/merge-gates.sh did not load, so no merge gate is listed and every row asked of each gate was asked of none"
+fi
 }
 
 # What the suites of a word only zsh reads in front of a command ask with, moved unchanged from
