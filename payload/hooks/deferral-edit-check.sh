@@ -19,6 +19,11 @@
 # whose fixtures are made of the phrases; that exemption is the detector's (is_exempt), so both
 # hooks agree on it (L41).
 #
+# Says nothing about a file nothing will ever push (never_pushed, below): a memory note, or a draft
+# in a folder that is no repository. An issue number beside the line means nothing there, and no
+# push exists for check-deferrals.sh to gate. That quiet is this hook's alone and is no part of
+# is_exempt, so what the push gate refuses is unchanged.
+#
 # The measurement behind the phrase list (Slate main, 2026-09-18, 1,681 files) is recorded in the
 # header of check-deferrals.sh, once, rather than copied here.
 #
@@ -68,6 +73,55 @@ case "${BASH_SOURCE[0]}" in */*) _ps_dir="${BASH_SOURCE[0]%/*}" ;; *) _ps_dir=. 
 
 findings="$(printf '%s' "$payload" | python3 "$DETECTOR" --edit-payload 2>/dev/null)" || exit 0
 [ -n "$findings" ] || exit 0
+
+# True only when nothing will ever push the file: it sits in no git work tree, and in no part of an
+# installed config that claude-sync sends from, whose push never passes check-deferrals.sh. Every
+# question that cannot be answered counts as a no, so the edit is judged.
+#
+# An installed config is the folder this hook runs from, and the user's own ~/.claude. Inside one,
+# a file at its top and everything under a tree the sync mirrors (SYNCED_TREES) counts as sent.
+# That is more than the sync carries, which leaves some skills entries behind and takes only the
+# top level files CLAUDE.md imports; the larger set keeps this check on a file the sync might send.
+#
+# Runs in a subshell, for nocasematch: a path can name a folder in another case than the disk holds
+# it in, and the physical path keeps the case as written.
+never_pushed() (   # $1 = the path the edit named
+  path="$1"
+  shopt -s nocasematch
+  case "$path" in /*) ;; *) return 1 ;; esac
+  # A file that is a link is written wherever the link leads.
+  [ ! -L "$path" ] || return 1
+  dir="${path%/*}"
+  while [ -n "$dir" ] && [ ! -d "$dir" ]; do dir="${dir%/*}"; done
+  physdir="$(cd "${dir:-/}" 2>/dev/null && pwd -P)" || return 1
+  [ -n "$physdir" ] || return 1
+  rest="${path#"$dir"}"
+  phys="${physdir%/}/${rest#/}"
+  case "$phys" in */../*|*/./*) return 1 ;; esac
+
+  SYNCED_TREES=()
+  # shellcheck source=payload/hooks/lib/synced-trees.sh
+  # A list that did not load names no tree, and the line after it reads that as not known.
+  . "$HOOK_DIR/lib/synced-trees.sh" 2>/dev/null || true
+  [ "${#SYNCED_TREES[@]}" -gt 0 ] || return 1
+  for root in "$HOOK_DIR/.." "${HOME:-}/.claude"; do
+    root="$(cd "$root" 2>/dev/null && pwd -P)" || continue
+    case "$phys" in "$root"/*) ;; *) continue ;; esac
+    rest="${phys:${#root}+1}"
+    case "$rest" in */*) ;; *) return 1 ;; esac
+    for tree in "${SYNCED_TREES[@]}"; do
+      case "${rest%%/*}" in "$tree") return 1 ;; esac
+    done
+  done
+
+  # git exits 128 for every fatal error, so its words decide, read in the one language matched.
+  out="$(LC_ALL=C git -C "$physdir" rev-parse --is-inside-work-tree 2>&1)"; rc=$?
+  [ "$rc" -eq 128 ] || return 1
+  case "$out" in *"not a git repository (or any of the parent directories)"*) return 0 ;; esac
+  return 1
+)
+edited="$(printf '%s' "$payload" | python3 "$DETECTOR" --edit-path 2>/dev/null)" || edited=""
+if [ -n "$edited" ] && never_pushed "$edited"; then exit 0; fi
 
 fragment=0
 case "$findings" in *":new text line "*) fragment=1 ;; esac
