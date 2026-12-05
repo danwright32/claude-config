@@ -388,6 +388,7 @@ and settles its own surfaces in rounds of its own before it is built.
 | The note to the session that was working first | Claude Code's standard incoming message from that session (collision round 1, over a grey card), plus a toast: "Another session wanted app.ts; it was moved to a worktree." |
 | A record that cannot be read | Stop, naming the file and how to clear it (picker) |
 | A judgment that cannot be had | Stop, as specced (picker) |
+| A call the guard cannot place, where an open record holds the file or sits in the checkout (#4383, built 2026-12-04) | Stop, said as the guard's own failure, naming no session ("Whose call it is" below) |
 | The note cannot be delivered (2026-10-04, picker) | Tried once more; if that fails too, the card gets a dim line under the safe way, "The other session could not be told: <reason>.", which Claude also reads. The block stands either way. |
 
 A read left unanswered is asked once more (#3673, built 2026-11-26). Claude Code cuts a call to
@@ -414,6 +415,33 @@ Claude Code's folder for the session's starting directory, else by its session i
 file exists. The start hook that was meant to hand over its path never reaches a mod. The judge is
 told which of three things was missing: no transcript found, one that could not be read, or no
 request in it.
+
+Whose call it is (#4383, built 2026-12-04). The guard took "another session" to be every open
+record whose id differs from the registry's `selfId`. A registry module that has not finished
+starting (a fresh load, standing rule 6) answers `selfId` null while this session's own record
+still reads open for up to five minutes, and one whose start failed answers null for good. Every
+record then differed, this session's own included, so a builder's edit was refused as colliding
+with its own parent session, which was named as the other session and could not be told.
+Reproduced in the harness: with `selfId` null the judge was told "Other session me". So the guard
+now asks two sources for whose call it is: the registry's `selfId`, and Claude Code's own
+`$.session.id()`, which gives a subagent's call its parent's id (measured against the real engine
+by `tests/test-session-id-agreement.sh`, #1575). A record under either id is this session's own
+and is never judged, put to the judge or sent a message. A record under any other id is judged
+exactly as before, so no real collision is let through. Where neither source answers:
+
+- an open record holds the file, or sits in the checkout a command acts on: the call is stopped
+  in the guard's own words, "The collision guard could not tell which session this call belongs
+  to (...)", saying why and what the record holds, naming no session, asking no judge and telling
+  no session, since the record may be this session's own;
+- no open record does: the call runs, as there is nobody for it to collide with.
+
+That the first case stops rather than runs with a log line is the answer the build was given to
+the issue's open question ("Refuse and say it could not tell"), chosen by the session that
+dispatched it while Dan was away and not picked by him; the pull request records it for him to
+reverse. Not covered here: the registry still answers null in those two states, so its
+`noteEdit` drops the edit of a call the guard let through, and the other mods that read
+`selfId` are as they were. Making the registry itself never answer null is the bigger version
+of #4383, left as Dan's question.
 
 ### Files changed by shell command (#654), decided 2026-10-04
 
