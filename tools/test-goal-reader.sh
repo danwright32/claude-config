@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # mod-kit's reader of a session's /goal (the perl payload/mods/mod-kit/hooks/goal.ts runs), run for
-# real on transcripts in the shape Claude Code writes, for what claude-config#4381 changed: the reader
-# walks back from the file's end and stops at the newest record that decides the goal, rather than
-# searching the whole file, which took over 5 seconds on a 144 MB transcript at a load of 100
-# (measured 2026-12-03). The mod's own tests hand goalIn the reader's output and never run it.
+# real on transcripts in the shape Claude Code writes (#4381): the reader walks back from the file's
+# end, reads only as far as the newest record that decides the goal, and gives the same answer as
+# reading the whole file. The mod's own tests hand goalIn the reader's output and never run it.
 #
 # Every record here is made up, in the goal_status shape goal.ts's header describes. Each case
 # prints what the reader read (how many bytes, where it stopped) beside what goalIn makes of the
@@ -27,6 +26,12 @@ check(){ if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); ech
 has(){ case " $2 " in *" $3 "*) check "$1" ok ;; *) check "$1" "wanted: $3 / got: $2" ;; esac; }
 W="$(mktemp -d "${TMPDIR:-/tmp}/goal-reader.XXXXXX")" || exit 1
 trap 'rm -rf "$W"' EXIT
+# The cases run goal.ts itself, so a node that cannot run a TypeScript file measures nothing here.
+printf 'const n: number = 1\nconsole.log(n)\n' > "$W/probe.ts"
+if [ "$(node "$W/probe.ts" 2>/dev/null)" != 1 ]; then
+  echo "SUITE-UNMEASURED this node ($(node --version 2>/dev/null)) cannot run a TypeScript file, so the reader could not be run"
+  exit 0
+fi
 MIB=1048576
 
 # Makes a transcript: each argument after the path is one piece, written in order.
