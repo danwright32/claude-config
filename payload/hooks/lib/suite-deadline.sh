@@ -289,14 +289,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
       while _suite_deadline_not_gone "$target" && [ "$(date +%s)" -lt "$grace_until" ]; do sleep "$poll"; done
       exit 0
     fi
-    # Kept only when the suite was still alive AFTER the table was read. A table read just after it
+    # Kept only when the suite was not gone AFTER the table was read (could not tell counts as not
+    # gone, so a suite this shell may not signal still has its children remembered). A table read just after it
     # died shows its children already handed to init, so it has no descendants at all, and taking
     # that as the snapshot left the sweep below nothing to kill: seen as an intermittent failure of
     # the suite's own check before this was added (L203).
     # Its time taken BEFORE the read, so every process in it was running at least that long ago.
     seen_at="$(date +%s)"
     seen="$(table | descendants "$target")"
-    pid_running "$target" && { known="$seen"; known_at="$seen_at"; }
+    _suite_deadline_not_gone "$target" && { known="$seen"; known_at="$seen_at"; }
     # What it has seen, beside the pidfile, so a test can wait until the watchdog knows a child
     # rather than guessing how long that takes (L290).
     [ -n "$pidfile" ] && printf '%s\n' "$known" > "$pidfile.seen"

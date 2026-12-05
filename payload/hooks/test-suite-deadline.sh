@@ -477,6 +477,35 @@ stop_and_check between TERM \
 # KILL while blocked on the child, which no handler of the suite's own could ever answer.
 stop_and_check blocked KILL "out=\"\$(bash '$HOLDER' '$TMPROOT/blocked.child')\"" 137
 
+# The same TERM, with the watchdog's kill -0 of the suite refused while it lives (claude-config#4163):
+# the watchdog still remembers what the suite started, and takes it once the suite has gone. The
+# suite exports a stand in like the deadline case's, refusing kill -0 of its own pid.
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'echo "$$" > %q\n' "$TMPROOT/rterm.pid"
+  printf 'kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat %q 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }\n' "$TMPROOT/rterm.pid"
+  printf 'export -f kill\n'
+  printf '. %q\n' "$LIB"
+  printf 'suite_deadline_arm 60 || exit $?\n'
+  printf 'bash %q %q & while :; do sleep 0.2; done\n' "$HOLDER" "$TMPROOT/rterm.child"
+} > "$TMPROOT/rterm.sh"
+SUITE_WALL_TIMEOUT="$HANG_S" SUITE_WALL_POLL=0.05 SUITE_WALL_PIDFILE="$TMPROOT/rterm.wd" \
+  bash "$TMPROOT/rterm.sh" > "$TMPROOT/rterm.out" 2>&1 &
+rt=$!
+ALL_PIDS="$ALL_PIDS $rt"
+wait_file "$TMPROOT/rterm.child" && rt_child="$(cat "$TMPROOT/rterm.child")" || rt_child=""
+ALL_PIDS="$ALL_PIDS $rt_child"
+hang_wait 'seen_by_watchdog "$rt_child" "$TMPROOT/rterm.wd.seen"' \
+  && check "#4163 the watchdog remembers the children of a suite whose kill -0 is refused" ok \
+  || check "#4163 the watchdog remembers the children of a suite whose kill -0 is refused" "child '$rt_child' never recorded in $(cat "$TMPROOT/rterm.wd.seen" 2>/dev/null)"
+kill -TERM "$rt" 2>/dev/null
+wait_gone "$rt" && wait "$rt" 2>/dev/null
+if [ -n "$rt_child" ] && wait_gone "$rt_child"; then
+  check "#4163 and takes them once that suite has really gone" ok
+else
+  check "#4163 and takes them once that suite has really gone" "child pid '${rt_child:-never started}' is still running"
+fi
+
 # A child the watchdog saw in the instant it was becoming what it runs (claude-config#1909). On
 # Linux a process inside execve shows an EMPTY command line for that instant, and on both systems a
 # child between fork and exec shows its parent's. The watchdog remembers each child's command line
