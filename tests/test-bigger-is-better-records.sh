@@ -37,7 +37,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=17
+EXPECTED=18
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -257,6 +257,26 @@ const seeded = () => {
     const r = run(argv, 'the page after')
     chmodSync(`${d}/pages`, 0o755)
     say('a page that cannot be written fails saying why, and the page before it stays as it was', r.status !== 0 && r.stderr.trim() !== '' && text(where) === 'the page before', `status=${r.status} stderr=${r.stderr.slice(0, 80)} text=${text(where).slice(0, 40)}`)
+  }
+}
+{
+  n++
+  const d = `${home()}/records`
+  const read = R.pageReadArgv(d, 'o1')
+  const none = run(read)
+  const made = tree(d)
+  run(R.pageArgv(d, 'o1'), '<main>the page</main>\n')
+  const whole = run(read)
+  writeFileSync(`${d}/pages/o1.html`, '')
+  const empty = run(read)
+  const told = R.PAGE_ABSENT > 1 && none.status === R.PAGE_ABSENT && none.stdout === '' && made === '(none)' && whole.status === 0 && whole.stdout === '<main>the page</main>\n' && empty.status === 0 && empty.stdout === ''
+  const evidence = `absent=${R.PAGE_ABSENT} none=${none.status} "${none.stdout}" made=${made} whole=${whole.status} "${whole.stdout.trim()}" empty=${empty.status} "${empty.stdout}"`
+  if (isRoot) unmeasured('a page that cannot be read fails its read', 'running as root, which no file mode refuses')
+  else {
+    chmodSync(`${d}/pages/o1.html`, 0o000)
+    const refused = run(read)
+    chmodSync(`${d}/pages/o1.html`, 0o644)
+    say("the read of a page prints it whole, tells a page that is not there by its own exit and makes no folder, reads an empty page as there, and fails another way on one it cannot read", told && refused.status !== 0 && refused.status !== R.PAGE_ABSENT && refused.stderr.trim() !== '', `${evidence} refused=${refused.status} "${refused.stderr.trim()}"`)
   }
 }
 console.log(`DONE\t${n}`)

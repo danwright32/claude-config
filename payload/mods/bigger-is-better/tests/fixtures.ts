@@ -180,7 +180,7 @@ export const HOW_FAR_NONE = '{"none": "One confirmation line, with no further di
 
 /**
  * The sample offer the two settled designs of the two version picker and its page are drawn from,
- * as an offer of format 2: the design's own fixture, with the fields no design draws (size, safety
+ * as format 3 takes an offer: the design's own fixture, with the fields no design draws (size, safety
  * controls, the ceiling) invented beside it.
  */
 export const settledOffer = (sample: typeof import('./bigger-is-better-offer.fixture.ts').default) => ({

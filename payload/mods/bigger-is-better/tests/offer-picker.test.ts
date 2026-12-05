@@ -277,6 +277,65 @@ test('when the page cannot be written, Explain in a page says so to Dan and the 
   expect(told).toContain(`AskUserQuestion with ${JSON.stringify(call)}`)
 })
 
+test('Explain in a page from a dialog that answered for other words than the guard sent writes no page and no explained line, and says so', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.drawnAs = 'Which one?'
+  w.ctl.answer = 'Explain in a page'
+  const r = await ask($, call)
+  expect(w.pages[PAGE]).toBeUndefined()
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toContain('write the page that explains offer o1 (the dialog answered for other words than the guard sent), so no page was written')
+  const told = said(r)
+  expect(told).toContain('no page was written')
+  expect(told).not.toContain('Publish')
+  expect(told).toContain(`where the offer still waits, ask him again with the same call: AskUserQuestion with ${JSON.stringify(call)}`)
+})
+
+// The offer as another dialog on it, answered while this one was open, would leave it in the store.
+const answeredMeanwhile = (stored: unknown): unknown => ({ ...(stored as object), state: 'picked', picked: { picked: 'asked', recommended: 'bigger', at: AT, session: 's2' } })
+
+test('Explain in a page on an offer answered while the dialog was open writes no page and no explained line, and does not say the offer still waits', KIT, async ($, on) => {
+  let during: (() => void) | undefined
+  const w = world($, on, {}, { call: e => (e.tool === 'AskUserQuestion' ? (during?.(), undefined) : undefined) })
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  during = () => {
+    w.store['offer:o1'] = answeredMeanwhile(w.store['offer:o1'])
+  }
+  w.ctl.answer = 'Explain in a page'
+  const r = await ask($, call)
+  expect(r.deny).toBeUndefined()
+  expect(w.pages[PAGE]).toBeUndefined()
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'asked' } })
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toContain('write the page that explains offer o1 (the offer was answered while this dialog was open (')
+  const told = said(r)
+  expect(told).toContain('no page was written')
+  expect(told).not.toContain('Publish')
+  expect(told).not.toContain('is still waiting on his choice')
+})
+
+test('Explain in a page on an offer gone from the store while the dialog was open writes no page and no explained line', KIT, async ($, on) => {
+  let during: (() => void) | undefined
+  const w = world($, on, {}, { call: e => (e.tool === 'AskUserQuestion' ? (during?.(), undefined) : undefined) })
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  during = () => {
+    delete w.store['offer:o1']
+  }
+  w.ctl.answer = 'Explain in a page'
+  const r = await ask($, call)
+  expect(w.pages[PAGE]).toBeUndefined()
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+  expect(w.logs.join(' ')).toContain('write the page that explains offer o1 (the offer is no longer in the store), so no page was written')
+  expect(said(r)).not.toContain('Publish')
+})
+
 test('the page is written again whole each time he asks for it, never added to', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)

@@ -6,9 +6,10 @@
 // what Dan then reads is not the offer he chooses on. So each Artifact call that publishes is read
 // for the files it names (the page, a list of files, the files beside the page). One in the pages
 // folder is held to the page pageFor draws from the stored offer it is named for: the same text is
-// passed on; a changed one is refused, said in a `publish-refused` events line, and written again
-// from the offer, so the same call then publishes the right page; one named for no offer on
-// record, or for an offer with no plan to explain, is refused and left as it is.
+// passed on; a changed one, or one that is not there, is refused, said in a `publish-refused`
+// events line as the one or the other, and written from the offer, so the same call then publishes
+// the right page; one named for no offer on record, or for an offer with no plan to explain, is
+// refused and left as it is.
 //
 // What it does not see, and so does not hold: a copy of the page kept anywhere else, a page the
 // session words itself, and a file changed after this check and before the Artifact tool reads it.
@@ -56,7 +57,7 @@ export const plain = (path: string): string => {
   return `/${parts.join('/')}`
 }
 
-type Refusal = { deny: string; offer: string | null; why: 'changed' | 'no-offer' | 'no-page' }
+type Refusal = { deny: string; offer: string | null; why: 'changed' | 'missing' | 'no-offer' | 'no-page' }
 
 const NOTHING = 'Nothing was published.'
 const ONLY = 'Publish no file from that folder but a page the guard hands you, as it is.'
@@ -70,17 +71,21 @@ async function refusalOf($: EngineInterface, at: string, name: string): Promise<
   if (stored === undefined) return { offer: id, why: 'no-offer', deny: `${at} ${KEPT}, and there is no offer on record under ${id}. ${NOTHING} ${ONLY}` }
   const page = pageFor(stored)
   if (page === undefined) return { offer: id, why: 'no-page', deny: `${at} ${KEPT}, and offer ${id} holds no plan to explain, so the guard wrote no page for it. ${NOTHING} ${ONLY}` }
-  if ((await readPage($, id)) === page) return undefined
+  const there = await readPage($, id)
+  if (there === page) return undefined
+  const instead = 'so publish nothing for this offer: tell Dan in one line, and explain the two versions to him in your own words.'
+  const asItIs = 'from the offer on record. Publish that file as it is and change nothing in it: what Dan reads there is the offer he chooses on.'
+  if (there === undefined) {
+    // A file that is not there was changed by nobody, so it is said as what was found: no file. The
+    // page it is named for is the one the guard draws from the stored offer, so it is written as a
+    // changed one is, and the same call then publishes it.
+    const missing = `${at} is not there: the guard keeps the page that explains offer ${id} at that path, and found no file. ${NOTHING}`
+    const made = await step($, `write the page that explains offer ${id}`, 'there is still no file where the page goes', () => writePage($, id, page))
+    return { offer: id, why: 'missing', deny: 'said' in made ? `${missing} The guard could not write the page, ${instead}` : `${missing} The guard has written the page ${asItIs}` }
+  }
   const changed = `${at} is not the page the guard wrote for offer ${id}: it was changed after the guard wrote it. ${NOTHING}`
   const again = await step($, `write the page that explains offer ${id} again`, 'the changed file is still where the page was', () => writePage($, id, page))
-  return {
-    offer: id,
-    why: 'changed',
-    deny:
-      'said' in again
-        ? `${changed} The guard could not write the page again, so publish nothing for this offer: tell Dan in one line, and explain the two versions to him in your own words.`
-        : `${changed} The guard has written the page again from the offer on record. Publish that file as it is and change nothing in it: what Dan reads there is the offer he chooses on.`,
-  }
+  return { offer: id, why: 'changed', deny: 'said' in again ? `${changed} The guard could not write the page again, ${instead}` : `${changed} The guard has written the page again ${asItIs}` }
 }
 
 // The first refusal among the files a publish names, or undefined where it names none of the pages

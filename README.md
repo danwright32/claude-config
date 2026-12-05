@@ -14861,8 +14861,8 @@ Nothing of a refused offer is stored.
 An accepted offer is stored pending in the mod's store under its own call's id, and the answer
 hands the session the exact AskUserQuestion call to make, under `metadata.source`
 `bigger-is-better:<id>`. The mod words that picker itself from the stored offer. Two versions are
-drawn as one table that compares them (`hooks/table.ts`, the builder every table of the guard's
-questions is drawn by): a row naming the versions, then "Takes away" where either takes
+drawn as one table that compares them (`hooks/table.ts`, which draws it; `hooks/asked.ts` takes
+only its recommendation line and answer labels from there): a row naming the versions, then "Takes away" where either takes
 something away, "Deletes" where either lists a file it deletes, "Risk", "Recurring cost" and
 "You get", a fact the same in both written once, then the recommendation. The "Deletes" row gives
 each version's count of files and its first two by path ("5 files: a, b and 3 more", or "no
@@ -14872,9 +14872,12 @@ before Dan can pick it; the page lists every one. Its answers are "As asked", "B
 a page explaining the two versions from the stored offer to `pages/<offer id>.html` in its
 records folder, with a part "Files deleted" naming every file of each version where either
 deletes one, writes an `explained` line, and tells the session to publish that file as it is as
-a private artifact, open it for him, and ask again with the same call. A publish of a file from
+a private artifact, open it for him, and ask again with the same call. It writes neither the
+page nor the line for an answer a pick would not be recorded from: a dialog that answered for
+other words than the guard sent, or an offer no longer waiting as it was asked. A publish of a file from
 that folder that is not the page as the guard wrote it is refused and the page is written again
-(`hooks/published.ts`); a copy kept elsewhere is not seen. An offer of no bigger version keeps
+(`hooks/published.ts`), and one naming a page that is not there is refused as that, a file not
+there, with the page written from the offer; a copy kept elsewhere is not seen. An offer of no bigger version keeps
 its one fact to a line wording, with what the version removes and its new recurring cost each on
 a line of their own and the files it deletes on one more where it lists any. Under its
 source the mod refuses any other wording, a description on an answer, a second question, a

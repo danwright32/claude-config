@@ -221,13 +221,23 @@ export async function pagesFolder($: EngineInterface): Promise<string> {
   const { dir } = await folderOf($)
   return `${dir}/${PAGES}`
 }
+/** What the read of a page exits with where no file is at the page's place. */
+export const PAGE_ABSENT = 66
 /**
- * The page that explains offer `id` as the file stands now, which is empty where there is none. It
+ * Prints a page whole. Where no file is at its place it prints nothing and exits with its second
+ * word, so a page that is not there is told from one that is there and empty.
+ */
+export const PAGE_READ_SCRIPT = 'if [ -e "$1" ]; then cat "$1"; else exit "$2"; fi'
+/** The call that prints the page explaining offer `id` in `dir`. */
+export const pageReadArgv = (dir: string, id: string): string[] => ['/bin/sh', '-c', PAGE_READ_SCRIPT, MOD, `${dir}/${PAGES}/${id}.html`, String(PAGE_ABSENT)]
+/**
+ * The page that explains offer `id` as the file stands now, or undefined where no file is there. It
  * throws when the file cannot be read, or holds more than one call can hand back.
  */
-export async function readPage($: EngineInterface, id: string): Promise<string> {
+export async function readPage($: EngineInterface, id: string): Promise<string | undefined> {
   const { dir } = await folderOf($)
-  const { r } = await started($, readArgv(dir, `${PAGES}/${id}.html`), { timeoutMs: READ_MS })
+  const { r } = await started($, pageReadArgv(dir, id), { timeoutMs: READ_MS })
+  if (r.exitCode === PAGE_ABSENT) return undefined
   if (r.exitCode !== 0) throw new Error(`the page could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
   if (r.isStdoutTruncated) throw new Error('the page holds more than could be read whole')
   return r.stdout

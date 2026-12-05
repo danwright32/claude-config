@@ -47,7 +47,7 @@ NOT_YET_WRITTEN='v: (ASKED_FORMAT|RESULT_ASKED_FORMAT)([^A-Za-z0-9_]|$)|resultAs
 # A kind is OFFER, NOT YET MOVED or READS. No expression holds a "|".
 read -r -d '' LIST <<'EOF' || true
 OFFER|offer.ts|^return \{ question: oneVersionLines\(offer\)\.map.*header: 'One version'|1|#4364|the picker of no bigger version keeps the wording it had, by Dan's decision of 2026-12-05, and is worded by offer.ts from the offer's own store
-OFFER|offer.ts|^return \{ question: twoVersionsQuestion\(offer\), header: 'Two versions'|1|#4364|the picker of two versions is worded by offer.ts from the offer's own store, and drawn by table.ts, the builder asked.ts draws every other question with
+OFFER|offer.ts|^return \{ question: twoVersionsQuestion\(offer\), header: 'Two versions'|1|#4364|the picker of two versions is worded by offer.ts from the offer's own store, and its table is drawn by table.ts
 NOT YET MOVED|results.ts|header: 'Result'|4|#4375|the four result pickers, moved by the second part of #4375
 NOT YET MOVED|results.ts|^if \(asks\) asked = await owe\(|1|#4375|a result picker owed when a result is recorded
 NOT YET MOVED|results.ts|offer: job\.offer, worded: resultQuestion\(|1|#4375|a result picker owed again by the merge hold

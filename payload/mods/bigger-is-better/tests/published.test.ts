@@ -63,6 +63,50 @@ test('a page changed after the guard wrote it is not published: the call is refu
   expect(beneath).toHaveLength(1)
 })
 
+test('a publish naming a page that is not there is refused as a file that is not there, never as a changed one: the page is written from the offer on record, and that page then publishes', KIT, async ($, on) => {
+  const { w, beneath } = artifactWorld($, on)
+  await start($, w)
+  await offer($, SAMPLE)
+  expect(w.pages[PAGE]).toBeUndefined()
+  const r = await artifact($, { action: 'publish', file_path: PAGE })
+  expect(beneath).toEqual([])
+  expect(r.deny).toContain(`${PAGE} is not there`)
+  expect(r.deny).not.toContain('changed')
+  expect(r.deny).not.toContain('again')
+  expect(r.deny).toContain('Nothing was published')
+  expect(r.deny).toContain('has written the page from the offer on record')
+  expect(w.pages[PAGE]).toBe(pageOf(readOffer(SAMPLE) as never, (w.store['offer:o1'] as { at: string }).at))
+  expect(refusals(w)).toMatchObject([{ kind: REFUSED, offer: 'o1', why: 'missing' }])
+  const again = await artifact($, { action: 'publish', file_path: PAGE })
+  expect(again.deny).toBeUndefined()
+  expect(beneath).toHaveLength(1)
+})
+
+test('a page that is there and empty is refused as a changed one, not as one that is not there', KIT, async ($, on) => {
+  const { w, beneath } = artifactWorld($, on)
+  await explained($, w)
+  w.pages[PAGE] = ''
+  const r = await artifact($, { file_path: PAGE })
+  expect(beneath).toEqual([])
+  expect(r.deny).toContain('it was changed after the guard wrote it')
+  expect(r.deny).not.toContain('is not there')
+  expect(refusals(w)).toMatchObject([{ kind: REFUSED, offer: 'o1', why: 'changed' }])
+})
+
+test('when a page that is not there cannot be written, the publish is still refused and the refusal claims no page', KIT, async ($, on) => {
+  const { w, beneath } = artifactWorld($, on)
+  await start($, w)
+  await offer($, SAMPLE)
+  w.ctl.pageFails = true
+  const r = await artifact($, { file_path: PAGE })
+  expect(beneath).toEqual([])
+  expect(r.deny).toContain(`${PAGE} is not there`)
+  expect(r.deny).not.toContain('has written the page')
+  expect(r.deny).toContain('could not write the page')
+  expect(w.pages[PAGE]).toBeUndefined()
+  expect(refusals(w)).toMatchObject([{ kind: REFUSED, offer: 'o1', why: 'missing' }])
+})
+
 test('a file in the pages folder that is no offer on record is refused, and nothing is written in its place', KIT, async ($, on) => {
   const { w, beneath } = artifactWorld($, on)
   await explained($, w)

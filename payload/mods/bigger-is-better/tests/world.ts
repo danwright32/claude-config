@@ -2,7 +2,7 @@ import { mock } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { APPEND_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
 import { ASKS, PATH_HANDED } from '../hooks/unseen.ts'
@@ -304,11 +304,18 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       pages[file] = e.init?.stdin ?? ''
       return answer(ok(''))
     }
-    // A read of one record file, answered with what the world has appended to it, or of one page,
-    // answered with the page as it stands.
+    // A read of one page, answered with the page as it stands, or with the exit the call names
+    // where no page is at that path.
+    if (argv[0] === '/bin/sh' && argv[2] === PAGE_READ_SCRIPT) {
+      if (argv[5] !== String(PAGE_ABSENT)) throw new Error(`a page read that names no exit for a page not there: ${argv.join(' ')}`)
+      if (ctl.recordsUnread) return answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' })
+      const page = pages[argv[4] as string]
+      return page === undefined ? answer({ exitCode: PAGE_ABSENT, stdout: '', stderr: '' }) : answer(ok(page))
+    }
+    // A read of one record file, answered with what the world has appended to it.
     if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) {
       const file = argv[4] as string
-      return ctl.recordsUnread ? answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' }) : answer(ok(pages[file] ?? appended[file] ?? ''))
+      return ctl.recordsUnread ? answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' }) : answer(ok(appended[file] ?? ''))
     }
     throw new Error(`unexpected run: ${argv.join(' ')}`)
   })

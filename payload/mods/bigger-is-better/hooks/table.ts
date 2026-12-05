@@ -1,7 +1,7 @@
 // How the text of a question the guard asks Dan is drawn: a fact with its label in a column of its
 // own, the table that sets the version asked for beside the bigger one, the rule between facts,
-// the recommendation under them, and the answers' labels. Every question the guard asks is drawn
-// from these, so two of them cannot come to lay the same fact out differently.
+// the recommendation under them, and the answers' labels. A question drawn from these lays a fact
+// out the one way, whichever caller draws it; a caller that words a line itself is not held to it.
 //
 // Pure, and it words nothing: a caller hands it the label and the value, and it places them.
 //

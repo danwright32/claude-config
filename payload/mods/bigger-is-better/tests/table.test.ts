@@ -20,9 +20,9 @@ import offerSample from './bigger-is-better-offer.fixture.ts'
 import questionSamples from './bigger-is-better-questions.fixture.ts'
 import resultSamples from './bigger-is-better-results.fixture.ts'
 
-// The shared builder draws the text of every question the guard asks, and is proved here against
-// the three settled designs: the two version picker, the seven other questions and the seven
-// result questions. Each design's fixture is committed beside this file as the design wrote it.
+// The shared builder is proved here against the three settled designs of the guard's questions:
+// the two version picker, the seven other questions and the seven result questions. Each design's
+// fixture is committed beside this file as the design wrote it.
 
 const BOX = '─'
 const NAMES_ROW = `${' '.repeat(LABEL_COLUMNS)}As asked${' '.repeat(ASKED_COLUMNS + 2 - 'As asked'.length)}Bigger`

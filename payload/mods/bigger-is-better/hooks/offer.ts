@@ -550,15 +550,37 @@ const SHOWN_PICKER = 'picker'
 const SHOWN_PAGE = 'page'
 
 /**
+ * What an answer of the dialog is held to before anything is written for it: `shown`, the question
+ * the dialog says it drew, is the one the guard sent, and the offer still waits in the store as it
+ * was asked. Answers the offer as the store holds it now, and throws naming what did not hold.
+ */
+const stillAsked = async ($: EngineInterface, ready: Ready, shown: unknown): Promise<Stored> => {
+  const { id, stored, own } = ready
+  // The dialog answers with the question it drew. Other words there mean he read something the
+  // mod did not word, and that answer is not one of this offer.
+  if (typeof shown === 'string' && shown !== own.question) throw new Error('the dialog answered for other words than the guard sent')
+  const now = await storedOffer($, id)
+  if (now === undefined) throw new Error('the offer is no longer in the store')
+  if (now.state !== 'pending') throw new Error(`the offer was answered while this dialog was open (${answered(now)})`)
+  if (JSON.stringify(now.offer) !== JSON.stringify(stored.offer)) throw new Error('the stored offer changed while this dialog was open')
+  return now
+}
+
+/**
  * What the session is told when Dan chose the page: no pick is recorded and the offer still waits.
  * The page is written from the stored offer, by pageOf and nothing else, so what he reads there is
- * what is on record. A page that could not be written is never named as one that was.
+ * what is on record. A page that could not be written is never named as one that was, and an answer
+ * that does not hold as stillAsked reads it gets no page and no line.
  */
-const explained = async ($: EngineInterface, ready: Ready): Promise<string> => {
-  const { id, stored, call } = ready
-  const noPick = `Dan chose ${EXPLAIN_NAME}, which is no pick: nothing is recorded and offer ${id} is still waiting on his choice.`
+const explained = async ($: EngineInterface, ready: Ready, shown: unknown): Promise<string> => {
+  const { id, call } = ready
+  const chose = `Dan chose ${EXPLAIN_NAME}, which is no pick`
   const again = `ask him again with the same call: AskUserQuestion with ${call}`
   const doing = `write the page that explains offer ${id}`
+  const asked = await step($, doing, 'no page was written', () => stillAsked($, ready, shown))
+  if ('said' in asked) return `${asked.said} ${chose}, and nothing is recorded from it. Tell him so in one line; then, where the offer still waits, ${again}`
+  const stored: Stored = asked.value
+  const noPick = `${chose}: nothing is recorded and offer ${id} is still waiting on his choice.`
   const wrote = await step($, doing, 'no page was written', async () => {
     const page = pageFor(stored)
     if (page === undefined) throw new Error('the stored offer holds no plan to explain')
@@ -671,15 +693,9 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
       return say(`Dan typed "${clipped(chosen)}" instead of choosing, so nothing is recorded, and ${parts.still}; mod-kit could not tell him so (${msg(err)}). Tell him that in one line, answer what he said, then ${parts.again}.`)
     }
   }
-  if (picked === 'explain') return say(await explained($, ready))
+  if (picked === 'explain') return say(await explained($, ready, shown))
   const recorded = await step($, `record Dan's choice on offer ${id}`, `his choice of ${chosen} is not recorded`, async () => {
-    // The dialog answers with the question it drew. Other words there mean he read something the
-    // mod did not word, and that choice is not one of this offer.
-    if (typeof shown === 'string' && shown !== own.question) throw new Error('the dialog answered for other words than the guard sent')
-    const now = await storedOffer($, id)
-    if (now === undefined) throw new Error('the offer is no longer in the store')
-    if (now.state !== 'pending') throw new Error(`the offer was answered while this dialog was open (${answered(now)})`)
-    if (JSON.stringify(now.offer) !== JSON.stringify(stored.offer)) throw new Error('the stored offer changed while this dialog was open')
+    const now = await stillAsked($, ready, shown)
     const at = iso(await $.clock.now())
     const session = await $.session.id()
     const next: Stored = picked === 'look-again' ? { ...now, state: 'declined', declined: { at, session } } : { ...now, state: 'picked', picked: { picked, recommended: recommendedOf(now.offer), at, session } }

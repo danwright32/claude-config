@@ -8629,8 +8629,9 @@ milestone.
   of no bigger version the second answer, "Look for a bigger version", is his refusal of the
   claim: the offer is closed as `declined`, a state of its own and never a pick, so no later
   phase can read it as permission to build.
-- **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`) is
-  never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`, `unanswered`) is renamed
+- **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`,
+  `explained`) is never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`,
+  `publish-refused`, `unanswered`) is renamed
   whole into `rotated/<time>-<session>.events.jsonl` at a session start once it is over 4 MiB;
   nothing is copied or deleted. `errors.jsonl` is written by a call of its own, so a decisions
   line that cannot be written still leaves its error on record. Every line carries `v`, `kind`,
@@ -9870,18 +9871,23 @@ Dan, 2026-12-03, on the picker of two versions: "this isn't super helpful. can w
 directly compare. like instead of one list each it would say as asked does x and bigger does y."
 The settled designs are `docs/design/bigger-is-better-offer.html` (the picker, decisions D1 to D18)
 and `docs/design/bigger-is-better-explainer.html` (the page, P1 to P11). Where this section and a
-bullet above it differ about the picker of two versions, this section is the newer: the picture of
-the two lists, the lines "Size", "Removes", "Safety controls", "Ceiling" and "Promises", and the 22
-row allowance now describe the picker of no bigger version only, which keeps its wording.
+bullet above it differ about the picker of two versions, this section is the newer. The picture of
+the two lists, its lines "Ceiling" and "Promises", and the 22 row allowance (a spare row each for
+the ceiling's basis and for the reason) were the picker of two versions, and describe no picker
+the guard asks now: that picker is the table below. The picker of no bigger version keeps its
+wording, one list with "Size", "Risk", "Removes", "New recurring cost", "Safety controls" and
+"Already at its ceiling:", and keeps its one spare row, for the second row of that last line, so
+it is 21 rows at most.
 
-- **One builder draws every table (`hooks/table.ts`).** `questionText` joins facts with a rule of
+- **The table is drawn by one builder (`hooks/table.ts`).** `questionText` joins facts with a rule of
   76 box drawing characters, then a rule, a blank line and "Recommended: <label>. <why>".
   `versionsFact` draws one fact as a table: a row naming the two versions, then a row a fact, a
   label in the first 16 columns and one cell for each version, wrapped inside its own column. A
   fact the same in both versions is written once, across both. `answerLabels` puts the
   recommended answer first and marks it. Widths are counted by mod-kit's `columnsIn`, the widths
   `rowsAt` counts with, and `rowsAt` counts a box drawing character as one column.
-  `hooks/asked.ts` takes its recommendation line and its labels from the same module.
+  `hooks/asked.ts` takes its recommendation line and its labels from the same module, and words
+  its own about line, facts and answers.
 - **What the picker of two versions shows.** "Takes away", only when either version takes
   something away, one entry a row, a version taking nothing reading "nothing"; "Deletes", only
   when either version lists a file it deletes (below); "Risk"; "Recurring cost"; and "You get", labeled "You get (now <figure>)" where the offer has a figure
@@ -9924,7 +9930,11 @@ row allowance now describe the picker of no bigger version only, which keeps its
   published page for him with the Artifact tool's open action (with no Artifact tool, to run
   `open -a "Google Chrome"` on the file), and then to ask again with the same call. Every
   `offered` line says `shown: "picker"`. Where the page cannot be written the session is told so,
-  no page is claimed, and the offer still waits.
+  no page is claimed, and the offer still waits. Before the page or its line is written the
+  answer is held to what a pick is held to (`stillAsked` in `hooks/offer.ts`, the one check both
+  make): the dialog answered for the question the guard sent, and the offer still waits in the
+  store as it was asked. Where either does not hold, no page and no line is written, and the
+  session is told which, as the guard's own failure.
 - **The page** is one column: a title "Two versions of <subject>" with the day in Eastern time,
   the two plans side by side, the three figures as bars measured against the largest (the same
   three rows as words, with no bars, where the offer has no numbers: Dan, 2026-12-05, "Looks
@@ -9939,7 +9949,10 @@ row allowance now describe the picker of no bigger version only, which keeps its
   files beside the page. One in the pages folder is held to the page `pageFor` draws from the
   stored offer it is named for. The same text is passed on. A changed one is refused before the
   tool runs, said in a `publish-refused` events line (`offer`, `why`), and written again from
-  the offer, so the same call then publishes the right page. One named for no offer on record,
+  the offer, so the same call then publishes the right page. One that is not there is refused
+  the same way and written from the offer, in words of its own and with a `why` of its own
+  (`missing`, beside `changed`): the read tells a file that is not there from an empty one by
+  its exit, so a file nobody changed is never said to have been. One named for no offer on record,
   or for an offer with no plan to explain, is refused and left as it is. A read, a list, an open
   and a publish naming no file of that folder are passed on with nothing read. Where the check
   cannot be made, that is the guard's own failure, said, and the publish goes ahead with the
