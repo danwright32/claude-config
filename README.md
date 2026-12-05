@@ -48,8 +48,20 @@ back.
   `**/claude-config-sync/payload/CLAUDE.md`, or the pull refuses the file. It is
   edited in the repo, never published back from a Mac, and a pull writes each value into
   `settings.json` (refusing the whole file, by name, if it holds any key not on the allowlist in
-  `claude-sync`, or a value Claude Code would not act on). Off is `false`, never a deletion; the one
-  deletion is that stated `null` under `env`. A `/effort` pick on one Mac
+  `claude-sync`, or a value Claude Code would not act on). Off is `false`, never a deletion; the
+  deletions are that stated `null` under `env` and a `null` `promptCacheTtl`. And `promptCacheTtl`,
+  `1h` since #4409: the prompt cache length of the main conversation, headless `claude -p` runs
+  included. Claude Code keeps the main conversation on the 1 hour cache only inside the plan's
+  included usage and drops to 5 minutes on usage credits unless this asks for `1h`, so a session
+  paused for more than 5 minutes paid to write its whole conversation again. The value is `1h`,
+  `5m` or `null`, which deletes the key from each Mac's `settings.json`; any other value refuses the
+  file. A variable on a launch (`CLAUDE_CODE_PROMPT_CACHE_TTL`, `FORCE_PROMPT_CACHING_5M`) ranks
+  above the setting, so a headless launch that sets `5m` stays on 5 minutes.
+  `hooks/lib/headless-claude-config.py` makes every launch in this repository decide: `5m`, no
+  cache (`DISABLE_PROMPT_CACHING=1`), or a `# prompt-cache-ok: <reason>` comment, and a launch
+  excused that way takes the 1 hour setting. `subagentPromptCacheTtl` is
+  refused by name: a subagent stays on the 5 minute cache. **Claude Code older than 2.1.242 ignores
+  `promptCacheTtl`**, so on such a version the main conversation keeps the old default. A `/effort` pick on one Mac
   lasts until the next pull puts the shared level back; change the level here instead.
   Because `settings.json` names an alias (`opus`), `claude-sync status` asks the claude command
   which full model that alias runs on this Mac (`claude -p --bare /model`, answered locally at no
@@ -10581,6 +10593,40 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
 - Tests: `hooks/test-context-size-notice.sh`, `tools/test-cache-usage.sh`,
   `tools/test-transcript-shares.sh`, `tools/test-builder-load.sh`.
 
+## Usage by kind of session
+
+`python3 tools/cache-usage.py --days 7` also reports what each kind of session costs (#4408, the
+first phase of the milestone to lower usage per request). A kind is `cli` (interactive), `sdk-cli`
+(a headless `claude -p` run) or `subagent:<type>`, the type read from the `agent-<id>.meta.json`
+beside each subagent transcript. Each request is counted once, by its message id.
+
+- **WEIGHTED and DAY.** Weighted units (input 1, 5 minute cache write 1.25, 1 hour write 2, cache
+  read 0.1, output 5), requests, units per request, per prompt and per session, the split by token
+  type, and one row per kind for each day in Eastern time. The weights are set by the tool,
+  not measured.
+- **WRITE and FINDING.** 1 hour cache writes by kind, and those no later request of the same
+  transcript read within the hour. Any 1 hour write by a headless run or a subagent is printed as a
+  FINDING, since neither should ever ask for the 1 hour cache. The two cache lifetimes are the
+  platform's, not measured.
+- **LOSS.** Cached context lost between two requests of one transcript, by the pause before the
+  later one (under 5 minutes, 5 to 60, over an hour) and by what changed in its `api-request`
+  record (model, cache length asked, tool list, system prompt, another change to the request's
+  shape, a compaction, a request record missing on one side, or nothing). The cutoff
+  for a lost pair is chosen from the measured spread of lost fractions and printed with it. The
+  pause buckets are set by the tool, not measured.
+- **START.** The size of each part of a transcript's first request (system blocks, built in tools,
+  connector tools, message blocks), from its `api-request-shape` and `api-request-blob` records,
+  beside the tokens its usage says it sent.
+- **UNMEASURED, never zero.** A transcript with no `api-request` record is unmeasured for LOSS and
+  START, and one with no usage field for everything.
+- **`--post`** prints only totals by kind and by part, and is the only form to paste into an issue:
+  no session, project, path or connector name, and a subagent type only when it is built in or
+  defined in `~/.claude/agents` (`--agents`), otherwise `subagent:other`. Every field is checked
+  against that grammar before anything prints, and a field that fails stops the run with POST
+  REFUSED. No form prints anything a session said, and the tool writes no file.
+- **Cost.** A week of the work MacBook's records took 45 seconds of processor time and 0.9 GB of
+  memory on 2026-12-04, against 40 seconds and 0.6 GB for the tool before these rows.
+
 ## Mods
 
 A mod is a Claude Code plugin folder (`.claude-plugin/plugin.json` plus a hooks module) kept in
@@ -13568,7 +13614,12 @@ that loop's last request went, every request under way was sent after the mod la
 change (a `/login` in the session, or one made elsewhere and seen at the next prompt or re-read of
 the context, #1202, #1235), and the login file still names the same account; otherwise nothing is
 filed (`hooks/replies.ts`). A figure is dated by when its request went. A loop silent for 15 minutes
-is taken as over. Each Mac
+is taken as over. A limit of any other kind that carries a kind name and a share used is never
+dropped without a word: the first time a session is handed each such kind, the mod says once in the
+transcript the kind as given, its percent used and its reset in the Mac's time ("Account room:
+Claude Code handed this session a limit it does not show yet: ..."), and files nothing of it
+(#4404). A limit missing its kind name or a numeric share is skipped without a word, as the 5 hour
+and week readings skip one. Each Mac
 writes only its own file, `readings/<LocalHostName>.json` in a private GitHub repository (the
 `readingsRepo` setting, default `danwright32/account-room-readings`, through `gh api` over the
 file's sha so a stale write is refused, never forced), and only when a figure the card shows moved

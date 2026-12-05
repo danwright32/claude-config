@@ -9,9 +9,11 @@ this finds must either switch the config off on the launch itself (CLAUDE_CODE_D
 on the launch, as defined below) or carry a `# claude-mds-ok: <reason>` comment in the comment block
 directly above the statement, saying why it keeps the config or how it already excludes it.
 
-PROMPT CACHE LIFETIME. On a subscription a headless run writes its prompt to the ONE HOUR cache by
-default, at twice the input price, and nothing in the call shows it either: in the week to
-2026-10-23 headless runs wrote 113.4M tokens there and almost never read them back (#1573). So each
+PROMPT CACHE LIFETIME. A headless run writes its prompt to the ONE HOUR cache by default, at twice
+the input price, inside the plan's included usage, and always where settings.json sets
+promptCacheTtl to 1h, which the shared settings do on both Macs (#4409); nothing in the call shows
+it either: in the week to 2026-10-23 headless runs wrote 113.4M tokens there and almost never read
+them back (#1573). A choice on the launch ranks above that setting. So each
 launch must also either choose on the launch itself, with DISABLE_PROMPT_CACHING=1 (no cache) or
 CLAUDE_CODE_PROMPT_CACHE_TTL=<lifetime> (5m costs 1.25 times the input price to write), or carry a
 `# prompt-cache-ok: <reason>` comment directly above the statement saying why the default is right.
@@ -117,7 +119,8 @@ DECISIONS = (
      "(claude-config#538)."),
     ("the prompt cache lifetime", lambda text: CACHE_SWITCH.search(text) is not None, CACHE_MARKER,
      "this headless claude launch takes the default prompt cache lifetime without saying so, which "
-     "on a subscription writes its prompt to the one hour cache at twice the input price. Put "
+     "writes its prompt to the one hour cache at twice the input price (the shared promptCacheTtl "
+     "setting is 1h, and a choice on the launch is the only thing that ranks above it). Put "
      "DISABLE_PROMPT_CACHING=1 (no cache) or CLAUDE_CODE_PROMPT_CACHE_TTL=5m on the launch, or a "
      "'# prompt-cache-ok: <reason>' comment directly above the statement saying why the default "
      "is right (claude-config#1601)."),

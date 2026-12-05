@@ -7751,6 +7751,31 @@ Where this differs from the entries above, this wins.
   one, so nothing is written and the last board stands. What the helper prints goes through the
   same check a line at a time, since the app keeps that output in a log.
 
+### A limit the card does not place is said, never dropped (#4404), built 2026-12-04
+
+- **What it answers.** Whether Claude Code hands a session a Fable week, or any limit beside the 5
+  hour and the week, is not known: the line above that says a session's limits never carry one was
+  written from Claude Code's documentation, not from what a session receives. `fromRateLimits`
+  places only `five_hour` and `seven_day` and used to pass over every other kind without a word.
+- **What it does.** `notShown` in `hooks/room.ts` lists every window whose kind is a string the
+  reading does not place and whose share is a finite number, the same test the reading applies, so
+  a window both skip is skipped by both. `sayNotShown` in `hooks/register.tsx` says each such kind
+  once per session, by kind, through `once`: "Account room: Claude Code handed this session a limit
+  it does not show yet: <kind>, <N>% used, resets <time>." The kind is as given, the percent is
+  `shownOf`, the one every surface shows, and the time is `clockText` in the Mac's own zone, UTC and
+  labeled so when the zone cannot be read. A window with no reset says "with no reset time given",
+  and one whose reset was given but does not parse says "with a reset time that could not be read".
+- **Its place in a step.** It runs last in `hear`, after the step's figures are held and sent to be
+  filed. It has no catch of its own: nothing in it was found that can throw. The windows reach the
+  mod as plain data (the test kit refuses a usage result that is not, "not plain data: The object
+  can not be cloned"), a failed `$.ui.log` is dropped by the engine rather than thrown ("$.ui.log
+  dropped: HooksError"), and `offsetOf` catches a failed time zone read and labels the time UTC.
+  Should it ever throw, the step's own catch says once that a step of a turn could not be heard,
+  and its "figures are not recorded" would then be wrong for that step, whose figures went first.
+- **What it does not do.** Nothing of such a limit is filed, shown on the card, or written to any
+  file: the mod keeps no log file of its own, so the transcript is the one record. Which kinds
+  sessions report decides the next step of #4404.
+
 ### Accounts hidden on one Mac (#4052), built 2026-12-01
 
 Dan: "I just don't want to see it in the window/menu bar". An account can be hidden on one Mac. It
