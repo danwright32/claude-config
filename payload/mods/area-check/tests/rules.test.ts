@@ -838,6 +838,36 @@ test("a program the write reader does not know, in a script's own text, is no sc
   expect(scriptReach({ ...NONE, runs: [unknown('exit', '1'), { what: 'a tool run through npx', script: 'prettier', tool: true, args: [{ word: '$1' }] }] }, F)).toEqual({ reaches: 'it runs a tool run through npx (prettier), whose writes are not read' })
 })
 
+// #2823 kept in a script's own text (Dan, #4332: "Keep #2823's exemption"): a test runner there is
+// judged by what its own flags say it changes, as typed, so a script running one with no update flag
+// does not reach the folder it is handed; with one, it does. A run handed no word changes nothing a
+// word names, and a script or file it runs or sources in turn is read by runsInTurn, as before.
+test("a script's own text running a test runner reaches its folder only when a flag says it changes what it is handed (#4332)", () => {
+  const F = '/w/app/src'
+  const reach = (text: string) => scriptReach(commandWrites(text, SCRIPT_RUN_FROM, '/h'), F)
+  for (const text of ['cd "$1" && npx vitest run\n', 'python3 -m pytest tests/\n', 'cd "$1" && bun test src\n', 'cd "$1" && node --test src/a.test.js\n', 'cd "$1" && pytest\n', 'cd "$1" && deno test tests/\n', 'cd "$1" && pnpm vitest run\n'])
+    expect({ text, reach: reach(text) }).toEqual({ text, reach: { placed: [] } })
+  expect(reach('npx vitest run -u "$1"\n')).toEqual({ reaches: 'it runs a tool run through npx (vitest), whose writes are not read' })
+  // A word that may hold a flag the reader cannot see may be the update flag (#2823).
+  expect(reach('bun test "$1"\n')).toEqual({ reaches: 'it runs the test runner bun test (bun test), whose writes are not read' })
+  expect(reach('npx jest --update-snapshot "$1"\n')).toEqual({ reaches: 'it runs a tool run through npx (jest), whose writes are not read' })
+  expect(reach('npx prettier --write "$1"\n')).toEqual({ reaches: 'it runs a tool run through npx (prettier), whose writes are not read' })
+  expect(reach('. ./lib.sh\n')).toEqual({ placed: [] })
+})
+
+// Inline code is a word of the script's own text (Dan, #4332: "1.1 Fix in #4332"), so the shell writes
+// what the script is handed into the code itself: it reaches the folder with no word after it too.
+test("a script's own text running inline code reaches its folder, even handed no word (#4332)", () => {
+  const F = '/w/app/src'
+  const reach = (text: string) => scriptReach(commandWrites(text, SCRIPT_RUN_FROM, '/h'), F)
+  const REACHES = { reaches: 'it runs inline code deno runs (deno eval), whose writes are not read' }
+  expect(reach(`deno eval "Deno.writeTextFileSync('$1/big.ts', '')"\n`)).toEqual(REACHES)
+  expect(reach("deno eval 'console.log(1)'\n")).toEqual(REACHES)
+  expect(reach(`deno eval 'console.log(1)' "$1"\n`)).toEqual(REACHES)
+  // A tool handed no word holds none of the script's text, so it still names nothing to judge.
+  expect(reach('deno fmt\n')).toEqual({ placed: [] })
+})
+
 // #3323: in a command as typed the area check leaves such a run out too (Dan, 2026-11-21, "Leave the
 // area check out for now (Recommended)": gh is handed an option's value that names a folder too
 // often, so it gets its own reading first, #3412). Each command below gives the targets it gave over the

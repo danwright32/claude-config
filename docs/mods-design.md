@@ -222,13 +222,14 @@ and settles its own surfaces in rounds of its own before it is built.
      flight on the lost worker fails with it (mod-kit's `session.start` was skipped in 3 of the 3
      style check runs).
    - **The same cut reaches hooks this rule does not cover.** A `classic.Stop` hook that blocks,
-     cut at 10 s with no catch, let the turn end unblocked 3 of 3. None of these lets a tool call
-     run unjudged, a refusing catch at a stop can turn one slow hook into a loop of blocked stops,
+     cut at 10 s with no catch, let the turn end unblocked 3 of 3. Apart from one at `classic.PreToolUse`, the classic check
+     before a tool call, none of these lets a tool call run unjudged, a refusing catch at a stop can turn one slow hook into a loop of blocked stops,
      and one at a permission prompt would refuse a prompt Dan would have answered, so each is a
      decision of its own (#3655). `tools/check-mod-guard-catch.sh` holds them: a hook at
-     `classic.Stop`, `classic.SubagentStop`, `classic.PermissionRequest` or
-     `classic.PermissionDenied` whose own lines can refuse (a block, a decision, a retry, as a
-     key) must end in a catch of the mod's own answered through `neverThrows`, or in the declared
+     `classic.PreToolUse`, `classic.UserPromptSubmit`, `classic.Stop`, `classic.SubagentStop`,
+     `classic.PermissionRequest` or `classic.PermissionDenied` whose own lines can refuse (a
+     block, a decision, a retry, as a key, and at `classic.PreToolUse` a deny or an ask, #4043)
+     must end in a catch of the mod's own answered through `neverThrows`, or in the declared
      pass, and fails with neither. A hook there that only watches needs no catch and passes with
      none; a catch it keeps all the same must still be one of those two or `watchesOnly`. Some
      hooks are still owed a catch, because pull requests open when the rule was written were
@@ -268,8 +269,12 @@ and settles its own surfaces in rounds of its own before it is built.
      hook failed is replayed, never refused. Each such block costs the subagent one more model
      turn. That notice carries the watcher's wake mark, as its notice of a background agent gone
      quiet does: the main conversation reads it with its next tool result, and where it is idle
-     the notice starts a turn of its own, since the agent is gone with nobody having checked what
-     it left and a next tool call may never come.
+     the watcher submits it as a prompt (`wakeIfIdle`, at a turn's end or the watcher's next
+     look), since the agent is gone with nobody having checked what it left and a next tool call
+     may never come. **A session that makes no further tool call may still never see it**: in the
+     live runs below, 2 of 3 sessions ended with the notice still queued and unread, and the 1 that
+     read it did so on a tool call made afterwards (#4043). A session that ends before it is idle
+     and woken never reads it, and whether the wake reached any of those runs was not measured.
      **A cut hook's own lines run on, and they must not undo its catch.** Claude Code does not
      stop a hook it cuts, so the lines of the hook at a subagent's end still reach their end,
      after the catch has answered. With a flag for a mark they took the catch's mark off again
@@ -388,6 +393,7 @@ and settles its own surfaces in rounds of its own before it is built.
 | The note to the session that was working first | Claude Code's standard incoming message from that session (collision round 1, over a grey card), plus a toast: "Another session wanted app.ts; it was moved to a worktree." |
 | A record that cannot be read | Stop, naming the file and how to clear it (picker) |
 | A judgment that cannot be had | Stop, as specced (picker) |
+| A call the guard cannot place, where an open record holds the file or sits in the checkout (#4383, built 2026-12-04) | Stop, said as the guard's own failure, naming no session ("Whose call it is" below) |
 | The note cannot be delivered (2026-10-04, picker) | Tried once more; if that fails too, the card gets a dim line under the safe way, "The other session could not be told: <reason>.", which Claude also reads. The block stands either way. |
 
 A read left unanswered is asked once more (#3673, built 2026-11-26). Claude Code cuts a call to
@@ -414,6 +420,66 @@ Claude Code's folder for the session's starting directory, else by its session i
 file exists. The start hook that was meant to hand over its path never reaches a mod. The judge is
 told which of three things was missing: no transcript found, one that could not be read, or no
 request in it.
+
+Whose call it is (#4383, built 2026-12-04). The guard took "another session" to be every open
+record whose id differs from the registry's `selfId`. A registry module that has not finished
+starting (a fresh load, standing rule 6) answers `selfId` null while this session's own record
+still reads open for up to five minutes, and one whose start failed answers null for good. Every
+record then differed, this session's own included, so a builder's edit was refused as colliding
+with its own parent session, which was named as the other session and could not be told.
+Reproduced in the harness: with `selfId` null the judge was told "Other session me". So the guard
+now asks two sources for whose call it is: the registry's `selfId`, and Claude Code's own
+`$.session.id()`, which gives a subagent's call its parent's id (measured against the real engine
+by `tests/test-session-id-agreement.sh`, #1575). A record under either id is this session's own
+and is never judged, put to the judge or sent a message. A record under any other id is judged
+exactly as before, so no real collision is let through. Where neither source answers:
+
+- an open record holds the file, or sits in the checkout a command acts on: the call is stopped
+  in the guard's own words, "The collision guard could not tell which session this call belongs
+  to (...)", saying why and what the record holds, naming no session, asking no judge and telling
+  no session, since the record may be this session's own;
+- no open record does: the call runs, as there is nobody for it to collide with.
+
+That the first case stops rather than runs with a log line is the answer the build was given to
+the issue's open question ("Refuse and say it could not tell"), chosen by the session that
+dispatched it while Dan was away and not picked by him; the pull request records it for him to
+reverse. What that left (the registry answering null in those two states, its `noteEdit` dropping
+the edit of a call the guard let through, and the other mods that read `selfId`) is #4476, next.
+
+The registry names the caller in every list (#4476, built 2026-12-05). It is the bigger version of
+#4383; the issue records Dan's pick of it on 2026-12-05 ("Build the bigger one next"). Measured on
+origin/main the day it was built, six mods read `selfId`: three leave themselves out by it
+(collision-guard, job-watcher, scope-modes) and three look themselves up by it (area-check,
+goal-box, goal-tracker). The registry knew the id only from the record its module held, so a
+module holding none answered null. Now:
+
+- A list's `selfId` is typed `string`. A module that holds a record answers that record's id, as
+  before, so the /clear rules of #735 and #739 are unchanged.
+- A module that holds none (freshly loaded with its start still running, or its start failed) asks
+  Claude Code whose call it is, inside the write queue. With the id read it goes on with that
+  session's own record where its file still reads open, by the one rule the start uses (`keptOf`),
+  stamps it as seen and begins the beat. A read never makes a record. A write (`noteEdit`,
+  `setExtra`) makes one where there is none, in the folder Claude Code gives for the caller, which
+  the start replaces with the folder the session started in once it finishes. A record that is
+  there and cannot be read is neither gone on with nor written over.
+- With the id unread, a list refuses by throwing ("session-registry cannot say which session is
+  asking, so it gives no list: ..."), which every reader already treated as a list it could not
+  get. A write is held as one after a /clear is (#739), said once in the debug log, and lands on
+  the record the next call that reads the id goes on with. An empty id is refused the same way.
+- The start settles its record inside the queue, and keeps the one the module already holds when
+  that is this session's and open, so a write made while the start was still clearing out stays.
+
+The collision guard still asks both the registry and Claude Code and checks the registry's value:
+a session reloads each mod alone, so a registry loaded from before this can answer null for as
+long as it stays loaded. `tools/check-mod-registry-caller.sh`, run by
+`tests/test-mod-registry-caller.sh`, fails the contract widened again, a registry line that gives
+`selfId` with something that can be absent, and a reader that types `selfId` as absent for itself
+or reaches `sessions` through a cast; run on origin/main before this change it named all six
+readers. Not measured against the real engine: that a call reaches a freshly loaded registry
+before its start has settled (the harness shows what the registry answers in that state, as
+#4383's investigation noted), and that a beat begun from inside a noun's call goes on after that
+call returns, as one begun from the start hook does. The list's own time limit has been a timer
+set from inside a noun's call since #911, so setting one there is not new.
 
 ### Files changed by shell command (#654), decided 2026-10-04
 
@@ -3738,6 +3804,89 @@ the work MacBook's records is still owed.
 in without Dan giving it, a new version of a listed program gaining an option that writes, another
 program installed under a listed name, and an option set in a config file rather than on the
 command (`RIPGREP_CONFIG_PATH`).
+
+### Every runner is a run whose writes are not known (#4332), built 2026-12-04
+
+The write reader read several ways of starting code as only reading: a script run with `.` or
+`source`, a python module run with `-m`, an awk or sed program file (`awk -f gen.awk`), deno running
+a file or a task, and a test runner handed its tests (#2823's reading). Nothing such code writes can
+be read before it runs, so each is now read as `./gen.sh` and `python3 gen.py` already were: a run
+handed every word after it that may name a file, and a command whose changes the reader cannot all
+give (so the bigger is better watcher reads the checkout after it, and a move beside it says nowhere
+it went). Dan's choices on #4332, 2026-12-04: "Bigger: every runner (Recommended)", "1.1 Every
+module (Recommended)" (no module is taken to change only what a flag tells it to, pytest and
+unittest included), "1.1 Keep #2823's exemption (Recommended)" and "1.1 Include them now
+(Recommended)" (npx vitest, npx jest, bun test and node --test read as every module is).
+
+**One list.** `RUNNERS` in `mods/mod-kit/hooks/writes.ts` names every program, shell word and wrapper
+the reader knows that starts code: what it starts (a script file, a sourced script file, a module, a
+program file, a tool, a test runner, text, the command after it), an example and a reason. A test
+runner's entry also holds its flags (`flags`): those that make it rewrite what it is handed
+(`vitest -u`) and the options whose value is a file it writes (`--junitxml`). No entry may say what
+a runner writes, since its code is never read; a program that only reads belongs on `READ_ONLY`,
+which only Dan adds to. `tests/test-runners-listed.sh` reads every place the reader names a runner
+(program.ts's shells and interpreters, commands.ts's wrappers and words that run text, writes.ts's
+words that run text, the runners of tools `toolRunOf` names and the names `testRunner` gives a run)
+and fails on one missing from the list, runs each entry's examples, handed a file and handed
+nothing, through the real reader and fails on one read as only reading, or as a program the reader
+does not know, or a test runner's run without `tests`, and holds commands that only read (`ls`,
+`cat | grep`, `git status`, `awk '{print}'`, `sed -n` among them) to reading only. Its controls each
+add a runner in one place and not to the list, and one of them runs a copy of the reader that no
+longer looks past nohup.
+
+**Test runs and the area check.** A test runner's run carries `tests` beside `args`: #2823's
+reading, the words its own flags say it changes (none without such a flag but an output option's
+value; every word with `-u` or a word that may become a flag). The area check judges `tests` in
+place of `args`, so `python3 -m pytest src/` and `npx vitest run src/` still pass it unheld, as they
+did since #2823, while `-u` or an output option naming a held file is still held. Every other guard
+judges `args`: the design round guard and ask before saving now hold or ask about a test runner
+handed a file they guard, the collision guard judges a test runner's operands, and winding down
+lists them among the files a call may have written. `args` holds every word `tests` holds, so those
+guards see each one: a file an output option names inside a word (`cov.xml` in
+`--cov-report=xml:cov.xml`, `out` in `-o cache_dir=out`) is handed on in `args` beside the word that
+held it. The pull request closing #4332 has the table,
+measured with each mod's own world. A module or tool that is no test runner (`python3 -m mytool`,
+`npx tsx gen.ts`) is judged by every word everywhere, the area check included. A script's own text is
+judged the same way (`scriptReach`): a script that runs its tests with no update flag does not reach
+the folder it is handed.
+
+**The other test runs and spellings** (Dan, #4332, 2026-12-04: "1.1 Add them (Recommended)", "1.1
+Keep: they hold or ask (Recommended)"). `deno test`, `pnpm vitest` (and `pnpm exec`, `pnpm dlx`),
+`bunx vitest` and a test runner typed as its own program (`pytest tests/`, `vitest run`) are the
+test runners they run, so the area check keeps the exemption for them; the design round guard and
+ask before saving still hold or ask when one is handed a file they guard. bunx and pnpm's exec and
+dlx run any other tool as npx does; pnpm running anything else is still read as a program the reader
+does not know. Each spelling of a test runner's flag that writes counts as the listed one does:
+jest's `--update-snapshot` and `--output-file`, vitest's `--output-file`, pytest's `--result-log`,
+`--cov-report=<kind>:<file>` and `-o cache_dir=<folder>`. deno's inline code (`deno eval '...'`) is
+a run whose writes are not known, since no judge reads deno's code.
+
+**A runner handed no word** (Dan, 2026-12-04: "1.2 Fix it in #4332"). `./gen.sh`, `. ./gen.sh`,
+`deno fmt`, `python3 -m pytest` and every other runner on the list, with nothing after it, is the same
+run it is when handed a file, with `args` empty: what it starts writes what it likes either way. A
+guard judging a run's words finds none to judge in it; the area check judges a script it runs or
+sources in turn as before. The design round guard reads a run handed no word as handing a script none
+of its words, so a script that sources a file the guard read whole is not held for that (its
+argumentUnreached), as before.
+
+prettier and eslint run as a tool are the one exception, since without an edit flag they only print
+(#1827). With one (`--write`, `-w`, `--fix`, `--init`) and nothing after it, `npx eslint --fix` is a
+run handed none like any other tool's (Dan, 2026-12-04: "1.1 Fix in #4332"), and the list of runners
+carries an example of each such flag, which tests/test-runners-listed.sh requires for every tool on
+that table.
+
+Inline code handed no word (`deno eval "Deno.writeTextFileSync('$1', ...)"`) hands a script's words
+on all the same (Dan, 2026-12-04: "1.1 Fix in #4332"): the code is a word of the script's own text,
+so the shell writes what the script was handed into the code itself. The design round guard reads a
+script holding such a run as one that may write what it is handed, and judges its arguments. The
+area check reads it as a script that reaches the whole folder it is handed.
+
+**What this cannot catch**, said so it is never claimed (L460): a runner the reader handles by a
+rule that names it in no table or comparison the check scans; a program the reader does not know at
+all (read as one it does not know, #3323, which already hands on the words that spell a path); a
+test run started another way the reader does not recognize as a test runner (`yarn vitest`, `npm
+exec vitest`, `pnpm --filter app vitest`, each read as a program the reader does not know); and
+what a test's own code writes, which `tests` leaves out by design.
 
 ### Which guard decides first (#707), built 2026-10-04
 
@@ -7468,6 +7617,18 @@ chosen afresh, and open to Dan changing:
   why in a toast. Use or Dismiss on a handoff another session already took, or one replaced since
   the band was drawn, acts on nothing and says so; a replacement is shown instead.
 - Kept per Mac: a handoff written on one Mac is offered on that Mac only.
+- Since #4330 and #4319: a handoff is filed under the GitHub repository of the session that saved
+  it (`~/.claude/state/handoff/github/<owner>/<name>/line-<session>.json`), and a session in no
+  GitHub repository must name one in the save's `repository` field, which GitHub must know; the
+  repository is never read from the prompt. Its names are checked against that repository by name,
+  never through gh's `{owner}/{repo}`. Each saving session is a line of work with its own file, so a
+  save replaces only that session's earlier handoff. Only a new start offers one: a session id this
+  Mac has not started before (kept 14 days in the mod's store), so a compaction, a resume or a reload
+  offers nothing, while /clear and a fork, which start a new id, do. A handoff that starts with a
+  slash command is run by Use as that command, and the save refuses one the session does not have.
+  The band still draws one handoff, the newest; listing each with its own buttons, and a Hide that
+  takes one off this session only, wait on a design round (#4441). One saved before, in the folder's
+  `current.json`, is still read and offered where it was saved.
 
 ## Account room (#659), settled 2026-10-04
 
@@ -8438,6 +8599,25 @@ milestone.
   unread them fails there. `tests/test-bigger-is-better-format-frozen.sh`, at the repository's
   root, holds the module to the text it shipped with and fails on any edit to it, saying that a
   rule change is a new format. "How a later part is added" below says how one is added.
+- **Format 2 lists the files a version deletes (#4334).** `hooks/offer-format-2.ts` is format 1
+  with one field more on each version: `removesPaths`, the path of each file the version
+  deletes, beside the sentences in `removes`. The tool takes it as optional and a stored offer
+  always holds it, empty where the version deletes no file. An entry is one file's path from the
+  root of the repository, as git names it: a path from outside the repository, one with a `.` or
+  `..` part, a folder, a pattern and a path listed twice are each refused naming the entry,
+  since a listed path is compared whole with a deleted file's and any of these would match no
+  file while reading as if it covered some. The picker words the list on a line of its own,
+  Deletes files, under the Removes line of its version, and only where the version lists any:
+  an offer that deletes no file is worded as it was, a format 1 offer is worded to the
+  character as format 1 worded it, and the row is kept for a fact that says something. The line
+  is counted like any other, so a list that runs the picker past its rows is refused naming
+  `removesPaths`. That line is the picker of one version's; the picker of two versions is a
+  table since #4364, where the list has the "Deletes" row ("The picker of two versions, format 3
+  and the page" below). Format 2 was the first to hold the list, and new offers are stored under
+  format 3, which carries it on. An offer stored under format 1 is read
+  by format 1's reader, is never written again under a later format, and has no list of paths.
+  `tests/stored-format-2.ts` holds offers as format 2 wrote them, `tests/stored-format-3.ts` as
+  format 3 did, and the frozen suite holds every format module.
 - **Only his choice in the dialog is a pick.** Answers already filled in and a subagent's picker
   are refused before he is asked. A dialog that closed by itself and an empty answer record
   nothing. Words he typed record nothing and are kept in no file of the mod's: mod-kit's
@@ -8585,7 +8765,8 @@ measured and set by #4186.
   that format's reader, which takes it field by field and gives the reason where one does not
   read. A pass naming another format, or one stored under a subject it does not name, is the
   guard's own failure and no verdict.
-- **The tools, main session only**, each registered so a session sees it without a search:
+- **The tools, main session only**, `claim` shown up front and `cover` and `exempt` loaded with
+  ToolSearch ([which tools load up front](#which-tools-load-up-front-4411)):
   `claim` (an offer's id and a path) binds an offer Dan picked a version on, in this session, to
   the subject the path stands in. An offer still pending, one he closed with no pick, and one
   answered in another session bind nothing, each refused in words of its own with a
@@ -8623,13 +8804,21 @@ measured and set by #4186.
   own words. Refreshing the pinned files is a change for every mod and is left to one of its own.
   The guard needs Claude Code 2.1.333 or newer for its passes, the release `STORE_VERSIONS_SINCE`
   holds: on an older one the store gives no version and takes a write sent on a condition as a
-  plain write. So `versioned` asks `$.session.version()` ahead of every read of the store and
-  throws `TooOld` on an older release, before the store is asked. `failed` says that one failure
+  plain write. So `versioned` asks `$.session.version()` ahead of every read that asks the store
+  for a version, which is every read through `readAt`, and throws `TooOld` on an older release,
+  before the store is asked. A read that asks for no version, `storedOffer` in `hooks/offer.ts`
+  among them, goes to the store without it. `failed` says that one failure
   once a session: a line through `$.ui.log` saying this Claude Code is too old for the guard to
   judge changes, the release it is and the release the guard needs, with one `errors.jsonl` line
-  and one `too-old` event. A claim, cover or exempt call that meets it first is refused with
-  that whole line. Each such call after the telling is refused in a few words that point back to
-  it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
+  and one `too-old` event. A call of any tool of the guard that meets it first is refused with
+  that whole line, through `unkept`, which leaves off the advice to send the call again that the
+  guard's other failures carry (#4345): a claim, cover or exempt call, a dispatch, a builder
+  agent's claim, an urgent patch, a release, a result, a pairing call (to build under one or to
+  have Dan asked about one), and the picker of a question the guard owes, which is then not
+  asked. The design tool words no refusal of its own that an old release can cause: it reads the
+  settled file through the design rounds reader and the offer through `storedOffer`, so on an old
+  release it is the claim under it that refuses, in the same line. Each such call
+  after the telling is refused in a few words that point back to it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
   is kept by its id in `$.state` (`tooOldTold`), written at the version read, so a new session
   is told again; where that state cannot be read or written the line is said again. A release
   that cannot be read is let through to the store, and a store that then gives no version is
@@ -9019,10 +9208,11 @@ with one answer, and makes the answer reach the branch as a pass.
   Last it writes a `design-settled` line to `decisions.jsonl` naming the offer, the direction and
   the file. A reader that exits any other way, prints more than can be read whole or cannot be
   found is the mod's own failure, kept and said to Dan, and binds nothing.
-- **No format changed.** The pass is format 1's `claimed` pass and the offer is format 1's offer,
-  so `hooks/offer-format-1.ts` is as it was and nothing is added to the frozen suite's list.
-  `hooks/design.ts` takes `OFFER_ID`, `isFields` and the type `StoredPick` from format 1, as
-  `hooks/passes.ts` does, and moves with step 3 of "How a later part is added" below.
+- **No format changed.** The pass is format 1's `claimed` pass and the offer is the stored offer
+  as it is, so no offer format module changed for it and nothing was added to the frozen suite's
+  list. `hooks/design.ts` takes `OFFER_ID`, `isFields` and the type `StoredPick` from the current
+  offer format's module, as `hooks/passes.ts` does, and moves with step 3 of "How a later part
+  is added" below.
 - **The warning.** `make-settled.py` warns on stderr, and still writes, when a spec gives no
   `"howFar"`. It is a warning because the guard refuses nothing yet; #4185 turns the first change
   with no pass into a refusal, and that is what a design with no record then meets.
@@ -9216,22 +9406,30 @@ for such a job is held until it has. What ran in real sessions is under
   is open, is the work of that job (its branch, an issue it closes, or an issue its branch names
   where this session read that branch), and one of these stands: no result is recorded; the
   result is short or not judged and Dan has not answered; he chose Keep going and no new result
-  is recorded; the pull request deletes a file the picked version did not name and he has not
-  answered, or chose to keep the files. A result due after shipping, a met one, and one he
+  is recorded; the pull request deletes a file whose exact path the picked version did not list
+  among the files it deletes and he has not answered, or chose to keep the files. A result due after shipping, a met one, and one he
   answered with ship as is, fall back or "It met the promise" hold nothing.
 - **A held merge** is refused before it runs, with every reason and, where a question waits,
   the exact call that asks it. mod-kit's blocked card is drawn under the held call's id, with
   the first reason in Dan's words.
 - **The removal check.** A deleted file is one gh lists with `changeType` DELETED; a renamed
-  file is not one. It counts as listed where an entry of the picked version's `removes` holds
-  its path or its own file name, in any case. That is loose for a short name: a file named
-  `a.ts` is listed by any entry holding those four characters. Every other deleted file is
+  file is not one. It counts as listed only where the picked version's `removesPaths` holds its
+  path, whole and to the character (#4334): a file of the same name in another folder, a path
+  in another case and a sentence under `removes` that names the file each list nothing. A name
+  is not looked for inside a sentence, since an entry reading "drop the old data.ts loader"
+  holds the name of any `a.ts`. An offer stored under format 1 holds no list of paths, and under
+  one every deleted file is asked about, in words that say the version was offered before an
+  offer listed files by path (Dan, by picker on 2026-12-04, recorded on #4334: "Ask about each
+  deleted file"). Every deleted file that is not listed is
   asked about in one question (allow the deletion, or keep the files), kept on the result with
   the pull request and the files it asked about. Allowed files are kept on the result and not
   asked about again; a different set of files is a new question. The check runs once a result
-  is on record, since the question is kept on the result. gh lists at most the first 100 files
-  of a pull request, so one with more is said to be read short and nothing is held for the
-  rest. Where the stored offer cannot be read, the deletions are not checked and Dan is told.
+  is on record, since the question is kept on the result. The `removed` line of
+  `decisions.jsonl` carries the paths listed and the offer's format. gh lists at most the first
+  100 files of a pull request, so one with more is said to be read short and nothing is held
+  for the rest. Where the stored offer cannot be read, the deletions are not checked and Dan is
+  told. Not covered: a removal that deletes no file (a setting, a column, a route), which
+  nothing checks.
 - **Size is logged and never held.** Once a merge has returned unrefused, the pull request's
   files and its added plus deleted lines are written to `events.jsonl` (`merge-size`) beside the
   size the picked version stated: the bigger version's for a bigger pick, and the version asked
@@ -9491,49 +9689,49 @@ edits as little as it can of anybody else's.
 - **The test helpers take new cases by adding.** `tests/world.ts` gets a new stand in or a new
   switch on `ctl`; `tests/fixtures.ts` gets a new fixture. Neither has an existing one changed.
 - **A rule about what an offer may hold changes by adding a format, never by editing one.** A
-  phase that tightens a rule, adds a field or changes either list of labels leaves every format
-  module there is as it is and makes every change below, in the change that ships the new
-  format. Format 2 was added this way (#4364, "The picker of two versions, format 2 and the
-  page" below), so the steps are written as that change made them, and the next format takes
-  them with its own number: `hooks/offer-format-3.ts`, `STORED_FORMAT` 3, a third reader. The
-  test "the fixed lists the offer tool offers are the lists of the format a new offer is stored
-  under" in `tests/offer.test.ts` fails when step 3 is left out, which nothing asked for before:
-  it holds the tool's lists to the very lists of the module `STORED_FORMAT` names.
-  Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of step 3
-  where the new format's offer differs in type, for the type arguments of step 5 once its entry
-  is there, and for step 6. The frozen suite asks for step 7, and then for the entry of step 5.
-  Nothing asks for the rest of step 3.
-  1. It adds `hooks/offer-format-2.ts`, a module that imports nothing and carries the whole of
-     the new format's rules, its own lists of labels included, with its own `readOffer2`,
-     `readStored2` and `Stored2`, whose `v` is 2.
-  2. It moves `STORED_FORMAT` in `hooks/offer.ts` to 2, and points what a new offer is checked
-     with (`read`) at `readOffer2`.
-  3. It imports from the new module, in place of format 1's, everything in `hooks/offer.ts` that
+  phase that tightens a rule, adds a field or changes either list of labels leaves every
+  `hooks/offer-format-<n>.ts` there is as it is and makes every change below, in the change that
+  ships the new format. Format 2 was added this way (#4334), and format 3 after it (#4364, "The
+  picker of two versions, format 3 and the page" below), so the steps are written as that change
+  made them, and the next format takes them with its own number: `hooks/offer-format-4.ts`,
+  `STORED_FORMAT` 4, a fourth reader. The test "the fixed lists the offer tool offers are the
+  lists of the format a new offer is stored under" in `tests/offer.test.ts` fails when step 3 is
+  left out: it holds the tool's lists to the very lists of the module `STORED_FORMAT` names.
+  Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of
+  step 3 where the new format's offer differs in type, and for step 6. The frozen suite asks for
+  step 7, and then for the entry of step 5. Nothing else asks for the rest of step 3.
+  1. It adds `hooks/offer-format-3.ts`, a module that imports nothing and carries the whole of
+     the new format's rules, its own lists of labels included, with its own `readOffer3`,
+     `readStored3` and `Stored3`, whose `v` is 3.
+  2. It moves `STORED_FORMAT` in `hooks/offer.ts` to 3, and points what a new offer is checked
+     with (`read`) at `readOffer3`.
+  3. It imports from the new module, in place of format 2's, everything in `hooks/offer.ts` that
      describes the format a new offer is taken under: the lists of labels the tool's schema
      offers and the module exports, `ASKED` and `BIGGER`, `OFFER_ID`, `isFields`, and the types
-     `Offer`, `Version`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Only `readStored1`
-     and `Stored1` are still taken from format 1. Where the new format only adds a label, the mod
-     type checks with the lists still taken from format 1, and the tool's schema goes on offering
-     format 1's labels, so nothing but this step moves them. Every other module that imports
-     from `hooks/offer-format-1.ts` moves with this step, each found by a search of `hooks/` for
-     that import.
-  4. It makes `Stored` the union of every format's stored offer (`Stored1 | Stored2`), since
-     `storedOffer` hands back an offer of any format. Pointed at `Stored2` alone, `Stored` fails
-     where `storedOffer` returns format 1's offer, and left at `Stored1`, the new offer's
+     `Offer`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Of an earlier format only its
+     reader and its stored type are still taken (`readStored1` and `Stored1`, `readStored2` and
+     `Stored2`). Where the new format only adds a label, the mod type checks with the lists
+     still taken from the format before, and the tool's schema goes on offering that format's
+     labels, so nothing but this step moves them. Every other module that imports from
+     `hooks/offer-format-2.ts` moves with this step, each found by a search of `hooks/` for that
+     import. `hooks/pairings-format-1.ts` does not: it is a frozen format of its own, and takes
+     the lists of labels from the offer format it was written beside.
+  4. It adds the new format's stored offer to the union `Stored` (`Stored1 | Stored2 | Stored3`),
+     since `storedOffer` hands back an offer of any format. Left as it is, the new offer's
      `v: STORED_FORMAT` fails. `StoredReader` is written against `Stored`, so the union reaches
      the result it allows a reader.
-  5. It adds `[2, readStored2]` to `STORED_READERS`, beside format 1's, and gives that `Map` its
-     type arguments (`new Map<number, StoredReader>`): inferred from format 1's entry alone, the
-     map refuses format 2's reader.
-  6. Where the new format narrows what a field may hold, an offer stored under format 1 is no
-     longer the current `Offer`, and the compiler names each place a stored offer reaches a
-     function taking the current one (`pickerOf`, `pickedBy`, `recommendedOf`). Each is widened
-     to the offer of every format the store can hold.
+  5. It adds `[3, readStored3]` to `STORED_READERS`, beside the others.
+  6. A stored offer of an earlier format is not the current `Offer` wherever the formats differ
+     in type. A function a stored offer reaches (`pickerOf`, `pickedBy`, `recommendedOf`) takes
+     `AnyOffer`, the offer of every format the store can hold, which follows `Stored`. The
+     compiler names each place that reads a field one format lacks, and each decides there what
+     an offer without it means: `deletesLines` words no line for a list a version does not carry,
+     and `listedBy` in `hooks/results.ts` gives a format 1 offer no list of paths.
   7. It adds the new module to the list in `tests/test-bigger-is-better-format-frozen.sh` with
      the digest of its text, with a file of offers as the new format wrote them beside
-     `tests/stored-format-1.ts`. That suite fails when a format module on disk is missing from
-     its list, when one imports anything, and when `hooks/offer.ts` reads a listed format through
-     anything but the module's own reader.
+     `tests/stored-format-1.ts` and `tests/stored-format-2.ts`. That suite fails when a format
+     module on disk is missing from its list, when one imports anything, and when
+     `hooks/offer.ts` reads a listed format through anything but the module's own reader.
 
 Four rules of the engine shaped this, each a load that failed when it was tried on Claude Code
 2.1.334, with the engine naming the rule:
@@ -9666,7 +9864,7 @@ at once in one session are not told apart. The order of the three lines in the f
 the writes finished in; in the tests' engine the permission check runs inside the call's hand on, so
 a call's lines are `tool.call`, `tool.check`, `result` (`tests/artifact-shapes.test.ts`).
 
-### The picker of two versions, format 2 and the page (#4364)
+### The picker of two versions, format 3 and the page (#4364)
 
 Dan, 2026-12-03, on the picker of two versions: "this isn't super helpful. can we update it to
 directly compare. like instead of one list each it would say as asked does x and bigger does y."
@@ -9685,8 +9883,8 @@ row allowance now describe the picker of no bigger version only, which keeps its
   `rowsAt` counts with, and `rowsAt` counts a box drawing character as one column.
   `hooks/asked.ts` takes its recommendation line and its labels from the same module.
 - **What the picker of two versions shows.** "Takes away", only when either version takes
-  something away, one entry a row, a version taking nothing reading "nothing"; "Risk";
-  "Recurring cost"; and "You get", labeled "You get (now <figure>)" where the offer has a figure
+  something away, one entry a row, a version taking nothing reading "nothing"; "Deletes", only
+  when either version lists a file it deletes (below); "Risk"; "Recurring cost"; and "You get", labeled "You get (now <figure>)" where the offer has a figure
   both versions start from, each cell holding what the version gets and, on its second row, the
   change from that figure. It has no question sentence and no description on an answer. The
   answers are "As asked", "Bigger" and "Explain in a page", read by their labels and never by
@@ -9695,17 +9893,29 @@ row allowance now describe the picker of no bigger version only, which keeps its
   over 15 rows: 24 window rows, less the dialog's own 10 and the 3 answers, plus the 4 dialog rows
   above the question that may be hidden while the row naming the versions stays in view. The
   refusal names every cell that runs past one row, the reason included.
-- **Format 2 (`hooks/offer-format-2.ts`)** is format 1 with what the table and the page need, on
+- **A version that deletes files shows them before Dan can pick it** (Dan, 2026-12-05, on how
+  the table shows them: "Row, full list on page"). The "Deletes" row stands under "Takes away".
+  Each cell counts the version's files and names the first two by path ("5 files: a, b and 3
+  more"), and reads "no file" for a version that lists none beside one that does, so a long list
+  makes the table no taller. The page lists every file. An offer with no page to list them (one
+  of two versions stored under format 2) has every path in the row. The row is a row like any
+  other: a table it runs past its rows is refused naming `removesPaths`. Ruled out: a row a
+  path (the table has 15 rows and the settled sample takes 14) and lines under the table (the
+  settled layout has none).
+- **Format 3 (`hooks/offer-format-3.ts`)** is format 2, the list of the files each version
+  deletes included (`removesPaths`, #4334), with what the table and the page need, on
   an offer of two versions only: `subject`; `now` (`text`, and `number` where there is one);
   `asked.gets` (the same two); `change` on each version, where there is a `now`; and `plan`,
   `breaks` and `noticedBy` on each version. What the bigger version gets is
   `bigger.promises.text`, its one home. `now.number` and `asked.gets.number` come together or not
   at all, and only beside `bigger.promises.number`. A plan is held to 600 characters, and
-  `subject`, `breaks` and `noticedBy` to 160. `STORED_FORMAT` is 2, and an offer stored under
-  format 1 is still read by format 1's reader. One of two versions still waiting under format 1
-  is asked as the table with two answers and no "Explain in a page", since it holds no plan to
-  draw a page from, and its "You get" cell for the version asked for is empty (Dan, 2026-12-05:
-  "Keep, table without Explain").
+  `subject`, `breaks` and `noticedBy` to 160. `STORED_FORMAT` is 3. It is format 3 and not a
+  change to format 2 because main shipped its own format 2 (#4334) while this was built, and a
+  format a store was written under is never edited. An offer stored under format 1 or format 2
+  is still read by its own reader and never written again under another. One of two versions
+  still waiting under either is asked as the table with two answers and no "Explain in a page",
+  since it holds no plan to draw a page from, and its "You get" cell for the version asked for is
+  empty (Dan, 2026-12-05: "Keep, table without Explain").
 - **"Explain in a page" is no pick.** The guard writes the page from the stored offer
   (`hooks/page.ts` `pageOf`, through `pageFor` in `hooks/offer.ts`) to `pages/<offer id>.html`
   in the records folder, whole each time, by `writePage` in `hooks/records.ts`. It writes a
@@ -9718,10 +9928,12 @@ row allowance now describe the picker of no bigger version only, which keeps its
 - **The page** is one column: a title "Two versions of <subject>" with the day in Eastern time,
   the two plans side by side, the three figures as bars measured against the largest (the same
   three rows as words, with no bars, where the offer has no numbers: Dan, 2026-12-05, "Looks
-  right, keep it"), what could break with each version and who would notice, the recommendation,
+  right, keep it"), what could break with each version and who would notice, a part "Files
+  deleted" with every file of each version under its name where either deletes one ("No file"
+  under a version that deletes none), the recommendation,
   and "The question is waiting in the terminal." It is drawn in grays, light and dark, and every
-  field is escaped. The design drew no dark scheme and no form for a published artifact; both
-  were added here.
+  field is escaped. The design drew no dark scheme, no form for a published artifact and no
+  "Files deleted" part; all three were added here.
 - **A changed page is not published (`hooks/published.ts`, #4195's R15).** A hook on each
   Artifact call that publishes reads the local files it names: the page, a list of files, the
   files beside the page. One in the pages folder is held to the page `pageFor` draws from the
@@ -9864,6 +10076,31 @@ on it, at a load average of 7 to 11. The figures are in
   a reference kept in a constant stopped the whole hooks module loading once no hook's code
   called it.
 
+### Which tools load up front (#4411)
+
+A tool shown in full at the session start costs its description and schema on every request of
+every session, subagents included. A tool registered deferred costs only its name in the deferred
+list, and a session loads it with ToolSearch before its first call. `UP_FRONT` in
+`hooks/feature.ts` is the one list of the tools shown in full; `register.ts` registers every
+other tool of the mod deferred, so a feature never sets this itself.
+
+- **Shown up front: `offer`, `claim` and `result`.** Each is named mid turn by the guard itself,
+  where a session has no reason to search first: `offer` by the refusals of claim, release and the
+  design tool and by its own picker refusals; `claim` by the dispatch tool's answer, which makes it
+  a dispatched agent's mandatory first call, and by the release refusal; `result` by the merge
+  hold. Outside this mod, goal-box's `goal_accomplished` (#1708) and area-check's `decide` (named
+  by the first edit hold) stay up front for the same reason.
+- **Loaded on demand: `cover`, `dispatch`, `design`, `urgent`, `release`, `pairing` and
+  `exempt`.** Dan approved each by name on 2026-12-04 (#4411). A refusal or hold that sends a
+  session to one of them says how to load it in the same sentence: the design tool's refusal of a
+  design with no how far round names `exempt`, the dispatch refusals name `urgent` and `release`
+  through `loadFirst` in `hooks/feature.ts`, and the review's call line names `pairing`. Every skill sentence that names one of them says to load it with ToolSearch, which
+  `tests/test-bigger-is-better-skill.sh` holds across every Markdown file under `payload/skills`
+  and `payload/CLAUDE.md`, reading the list from `UP_FRONT`. Together they were 7,826 of the
+  19,126 characters the twelve up front mod tools loaded at each start, as measured for #4411.
+
+A new tool of the mod is deferred unless it is added to `UP_FRONT` with its reason here.
+
 ### Questions built from parts, read first (#4375 part 1), built 2026-12-04
 
 Dan picked "Bigger: every guard picker (Recommended)" on 2026-12-04: every question the guard
@@ -9913,9 +10150,9 @@ in the session's folder.
   runs. `fault` says a failure found without a throw (a reading that came back with a part it
   could not read, a hook cut short). `so` may be a function, read once the step has failed, for a
   step whose work undoes part of itself before it throws (a cover, a release, a result): the undo
-  runs first and the line names what it left. Every hook runs its steps through it, and
-  `tests/test-bigger-is-better-steps.sh` scans every file under the mod's `hooks/` with none
-  exempt.
+  runs first and the line names what it left. Every hook runs its steps through it. step.ts and
+  records.ts are where the shared step lives, so `tests/test-bigger-is-better-steps.sh` scans
+  every file under the mod's `hooks/` and fails on a failure said outside those two.
 - **What the step scan holds, and what it cannot.** It fails on a call or import of `failed`
   outside step.ts and records.ts, and on a catch that hands its error to `fault`, or to `step` on
   the same line. It cannot see a catch that says nothing at all: the route a failure is said by is

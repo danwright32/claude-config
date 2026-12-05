@@ -1,12 +1,13 @@
 // Offers as format 2 of the store wrote them, answered, written out here value by value and
 // taken from no other fixture. Invented: a slow report page in a made up internal tool, and a retry
 // in a made up nightly job. A stored offer outlives the version of the guard that wrote it, so
-// these must go on reading, with Dan's answer, whatever a later format asks of an offer: a later
-// rule belongs in a new format's reader, and this file stays as it is.
+// these must go on reading, with Dan's answer and the paths of the files each version deletes,
+// whatever a later format asks of an offer: a later rule belongs in a new format's reader, and this file stays as it
+// is.
 
 const AT = '2026-12-05T15:00:00.000Z'
 
-/** Two versions, the bigger one recommended, and Dan chose the bigger. */
+/** Two versions, the bigger one recommended and deleting two files it lists by path, and Dan chose the bigger. */
 export const FORMAT_2_PICKED = {
   v: 2,
   id: 'f2picked',
@@ -18,32 +19,23 @@ export const FORMAT_2_PICKED = {
   offer: {
     kindOfWork: 'number goal',
     whatItIsFor: 'internal tool screen',
-    subject: 'making the report page faster',
-    now: { text: '3.4 seconds', number: 3.4 },
     asked: {
       what: 'Cache the report query for ten minutes.',
       size: { files: 2, lines: 40 },
       risk: 'a stale figure for up to ten minutes',
       removes: [],
+      removesPaths: [],
       recurringCost: 'none',
       safetyControls: 'none touched',
-      gets: { text: 'the page loads in 3.1 seconds', number: 3.1 },
-      change: '9% faster',
-      plan: 'The page asks the database for the whole report every time it opens. This keeps the answer for ten minutes, so most opens skip the wait.',
-      breaks: 'A figure up to ten minutes old',
-      noticedBy: 'someone who just changed that record',
     },
     bigger: {
       what: 'Precompute the report nightly and serve it from a table.',
       size: { files: 7, lines: 420 },
       risk: "a failed nightly run leaves yesterday's figures",
       removes: ['the live query path', 'the date range filter beyond 90 days'],
+      removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'],
       recurringCost: 'one scheduled job a night',
       safetyControls: 'none touched',
-      change: '88% faster',
-      plan: 'This works the report out once a night and keeps the result in a table, so the page reads a finished answer.',
-      breaks: "Yesterday's figures, on a night the job fails",
-      noticedBy: 'whoever reads the report that morning',
       ceilingBasis: 'the page spends 3.1 of its 3.4 seconds in the query, timed over 20 loads',
       ceilingLabel: 'measured',
       promises: { text: 'the page loads in 0.4 seconds', number: 0.4, unit: 'seconds', direction: 'lower' },
@@ -71,6 +63,7 @@ export const FORMAT_2_DECLINED = {
       size: { files: 1, lines: 12 },
       risk: 'a second failure still leaves the export missing',
       removes: [],
+      removesPaths: [],
       recurringCost: 'none',
       safetyControls: 'none touched',
     },

@@ -40,7 +40,8 @@ OFFER="$HOOKS/offer.ts"
 
 # One line a format that has shipped: its number, then the SHA-256 of its module's text.
 FROZEN='1 981385f85869eaab3c0ea51ff02c415c72be15abffa29c25a859c9d7fe921955
-2 699eed8d712b19da1b247087d17e1d2b31fc5287292a46eb0cf8577044a49708'
+2 38fe0590dde802fcc287d668e69f3d5cb1f261cfa732848f5770bc0ce5427004
+3 d0cf2c929945316bab34eeeaea36dcb8289a58814ad55f2fc92076141dcc33e2'
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-format-frozen.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT

@@ -10,7 +10,7 @@
 // a mark or said as words that could not be shown, never refusing the question; and the record
 // text holding no typed words, no reply and no reason for a recommendation.
 
-import { isFields } from './offer-format-2.ts'
+import { isFields } from './offer-format-3.ts'
 import { WINDOW_ROWS, pickerRows, type Picker } from './offer.ts'
 import { MAX_QUESTION, MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
 import { RECOMMENDED_MARK, recommendLine, recommendedFirst, shownLabel } from './table.ts'

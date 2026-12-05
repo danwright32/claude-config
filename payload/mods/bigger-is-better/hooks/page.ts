@@ -1,6 +1,6 @@
 // The page that explains an offer of two versions: each plan in plain words, the three figures as
-// bars on one scale, what could break with who would notice, and the recommendation. Its look is
-// the settled design docs/design/bigger-is-better-explainer.html.
+// bars on one scale, what could break with who would notice, every file a version deletes, and the
+// recommendation. Its look is the settled design docs/design/bigger-is-better-explainer.html.
 //
 // Pure. The page is drawn from the offer and the time it was stored at, and from nothing else, so
 // the same stored offer always makes the same text, to the character.
@@ -10,13 +10,15 @@
 // for; the page holding no control, link or script; and its being written as claude.ai takes an
 // artifact, its name and styles first and no document tags of its own.
 
-import type { TwoVersions } from './offer-format-2.ts'
+import type { TwoVersions } from './offer-format-3.ts'
 import { ASKED_NAME, BIGGER_NAME, recommendLine } from './table.ts'
 
 /** The page's last line: it has no way to answer, and says where the answer is given. */
 export const PAGE_WAITING = 'The question is waiting in the terminal.'
 
-const PARTS = { plans: 'The plans', picture: 'Before and after', risks: 'What could go wrong' } as const
+const PARTS = { plans: 'The plans', picture: 'Before and after', risks: 'What could go wrong', files: 'Files deleted' } as const
+// What stands under a version that deletes no file, where the other version deletes one.
+const NO_FILE = 'No file'
 const NOW_NAME = 'Now'
 const NAMES = { asked: ASKED_NAME, bigger: BIGGER_NAME } as const
 const VERSIONS = ['asked', 'bigger'] as const
@@ -61,6 +63,8 @@ const STYLE = [
   '.r-breaks { font-weight: 600; }',
   '.r-sep { color: var(--ink-3); }',
   '.r-notices { color: var(--ink-2); }',
+  '.f-path { margin: 0; font: 14px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }',
+  '.f-none { margin: 0; color: var(--ink-3); }',
   '@media (max-width: 640px) {',
   `  .p-page { padding-block: 28px 40px; ${gutter(16)} }`,
   '  .p-title { font-size: 22px; }',
@@ -127,13 +131,19 @@ const chart = (offer: TwoVersions): string => {
 
 /**
  * The page for an offer of two versions stored at `at`, whole, as the file to publish: its name,
- * its styles, then the title and day, the plans, the figures, what could go wrong, the
- * recommendation and the closing line.
+ * its styles, then the title and day, the plans, the figures, what could go wrong, every file a
+ * version deletes where either deletes one, the recommendation and the closing line.
  */
 export const pageOf = (offer: TwoVersions, at: string): string => {
   const title = pageTitle(offer)
   const risk = (which: (typeof VERSIONS)[number]): string =>
     el('p', 'r-line', `${text('span', 'r-breaks', offer[which].breaks)}${text('span', 'r-sep', ' / ')}${text('span', 'r-notices', `noticed by ${offer[which].noticedBy}`)}`)
+  // Every path, one a line: the picker's table names only the first of a long list.
+  const files = (which: (typeof VERSIONS)[number]): string => {
+    const paths = offer[which].removesPaths
+    return paths.length ? paths.map(path => text('p', 'f-path', path)).join('') : text('p', 'f-none', NO_FILE)
+  }
+  const deletes = VERSIONS.some(which => offer[which].removesPaths.length > 0)
   return [
     `<title>${esc(title)}</title>`,
     '<meta name="claude:viewport-fit-sides" content="cover">',
@@ -146,6 +156,7 @@ export const pageOf = (offer: TwoVersions, at: string): string => {
     ),
     section(PARTS.picture, chart(offer)),
     section(PARTS.risks, pair(risk)),
+    ...(deletes ? [section(PARTS.files, pair(files))] : []),
     text('p', 'p-rec', recommendLine(NAMES[offer.recommended], offer.reason)),
     text('p', 'p-foot', PAGE_WAITING),
     '</main>',

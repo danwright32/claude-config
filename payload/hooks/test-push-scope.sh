@@ -2505,6 +2505,7 @@ git push origin $BRANCH:feat|unresolved $BRANCH
 git push origin "$(cat branch.txt)"|unresolved $(cat branch.txt)
 git push origin $(cat branch.txt)|unresolved $(cat branch.txt)
 git push origin $(cat branch.txt):feat|unresolved $(cat branch.txt)
+git push -n origin $(cat branch.txt)|unresolved $(cat branch.txt)
 git push origin $(echo other|unresolved $(echo other
 git push origin nosuch|unresolved nosuch
 git push origin tag nosuch|unresolved nosuch
@@ -2549,7 +2550,6 @@ git push --follow-tags origin feat
 git push origin "$(git branch --show-current)"
 git push -u origin $(git rev-parse --abbrev-ref HEAD)
 git push origin $(git branch --show-current)
-git push -n origin $(cat branch.txt)
 git push origin "$(git symbolic-ref --short HEAD)"
 git push origin --delete other
 git push -d origin other

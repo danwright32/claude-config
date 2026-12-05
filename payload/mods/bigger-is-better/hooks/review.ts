@@ -7,7 +7,7 @@
 // Every count is a join a script can run over the lines the mod writes. A count whose line no
 // module writes yet answers as not measured, never as zero.
 
-import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from './offer-format-2.ts'
+import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from './offer-format-3.ts'
 import { pairingName, samePairing, type KindOfWork, type Pairing, type PairingsRead, type WhatItIsFor } from './pairings-format-1.ts'
 import { DIR_SHOWN, ERRORS, FORMAT, linesIn, type Lines } from './records.ts'
 
@@ -422,7 +422,8 @@ export const dayStart = (written: string): number | undefined => {
 /** The file beside the records that holds when the weekly line last went out. The end of turn review writes it, never the mod. */
 export const WEEKLY_STAMP = 'weekly-line.stamp'
 const FILES = ['decisions', 'events', 'errors'] as const
-const callFor = (p: { kindOfWork: string; whatItIsFor: string }, asking: string) => `${PAIRING_TOOL} ${JSON.stringify({ kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, asking })}`
+// The pairing tool loads on demand, so the line says to load it before the call.
+const callFor = (p: { kindOfWork: string; whatItIsFor: string }, asking: string) => `load ${PAIRING_TOOL} with ToolSearch, then call it with ${JSON.stringify({ kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, asking })}`
 
 const holdLines = (h: Holds, said: string): string[] => [
   `  ${said}: ${h.episodes}.`,

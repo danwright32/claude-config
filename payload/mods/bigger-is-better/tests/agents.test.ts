@@ -17,7 +17,7 @@ import * as A from '../hooks/agents.ts'
 import { CLAIM_SCHEMA, EXEMPT_REASONS, KEEP_DAYS, PASS_KINDS, issueSubject } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
@@ -595,8 +595,12 @@ test('R7: a release dispatches only an offer this session released and Dan has n
   const w = await app($, on)
   w.tctl.place = 'away'
   expect((await offer($, TWO, 'o1')).deny).toBeUndefined()
-  expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toContain('Offer o1 was not released')
-  expect((await tool($, DISPATCH, { issue: 15, released: 'o9', path: APP })).deny).toContain('No offer is stored under o9')
+  const notReleased = (await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny
+  expect(notReleased).toContain('Offer o1 was not released')
+  expect(notReleased).toContain('load it with ToolSearch first: query "select:mcp__bigger-is-better__release"')
+  const unknown = (await tool($, DISPATCH, { issue: 15, released: 'o9', path: APP })).deny
+  expect(unknown).toContain('No offer is stored under o9')
+  expect(unknown).toContain('load it with ToolSearch first: query "select:mcp__bigger-is-better__release"')
   await answered($, w, 'o2')
   expect((await tool($, DISPATCH, { issue: 15, released: 'o2', path: APP })).deny).toContain('Offer o2 was already answered by Dan')
   expect(dispatchesKept(w)).toEqual([])
@@ -755,7 +759,9 @@ test('R8: a dispatch under an urgent patch this session declared passes its buil
 
 test('R8: an urgent dispatch names a patch this session declared that still waits: an unknown question, a release question, and a settled patch dispatch nothing', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on)
-  expect((await tool($, DISPATCH, { issue: 18, urgent: 'q9', path: APP })).deny).toContain('No urgent patch is kept under question q9')
+  const unknownUrgent = (await tool($, DISPATCH, { issue: 18, urgent: 'q9', path: APP })).deny
+  expect(unknownUrgent).toContain('No urgent patch is kept under question q9')
+  expect(unknownUrgent).toContain('load it with ToolSearch first: query "select:mcp__bigger-is-better__urgent"')
   await releasedAway($, w)
   expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toContain('No urgent patch is kept under question t1')
   w.tctl.place = undefined
@@ -791,7 +797,7 @@ test('R8: a refused urgent dispatch for another issue names the tied issue with 
   expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeUndefined()
   const r = await tool($, DISPATCH, { issue: 19, urgent: 't1', path: APP })
   expect(r.deny).toContain('The urgent patch under question t1 is for issue #18 of app: the first dispatch under it named that issue')
-  expect(r.deny).toContain(`For another issue, declare its own patch with ${URGENT}, which keeps a new question beside this one, and dispatch under the question it names; or make the offer with mcp__bigger-is-better__offer.`)
+  expect(r.deny).toContain(`For another issue, declare its own patch with ${URGENT} (load it with ToolSearch first: query "select:${URGENT}"), which keeps a new question beside this one, and dispatch under the question it names; or make the offer with mcp__bigger-is-better__offer.`)
   const again = await tool($, URGENT, { broken: OTHER_BROKEN, path: APP }, { tool_use_id: 't2' })
   expect(again.deny).toBeUndefined()
   expect(said(again)).toContain('question t2')
@@ -862,7 +868,7 @@ test('R8: an urgent question whose format cannot hold the issue refuses the disp
   w.store['owed:t1'] = built
   const r = await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })
   expect(r.deny).toContain('nothing was dispatched')
-  expect(r.deny).toContain(`It will not change however often the dispatch is sent again. Declare the patch again with ${URGENT}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question t1 cannot hold the issue its patch is dispatched for.`)
+  expect(r.deny).toContain(`It will not change however often the dispatch is sent again. Declare the patch again with ${URGENT} (load it with ToolSearch first: query "select:${URGENT}"), which keeps a new question beside it, dispatch under the question it names, and tell Dan question t1 cannot hold the issue its patch is dispatched for.`)
   expect(r.deny).not.toContain('Send the dispatch again')
   const again = await tool($, URGENT, { broken: BROKEN, path: APP }, { tool_use_id: 't2' })
   expect(again.deny).toBeUndefined()
@@ -975,7 +981,7 @@ test('R8: an urgent question whose record does not read refuses the urgent dispa
   const r = await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })
   expect(r.deny).toContain(`${FAILED}read question t1 (what the store holds as question t1 no longer reads as one: it does not say which issue its patch was dispatched for)`)
   expect(r.deny).toContain('nothing was dispatched')
-  expect(r.deny).toContain(`It will not read however often the dispatch is sent again. Declare the patch again with ${URGENT}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question t1 does not read.`)
+  expect(r.deny).toContain(`It will not read however often the dispatch is sent again. Declare the patch again with ${URGENT} (load it with ToolSearch first: query "select:${URGENT}"), which keeps a new question beside it, dispatch under the question it names, and tell Dan question t1 does not read.`)
   expect(r.deny).not.toContain('Send the dispatch again')
   expect(dispatchesKept(w)).toEqual([])
   expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
@@ -1185,4 +1191,55 @@ test('a builder whose claim is refused is told which route fits its job, each ro
   await dispatched($, w)
   w.tctl.session = 's2'
   expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toContain(A.ROUTES_TOLD)
+})
+
+// ---- A Claude Code older than the store's versions ----
+
+const TOO_OLD =
+  'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.'
+
+// The release is read once a load of the mod, so each world is put on the old release before the
+// guard first reads the store through its versioned read.
+
+test('R28: on a Claude Code too old for the guard, a first dispatch is refused in the one line Dan is shown, with no advice to send it again, and every dispatch and claim after it in a few words that point back to it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  expect((await tool($, DISPATCH, { issue: 15, exempt: SMALL, path: APP })).deny).toBe(TOO_OLD)
+  const after = [
+    [DISPATCH, { issue: 15, exempt: SMALL, path: APP }, {}],
+    [DISPATCH, { issue: 16, offer: 'o1', path: APP }, {}],
+    [CLAIM, { issue: 15, path: WT_FILE }, BUILDER],
+  ] as const
+  for (const [name, input, extra] of after) {
+    const r = await tool($, name, input, extra)
+    expect(r.deny).toBe(TOLD_BEFORE)
+    expect(r.result).toBeUndefined()
+  }
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(lines(w, 'too-old')).toHaveLength(1)
+  expect(dispatchesKept(w)).toEqual([])
+  expect(passesKept(w)).toEqual([])
+})
+
+test("R28: on a Claude Code too old for the guard, a builder's first claim under a dispatch the store holds is refused in the one line Dan is shown, with no advice to send it again, and the claim after it in a few words", KIT, async ($, on) => {
+  const w = await app($, on)
+  const subject = issueSubject(APP, 15)
+  const standing = { v: DISPATCH_FORMAT, subject, issue: 15, at: '2026-12-02T15:00:00.000Z', session: 's1', headless: false, kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', exempt: { reason: SMALL.reason, why: SMALL.why } }
+  expect(readDispatch(subject, standing)).toEqual({ dispatch: standing })
+  const key = await dispatchKey(subject)
+  w.store[key] = standing
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBe(TOO_OLD)
+  const again = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(again.deny).toBe(TOLD_BEFORE)
+  expect(again.result).toBeUndefined()
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(builderPasses(w)).toEqual([])
+  expect(w.store[key]).toEqual(standing)
 })

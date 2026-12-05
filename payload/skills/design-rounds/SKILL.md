@@ -466,7 +466,8 @@ python3 ~/.claude/skills/design-rounds/make-settled.py settled.json <this sessio
 ```
 
 Where the design had its how far to go round, bind Dan's answer to the branch next, before anything
-is written in the repository: call `mcp__bigger-is-better__design` with `design`, the file
+is written in the repository: load `mcp__bigger-is-better__design` with ToolSearch, then call it
+with `design`, the file
 make-settled.py just wrote, and `path`, the absolute path it is about to be copied to. The guard
 reads the record from the sealed file, checks it against what Dan answered in the offer's own
 dialog, and binds his pick to the branch as a claim does, so the build is not asked for two versions

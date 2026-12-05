@@ -44,8 +44,9 @@ MALFORMED:
   `cache_creation` split is weighed as five minute and shown as write_unsplit. DAY: one per day in
   Eastern time and kind.
 - WRITE per kind: 1 hour writes, and those no later request of the transcript read within the
-  hour (not_yet_known when the hour runs past the window). FINDING: every 1 hour write by a kind
-  that is not interactive (a headless run or a subagent).
+  hour (not_yet_known when the hour runs past the window). FINDING: every 1 hour write by a
+  headless run (sdk-cli, sdk-ts, sdk-py) or a subagent. UNCLASSIFIED: every 1 hour write by a main
+  session whose entrypoint is missing or not listed, which may be interactive.
 - LOSS: cached context lost between two requests of one transcript (the earlier request's read
   plus write, less the later one's read), by the pause before the later request and by what
   changed in its `api-request` record. A pair is lost when the fraction lost reaches the cutoff,
@@ -76,7 +77,8 @@ IMPORT = re.compile(r"^@(\S+)\s*$")
 EASTERN = ZoneInfo("America/New_York")
 WEIGHTS = (("input", 1.0), ("write_5m", 1.25), ("write_1h", 2.0), ("read", 0.1), ("output", 5.0))
 INTERACTIVE = {"cli", "claude-vscode", "claude-desktop"}
-ENTRYPOINTS = INTERACTIVE | {"sdk-cli", "sdk-ts", "sdk-py", "unknown"}
+HEADLESS = {"sdk-cli", "sdk-ts", "sdk-py"}
+ENTRYPOINTS = INTERACTIVE | HEADLESS | {"unknown"}
 PAUSES = ("under_5m", "5_to_60m", "over_60m", "untimed")
 CHANGES = ("model", "cache_length", "tools", "system", "shape", "compaction", "unrecorded", "nothing")
 CUTOFF_RULE = "middle of the longest run of the emptiest 10% buckets from 10% to 90%"
@@ -541,7 +543,7 @@ def kind_rows(recs, until, post, keyf):
         n, units = days[(day, k)]
         out.append("DAY\tday=%s\tkind=%s\trequests=%d\tunits=%.0f" % (day, k, n, units))
 
-    findings = {}
+    findings, unclassified = {}, {}
     for k in kinds:
         cells = {"requests": 0, "tokens": 0, "unread": 0, "unread_tokens": 0, "pending": 0}
         group = [r for r in measured if keyf(r) == k]
@@ -572,7 +574,10 @@ def kind_rows(recs, until, post, keyf):
                     cells["unread"] += 1
                     cells["unread_tokens"] += w1
             if mine[0] and r["kind"] not in INTERACTIVE:
-                f = findings.setdefault(k, [0, 0, 0, []])
+                # A missing or unlisted entrypoint may be an interactive session, which may ask for
+                # the 1 hour cache, so its write is not counted as a headless one.
+                headless = r["kind"] in HEADLESS or r["kind"].startswith("subagent:")
+                f = (findings if headless else unclassified).setdefault(k, [0, 0, 0, []])
                 f[0] += 1
                 f[1] += mine[0]
                 f[2] += mine[1]
@@ -590,6 +595,13 @@ def kind_rows(recs, until, post, keyf):
     if not findings:
         out.append("FINDING\tkind=all\ttranscripts=0\trequests=0\ttokens=0" if post else
                    "FINDING\tnone\tno headless or subagent request wrote the 1 hour cache")
+    for k in sorted(unclassified, key=kind_order):
+        n, reqs, toks, each = unclassified[k]
+        if post:
+            out.append("UNCLASSIFIED\tkind=%s\ttranscripts=%d\trequests=%d\ttokens=%d" % (k, n, reqs, toks))
+        else:
+            for ident, rq, tk in each:
+                out.append("UNCLASSIFIED\t1h write\tkind=%s\t%s\trequests=%d\ttokens=%d" % (k, ident, rq, tk))
 
     pairs = {r["n"]: loss_pairs(r) for r in measured if r["has_req"]}
     cutoff, hist = choose_cutoff([lost / cached for ps in pairs.values() for _, _, cached, lost in ps])
@@ -660,7 +672,7 @@ def kind_rows(recs, until, post, keyf):
     return out
 
 
-POST_ROWS = {"WINDOW", "WEIGHTED", "DAY", "WRITE", "FINDING", "LOSS", "START", "UNMEASURED", "MALFORMED", "END"}
+POST_ROWS = {"WINDOW", "WEIGHTED", "DAY", "WRITE", "FINDING", "UNCLASSIFIED", "LOSS", "START", "UNMEASURED", "MALFORMED", "END"}
 POST_BARE = {"UNMEASURED", "first_request"}
 POST_KEY = re.compile(r"[a-z0-9_]{1,40}")
 POST_NUMBER = re.compile(r"n/a|[0-9][0-9.:/%-]*|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")

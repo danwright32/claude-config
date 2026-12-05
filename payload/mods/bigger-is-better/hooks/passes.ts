@@ -22,7 +22,7 @@ import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-2.ts'
+import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-3.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
 import { DECISIONS, TooOld, event, headlessOf, logged } from './records.ts'
@@ -822,9 +822,9 @@ export async function swept($: EngineInterface): Promise<void> {
 
 // ---- The tools ----
 
-// A tool's refusal where its pass could not be kept: the guard's own failure line, then what to
-// do about it. A Claude Code too old is not mended by sending the call again, so its line stands alone.
-function unkept(s: { said: string; err: unknown }, then: string): { deny: string } {
+// A tool's refusal where what it reads or keeps could not be: the line the step said for the
+// failure, then what to do about it. A Claude Code too old is not mended by sending the call again, so its line stands alone.
+export function unkept(s: { said: string; err: unknown }, then: string): { deny: string } {
   return { deny: s.err instanceof TooOld ? s.said : `${s.said} ${then}` }
 }
 
@@ -1062,9 +1062,9 @@ export const toolParts = { agentOf, clip, refusal, strangers, SUBAGENT } as cons
 
 /** The passes feature: the claim, cover and exempt tools, and the hook that answers each. */
 export const passes = (on: On, tool: OffersTool) => {
-  tool({ name: 'claim', description: CLAIM_DESCRIPTION, inputSchema: CLAIM_SCHEMA, isDeferred: false })
-  tool({ name: 'cover', description: COVER_DESCRIPTION, inputSchema: COVER_SCHEMA, isDeferred: false })
-  tool({ name: 'exempt', description: EXEMPT_DESCRIPTION, inputSchema: EXEMPT_SCHEMA, isDeferred: false })
+  tool({ name: 'claim', description: CLAIM_DESCRIPTION, inputSchema: CLAIM_SCHEMA })
+  tool({ name: 'cover', description: COVER_DESCRIPTION, inputSchema: COVER_SCHEMA })
+  tool({ name: 'exempt', description: EXEMPT_DESCRIPTION, inputSchema: EXEMPT_SCHEMA })
 
   on('tool.call', { tool: CLAIM_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

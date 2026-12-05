@@ -6,7 +6,7 @@ import { PAGE_WAITING, pageOf } from '../hooks/page.ts'
 import offerSample from './bigger-is-better-offer.fixture.ts'
 import { TWO, settledOffer, withPath } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
-import { FORMAT_2_CHOSE, FORMAT_2_DECLINED, FORMAT_2_PICKED } from './stored-format-2.ts'
+import { FORMAT_3_CHOSE, FORMAT_3_DECLINED, FORMAT_3_PICKED } from './stored-format-3.ts'
 import { DIR, KIT, T0, ask, engine, handed, offer, said, start, world } from './world.ts'
 
 // The picker of two versions, held to its settled design (docs/design/bigger-is-better-offer.html)
@@ -183,15 +183,15 @@ test('D17: a row of the table keeps the spaces it starts with', () => {
 
 // ---- Offers already in the store ----
 
-for (const kept of [FORMAT_2_PICKED, FORMAT_2_DECLINED])
-  test(`an offer that format 2 stored as ${kept.state} reads whole under this version, and its picker is refused naming the answer Dan gave`, KIT, async ($, on) => {
+for (const kept of [FORMAT_3_PICKED, FORMAT_3_DECLINED])
+  test(`an offer that format 3 stored as ${kept.state} reads whole under this version, the paths each version deletes and what explains it with it, and its picker is refused naming the answer Dan gave`, KIT, async ($, on) => {
     const stored = engine({ [`offer:${kept.id}`]: kept })
     expect(await storedOffer(stored.$ as never, kept.id)).toEqual(kept)
     const w = world($, on)
     await start($, w)
     w.store[`offer:${kept.id}`] = JSON.parse(JSON.stringify(kept))
     const r = await ask($, askInput(kept.id, pickerOf(kept.offer as never)))
-    expect(r.deny).toContain(`Offer ${kept.id} was already answered: Dan chose ${FORMAT_2_CHOSE[kept.id as keyof typeof FORMAT_2_CHOSE]}.`)
+    expect(r.deny).toContain(`Offer ${kept.id} was already answered: Dan chose ${FORMAT_3_CHOSE[kept.id as keyof typeof FORMAT_3_CHOSE]}.`)
     expect(w.asked).toEqual([])
     expect(w.logs).toEqual([])
   })
@@ -225,7 +225,7 @@ test('D13: choosing Explain in a page records no pick, writes the page from the 
   const r = await ask($, call)
   expect(r.deny).toBeUndefined()
   expect(w.store['offer:o1']).toMatchObject({ v: STORED_FORMAT, state: 'pending' })
-  expect(STORED_FORMAT).toBe(2)
+  expect(STORED_FORMAT).toBe(3)
   expect((w.store['offer:o1'] as { picked?: unknown }).picked).toBeUndefined()
   expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained'])
   expect(w.decisions()[1]).toMatchObject({ kind: 'explained', offer: 'o1', page: PAGE })

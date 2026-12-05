@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { PAGE_WAITING, pageDay, pageOf, pageTitle } from '../hooks/page.ts'
-import { readOffer2, type TwoVersions } from '../hooks/offer-format-2.ts'
+import { readOffer3, type TwoVersions } from '../hooks/offer-format-3.ts'
 import sample from './bigger-is-better-offer.fixture.ts'
 import { settledOffer } from './fixtures.ts'
 
@@ -14,7 +14,7 @@ const SAMPLE = settledOffer(sample)
 const AT = '2026-12-05T01:52:00.000Z'
 
 const two = (input: unknown): TwoVersions => {
-  const { offer, problems } = readOffer2(input, () => undefined)
+  const { offer, problems } = readOffer3(input, () => undefined)
   if (offer === undefined || !('bigger' in offer)) throw new Error(`the sample is no offer of two versions: ${problems.join('; ')}`)
   return offer
 }
@@ -45,6 +45,28 @@ test('P1: the page holds, in order, the title and date, The plans, Before and af
   const at = ['<header class="p-head">', '>The plans<', '>Before and after<', '>What could go wrong<', '<p class="p-rec">', '<p class="p-foot">'].map(mark => html.indexOf(mark))
   expect(at.every(n => n !== -1)).toBe(true)
   expect([...at].sort((a, b) => a - b)).toEqual(at)
+})
+
+test('an offer whose version deletes files has a part, Files deleted, after What could go wrong, with every file of each version under its name and no file left out', () => {
+  const paths = ['query', 'range', 'cache', 'export', 'retry'].map(n => `src/legacy/${n}.ts`)
+  const html = page(withFields(o => (o.bigger.removesPaths = paths)))
+  expect(texts(html, 'p-part')).toEqual(['The plans', 'Before and after', 'What could go wrong', 'Files deleted'])
+  const files = part(html, 'Files deleted')
+  expect(texts(files, 'p-version')).toEqual(['As asked', 'Bigger'])
+  expect(texts(files, 'f-path')).toEqual(paths)
+  expect(texts(files, 'f-none')).toEqual(['No file'])
+  // Each version's files stand under its own name.
+  const both = part(page(withFields(o => ((o.asked.removesPaths = ['src/report/cache.ts']), (o.bigger.removesPaths = paths)))), 'Files deleted')
+  expect(texts(both, 'f-path')).toEqual(['src/report/cache.ts', ...paths])
+  expect(both.indexOf('src/report/cache.ts')).toBeLessThan(both.indexOf('>Bigger<'))
+  expect(texts(both, 'f-none')).toEqual([])
+  // A path reaches the page as text, never as markup.
+  expect(page(withFields(o => (o.bigger.removesPaths = ['src/a<b>&c.ts'])))).toContain('<p class="f-path">src/a&lt;b&gt;&amp;c.ts</p>')
+})
+
+test('an offer whose versions delete no file has no Files deleted part', () => {
+  expect(page()).not.toContain('Files deleted')
+  expect(page(withFields(o => ((o.asked.removesPaths = []), (o.bigger.removesPaths = []))))).not.toContain('Files deleted')
 })
 
 test('P2, P4: The plans and What could go wrong each set As asked beside Bigger, and each plan is one paragraph under its version', () => {

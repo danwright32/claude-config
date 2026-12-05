@@ -8,9 +8,9 @@
 // source. When the mod itself fails, the call goes ahead and a line says so to Dan, every time.
 //
 // What an offer's fields may hold, and how one lies in the store, is a format, and each format is
-// a module of its own (offer-format-1.ts, offer-format-2.ts). A new offer is checked by the current
-// format's module, and a stored one is read by the module of the format that wrote it, so what a
-// new offer must satisfy can change without changing how an offer Dan already answered is read.
+// a module of its own (offer-format-<n>.ts). A new offer is checked by the current format's module,
+// and a stored one is read by the module of the format that wrote it, so what a new offer must
+// satisfy can change without changing how an offer Dan already answered is read.
 //
 // A caller can rely on: offerProblem naming the faults of an input at once; readOffer giving the
 // offer with its texts trimmed, or throwing where offerProblem would speak; pickerOf wording the
@@ -26,7 +26,8 @@ import { MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown
 import { AT_CEILING_LINE, BIGGER_IS_BETTER_SOURCE, biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { readStored1, type Offer as Offer1, type Stored1 } from './offer-format-1.ts'
+import { readStored1, type Stored1 } from './offer-format-1.ts'
+import { readStored2, type Stored2 } from './offer-format-2.ts'
 import {
   ASKED,
   BIGGER,
@@ -37,16 +38,15 @@ import {
   RECOMMENDED,
   WHAT_IT_IS_FOR,
   isFields,
-  readOffer2,
-  readStored2,
+  readOffer3,
+  readStored3,
   type Fields,
   type Offer,
   type Recommended,
-  type Stored2,
+  type Stored3,
   type StoredPick,
   type TwoVersions,
-  type Version,
-} from './offer-format-2.ts'
+} from './offer-format-3.ts'
 import { pageOf } from './page.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords, writePage } from './records.ts'
 import { fault, step } from './step.ts'
@@ -56,8 +56,9 @@ import { ASKED_NAME, BIGGER_NAME, answerLabels, questionText, shownLabel, versio
 // the tool from outside.
 export { CEILING_LABELS, DIRECTIONS, KINDS_OF_WORK, RECOMMENDED, WHAT_IT_IS_FOR }
 export type { Offer }
-/** An offer of any format the store may hold: what a picker is worded from and an answer is read against. */
-export type AnyOffer = Offer | Offer1
+/** The offer of any format the store can hold: what a picker is worded from and an answer is read against. */
+export type AnyOffer = Stored['offer']
+type AnyVersion = AnyOffer['asked']
 
 export type Picker = { question: string; header: string; options: { label: string; description: string }[]; multiSelect: false }
 /**
@@ -75,6 +76,11 @@ const versionProperties = (v: string) => ({
   size: { type: 'object', description: `The size of ${v}, as two whole numbers.`, properties: { files: count('How many files it changes.'), lines: count('About how many lines it changes.') } },
   risk: words(`What could go wrong with ${v}.`),
   removes: { type: 'array', items: { type: 'string' }, description: `What ${v} takes away that people use, one entry each; an empty list when it takes nothing away.` },
+  removesPaths: {
+    type: 'array',
+    items: { type: 'string' },
+    description: `The path of each file ${v} deletes, written from the root of the repository exactly as git names it, one file to an entry; an empty list when it deletes no file. At the merge, a deleted file whose exact path is not in this list is asked about: a folder, a pattern, a file's name alone or a sentence under removes covers no file.`,
+  },
   recurringCost: words(`Any new cost of ${v} that recurs (a scheduled job, a paid service, upkeep somebody must do); "none" when there is none.`),
   safetyControls: words(`The security, permission, compliance or data safety controls ${v} touches; "none touched" when it touches none.`),
 })
@@ -150,9 +156,9 @@ export const OFFER_SCHEMA = {
 
 export const OFFER_DESCRIPTION =
   'Offer Dan two versions of a job before it starts: the one he asked for and a bigger one, the best the job could realistically be. ' +
-  'Each version states its size, its risk, what it removes, any new recurring cost and the safety controls it touches; the bigger one also states what its ceiling rests on, whether that was measured or estimated, and what it promises. ' +
+  'Each version states its size, its risk, what it removes, the path of each file it deletes, any new recurring cost and the safety controls it touches; the bigger one also states what its ceiling rests on, whether that was measured or estimated, and what it promises. ' +
   'An offer of two versions also says what the job is, what the version asked for gets, the figure both start from and each change from it where there is one, and for each version its plan in plain words, what could break and who would notice. ' +
-  'Dan reads the risk, the recurring cost, what each version takes away and what each gets as a table of the two versions, so keep each of those to a few words: an offer whose table is too tall for his window is refused. ' +
+  'Dan reads the risk, the recurring cost, what each version takes away, the files it deletes and what each gets as a table of the two versions, so keep each of those to a few words: an offer whose table is too tall for his window is refused. ' +
   'Write the fields in the order given, the recommendation last. Where the version asked for is already at its ceiling, send noBigger with why, in place of bigger. ' +
   'An offer with a field missing, a label outside its list, a size that is not numbers, or a reason that says nothing is refused and nothing is stored. ' +
   'An accepted offer is stored, and the answer hands you the exact AskUserQuestion call to make: the guard words that picker itself and refuses any other text under its source. ' +
@@ -164,7 +170,7 @@ export const OFFER_DESCRIPTION =
 // of its texts would reach Dan as written on the screen of the day. A phase that tightens a rule
 // adds a format, as docs/mods-design.md ("How a later part is added") lists, and leaves the module
 // of a format already stored as it is.
-const read = (input: unknown) => readOffer2(input, text => shownFault(text))
+const read = (input: unknown) => readOffer3(input, text => shownFault(text))
 
 const refusal = (problems: readonly string[]): string =>
   `The bigger is better guard refused this offer: ${problems.join('; ')}. Nothing was stored. Put ${problems.length === 1 ? 'that' : 'each of those'} right and send the whole offer again.`
@@ -188,22 +194,31 @@ const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 type OneVersion = Extract<AnyOffer, { noBigger: unknown }>
 type Two = Exclude<AnyOffer, OneVersion>
+// The paths a version lists among the files it deletes: none where its format holds no such list.
+const pathsOf = (v: AnyVersion): readonly string[] => ('removesPaths' in v ? v.removesPaths : [])
 
 // ---- The picker of an offer of no bigger version ----
 
 type Line = { path?: string; text: string }
+const DELETES_LINE = '  Deletes files: '
+// A version that lists no path has no line for them: an offer of a format without the list is
+// worded as its own format worded it, to the character, and an offer that deletes no file keeps
+// the row for a fact that says something.
+const deletesLines = (v: AnyVersion): Line[] => (pathsOf(v).length ? [{ path: 'asked.removesPaths', text: `${DELETES_LINE}${pathsOf(v).join('; ')}` }] : [])
 // Every line of the question, each beside the field it words, so a refusal can name the field
-// that runs long. A field is worded here and nowhere else, so the picker and a refusal that names
-// the field cannot come to word it differently. The line for what the ceiling rests on begins as
-// mod-kit's hooks/biggerisbetter.ts says, which is how its second row is found (biggerSpareRows).
+// that runs long. The files the version deletes have a line where it lists any. A field is worded
+// here and nowhere else, so the picker and a refusal that names the field cannot come to word it
+// differently. The line for what the ceiling rests on begins as mod-kit's hooks/biggerisbetter.ts
+// says, which is how its second row is found (biggerSpareRows).
 const oneVersionLines = (offer: OneVersion): Line[] => {
-  const v: Version = offer.asked
+  const v: AnyVersion = offer.asked
   return [
     { text: `No bigger version (${offer.kindOfWork}, ${offer.whatItIsFor}). Go ahead?` },
     { path: 'asked.what', text: `${ASKED_NAME}: ${v.what}` },
     { path: 'asked.size', text: `  Size: ${many(v.size.files, 'file')}, about ${many(v.size.lines, 'line')}` },
     { path: 'asked.risk', text: `  Risk: ${v.risk}` },
     { path: 'asked.removes', text: `  Removes: ${v.removes.length ? v.removes.join('; ') : 'nothing'}` },
+    ...deletesLines(v),
     { path: 'asked.recurringCost', text: `  New recurring cost: ${v.recurringCost}` },
     { path: 'asked.safetyControls', text: `  Safety controls: ${v.safetyControls}` },
     { path: 'noBigger.basis', text: `${AT_CEILING_LINE}${offer.noBigger.basis}` },
@@ -235,17 +250,32 @@ const twoAnswers = (offer: Two): { chose: 'asked' | 'bigger' | 'explain'; label:
 type TableCell = { path: string; cell: Cell }
 type TableRow = { label: string; labelPath?: string; asked: TableCell; bigger: TableCell }
 
+// What stands in a version's cell of the Deletes row when only the other version deletes a file.
+const DELETES_NOTHING = 'no file'
+// How many of a version's deleted files the table names by path where a page lists every one.
+const DELETES_NAMED = 2
+
 // Every row of the table of two versions, each cell beside the field it words, so a refusal can
 // name the field that runs long. What a version takes away has a row, the first, only where either
-// version takes something away. What the bigger version gets is its promise, and the figure both
-// start from stands in the label of that row, under it. A field is worded here and nowhere else.
+// version takes something away, and the files a version deletes have the row under it only where
+// either version lists one. That row counts a version's files and names the first of them, so a
+// long list makes the table no taller; an offer with no page to list the rest names every one.
+// What the bigger version gets is its promise, and the figure both start from stands in the label
+// of that row, under it. A field is worded here and nowhere else.
 const tableOf = (offer: Two): TableRow[] => {
   const { asked, bigger } = offer
-  const takes = (key: 'asked' | 'bigger', v: Version): TableCell => ({ path: `${key}.removes`, cell: v.removes.length ? v.removes : TAKES_NOTHING })
+  const takes = (key: 'asked' | 'bigger', v: AnyVersion): TableCell => ({ path: `${key}.removes`, cell: v.removes.length ? v.removes : TAKES_NOTHING })
+  const deletes = (key: 'asked' | 'bigger', v: AnyVersion): TableCell => {
+    const paths = pathsOf(v)
+    const named = explainable(offer) ? paths.slice(0, DELETES_NAMED) : paths
+    const more = paths.length - named.length
+    return { path: `${key}.removesPaths`, cell: paths.length ? `${many(paths.length, 'file')}: ${named.join(', ')}${more ? ` and ${more} more` : ''}` : DELETES_NOTHING }
+  }
   const now = explainable(offer) ? offer.now : undefined
   const result = (text: string, change: string | undefined): Cell => (change === undefined ? text : [text, change])
   return [
     ...(asked.removes.length || bigger.removes.length ? [{ label: 'Takes away', asked: takes('asked', asked), bigger: takes('bigger', bigger) }] : []),
+    ...(pathsOf(asked).length || pathsOf(bigger).length ? [{ label: 'Deletes', asked: deletes('asked', asked), bigger: deletes('bigger', bigger) }] : []),
     { label: 'Risk', asked: { path: 'asked.risk', cell: asked.risk }, bigger: { path: 'bigger.risk', cell: bigger.risk } },
     { label: 'Recurring cost', asked: { path: 'asked.recurringCost', cell: asked.recurringCost }, bigger: { path: 'bigger.recurringCost', cell: bigger.recurringCost } },
     {
@@ -419,13 +449,13 @@ const clipped = (text: string) => (text.length > CLIPPED_MAX ? `${text.slice(0, 
  * and is read by that format's module and no other, so a rule a later format adds cannot unread an
  * offer Dan already answered. A format's module is never edited once offers are stored under it:
  * a rule that changes is a new format, and docs/mods-design.md ("How a later part is added") lists
- * every change adding one takes in this file, the Stored alias and the imports from the format's
- * module among them. tests/stored-format-1.ts and tests/stored-format-2.ts hold offers as each
- * format wrote them, read back under test.
+ * every change adding one takes in this file, the Stored alias and the imports from the format
+ * modules among them. tests/stored-format-<n>.ts holds offers as format n wrote them, read back
+ * under test.
  */
-export const STORED_FORMAT = 2
-/** An offer as the store holds it, under `offer:<id>`, in any format this version reads. A new one is stored as a Stored2. */
-export type Stored = Stored1 | Stored2
+export const STORED_FORMAT = 3
+/** An offer as the store holds it, under `offer:<id>`, written by any format this version reads. A new one is stored as a Stored3. */
+export type Stored = Stored1 | Stored2 | Stored3
 const keyOf = (id: string) => `offer:${id}`
 const recommendedOf = (offer: AnyOffer): Recommended => ('bigger' in offer ? offer.recommended : 'none-bigger')
 
@@ -436,6 +466,7 @@ type StoredReader = (id: string, kept: unknown) => { stored: Stored } | { unread
 const STORED_READERS: ReadonlyMap<number, StoredReader> = new Map<number, StoredReader>([
   [1, readStored1],
   [2, readStored2],
+  [3, readStored3],
 ])
 
 /**
@@ -717,7 +748,7 @@ const offerOf = (e: unknown): string | undefined => biggerOffer((e as AskInput |
 /** The offer feature: the offer tool, the hook that takes an offer, and the hook that asks Dan about one. */
 export const offer = (on: On, tool: OffersTool) => {
   // A headless session has it too: a subagent makes an offer with it.
-  tool({ name: 'offer', description: OFFER_DESCRIPTION, inputSchema: OFFER_SCHEMA, isDeferred: false })
+  tool({ name: 'offer', description: OFFER_DESCRIPTION, inputSchema: OFFER_SCHEMA })
 
   on('tool.call', { tool: OFFER_TOOL }, async ($, e) => {
     const refused = await $.modkit.screen(e)

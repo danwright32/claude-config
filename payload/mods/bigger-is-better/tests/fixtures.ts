@@ -127,6 +127,36 @@ export const NONE_QUESTION = [
   'Already at its ceiling: one retry covers every refusal in 90 days of the export log, all of which cleared within a minute',
 ].join('\n')
 
+/**
+ * Two versions whose bigger one deletes two files and lists each by its path. Each risk and the
+ * reason keep to a row, which leaves the table the rows its Deletes row takes.
+ */
+export const TWO_DELETES = {
+  ...TWO,
+  asked: { ...ASKED, risk: 'a stale figure' },
+  bigger: { ...BIGGER, risk: 'a failed nightly run', removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'] },
+  reason: 'The nightly table removes the slow query.',
+}
+
+/** The picker the mod words for TWO_DELETES, written out here as Dan reads it, never taken from the code under test. */
+export const TWO_DELETES_QUESTION = [
+  tableRow('', 'As asked', 'Bigger'),
+  tableRow('Takes away', 'nothing', 'the live query path'),
+  TABLE_RULE,
+  tableRow('Deletes', 'no file', '2 files: src/legacy/query.ts,'),
+  tableRow('', '', 'src/legacy/range.ts'),
+  TABLE_RULE,
+  tableRow('Risk', 'a stale figure', 'a failed nightly run'),
+  TABLE_RULE,
+  tableRow('Recurring cost', 'none', 'one scheduled job a night'),
+  TABLE_RULE,
+  tableRow('You get', 'Loads in 3.1 s', 'the page loads in 0.4 seconds'),
+  tableRow('(now 3.4 s)', '9% faster', '88% faster'),
+  TABLE_RULE,
+  '',
+  'Recommended: Bigger. The nightly table removes the slow query.',
+].join('\n')
+
 /** A deep copy with one path changed (`undefined` deletes it), so a test names the one thing it moved. */
 export const withPath = (offer: unknown, path: string, value: unknown): Record<string, unknown> => {
   const copy = JSON.parse(JSON.stringify(offer)) as Record<string, unknown>
