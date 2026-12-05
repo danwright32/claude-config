@@ -1611,8 +1611,9 @@ bounds how long the pull will wait before stopping it and saying nothing was ver
 told `SYNC_NO_HOOK_TESTS=1` in its own environment, because the test suite runs pulls of its own and
 a pull that runs the suite would otherwise recurse without end.
 
-The pull's run is a whole run, so it queues for this Mac's one full suite slot like any other
-(#2012), and it is told how long it may queue: `SYNC_HOOK_TESTS_SLOT_WAIT`, by default half of
+When the pull runs every suite (see the #4432 section below for when it runs only some), the run
+queues for this Mac's one full suite slot like any other (#2012), and it is told how long it may
+queue: `SYNC_HOOK_TESTS_SLOT_WAIT`, by default half of
 `SYNC_HOOK_TESTS_TIMEOUT`, and never as long as the deadline itself (#2758). A run still queued at
 that bound runs nothing, and the pull says so in those words, naming the run that held the slot,
 rather than reporting a suite "still running". It is recorded in `.hook-tests` as `slotwait`,
