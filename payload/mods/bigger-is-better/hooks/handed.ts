@@ -7,7 +7,7 @@
 // A record names the format that wrote it (`v`) and is read by that format's reader and no other.
 
 import type { EngineInterface } from 'claude-code'
-import { isFields } from './offer-format-1.ts'
+import { isFields } from './offer-format-2.ts'
 import { deleteAt, isTime, passOf, readAt, setAt, sha256 } from './passes.ts'
 
 export const HANDED_FORMAT = 1
