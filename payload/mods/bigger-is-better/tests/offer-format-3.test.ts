@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { readOffer3, readStored3 } from '../hooks/offer-format-3.ts'
 import { readStored1 } from '../hooks/offer-format-1.ts'
-import { NONE, TWO_1, TWO, withPath } from './fixtures.ts'
+import { HUNDRED, NONE, TWO_1, TWO, withPath } from './fixtures.ts'
 import { readStored2 } from '../hooks/offer-format-2.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
 import { FORMAT_2_PICKED } from './stored-format-2.ts'
@@ -77,6 +77,23 @@ test('a text only the page shows is held to a length of its own, and one Dan cou
   expect(problems(withPath(TWO, 'asked.plan', 'one line\nand another'))).toEqual(['"asked.plan" holds a line break, and each fact is one line of the picker'])
   expect(problems(withPath(TWO, 'asked.gets', 'the page loads in 3.1 seconds'))[0]).toContain('"asked.gets" is "the page loads in 3.1 seconds", and it must be the figure in words as "text"')
   expect(problems(withPath(TWO, 'asked.gets.unit', 'seconds'))).toEqual(['"asked.gets.unit" is not a field of an offer'])
+})
+
+test('an offer of two versions with every one of its fields at fault has each field named, and none counted as a fault not named', () => {
+  type Fields = Record<string, unknown>
+  const isFields = (v: unknown): v is Fields => typeof v === 'object' && v !== null && !Array.isArray(v)
+  const fieldsOf = (v: unknown, at: string): string[] => (isFields(v) ? Object.keys(v).flatMap(k => fieldsOf(v[k], at === '' ? k : `${at}.${k}`)) : [at])
+  // A number where words, a list or a label belong, and a word where a number belongs.
+  const wrong = (v: unknown): unknown => (isFields(v) ? Object.fromEntries(Object.keys(v).map(k => [k, wrong(v[k])])) : typeof v === 'number' ? 'x' : 7)
+  const whole = withPath(withPath(HUNDRED, 'asked.removesPaths', []), 'bigger.removesPaths', [])
+  const fields = fieldsOf(whole, '')
+  // The fields an offer may leave out are in it, so a fault in each is counted too.
+  for (const path of ['now.number', 'asked.gets.number', 'asked.change', 'asked.removesPaths', 'bigger.change', 'bigger.removesPaths', 'bigger.promises.number', 'bigger.promises.unit', 'bigger.promises.direction'])
+    expect(fields).toContain(path)
+  const said = problems(wrong(whole))
+  expect(fields.filter(path => !said.some(p => p.startsWith(`"${path}" is `)))).toEqual([])
+  expect(said.filter(p => p.includes('not named here'))).toEqual([])
+  expect(said.length).toBe(fields.length)
 })
 
 test('an offer of no bigger version holds what it held under format 2, and none of what two versions are explained by', () => {

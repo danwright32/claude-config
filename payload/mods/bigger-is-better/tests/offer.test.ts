@@ -244,13 +244,13 @@ test('fields the offer has no place for are named up to five to a part of the of
   expect(offerProblem(withPath({ ...TWO, ...extras }, 'reason', undefined))).toContain('missing "reason"')
 })
 
-test('an offer with faults past thirty has the first thirty named and the rest counted, so no input makes the refusal as long as itself', () => {
+test('an offer with faults past fifty has the first fifty named and the rest counted, so no input makes the refusal as long as itself', () => {
   const problem = offerProblem(withPath(TWO, 'asked.removes', Array.from({ length: 200 }, () => ' '))) ?? ''
   expect(problem).toContain('(entry 1)')
-  expect(problem).toContain('(entry 30)')
-  expect(problem).not.toContain('(entry 31)')
-  expect(problem).toContain('170 more faults are not named')
-  expect(problem.length).toBeLessThan(3000)
+  expect(problem).toContain('(entry 50)')
+  expect(problem).not.toContain('(entry 51)')
+  expect(problem).toContain('150 more faults are not named')
+  expect(problem.length).toBeLessThan(4500)
   // An offer with every field of both versions missing has fewer faults than that, and each is named.
   const bare = offerProblem({ kindOfWork: 'x', whatItIsFor: 'y', asked: { size: {} }, bigger: { size: {} } }) ?? ''
   expect(bare).not.toContain('more faults are not named')

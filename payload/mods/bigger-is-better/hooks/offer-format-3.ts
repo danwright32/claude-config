@@ -106,9 +106,10 @@ const show = (v: unknown): string => {
   return s.length > SHOWN_MAX ? `${s.slice(0, SHOWN_MAX - 3)}...` : s
 }
 const UNKNOWN_NAMED_MAX = 5
-// Set above what an offer with every field of both versions at fault comes to, so an honest
-// mistake still has each of its faults named.
-const PROBLEMS_MAX = 30
+// Above the faults of an offer of two versions whose every field is at fault once, the fields it
+// may leave out among them, so an honest mistake has each of its faults named. What it cuts is a
+// list with a fault in entry after entry, which has no such end.
+const PROBLEMS_MAX = 50
 
 // One reading of an input: the problems it has, each in words that name its field, and the values
 // read on the way. A reader returns undefined for a field it found fault with.
