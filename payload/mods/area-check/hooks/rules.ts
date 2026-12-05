@@ -317,7 +317,9 @@ export const scriptReach = (w: ModKitWrites, folder: string, home?: string, scri
   // what its own flags say it changes (#2823, `tests`; Dan, #4332: "Keep #2823's exemption"), so a
   // script running its tests with no update flag does not reach its folder. A run handed no word
   // (#4332) names nothing to judge here: a script or file it runs or sources in turn is runsInTurn's.
-  const run = judgedRuns(w).find(r => (r.tests ?? r.args).length > 0)
+  // Inline code is the exception: it is a word of the script's own text, so the shell writes what
+  // the script is handed into the code itself, with no word after it.
+  const run = judgedRuns(w).find(r => (r.tests ?? r.args).length > 0 || r.what.startsWith('inline code'))
   if (run) return { reaches: `it runs ${run.what} (${run.script}), whose writes are not read` }
   const placed: ScriptPlaced[] = []
   const nowhere = (p: string) => p === SCRIPT_ROOT || p.startsWith(`${SCRIPT_ROOT}/`)

@@ -166,7 +166,7 @@ const may = async words => mayChange($, { words }, cwd, home)
 const after = async command => readsAfter($, commandWrites(command, cwd, home, 'zsh'), pipelineIn(command, cwd, home), cwd, home)
 {
   const got = [await after('cd sub && ./gen.sh'), await after('./gen.sh'), await after('ls -la && cat a.txt | grep x')]
-  // The call's own folder is read too: readsAfter in unseen.ts adds it for any run; #4344 narrows that to the folder the run ran in.
+  // ./gen.sh handed no word is a run, and a run can write where the call started as well as where it moved to, so both folders are read.
   say('the folder read is the one the command runs in, and a call of programs that only read has none', JSON.stringify(got) === JSON.stringify([[cwd, `${cwd}/sub`], [cwd], []]), JSON.stringify(got))
 }
 {

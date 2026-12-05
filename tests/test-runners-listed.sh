@@ -90,7 +90,7 @@ const interpretersIn = src => {
 }
 // The names writes.ts runs a tool or a test runner by: in the bodies of toolRunOf (the runners of
 // tools: npx, bunx and pnpm) and testRunner, both the program each checks for and the name it gives
-// the run (`bun test`), which is the key a test runner's flags are found by on the list.
+// the run ('bun test'), which is the key a test runner's flags are found by on the list.
 const toolsIn = src => {
   const bodies = ['toolRunOf', 'testRunner'].map(f => {
     const at = src.indexOf(`const ${f} = `)

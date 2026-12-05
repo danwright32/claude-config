@@ -3761,11 +3761,12 @@ a runner writes, since its code is never read; a program that only reads belongs
 which only Dan adds to. `tests/test-runners-listed.sh` reads every place the reader names a runner
 (program.ts's shells and interpreters, commands.ts's wrappers and words that run text, writes.ts's
 words that run text, the runners of tools `toolRunOf` names and the names `testRunner` gives a run)
-and fails on one missing from the list, runs each entry's example handed a file through the real
-reader and fails on one read as only reading, or as a program the reader does not know, or a test
-runner's run without `tests`, and holds five reading commands (`ls`, `cat | grep`, `git status`,
-`awk '{print}'`, `sed -n`) to reading only. Four controls each add a runner in one place and not to
-the list, and a fifth runs a copy of the reader that no longer looks past nohup.
+and fails on one missing from the list, runs each entry's examples, handed a file and handed
+nothing, through the real reader and fails on one read as only reading, or as a program the reader
+does not know, or a test runner's run without `tests`, and holds commands that only read (`ls`,
+`cat | grep`, `git status`, `awk '{print}'`, `sed -n` among them) to reading only. Its controls each
+add a runner in one place and not to the list, and one of them runs a copy of the reader that no
+longer looks past nohup.
 
 **Test runs and the area check.** A test runner's run carries `tests` beside `args`: #2823's
 reading, the words its own flags say it changes (none without such a flag but an output option's
@@ -3808,7 +3809,8 @@ that table.
 Inline code handed no word (`deno eval "Deno.writeTextFileSync('$1', ...)"`) hands a script's words
 on all the same (Dan, 2026-12-04: "1.1 Fix in #4332"): the code is a word of the script's own text,
 so the shell writes what the script was handed into the code itself. The design round guard reads a
-script holding such a run as one that may write what it is handed, and judges its arguments.
+script holding such a run as one that may write what it is handed, and judges its arguments. The
+area check reads it as a script that reaches the whole folder it is handed.
 
 **What this cannot catch**, said so it is never claimed (L460): a runner the reader handles by a
 rule that names it in no table or comparison the check scans; a program the reader does not know at
