@@ -328,7 +328,7 @@ n="$(printf '%s\n' "$mine" | grep -c .)"
 mode="$(cat "$ST/runner-mode" 2>/dev/null)"
 case "$mode" in
   sleep) printf '%s\n' "$$" > "$ST/runner-pid"; sleep 30; echo woke > "$ST/runner-woke"; exit 0 ;;
-  slow) sleep 2 ;;
+  slow) printf '%s\n' "$$" > "$ST/runner-pid"; sleep 2 ;;
   # A failing suite whose own output runs long, so the verdict is far down the runner's lines.
   longfail) for i in $(seq 1 250); do echo "    noise line $i"; done; mode=fail ;;
 esac
@@ -588,6 +588,70 @@ pid="$(cat "$ST/runner-pid" 2>/dev/null)"
 if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then alive=alive; else alive=gone; fi
 check_eq "#3312 and that runner is gone too" "gone" "$alive"
 check_eq "#3312 before its work could finish" "0" "$(count runner-woke woke)"
+
+# While the suites run here, a "suites" record says so to lib/mac-hold.sh, the reader an agent runs
+# before a long run (claude-config#3927). It is keyed to the runner's own process, so a helper killed
+# outright leaves a record that holds only while its orphaned suites still run, and it is gone once
+# they end, however they end. A step at each of the helper's sleeps copies the record it finds; one
+# at the merge counts what is left by then.
+. "$DIR/lib/hang-wait.sh"
+hold_seen='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; [ -z "$f" ] || cp "$f" "$ST/hold-seen"'
+suites_left(){ grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | wc -l | tr -d ' '; }
+field(){ awk -v k="$1" '$1 == k { sub(/^[^ ]* /, ""); print; exit }' "$ST/hold-seen" 2>/dev/null; }
+# The reader's first line, on the suite's clock, with no load window or full run slot of this Mac's.
+ut_hold(){
+  local o
+  o="$(MAC_HOLD_NOW="$(cat "$ST/clock")" LOAD_WINDOW_DIR="$WORKDIR/ut-load-window" HOOK_TESTS_SLOT_DIR="$WORKDIR/ut-slot" bash "$DIR/lib/mac-hold.sh" 2>&1)"
+  printf '%s\n' "${o%%$'\n'*}"
+}
+ut_state; printf slow > "$ST/runner-mode"
+printf '%s\n' "$hold_seen" "$hold_seen" "$hold_seen" > "$ST/on-sleep"
+printf '%s\n' 'grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | wc -l | tr -d " " > "$ST/hold-at-merge"' > "$ST/on-merge"
+out="$(MWR_HEARTBEAT_SECONDS=10 MWR_UNTESTED_MAX_SECONDS=1000000 ut_run 7 --squash)"; rc=$?
+check_eq "#3927 suites that pass with a hold recorded merge" "0" "$rc"
+check_eq "#3927 while the suites run a suites record holds this Mac" "suites" "$(field phase)"
+check_eq "#3927 keyed to the runner's own process, not the helper" "$(cat "$ST/runner-pid" 2>/dev/null)" "$(field pid)"
+check "#3927 with the start time it had, so a reused pid is not believed" "$(date +%Y)" "$(field start)"
+since="$(field since)"; until="$(field until)"
+check_eq "#3927 good until the bound plus a minute's slack" "$(( ${since:-0} + 1000000 + 60 ))" "${until:-none}"
+check_eq "#3927 and gone once they pass, before the merge" "0" "$(cat "$ST/hold-at-merge" 2>/dev/null || echo 'never asked')"
+check_eq "#3927 with nothing left after the run" "0" "$(suites_left)"
+
+ut_state; printf fail > "$ST/runner-mode"
+printf '%s\n' "$hold_seen" > "$ST/on-sleep"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#3927 a failing suite still refuses the merge" "1" "$rc"
+check_eq "#3927 and a failed run leaves no suites record" "0" "$(suites_left)"
+
+ut_state; printf sleep > "$ST/runner-mode"
+out="$(MWR_UNTESTED_MAX_SECONDS=60 ut_run 7 --squash)"; rc=$?
+check_eq "#3927 suites stopped at their bound leave no suites record" "0" "$(suites_left)"
+
+# Stopped by a signal while the suites run: the exit trap stops them and removes the record.
+stop_step='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; if [ -n "$f" ]; then cp "$f" "$ST/hold-seen"; : > "$ST/on-sleep"; kill -TERM "$helper_pid"; fi'
+ut_state; printf sleep > "$ST/runner-mode"
+printf '%s\n' "$stop_step" "$stop_step" "$stop_step" > "$ST/on-sleep"
+out="$(MWR_UNTESTED_MAX_SECONDS=1000000 ut_run 7 --squash)"; rc=$?
+check_eq "#3927 a helper stopped by a signal while its suites run exits for it" "143" "$rc"
+check_eq "#3927 its suites record was there" "suites" "$(field phase)"
+check_eq "#3927 and its exit trap removes it" "0" "$(suites_left)"
+rp="$(field pid)"
+if [ -n "$rp" ] && kill -0 "$rp" 2>/dev/null; then alive=alive; else alive=gone; fi
+check_eq "#3927 with the suites it started" "gone" "$alive"
+
+# Killed outright, the helper runs no trap and its suites run on: the record names their own live
+# process, so the reader holds the Mac while they run and frees it once they end.
+kill_step='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; if [ -n "$f" ]; then cp "$f" "$ST/hold-seen"; : > "$ST/on-sleep"; kill -KILL "$helper_pid"; fi'
+ut_state; printf sleep > "$ST/runner-mode"
+printf '%s\n' "$kill_step" "$kill_step" "$kill_step" > "$ST/on-sleep"
+out="$(MWR_UNTESTED_MAX_SECONDS=1000000 ut_run 7 --squash)"; rc=$?
+rp="$(field pid)"
+check_eq "#3927 a helper killed outright while its suites run" "137" "$rc"
+if [ -n "$rp" ] && kill -0 "$rp" 2>/dev/null; then alive=alive; else alive=gone; fi
+check_eq "#3927 leaves its suites running" "alive" "$alive"
+check_eq "#3927 and the reader holds the Mac while they run" "HOLD" "$(ut_hold | cut -d' ' -f1)"
+if [ -n "$rp" ]; then kill -TERM -- "-$rp" 2>/dev/null; kill -TERM "$rp" 2>/dev/null; hang_wait '! kill -0 "$rp" 2>/dev/null'; fi
+check_eq "#3927 then frees it once they end" "FREE" "$(ut_hold)"
 
 # While they run it says it is still running, with how long and how many have finished.
 ut_state; printf slow > "$ST/runner-mode"

@@ -76,6 +76,12 @@
 #   HOOK_TESTS_SLOT_WAIT      seconds the whole wait may last before refusing (unset: no bound;
 #                             claude-sync's pull sets it inside its own deadline, #2758)
 #   HOOK_TESTS_SLOT_HOLD      seconds a live holder keeps it before a waiter passes it over (2700)
+#   HOOK_TESTS_RESULTS        a folder where each suite's output, seconds and exit status are kept
+#                             the moment it ends, which outlives a stop (claude-sync's receive, #4432)
+#   HOOK_TESTS_BEGUN_FILE     a file written once the run holds the full suite slot, which the
+#                             receive starts its deadline from (#4432), holding results=kept or
+#                             results=none for whether that folder holds this run's results.
+#                             Neither reaches a suite.
 #   HOOK_TESTS_SLOT_SAY_EVERY, HOOK_TESTS_SLOT_POLL   how often a wait says it is still waiting (60)
 #                             and looks (2); HOOK_TESTS_SLOT_NOW, HOOK_TESTS_SLOT_SLEEP, seams for tests
 #   CI                        "true" makes a suite refused its lock a FAIL rather than NOT RUN (#1083)
@@ -162,6 +168,17 @@ export HOOK_TESTS_RUNNING=1
 # that list sets it again with the other seams once the run's throwaway folder exists.
 . "$SELF_DIR/lib/suite-isolation.sh" || { echo "run-all-tests: refusing to run: lib/suite-isolation.sh is missing, so every suite would write into the real records." >&2; exit 1; }
 suite_isolation_no_claude
+# The one reading of whether a process is still there (pid-lock.sh's pid_running), with three answers:
+# running, gone, and could not tell, which is what kill -0 gives for a process this shell may not
+# signal, under a sandbox that refuses signals. Every look below takes could not tell as still
+# running: a lane is not freed, a recheck is held to its allowance, and a watcher marker is not
+# blamed on a suite. Refused rather than guessed without it, since a two answer reading is the fault.
+# shellcheck source=lib/pid-lock.sh
+if ! { . "$SELF_DIR/lib/pid-lock.sh" 2>/dev/null && command -v pid_running >/dev/null 2>&1; }; then
+  echo "run-all-tests: refusing to run: lib/pid-lock.sh is missing, so whether a suite is still running could not be read." >&2
+  exit 1
+fi
+pid_not_gone(){ pid_running "$1"; [ "$?" -ne 1 ]; }
 # No suite started from here writes bytecode beside what it imports, whatever was inherited: one
 # importing from lib/ beside test-work-names.sh failed that suite on an unrelated pull request
 # (claude-config#2751). Same list, same file, as a suite started on its own gets when it arms.
@@ -570,7 +587,7 @@ watch_marker_is_not_ours(){ # <marker path> -> 0 when something outside this run
   # without a trailing newline is exactly that, so the value is judged rather than the exit code.
   read -r pid < "$1" 2>/dev/null || true
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$pid" 2>/dev/null || return 1
+  pid_not_gone "$pid" || return 1
   p="$pid"
   while [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$hops" -lt 40 ]; do
     [ "$p" = "$$" ] && return 1
@@ -650,6 +667,78 @@ FLAKY_OUTPUT="${HOOK_TESTS_FLAKY_OUTPUT-${XDG_CACHE_HOME:-$HOME/.cache}/claude-c
 KEPT_OUTPUT_MAX_DAYS=30
 KEPT_OUTPUT_PER_LABEL=3
 KEPT_OUTPUT_MAX_KB=20480
+
+# Where each suite's result is kept the moment it ends, for a caller that may stop this run before
+# its report (claude-config#4432). claude-sync's receive sets it: it stops the run at its deadline,
+# and everything else a suite leaves is in WORK, which runner_cleanup removes on the way out, so a
+# stopped receive said nothing about any suite. Each result is the suite's output, seconds, load
+# and exit status, as WORK holds them, under results_name, the exit status written last, so a suite
+# killed mid write has no exit status there and reads as not finished. `suites` lists every suite
+# this run found, so a reader can name the ones that did not finish.
+#
+# And the moment the run has this Mac's full suite slot, written to HOOK_TESTS_BEGUN_FILE, which
+# claude-sync starts its deadline from, so the wait for the slot no longer comes out of the suite's
+# own time (#4432).
+#
+# Read into this run's own variables and taken out of the environment at once: a suite that starts
+# a runner over a fixture would otherwise empty and refill the receive's results with its fixture's.
+RESULTS="${HOOK_TESTS_RESULTS:-}"
+BEGUN_FILE="${HOOK_TESTS_BEGUN_FILE:-}"
+unset HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE
+
+# A result's file name: the suite's path inside the folder above this script, which is the
+# installed config for a receive, or its whole path when it is outside it, encoded as suite_key
+# encodes, so two paths never share a name.
+results_name(){   # results_name <suite path> -> the name, with no extension
+  local _rn="$1"
+  case "$_rn" in /*) ;; *) _rn="$PWD/$_rn" ;; esac
+  case "$_rn" in "${SELF_DIR%/*}"/*) _rn="${_rn#"${SELF_DIR%/*}"/}" ;; esac
+  printf '%s' "$_rn" | sed 's/%/%25/g; s#/#%2F#g'
+}
+
+# Starts the results of a run that now holds the slot: what an earlier run left is removed and the
+# list of this run's suites written. Said, never silent, when the folder cannot be used, and the run
+# then keeps nothing there rather than half of it.
+results_begin(){
+  [ -n "$RESULTS" ] || return 0
+  if ! mkdir -p "$RESULTS" 2>/dev/null; then
+    echo "run-all-tests: could not create $RESULTS, so no suite's result is kept as it ends and a stopped run will say nothing about any suite." >&2
+    RESULTS=""
+    return 0
+  fi
+  find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.out' -o -name '*.sec' -o -name '*.load' -o -name '*.rc' -o -name '.keeping.*' -o -name suites \) -exec rm -f {} + 2>/dev/null
+  # Checked rather than trusted: a result an earlier run left would read as this run's.
+  _rb_left="$(find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.rc' -o -name suites \) 2>/dev/null | sed -n 1p)"
+  if [ -n "$_rb_left" ]; then
+    echo "run-all-tests: an earlier run's results in $RESULTS could not be removed ($_rb_left), so none of this run's are kept there and a stopped run will say nothing about any suite." >&2
+    RESULTS=""
+    return 0
+  fi
+  _rb_tmp="$RESULTS/.keeping.suites.$$"
+  : > "$_rb_tmp" 2>/dev/null || { echo "run-all-tests: could not write in $RESULTS, so no suite's result is kept as it ends." >&2; RESULTS=""; return 0; }
+  for _rb_s in ${suites[@]+"${suites[@]}"}; do
+    printf '%s\t%s\n' "$(results_name "$_rb_s")" "${_rb_s##*/}" >> "$_rb_tmp"
+  done
+  mv -f "$_rb_tmp" "$RESULTS/suites"
+}
+
+# Keeps one finished suite's result, from WORK, each file written beside its place and renamed
+# over it, the exit status last.
+results_keep(){   # results_keep <index> <suite path>
+  [ -n "$RESULTS" ] || return 0
+  local _rk_n _rk_e
+  _rk_n="$(results_name "$2")"
+  for _rk_e in out sec load rc; do
+    if [ -f "$WORK/$1.$_rk_e" ] && cp "$WORK/$1.$_rk_e" "$RESULTS/.keeping.$_rk_n.$_rk_e" 2>/dev/null \
+       && mv -f "$RESULTS/.keeping.$_rk_n.$_rk_e" "$RESULTS/$_rk_n.$_rk_e" 2>/dev/null; then
+      :
+    else
+      rm -f "$RESULTS/.keeping.$_rk_n.$_rk_e" 2>/dev/null
+      echo "run-all-tests: the $_rk_e of ${2##*/} could not be kept in $RESULTS, so it reads there as not finished." >&2
+      return 0
+    fi
+  done
+}
 
 # A record is keyed on the suite's path WITHIN the repo, so the same suite is recognised in a
 # worktree, in a second clone, and on the other Mac. A suite that is not under the repo has no such
@@ -1384,6 +1473,15 @@ if [ "$_take_slot" = 1 ]; then
     [ "$_slot_rc" -eq 0 ] || exit "$_slot_rc"
   fi
 fi
+# Only once the slot is held, so a second whole run queued behind this one never empties the
+# results of the run ahead of it.
+results_begin
+# It says whether this run's results are kept, so the caller never reads a folder this run could
+# not empty as this run's.
+if [ -n "$BEGUN_FILE" ]; then
+  if [ -n "$RESULTS" ]; then _bg_said="results=kept"; else _bg_said="results=none"; fi
+  printf '%s\n' "$_bg_said" > "$BEGUN_FILE" 2>/dev/null || echo "run-all-tests: could not write $BEGUN_FILE, so the run that started this one cannot tell when the suites began." >&2
+fi
 if [ "$ran" -gt 0 ]; then
   # The share each suite may take. Worked out HERE, because it depends on how many suites there
   # actually are: naming one directory holding one suite gives that suite the whole machine, which
@@ -1861,13 +1959,13 @@ LIVECOPY
     # suite launching into a share that has just come free takes that share and the total in flight
     # stays put. bash 3.2 has no `wait -n`, so the lanes are polled; the sleep is short enough not
     # to matter beside a suite that takes seconds, and the loop can never spin free because it only
-    # continues once a pid has really gone.
+    # continues once a pid has really gone. A suite whose pid could not be tested keeps its lane.
     lane=0
     while [ "$lane" -eq 0 ]; do
       _l=1
       while [ "$_l" -le "$at_once" ]; do
         p="${lane_pid[$_l]:-}"
-        if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then lane="$_l"; break; fi
+        if [ -z "$p" ] || ! pid_not_gone "$p"; then lane="$_l"; break; fi
         _l=$(( _l + 1 ))
       done
       [ "$lane" -eq 0 ] && sleep 0.2
@@ -1921,6 +2019,7 @@ LIVECOPY
       # its output is judged below, by which time the moment has passed (claude-config#1083).
       load_average_one_minute > "$WORK/$idx.load" 2>/dev/null
       printf '%s' "$_src" > "$WORK/$idx.rc"
+      results_keep "$idx" "$suite"
       # Its place in the order suites finished, taken by creating done.<n>: mkdir either makes the
       # folder or fails because another suite just did, so two suites finishing at once never print
       # the same count. It starts from how many are taken already, so it is normally one mkdir, and
@@ -2413,10 +2512,10 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         if [ -n "$_fl_stop_at" ] && [ "$_fl_stop_at" -lt "$_fl_cut" ]; then
           _fl_cut="$_fl_stop_at"; _fl_by_deadline=1
         fi
-        while kill -0 "$_fl_pid" 2>/dev/null && [ "$SECONDS" -lt "$_fl_cut" ]; do
+        while pid_not_gone "$_fl_pid" && [ "$SECONDS" -lt "$_fl_cut" ]; do
           sleep "$FLAKE_RECHECK_POLL"
         done
-        if kill -0 "$_fl_pid" 2>/dev/null; then
+        if pid_not_gone "$_fl_pid"; then
           # It outlasted its deadline, so it is not a flake and it is not a clean failure either.
           # Said out loud rather than folded into the FAIL line, because a suite that hangs on the
           # second run is a different problem from one that fails on it (L11). And which deadline,
