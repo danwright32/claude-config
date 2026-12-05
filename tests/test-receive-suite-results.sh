@@ -16,7 +16,8 @@
 #      and that the others did not finish.
 #   3. The deadline counts from when the runner holds the full suite slot, never from the start of
 #      its wait for it.
-#   4. A run that reaches its report gives each suite the runner's own verdict in the record.
+#   4. A run that reaches its report gives each suite the runner's own verdict in the record, and
+#      results an earlier run left that the runner could not remove are never listed as this run's.
 #   5. Bash's notices for killed lanes, which quote the runner's source, never reach the record of
 #      a stopped run, and the runner's own lines do.
 #
