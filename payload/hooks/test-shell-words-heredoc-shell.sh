@@ -244,6 +244,10 @@ row("three heredocs deep, the command is read", "" if at is not None and records
 records, crude, at = inner(nested(sw.MAX_DEPTH + 2))
 row("deeper than MAX_DEPTH, the reading stops at that depth",
     "" if at is None and max(r[6] for r in records) == sw.MAX_DEPTH else "the reading was %s" % shown(records))
+row("deeper than MAX_DEPTH, the body left unread makes the reading a crude one", "" if crude else "the reading was a trusted one")
+records, crude, at = inner(nested(sw.MAX_DEPTH))
+row("control: at MAX_DEPTH the command is read and the reading is a trusted one",
+    "" if at is not None and not crude else "crude was %r and the reading %s" % (crude, shown(records)))
 
 # ---- wrapped() answers as it did for every shell command ----
 WRAPPED = [

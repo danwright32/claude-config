@@ -135,6 +135,9 @@ refused "inside a heredoc to bash, after another line of its body" "bash <<'EOF'
 refused "inside a tab stripped heredoc to bash -s" "bash -s <<-'EOF'"$'\n\t'"$HD_ADD"$'\n\tEOF' "$SUGGEST"
 unread_refused "inside a heredoc to bash, a path holding a variable" 'bash <<EOF'$'\ngit worktree add $DEST/wt-2528\nEOF'
 unread_refused "inside a heredoc to bash whose body holds a quote that never closes" "bash <<'EOF'"$'\necho "never closes\n'"$HD_ADD"$'\nEOF'
+HD_DEEP="$HD_ADD"
+for k in 0 1 2 3 4 5 6; do HD_DEEP="bash <<'E$k'"$'\n'"$HD_DEEP"$'\n'"E$k"; done
+unread_refused "inside heredocs to bash nested deeper than the reader follows" "$HD_DEEP"
 allowed "inside a heredoc to bash, placed in the repository's own folder" "bash <<'EOF'"$'\ngit worktree add .claude/worktrees/wt-2528 -b fix/2528\nEOF'
 allowed "inside a heredoc to cat, which runs nothing" "cat <<'EOF'"$'\n'"$HD_ADD"$'\nEOF'
 allowed "inside a heredoc to a script file bash runs, which is its input" "bash ./build.sh <<'EOF'"$'\n'"$HD_ADD"$'\nEOF'

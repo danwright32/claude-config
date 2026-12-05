@@ -3561,7 +3561,7 @@ def _records(s, cwd, depth, scripts=None, fields=True):
     wrapper, the wrapper's name (`bash -c`, `eval`, ...) for one whose string was read, and that name
     0x1d the reason for one whose string cannot be read; depth is how many wrappers it is inside; crude
     says s itself, or the body of a heredoc a shell in it reads its commands from, could only be read
-    by the crude cut. That body's commands follow the shell's record as a string's follow its
+    by the crude cut, or that such a body lies deeper than the reading follows. That body's commands follow the shell's record as a string's follow its
     wrapper's, the shell's record keeping its reason (claude-config#4497). scripts, a list, asks for the commands of each
     script file a command runs as well, right after its record, and is given (path, text) for each
     one read (claude-config#2301). fields=False leaves each field "" for a caller that reads none: it
@@ -3626,10 +3626,14 @@ def _records(s, cwd, depth, scripts=None, fields=True):
                 inner, _ = _records(found_script[1], d, depth + 1, scripts, fields)
                 if not inner:
                     del scripts[at]
-        if string is None and why == WHY_INPUT and wrapper in SHELLS and parts is not None and depth < MAX_DEPTH:
+        if string is None and why == WHY_INPUT and wrapper in SHELLS and parts is not None:
             # Its commands, never its reason: the shell's record keeps WHY_INPUT below. A body
-            # only the crude cut can read is in no record's text, so the reading says so itself.
+            # only the crude cut can read is in no record's text, so the reading says so itself,
+            # and says the same of a body deeper than it follows, which no record holds either.
             for script in _fed_scripts(s, parts, nth, spans, bodies, rest):
+                if depth >= MAX_DEPTH:
+                    crude = True
+                    break
                 fed, fed_crude = _records(script, d, depth + 1, scripts, fields)
                 inner.extend(fed)
                 crude = crude or fed_crude
