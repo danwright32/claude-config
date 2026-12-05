@@ -370,10 +370,10 @@ def survey(session, transcript):
         if ran is None:
             why = 'no-command'
         elif not own:
-            tied = marks.ties(calls, span)
+            matched = marks.ties(calls, span)
             if not marks.listed:
                 why = 'unlisted'
-            elif tied:
+            elif matched:
                 continue  # the shell recorded a command the agent did not ask for: another's, as above
             else:
                 why = 'untied'
