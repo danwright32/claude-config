@@ -18,8 +18,9 @@ file carries only what a reader must do, and everything below carries why.
 One multi select picker of at most four options, because more than one picker per review lost answers,
 and prose questions were never answered by selection. An option may cover several findings on one
 subject (claude-config#241): that is how more than four things leave the spool in one review. Dropping
-a group is a real answer for findings below the quality bar. Findings past the picker are archived by
-the clear, never held over, which is why the review must say so.
+a group is a real answer for findings below the quality bar. Findings shown but left out of the picker
+are archived by the clear, never held over, which is why the review must say so. Only findings the
+review could not show stay pending, for the next review (claude-config#4323).
 
 ## Priority, category, milestone shown in the picker
 Every issue needs all three (one PreToolUse gate, `require-issue-fields.sh`). Showing them in the
