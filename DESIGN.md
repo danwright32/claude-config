@@ -1927,7 +1927,7 @@ hooks on the Bash command. Reading each kind of file for a merge does not end (#
 programs), so the question is asked where the gh call passes. The guard writes the call as the
 command a session would have typed and hands it to each merge gate as a hook payload, the way
 `merge-when-ready.sh` already asks them, so every rule keeps its one implementation and the guard
-decides nothing itself. Three choices inside that. The gates read an override, the lessons
+decides nothing itself. The choices inside that follow. The gates read an override, the lessons
 review's read key and git's folders from a command's words, and a program's gh has those only in
 its environment, so the guard writes each one the environment holds in front of gh; without that a
 typed `ALLOW_UNTAGGED_MERGE=1 gh pr merge` would pass its hooks and then be refused by the guard,

@@ -77,7 +77,10 @@ case "\$method \$path" in
     id="\${path##*/}"
     jq -e -c --argjson id "\$id" '.[] | select(.id == \$id)' "$STORE" | live || { echo "HTTP 404: Not Found (stand in)" >&2; exit 1; } ;;
   "GET repos/acme/widget/rules/branches/main"*)
-    jq -c '[.[] | select(.enforcement == "active") | .id as \$id | .rules[] | . + {ruleset_id: \$id, ruleset_source_type: "Repository"}]' "$STORE" ;;
+    # FAKE_INFORCE_LAG: the listing trails a write, and answers with no rule that many times first.
+    printf 'read\n' >> "$WORK/inforce-reads"
+    if [ "\$(grep -c . "$WORK/inforce-reads")" -le "\${FAKE_INFORCE_LAG:-0}" ]; then printf '[]\n'
+    else jq -c '[.[] | select(.enforcement == "active") | .id as \$id | .rules[] | . + {ruleset_id: \$id, ruleset_source_type: "Repository"}]' "$STORE"; fi ;;
   "GET repos/acme/widget/commits/main/check-runs"*)
     if [ -n "\${FAKE_NO_SUITE:-}" ]; then printf '%s\n' '{"total_count":1,"check_runs":[{"name":"deal","app":{"id":15368,"slug":"github-actions"}}]}'
     else printf '%s\n' '{"total_count":2,"check_runs":[{"name":"deal","app":{"id":15368,"slug":"github-actions"}},{"name":"suite","app":{"id":15368,"slug":"github-actions"}}]}'; fi ;;
@@ -87,8 +90,11 @@ case "\$method \$path" in
 esac
 EOF
 chmod +x "$WORK/bin/gh"
+# A sleep that records what it was asked for and returns at once, so no row waits for real.
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> "%s/slept"\n' "$WORK" > "$WORK/bin/sleep"
+chmod +x "$WORK/bin/sleep"
 
-reset() { printf '[]\n' > "$STORE"; : > "$CALLS"; rm -f "$WORK/bodies"/*; }
+reset() { printf '[]\n' > "$STORE"; : > "$CALLS"; rm -f "$WORK/bodies"/* "$WORK/inforce-reads" "$WORK/slept"; }
 tool() {  # the tool's arguments ; sets out and rc
   out="$(PATH="$WORK/bin:$PATH" bash "$TOOL" "$@" 2>&1)"; rc=$?
 }
@@ -157,6 +163,19 @@ echo "main-requires-ci: apply fails when what is live is not what it sent (#4485
 reset
 FAKE_DROP_RULE=1 tool apply --repo acme/widget --bypass none
 if [ "$rc" -eq 1 ] && holds "$out" "read back"; then ok; else no "a ruleset GitHub kept without its rule: expected exit 1 naming the read back: rc=$rc $out"; fi
+
+echo "main-requires-ci: the rules in force may trail the write, so apply reads them again (#4485)"
+reset
+FAKE_INFORCE_LAG=2 tool apply --repo acme/widget --bypass none
+if [ "$rc" -eq 0 ] && holds "$out" "Created the ruleset"; then ok; else no "the listing of rules in force trailed the write by two reads: expected apply to read again and exit 0: rc=$rc $out"; fi
+if [ "$(tr '\n' ' ' < "$WORK/slept" 2>/dev/null)" = "3 3 " ]; then ok; else no "apply did not wait 3 seconds before each of its two reads again: [$(tr '\n' ' ' < "$WORK/slept" 2>/dev/null)]"; fi
+if holds "$out" "reading again"; then ok; else no "apply did not say it was reading the rules in force again: $out"; fi
+reset
+FAKE_INFORCE_LAG=99 tool apply --repo acme/widget --bypass none
+if [ "$rc" -eq 1 ] && holds "$out" "after 5 reads" && holds "$out" "reads back as sent"; then ok; else no "a rule that never comes into force: expected exit 1 after 5 reads, saying the ruleset itself reads back as sent: rc=$rc $out"; fi
+reset
+tool apply --repo acme/widget --bypass none
+if [ "$rc" -eq 0 ] && [ ! -e "$WORK/slept" ]; then ok; else no "control: with the rule in force on the first read apply waited, or failed: rc=$rc [$(cat "$WORK/slept" 2>/dev/null)]"; fi
 
 echo "main-requires-ci: apply refuses before it writes (#4485)"
 reset

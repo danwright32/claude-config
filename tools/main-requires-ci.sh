@@ -47,6 +47,11 @@ RULESET_NAME="main requires green CI"
 BRANCH=main
 # The id GitHub gives the repository admin role in a bypass list.
 ADMIN_ROLE_ID=5
+# The rules in force on a branch are worked out from its rulesets, so that listing can trail a
+# write. After apply writes, the listing is read this many times in all, this many seconds apart,
+# before a rule still missing from it is a failure. Both are settings, not measurements.
+INFORCE_TRIES=5
+INFORCE_WAIT=3
 
 usage() { sed -n '3,36p' "$0" >&2; exit 2; }
 refuse() { printf 'main-requires-ci: %s\n' "$1" >&2; exit 2; }
@@ -185,9 +190,17 @@ case "$action" in
     have="$(printf '%s' "$live" | jq -c -S "$decided" 2>/dev/null)"
     [ -n "$have" ] && [ "$want" = "$have" ] \
       || failed "the ruleset GitHub holds is not the one sent, on the read back. Sent: $want. Live: ${have:-not readable}. Run: tools/main-requires-ci.sh show --repo $repo"
-    inforce="$(read_api "the rules in force on $BRANCH" "repos/$repo/rules/branches/$BRANCH?per_page=100")" || exit 1
-    printf '%s' "$inforce" | jq -e --arg check "$CHECK" --argjson id "$id" 'any(.[]; .type == "required_status_checks" and .ruleset_id == $id and any(.parameters.required_status_checks[]; .context == $check))' >/dev/null 2>&1 \
-      || failed "ruleset $id reads back as sent, but GitHub does not list its required check among the rules in force on $BRANCH, on the read back. Run: tools/main-requires-ci.sh show --repo $repo"
+    try=1
+    while :; do
+      inforce="$(read_api "the rules in force on $BRANCH" "repos/$repo/rules/branches/$BRANCH?per_page=100")" || exit 1
+      printf '%s' "$inforce" | jq -e --arg check "$CHECK" --argjson id "$id" 'any(.[]; .type == "required_status_checks" and .ruleset_id == $id and any(.parameters.required_status_checks[]; .context == $check))' >/dev/null 2>&1 \
+        && break
+      [ "$try" -lt "$INFORCE_TRIES" ] \
+        || failed "ruleset $id reads back as sent, but after $try reads, $INFORCE_WAIT seconds apart, GitHub does not list its required check among the rules in force on $BRANCH. Run: tools/main-requires-ci.sh show --repo $repo"
+      echo "GitHub does not list the rule as in force on $BRANCH yet (read $try of $INFORCE_TRIES); reading again in $INFORCE_WAIT seconds." >&2
+      sleep "$INFORCE_WAIT"
+      try=$((try + 1))
+    done
     show ;;
 
   off)
