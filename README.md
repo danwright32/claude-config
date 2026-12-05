@@ -14895,8 +14895,9 @@ records `KEEP_DAYS` days old go at a session start, and so do the records beside
 pass that old, once the pass is gone or has ended.
 Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
 session that this Claude Code is too old for it to judge changes and which release it needs.
-After that line a claim, cover or exempt call is refused in a few words that point back to it,
-and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
+After that line a call of any of its tools that meets the same failure is refused in a few words
+that point back to it, never with advice to send the call again, and `events.jsonl` gets one
+`unjudged` line for each write, shown to nobody.
 The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
 that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
 session. A record beside an agent's pass that does not read stays in the store and is said two
