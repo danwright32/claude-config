@@ -13734,7 +13734,8 @@ time (#4377). A morning question carries the choices its note gave, or says it w
 and a morning answer to a question naming its issue is posted there as a dated decision and checked
 off by the mod, whichever session asked, under a claim linked into `state/sleep/morning-posts/` so
 it is posted once; a post that fails takes its claim away, is said, and is asked again. A woken
-session is told to write Dan a first line before it reads or does anything else (#4384). A question in the design round guard's words is never asked
+session is told to write Dan a first line before it reads or does anything else (#4384). A
+question in the design round guard's words is never asked
 or checked off, an answer on record included, since only the guard's own picker settles it, and
 `/sleep` names them once (#2261, mod-kit's shared `hooks/designquestions.ts`), leaving out one
 whose issue is closed and marking it in `state/sleep/closed-holds/` so its issue is not read again,
