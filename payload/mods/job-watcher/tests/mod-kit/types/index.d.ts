@@ -731,9 +731,8 @@ export type ModKitWrites = {
    * name, give no run at all (writes.ts READ_ONLY; docs/mods-design.md "The programs that only
    * read"). A guard reading a script's own text by this reader leaves such a run out: the rule is
    * for a command as typed.
-   * `tests`, on a test runner's run only (a test runner on writes.ts RUNNERS: vitest or jest run by
-   * npx, bunx or pnpm or typed alone, pytest typed alone or run with python -m, python -m unittest, bun
-   * test, node --test, deno test), is #2823's reading of it: the words its own
+   * `tests`, on a test runner's run only (a test runner on writes.ts RUNNERS), is #2823's reading
+   * of it: the words its own
    * flags say it changes, given as `args` gives them. Without such a flag that is only an output
    * option's value (`--junitxml=r.xml`), so often none; with a flag that updates what it is handed
    * (`vitest -u`), or a word that may become one, every word `args` holds. `args` itself holds every

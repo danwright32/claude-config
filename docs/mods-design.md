@@ -8086,9 +8086,11 @@ facts and the bar are unchanged.
 - **A subagent's held command says what to hand back (#3856).** A subagent decides its own holds,
   but an orchestrated agent's brief keeps a hold on a command for the main session, and the hold
   said only how to decide, so such an agent stopped with nothing to hand over. The refusal of a
-  subagent's Bash command now ends by saying that an agent whose brief does not let it decide
-  neither decides nor sends the command another way, and hands back the command, the call's id and
-  the reason (`handBack` in `rules.ts`). The decide tool still takes a decision only from the agent
+  subagent's Bash command now ends by saying that an agent whose brief keeps holds on commands for
+  the main session neither decides nor sends the command another way, and hands back the command,
+  the call's id and the reason (`handBack` in `rules.ts`). Since #4339 the shared agent rules make
+  an area check hold on a command the agent's own by default, so the sentence first says the hold is
+  not a refusal and is the agent's to decide unless its brief keeps it. The decide tool still takes a decision only from the agent
   the call was held for, so the main session runs the command itself, deciding the hold on its own
   call, or tells the agent it may decide. The sentence changes nothing about which command is
   held (the same issue's other half, names of mods after the folder of `tools/check-mods.sh`, does,
@@ -8611,10 +8613,13 @@ milestone.
   an offer that deletes no file is worded as it was, a format 1 offer is worded to the
   character as format 1 worded it, and the row is kept for a fact that says something. The line
   is counted like any other, so a list that runs the picker past its rows is refused naming
-  `removesPaths`. New offers are stored under format 2. An offer stored under format 1 is read
-  by format 1's reader, is never written again under format 2, and has no list of paths.
-  `tests/stored-format-2.ts` holds offers as format 2 wrote them, and the frozen suite holds
-  both modules.
+  `removesPaths`. That line is the picker of one version's; the picker of two versions is a
+  table since #4364, where the list has the "Deletes" row ("The picker of two versions, format 3
+  and the page" below). Format 2 was the first to hold the list, and new offers are stored under
+  format 3, which carries it on. An offer stored under format 1 is read
+  by format 1's reader, is never written again under a later format, and has no list of paths.
+  `tests/stored-format-2.ts` holds offers as format 2 wrote them, `tests/stored-format-3.ts` as
+  format 3 did, and the frozen suite holds every format module.
 - **Only his choice in the dialog is a pick.** Answers already filled in and a subagent's picker
   are refused before he is asked. A dialog that closed by itself and an empty answer record
   nothing. Words he typed record nothing and are kept in no file of the mod's: mod-kit's
@@ -8626,8 +8631,9 @@ milestone.
   of no bigger version the second answer, "Look for a bigger version", is his refusal of the
   claim: the offer is closed as `declined`, a state of its own and never a pick, so no later
   phase can read it as permission to build.
-- **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`) is
-  never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`, `unanswered`) is renamed
+- **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`,
+  `explained`) is never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`,
+  `publish-refused`, `unanswered`) is renamed
   whole into `rotated/<time>-<session>.events.jsonl` at a session start once it is over 4 MiB;
   nothing is copied or deleted. `errors.jsonl` is written by a call of its own, so a decisions
   line that cannot be written still leaves its error on record. Every line carries `v`, `kind`,
@@ -9688,10 +9694,15 @@ edits as little as it can of anybody else's.
 - **A rule about what an offer may hold changes by adding a format, never by editing one.** A
   phase that tightens a rule, adds a field or changes either list of labels leaves every
   `hooks/offer-format-<n>.ts` there is as it is and makes every change below, in the change that
-  ships the new format. Format 2 was added this way (#4334), so the next is format 3, and the
-  steps name it. Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of
+  ships the new format. Format 2 was added this way (#4334), and format 3 after it (#4364, "The
+  picker of two versions, format 3 and the page" below), so the steps are written as that change
+  made them, and the next format takes them with its own number: `hooks/offer-format-4.ts`,
+  `STORED_FORMAT` 4, a fourth reader. The test "the fixed lists the offer tool offers are the
+  lists of the format a new offer is stored under" in `tests/offer.test.ts` fails when step 3 is
+  left out: it holds the tool's lists to the very lists of the module `STORED_FORMAT` names.
+  Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of
   step 3 where the new format's offer differs in type, and for step 6. The frozen suite asks for
-  step 7, and then for the entry of step 5. Nothing asks for the rest of step 3.
+  step 7, and then for the entry of step 5. Nothing else asks for the rest of step 3.
   1. It adds `hooks/offer-format-3.ts`, a module that imports nothing and carries the whole of
      the new format's rules, its own lists of labels included, with its own `readOffer3`,
      `readStored3` and `Stored3`, whose `v` is 3.
@@ -9855,6 +9866,131 @@ one call carry its session and their times, never the call's own id, so two Arti
 at once in one session are not told apart. The order of the three lines in the file is the order
 the writes finished in; in the tests' engine the permission check runs inside the call's hand on, so
 a call's lines are `tool.call`, `tool.check`, `result` (`tests/artifact-shapes.test.ts`).
+
+### The picker of two versions, format 3 and the page (#4364)
+
+Dan, 2026-12-03, on the picker of two versions: "this isn't super helpful. can we update it to
+directly compare. like instead of one list each it would say as asked does x and bigger does y."
+The settled designs are `docs/design/bigger-is-better-offer.html` (the picker, decisions D1 to D18)
+and `docs/design/bigger-is-better-explainer.html` (the page, P1 to P11). Where this section and a
+bullet above it differ about the picker of two versions, this section is the newer. The picture of
+the two lists, its lines "Ceiling" and "Promises", and the 22 row allowance (a spare row each for
+the ceiling's basis and for the reason) were the picker of two versions, and describe no picker
+the guard asks now: that picker is the table below. The picker of no bigger version keeps its
+wording, one list with "Size", "Risk", "Removes", "New recurring cost", "Safety controls" and
+"Already at its ceiling:", and keeps its one spare row, for the second row of that last line, so
+it is 21 rows at most.
+
+- **The table is drawn by one builder (`hooks/table.ts`).** `questionText` joins facts with a rule of
+  76 box drawing characters, then a rule, a blank line and "Recommended: <label>. <why>".
+  `versionsFact` draws one fact as a table: a row naming the two versions, then a row a fact, a
+  label in the first 16 columns and one cell for each version, wrapped inside its own column. A
+  fact the same in both versions is written once, across both. `answerLabels` puts the
+  recommended answer first and marks it. Widths are counted by mod-kit's `columnsIn`, the widths
+  `rowsAt` counts with, and `rowsAt` counts a box drawing character as one column.
+  `hooks/asked.ts` takes its recommendation line and its labels from the same module, and words
+  its own about line, facts and answers.
+- **What the picker of two versions shows.** "Takes away", only when either version takes
+  something away, one entry a row, a version taking nothing reading "nothing"; "Deletes", only
+  when either version lists a file it deletes (below); "Risk"; "Recurring cost"; and "You get", labeled "You get (now <figure>)" where the offer has a figure
+  both versions start from, each cell holding what the version gets and, on its second row, the
+  change from that figure. It has no question sentence and no description on an answer. The
+  answers are "As asked", "Bigger" and "Explain in a page", read by their labels and never by
+  their place, since the recommended one is first.
+- **It must fit the window.** `pickerFault` refuses an offer of two versions whose question is
+  over 15 rows: 24 window rows, less the dialog's own 10 and the 3 answers, plus the 4 dialog rows
+  above the question that may be hidden while the row naming the versions stays in view. The
+  refusal names every cell that runs past one row, the reason included.
+- **A version that deletes files shows them before Dan can pick it** (Dan, 2026-12-05, on how
+  the table shows them: "Row, full list on page"). The "Deletes" row stands under "Takes away".
+  Each cell counts the version's files and names the first two by path ("5 files: a, b and 3
+  more"), and reads "no file" for a version that lists none beside one that does, so a long list
+  makes the table no taller. The page lists every file. An offer with no page to list them (one
+  of two versions stored under format 2) has every path in the row. The row is a row like any
+  other: a table it runs past its rows is refused naming `removesPaths`. Ruled out: a row a
+  path (the table has 15 rows and the settled sample takes 14) and lines under the table (the
+  settled layout has none).
+- **Format 3 (`hooks/offer-format-3.ts`)** is format 2, the list of the files each version
+  deletes included (`removesPaths`, #4334), with what the table and the page need, on
+  an offer of two versions only: `subject`; `now` (`text`, and `number` where there is one);
+  `asked.gets` (the same two); `change` on each version, where there is a `now`; and `plan`,
+  `breaks` and `noticedBy` on each version. What the bigger version gets is
+  `bigger.promises.text`, its one home. `now.number` and `asked.gets.number` come together or not
+  at all, and only beside `bigger.promises.number`. A plan is held to 600 characters, and
+  `subject`, `breaks` and `noticedBy` to 160. `STORED_FORMAT` is 3. It is format 3 and not a
+  change to format 2 because main shipped its own format 2 (#4334) while this was built, and a
+  format a store was written under is never edited. An offer stored under format 1 or format 2
+  is still read by its own reader and never written again under another. One of two versions
+  still waiting under either is asked as the table with two answers and no "Explain in a page",
+  since it holds no plan to draw a page from, and its "You get" cell for the version asked for is
+  empty (Dan, 2026-12-05: "Keep, table without Explain").
+- **"Explain in a page" is no pick.** The guard writes the page from the stored offer
+  (`hooks/page.ts` `pageOf`, through `pageFor` in `hooks/offer.ts`) to `pages/<offer id>.html`
+  in the records folder, whole each time, by `writePage` in `hooks/records.ts`. It writes a
+  decisions line `explained` with the offer, `shown: "page"` and the page's path, records no
+  pick, and tells the session to publish that file as it is as a private artifact, to open the
+  published page for him with the Artifact tool's open action (with no Artifact tool, to run
+  `open -a "Google Chrome"` on the file), and then to ask again with the same call. Every
+  `offered` line says `shown: "picker"`. Where the page cannot be written the session is told so,
+  no page is claimed, and the offer still waits. Before the page or its line is written the
+  answer is held to what a pick is held to (`stillAsked` in `hooks/offer.ts`, the one check both
+  make): the dialog answered for the question the guard sent, and the offer still waits in the
+  store as it was asked. Where either does not hold, no page and no line is written, and the
+  session is told which, as the guard's own failure.
+- **The page** is one column: a title "Two versions of <subject>" with the day in Eastern time,
+  the two plans side by side, the three figures as bars measured against the largest (the same
+  three rows as words, with no bars, where the offer has no numbers: Dan, 2026-12-05, "Looks
+  right, keep it"), what could break with each version and who would notice, a part "Files
+  deleted" with every file of each version under its name where either deletes one ("No file"
+  under a version that deletes none), the recommendation,
+  and "The question is waiting in the terminal." It is drawn in grays, light and dark, and every
+  field is escaped. The design drew no dark scheme, no form for a published artifact and no
+  "Files deleted" part; all three were added here.
+- **A changed page is not published (`hooks/published.ts`, #4195's R15).** A hook on each
+  Artifact call that publishes reads the local files it names: the page, a list of files, the
+  files beside the page. One in the pages folder is held to the page `pageFor` draws from the
+  stored offer it is named for. The same text is passed on. A changed one is refused before the
+  tool runs, said in a `publish-refused` events line (`offer`, `why`), and written again from
+  the offer, so the same call then publishes the right page. One that is not there is refused
+  the same way and written from the offer, in words of its own and with a `why` of its own
+  (`missing`, beside `changed`): the read tells a file that is not there from an empty one by
+  its exit, so a file nobody changed is never said to have been. One of more bytes than the page
+  can be is refused the same way too and written again, said by its size and never as changed
+  (`too-large`). The read is handed that most, three bytes for each character of the page the
+  guard draws, which is what UTF-8 can take; it reads no further into the file than one byte
+  past it, and exits by a code of its own where the file reaches that far. So what the read
+  prints is bounded by the guard's own page, whatever stands in the page's place, a file of any
+  size or one with no end; before, such a file came back cut at the 4,194,304 bytes the engine
+  keeps, the read threw, and the publish went ahead as the guard's own failure. One named for no
+  offer on record, or for an offer with no plan to explain, is refused and left as it is. A read, a list, an open
+  and a publish naming no file of that folder are passed on with nothing read. Where the check
+  cannot be made, that is the guard's own failure, said, and the publish goes ahead with the
+  session told it was not checked. Not held: a copy of the page kept anywhere else, a page the
+  session words itself, a file changed after the check and before the tool reads it (nothing
+  holds a file between a hook and the tool), and whether a publish that was passed on succeeded.
+  What the check rests on, and what of it nobody has yet seen, is in
+  [what was measured of an Artifact publish](#what-was-measured-of-an-artifact-publish).
+
+### What was measured of an Artifact publish
+
+Measured on Claude Code 2.1.334, on the work MacBook, on 2026-12-05, by one publish of a throwaway
+page from a dispatched agent of a session that began before the guard was installed, and by a read
+of this Mac's session records. The personal MacBook is not measured.
+
+- A mod's `tool.call` hook fires on an Artifact publish: the publish came back carrying the line
+  the job watcher mod's hook adds to every call while a background job runs.
+- Such a hook is handed the published file's path and can read the file: the manual steps mod's
+  hook on Artifact does both, and the refusal it words from a published page is in three
+  sessions' records (2026-11-09, 2026-11-30, 2026-12-03).
+- A hook's refusal stopping a call, and a file swapped between a hook's check and the tool's
+  read, were both seen on Read, on 2026-12-02, and not on Artifact. `tool.check` on Artifact has
+  not been seen at all, so the page check is at `tool.call` alone.
+- The guard's own hooks have not been seen on a real Artifact call. Since the shape log was
+  installed, this Mac's session records hold 4 Artifact calls, every one in a session that began
+  before the guard and so never loaded it. The shape log records the first one that does.
+- The published page opened nowhere: the front app stayed as it was, and Chrome's history holds
+  no visit to it (the same read counts 430 earlier artifact pages). So the session is told to
+  open the page for Dan. A publish by the main session itself was not made.
 
 ### The watcher reads what a command changed (#4206)
 
@@ -10036,9 +10172,9 @@ in the session's folder.
   runs. `fault` says a failure found without a throw (a reading that came back with a part it
   could not read, a hook cut short). `so` may be a function, read once the step has failed, for a
   step whose work undoes part of itself before it throws (a cover, a release, a result): the undo
-  runs first and the line names what it left. Every hook runs its steps through it, and
-  `tests/test-bigger-is-better-steps.sh` scans every file under the mod's `hooks/` with none
-  exempt.
+  runs first and the line names what it left. Every hook runs its steps through it. step.ts and
+  records.ts are where the shared step lives, so `tests/test-bigger-is-better-steps.sh` scans
+  every file under the mod's `hooks/` and fails on a failure said outside those two.
 - **What the step scan holds, and what it cannot.** It fails on a call or import of `failed`
   outside step.ts and records.ts, and on a catch that hands its error to `fault`, or to `step` on
   the same line. It cannot see a catch that says nothing at all: the route a failure is said by is
