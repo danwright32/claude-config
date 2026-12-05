@@ -331,8 +331,8 @@ export const DIALOG_OWN_ROWS = 10
 export const WINDOW_ROWS = 24
 // An answer's description is drawn under a 5 column indent in an 80 column window.
 const DESCRIPTION_COLUMNS = 75
-// The dialog's own rows that stand above the question: a blank row, a rule, the chip, a blank row.
-const ROWS_ABOVE_QUESTION = 4
+/** The dialog's own rows that stand above the question: a blank row, a rule, the chip, a blank row. */
+export const ROWS_ABOVE_QUESTION = 4
 // The answers under the table of two versions: each version and the page that explains them.
 const TABLE_ANSWERS = 3
 /**

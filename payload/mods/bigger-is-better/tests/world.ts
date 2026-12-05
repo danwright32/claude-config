@@ -144,6 +144,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     askDenied?: string
     // The dialog answering for other words than it was sent, as a hook beneath that reworded the question would make it.
     drawnAs?: string
+    // What another session does while the dialog is open, before Dan answers it.
+    whileOpen?: () => void
     // The store failing: every read, or every write from now on.
     getFails?: boolean
     setFails?: boolean
@@ -256,6 +258,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     asked.push(JSON.parse(JSON.stringify({ questions: sent.questions, metadata: sent.metadata })) as Sent)
     sentWhole.push(JSON.parse(JSON.stringify(e)) as Record<string, unknown>)
     if (ctl.askDenied !== undefined) return { deny: ctl.askDenied } as never
+    ctl.whileOpen?.()
     const first = (sent.questions ?? [])[0]
     const q = first && ctl.drawnAs !== undefined ? { ...first, question: ctl.drawnAs } : first
     if (ctl.answer === 'afk') return { result: { questions: [q], answers: {}, afkTimeoutMs: 60_000 } } as never

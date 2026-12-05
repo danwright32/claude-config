@@ -27,7 +27,7 @@ import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterOwed } from '../types/index.d.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
-import { asked, askedPicker, labelShown, recordText, type Asked } from './asked.ts'
+import { CUT_MARK, asked, askedPicker, dialogText, labelShown, recordText, sessionCuts, type Asked, type Parts, type Typed } from './asked.ts'
 import { BIGGER_IS_BETTER_OWED_SOURCE, biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { handedUrgent, type Handed } from './handed.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
@@ -81,7 +81,7 @@ export const REMOTELESS_FORMAT = 3
 /**
  * The format of a question built from parts by hooks/asked.ts, of any kind: its `parts`, what a
  * list calls it (`called`), and an answer that names the wording it was given at and the answer
- * that was recommended. This version of the guard reads it and writes none (#4375).
+ * that was recommended.
  */
 export const ASKED_FORMAT = 4
 /**
@@ -422,9 +422,46 @@ const named = (o: Owed, nowMs: number): string => {
 }
 const some = (items: readonly string[]): string => `${items.slice(0, LISTED_MAX).join('; ')}${items.length > LISTED_MAX ? `; and ${items.length - LISTED_MAX} more` : ''}`
 
-// Each question with the call that asks it, the call on a line of its own.
+export const RECOMMEND_TOOL = `mcp__${MOD}__recommend`
+
+// What stands between a question built from parts and its asking: a reply to what Dan typed, the
+// session's recommendation, or nothing.
+const wants = (o: Owed): 'reply' | 'recommendation' | undefined => {
+  if (o.parts === undefined) return undefined
+  const newest = o.parts.typed.at(-1)
+  if (newest !== undefined && newest.reply === undefined) return 'reply'
+  return o.parts.recommend === undefined ? 'recommendation' : undefined
+}
+
+// What a session is told for a question it may not ask yet: the call that gives its recommendation,
+// and the question as it stands, so the recommendation is made from the facts Dan will read.
+const recommendFirst = (o: Owed, want: 'reply' | 'recommendation'): string => {
+  const answers = (o.parts?.answers ?? []).map(p => `"${p.chose}" for ${p.label}`).join(', ')
+  const reply = want === 'reply' ? ' "reply" (one line that answers what Dan typed, which opens the question below),' : ''
+  return `It is not asked yet: ${want === 'reply' ? 'Dan typed in place of choosing, so it needs your reply and your recommendation' : 'it needs your recommendation'} first. Call ${RECOMMEND_TOOL} with "question": "${o.id}", "why" (one line of why, short enough to share a row with the answer's label),${reply} and "recommend" (${answers}). It hands back the input to ask him with. The question as it stands:\n${o.parts === undefined ? '' : dialogText(o.parts)}`
+}
+
+/**
+ * How a session asks a question: the AskUserQuestion call with its input, or, for a question built
+ * from parts that has no recommendation yet or holds typed words not replied to, the call that
+ * gives them first.
+ */
+export const askSaid = (o: Owed): string => {
+  const want = wants(o)
+  return want === undefined ? `Ask him now with AskUserQuestion and exactly this input: ${callFor(o)}` : recommendFirst(o, want)
+}
+
+// Each question with the call that asks it, the call on a line of its own, or what it needs first.
 const callsFor = (list: readonly Owed[], nowMs: number): string =>
-  [...list.slice(0, LISTED_MAX).map((o, i) => `${i + 1}. ${named(o, nowMs)}:\n${JSON.stringify(askInput(o.id, pickerOf(o)))}`), ...(list.length > LISTED_MAX ? [`And ${list.length - LISTED_MAX} more, handed over once these are answered.`] : [])].join('\n')
+  [
+    ...list.slice(0, LISTED_MAX).map((o, i) => {
+      const want = wants(o)
+      return `${i + 1}. ${named(o, nowMs)}:\n${want === undefined ? JSON.stringify(askInput(o.id, pickerOf(o))) : recommendFirst(o, want)}`
+    }),
+    ...(list.length > LISTED_MAX ? [`And ${list.length - LISTED_MAX} more, handed over once these are answered.`] : []),
+  ].join('\n')
+// What follows "call AskUserQuestion with exactly the input on the line under it" where a listed question may need a recommendation first.
+const OR_RECOMMEND = 'Where the line under one asks for your recommendation first, give that, then ask with the input it hands back.'
 
 /**
  * What a session is told to do where Dan's answer starts more work: the work is a new job, so its
@@ -636,6 +673,110 @@ export async function owe($: EngineInterface, q: Asking): Promise<Owed> {
     'write the decisions line for a question it owes Dan',
     `the question stands in the guard's store and is missing from ${DECISIONS}`,
   )
+  return o
+}
+
+/** What a question that cannot be worded is thrown as: its parts are no question Dan could answer from the dialog. */
+export class QuestionUnworded extends Error {}
+
+/** What a feature hands over to have a question built from parts asked: an id to keep it under, what it is about, what a list calls it, and its parts. */
+export type AskingParts = Omit<Asking, 'worded'> & { called: string; parts: Parts }
+
+/**
+ * Keeps a question built from parts, due from now, with its decisions line, and answers it as kept.
+ * Where the id handed over is taken, or is none, it is kept under one made from the clock. Throws
+ * QuestionUnworded when the parts are no question, and otherwise when the store fails or does not
+ * keep it.
+ */
+export async function oweAsked($: EngineInterface, q: AskingParts): Promise<Owed> {
+  const made = asked(q.parts)
+  if ('fault' in made) throw new QuestionUnworded(made.fault)
+  const now = await $.clock.now()
+  const taken = OFFER_ID.test(q.id) ? (await storeRead($, keyOf(q.id))).value : null
+  const id = OFFER_ID.test(q.id) && (taken === undefined || taken === null) ? q.id : `w${now.toString(36)}`
+  const o: Owed = {
+    v: ASKED_FORMAT,
+    id,
+    kind: 'worded',
+    subject: q.subject,
+    main: q.main,
+    branch: q.branch,
+    lasting: q.lasting,
+    shown: q.shown,
+    at: iso(now),
+    session: await $.session.id(),
+    headless: await headlessOf($),
+    ...(q.offer !== undefined ? { offer: q.offer } : {}),
+    due: { at: iso(now), by: 'asked' },
+    called: q.called,
+    parts: made.asked,
+  }
+  const why = unwritable(id, o)
+  if (why !== undefined) throw new QuestionUnworded(why)
+  await keepOwed($, o)
+  await logged(
+    $,
+    DECISIONS,
+    'owed',
+    { owed: id, owedKind: 'worded', about: q.called, subject: q.subject, lasting: q.lasting, ...(made.asked.step !== undefined ? { step: made.asked.step } : {}), ...(q.offer !== undefined ? { offer: q.offer } : {}) },
+    'write the decisions line for a question it owes Dan',
+    `the question stands in the guard's store and is missing from ${DECISIONS}`,
+  )
+  return o
+}
+
+/**
+ * Rewrites question `id` from an older format as one built from parts, in place: one write over the
+ * version it was read at, keeping when it was written, came due and was noted, read back before it
+ * is answered. Answers the question as it now stands, or undefined where it was gone, answered or
+ * already built from parts. Throws QuestionUnworded when the parts are no question.
+ */
+export async function converted($: EngineInterface, id: string, called: string, parts: Parts): Promise<Owed | undefined> {
+  const made = asked(parts)
+  if ('fault' in made) throw new QuestionUnworded(made.fault)
+  const next = await changedOwed($, id, was => {
+    if (was.parts !== undefined || was.answer !== undefined || was.kind !== 'worded') return undefined
+    const { worded: _older, ...rest } = was
+    return { ...rest, v: ASKED_FORMAT, called, parts: made.asked }
+  })
+  if (next === undefined) return undefined
+  const back = (await owedAt($, id)).owed
+  if (back?.parts === undefined) throw new Error('the store did not keep it')
+  await event($, 'owed-converted', { owed: id, from: 2, to: ASKED_FORMAT })
+  return back
+}
+
+/**
+ * What another feature of the guard does for the questions it words: `settle` at a turn end and at
+ * a session start, before the questions are listed (it owes a step that is missing), and `convert`
+ * for a question it worded under an older format, before that question is handed to a session.
+ * Either may throw: a failure is said, and the question is handed over as stored.
+ */
+export type Wording = { settle?: ($: EngineInterface) => Promise<void>; convert?: ($: EngineInterface, o: Owed) => Promise<Owed | undefined> }
+const WORDINGS: Wording[] = []
+/** Registers what a feature does for its own questions. */
+export const wording = (w: Wording): void => {
+  if (!WORDINGS.includes(w)) WORDINGS.push(w)
+}
+
+// Each feature's missing questions owed, before a list of what waits is read. Never throws.
+async function settledAll($: EngineInterface): Promise<void> {
+  for (const w of WORDINGS) {
+    const settle = w.settle
+    if (settle !== undefined) await step($, 'owe Dan the next step of a question he answered', 'that step is asked at a later turn end, session start or merge', () => settle($))
+  }
+}
+
+// A question as it is handed to a session: converted from an older format where the feature that
+// worded it can, and as stored where it cannot or the write is refused. Never throws.
+async function current($: EngineInterface, o: Owed): Promise<Owed> {
+  if (o.parts !== undefined || o.answer !== undefined) return o
+  for (const w of WORDINGS) {
+    const convert = w.convert
+    if (convert === undefined) continue
+    const s = await step($, `word the question on ${o.id} from its parts`, 'it is asked as it is stored', () => convert($, o))
+    if ('value' in s && s.value !== undefined) return s.value
+  }
   return o
 }
 
@@ -1053,6 +1194,7 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
 // start that said somebody is at the prompt, and Dan not away. `chained` is a turn end that follows
 // a held one: a question held for earlier in that chain is not held for again.
 async function turnEnd($: EngineInterface, chained: boolean, asleep: () => Promise<boolean>): Promise<string | undefined> {
+  await settledAll($)
   const all = await allOwed($)
   if (all.unread) await event($, 'owed-unread', { count: all.unread, why: clip(all.why) })
   const open = all.owed.filter(o => o.answer === undefined)
@@ -1081,10 +1223,12 @@ async function turnEnd($: EngineInterface, chained: boolean, asleep: () => Promi
     if (await asleep()) {
       for (const o of due) await noted($, o)
     } else if ((await headlessOf($)) === false && (await scopeSays($, 'isAway')) !== true) {
-      const hold = due.filter(o => !before.includes(o.id))
+      const stored = due.filter(o => !before.includes(o.id))
+      const hold: Owed[] = []
+      for (const o of stored) hold.push(await current($, o))
       if (hold.length) {
         held = [...before, ...hold.map(o => o.id)].slice(-HELD_MAX)
-        block = `${GUARD_SAID} owes Dan ${many(hold.length, 'question')} before this turn ends. Ask each one now: call AskUserQuestion with exactly the input on the line under it and nothing beside it. The words are the guard's own, and only his choice in the dialog closes one.\n${callsFor(hold, now)}`
+        block = `${GUARD_SAID} owes Dan ${many(hold.length, 'question')} before this turn ends. Ask each one now: call AskUserQuestion with exactly the input on the line under it and nothing beside it. The words are the guard's own, and only his choice in the dialog closes one.${hold.some(o => wants(o) !== undefined) ? ` ${OR_RECOMMEND}` : ''}\n${callsFor(hold, now)}`
         await event($, 'owed-held', { owed: hold.map(o => o.id) })
       }
     }
@@ -1341,9 +1485,13 @@ async function readied($: EngineInterface, e: Record<string, unknown>, id: strin
     return { why: 'unknown', deny: `This source names no question ${GUARD} owes Dan. ${waits}` }
   }
   if (held.answer !== undefined) return { why: 'already-answered', deny: `The question on ${id} was already answered: Dan chose ${labelOf(held, held.answer.chose)}. It is not asked again.` }
-  const owed = await passDue($, held)
+  const owed = await current($, await passDue($, held))
   const own = pickerOf(owed)
   const call = JSON.stringify(askInput(id, own))
+  // Dan is asked a question built from parts only with the session's recommendation on it, and
+  // after he typed only with a reply to his words.
+  const want = wants(owed)
+  if (want !== undefined) return { why: want === 'reply' ? 'typed-unreplied' : 'no-recommendation', deny: `Nothing was asked and nothing is recorded. ${recommendFirst(owed, want)}` }
   const args = toolArgs(e) as AskInput & Record<string, unknown>
   const again = `Nothing was asked and nothing is recorded. Call AskUserQuestion with ${HANDED} ${call}`
   if (args.answers !== undefined && (typeof args.answers !== 'object' || args.answers === null || Object.keys(args.answers).length > 0))
@@ -1361,7 +1509,19 @@ async function answerLine($: EngineInterface, o: Owed, chose: string): Promise<b
     $,
     DECISIONS,
     'owed-answered',
-    { owed: o.id, owedKind: o.kind, chose, label: labelOf(o, chose), question: recordedText(o).text, subject: o.subject, ...(o.offer !== undefined ? { offer: o.offer } : {}) },
+    {
+      owed: o.id,
+      owedKind: o.kind,
+      chose,
+      label: labelOf(o, chose),
+      question: recordedText(o).text,
+      subject: o.subject,
+      ...(o.offer !== undefined ? { offer: o.offer } : {}),
+      // What the session recommended on the wording he answered, for the weekly review's count.
+      ...(o.parts !== undefined ? { wording: o.answer?.wording ?? o.parts.wording, typed: o.parts.typed.length } : {}),
+      ...(o.parts?.step !== undefined ? { step: o.parts.step } : {}),
+      ...(o.answer?.recommended !== undefined ? { recommended: o.answer.recommended } : {}),
+    },
     `write the decisions line for Dan's answer on ${o.id}`,
     `his answer stands in the guard's store and is missing from ${DECISIONS}`,
   )

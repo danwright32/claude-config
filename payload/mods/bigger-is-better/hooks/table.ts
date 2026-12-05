@@ -85,6 +85,9 @@ const beside = (columns: readonly { rows: readonly string[]; width: number }[]):
       .trimEnd(),
   )
 
+/** A fact with no label: its words across the question's width, running on under themselves. */
+export const plainFact = (text: string): Fact => wrapped(text, QUESTION_COLUMNS)
+
 /** A fact with a label: the label in its column, and its value beside it, running on under itself. */
 export const labeledFact = (label: string, value: Cell): Fact =>
   beside([
