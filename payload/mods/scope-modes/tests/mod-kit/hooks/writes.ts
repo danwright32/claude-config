@@ -32,9 +32,9 @@ import { isDevice } from './inputs.ts'
 // scriptUnread; ask before saving, the collision guard and the overnight LESSONS.md check, #1592).
 // Since #1682 a module python runs with -m and a tool npx runs are given there the same way, and
 // since #4332 a file run with . or source, an awk or sed program file, what deno runs (its inline
-// code too, a run even handed no word), a tool bunx or pnpm runs and a test runner typed as its own
-// program. Any other run handed no word is given nowhere (the watcher of the bigger is better mod
-// reads the checkout after it all the same, unseen.ts). Still unread: a file a run writes that no
+// code too), a tool bunx or pnpm runs and a test runner typed as its own program. Each of them is a
+// run even handed no word (`./gen.sh`, `. ./gen.sh`, `deno fmt`), with `args` empty: what it starts
+// writes what it likes either way (#4332). Still unread: a file a run writes that no
 // argument names (a path in its own text), what is under a folder it is handed (`npx codemod app/`,
 // given as the folder alone), npx's -c command line, and a tool run through yarn dlx, npm exec, uv
 // run or uvx, read as a program the reader does not know.
@@ -2072,11 +2072,8 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     const runner = kind === 'node' ? testRunner(name, args, scriptFile) : undefined
     if (scriptFile && !runner) {
       const words = scriptWord < 0 ? [] : scriptArgs(args.slice(scriptWord + 1)).filter(w => kind !== 'awk' || !AWK_ASSIGNS.test(w))
-      const handed = handedOf(words)
-      if (handed.length) {
-        const path = abs(scriptFile)
-        runs.push({ what: scriptWhat, script: asWritten.get(scriptFile) ?? scriptFile, ...(path ? { path } : {}), args: handed, ...ranWith })
-      }
+      const path = abs(scriptFile)
+      runs.push({ what: scriptWhat, script: asWritten.get(scriptFile) ?? scriptFile, ...(path ? { path } : {}), args: handedOf(words), ...ranWith })
     }
     // A module python runs with -m, or a tool npx runs (#1682): what either writes cannot be read
     // before it runs, as a script file's cannot, so each is a run, the module or tool its `script`,
@@ -2085,9 +2082,10 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     // the module: no module is taken to change only what a flag tells it to (Dan, #4332: "Every
     // module"). So is a test runner on RUNNERS (Dan, #4332: "Include them now", "Add them"), typed as
     // its own program or run by npx, bunx, pnpm or deno too, whose run also carries `tests`, what its
-    // flags alone say it changes (#2823). deno's inline code is a run even handed no word: the code is
-    // the whole program and nothing reads it. Any other run handed no word is given nowhere, as a
-    // script file's is.
+    // flags alone say it changes (#2823). Each of these, and a script file, is a run even handed no
+    // word (Dan, #4332: "Fix it in #4332"): what it starts writes what it likes either way. The one
+    // exception is a tool whose own flags say it changes nothing it is handed (TOOL_EDITS, #1827):
+    // prettier or eslint with no edit flag only prints, so it is no run, as before.
     const pyModule = startsAs(args[0], 'a module') ? readProgram(args, undefined).module : undefined
     const tool = runner ?? pyModule ?? (deno ? ('tool' in deno ? { name: deno.tool, args: deno.args } : undefined) : kind === undefined ? toolRunOf(name, args) : undefined)
     if (tool) {
@@ -2101,7 +2099,7 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
         : named === 'deno eval' ? 'inline code deno runs'
         : deno ? 'a tool deno runs'
         : `a tool run through ${name}`
-      if (handed.length || named === 'deno eval') runs.push({ what, script: tool.name, tool: true, args: handed, ...tests, ...ranWith })
+      if (handed.length || !TOOL_EDITS.has(named)) runs.push({ what, script: tool.name, tool: true, args: handed, ...tests, ...ranWith })
     }
     // #3478: a script file, a module, a tool, a test runner and a command xargs hands its words to
     // change files this reader gives no write or change for, whatever each is handed.

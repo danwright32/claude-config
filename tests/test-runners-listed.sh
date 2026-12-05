@@ -38,7 +38,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-runners-listed.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=13
+EXPECTED=14
 
 cat >"$TMP/read.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
@@ -129,8 +129,8 @@ say('every runner the reader names elsewhere is on the one list', found.missing.
 // Against the real reader. A run marked unknown is a program the reader does not know: a wrapper it
 // stopped looking past, or a runner it no longer reads as one, which the area check leaves unjudged.
 const read = c => commandWrites(c, '/w/app', '/Users/dan')
-const quietIn = reader => Object.entries(list).filter(([, r]) => {
-  const c = `${r.example} src/a.txt`
+const quietIn = (reader, after = ' src/a.txt') => Object.entries(list).filter(([, r]) => {
+  const c = `${r.example}${after}`
   const w = reader(c)
   return !(w.runs ?? []).length && !w.unnamed.length && !pipeline(c).some(x => x.unread !== undefined)
 })
@@ -140,9 +140,12 @@ const misreadIn = reader => Object.entries(list).filter(([, r]) => {
 })
 const quiet = quietIn(read)
 say("every runner's example, handed a file, is read as a run whose writes are not known", Object.keys(list).length > 0 && quiet.length === 0, `read as only reading: ${quiet.map(([k, r]) => `${k} (${r.example})`).join(', ')}`)
+// Dan, #4332, 2026-12-04: "1.2 Fix it in #4332". Handed nothing after it, a runner starts the same code.
+const bare = quietIn(read, '')
+say("every runner's example, handed nothing, is read as a run whose writes are not known", Object.keys(list).length > 0 && bare.length === 0, `read as only reading: ${bare.map(([k, r]) => `${k} (${r.example})`).join(', ')}`)
 const misread = misreadIn(read)
 say("every runner's example is read as the runner it is: never a program the reader does not know, and a test runner's run carries tests", misread.length === 0, `misread: ${misread.map(([k, r]) => `${k} (${r.example})`).join(', ')}`)
-const busy = ['ls src', 'cat app.txt | grep one', 'git status', "awk '{print $1}' app.txt", 'sed -n 1p app.txt'].filter(c => {
+const busy = ['ls src', 'cat app.txt | grep one', 'git status', "awk '{print $1}' app.txt", 'sed -n 1p app.txt', 'node --version', 'python3 --version', 'bash -c "ls src"'].filter(c => {
   const w = read(c)
   return (w.runs ?? []).length || w.files.length || w.changes.length || w.unnamed.length
 })

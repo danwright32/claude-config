@@ -692,8 +692,8 @@ describe('writes: a script run from a file, with the arguments it is handed (#15
   })
   test('options, standard input, output redirects, addresses and the interpreter options before the script are no argument', () => {
     expect(runs('python3 -W ignore gen.py -v -o app/page.tsx < in.txt > log.txt 2>&1').map(r => r.args.map(a => a.word))).toEqual([['app/page.tsx']])
-    // Handed nothing that may name a file, it is given nowhere.
-    expect(runs('python3 fetch.py https://x.dev/page.html host:site.css')).toEqual([])
+    // Handed nothing that may name a file, it is a run handed none (#4332).
+    expect(runs('python3 fetch.py https://x.dev/page.html host:site.css').map(r => [r.script, r.args])).toEqual([['fetch.py', []]])
     expect(runs('python3 fetch.py https://x.dev/page.html app/page.tsx').map(r => r.args.map(a => a.word))).toEqual([['app/page.tsx']])
     // The redirect is still a write the reader names, as it always was.
     expect(paths('python3 gen.py > out.html')).toEqual([`${CWD}/out.html`])
@@ -733,7 +733,8 @@ describe('writes: a script run from a file, with the arguments it is handed (#15
     // Text run by eval or source may set the loop's variable to anything, so its value is unknown
     // after it, as every other variable's is (lessons review of #1968 at a47a667).
     expect(args('for f in a.md; do eval "f=app/page.tsx"; python3 gen.py $f; done')).toEqual([[['$f', null]]])
-    expect(args('for f in a.md; do . ./setf.sh; python3 gen.py $f; done')).toEqual([[['$f', null]]])
+    // The sourced file is itself a run, handed nothing (#4332).
+    expect(args('for f in a.md; do . ./setf.sh; python3 gen.py $f; done')).toEqual([[], [['$f', null]]])
   })
   // #2527: a loop over quoted search terms (`for t in "*push*" gate; do bash probe.sh --like "$t";
   // done`) left its variable as written, since a pattern character is no plain word, so both guards
@@ -829,12 +830,13 @@ describe('writes: a script run from a file, with the arguments it is handed (#15
       'cat gen.py | python3 - app/page.tsx',
       'cat app/page.tsx',
       'grep -n x app/page.tsx',
-      'bash ./build.sh',
       'ls -la && git status',
     ])
       expect({ command, runs: runs(command) }).toEqual({ command, runs: [] })
-    // A script with no arguments is given nowhere, so every result without one keeps its shape.
-    expect(read('bash ./build.sh')).toEqual({ files: [], changes: [], unnamed: [] })
+    // A command that runs no script keeps its shape, with no runs at all.
+    expect(read('ls -la && git status')).toEqual({ files: [], changes: [], unnamed: [] })
+    // A script with no arguments is a run handed none (#4332), and names nothing else.
+    expect(read('bash ./build.sh')).toEqual({ files: [], changes: [], unnamed: [], runs: [{ what: 'a bash script file', script: './build.sh', path: `${CWD}/build.sh`, args: [] }] })
   })
 })
 
@@ -863,9 +865,13 @@ describe('writes: a module run with python -m and a tool run through npx (#1682)
       expect({ command, runs: runs(command).map(r => [r.script, r.args.map(a => a.path)]) }).toEqual({ command, runs: [['tool', [`${CWD}/app/page.tsx`]]] })
     expect(runs('cd /w/shop && python3 -m tool app/page.tsx').map(r => r.args[0]?.path)).toEqual(['/w/shop/app/page.tsx'])
   })
-  test('python -m with nothing after the module, inline code before it, or no module names no run', () => {
-    for (const command of ['python3 -m unittest', 'python3 -m', "python3 -c 'import sys' -m tool app/page.tsx", 'python3 -m tool -v --quiet'])
+  test('python -m with inline code before it, or no module, names no run', () => {
+    for (const command of ['python3 -m', "python3 -c 'import sys' -m tool app/page.tsx"])
       expect({ command, runs: runs(command) }).toEqual({ command, runs: [] })
+  })
+  test('python -m with nothing after the module that may name a file is a run handed none (#4332)', () => {
+    for (const [command, module] of [['python3 -m unittest', 'unittest'], ['python3 -m tool -v --quiet', 'tool']])
+      expect({ command, runs: runs(command).map(r => [r.script, r.args]) }).toEqual({ command, runs: [[module, []]] })
   })
   test('a tool run through npx names the tool and each argument after it, past npx options and their values', () => {
     expect(runs('npx prettier --write app/page.tsx')).toEqual([{ what: 'a tool run through npx', script: 'prettier', tool: true, args: [{ word: 'app/page.tsx', path: `${CWD}/app/page.tsx` }] }])
@@ -890,8 +896,16 @@ describe('writes: a module run with python -m and a tool run through npx (#1682)
     for (const command of ['python3 gen.py $(git ls-files src)', './tools/fix app/page.tsx', 'bash ~/.claude/hooks/lib/pr-review.sh start --sha $(git rev-parse HEAD)'])
       expect({ command, tool: runs(command).map(r => r.tool) }).toEqual({ command, tool: [undefined] })
   })
-  test('npx with no tool, a tool handed nothing, or a command line given by -c names no run', () => {
-    for (const command of ['npx', 'npx --yes', 'npx vitest', "npx -c 'prettier --write app/page.tsx'", 'npx --call=x'])
+  test('npx with no tool, or a command line given by -c, names no run', () => {
+    for (const command of ['npx', 'npx --yes', "npx -c 'prettier --write app/page.tsx'", 'npx --call=x'])
+      expect({ command, runs: runs(command) }).toEqual({ command, runs: [] })
+  })
+  // #4332: a tool handed nothing is a run handed none, but for one whose own flags say it changes
+  // nothing it is handed (prettier and eslint with no edit flag, #1827), which only prints.
+  test('a tool handed nothing is a run handed none, unless its flags say it changes nothing (#4332)', () => {
+    for (const [command, tool] of [['npx vitest', 'vitest'], ['npx tsc --noEmit', 'tsc'], ['npx tsx gen.ts', 'tsx']])
+      expect({ command, runs: runs(command).map(r => [r.script, r.args.length > 0 ? 'handed' : 'none']) }).toEqual({ command, runs: [[tool, tool === 'tsx' ? 'handed' : 'none']] })
+    for (const command of ['npx prettier', 'npx prettier --check src', 'npx eslint src'])
       expect({ command, runs: runs(command) }).toEqual({ command, runs: [] })
   })
 })
@@ -908,17 +922,19 @@ describe('writes: a module run with python -m and a tool run through npx (#1682)
 describe('writes: the value of a known option a tool reads is no file it writes (#1726)', () => {
   const words = (command: string) => (read(command).runs ?? []).map(r => r.args.map(a => a.word))
   test('a module run with -m: http.server --bind and --directory, pytest -n and -p, unittest -s and -k, ruff --config', () => {
-    expect(words('python3 -m http.server --bind 127.0.0.1')).toEqual([])
+    // Handed nothing but a value it reads, a module is a run handed none (#4332).
+    expect(words('python3 -m http.server --bind 127.0.0.1')).toEqual([[]])
     expect(words('python3 -m http.server 8000 --bind 127.0.0.1 --directory site')).toEqual([['8000']])
     expect(words('python3 -m http.server -b 127.0.0.1 -d site 8000')).toEqual([['8000']])
     // A test runner is handed every word (#4332), and only -n and -p's values are read.
     expect(words('python3 -m pytest --snapshot-update -n 4 -p no:cacheprovider tests/test_app.py')).toEqual([['tests/test_app.py']])
-    expect(words('python3 -m unittest -s tests -k parse')).toEqual([])
+    expect(words('python3 -m unittest -s tests -k parse')).toEqual([[]])
     expect(words('python3 -m ruff check --config ruff.toml app')).toEqual([['check', 'app']])
   })
   test('a tool run through npx: tsc -p, vitest --config and --root, prettier --stdin-filepath, eslint -c', () => {
-    expect(words('npx tsc -p tsconfig.json')).toEqual([])
-    expect(words('npx tsc --project tools/tsconfig.json --noEmit')).toEqual([])
+    // Handed nothing but a value it reads, a tool is a run handed none (#4332).
+    expect(words('npx tsc -p tsconfig.json')).toEqual([[]])
+    expect(words('npx tsc --project tools/tsconfig.json --noEmit')).toEqual([[]])
     // A test runner is handed every word (#4332), and only --config and --root's values are read.
     expect(words('npx vitest run -u --config vitest.config.ts --root app')).toEqual([['run']])
     expect(words('npx prettier --stdin-filepath app/page.tsx')).toEqual([])
@@ -1158,18 +1174,53 @@ describe('writes: every runner is a run whose writes are not known (#4332)', () 
       'sed -n 1p app.txt',
       'jq -f q.jq app.json',
       'deno --version',
+      // A runner asked only for its version, or told to run text it is given, starts no file of code.
+      'node --version',
+      'python3 --version',
+      'bun --version',
+      'npx --version',
+      'bash --version',
+      'python3 -c "print(1)"',
+      'bash -c "ls src"',
+      'time ls src',
+      'nice ls src',
+      'env',
+      'which python3',
     ]) {
       const w = read(command)
       expect({ command, read: [w.files, w.changes, w.unnamed, w.runs ?? []] }).toEqual({ command, read: [[], [], [], []] })
     }
   })
-  // A runner handed no word is given nowhere, as `./gen.sh` alone is: a run handed none would have the
-  // design round guard hold a script that sources a file it reads whole (#2924), so that stays open
-  // on #4332. Each is still a command whose changes the reader cannot all give.
-  test('a runner handed no word is given nowhere, as a script file run directly is, and still settles no move', () => {
-    for (const command of ['./gen.sh', '. ./gen.sh', 'python3 -m pytest', 'awk -f gen.awk', 'deno fmt', 'npx vitest'])
-      expect({ command, runs: runs(command) }).toEqual({ command, runs: [] })
-    for (const runner of ['./gen.sh', 'deno fmt', 'npx vitest'])
+  // Dan, #4332, 2026-12-04: "1.2 Fix it in #4332". A runner handed no word starts code whose writes
+  // are not known as much as one handed a file does, so it is the same run, handed none.
+  test('a runner handed no word is a run handed none, read as the same runner handed a file is', () => {
+    for (const [command, what, script] of [
+      ['./gen.sh', 'a script file run directly', './gen.sh'],
+      ['. ./gen.sh', 'a script file run with .', './gen.sh'],
+      ['source gen.sh', 'a script file run with source', 'gen.sh'],
+      ['bash gen.sh', 'a bash script file', 'gen.sh'],
+      ['python3 gen.py', 'a python3 script file', 'gen.py'],
+      ['node gen.js', 'a node script file', 'gen.js'],
+      ['ruby gen.rb', 'a ruby script file', 'gen.rb'],
+      ['python3 -m pytest', 'a python3 module run with -m', 'pytest'],
+      ['python3 -m mytool', 'a python3 module run with -m', 'mytool'],
+      ['awk -f gen.awk', 'an awk program file', 'gen.awk'],
+      ['sed -f fix.sed', 'a sed program file', 'fix.sed'],
+      ['deno fmt', 'a tool deno runs', 'deno fmt'],
+      ['deno run gen.ts', 'a deno script file', 'gen.ts'],
+      ['npx vitest', 'a tool run through npx', 'vitest'],
+      ['bun test', 'the test runner bun test', 'bun test'],
+      ['node --test', 'the test runner node --test', 'node --test'],
+      ['pytest', 'the test runner pytest', 'pytest'],
+      ['nohup ./gen.sh', 'a script file run directly', './gen.sh'],
+      ['timeout 60 npx vitest', 'a tool run through npx', 'vitest'],
+      ['cat names | xargs ./gen.sh', 'a script file run directly', './gen.sh'],
+    ] as [string, string, string][])
+      expect({ command, runs: runs(command).map(r => [r.what, r.script, r.args, r.unknown]) }).toEqual({ command, runs: [[what, script, [], undefined]] })
+    // A test runner handed nothing still carries what its flags say it changes: nothing here.
+    for (const command of ['npx vitest', 'bun test', 'node --test', 'python3 -m pytest', 'deno test'])
+      expect({ command, tests: runs(command).map(r => r.tests) }).toEqual({ command, tests: [[]] })
+    for (const runner of ['./gen.sh', '. ./gen.sh', 'deno fmt', 'npx vitest'])
       expect({ runner, kept: moveKept(`${MOVED} && ${runner}`) }).toEqual({ runner, kept: false })
   })
   test('every runner on the one list, its example handed a file, is read as a run whose writes are not known', () => {

@@ -2232,7 +2232,7 @@ export type ScriptReading = {
   changes: readonly { word: string; path?: string; does: string }[]
   unnamed: readonly { targets?: readonly string[]; onlyLoads?: true }[]
   byGit?: readonly { word: string; path?: string }[]
-  runs?: readonly { unknown?: true }[]
+  runs?: readonly { unknown?: true; args?: readonly unknown[] }[]
 }
 
 const placed = (p: string | undefined): boolean => p !== undefined && p !== UNPLACED && !p.startsWith(`${UNPLACED}/`)
@@ -2275,7 +2275,10 @@ export const argumentUnreached = (reading: ScriptReading, commands: readonly Run
   for (const f of [...reading.files, ...reading.changes.filter(c => c.does !== 'folder' && c.does !== 'mode'), ...(reading.byGit ?? [])])
     if (!placed(f.path) && !temp(f.word)) return `it writes ${f.word}`
   for (const u of reading.unnamed) if (!u.onlyLoads && !(u.targets && u.targets.every(placed))) return 'it runs a program whose writes are not all named'
-  if (reading.runs?.some(r => !r.unknown)) return 'it hands another script its words'
+  // A run handed no word (#4332: a sourced file, already judged above by `sourced`, or a module or
+  // tool with nothing after it) hands the script none of its words. One whose words are not given is
+  // read as handing them on.
+  if (reading.runs?.some(r => !r.unknown && (r.args === undefined || r.args.length > 0))) return 'it hands another script its words'
   return undefined
 }
 

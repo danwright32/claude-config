@@ -3789,21 +3789,22 @@ dlx run any other tool as npx does; pnpm running anything else is still read as 
 does not know. Each spelling of a test runner's flag that writes counts as the listed one does:
 jest's `--update-snapshot` and `--output-file`, vitest's `--output-file`, pytest's `--result-log`,
 `--cov-report=<kind>:<file>` and `-o cache_dir=<folder>`. deno's inline code (`deno eval '...'`) is
-a run whose writes are not known, even handed no word, since no judge reads deno's code.
+a run whose writes are not known, since no judge reads deno's code.
 
-**Not built: a runner handed no word.** `. ./gen.sh`, `deno fmt`, `python3 -m pytest` and
-`./gen.sh` alone give no run, as `./gen.sh` alone always has; only the bigger is better watcher reads
-the checkout after them (its unseen.ts hands each command a path of its own, so the run appears). A
-run handed none was tried: the design round guard then held a script that sources a file it reads
-whole ("it hands another script its words"), a read only command among its own tests, so it is open
-on #4332.
+**A runner handed no word** (Dan, 2026-12-04: "1.2 Fix it in #4332"). `./gen.sh`, `. ./gen.sh`,
+`deno fmt`, `python3 -m pytest` and every other runner on the list, with nothing after it, is the same
+run it is when handed a file, with `args` empty: what it starts writes what it likes either way. A
+guard judging a run's words finds none to judge in it; the area check judges a script it runs or
+sources in turn as before. The design round guard reads a run handed no word as handing a script none
+of its words, so a script that sources a file the guard read whole is not held for that (its
+argumentUnreached), as before.
 
 **What this cannot catch**, said so it is never claimed (L460): a runner the reader handles by a
 rule that names it in no table or comparison the check scans; a program the reader does not know at
 all (read as one it does not know, #3323, which already hands on the words that spell a path); a
 test run started another way the reader does not recognize as a test runner (`yarn vitest`, `npm
-exec vitest`, `pnpm --filter app vitest`, each read as a program the reader does not know); a runner
-handed no word (above); and what a test's own code writes, which `tests` leaves out by design.
+exec vitest`, `pnpm --filter app vitest`, each read as a program the reader does not know); and
+what a test's own code writes, which `tests` leaves out by design.
 
 ### Which guard decides first (#707), built 2026-10-04
 
