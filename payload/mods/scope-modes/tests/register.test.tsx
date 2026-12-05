@@ -1071,10 +1071,81 @@ test('asleep, GH_REPO is read as gh reads it, and one that cannot be read refuse
   w.o.ghRepoEnv = 'git@github.com:O/R.git'
   expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toBe('ran')
   w.o.ghRepoEnv = 'nonsense'
-  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub where the repository it reaches could not be resolved/)
+  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub with GH_REPO set to what gh reads as no repository on github\.com\./)
   w.o.ghRepoEnv = 'o/r'
   w.o.ghRepoReaderFails = true
-  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub where the repository it reaches could not be resolved/)
+  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub with GH_REPO set to what gh reads as no repository on github\.com\./)
+})
+
+// /home is no checkout here, as the home folder a read only job starts in is: mod-kit's walk finds
+// none, and git reads no remotes.
+const NO_CHECKOUT = { cwd: '/home', trees: { '/home': null } }
+const OPEN_NIGHT = { mayDeploy: ['o/r'], mergeOnly: [{ repo: 'o/quiet', mergeDeploys: false }], closed: [{ repo: 'shut/x', why: 'the question about shut/x was not answered in 10 minutes' }] }
+test('asleep, a night worker in no checkout posts a comment or a new issue to a repository the night holds open, and is told the true cause of every other refusal (#4382)', withDeps, async ($, on) => {
+  const { clock } = world(on, { ...NO_CHECKOUT, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT }) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr comment 5 --repo o/r --body x'))).toBe('ran')
+  expect(await call($ as never, bash('gh issue comment https://github.com/o/quiet/issues/5 --body x'))).toBe('ran')
+  expect(await call($ as never, bash('gh issue create -R o/r --title x --body y'))).toBe('ran')
+  const where = 'from a folder that is no checkout \\(/home\\)'
+  const closed = (repo: string, why: string) => new RegExp(`did not write to ${repo} ${where}, which only a night worker does, and only to a repository open tonight: ${why}\\. `)
+  expect(await call($ as never, bash('gh pr comment 5 --repo other/x --body x'))).toMatch(closed('other/x', 'other/x is on neither list in mods/sleep-repos\\.local\\.json'))
+  expect(await call($ as never, bash('gh issue create -R shut/x --title x --body y'))).toMatch(closed('shut/x', 'the question about shut/x was not answered in 10 minutes'))
+  expect(await call($ as never, bash('gh pr merge 5 --repo o/r --squash'))).toMatch(new RegExp(`did not run gh pr merge ${where}, where only a comment or a new issue is posted\\. `))
+  expect(await call($ as never, bash('gh issue comment 5 --body x'))).toMatch(new RegExp(`did not write to GitHub ${where}, naming no repository in the command itself\\. `))
+  // A checkout whose remotes git cannot read as one repository is a checkout: the lists open nothing there.
+  expect(await call($ as never, bash('cd /other && gh pr comment 5 --repo o/r --body x'))).toMatch(/did not write to GitHub from a checkout whose remotes could not be read as one GitHub repository \(\/other\)\. /)
+})
+
+test('asleep, a post from no checkout is refused for a session that is not a night worker, on a night with no lists, and where the folder cannot be read (#4382)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...NO_CHECKOUT, files: { [CURRENT]: asleepRecord({ workers: ['s9'], repos: OPEN_NIGHT }) } })
+  await start($ as never, clock)
+  const post = bash('gh pr comment 5 --repo o/r --body x')
+  const closed = (why: string) => new RegExp(`did not write to o/r from a folder that is no checkout \\(/home\\), which only a night worker does, and only to a repository open tonight: ${why}\\. `)
+  expect(await call($ as never, post)).toMatch(closed("this session is not one of the night's workers"))
+  w.files[CURRENT] = asleepRecord({ workers: ['s1'] })
+  expect(await call($ as never, post)).toMatch(closed('the sleep record carries no merge and deploy lists'))
+  w.files[CURRENT] = asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT })
+  expect(await call($ as never, post)).toBe('ran')
+  // A walk that fails is said as that, never read as no checkout.
+  w.o.workingTreeFails = 'EACCES: permission denied'
+  expect(await call($ as never, post)).toMatch(/did not write to GitHub from \/home, which could not be read as a checkout or as none\. /)
+})
+
+test("asleep, a GitHub write is refused while GH_HOST in the session's own environment names another host (#4382)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) }, ghHostEnv: 'ghe.example.com' })
+  await start($ as never, clock)
+  const said = /did not write to GitHub with GH_HOST set to ghe\.example\.com in this session's environment, where gh sends every call that names no host of its own\. /
+  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toMatch(said)
+  expect(await call($ as never, bash('gh issue comment 5 --body x'))).toMatch(said)
+  expect(await call($ as never, bash('gh pr view 5 -R o/r'))).toBe('ran')
+  w.o.ghHostEnv = 'github.com'
+  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toBe('ran')
+  w.o.ghHostEnv = undefined
+  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toBe('ran')
+})
+
+test('/sleep says in one line where a worker in no checkout can post tonight, and says nothing of it for a worker in a checkout (#4382)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { noRepo: true, files: { [LISTS_PATH]: listsFile([{ repo: 'o/quiet', mergeDeploys: false }], ['o/r']) }, githubRepos: { default: ['o/r', 'o/quiet'] } })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(r.text).toContain(' In no checkout tonight: this session. The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/r, o/quiet.')
+  expect(w.asked).toEqual([])
+})
+
+test('/sleep says a worker in no checkout cannot write to GitHub on a night with no repository open (#4382)', withDeps, async ($, on) => {
+  const { clock } = world(on, { noRepo: true, files: { [LISTS_PATH]: listsFile([]) } })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(r.text).toContain(' In no checkout tonight: this session. No repository is open tonight, so nothing can be written to GitHub from there.')
+})
+
+test('/sleep from a checkout says nothing about a session in no checkout (#4382)', withDeps, async ($, on) => {
+  const { clock } = world(on, { files: { [LISTS_PATH]: listsFile([], ['o/r']) }, githubRepos: { default: ['o/r'] } })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(r.text).toMatch(/^Sleep mode is on until /)
+  expect(r.text).not.toMatch(/In no checkout tonight/)
 })
 
 // #961: the deploy verdict is asked for under the repository the PR's link names, read by mod-kit's
@@ -2215,7 +2286,8 @@ test('/sleep writes the record whole, enrols the interactive sessions, and the b
   )
   expect(w.files[`${SLEEP}/unanswered/${T0}-s1`]).toBe('')
   expect(lastModes(w)).toEqual(['ASLEEP'])
-  expect(r.text).toBe(`Sleep mode is on until noon ET tomorrow (Thu Jan 1). Enrolled to work overnight: this session and 1 other. Not enrolled: 2 sessions that are not interactive or have not said. Tonight's goals: this session, "Close #7"; another session, "Close #7". Told to start now: another session. The night's report is at ${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report.md.`)
+  // The other worker's session record names no repository, so where it can post is said (#4382).
+  expect(r.text).toBe(`Sleep mode is on until noon ET tomorrow (Thu Jan 1). Enrolled to work overnight: this session and 1 other. Not enrolled: 2 sessions that are not interactive or have not said. Tonight's goals: this session, "Close #7"; another session, "Close #7". Told to start now: another session. In no checkout tonight: another session. The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/r. The night's report is at ${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report.md.`)
   // A goal already set is asked about by nobody: no question, and every worker's transcript read.
   expect(w.asked).toEqual([])
   expect(w.goalReads).toEqual([`${'/Users'}/x/.claude/projects/-repo/s1.jsonl`, `${'/Users'}/x/.claude/projects/-repo/s2.jsonl`])

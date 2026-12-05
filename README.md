@@ -13512,7 +13512,16 @@ session the ban
 list in `hooks/overnight.ts` is refused by effect (issue, label and milestone writes, with one label
 on a PR excepted since #3439, below; every gh write
 but a comment, opening, readying, retitling or merging a PR on the checkout's own repository, any
-write whose repository cannot be resolved, whatever `rtk proxy` runs judged as the same command
+write whose repository cannot be told, each refused in the words of its own cause (#4382: a `GH_`
+variable set in the line, a sourced file, a flag gh's reader does not know, a folder the line does
+not spell out, a checkout whose remotes name no one repository, and so on, where one sentence, "the
+repository it reaches could not be resolved", used to stand for all of them), every write while
+`GH_HOST` in the session's own environment names another host than github.com, since gh sends
+`-R owner/name` there, and from a folder that is no checkout every write but a comment or a new
+issue, which a night worker may post to the repository the command itself names (`--repo`, a link
+or the endpoint, never `GH_REPO` alone) where the night's lists hold that repository open, since a
+session started in the home folder for a read only job could otherwise post nothing all night,
+whatever `rtk proxy` runs judged as the same command
 written plainly (mod-kit's reader reads it so for every mod since #2983, and a single word the shell
 expands, which rtk splits into a command, is refused as unread), since #3021 every other command
 mod-kit marks unread, refused with its reason (`eval`, a command a value names such as `"$@"` or
