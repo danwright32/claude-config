@@ -3,38 +3,13 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { PAGE_WAITING, pageDay, pageOf, pageTitle } from '../hooks/page.ts'
 import { readOffer2, type TwoVersions } from '../hooks/offer-format-2.ts'
 import sample from './bigger-is-better-offer.fixture.ts'
+import { settledOffer } from './fixtures.ts'
 
 // The page that explains an offer of two versions is drawn from the stored offer alone, and is
 // proved here against its settled design (docs/design/bigger-is-better-explainer.html), one test a
 // decision of that design. The offer is the design's own sample, invented: a slow report page.
 
-const version = (v: typeof sample.asked, size: { files: number; lines: number }) => ({
-  what: v.what,
-  size,
-  risk: v.risk,
-  removes: [...v.removes] as string[],
-  recurringCost: v.recurringCost,
-  safetyControls: 'none touched',
-  change: v.gets.change,
-  plan: v.plan,
-  breaks: v.riskLine.breaks,
-  noticedBy: v.riskLine.notices,
-})
-const SAMPLE = {
-  kindOfWork: 'number goal',
-  whatItIsFor: 'internal tool screen',
-  subject: 'making the report page faster',
-  now: { text: `${sample.now.seconds} s`, number: sample.now.seconds },
-  asked: { ...version(sample.asked, { files: 1, lines: 30 }), gets: { text: `Loads in ${sample.asked.gets.seconds} s`, number: sample.asked.gets.seconds } },
-  bigger: {
-    ...version(sample.bigger, { files: 4, lines: 160 }),
-    ceilingBasis: 'one query is the fewest the page can make, timed at 0.6 s over 20 loads',
-    ceilingLabel: 'measured',
-    promises: { text: `Loads in ${sample.bigger.gets.seconds} s`, number: sample.bigger.gets.seconds, unit: 's', direction: 'lower' },
-  },
-  reason: sample.reason,
-  recommended: sample.recommended,
-}
+const SAMPLE = settledOffer(sample)
 // Dan settled the design at 8:52 PM Eastern on Friday, December 4, which is Saturday by the clock offers are stored by.
 const AT = '2026-12-05T01:52:00.000Z'
 

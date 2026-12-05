@@ -71,7 +71,7 @@ export const HUNDRED = {
 /** Two versions whose bigger one promises in words alone, with no number to compare. */
 export const WORDS_ONLY = {
   ...TWO,
-  now: { text: 'slow enough to notice' },
+  now: { text: 'a long wait' },
   asked: { ...ASKED, gets: { text: 'a shorter wait' } },
   bigger: { ...BIGGER, promises: { text: 'the report opens without a visible wait' } },
 }

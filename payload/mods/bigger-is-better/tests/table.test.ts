@@ -10,6 +10,7 @@ import {
   labeledFact,
   questionText,
   recommendedFirst,
+  versionRowRows,
   versionsFact,
   type Fact,
   type VersionRow,
@@ -58,6 +59,17 @@ test('the two version picker is drawn as its settled design draws it, to the cha
   // The counted rows are the drawn rows, a rule being one.
   expect(rowsAt(text)).toBe(12)
   expect(shownFault(text)).toBeUndefined()
+})
+
+test('the rows each part of a row of the table takes are the rows drawn: each cell in its own column, and one cell across both where the two read the same', () => {
+  const [risk, cost, get] = sampleRows().map(versionRowRows)
+  expect(risk).toEqual({ label: 1, asked: 2, bigger: 3 })
+  expect(cost).toEqual({ label: 1, asked: 1, bigger: 1 })
+  expect(get).toEqual({ label: 2, asked: 2, bigger: 2 })
+  // Read the same in both versions, a value is wrapped once, at the width of both columns.
+  const same = 'a stale figure for up to a minute, and nothing else that anybody would see'
+  expect(versionRowRows({ label: 'Risk', asked: same, bigger: same })).toEqual({ label: 1, asked: 2, bigger: 2 })
+  expect(versionsFact([{ label: 'Risk', asked: same, bigger: same }])).toHaveLength(3)
 })
 
 test('the columns are label 16, As asked 26 and Bigger 32 with a gap of 2, filling the 76 the dialog gives a question', () => {

@@ -108,6 +108,17 @@ const versionRows = (r: VersionRow): Fact =>
       ])
 
 /**
+ * The rows each part of one row of the table takes as versionsFact draws it: its label, and each
+ * version's cell, which are one cell across both columns where the two read the same.
+ */
+export const versionRowRows = (r: VersionRow): { label: number; asked: number; bigger: number } => {
+  const label = labelRows(r.label).length
+  if (cellText(r.asked) !== cellText(r.bigger)) return { label, asked: cellRows(r.asked, ASKED_COLUMNS).length, bigger: cellRows(r.bigger, BIGGER_COLUMNS).length }
+  const both = cellRows(`${cellText(r.asked)}${FOR_BOTH}`, VALUE_COLUMNS).length
+  return { label, asked: both, bigger: both }
+}
+
+/**
  * The table of two versions, as one fact: a row naming the two columns, then a row for each fact in
  * the order handed over, with a rule between each two. A fact that reads the same in both versions
  * is shown once, across both columns.

@@ -120,7 +120,7 @@ const SIDE_BY_SIDE_QUESTION = [
 const REMOVAL_QUESTION = [
   `Pull request #34 for ${SHOWN} deletes 1 file the bigger version did not list under what it removes:`,
   'src/legacy/query.ts',
-  'It lists: the live query path; the date range filter beyond 90 days.',
+  'It lists: the live query path.',
   'Allow the deletion, or keep the file?',
 ].join('\n')
 const DELETES = pr({
@@ -486,7 +486,7 @@ test('a pull request deleting a file the picked version did not list is held and
     multiSelect: false,
   })
   expect(w.drawn).toMatchObject([{ toolUseId: 'c1', reason: `This merge of pull request #34 is held: it deletes 1 file the bigger version for ${SHOWN} did not list under what it removes, and you have not answered.` }])
-  expect(of(w.decisions(), 'removed')).toMatchObject([{ offer: 'o1', pr: 34, count: 1, files: ['src/legacy/query.ts'], listed: ['the live query path', 'the date range filter beyond 90 days'], subject: SUBJECT }])
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ offer: 'o1', pr: 34, count: 1, files: ['src/legacy/query.ts'], listed: ['the live query path'], subject: SUBJECT }])
   expect(of(w.events(), 'merge-held')).toMatchObject([{ why: ['removal-unanswered'] }])
   // Held again, the same question and no second decisions line.
   expect(callIn((await merge($, w)).deny)).toEqual(call)
@@ -502,7 +502,8 @@ test('a pull request deleting a file the picked version did not list is held and
 
 test('a deleted file the picked version names under removes is not asked about, and a renamed file is no deletion', KIT, async ($, on) => {
   const w = await app($, on)
-  await built($, w, withPath(HUNDRED, 'bigger.removes', ['the old live query in src/legacy/query.ts', 'Range.ts, the date range filter']))
+  // Two things taken away are two rows of the table, so the reason is kept to one for the picker to fit.
+  await built($, w, withPath(withPath(HUNDRED, 'bigger.removes', ['the old src/legacy/query.ts', 'Range.ts, the date range filter']), 'reason', 'The nightly table removes the slow query.'))
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr({
     files: [

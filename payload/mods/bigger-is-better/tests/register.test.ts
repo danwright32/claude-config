@@ -14,7 +14,7 @@ test('a session start registers each tool of the mod, undeferred, the offer tool
   await start($, w)
   expect(w.tools.map(t => t.name)).toEqual(TOOLS)
   expect(w.tools.map(t => t.isDeferred)).toEqual(TOOLS.map(() => false))
-  expect(Object.keys((w.tools[0]?.inputSchema as { properties: object }).properties)).toEqual(['kindOfWork', 'whatItIsFor', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
+  expect(Object.keys((w.tools[0]?.inputSchema as { properties: object }).properties)).toEqual(['kindOfWork', 'whatItIsFor', 'subject', 'now', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
 })
 
 test('R13: a start that cannot register a tool says so for each, and the session still starts', KIT, async ($, on) => {

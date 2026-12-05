@@ -8,22 +8,25 @@
 // source. When the mod itself fails, the call goes ahead and a line says so to Dan, every time.
 //
 // What an offer's fields may hold, and how one lies in the store, is a format, and each format is
-// a module of its own (offer-format-1.ts). A new offer is checked by the current format's module,
-// and a stored one is read by the module of the format that wrote it, so what a new offer must
-// satisfy can change without changing how an offer Dan already answered is read.
+// a module of its own (offer-format-1.ts, offer-format-2.ts). A new offer is checked by the current
+// format's module, and a stored one is read by the module of the format that wrote it, so what a
+// new offer must satisfy can change without changing how an offer Dan already answered is read.
 //
 // A caller can rely on: offerProblem naming the faults of an input at once; readOffer giving the
-// offer with its texts trimmed, or throwing where offerProblem would speak; pickerOf wording one
-// fact per line, from the offer alone; samePicker being true only for that wording, to the
-// character; and storedOffer giving an offer as the store holds it, with Dan's pick once he chose.
+// offer with its texts trimmed, or throwing where offerProblem would speak; pickerOf wording the
+// picker from the offer alone, two versions as a table drawn by table.ts and one version a fact to
+// a line; samePicker being true only for that wording, to the character; an answer being read by
+// its label, never by where it stands; and storedOffer giving an offer as the store holds it, with
+// Dan's pick once he chose.
 
 import type { EngineInterface, On } from 'claude-code'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { cutCall, cutOwn, cutWhy, type Caught } from './mod-kit/hold.ts'
 import { MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
-import { AT_CEILING_LINE, BIGGER_IS_BETTER_SOURCE, CEILING_LINE, REASON_LINE, biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
+import { AT_CEILING_LINE, BIGGER_IS_BETTER_SOURCE, biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
+import { readStored1, type Offer as Offer1, type Stored1 } from './offer-format-1.ts'
 import {
   ASKED,
   BIGGER,
@@ -34,27 +37,34 @@ import {
   RECOMMENDED,
   WHAT_IT_IS_FOR,
   isFields,
-  readOffer1,
-  readStored1,
+  readOffer2,
+  readStored2,
   type Fields,
   type Offer,
-  type Promises,
   type Recommended,
-  type Stored1,
+  type Stored2,
   type StoredPick,
+  type TwoVersions,
   type Version,
-} from './offer-format-1.ts'
-import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
+} from './offer-format-2.ts'
+import { pageOf } from './page.ts'
+import { DECISIONS, event, headlessOf, logged, readRecords, writePage } from './records.ts'
 import { fault, step } from './step.ts'
+import { ASKED_NAME, BIGGER_NAME, answerLabels, questionText, shownLabel, versionRowRows, versionsFact, type Cell, recommendLine } from './table.ts'
 
 // The lists of the format a new offer is taken under, for the tool's schema and for whoever reads
 // the tool from outside.
 export { CEILING_LABELS, DIRECTIONS, KINDS_OF_WORK, RECOMMENDED, WHAT_IT_IS_FOR }
 export type { Offer }
+/** An offer of any format the store may hold: what a picker is worded from and an answer is read against. */
+export type AnyOffer = Offer | Offer1
 
 export type Picker = { question: string; header: string; options: { label: string; description: string }[]; multiSelect: false }
-/** What Dan's choice of an answer means. `look-again` is his refusal of "no bigger version", and is no pick. */
-export type Picked = StoredPick | 'look-again'
+/**
+ * What Dan's choice of an answer means. `look-again` is his refusal of "no bigger version", and
+ * `explain` his asking for the page that explains the two versions: neither is a pick.
+ */
+export type Picked = StoredPick | 'look-again' | 'explain'
 
 // ---- What the tool takes ----
 
@@ -68,32 +78,58 @@ const versionProperties = (v: string) => ({
   recurringCost: words(`Any new cost of ${v} that recurs (a scheduled job, a paid service, upkeep somebody must do); "none" when there is none.`),
   safetyControls: words(`The security, permission, compliance or data safety controls ${v} touches; "none touched" when it touches none.`),
 })
+// What each of two versions is explained by. An offer of no bigger version carries none of these.
+const explainedProperties = (v: string) => ({
+  change: words(`With bigger only, and only where there is a figure both versions start from: the change ${v} makes from it, such as "10% faster".`),
+  plan: words(`With bigger only: the plan of ${v} in plain words, for someone who does not write code. At most 600 characters.`),
+  breaks: words(`With bigger only: what could break with ${v}, in a few words.`),
+  noticedBy: words(`With bigger only: who would notice if ${v} broke that, in words that complete "noticed by".`),
+})
+const figureProperties = (what: string) => ({
+  text: words(`${what}, in words.`),
+  number: { type: 'number', description: 'Where it is a number, the number, in the unit of the number the bigger version promises.' },
+})
 
 /**
  * The offer tool's input, its fields in the order they are to be written: the evidence (the labels,
- * each version, what the ceiling rests on) before the two verdicts (the reason, then which version
- * is recommended), so the recommendation is written after what it rests on. Only a field every
- * offer carries is marked required here: which of the rest an offer needs depends on its kind, and
- * a missing one is refused in words that name it, on a line of the events file.
+ * the job, each version, what the ceiling rests on) before the two verdicts (the reason, then which
+ * version is recommended), so the recommendation is written after what it rests on. Only a field
+ * every offer carries is marked required here: which of the rest an offer needs depends on its
+ * kind, and a missing one is refused in words that name it, on a line of the events file.
  */
 export const OFFER_SCHEMA = {
   type: 'object',
   properties: {
     kindOfWork: { type: 'string', enum: [...KINDS_OF_WORK], description: 'The kind of work this job is.' },
     whatItIsFor: { type: 'string', enum: [...WHAT_IT_IS_FOR], description: 'What the work is for.' },
-    asked: { type: 'object', description: 'The version Dan asked for, as he asked for it and not made weaker. Every field is needed.', properties: versionProperties(ASKED) },
+    subject: words('With bigger only: what the job is, in words that complete "Two versions of", such as "making the report page faster".'),
+    now: {
+      type: 'object',
+      description: 'With bigger only, and only where there is one: the figure both versions start from, such as "4.1 s".',
+      properties: figureProperties('The figure both versions start from'),
+    },
+    asked: {
+      type: 'object',
+      description: 'The version Dan asked for, as he asked for it and not made weaker. Every field is needed, but for change.',
+      properties: {
+        ...versionProperties(ASKED),
+        gets: { type: 'object', description: `With bigger only: what ${ASKED} gets once built, such as "Loads in 3.7 s".`, properties: figureProperties(`What ${ASKED} gets`) },
+        ...explainedProperties(ASKED),
+      },
+    },
     bigger: {
       type: 'object',
-      description: 'The bigger version: the best this job could realistically be. Every field is needed. Leave it out only when sending noBigger.',
+      description: 'The bigger version: the best this job could realistically be. Every field is needed, but for change. Leave it out only when sending noBigger.',
       properties: {
         ...versionProperties(BIGGER),
+        ...explainedProperties(BIGGER),
         ceilingBasis: words('What the ceiling rests on: what was measured, read or counted to know this is the best the job could realistically be. Write it before the label below.'),
         ceilingLabel: { type: 'string', enum: [...CEILING_LABELS], description: 'Whether that basis was measured or is an estimate.' },
         promises: {
           type: 'object',
-          description: 'What the bigger version promises once built.',
+          description: 'What the bigger version promises once built. Dan reads its text as what the bigger version gets, beside what the version he asked for gets.',
           properties: {
-            text: words('The promise in words.'),
+            text: words('The promise in words, such as "Loads in 0.6 s".'),
             number: { type: 'number', description: 'Where the promise is a number, the number; then unit and direction are needed too.' },
             unit: words('The unit of that number.'),
             direction: { type: 'string', enum: [...DIRECTIONS], description: 'Whether a higher or a lower number is better.' },
@@ -115,10 +151,12 @@ export const OFFER_SCHEMA = {
 export const OFFER_DESCRIPTION =
   'Offer Dan two versions of a job before it starts: the one he asked for and a bigger one, the best the job could realistically be. ' +
   'Each version states its size, its risk, what it removes, any new recurring cost and the safety controls it touches; the bigger one also states what its ceiling rests on, whether that was measured or estimated, and what it promises. ' +
+  'An offer of two versions also says what the job is, what the version asked for gets, the figure both start from and each change from it where there is one, and for each version its plan in plain words, what could break and who would notice. ' +
+  'Dan reads the risk, the recurring cost, what each version takes away and what each gets as a table of the two versions, so keep each of those to a few words: an offer whose table is too tall for his window is refused. ' +
   'Write the fields in the order given, the recommendation last. Where the version asked for is already at its ceiling, send noBigger with why, in place of bigger. ' +
   'An offer with a field missing, a label outside its list, a size that is not numbers, or a reason that says nothing is refused and nothing is stored. ' +
   'An accepted offer is stored, and the answer hands you the exact AskUserQuestion call to make: the guard words that picker itself and refuses any other text under its source. ' +
-  'Only Dan choosing an answer in that dialog records a pick.'
+  'Only Dan choosing a version in that dialog records a pick. Where he chooses Explain in a page, the guard writes the page and says what to do with it, and the same call is asked again.'
 
 // ---- Why an offer is refused ----
 
@@ -126,7 +164,7 @@ export const OFFER_DESCRIPTION =
 // of its texts would reach Dan as written on the screen of the day. A phase that tightens a rule
 // adds a format, as docs/mods-design.md ("How a later part is added") lists, and leaves the module
 // of a format already stored as it is.
-const read = (input: unknown) => readOffer1(input, text => shownFault(text))
+const read = (input: unknown) => readOffer2(input, text => shownFault(text))
 
 const refusal = (problems: readonly string[]): string =>
   `The bigger is better guard refused this offer: ${problems.join('; ')}. Nothing was stored. Put ${problems.length === 1 ? 'that' : 'each of those'} right and send the whole offer again.`
@@ -148,56 +186,92 @@ export const readOffer = (input: unknown): Offer => {
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
+type OneVersion = Extract<AnyOffer, { noBigger: unknown }>
+type Two = Exclude<AnyOffer, OneVersion>
+
+// ---- The picker of an offer of no bigger version ----
+
 type Line = { path?: string; text: string }
-const versionLines = (key: 'asked' | 'bigger', name: string, v: Version): Line[] => [
-  { path: `${key}.what`, text: `${name}: ${v.what}` },
-  { path: `${key}.size`, text: `  Size: ${many(v.size.files, 'file')}, about ${many(v.size.lines, 'line')}` },
-  { path: `${key}.risk`, text: `  Risk: ${v.risk}` },
-  { path: `${key}.removes`, text: `  Removes: ${v.removes.length ? v.removes.join('; ') : 'nothing'}` },
-  { path: `${key}.recurringCost`, text: `  New recurring cost: ${v.recurringCost}` },
-  { path: `${key}.safetyControls`, text: `  Safety controls: ${v.safetyControls}` },
-]
-const promiseLine = (p: Promises): string => `  Promises: ${p.text}${p.number !== undefined ? ` (target ${p.number} ${p.unit ?? ''}, ${p.direction ?? ''} is better)` : ''}`
-
-const ASKED_NAME = 'As asked'
-const BIGGER_NAME = 'Bigger'
-
 // Every line of the question, each beside the field it words, so a refusal can name the field
-// that runs long. What a version removes and what it newly costs each have a line of their own in
-// both versions. A field is worded here and nowhere else, so the picker and a refusal that names
-// the field cannot come to word it differently. The lines for what the ceiling rests on
-// and for the reason begin as mod-kit's hooks/biggerisbetter.ts says, which is how their second
-// rows are found (biggerSpareRows).
-const linesOf = (offer: Offer): Line[] => {
-  const labels = `${offer.kindOfWork}, ${offer.whatItIsFor}`
-  if (!('bigger' in offer))
-    return [
-      { text: `No bigger version (${labels}). Go ahead?` },
-      ...versionLines('asked', ASKED_NAME, offer.asked),
-      { path: 'noBigger.basis', text: `${AT_CEILING_LINE}${offer.noBigger.basis}` },
-    ]
+// that runs long. A field is worded here and nowhere else, so the picker and a refusal that names
+// the field cannot come to word it differently. The line for what the ceiling rests on begins as
+// mod-kit's hooks/biggerisbetter.ts says, which is how its second row is found (biggerSpareRows).
+const oneVersionLines = (offer: OneVersion): Line[] => {
+  const v: Version = offer.asked
   return [
-    { text: `Which version of this job (${labels})?` },
-    ...versionLines('asked', ASKED_NAME, offer.asked),
-    ...versionLines('bigger', BIGGER_NAME, offer.bigger),
-    { path: 'bigger.ceilingBasis', text: `${CEILING_LINE}${offer.bigger.ceilingLabel}: ${offer.bigger.ceilingBasis}` },
-    { path: 'bigger.promises', text: promiseLine(offer.bigger.promises) },
-    { path: 'reason', text: `${REASON_LINE}${offer.recommended === 'asked' ? ASKED_NAME : BIGGER_NAME}. ${offer.reason}` },
+    { text: `No bigger version (${offer.kindOfWork}, ${offer.whatItIsFor}). Go ahead?` },
+    { path: 'asked.what', text: `${ASKED_NAME}: ${v.what}` },
+    { path: 'asked.size', text: `  Size: ${many(v.size.files, 'file')}, about ${many(v.size.lines, 'line')}` },
+    { path: 'asked.risk', text: `  Risk: ${v.risk}` },
+    { path: 'asked.removes', text: `  Removes: ${v.removes.length ? v.removes.join('; ') : 'nothing'}` },
+    { path: 'asked.recurringCost', text: `  New recurring cost: ${v.recurringCost}` },
+    { path: 'asked.safetyControls', text: `  Safety controls: ${v.safetyControls}` },
+    { path: 'noBigger.basis', text: `${AT_CEILING_LINE}${offer.noBigger.basis}` },
+  ]
+}
+const ONE_VERSION_ANSWERS = [
+  { chose: 'none-bigger-confirmed', label: 'Go ahead as asked' },
+  { chose: 'look-again', label: 'Look for a bigger version' },
+] as const
+
+// ---- The picker of an offer of two versions ----
+
+const EXPLAIN_NAME = 'Explain in a page'
+const NAMES = { asked: ASKED_NAME, bigger: BIGGER_NAME } as const
+// What stands in a version's cell of the Takes away row when the other version takes something away.
+const TAKES_NOTHING = 'nothing'
+
+// An offer the page can be drawn from: one of two versions that holds each plan. An offer of two
+// versions stored before a plan was asked for holds none, and is offered no page.
+const explainable = (offer: Two): offer is TwoVersions => 'subject' in offer
+
+// The answers of an offer of two versions, each with what choosing it means.
+const twoAnswers = (offer: Two): { chose: 'asked' | 'bigger' | 'explain'; label: string }[] => [
+  { chose: 'asked', label: ASKED_NAME },
+  { chose: 'bigger', label: BIGGER_NAME },
+  ...(explainable(offer) ? [{ chose: 'explain' as const, label: EXPLAIN_NAME }] : []),
+]
+
+type TableCell = { path: string; cell: Cell }
+type TableRow = { label: string; labelPath?: string; asked: TableCell; bigger: TableCell }
+
+// Every row of the table of two versions, each cell beside the field it words, so a refusal can
+// name the field that runs long. What a version takes away has a row, the first, only where either
+// version takes something away. What the bigger version gets is its promise, and the figure both
+// start from stands in the label of that row, under it. A field is worded here and nowhere else.
+const tableOf = (offer: Two): TableRow[] => {
+  const { asked, bigger } = offer
+  const takes = (key: 'asked' | 'bigger', v: Version): TableCell => ({ path: `${key}.removes`, cell: v.removes.length ? v.removes : TAKES_NOTHING })
+  const now = explainable(offer) ? offer.now : undefined
+  const result = (text: string, change: string | undefined): Cell => (change === undefined ? text : [text, change])
+  return [
+    ...(asked.removes.length || bigger.removes.length ? [{ label: 'Takes away', asked: takes('asked', asked), bigger: takes('bigger', bigger) }] : []),
+    { label: 'Risk', asked: { path: 'asked.risk', cell: asked.risk }, bigger: { path: 'bigger.risk', cell: bigger.risk } },
+    { label: 'Recurring cost', asked: { path: 'asked.recurringCost', cell: asked.recurringCost }, bigger: { path: 'bigger.recurringCost', cell: bigger.recurringCost } },
+    {
+      label: now === undefined ? 'You get' : `You get (now ${now.text})`,
+      labelPath: 'now.text',
+      asked: { path: 'asked.gets', cell: 'gets' in asked ? result(asked.gets.text, asked.change) : '' },
+      bigger: { path: 'bigger.promises', cell: result(bigger.promises.text, 'change' in bigger ? bigger.change : undefined) },
+    },
   ]
 }
 
+const twoVersionsQuestion = (offer: Two): string =>
+  questionText({ facts: [versionsFact(tableOf(offer).map(r => ({ label: r.label, asked: r.asked.cell, bigger: r.bigger.cell })))], recommend: { label: NAMES[offer.recommended], why: offer.reason } })
+
 /**
- * The picker for an offer, worded from its fields and nothing else. The facts stand in the
- * question, one to a line, and the answers carry no description: Claude Code's dialog draws a
- * line break inside a description as a replacement mark and runs the lines together (seen drawn
- * in 2.1.334), so a fact could not have a line of its own there.
+ * The picker for an offer, worded from its fields and nothing else. Two versions are set beside
+ * each other as a table (table.ts) with the recommendation under it, and the recommended answer
+ * stands first. An offer of no bigger version has its facts one to a line. No answer carries a
+ * description: Claude Code's dialog draws a line break inside a description as a replacement mark
+ * and runs the lines together (seen drawn in 2.1.334), so a fact could not have a line of its own
+ * there.
  */
-export const pickerOf = (offer: Offer): Picker => {
-  const question = linesOf(offer).map(l => l.text).join('\n')
-  if (!('bigger' in offer))
-    return { question, header: 'One version', options: [{ label: 'Go ahead as asked', description: '' }, { label: 'Look for a bigger version', description: '' }], multiSelect: false }
-  const mark = (name: string, which: 'asked' | 'bigger') => (offer.recommended === which ? `${name} (Recommended)` : name)
-  return { question, header: 'Two versions', options: [{ label: mark(ASKED_NAME, 'asked'), description: '' }, { label: mark(BIGGER_NAME, 'bigger'), description: '' }], multiSelect: false }
+export const pickerOf = (offer: AnyOffer): Picker => {
+  if ('noBigger' in offer)
+    return { question: oneVersionLines(offer).map(l => l.text).join('\n'), header: 'One version', options: ONE_VERSION_ANSWERS.map(a => ({ label: a.label, description: '' })), multiSelect: false }
+  return { question: twoVersionsQuestion(offer), header: 'Two versions', options: answerLabels(twoAnswers(offer), offer.recommended).map(label => ({ label, description: '' })), multiSelect: false }
 }
 
 /**
@@ -211,14 +285,15 @@ export const DIALOG_OWN_ROWS = 10
 export const WINDOW_ROWS = 24
 // An answer's description is drawn under a 5 column indent in an 80 column window.
 const DESCRIPTION_COLUMNS = 75
+// The dialog's own rows that stand above the question: a blank row, a rule, the chip, a blank row.
+const ROWS_ABOVE_QUESTION = 4
 
 /**
  * The rows a picker takes as the dialog draws it, and how many of them a window of WINDOW_ROWS
- * leaves above its top edge. The dialog cuts from the top: the chip and the question's first
- * rows go, with a count of them above the row of keys, and the answers stay in view. The picker
- * of an offer of two versions never fits whole: its question's rows, its answers' rows and
- * DIALOG_OWN_ROWS come to more than WINDOW_ROWS even where no line of the question wraps. What is
- * hidden first is the line of labels and the start of the version Dan asked for.
+ * leaves above its top edge. The dialog cuts from the top: its own rows above the question go
+ * first, then the question's first rows, with a count of them above the row of keys, and the
+ * answers stay in view. So the question's first row is in view while no more than
+ * ROWS_ABOVE_QUESTION are hidden.
  */
 export const pickerRows = (picker: Picker): { question: number; options: number; dialog: number; total: number; hidden: number } => {
   const question = rowsAt(picker.question)
@@ -227,46 +302,72 @@ export const pickerRows = (picker: Picker): { question: number; options: number;
   return { question, options, dialog: DIALOG_OWN_ROWS, total, hidden: Math.max(0, total - WINDOW_ROWS) }
 }
 
-// The fields whose line may run to a second row past the rows every picker is held to.
-const TWO_ROW_PATHS: readonly string[] = ['bigger.ceilingBasis', 'noBigger.basis', 'reason']
+// The field of an offer of no bigger version whose line may run to a second row past the rows
+// every picker is held to.
+const TWO_ROW_PATH = 'noBigger.basis'
 
 /**
  * The rows past the limit every picker is held to that the guard's own picker may take: one where
- * the line for what the ceiling rests on runs to a second row, one where the reason's does, and
- * none for any other line. Read from the question by mod-kit's biggerSpareRows, the shared
- * reader, so the rows allowed here cannot differ from the rows another guard allows this picker.
+ * the line for what the ceiling rests on runs to a second row, one where the recommendation's
+ * does, and none for any other line. Read from the question by mod-kit's biggerSpareRows, the
+ * shared reader, so the rows allowed here cannot differ from the rows another guard allows this
+ * picker. The picker of two versions is held to fewer rows than that limit by pickerFault.
  */
 export const spareRows = (picker: Picker): number => biggerSpareRows(`${BIGGER_IS_BETTER_SOURCE}:`, picker.question)
 
+const NOT_AS_WRITTEN = 'The bigger is better guard refused this offer: its picker would not reach Dan as written.'
+const NOT_STORED = 'Nothing was stored. Send the whole offer again.'
+
+// Why the table of two versions is too tall, or undefined when it is not: the row that names the
+// two versions is its first, and a table Dan reads without those names is two columns of facts he
+// cannot tell apart. Every field that takes more than a row is named with its rows.
+const tableTooTall = (offer: Two, picker: Picker): string | undefined => {
+  const rows = pickerRows(picker)
+  if (rows.hidden <= ROWS_ABOVE_QUESTION) return undefined
+  const most = rows.question - (rows.hidden - ROWS_ABOVE_QUESTION)
+  const long = tableOf(offer).flatMap(r => {
+    const took = versionRowRows({ label: r.label, asked: r.asked.cell, bigger: r.bigger.cell })
+    const cells = [
+      { path: r.asked.path, rows: took.asked },
+      { path: r.bigger.path, rows: took.bigger },
+      // A label is named only where it is what makes its row tall.
+      ...(r.labelPath !== undefined && took.label > Math.max(took.asked, took.bigger, 2) ? [{ path: r.labelPath, rows: took.label }] : []),
+    ]
+    return cells.filter(c => c.rows > 1)
+  })
+  const reason = rowsAt(recommendLine(NAMES[offer.recommended], offer.reason))
+  const named = [...long, ...(reason > 1 ? [{ path: 'reason', rows: reason }] : [])].map(c => `"${c.path}" (${c.rows} rows)`)
+  const shorten = named.length ? ` These take more than one row: ${named.join(', ')}. Shorten some of them.` : ''
+  return `${NOT_AS_WRITTEN} Its table and recommendation take ${rows.question} rows, and the row that names the two versions stays in a window of ${WINDOW_ROWS} rows only up to ${most}.${shorten} ${NOT_STORED}`
+}
+
 /**
- * Why the picker for an offer would not reach Dan as written, or undefined when it would: mod-kit's
- * askFault, the shared check of a picker, with the picker's spare rows, asked before the offer is
- * stored, so an offer that could never be asked about is refused while the session can still
- * shorten it.
+ * Why the picker for an offer would not reach Dan as written, or undefined when it would, asked
+ * before the offer is stored, so an offer that could never be asked about is refused while the
+ * session can still shorten it. A picker of two versions is refused when the row naming the two
+ * versions would be above the window's top edge. Every picker is then judged by mod-kit's askFault,
+ * the shared check of a picker, with the picker's spare rows.
  */
 export const pickerFault = (offer: Offer): string | undefined => {
   const picker = pickerOf(offer)
+  if ('bigger' in offer) {
+    const tall = tableTooTall(offer, picker)
+    if (tall !== undefined) return tall
+  }
   const fault = askFault({ questions: [picker] }, [], spareRows(picker))
   if (fault === undefined) return undefined
-  const lines = linesOf(offer)
-  const long = lines.filter(l => l.path !== undefined && rowsAt(l.text) > (TWO_ROW_PATHS.includes(l.path) ? 2 : 1)).map(l => `"${l.path}" (${rowsAt(l.text)} rows)`)
-  // The rows said to be left are this offer's own: an offer of no bigger version has fewer lines
-  // than one of two versions, and no reason to give a second row to.
-  const left = MAX_QUESTION_ROWS - lines.length
-  const second = 'bigger' in offer ? "one each for a second row of the ceiling's basis and of the reason" : 'one for a second row of what its ceiling rests on'
+  if ('bigger' in offer) return `${NOT_AS_WRITTEN} ${fault.what}: ${fault.fault}. ${NOT_STORED}`
+  const lines = oneVersionLines(offer)
+  const long = lines.filter(l => l.path !== undefined && rowsAt(l.text) > (l.path === TWO_ROW_PATH ? 2 : 1)).map(l => `"${l.path}" (${rowsAt(l.text)} rows)`)
   const shorten = long.length
-    ? ` Past the first row of each fact the picker has ${left} more rows, and ${second}. These run past ${long.some(l => TWO_ROW_PATHS.some(p => l.startsWith(`"${p}"`))) ? 'their rows' : 'one row'}: ${long.join(', ')}. Shorten some of them.`
+    ? ` Past the first row of each fact the picker has ${MAX_QUESTION_ROWS - lines.length} more rows, and one for a second row of what its ceiling rests on. These run past ${long.some(l => l.startsWith(`"${TWO_ROW_PATH}"`)) ? 'their rows' : 'one row'}: ${long.join(', ')}. Shorten some of them.`
     : ''
-  return `The bigger is better guard refused this offer: its picker would not reach Dan as written. ${fault.what}: ${fault.fault}.${shorten} Nothing was stored. Send the whole offer again.`
+  return `${NOT_AS_WRITTEN} ${fault.what}: ${fault.fault}.${shorten} ${NOT_STORED}`
 }
 
 /** What choosing an answer means, by its exact label; undefined for anything else, which is words Dan typed. */
-export const pickedBy = (offer: Offer, label: string): Picked | undefined => {
-  const at = pickerOf(offer).options.findIndex(o => o.label === label)
-  if (at === -1) return undefined
-  if ('bigger' in offer) return at === 0 ? 'asked' : 'bigger'
-  return at === 0 ? 'none-bigger-confirmed' : 'look-again'
-}
+export const pickedBy = (offer: AnyOffer, label: string): Picked | undefined =>
+  'noBigger' in offer ? ONE_VERSION_ANSWERS.find(a => a.label === label)?.chose : twoAnswers(offer).find(a => shownLabel(a, offer.recommended) === label)?.chose
 
 const hasOnly = (v: Fields, keys: readonly string[]) => Object.keys(v).every(k => keys.includes(k))
 
@@ -310,21 +411,24 @@ const clipped = (text: string) => (text.length > CLIPPED_MAX ? `${text.slice(0, 
  * and is read by that format's module and no other, so a rule a later format adds cannot unread an
  * offer Dan already answered. A format's module is never edited once offers are stored under it:
  * a rule that changes is a new format, and docs/mods-design.md ("How a later part is added") lists
- * every change adding one takes in this file, the Stored alias and the imports from
- * offer-format-1.ts among them. tests/stored-format-1.ts holds offers as format 1 wrote them, read
- * back under test.
+ * every change adding one takes in this file, the Stored alias and the imports from the format's
+ * module among them. tests/stored-format-1.ts and tests/stored-format-2.ts hold offers as each
+ * format wrote them, read back under test.
  */
-export const STORED_FORMAT = 1
-/** An offer as the store holds it, under `offer:<id>`, in the format new offers are stored under. */
-export type Stored = Stored1
+export const STORED_FORMAT = 2
+/** An offer as the store holds it, under `offer:<id>`, in any format this version reads. A new one is stored as a Stored2. */
+export type Stored = Stored1 | Stored2
 const keyOf = (id: string) => `offer:${id}`
-const recommendedOf = (offer: Offer): Recommended => ('bigger' in offer ? offer.recommended : 'none-bigger')
+const recommendedOf = (offer: AnyOffer): Recommended => ('bigger' in offer ? offer.recommended : 'none-bigger')
 
 type StoredReader = (id: string, kept: unknown) => { stored: Stored } | { unread: string }
 
 // One reader a format, each its format module's own function with nothing put around it, so a
 // stored offer is judged by nothing a new offer is checked with.
-const STORED_READERS: ReadonlyMap<number, StoredReader> = new Map([[1, readStored1]])
+const STORED_READERS: ReadonlyMap<number, StoredReader> = new Map<number, StoredReader>([
+  [1, readStored1],
+  [2, readStored2],
+])
 
 /**
  * An offer as the store holds it, or undefined where nothing is stored under the id. Anything else
@@ -355,8 +459,10 @@ export async function storedOffer($: EngineInterface, id: string): Promise<Store
 // The label Dan chose on an answered offer. An offer still waiting has none, and saying one for it
 // would be an answer he never gave, so that throws.
 const chose = (s: Stored): string => {
-  const [first, second] = pickerOf(s.offer).options.map(o => o.label)
-  const label = s.state === 'declined' ? second : s.state === 'picked' && s.picked !== undefined ? (s.picked.picked === 'bigger' ? second : first) : undefined
+  const offer: AnyOffer = s.offer
+  const meant: Picked | undefined = s.state === 'declined' ? 'look-again' : s.state === 'picked' ? s.picked?.picked : undefined
+  const label =
+    'noBigger' in offer ? ONE_VERSION_ANSWERS.find(a => a.chose === meant)?.label : twoAnswers(offer).filter(a => a.chose === meant).map(a => shownLabel(a, offer.recommended))[0]
   if (label === undefined) throw new Error(`offer ${s.id} holds no answer`)
   return label
 }
@@ -389,6 +495,35 @@ const builds = (s: Stored): string => {
 }
 
 const HANDED = 'exactly this input:'
+// What Dan was shown an offer in, on its decisions lines: `offered` says the picker, and
+// `explained`, written each time he asks for the page, says the page.
+const SHOWN_PICKER = 'picker'
+const SHOWN_PAGE = 'page'
+
+/**
+ * What the session is told when Dan chose the page: no pick is recorded and the offer still waits.
+ * The page is written from the stored offer, by pageOf and nothing else, so what he reads there is
+ * what is on record. A page that could not be written is never named as one that was.
+ */
+const explained = async ($: EngineInterface, ready: Ready): Promise<string> => {
+  const { id, stored, call } = ready
+  const offer: AnyOffer = stored.offer
+  const noPick = `Dan chose ${EXPLAIN_NAME}, which is no pick: nothing is recorded and offer ${id} is still waiting on his choice.`
+  const again = `ask him again with the same call: AskUserQuestion with ${call}`
+  const doing = `write the page that explains offer ${id}`
+  const wrote = await step($, doing, 'no page was written', async () => {
+    if ('noBigger' in offer || !explainable(offer)) throw new Error('the stored offer holds no plan to explain')
+    return writePage($, id, pageOf(offer, stored.at))
+  })
+  if ('said' in wrote) return `${wrote.said} ${noPick} Tell him in one line that the page could not be made, explain the two versions to him in your own words, then ${again}`
+  const page: string = wrote.value
+  await logged($, DECISIONS, 'explained', { offer: id, shown: SHOWN_PAGE, page }, `write the decisions line for the page that explains offer ${id}`, `the page is written and its line is missing from ${DECISIONS}`)
+  return (
+    `${noPick} The guard wrote the page that explains the two versions to ${page}. ` +
+    `Publish that file as it is, as a private artifact, with the Artifact tool, which shows it to him; with no Artifact tool, run: open -a "Google Chrome" "${page}". ` +
+    `Change nothing in the file and publish nothing else for this offer: the page is worded from the offer on record. Then ${again}`
+  )
+}
 
 const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, callId: unknown, agent: string | null): Promise<{ deny: string } | { result: string }> => {
   const id = typeof callId === 'string' && ID.test(callId) ? callId : `o${(await $.clock.now()).toString(36)}`
@@ -417,7 +552,7 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
     $,
     DECISIONS,
     'offered',
-    { offer: id, agent, kindOfWork: offer.kindOfWork, whatItIsFor: offer.whatItIsFor, recommended: recommendedOf(offer), fields: offer, rows: pickerRows(picker) },
+    { offer: id, agent, kindOfWork: offer.kindOfWork, whatItIsFor: offer.whatItIsFor, recommended: recommendedOf(offer), shown: SHOWN_PICKER, fields: offer, rows: pickerRows(picker) },
     `write the decisions line for offer ${id}`,
     `the offer stands in the guard's store and is missing from ${DECISIONS}`,
   )
@@ -487,6 +622,7 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
       return say(`Dan typed "${clipped(chosen)}" instead of choosing, so nothing is recorded, and ${parts.still}; mod-kit could not tell him so (${msg(err)}). Tell him that in one line, answer what he said, then ${parts.again}.`)
     }
   }
+  if (picked === 'explain') return say(await explained($, ready))
   const recorded = await step($, `record Dan's choice on offer ${id}`, `his choice of ${chosen} is not recorded`, async () => {
     // The dialog answers with the question it drew. Other words there mean he read something the
     // mod did not word, and that choice is not one of this offer.

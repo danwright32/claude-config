@@ -37,7 +37,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=15
+EXPECTED=17
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -234,6 +234,30 @@ const seeded = () => {
   writeFileSync(`${d}/${EVENTS}`, filled(ROTATE_BYTES + 1))
   const over = run(rotateArgv(d, 'second'))
   say("the mod's own call rotates at 4 MiB: a file of exactly that is left, and one byte more is moved", ROTATE_BYTES === 4 * 1024 * 1024 && under.status === 0 && stayed && over.status === 0 && tree(d) === 'rotated,rotated/second.events.jsonl', `bound=${ROTATE_BYTES} under=${under.status} stayed=${stayed} over=${over.status} tree=${tree(d)}`)
+}
+{
+  n++
+  const d = `${home()}/records`
+  const argv = R.pageArgv(d, 'o1')
+  const where = argv[argv.length - 1]
+  const first = run(argv, '<main>first</main>\n')
+  const one = text(where)
+  const second = run(argv, '<main>second, and shorter</main>')
+  say('a page that explains an offer is written whole into a folder the call makes, and a second write replaces the first with nothing left beside it', first.status === 0 && one === '<main>first</main>\n' && second.status === 0 && text(where) === '<main>second, and shorter</main>' && where === `${d}/pages/o1.html` && tree(d) === 'pages,pages/o1.html', `first=${first.status} second=${second.status} where=${where} tree=${tree(d)} text=${text(where).slice(0, 60)}`)
+}
+{
+  n++
+  if (isRoot) unmeasured('a page that cannot be written fails, and the page before it stays', 'running as root, which no folder mode refuses')
+  else {
+    const d = `${home()}/records`
+    const argv = R.pageArgv(d, 'o1')
+    const where = argv[argv.length - 1]
+    run(argv, 'the page before')
+    chmodSync(`${d}/pages`, 0o555)
+    const r = run(argv, 'the page after')
+    chmodSync(`${d}/pages`, 0o755)
+    say('a page that cannot be written fails saying why, and the page before it stays as it was', r.status !== 0 && r.stderr.trim() !== '' && text(where) === 'the page before', `status=${r.status} stderr=${r.stderr.slice(0, 80)} text=${text(where).slice(0, 40)}`)
+  }
 }
 console.log(`DONE\t${n}`)
 JS

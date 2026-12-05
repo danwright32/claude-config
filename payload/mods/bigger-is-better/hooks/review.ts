@@ -7,7 +7,7 @@
 // Every count is a join a script can run over the lines the mod writes. A count whose line no
 // module writes yet answers as not measured, never as zero.
 
-import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from './offer-format-1.ts'
+import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from './offer-format-2.ts'
 import { pairingName, samePairing, type KindOfWork, type Pairing, type PairingsRead, type WhatItIsFor } from './pairings-format-1.ts'
 import { DIR_SHOWN, ERRORS, FORMAT, linesIn, type Lines } from './records.ts'
 

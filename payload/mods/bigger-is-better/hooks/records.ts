@@ -195,6 +195,28 @@ async function append($: EngineInterface, file: string, record: Record<string, u
   if (r.exitCode !== 0) throw new Error(`the record could not be written: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
 }
 
+/** The folder, inside the records folder, of the pages that explain offers. */
+export const PAGES = 'pages'
+/**
+ * The script that writes one page whole, handed on stdin, over any page already there. The page
+ * is written beside its place and moved in, so a reader never finds half of one.
+ */
+export const PAGE_SCRIPT = 'mkdir -p "$1" && cat > "$2.new" && mv "$2.new" "$2"'
+/** The call that writes the page explaining offer `id` in `dir`. Its last word is where the page is. */
+export const pageArgv = (dir: string, id: string): string[] => ['/bin/sh', '-c', PAGE_SCRIPT, MOD, `${dir}/${PAGES}`, `${dir}/${PAGES}/${id}.html`]
+
+/**
+ * Writes the page that explains offer `id`, whole, and answers where it is. It throws when the page
+ * could not be written: a page that is not there is never named as one that is.
+ */
+export async function writePage($: EngineInterface, id: string, html: string): Promise<string> {
+  const { dir } = await folderOf($)
+  const argv = pageArgv(dir, id)
+  const { r } = await started($, argv, { stdin: html, timeoutMs: APPEND_MS })
+  if (r.exitCode !== 0) throw new Error(`the page could not be written: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  return argv[argv.length - 1] as string
+}
+
 /**
  * Every line of one of the record files (DECISIONS, EVENTS or ERRORS), as linesIn reads them. A
  * file not there yet is no lines. It throws when the file cannot be read, or holds more than one
