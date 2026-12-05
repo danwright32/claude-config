@@ -38,7 +38,7 @@ sfs_setup
 echo "the generator: the same calls every time, and as many as its parts make"
 # Feeders, launches, calls with no shell named, and calls in all. A part added or removed changes
 # this line on purpose, in the commit that does it.
-EXPECTED_COUNTS="31 20 12 632"
+EXPECTED_COUNTS="32 20 12 652"
 got="$(python3 -B "$SFS_ENGINE" count 2>&1)"
 if [ "$got" = "$EXPECTED_COUNTS" ]; then check "the parts make the calls expected" ok
 else check "the parts make the calls expected" "count printed [$got], expected [$EXPECTED_COUNTS]"; fi
@@ -81,6 +81,27 @@ if sfs_run "the reader, every call" reader --hooks "$DIR" --work "$WORK/reader";
   if [ "${unread:-x}" = 0 ]; then check "no call ran a guarded command the reader did not read" ok
   else check "no call ran a guarded command the reader did not read" "unread: ${unread:-not counted}"; fi
 fi
+
+echo "the reader says which readings may leave a command out, and which commands hand a shell a text unread"
+says() {   # says <label> <command> <wanted: read_crudely() as a digit, then each command handed_unread() gives, in [ ]>
+  local got
+  got="$(printf '%s' "$2" | python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1])
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+s = sys.stdin.read()
+print("%d%s" % (sw.read_crudely(s), "".join("[%s]" % c for c in sw.handed_unread(s))))
+' "$DIR/lib/shell-words.py" 2>&1)"
+  if [ "$got" = "$3" ]; then check "$1" ok; else check "$1" "got $got, wanted $3"; fi
+}
+says "a filter's output run by a shell is crude, and the shell is handed it unread" "$(printf "sed -e 's/^#//' <<'EOF' | sh\n#true\nEOF")" "1[sh]"
+says "the same behind builtin command gives the command from builtin on" "$(printf "sed -e 's/^#//' <<'EOF' | builtin command sh\n#true\nEOF")" "1[builtin command sh]"
+says "a script a filter writes and a shell then runs is handed unread" "sed 's/a/b/' x.sh > f.sh; bash f.sh" "1[bash f.sh]"
+says "an assignment in front is not part of the command given" "sed 's/a/b/' x.sh > f.sh; A=1 bash f.sh" "1[bash f.sh]"
+says "a quote that never closes is crude, with nothing handed unread" 'git status "x' "1"
+says "words the line states, piped to a shell, are neither" "echo 'git status' | bash" "0"
+says "a filter whose output no shell runs is neither" "echo 'git status' | sed -e 's/a/b/'" "0"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

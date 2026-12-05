@@ -3895,7 +3895,7 @@ def headed_string(text):
     return found[0], found[1]
 
 
-def _records(s, cwd, depth, scripts=None, fields=True):
+def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
     """(records, crude) for a command line: each record (dir, text, wrap, rest, assigns, field, depth), a
     wrapper's commands right after it (claude-config#1478). wrap is "" for a command that is no
     wrapper, the wrapper's name (`bash -c`, `eval`, ...) for one whose string was read, and that name
@@ -3906,7 +3906,11 @@ def _records(s, cwd, depth, scripts=None, fields=True):
     script file a command runs as well, right after its record, and is given (path, text) for each
     one read (claude-config#2301). fields=False leaves each field "" for a caller that reads none: it
     is a reading of each command's words, and every_command, which drops it, asked for all 14,000 of
-    claude-sync's on every claude-sync line the Slack drafts gate judged (claude-config#2918)."""
+    claude-sync's on every claude-sync line the Slack drafts gate judged (claude-config#2918).
+    unheld, a list, is given the command, past its assignments, each time s hands a shell or a
+    script file a text that is in no record: one made as the line runs, one deeper than the reading
+    follows, or one only the crude cut can read. A quote that never closes in s itself adds none
+    (handed_unread())."""
     # Where each command is and which heredoc bodies the reading skipped, asked for only of a text
     # that opens a heredoc, for the body a shell reads its commands from (claude-config#4497).
     parts, spans, bodies = ([], [], []) if "<<" in s else (None, None, None)
@@ -3979,19 +3983,23 @@ def _records(s, cwd, depth, scripts=None, fields=True):
                     parts, spans, bodies = [], [], []
                     commands(s, cwd, heredocs=bodies, parts=parts, spans=spans)
                 fed = _Fed(s, cut, parts, spans, bodies)
+            left_out = False
             for script in fed.scripts(nth, wrapper, why):
                 if depth >= MAX_DEPTH:
-                    crude = True
+                    left_out = True
                     break
-                handed, handed_crude = _records(script, d, depth + 1, scripts, fields)
+                handed, handed_crude = _records(script, d, depth + 1, scripts, fields, unheld)
                 inner.extend(handed)
-                crude = crude or handed_crude
-            crude = crude or fed.doubt
+                left_out = left_out or handed_crude
+            left_out = left_out or fed.doubt
+            crude = crude or left_out
+            if left_out and unheld is not None:
+                unheld.append(rest)
         if string is not None:
             if depth >= MAX_DEPTH:
                 why = why or WHY_DEEP
             else:
-                inner, inner_crude = _records(string, d, depth + 1, scripts, fields)
+                inner, inner_crude = _records(string, d, depth + 1, scripts, fields, unheld)
                 if inner_crude:
                     why = why or WHY_QUOTE
                 for _, t2, _, rest2, _, _, _ in inner:
@@ -4029,6 +4037,18 @@ def read_crudely(s, cwd=""):
     in asks this beside it and judges such a command by the words it holds (claude-config#4507).
     read() says the same by its exit code."""
     return bool(_records(s, cwd, 0, None, fields=False)[1])
+
+
+def handed_unread(s, cwd=""):
+    """Each command of s, past its assignments, that hands a shell, or a script file it runs, a
+    text that is in no record: one made as the line runs (a filter's output), one deeper than the
+    reader follows, or one only the crude cut can read. [] where s hands none. Narrower than
+    read_crudely(), which is also true of a quote that never closes in s itself, where the crude
+    cut still gives every command. For a gate that reads a shell's input its own way and asks
+    only about the shells it does not see (claude-config#4507)."""
+    unheld = []
+    _records(s, cwd, 0, None, False, unheld)
+    return unheld
 
 
 def read(s):

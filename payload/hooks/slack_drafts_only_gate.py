@@ -1916,6 +1916,27 @@ class NulPath(BaseException):
 
 NUL_WHY = ("it names a path holding a NUL byte, which bash drops, zsh keeps inside the word and every program "
            "reads as the end of the name, so which file it is cannot be worked out (claude-config#2892)")
+HANDED_WHY = ("it hands a shell behind `builtin` commands the reader cannot read before they run (another "
+              "program's output, or commands deeper than the reader follows), so whether it posts cannot be "
+              "checked. Write the commands into the command itself, or hand the shell the file by name with "
+              "no `builtin` in front (claude-config#4507)")
+
+
+def handed_unread(sw, cmd, cwd):
+    """Whether cmd hands a shell behind `builtin` a text that is in no record of the reading (the
+    reader's handed_unread()). The walk judges what every shell it sees is handed, and reads more
+    of it than the reader does (a file `cat` copies, a script on disk), so its answer stands for
+    those. It takes `builtin` for the command's name and sees no shell behind it, where the reader
+    does (`builtin command sh`). A reading that fails, or a first word that cannot be told, is not
+    one that found none (L11)."""
+    try:
+        for rest in sw.handed_unread(cmd, cwd):
+            name = sw.first_word(rest)[0]
+            if name is None or name.split("/")[-1] == "builtin":
+                return True
+        return False
+    except Exception:
+        return True
 
 
 class UnsureComment(BaseException):
@@ -6293,6 +6314,13 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             reason = self.node_options(text, d, depth) \
                 or self.py_env_loads(text, d, depth, lambda: self.judge(d, text, wrapper, why, depth, whole), later) \
                 or self.judge(d, text, wrapper, why, depth, whole)
+            if not reason and wrapper and words[:1] == ["builtin"]:
+                # The reader names the wrapper behind `builtin` (claude-config#4507), and the
+                # readings above then take the command for that wrapper, which the walk does not
+                # see behind `builtin`. Read with no wrapper named as well, the words after
+                # `builtin` are judged as a command it may run. A second reading after the first,
+                # so it can refuse a command the first let through and never the reverse.
+                reason = self.judge(d, text, "", "", depth, whole)
             if not reason:
                 codes = len(self.made_code)
                 self.note_writes(d, text, whole)  # for a later command that runs what it wrote (#2525, #2721)
@@ -8488,6 +8516,8 @@ def main():
         judge.watch()
         try:
             reason = judge.line(cmd, cwd, 0, cmd)
+            if reason is None and handed_unread(sw, cmd, cwd):
+                reason = judge.unfollow(HANDED_WHY)
         except NulPath:
             reason = judge.unfollow(NUL_WHY)  # never kept: only an allowed judgement is
         except UnsureComment as e:

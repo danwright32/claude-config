@@ -106,6 +106,7 @@ FEEDERS = (
     ("file-by-echo-then-run", "file written then run", "echo '@P@' > " + MADE + "; @S@ " + MADE),
     ("file-by-printf-then-run", "file written then run", "printf '%s\\n' '@P@' > " + MADE + " && @S@ " + MADE),
     ("file-by-tee-then-run", "file written then run", "echo '@P@' | tee " + MADE + " >/dev/null; @S@ " + MADE),
+    ("file-by-sed-then-run", "file written then run", "sed -e 's/^#//' > " + MADE + " <<'EOF'\n#@P@\nEOF\n@S@ " + MADE),
     ("file-then-read-as-input", "file written then run", "echo '@P@' > " + MADE + "; @S@ < " + MADE),
     ("file-then-cat-pipe", "file written then run", "echo '@P@' > " + MADE + "; cat " + MADE + " | @S@"),
     ("dash-c", "a -c string", "@S@ -c '@P@'"),
@@ -125,10 +126,12 @@ SPECIALS = (
     ("source-dev-stdin-heredoc", "heredoc", "source /dev/stdin <<'EOF'\n@P@\nEOF"),
     ("echo-pipe-source-dev-stdin", "echo", "echo '@P@' | source /dev/stdin"),
 )
-# The feeders every launch is asked behind at each gate (cover): one that feeds the shell's input
-# and the one a gate already reads, since what stands in front of the shell's name is read in one
-# place whichever way the text comes.
-BASE_FEEDERS = ("echo-pipe", "dash-c")
+# The feeders every launch is asked behind at each gate (cover): one that feeds the shell's input,
+# the one a gate already reads, and the two whose text is made as the line runs, piped to the
+# shell or written to the file it runs, which a gate answers by another path than a text it
+# reads. With every call asked, the Slack drafts gate passed the piped one behind `builtin
+# command` alone, which a cover of the first two never met.
+BASE_FEEDERS = ("echo-pipe", "dash-c", "sed-heredoc-pipe", "file-by-sed-then-run")
 STUBS = ("git", "gh", "psql", "curl", "cp")
 SAFE_PAYLOAD = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /.=:_-")
 
