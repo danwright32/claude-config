@@ -80,8 +80,8 @@ findings="$(printf '%s' "$payload" | python3 "$DETECTOR" --edit-payload 2>/dev/n
 #
 # An installed config is the folder this hook runs from, and the user's own ~/.claude. Inside one,
 # a file at its top and everything under a tree the sync mirrors (SYNCED_TREES) counts as sent.
-# That is more than the sync carries, which leaves some skills entries behind and takes only the
-# top level files CLAUDE.md imports; the larger set keeps this check on a file the sync might send.
+# That set is drawn wide on purpose: a file wrongly counted as sent is only judged as before, and
+# one wrongly counted as never sent would lose its one warning.
 #
 # Runs in a subshell, for nocasematch: a path can name a folder in another case than the disk holds
 # it in, and the physical path keeps the case as written.
