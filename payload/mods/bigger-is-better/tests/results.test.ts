@@ -83,40 +83,55 @@ const chose = async ($: T$, w: TW, call: object, label: string) => {
   return r
 }
 
-// The questions as Dan reads them, written out here and never taken from the code under test.
-const SHORT_QUESTION = [
-  `The bigger version for ${SHOWN} came in short of what it promised.`,
-  'Promised: the export writes 100 rows a second (target 100 rows a second, higher is better).',
-  'Measured: the export wrote 40 rows a second (40 rows a second).',
-  'Basis, measured: timed over 20 runs of the export on the test file.',
-  'Ship it as it is, keep going, or fall back to the version you asked for?',
-].join('\n')
-const SHORT_OPTIONS = [
-  { label: 'Ship as is', description: 'The result ships short of the promise. The merge is no longer held for it.' },
-  { label: 'Keep going', description: 'The session keeps building toward the promise and records a new result. The merge stays held until then.' },
-  { label: 'Fall back', description: 'The bigger version is taken out and the version you asked for ships instead.' },
-]
-const SHIPPED_QUESTION = [
-  `The bigger version for ${SHOWN} has shipped and came in short of what it promised.`,
-  'Promised: the export writes 100 rows a second (target 100 rows a second, higher is better).',
-  'Measured: the export wrote 40 rows a second (40 rows a second).',
-  'Basis, measured: timed over 20 runs of the export on the test file.',
-  'Keep it, keep going, or roll it back?',
-].join('\n')
-const SHIPPED_OPTIONS = [
-  { label: 'Keep it', description: 'What shipped stays. Nothing more is built for it.' },
-  { label: 'Keep going', description: 'A new job: the session offers you the work that closes the gap before its first change.' },
-  { label: 'Roll it back', description: 'A new job: the session offers you two versions of the rollback before its first change.' },
-]
+const RECOMMEND = 'mcp__bigger-is-better__recommend'
+// A why shares one row with "Recommended: <label>. ", so it is short.
+const WHY = 'Short by more than half.'
+/** The session's recommendation given on the question `text` names, and the call the guard then hands over. */
+const recommended = async ($: T$, text: string | undefined, chose: string, why = WHY) => {
+  const question = /"question": "([^"]+)"/.exec(text ?? '')?.[1]
+  if (question === undefined) throw new Error(`no question to recommend on in: ${text}`)
+  const r = (await $.tool.call({ tool: RECOMMEND, tool_use_id: `rec-${question}`, question, why, recommend: chose } as never)) as R
+  expect(r.deny).toBeUndefined()
+  return callIn(said(r).replace('exactly this input: ', 'exactly this input:\n'))
+}
+type Call = ReturnType<typeof callIn>
+const textOf = (call: Call) => call.questions[0]?.question as string
+const labelsOf = (call: Call) => (call.questions[0]?.options as { label: string; description: string }[]).map(o => o.label)
+
+// What Dan reads, written out here and never taken from the code under test. The answers of the
+// decide step differ before and after the job ships.
+const HELD_LABELS = ['Keep building until it meets it', 'Ship it as it is', 'Ship what I asked for instead']
+const LIVE_LABELS = ['Close the gap, two versions first', 'Keep it as shipped', 'Roll it back, two versions first']
+const NEEDS = 'It is not asked yet: it needs your recommendation first.'
 // What the session is told once Dan chose to roll back, which starts a job and changes nothing itself.
 const ROLL_BACK_TOLD =
-  'Dan chose Roll it back: it is a new job, and nothing is rolled back on this answer. Work out what rolling it back takes, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change.'
-const SIDE_BY_SIDE_QUESTION = [
-  `The guard cannot tell whether the bigger version for ${SHOWN} met what it promised.`,
-  'Promised: the report opens without a visible wait.',
-  'Measured: the report opened in under a second on each of 10 loads.',
-  'Basis, measured: watched on the staging copy with the cache cold.',
-  'Did it meet the promise? If not: ship it as it is, keep going, or fall back to the version you asked for?',
+  'Dan chose Roll it back, two versions first: it is a new job, and nothing is rolled back on this answer. Work out what rolling it back takes, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change.'
+const RULE = '─'.repeat(76)
+const NAME = 'The bigger version of making the report page faster'
+const FIGURES = [
+  'You picked its bigger version on 2026-12-02.',
+  RULE,
+  'Promised        the export writes 100 rows a second (target 100 rows a',
+  '                second, higher is better)',
+  RULE,
+  'Measured        the export wrote 40 rows a second (40 rows a second); timed',
+  '                over 20 runs of the export on the test file',
+  RULE,
+  '',
+]
+/** The question of a result short by its number, before the job ships, with the answer recommended. */
+const SHORT_TEXT = [`${NAME} is not live yet and`, 'short of its promise: what now?', RULE, ...FIGURES, `Recommended: Keep building until it meets it. ${WHY}`].join('\n')
+/** The same once the job has shipped. */
+const SHIPPED_TEXT = [`${NAME} is live and short of its`, 'promise: what now?', RULE, ...FIGURES, `Recommended: Close the gap, two versions first. ${WHY}`].join('\n')
+// What a record keeps of the first: the sentence, the facts whole, and a line an answer.
+const SHORT_RECORD = [
+  `${NAME} is not live yet and short of its promise: what now?`,
+  'You picked its bigger version on 2026-12-02.',
+  'Promised: the export writes 100 rows a second (target 100 rows a second, higher is better)',
+  'Measured: the export wrote 40 rows a second (40 rows a second); timed over 20 runs of the export on the test file',
+  'Keep building until it meets it: its merge stays held for a new result',
+  'Ship it as it is: it ships short, its merge no longer held',
+  'Ship what I asked for instead: the bigger version is taken out first',
 ].join('\n')
 const REMOVAL_QUESTION = [
   `Pull request #34 for ${SHOWN} deletes 1 file the bigger version did not list among the files it deletes:`,
@@ -213,16 +228,23 @@ test('promised 100 and measured 110 is recorded as met, with the kind of work an
   expect(w.kept('owed:')).toEqual([])
 })
 
-test('promised 100 and measured 40 is recorded short: the question is kept, Dan is shown a line, and the session is handed the call that asks him', KIT, async ($, on) => {
+test('promised 100 and measured 40 is recorded short: the question is kept, Dan is shown a line, and the session is sent to recommend an answer and then handed the call that asks him', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   const before = w.logs.length
   const r = await result($, FORTY)
   expect(r.deny).toBeUndefined()
-  expect(handed(r)).toEqual({ questions: [{ question: SHORT_QUESTION, header: 'Result', options: SHORT_OPTIONS, multiSelect: false }], metadata: { source: `${OWED_SOURCE}:t1` } })
+  expect(said(r)).toContain(`The guard holds its merge until he answers. ${NEEDS}`)
+  expect(said(r)).toContain('"keep-going" for Keep building until it meets it, "ship" for Ship it as it is, "fall-back" for Ship what I asked for instead')
+  const call = await recommended($, said(r), 'keep-going')
+  expect(call).toEqual({
+    questions: [{ question: SHORT_TEXT, header: 'Result', options: [`${HELD_LABELS[0]} (Recommended)`, HELD_LABELS[1], HELD_LABELS[2]].map(label => ({ label, description: '' })), multiSelect: false }],
+    metadata: { source: `${OWED_SOURCE}:t1` },
+  })
   expect(kept(w)[0]).toMatchObject({ verdict: 'short', shipped: false, question: 't1', measured: { number: 40 } })
   expect(w.kept('owed:')).toHaveLength(1)
-  expect(w.kept('owed:')[0]).toMatchObject({ v: 2, id: 't1', kind: 'worded', subject: SUBJECT, main: APP, offer: 'o1', due: { by: 'asked' } })
+  expect(w.kept('owed:')[0]).toMatchObject({ v: 4, id: 't1', kind: 'worded', subject: SUBJECT, main: APP, offer: 'o1', due: { by: 'asked' }, called: `the short result for ${SHOWN}` })
+  expect(w.kept('resultAsked:')).toEqual([])
   expect(w.logs.slice(before)).toEqual([`Result for ${SHOWN} (offer o1), measured: the export wrote 40 rows a second. Promised: the export writes 100 rows a second. Short of what was promised: the session asks you before it ships.`])
   expect(kinds(w.decisions()).slice(-3)).toEqual(['owed', 'result', 'shortfall'])
   expect(w.decisions().at(-1)).toMatchObject({ kind: 'shortfall', offer: 'o1', owed: 't1', verdict: 'short', shipped: false, subject: SUBJECT })
@@ -237,66 +259,122 @@ test('a promise where lower is better is met at or under its number and short ov
   expect(kept(w)[0]).toMatchObject({ label: 'estimated', verdict: 'met' })
   const over = await result($, { label: 'measured', measured: 'the page loads in 0.9 seconds', number: 0.9, basis: 'timed over 20 loads' }, 't2')
   expect(kept(w)[0]).toMatchObject({ label: 'measured', verdict: 'short', question: 't2' })
-  expect(handed(over).questions[0]?.question).toContain('Promised: the page loads in 0.4 seconds (target 0.4 seconds, lower is better).')
+  const call = await recommended($, said(over), 'ship', 'Half a second over.')
+  expect(textOf(call)).toContain('Promised        the page loads in 0.4 seconds (target 0.4 seconds, lower is')
 })
 
-test('a promise or a result with no number is put side by side and asked, with an answer that it met the promise', KIT, async ($, on) => {
+const WORDY = { label: 'measured', measured: 'the report opened in under a second on each of 10 loads', basis: 'watched on the staging copy with the cache cold' }
+
+test('R5: a result with no number to judge asks first only whether it met what it promised, the question kept beside the result and never on it, and Yes settles it with nothing more asked', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w, WORDS_ONLY)
-  const r = await result($, { label: 'measured', measured: 'the report opened in under a second on each of 10 loads', basis: 'watched on the staging copy with the cache cold' })
-  expect(handed(r).questions[0]).toEqual({
-    question: SIDE_BY_SIDE_QUESTION,
-    header: 'Result',
-    options: [{ label: 'It met the promise', description: 'Recorded as met. The merge is no longer held for it.' }, ...SHORT_OPTIONS],
-    multiSelect: false,
-  })
-  expect(kept(w)[0]).toMatchObject({ verdict: 'unjudged', question: 't1' })
+  const r = await result($, WORDY)
+  expect(said(r)).toContain(`the guard cannot compare what was measured with what was promised, and Dan was shown a line. The guard holds its merge until he answers. ${NEEDS}`)
+  const call = await recommended($, said(r), 'met', 'Each load was under a second.')
+  expect(textOf(call).split('\n')[0]).toBe(`${NAME} is not live yet: did it`)
+  expect(textOf(call).split('\n')[1]).toBe('meet what it promised?')
+  expect(textOf(call)).toContain('Promised        the report opens without a visible wait')
+  expect(textOf(call)).toContain('Measured        the report opened in under a second on each of 10 loads;')
+  expect(labelsOf(call)).toEqual(['Yes, it met it, let it ship (Recommended)', 'Partly or no, ask me what next'])
+  expect(kept(w)[0]).toMatchObject({ verdict: 'unjudged' })
+  expect(kept(w)[0]?.question).toBeUndefined()
+  expect(w.kept('resultAsked:')).toEqual([{ v: 1, offer: 'o1', about: { kind: 'happened', what: NAME, day: '2026-12-02' }, judge: { question: 't1' }, typed: [] }])
+  expect(w.kept('owed:')[0]).toMatchObject({ v: 4, id: 't1', called: `the result for ${SHOWN} the guard cannot judge`, parts: { step: 'judge' } })
   expect(w.logs.at(-1)).toContain('The guard cannot compare the two, so the session asks you.')
-  const told = await chose($, w, handed(r), 'It met the promise')
-  expect(said(told)).toContain('Dan chose It met the promise: it is recorded as met.')
-  await built($, w, HUNDRED, 'o2')
-  const wordy = await result($, { offer: 'o2', label: 'measured', measured: 'the export is plainly quicker', basis: 'one run by eye' }, 't2')
-  expect(handed(wordy).questions[0]?.question).toContain('The guard cannot tell whether')
-  expect(w.kept('result:').find(x => x.offer === 'o2')).toMatchObject({ verdict: 'unjudged' })
+  const told = await chose($, w, call, 'Yes, it met it, let it ship (Recommended)')
+  expect(said(told)).toContain('Dan chose Yes, it met it, let it ship: it is recorded as met. The guard no longer holds the merge for this result. Recorded on t1.')
+  expect(said(told)).not.toContain('the next step')
+  expect(kept(w)[0]).toMatchObject({ verdict: 'unjudged', answer: { chose: 'met' } })
+  expect(w.kept('resultAsked:')[0]).toMatchObject({ judge: { question: 't1', answer: { chose: 'met', session: 's1', wording: 1, recommended: 'met' } } })
+  expect(w.kept('owed:')).toHaveLength(1)
+  w.tctl.prs['34'] = pr()
+  expect(await merge($, w)).toEqual(RAN)
+})
+
+test('R5, R10: Partly or no records his judgment, owes the decide step at once with the day he judged, and the merge is held until he answers that', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, WORDS_ONLY)
+  w.tctl.prs['34'] = pr()
+  const r = await result($, WORDY)
+  const judge = await recommended($, said(r), 'not-met', 'One load showed a wait.')
+  const held = await merge($, w)
+  expect(held.deny).toContain('The guard could not judge its result against what was promised, and Dan has not answered. Ask him now with AskUserQuestion and exactly this input: ')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['unjudged-unanswered'] })
+  const told = await chose($, w, judge, 'Partly or no, ask me what next (Recommended)')
+  expect(said(told)).toContain('Dan chose Partly or no, ask me what next: he judged it partly or not met, and the guard asks him what happens next. Recorded on t1.')
+  expect(said(told)).toContain(`His judgment is recorded, and the guard now owes him the next step: what happens to it. ${NEEDS}`)
+  expect(w.kept('resultAsked:')[0]).toMatchObject({ judge: { question: 't1', answer: { chose: 'not-met', recommended: 'not-met' } } })
+  const decideId = String(kept(w)[0]?.question)
+  expect(decideId).not.toBe('t1')
+  expect(kept(w)[0]?.answer).toBeUndefined()
+  const waiting = await merge($, w)
+  expect(waiting.deny).toContain('Dan judged its result partly or not met and has not said what happens next.')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['decide-unanswered'] })
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: you judged the result for ${SHOWN} partly or not met, and have not said what happens next.` })
+  const decide = await recommended($, waiting.deny, 'ship', 'One slow load in ten.')
+  expect(textOf(decide).split('\n').slice(0, 4)).toEqual([`${NAME} is not live yet and`, 'short of its promise: what now?', RULE, 'You judged it partly or not met on 2026-12-02.'])
+  expect(textOf(decide)).not.toContain('Promised')
+  expect(labelsOf(decide)).toEqual(['Ship it as it is (Recommended)', 'Keep building until it meets it', 'Ship what I asked for instead'])
+  expect(w.kept('owed:').find(o => o.id === decideId)).toMatchObject({ v: 4, parts: { step: 'decide' }, called: `what happens to the result for ${SHOWN}, judged partly or not met` })
+  await chose($, w, decide, 'Ship it as it is (Recommended)')
+  expect(kept(w)[0]).toMatchObject({ answer: { chose: 'ship' } })
+  expect(await merge($, w)).toEqual(RAN)
+  // His judgment is his own answer in the dialog: each step's decisions line says which step it was.
+  expect(of(w.decisions(), 'owed-answered').map(l => [l.step, l.chose, l.recommended])).toEqual([['judge', 'not-met', 'not-met'], ['decide', 'ship', 'ship']])
 })
 
 test("Dan's choice on a short result is read from the dialog, kept on the question, and the session is told what it means", KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   const r = await result($, FORTY)
-  const told = await chose($, w, handed(r), 'Fall back')
-  expect(said(told)).toContain('Dan chose Fall back: take the bigger version out and ship the version he asked for (Cache the report query for ten minutes). The guard no longer holds the merge for this result. Recorded on t1.')
-  expect(w.kept('owed:')[0]).toMatchObject({ answer: { chose: 'fall-back', session: 's1' } })
-  expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'worded', chose: 'fall-back', label: 'Fall back', question: SHORT_QUESTION, offer: 'o1' })
-  const twice = await ask($, handed(r))
-  expect(twice.deny).toContain('was already answered: Dan chose Fall back')
+  const call = await recommended($, said(r), 'keep-going')
+  const told = await chose($, w, call, 'Ship what I asked for instead')
+  expect(said(told)).toContain('Dan chose Ship what I asked for instead: take the bigger version out and ship the version he asked for (Cache the report query for ten minutes). The guard no longer holds the merge for this result. Recorded on t1.')
+  expect(w.kept('owed:')[0]).toMatchObject({ answer: { chose: 'fall-back', session: 's1', wording: 1, recommended: 'keep-going' } })
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'worded', chose: 'fall-back', label: 'Ship what I asked for instead', question: SHORT_RECORD, offer: 'o1', recommended: 'keep-going' })
+  const twice = await ask($, call)
+  expect(twice.deny).toContain('was already answered: Dan chose Ship what I asked for instead')
 })
 
-test('a short result holds the turn end once, as every question the guard owes does, with the call that asks it', KIT, async ($, on) => {
+test('a short result holds the turn end once, as every question the guard owes does, with what sends the session to recommend an answer first', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   await result($, FORTY)
   const held = await end($, w)
   expect(held.block).toContain('The bigger is better guard owes Dan 1 question before this turn ends.')
-  expect(held.block).toContain(`1. the short result for ${SHOWN} (made just now):`)
-  expect(callIn(held.block).questions[0]?.question).toBe(SHORT_QUESTION)
+  expect(held.block).toContain(`1. the short result for ${SHOWN} (made just now):\n${NEEDS}`)
+  expect(textOf(await recommended($, held.block, 'keep-going'))).toBe(SHORT_TEXT)
 })
 
 test('a new result for the same offer replaces the old one and takes back its open question', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
-  const first = await result($, FORTY)
+  const first = await recommended($, said(await result($, FORTY)), 'keep-going')
   const second = await result($, { ...FORTY, measured: 'the export wrote 70 rows a second', number: 70 }, 't2')
   expect(kept(w)).toHaveLength(1)
   expect(kept(w)[0]).toMatchObject({ verdict: 'short', question: 't2', measured: { number: 70 } })
   expect(w.kept('owed:').map(o => o.id)).toEqual(['t2'])
   expect(of(w.events(), 'owed-withdrawn')).toMatchObject([{ owed: 't1' }])
-  expect((await ask($, handed(first))).deny).toContain('This source names no question the bigger is better guard owes Dan.')
+  expect((await ask($, first)).deny).toContain('This source names no question the bigger is better guard owes Dan.')
+  expect(said(second)).toContain('"question": "t2"')
   await result($, ONE_TEN, 't3')
   expect(kept(w)[0]).toMatchObject({ verdict: 'met' })
   expect(kept(w)[0]?.question).toBeUndefined()
   expect(w.kept('owed:')).toEqual([])
-  expect(handed(second).metadata.source).toBe(`${OWED_SOURCE}:t2`)
+})
+
+test('a result the guard cannot judge that replaces one waiting at its judge step takes back that step, and one judged by its number leaves no record beside it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, { label: 'measured', measured: 'the export is plainly quicker', basis: 'one run by eye' })
+  expect(w.kept('resultAsked:')).toMatchObject([{ judge: { question: 't1' } }])
+  await result($, { label: 'measured', measured: 'the export still looks quicker', basis: 'a second run by eye' }, 't2')
+  expect(w.kept('owed:').map(o => o.id)).toEqual(['t2'])
+  expect(w.kept('resultAsked:')).toMatchObject([{ judge: { question: 't2' } }])
+  expect(of(w.events(), 'owed-withdrawn')).toMatchObject([{ owed: 't1' }])
+  await result($, ONE_TEN, 't3')
+  expect(w.kept('owed:')).toEqual([])
+  expect(w.kept('resultAsked:')).toEqual([])
 })
 
 test('an after-ship result is kept with its day, asks nothing, and its merge is not held', KIT, async ($, on) => {
@@ -389,20 +467,27 @@ test('promised 100 and measured 40 hold the merge until the shortfall question i
   const w = await app($, on)
   await built($, w)
   w.tctl.prs['34'] = pr()
-  const short = await result($, FORTY)
+  await result($, FORTY)
+  const unasked = await merge($, w)
+  expect(unasked.deny).toContain(`The bigger is better guard is holding this merge of pull request #34 (${SHOWN}), a job built under Dan's pick of the bigger version (offer o1).`)
+  expect(unasked.deny).toContain(`Its result came in short of what was promised and Dan has not answered. ${NEEDS}`)
+  const short = await recommended($, unasked.deny, 'ship')
   const held = await merge($, w)
-  expect(held.deny).toContain(`The bigger is better guard is holding this merge of pull request #34 (${SHOWN}), a job built under Dan's pick of the bigger version (offer o1).`)
-  expect(held.deny).toContain('Its result came in short of what was promised and Dan has not answered.')
-  expect(callIn(held.deny)).toEqual(handed(short))
+  expect(callIn(held.deny?.replace('exactly this input: ', 'exactly this input:\n'))).toEqual(short)
   expect(w.drawn).toEqual([
     { toolUseId: 'c1', guard: 'Bigger is better guard', reason: `This merge of pull request #34 is held: the result for ${SHOWN} came in short of what was promised and you have not answered.`, safeWay: 'The session asks you the question, then sends the same merge again.' },
+    { toolUseId: 'c1', guard: 'Bigger is better guard', reason: `This merge of pull request #34 is held: the result for ${SHOWN} came in short of what was promised and you have not answered.`, safeWay: 'The session asks you the question, then sends the same merge again.' },
   ])
-  expect(of(w.events(), 'merge-held')).toMatchObject([{ pr: 34, offers: ['o1'], why: ['short-unanswered'] }])
-  expect(lookups(w)).toHaveLength(1)
+  expect(of(w.events(), 'merge-held')).toMatchObject([
+    { pr: 34, offers: ['o1'], why: ['short-unanswered'] },
+    { pr: 34, offers: ['o1'], why: ['short-unanswered'] },
+  ])
+  // One read of the pull request for each of the two merges sent.
+  expect(lookups(w)).toHaveLength(2)
   expect((await merge($, w)).deny).toContain('Dan has not answered')
-  await chose($, w, handed(short), 'Ship as is')
+  await chose($, w, short, 'Ship it as it is (Recommended)')
   expect(await merge($, w)).toEqual(RAN)
-  expect(w.drawn).toHaveLength(2)
+  expect(w.drawn).toHaveLength(3)
   expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o1'] })
   expect(kept(w)[0]).toMatchObject({ answer: { chose: 'ship' } })
   // A second measurement: short again holds again, and 110 lets the merge through with no question.
@@ -432,20 +517,44 @@ test('a merge for a job under a bigger pick with no result is held before it run
   expect(await merge($, w)).toEqual(RAN)
 })
 
-test('Dan choosing Keep going holds the merge until a new result is recorded, and Fall back lets it through', KIT, async ($, on) => {
+test('Dan choosing Keep building until it meets it holds the merge until a new result is recorded, and Ship what I asked for instead lets it through', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   w.tctl.prs['34'] = pr()
-  const short = await result($, FORTY)
-  const told = await chose($, w, handed(short), 'Keep going')
-  expect(said(told)).toContain(`Dan chose Keep going: keep building toward what was promised, then record the new result with ${RESULT}. The guard holds the merge until then.`)
+  const short = await recommended($, said(await result($, FORTY)), 'keep-going')
+  expect(labelsOf(short)).toEqual([`${HELD_LABELS[0]} (Recommended)`, HELD_LABELS[1], HELD_LABELS[2]])
+  const told = await chose($, w, short, 'Keep building until it meets it (Recommended)')
+  expect(said(told)).toContain(`Dan chose Keep building until it meets it: keep building toward what was promised, then record the new result with ${RESULT}. The guard holds the merge until then.`)
   const held = await merge($, w)
-  expect(held.deny).toContain('Dan chose Keep going on its short result, so it is held until a new result is recorded')
+  expect(held.deny).toContain('Dan chose Keep building until it meets it on its short result, so it is held until a new result is recorded')
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['keep-going'] })
   const next = await result($, { ...FORTY, measured: 'the export wrote 80 rows a second', number: 80 }, 't2')
   expect((await merge($, w)).deny).toContain('Dan has not answered')
-  await chose($, w, handed(next), 'Fall back')
+  await chose($, w, await recommended($, said(next), 'fall-back', 'Still a fifth short.'), 'Ship what I asked for instead (Recommended)')
   expect(await merge($, w)).toEqual(RAN)
+})
+
+test('R13: a merge is held, never let through, when the question its result owes cannot be read, and is asked again once it can', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  await result($, FORTY)
+  const good = w.store['owed:t1']
+  w.store['owed:t1'] = { ...(good as object), v: 99 }
+  const held = await merge($, w)
+  expect(held.deny).toContain('Its result waits on an answer from Dan. The bigger is better guard could not read or word the question the result of offer o1 owes Dan')
+  expect(held.deny).toContain('so its merge is held, and the question is worded again at the next merge')
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['question-unread'] })
+  expect(of(w.events(), 'merge-hold-unasked')).toMatchObject([{ offer: 'o1' }])
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: the result for ${SHOWN} waits on your answer, and the guard could not read or word its question.` })
+  // The same for the record beside a result the guard could not judge.
+  w.store['owed:t1'] = good
+  await result($, { label: 'measured', measured: 'the export is plainly quicker', basis: 'one run by eye' }, 't2')
+  w.store['resultAsked:o1'] = { v: 7 }
+  expect((await merge($, w)).deny).toContain('Its result waits on an answer from Dan.')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['question-unread'] })
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
 })
 
 test('a merge for a job with no bigger pick makes no lookup before it runs and is never held', KIT, async ($, on) => {
@@ -820,10 +929,12 @@ test('a result due after shipping is listed at each session start once its day h
   expect(w.logs.filter(l => l.includes('due after shipping'))).toEqual([due, due])
   expect(of(w.events(), 'owed-listed').at(-1)).toMatchObject({ resultsDue: 1, resultsUnrecorded: 0, said: true })
   const r = await result($, FORTY)
-  expect(handed(r).questions[0]).toEqual({ question: SHIPPED_QUESTION, header: 'Result', options: SHIPPED_OPTIONS, multiSelect: false })
+  expect(said(r)).toContain(`It has shipped, so he decides what happens to it. ${NEEDS}`)
+  const call = await recommended($, said(r), 'keep-going')
+  expect(textOf(call)).toBe(SHIPPED_TEXT)
+  expect(labelsOf(call)).toEqual([`${LIVE_LABELS[0]} (Recommended)`, LIVE_LABELS[1], LIVE_LABELS[2]])
   expect(kept(w)[0]).toMatchObject({ label: 'measured', verdict: 'short', shipped: true })
-  expect(w.logs.at(-1)).toContain('Short of what was promised: the session asks you whether to keep it.')
-  const told = await chose($, w, handed(r), 'Roll it back')
+  const told = await chose($, w, call, 'Roll it back, two versions first')
   expect(said(told)).toContain(`${ROLL_BACK_TOLD} Recorded on t1.`)
   await again($, w, 's5')
   expect(w.logs.filter(l => l.includes('due after shipping'))).toHaveLength(2)
@@ -837,11 +948,16 @@ test('Dan choosing Roll it back is kept on the result and starts a new job with 
   await again($, w, 's2')
   const r = await result($, { ...FORTY, path: `${APP}/README.md` })
   const passes = JSON.stringify(w.kept('pass:'))
-  const told = await chose($, w, handed(r), 'Roll it back')
+  const told = await chose($, w, await recommended($, said(r), 'keep'), 'Roll it back, two versions first')
   expect(said(told)).toContain(`${ROLL_BACK_TOLD} Recorded on t1.`)
   expect(said(told)).not.toMatch(/revert/i)
-  expect(w.kept('owed:')[0]).toMatchObject({ answer: { chose: 'roll-back', session: 's2' } })
-  expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'worded', chose: 'roll-back', label: 'Roll it back', question: SHIPPED_QUESTION, offer: 'o1' })
+  expect(w.kept('owed:')[0]).toMatchObject({ answer: { chose: 'roll-back', session: 's2', recommended: 'keep' } })
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'worded', chose: 'roll-back', label: 'Roll it back, two versions first', recommended: 'keep', offer: 'o1' })
+  expect(String(w.decisions().at(-1)?.question).split('\n').slice(-3)).toEqual([
+    'Close the gap, two versions first: a new job, offered to you first',
+    'Keep it as shipped: nothing more is built for it',
+    'Roll it back, two versions first: a new job, nothing rolled back yet',
+  ])
   // The job's own pass ended at its merge, so a change made now has no pass unless his answer wrote one.
   expect(of(w.events(), 'would-have-held')).toEqual([])
   await w.call($, 'Edit', { file_path: FILE, old_string: 'a', new_string: 'b' })
@@ -867,9 +983,10 @@ test('a bigger pick whose pull request merged with no result is listed at every 
   expect(of(w.events(), 'owed-listed').at(-1)).toMatchObject({ resultsDue: 0, resultsUnrecorded: 1 })
   // Measured now, it has shipped: a shortfall asks keep, keep going or roll back.
   const r = await result($, { ...FORTY, path: `${APP}/README.md` })
-  expect(handed(r).questions[0]?.options).toEqual(SHIPPED_OPTIONS)
-  const told = await chose($, w, handed(r), 'Keep going')
-  expect(said(told)).toContain('Dan chose Keep going: it is a new job. Work out what closes the gap, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change.')
+  const call = await recommended($, said(r), 'keep')
+  expect(labelsOf(call)).toEqual([`${LIVE_LABELS[1]} (Recommended)`, LIVE_LABELS[0], LIVE_LABELS[2]])
+  const told = await chose($, w, call, 'Close the gap, two versions first')
+  expect(said(told)).toContain('Dan chose Close the gap, two versions first: it is a new job. Work out what closes the gap, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change.')
   await again($, w, 's4')
   expect(w.logs.filter(l => l.includes('with no result recorded'))).toHaveLength(2)
 })
@@ -1005,7 +1122,7 @@ const wordedOwed = async ($: T$, w: TW) => {
   expect(await merge($, w)).toEqual(RAN)
   await again($, w, 's2')
   await result($, { ...FORTY, path: `${APP}/README.md` })
-  expect(w.kept('owed:')).toMatchObject([{ v: 2, id: 't1', kind: 'worded' }])
+  expect(w.kept('owed:')).toMatchObject([{ v: 4, id: 't1', kind: 'worded' }])
 }
 
 test('a start with a result due and a patch whose checkout has no GitHub remote says the results line first and the no remote line last, each once', KIT, async ($, on) => {
@@ -1060,7 +1177,7 @@ test('a question the results feature worded and a patch with no remote in one st
   const worded = w.kept('owed:')[0] as Record<string, unknown>
   const patch = { ...patchNoRemote(), at: iso(T0), remoteless: { at: iso(T0), why: 'no-remote' } }
   w.store['owed:t7'] = patch
-  expect(readOwed('t1', worded)).toMatchObject({ owed: { v: 2, kind: 'worded', due: { by: 'asked' }, worded: { header: 'Result' } } })
+  expect(readOwed('t1', worded)).toMatchObject({ owed: { v: 4, kind: 'worded', due: { by: 'asked' }, parts: { header: 'Result' } } })
   expect(readOwed('t7', patch)).toEqual({ owed: patch })
   // Each under the other's number is judged by that format's reader, which holds no such question.
   expect(readOwed('t1', { ...worded, v: 3 })).toEqual({ unread: 'its kind is none a question has' })

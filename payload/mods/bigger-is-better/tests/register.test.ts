@@ -5,8 +5,8 @@ import { KIT, start, world } from './world.ts'
 const FAILED = 'The bigger is better guard could not '
 
 const TOOLS = ['offer', 'dispatch', 'claim', 'cover', 'exempt', 'design']
-TOOLS.push('urgent', 'release', 'recommend')
 TOOLS.push('result')
+TOOLS.push('urgent', 'release', 'recommend')
 TOOLS.push('pairing')
 
 // Every tool but offer, claim and result, the ones UP_FRONT in hooks/feature.ts keeps in full.
