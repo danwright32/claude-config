@@ -932,10 +932,22 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     if (!(await storeWrite($, keyOf(offer), r, was.version))) throw new Error('another write got there first')
     const back = await resultAt($, offer)
     if (back.result === undefined || back.result.at !== r.at || back.result.label !== r.label) throw new Error('the store did not keep it')
-    // A judge step writes its own record there, and no other result has one.
-    if (read !== undefined && r.verdict !== 'unjudged') await storeRemove($, resultAskedKey(offer), beside.version)
+    return { beside: read === undefined ? undefined : beside.version }
   })
   if ('said' in keeping) return unkept(keeping, AGAIN)
+  // The record beside the result this one replaces goes in a step of its own, once this one is
+  // stored, so its failure is never said as the result's. A judge step writes its own record
+  // there, and no other result has one. Where the removal fails nothing more is written: the
+  // record is read as a judge step only for a result the guard could not judge, and it goes with
+  // the next result of this offer, or with this one when the store lets go of it.
+  let left: string | undefined
+  const besideVersion = keeping.value.beside
+  if (besideVersion !== undefined && r.verdict !== 'unjudged') {
+    const clearing = await step($, 'remove the record kept beside the result this one replaces', 'this result is recorded and that record is still in the store', async () => {
+      if (!(await storeRemove($, resultAskedKey(offer), besideVersion))) throw new Error('another write got there first')
+    })
+    if ('said' in clearing) left = `${clearing.said} Do not send this result again for that.`
+  }
   // The questions of the result this one replaces ask about a result that no longer stands.
   const old = was.result
   for (const gone of [old?.answer === undefined ? old?.question : undefined, oldJudge]) {
@@ -976,6 +988,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     `the result stands in the guard's store and is missing from ${DECISIONS}`,
   )
   const where = `Recorded for ${job.shown} (offer ${offer})`
+  const also = left === undefined ? '' : ` ${left}`
   if (asked !== undefined) {
     await logged(
       $,
@@ -987,14 +1000,14 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     )
     const found = kept.verdict === 'short' ? 'it came in short of what was promised' : 'the guard cannot compare what was measured with what was promised'
     const then = shipped ? 'It has shipped, so he decides what happens to it.' : 'The guard holds its merge until he answers.'
-    return { result: `${where}: ${found}, and Dan was shown a line. ${then} ${askSaid(asked)}` }
+    return { result: `${where}: ${found}, and Dan was shown a line. ${then}${also} ${askSaid(asked)}` }
   }
-  if (unasked !== undefined) return { result: `${where}, and Dan was shown a line. ${unasked} ${shipped ? 'It is asked at a later session start.' : 'The guard holds its merge until he has answered, and words the question again at that merge.'} Tell Dan so in one line.` }
+  if (unasked !== undefined) return { result: `${where}, and Dan was shown a line. ${unasked} ${shipped ? 'It is asked at a later session start.' : 'The guard holds its merge until he has answered, and words the question again at that merge.'} Tell Dan so in one line.${also}` }
   if (label === 'after-ship')
     return {
-      result: `${where}: it can only be measured after it ships, and Dan was shown a line. The guard does not hold its merge for a result. It is listed at each session start in ${base(main)} from ${dayOf(dueFrom(kept.date ?? ''))} until a result is recorded with ${RESULT_TOOL}.`,
+      result: `${where}: it can only be measured after it ships, and Dan was shown a line. The guard does not hold its merge for a result. It is listed at each session start in ${base(main)} from ${dayOf(dueFrom(kept.date ?? ''))} until a result is recorded with ${RESULT_TOOL}.${also}`,
     }
-  return { result: `${where}: it met what was promised, and Dan was shown a line. Nothing is asked${shipped ? '' : ', and the guard does not hold its merge for a result'}.` }
+  return { result: `${where}: it met what was promised, and Dan was shown a line. Nothing is asked${shipped ? '' : ', and the guard does not hold its merge for a result'}.${also}` }
 }
 
 // ---- A merge, before it runs ----

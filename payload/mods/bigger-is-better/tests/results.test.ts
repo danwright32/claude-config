@@ -9,7 +9,7 @@ import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, resultParts, r
 import { tally } from '../hooks/review.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const RESULT = 'mcp__bigger-is-better__result'
 const CLAIM = 'mcp__bigger-is-better__claim'
@@ -656,6 +656,47 @@ test('a result the guard cannot judge that replaces one waiting at its judge ste
   await result($, ONE_TEN, 't3')
   expect(w.kept('owed:')).toEqual([])
   expect(w.kept('resultAsked:')).toEqual([])
+})
+
+test('a result that is stored while the record beside the one it replaces cannot be removed is said to be recorded, with that record said to be still there, and the next result of the offer removes it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, { label: 'measured', measured: 'the export is plainly quicker', basis: 'one run by eye' })
+  const beside = w.store['resultAsked:o1']
+  w.tctl.deleteFails = true
+  const r = await result($, ONE_TEN, 't2')
+  const LEFT = `${FAILED}remove the record kept beside the result this one replaces (the store could not remove the entry), so this result is recorded and that record is still in the store; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`
+  expect(r.deny).toBeUndefined()
+  expect(r.result).toContain(`Recorded for ${SHOWN} (offer o1): it met what was promised`)
+  expect(r.result).toContain(`${LEFT} Do not send this result again for that.`)
+  expect(w.logs).toContain(LEFT)
+  expect(kept(w)).toMatchObject([{ verdict: 'met', measured: { number: 110 } }])
+  expect(w.store['resultAsked:o1']).toEqual(beside)
+  expect(of(w.decisions(), 'result').map(l => [l.verdict, l.replaced])).toEqual([
+    ['unjudged', undefined],
+    ['met', 'measured'],
+  ])
+  w.tctl.deleteFails = undefined
+  expect((await result($, { ...ONE_TEN, measured: 'the export wrote 120 rows a second', number: 120 }, 't3')).result).not.toContain(FAILED)
+  expect(w.kept('resultAsked:')).toEqual([])
+  expect(w.kept('owed:')).toEqual([])
+  expect(of(w.decisions(), 'result')).toHaveLength(3)
+})
+
+test('a record beside the replaced result that another write changed first is left as that write made it and said to be still there, before the question a short result asks', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, { label: 'measured', measured: 'the export is plainly quicker', basis: 'one run by eye' })
+  const theirs = { ...(w.store['resultAsked:o1'] as object), typed: [{ at: iso(T0), session: 's2', text: 'it looked quicker to me too', step: 'judge' }] }
+  w.tctl.raceAtDelete = { key: 'resultAsked:o1', value: theirs }
+  const r = await result($, FORTY, 't2')
+  const LEFT = `${FAILED}remove the record kept beside the result this one replaces (another write got there first), so this result is recorded and that record is still in the store; the error is kept in ~/.claude-bigger-is-better/errors.jsonl. Do not send this result again for that.`
+  expect(r.deny).toBeUndefined()
+  expect(r.result).toContain(`Recorded for ${SHOWN} (offer o1): it came in short of what was promised, and Dan was shown a line. The guard holds its merge until he answers. ${LEFT} `)
+  expect(said(r)).toContain('"question": "t2"')
+  expect(w.store['resultAsked:o1']).toEqual(theirs)
+  expect(kept(w)).toMatchObject([{ verdict: 'short', question: 't2' }])
+  expect(w.kept('owed:').map(o => o.id)).toEqual(['t2'])
 })
 
 test('an after-ship result is kept with its day, asks nothing, and its merge is not held', KIT, async ($, on) => {

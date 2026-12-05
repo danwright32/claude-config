@@ -471,6 +471,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     writeFailsAt?: number
     // The store refusing every conditional delete.
     deleteFails?: boolean
+    // A writer that got to a key first, once: its value lands before the next conditional delete there.
+    raceAtDelete?: { key: string; value: unknown }
     // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
     // The one versioned read the store refuses, counted from the next: 1 is the next one.
@@ -661,6 +663,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     if (e.ifVersion === undefined) return undefined
     counts.atVersion += 1
     if (tctl.deleteFails) return { deny: 'the store could not remove the entry' }
+    if (tctl.raceAtDelete !== undefined && tctl.raceAtDelete.key === e.key) {
+      const first = ver(e.key)
+      store[e.key] = copy(tctl.raceAtDelete.value)
+      versions[e.key] = first + 1
+      tctl.raceAtDelete = undefined
+    }
     if (ver(e.key) !== e.ifVersion) return { value: { isDeleted: false, version: ver(e.key) } }
     delete store[e.key]
     delete versions[e.key]
