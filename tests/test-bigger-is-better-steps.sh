@@ -10,7 +10,8 @@
 #     for one that found nothing (L1, L100).
 #   - What the scan cannot see: a catch that says nothing at all. It holds the route a failure is
 #     said by, not that every failure is said.
-#   - No file is exempt: every .ts file directly under the mod's hooks/ is scanned.
+#   - Every .ts file directly under the mod's hooks/ is scanned but step.ts and records.ts, which
+#     are the step itself: the one place a failure is kept and said.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
