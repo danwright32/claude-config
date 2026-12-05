@@ -594,7 +594,7 @@ lists the security default in it. Set `SYNC_MANAGED_SETTINGS` to check another p
 
 ## Automatic sync
 
-`install-autosync` sets up three launchd agents (and retires older ones), and installs
+`install-autosync` sets up four launchd agents (and retires older ones), and installs
 the `claudesync` shell alias:
 
 - **`com.claudesync.watch`** — an fswatch process that runs a two-way `sync` on
@@ -1677,7 +1677,7 @@ this Mac's full suite slot, and keeps its results beside its own output rather t
 `tests/test-receive-touched-suites.sh` holds the receive's side and `hooks/test-touched-suites.sh`
 the rule itself.
 
-The nightly run is `recheck` with its own limit, `SYNC_NIGHTLY_SUITE_TIMEOUT` (default 10800 seconds,
+The nightly run is `recheck` with its own limit, `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds,
 three hours), recorded in `.hook-tests` as any run is. Its own outcome is
 `~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere. A failed run, or one that
 could not finish in its limit, posts a desktop notification (never Slack), and `claude-sync stuck`

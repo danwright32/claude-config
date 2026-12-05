@@ -4505,6 +4505,6 @@ touch at receive time, plus a full run each night with a missed run alert. The c
   It alerts by desktop notification and the session notice only when a run failed, could not finish
   or was missed.
 
-The lever not pulled: `claude-sync recheck` still runs every suite at the receive's 1800 second limit,
+The lever not pulled: `claude-sync recheck` still runs every suite at the receive's limit of `1800` seconds,
 which on the personal MacBook a whole run does not fit, and the give up notice still names it.
 

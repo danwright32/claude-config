@@ -17740,9 +17740,11 @@ do_nightly_suite(){
     outcome=failed; seconds=0; reason="there is no $runner to run the suites with"
   else
     echo "Running every hook suite from $runner, for at most $(duration_in_words "$limit")."
-    clause="$(HOOK_SUITE_FORCE=1 SYNC_HOOK_TESTS_TIMEOUT="$limit" \
-      HOOK_SUITE_FAIL_NOTICE="the nightly full run of the hook suite FAILED on this Mac: claude-sync status names the suites" \
-      hook_suite_verdict)" || rc=$?
+    # Set as this function's own variables, never as a prefix on the call, which would export them
+    # to the runner and every suite it starts.
+    local HOOK_SUITE_FORCE=1 SYNC_HOOK_TESTS_TIMEOUT="$limit"
+    local HOOK_SUITE_FAIL_NOTICE="the nightly full run of the hook suite FAILED on this Mac: claude-sync status names the suites"
+    clause="$(hook_suite_verdict)" || rc=$?
     echo "The nightly full run of the hook suite is done${clause}."
     line="$(head -1 "$HOOK_TESTS_FILE" 2>/dev/null || true)"
     at="$(hook_suite_field "$line" at)"; outcome="$(hook_suite_field "$line" outcome)"
