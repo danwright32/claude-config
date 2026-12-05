@@ -3039,7 +3039,8 @@ HGR_MARKER="$TMPROOT/hang-refused-marker"
   printf '#!/usr/bin/env bash\n'
   printf 'if [ -e %q ]; then\n' "$HGR_MARKER"
   printf '  echo "$PPID" > %q\n' "$HGR/refused.pid"
-  printf '  i=0; while [ "$i" -lt 40 ] && kill -0 %s 2>/dev/null; do sleep 0.2 & wait "$!" || true; i=$((i + 1)); done\n' "$$"
+  printf '  SUITE_HANG_SECONDS=8 . %q\n' "$DIR/lib/hang-wait.sh"
+  printf "  hang_wait '! kill -0 %s 2>/dev/null' 0.2\n" "$$"
   printf 'fi\n'
   printf 'touch %q\n' "$HGR_MARKER"
   printf 'echo "FAIL: it failed, and it will hang if run again"\n'
