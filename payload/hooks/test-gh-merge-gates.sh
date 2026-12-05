@@ -13,10 +13,14 @@
 #   2. A copy of the guard and its libraries beside stand in gates, for what the real gates cannot
 #      be made to do in a throwaway world: an allowed merge reaches gh with its arguments, its
 #      standard input and its exit code; each way a gate refuses (a deny, an ask, an exit code,
-#      a deny beside other output) stops it; the gate is handed the call as a typed command, with
-#      the words a gate reads from a command taken from the environment; and a guard that cannot
-#      ask (no gate listed, a library gone) refuses a merge and still runs everything else.
+#      a deny beside other output) stops it; a gate that ran out of its own time is asked again;
+#      the gate is handed the call as a typed command, with the words a gate reads from a command
+#      taken from the environment; and a guard that cannot ask (no gate listed, a library gone)
+#      refuses a merge and still runs everything else.
 #   3. Every word the real gates read from a command's text is one the guard writes there.
+#   4. The rule for which hooks are merge gates is written in lib/merge-gates.sh and nowhere else
+#      in the hooks, the suites or the tools, and the harness fails a suite when that library
+#      did not load.
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
