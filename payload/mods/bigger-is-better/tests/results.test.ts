@@ -119,7 +119,7 @@ const SIDE_BY_SIDE_QUESTION = [
   'Did it meet the promise? If not: ship it as it is, keep going, or fall back to the version you asked for?',
 ].join('\n')
 const REMOVAL_QUESTION = [
-  `Pull request #34 for ${SHOWN} deletes 1 file the bigger version did not list under what it removes:`,
+  `Pull request #34 for ${SHOWN} deletes 1 file the bigger version did not list among the files it deletes:`,
   'src/legacy/query.ts',
   'It lists no file.',
   'Allow the deletion, or keep the file?',
@@ -475,7 +475,7 @@ test('a pull request deleting a file the picked version did not list is held and
   await result($, ONE_TEN)
   w.tctl.prs['34'] = DELETES
   const held = await merge($, w)
-  expect(held.deny).toContain('It deletes 1 file the picked version did not list under what it removes (src/legacy/query.ts), and Dan has not answered.')
+  expect(held.deny).toContain('It deletes 1 file the picked version did not list among the files it deletes (src/legacy/query.ts), and Dan has not answered.')
   const call = callIn(held.deny)
   expect(call.questions[0]).toEqual({
     question: REMOVAL_QUESTION,
@@ -486,7 +486,7 @@ test('a pull request deleting a file the picked version did not list is held and
     ],
     multiSelect: false,
   })
-  expect(w.drawn).toMatchObject([{ toolUseId: 'c1', reason: `This merge of pull request #34 is held: it deletes 1 file the bigger version for ${SHOWN} did not list under what it removes, and you have not answered.` }])
+  expect(w.drawn).toMatchObject([{ toolUseId: 'c1', reason: `This merge of pull request #34 is held: it deletes 1 file the bigger version for ${SHOWN} did not list among the files it deletes, and you have not answered.` }])
   expect(of(w.decisions(), 'removed')).toMatchObject([{ offer: 'o1', pr: 34, count: 1, files: ['src/legacy/query.ts'], listed: [], offerFormat: 2, subject: SUBJECT }])
   expect(of(w.events(), 'merge-held')).toMatchObject([{ why: ['removal-unanswered'] }])
   // Held again, the same question and no second decisions line.
@@ -498,7 +498,7 @@ test('a pull request deleting a file the picked version did not list is held and
   expect(await merge($, w)).toEqual(RAN)
   // Another file deleted later is another question.
   w.tctl.prs['34'] = pr({ files: [...DELETES.files, { path: 'src/legacy/range.ts', additions: 0, deletions: 30, changeType: 'DELETED' }] })
-  expect((await merge($, w)).deny).toContain('It deletes 1 file the picked version did not list under what it removes (src/legacy/range.ts)')
+  expect((await merge($, w)).deny).toContain('It deletes 1 file the picked version did not list among the files it deletes (src/legacy/range.ts)')
 })
 
 const deleted = (path: string) => ({ path, additions: 0, deletions: 120, changeType: 'DELETED' })
@@ -521,9 +521,9 @@ test('R25: a file of the same name in another folder, and one whose path differs
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr({ files: [deleted('src/legacy/query.ts'), deleted('src/report/query.ts'), deleted('src/legacy/Range.ts'), deleted('legacy/range.ts')] })
   const held = await merge($, w)
-  expect(held.deny).toContain('It deletes 3 files the picked version did not list under what it removes (src/report/query.ts, src/legacy/Range.ts, legacy/range.ts), and Dan has not answered.')
+  expect(held.deny).toContain('It deletes 3 files the picked version did not list among the files it deletes (src/report/query.ts, src/legacy/Range.ts, legacy/range.ts), and Dan has not answered.')
   expect((callIn(held.deny).questions[0]?.question as string).split('\n')).toEqual([
-    `Pull request #34 for ${SHOWN} deletes 3 files the bigger version did not list under what it removes:`,
+    `Pull request #34 for ${SHOWN} deletes 3 files the bigger version did not list among the files it deletes:`,
     'src/report/query.ts',
     'src/legacy/Range.ts',
     'legacy/range.ts',
@@ -539,7 +539,7 @@ test('R25: a sentence under removes that names a file, by its path or by its nam
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr({ files: [deleted('src/legacy/query.ts'), deleted('src/legacy/range.ts'), deleted('src/a.ts')] })
   const held = await merge($, w)
-  expect(held.deny).toContain('It deletes 3 files the picked version did not list under what it removes (src/legacy/query.ts, src/legacy/range.ts, src/a.ts), and Dan has not answered.')
+  expect(held.deny).toContain('It deletes 3 files the picked version did not list among the files it deletes (src/legacy/query.ts, src/legacy/range.ts, src/a.ts), and Dan has not answered.')
   expect((callIn(held.deny).questions[0]?.question as string).split('\n').at(-2)).toBe('It lists no file.')
   expect(of(w.decisions(), 'removed')).toMatchObject([{ count: 3, listed: [], offerFormat: 2 }])
 })
@@ -625,7 +625,7 @@ test('the question about deleted files is worded for several files where the pul
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr({ files: [...DELETES.files, { path: 'src/legacy/range.ts', additions: 0, deletions: 30, changeType: 'DELETED' }] })
   const call = callIn((await merge($, w)).deny)
-  expect((typeof call.questions[0]?.question === 'string' ? call.questions[0].question : 'the held call carries no question').split('\n').at(0)).toBe(`Pull request #34 for ${SHOWN} deletes 2 files the bigger version did not list under what it removes:`)
+  expect((typeof call.questions[0]?.question === 'string' ? call.questions[0].question : 'the held call carries no question').split('\n').at(0)).toBe(`Pull request #34 for ${SHOWN} deletes 2 files the bigger version did not list among the files it deletes:`)
   expect((typeof call.questions[0]?.question === 'string' ? call.questions[0].question : 'the held call carries no question').split('\n').at(-1)).toBe('Allow the deletion, or keep the files?')
   expect(call.questions[0]?.options).toEqual([
     { label: 'Allow the deletion', description: 'The files go as the pull request has it. The merge is no longer held for them.' },
@@ -674,7 +674,7 @@ test('R13: where the stored offer no longer reads, a deletion is not checked aga
   w.tctl.prs['34'] = DELETES
   ;(w.store['offer:o1'] as Record<string, unknown>).v = 9
   expect(await merge($, w)).toEqual(RAN)
-  expect(w.logs.some(l => l.startsWith(`${FAILED}read what offer o1 lists under what it removes (`) && l.includes('so the files pull request 34 deletes were not checked against it'))).toBe(true)
+  expect(w.logs.some(l => l.startsWith(`${FAILED}read the files offer o1 lists among those it deletes (`) && l.includes('so the files pull request 34 deletes were not checked against it'))).toBe(true)
   expect(of(w.decisions(), 'removed')).toEqual([])
   expect(w.kept('owed:')).toEqual([])
 })

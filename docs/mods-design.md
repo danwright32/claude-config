@@ -9282,8 +9282,8 @@ for such a job is held until it has. What ran in real sessions is under
   is open, is the work of that job (its branch, an issue it closes, or an issue its branch names
   where this session read that branch), and one of these stands: no result is recorded; the
   result is short or not judged and Dan has not answered; he chose Keep going and no new result
-  is recorded; the pull request deletes a file the picked version did not name and he has not
-  answered, or chose to keep the files. A result due after shipping, a met one, and one he
+  is recorded; the pull request deletes a file whose exact path the picked version did not list
+  among the files it deletes and he has not answered, or chose to keep the files. A result due after shipping, a met one, and one he
   answered with ship as is, fall back or "It met the promise" hold nothing.
 - **A held merge** is refused before it runs, with every reason and, where a question waits,
   the exact call that asks it. mod-kit's blocked card is drawn under the held call's id, with
@@ -9291,15 +9291,14 @@ for such a job is held until it has. What ran in real sessions is under
 - **The removal check.** A deleted file is one gh lists with `changeType` DELETED; a renamed
   file is not one. It counts as listed only where the picked version's `removesPaths` holds its
   path, whole and to the character (#4334): a file of the same name in another folder, a path
-  in another case and a sentence under `removes` that names the file each list nothing. As
-  first built, a file was looked for inside the sentences of `removes`, by its path or its own
-  name in any case, so an entry reading "drop the old data.ts loader" let through the deletion
-  of any `a.ts`. An offer stored under format 1 holds no list of paths, and under one every
-  deleted file is asked about, in words that say the version was offered before an offer listed
-  files by path (Dan, by picker on 2026-12-04, recorded on #4334: "Ask about each deleted file"). The
-  `removed` line of `decisions.jsonl` carries the paths listed and the offer's format. Not
-  covered: a removal that deletes no file (a setting, a column, a route), which nothing checks.
-  Every other deleted file is
+  in another case and a sentence under `removes` that names the file each list nothing. A name
+  is not looked for inside a sentence, since an entry reading "drop the old data.ts loader"
+  holds the name of any `a.ts`. An offer stored under format 1 holds no list of paths, and under
+  one every deleted file is asked about, in words that say the version was offered before an
+  offer listed files by path (Dan, by picker on 2026-12-04, recorded on #4334: "Ask about each
+  deleted file"). The `removed` line of `decisions.jsonl` carries the paths listed and the
+  offer's format. Not covered: a removal that deletes no file (a setting, a column, a route),
+  which nothing checks. Every other deleted file is
   asked about in one question (allow the deletion, or keep the files), kept on the result with
   the pull request and the files it asked about. Allowed files are kept on the result and not
   asked about again; a different set of files is a new question. The check runs once a result

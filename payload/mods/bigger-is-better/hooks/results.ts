@@ -448,7 +448,7 @@ const removalQuestion = (shown: string, pr: number, files: readonly string[], li
   const [first, lists] =
     listed.paths === undefined
       ? [`Pull request #${pr} for ${shown} deletes ${count}. The bigger version ${NO_PATHS}, so each is asked about:`,`It said it removes: ${listed.said.length ? some(listed.said.map(x => quoted(x, QUOTED_TIGHT))) : 'nothing'}.`]
-      : [`Pull request #${pr} for ${shown} deletes ${count} the bigger version did not list under what it removes:`, listed.paths.length ? `It lists: ${some(listed.paths.map(showable))}.` : 'It lists no file.']
+      : [`Pull request #${pr} for ${shown} deletes ${count} the bigger version did not list among the files it deletes:`, listed.paths.length ? `It lists: ${some(listed.paths.map(showable))}.` : 'It lists no file.']
   return {
     about: `what pull request #${pr} deletes for ${shown}`,
     lines: [first, ...files.slice(0, FILES_SAID).map(showable), ...(files.length > FILES_SAID ? [`and ${files.length - FILES_SAID} more`] : []), lists, `Allow the deletion, or keep the ${w.noun}?`],
@@ -928,8 +928,8 @@ async function removalJudged($: EngineInterface, callId: unknown, job: Standing,
           `it deletes ${count} for ${at.shown}. The bigger version ${NO_PATHS}, so each is asked about, and you have not answered.`,
         ]
       : [
-          `It deletes ${count} the picked version did not list under what it removes (${filesSaid(unlisted)}), and Dan has not answered.`,
-          `it deletes ${count} the bigger version for ${at.shown} did not list under what it removes, and you have not answered.`,
+          `It deletes ${count} the picked version did not list among the files it deletes (${filesSaid(unlisted)}), and Dan has not answered.`,
+          `it deletes ${count} the bigger version for ${at.shown} did not list among the files it deletes, and you have not answered.`,
         ]
   return [hold('removal-unanswered', `${said} ${ASK}\n${callFor(q)}\n`, card, SAFE_ASK)]
 }
@@ -989,7 +989,7 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   }
   if (stored === undefined) {
     // With no list to read, a deleted file cannot be said to be missing from it.
-    if (pull.files.some(f => f.deleted)) await failed($, `read what offer ${job.offer} lists under what it removes`, `the files pull request ${pull.number} deletes were not checked against it`, offerUnread)
+    if (pull.files.some(f => f.deleted)) await failed($, `read the files offer ${job.offer} lists among those it deletes`, `the files pull request ${pull.number} deletes were not checked against it`, offerUnread)
     return holds
   }
   holds.push(...(await removalJudged($, callId, job, at, main, pull, r, listedBy(stored))))
