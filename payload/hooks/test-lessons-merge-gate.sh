@@ -594,6 +594,110 @@ expect_deny "#3583 a shell command naming the record with a doubled slash is ref
 run_hook "echo '{}' >> ~/.claude/state/./$RECORD_NAME_WORDS/answers.jsonl"
 expect_deny "#3583 a shell command naming the record with a dot is refused" "is written only by lessons-me""rge-gate.sh"
 
+# --- the gates' readings of script files, and the key they sign them with (claude-config#4337) -------------------
+# The folder is named with no word of its own, so each refusal below is by where the path lands.
+READINGS="$WORK/kept-readings"
+READINGS_NAME_WORDS="me""rge-readings"
+READINGS_ARE="where the gates that guard a pull request's me""rge keep their readings of script files"
+RECORD_FILE="$READINGS/a-reading"
+mkdir -p "$READINGS"
+readings_write() { write_to "$1" MT_READING_DIR="$READINGS" "${@:2}"; }
+readings_write "$RECORD_FILE"
+expect_deny "#4337 a Write of a reading in the gates' folder is refused" "$READINGS_ARE"
+expect_deny "#4337 and the refusal says what a reading put there would do" "no gate takes a reading it cannot prove a gate wrote"
+run_tool Edit "{\"file_path\":$(json "$RECORD_FILE"),\"old_string\":\"0\",\"new_string\":\"1\"}" MT_READING_DIR="$READINGS"
+expect_deny "#4337 an Edit of a reading is refused" "$READINGS_ARE"
+run_tool MultiEdit "{\"file_path\":$(json "$RECORD_FILE"),\"edits\":[{\"old_string\":\"0\",\"new_string\":\"1\"}]}" MT_READING_DIR="$READINGS"
+expect_deny "#4337 a MultiEdit of a reading is refused" "$READINGS_ARE"
+run_tool NotebookEdit "{\"notebook_path\":$(json "$RECORD_FILE"),\"new_source\":\"x\"}" MT_READING_DIR="$READINGS"
+expect_deny "#4337 a NotebookEdit naming a reading is refused" "$READINGS_ARE"
+readings_write "$RECORD_FILE.claim"
+expect_deny "#4337 any file in the folder of the readings is the gates' own" "$READINGS_ARE"
+readings_write "$READINGS.key"
+expect_deny "#4337 a Write of the key beside the folder is refused" "the key they sign them with"
+readings_write "$(printf '%s' "$READINGS" | tr 'a-z' 'A-Z').KEY"
+expect_deny "#4337 the key spelled in another case is the same file on a Mac" "the key they sign them with"
+readings_write "$(printf '%s' "$RECORD_FILE" | tr 'a-z' 'A-Z')"
+expect_deny "#4337 a reading spelled in another case is the same file on a Mac" "$READINGS_ARE"
+readings_write "$WORK/repo/..//kept-readings/./x"
+expect_deny "#4337 the folder reached through .., a doubled slash and a dot is the folder" "$READINGS_ARE"
+readings_write "../kept-readings/x"
+expect_deny "#4337 the folder named from the session's own folder is the folder" "$READINGS_ARE"
+ln -s "$READINGS" "$WORK/a-side-door"
+readings_write "$WORK/a-side-door/x"
+expect_deny "#4337 the folder reached through a linked folder is the folder" "$READINGS_ARE"
+: > "$READINGS.key"; ln -s "$READINGS.key" "$WORK/an-alias-for-the-key"
+readings_write "$WORK/an-alias-for-the-key"
+expect_deny "#4337 the key reached through a linked file is the key" "the key they sign them with"
+rm -f "$READINGS.key"
+PAYLOAD_EXTRA="$PAYLOAD_EXTRA"',"agent_id":"a1b2c3d4"' readings_write "$RECORD_FILE"
+expect_deny "#4337 a subagent's Write of a reading is refused alike" "$READINGS_ARE"
+# Outside a test run the folder is the one under the home folder, and one the environment names is
+# not the gates' folder.
+write_to "$WORK/home/.claude/state/$READINGS_NAME_WORDS/x" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/home"
+expect_deny "#4337 outside a test run the folder under the home folder is the one guarded" "$READINGS_ARE"
+write_to "$WORK/home/.claude/state/$READINGS_NAME_WORDS.key" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/home"
+expect_deny "#4337 outside a test run the key under the home folder is the one guarded" "the key they sign them with"
+readings_write "$RECORD_FILE" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/home"
+expect_allow "#4337 outside a test run a folder the environment names is not the gates' folder"
+# With python3 gone the path cannot be followed, and one that holds the folder's own name is held.
+mkdir -p "$WORK/nopy"
+for tool in bash cat jq env sed grep tr printf dirname basename git; do
+  [ -n "$(command -v "$tool" 2>/dev/null)" ] && ln -sf "$(command -v "$tool")" "$WORK/nopy/$tool"
+done
+write_to "$WORK/home/.claude/state/$READINGS_NAME_WORDS/x" HOME="$WORK/home" PATH="$WORK/nopy"
+expect_deny "#4337 with no python3 a Write naming the folder is held" "could not be followed on disk"
+# The folder the reader really writes to, measured from a reading made as a gate makes one outside
+# a test run: the record it left and the key beside it are both refused to a Write.
+mkdir -p "$WORK/reader-home" "$WORK/reader-repo/.git"
+printf '#!/usr/bin/env bash\necho building\ngh pr view 7 --json me''rgeable\n' > "$WORK/reader-repo/plain.sh"
+(
+  unset HOOK_TESTS_RUNNING MT_READING_DIR CLAUDE_HOME; HOME="$WORK/reader-home"
+  . "$HOOK_DIR/lib/me""rge-target.sh" || exit 0
+  mt_is_pr_me""rge 'bash ./plain.sh' "$WORK/reader-repo" "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bash ./plain.sh\"},\"cwd\":$(json "$WORK/reader-repo"),\"tool_use_id\":\"toolu_guarded\"}"
+) >/dev/null 2>&1
+left_record=""; left_key=""
+left_all="$(find "$WORK/reader-home" -type f)"
+record_name='^[0-9a-f]{64}$'
+while IFS= read -r left; do
+  if [[ "${left##*/}" =~ $record_name ]]; then left_record="$left"; fi
+  case "$left" in *.key) left_key="$left" ;; esac
+done <<< "$left_all"
+if [ -n "$left_record" ] && [ -n "$left_key" ]; then pass; else fail "#4337 control: a reading made outside a test run left no record and key under its home folder, so the two rows below measure nothing: ${left_all//$'\n'/ }"; fi
+write_to "${left_record:-$WORK/none}" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/reader-home"
+expect_deny "#4337 the record a real reading left is in the folder the guard refuses" "$READINGS_ARE"
+write_to "${left_key:-$WORK/none}" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/reader-home"
+expect_deny "#4337 the key a real reading made is the key the guard refuses" "the key they sign them with"
+# What is not the folder or its key is not refused.
+readings_write "$READINGS-notes/x"
+expect_allow "#4337 a Write to a folder whose name only starts the same is let through"
+readings_write "$READINGS.key.txt"
+expect_allow "#4337 a Write to a file whose name only starts as the key's does is let through"
+run_tool Write "{\"file_path\":$(json "$WORK/repo/notes.md"),\"content\":$(json "the readings are in $READINGS and ~/.claude/state/$READINGS_NAME_WORDS")}" MT_READING_DIR="$READINGS"
+expect_allow "#4337 a Write whose text names the folder, to another file, is let through"
+expect_calls "#4337 and a tool that writes a file reads nothing from GitHub" 0
+
+# The shell: a command naming the folder or its key is refused, a read as much as a write.
+SHELL_SAYS="Only the gates write there"
+run_hook "echo x > ~/.claude/state/$READINGS_NAME_WORDS/abc"
+expect_deny "#4337 a shell command writing into the folder of the readings is refused" "$SHELL_SAYS"
+run_hook "cat ~/.claude/state/$READINGS_NAME_WORDS.key"
+expect_deny "#4337 a shell command reading the key is refused" "$SHELL_SAYS"
+run_hook "cp /tmp/k ~/.claude/state/$READINGS_NAME_WORDS.key"
+expect_deny "#4337 a shell command writing the key is refused" "$SHELL_SAYS"
+run_hook "ls -la ~/.claude/state/$READINGS_NAME_WORDS"
+expect_deny "#4337 a shell command listing the folder is refused" "$SHELL_SAYS"
+run_hook "rm -rf ~/.claude/STATE/ME""RGE-READINGS"
+expect_deny "#4337 a shell command naming the folder in capitals is refused" "$SHELL_SAYS"
+run_hook "echo x > ~/.claude/state//$READINGS_NAME_WORDS/abc"
+expect_deny "#4337 a shell command naming the folder with a doubled slash is refused" "$SHELL_SAYS"
+run_hook "echo x > ~/.claude/state/./$READINGS_NAME_WORDS/abc"
+expect_deny "#4337 a shell command naming the folder with a dot is refused" "$SHELL_SAYS"
+run_hook "python3 -c 'open(\"$WORK/home/.claude/state/$READINGS_NAME_WORDS/abc\", \"w\")'"
+expect_deny "#4337 an interpreter whose text names the folder is refused" "$SHELL_SAYS"
+run_hook "echo the $READINGS_NAME_WORDS are the gates' own"
+expect_allow "#4337 a shell command holding the folder's name with no state folder before it is let through"
+
 # --- item 1, by the state reached: the record holds a line Dan did not answer -------------------------------------
 # Whatever put the line there, it covers nothing: a line is believed only when the transcript it
 # names holds the picker he answered. Each route below really writes the line, then the helper asks.
