@@ -267,7 +267,7 @@ const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId
 
 /** The exempt pairings feature: the pairing tool, and the hook that answers it. */
 export const pairings = (on: On, tool: OffersTool) => {
-  tool({ name: 'pairing', description: PAIRING_DESCRIPTION, inputSchema: PAIRING_SCHEMA, isDeferred: false })
+  tool({ name: 'pairing', description: PAIRING_DESCRIPTION, inputSchema: PAIRING_SCHEMA })
 
   on('tool.call', { tool: PAIRING_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

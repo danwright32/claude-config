@@ -1495,9 +1495,9 @@ const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId
 
 /** The owed feature: the urgent and release tools, the hook that asks Dan a question the guard owes him, and the turn end held for one. */
 export const owed = (on: On, tool: OffersTool) => {
-  tool({ name: 'urgent', description: URGENT_DESCRIPTION, inputSchema: URGENT_SCHEMA, isDeferred: false })
+  tool({ name: 'urgent', description: URGENT_DESCRIPTION, inputSchema: URGENT_SCHEMA })
   // A headless session has it too: nobody at the prompt is one of the three reasons for a release.
-  tool({ name: 'release', description: RELEASE_DESCRIPTION, inputSchema: RELEASE_SCHEMA, isDeferred: false })
+  tool({ name: 'release', description: RELEASE_DESCRIPTION, inputSchema: RELEASE_SCHEMA })
 
   on('tool.call', { tool: URGENT_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)
