@@ -14069,9 +14069,13 @@ Claude Code cut it for time or it threw, is refused once, in words saying the wa
 check and that this is no finding the agent holds anything. The agent's next stop is judged as any
 stop is where the hook can judge it; where it cannot judge that one either, the stop goes ahead and
 this conversation is told it went unchecked, so a check that keeps failing never holds an agent for
-good. That notice wakes this conversation where it is idle, as a quiet background agent's does,
-rather than waiting for a next tool call that may never come. Claude Code does not stop a hook it
-cuts, so the hook's own lines run on after that refusal:
+good. That notice reaches this conversation with its next tool result. **A session that makes no
+further tool call after that stop may never see it**: in the live runs behind #3655, 2 of 3
+sessions ended with the notice still queued and unread (#4043). It carries the same wake mark as a
+quiet background agent's notice, so the watcher also submits it as a prompt once this conversation
+is idle, at a turn's end or at the watcher's next look, but a session that ends first never reads
+it, and whether that wake reached any of those runs was not measured. Claude Code does not stop a
+hook it cuts, so the hook's own lines run on after that refusal:
 they find the stop already answered, and refuse nothing, count nothing against the agent and leave
 the record of the refusal alone. Where the stop had gone ahead unchecked, they tell this
 conversation what the agent held when the late check finished, or that it held nothing. The
@@ -15402,18 +15406,21 @@ is not mod-kit's, or `watchesOnly` on a hook whose own lines refuse), and whatev
 a failure, never a pass. `tests/test-mod-guard-catch.sh` runs it in every full suite run on a
 fixture for each of those, on `payload/mods`, on the real style check with its catch taken off, and
 against Claude Code's own list of each mod's tool hooks where Claude Code is installed. Hooks at
-other events can refuse too, and none of them lets a tool call run unjudged. The job watcher's two
+other events can refuse too, and apart from one at `classic.PreToolUse`, the classic check before a
+tool call, none of them lets a tool call run unjudged. The job watcher's two
 have a catch of their own: cut at a subagent's end, it refuses the stop once and lets the next go
 ahead; cut at a permission prompt, it denies a subagent's prompt for a command it judges and leaves
 every other prompt alone. Is it live's hook at a turn's end passes when it is cut, by decision: a
 hold it could not read would cost a model turn on a guess. Its catch says so, the declared pass
 `cutPasses('why')` from mod-kit's `hooks/cutpass.ts`, which answers nothing and so changes nothing
-the hook did before. `tools/check-mod-guard-catch.sh` now holds these events too: a hook at a
-turn's end, a subagent's end, a permission prompt or a refused permission whose own lines can
-refuse fails unless it ends in a catch of the mod's own through `neverThrows` or in the declared
-pass. Some hooks are still owed one, because open pull requests were rewriting their files when the
-rule was written. They are listed inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`), an
-exemption Dan signs off: every run prints the ones it excused, and
+the hook did before. `tools/check-mod-guard-catch.sh` now holds these events too: a hook before a
+tool call (`classic.PreToolUse`, where a deny or an ask refuses), at a submitted message
+(`classic.UserPromptSubmit`), a turn's end, a subagent's end, a permission prompt or a refused
+permission whose own lines can refuse fails unless it ends in a catch of the mod's own through
+`neverThrows` or in the declared pass. Some hooks are still owed one, because open pull requests
+were rewriting their files when the rule was written. They are listed inside the check
+(`CATCH_OWED` in `tools/lib/ts_source.py`), an exemption Dan signs off: every run prints the ones
+it excused, and
 `python3 -I tools/lib/ts_source.py owed-list` prints them all. An entry whose hook gets a catch
 fails the check until it is taken off, and the check's suite holds the list to the entries it was
 written with, so the list can only shrink (#3655). The whole
