@@ -132,7 +132,12 @@ export const deps: { name: string; register: Register } = {
         ...built,
         modkit,
         statusbar: {
-          setModes: async ({ modes }: { modes: string[] }) => built.ui.log('MODES ' + JSON.stringify(modes)),
+          setModes: async ({ modes }: { modes: string[] }) => {
+            // A status bar loaded before it knew a label refuses the whole line, as the real one
+            // refuses a mode it does not list. Named by a plugin in the fold, bar-lacks-awake-here.
+            if (e.plugins.includes('bar-lacks-awake-here') && modes.includes('AWAKE HERE')) throw new Error('"AWAKE HERE" is not a scope mode; the modes are ASLEEP, NO BUILD, WINDING DOWN, AWAY')
+            return built.ui.log('MODES ' + JSON.stringify(modes))
+          },
           setMode: async () => undefined,
         },
         sessions: {

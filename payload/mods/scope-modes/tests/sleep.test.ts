@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { BOOT_TIME_TOLERANCE_S, bootOf, bootSessionOf, endSaid, etWhen, interruptedSaid, isDaytimeEt, nightOf, readSleep, sleepInterrupted, untilOf } from '../hooks/sleep.ts'
-import { BOOT_FIXTURES, SESSION_FIXTURES, SLEEP_FIXTURES } from './sleep-fixtures.ts'
+import { awakeFileOf, BOOT_TIME_TOLERANCE_S, bootOf, bootSessionOf, endSaid, etWhen, interruptedSaid, isDaytimeEt, macReading, nightOf, readingFor, readSleep, sleepInterrupted, untilOf } from '../hooks/sleep.ts'
+import { AWAKE_FIXTURES, BOOT_FIXTURES, SESSION_FIXTURES, SLEEP_FIXTURES } from './sleep-fixtures.ts'
 
 type Fixture = { name: string; text: string | null; now: number; boot: number | null; session?: string | null; state: string }
 const bootIn = (f: Fixture) => ({ time: f.boot, session: f.session ?? null })
@@ -31,6 +31,61 @@ describe('readSleep, against the fixture set the shell reader shares', () => {
   // TOLERANCE_S is held to the same edges, so a change to either fails one of the two suites.
   test('the start may sit as far as the tolerance from the record one, and no further', () => {
     expect(BOOT_TIME_TOLERANCE_S).toBe(300)
+  })
+})
+
+// #4437: /wake-here takes one session out of the night. Both readers answer for a session from the
+// same marks, held to one fixture set (L26): the shell's sleep_state --session reads these cases in
+// payload/hooks/test-sleep-state.sh.
+type AwakeFixture = { name: string; text: string | null; now: number; boot: number | null; marks: string[]; session: string | null; state: string }
+const HOME = '/h'
+const marksOf = (f: AwakeFixture) => new Set(f.marks.map(m => `${HOME}/.claude/state/sleep/awake/${m}`))
+const askedBy = (f: AwakeFixture, exists = async (path: string) => marksOf(f).has(path)) =>
+  readingFor(readSleep(f.text, f.now, { time: f.boot, session: null }), { home: HOME, session: async () => f.session ?? '', exists })
+describe('readingFor: one session out of the night, against the fixture set the shell reader shares (#4437)', () => {
+  for (const f of AWAKE_FIXTURES as AwakeFixture[]) {
+    test(f.name, async () => {
+      expect((await askedBy(f)).state).toBe(f.state)
+    })
+  }
+  test('the set meets a session that left, one that did not, and a night that is over', () => {
+    expect(new Set((AWAKE_FIXTURES as AwakeFixture[]).map(f => f.state))).toEqual(new Set(['awake-here', 'asleep', 'expired', 'other-boot', 'unreadable', 'none']))
+  })
+  const left = (AWAKE_FIXTURES as AwakeFixture[])[0] as AwakeFixture
+  test('awake here carries the night it left, and the Mac under it still reads asleep', async () => {
+    const r = await askedBy(left)
+    expect(r.state === 'awake-here' && r.record.generation).toBe('g1')
+    const mac = macReading(r)
+    expect(mac.state === 'asleep' && mac.record.generation).toBe('g1')
+    expect(macReading({ state: 'none' })).toEqual({ state: 'none' })
+  })
+  test('the mark is one file per night and session under the sleep folder', () => {
+    expect(awakeFileOf('/Users/x/', 'g1', 's1')).toBe('/Users/x/.claude/state/sleep/awake/g1/s1.json')
+  })
+  test('a look for the mark that fails leaves the session asleep, never awake on a guess', async () => {
+    const r = await askedBy(left, async () => {
+      throw new Error('EACCES')
+    })
+    expect(r.state).toBe('asleep')
+  })
+  test('a session that cannot say who it is stays asleep', async () => {
+    const r = await readingFor(readSleep(left.text, left.now, { time: left.boot, session: null }), {
+      home: HOME,
+      session: async () => {
+        throw new Error('the session id could not be read')
+      },
+      exists: async () => true,
+    })
+    expect(r.state).toBe('asleep')
+  })
+  test('no mark is looked for unless the Mac is asleep', async () => {
+    let looked = 0
+    const over = (AWAKE_FIXTURES as AwakeFixture[]).find(f => f.state === 'expired') as AwakeFixture
+    await askedBy(over, async () => {
+      looked += 1
+      return true
+    })
+    expect(looked).toBe(0)
   })
 })
 

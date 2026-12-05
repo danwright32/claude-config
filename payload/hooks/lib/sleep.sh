@@ -16,8 +16,20 @@
 # another boot reads as awake, and so does one that cannot be read, since a mute that cannot say when
 # it ends must never hold (L523): a page that should not have come beats a silence nobody can see.
 #
-# Arguments, each optional, for a caller that already has them and for the tests: the record's path,
-# now in ms since the epoch, this boot's start in seconds and this boot's session (each `none` when
+# One session can leave the night (claude-config#4437): /wake-here, typed in it, leaves a mark for
+# it beside the record, awake/<night>/<session>.json, and the night goes on for every other session.
+# A hook that runs for one session names it first, and is then answered for that session:
+#
+#   if sleep_active --payload "$input"; then ...stay quiet...; fi    # the hook's own payload
+#   if sleep_active --session "$session_id"; then ...; fi            # its session id, already read
+#
+# For the session that left, sleep_state says awake-here and sleep_active says no. Naming no session,
+# or one that cannot be read from the payload, asks about the Mac, as before. The mark is named by
+# the night, so it stops counting when the night ends. The mod's readingFor answers the same way,
+# held to the same cases (AWAKE_FIXTURES).
+#
+# Arguments after that, each optional, for a caller that already has them and for the tests: the
+# record's path, now in ms since the epoch, this boot's start in seconds and this boot's session (each `none` when
 # it is not known; with neither known only the record's end decides). Every answer comes back on
 # stdout, never through a variable, since a caller reads it in a subshell.
 #
@@ -47,8 +59,21 @@ sleep_boot_session_of() {
   printf '%s\n' "${1:-}" | sed -n '1{s/^[[:space:]]*//;s/[[:space:]]*$//;/^[0-9A-Fa-f]\{8\}-[0-9A-Fa-f]\{4\}-[0-9A-Fa-f]\{4\}-[0-9A-Fa-f]\{4\}-[0-9A-Fa-f]\{12\}$/{y/abcdef/ABCDEF/;p;};}'
 }
 
+# The session a hook payload is from: its own top level session_id when that is text, read by jq as
+# every hook reads its payload. Nothing otherwise, a payload jq cannot read and a Mac with no jq
+# included, which leaves the caller with the Mac's own reading.
+_sleep_session_of() {
+  command -v jq >/dev/null 2>&1 || return 0
+  printf '%s' "${1:-}" | jq -r '.session_id // empty | strings' 2>/dev/null
+}
+
 # The state on the first line and why on the second (empty but for unreadable).
 _sleep_read() {
+  local who="" payload="" named=""
+  case "${1:-}" in
+    --session) named=session; who="${2:-}"; shift; [ "$#" -gt 0 ] && shift ;;
+    --payload) named=payload; payload="${2:-}"; shift; [ "$#" -gt 0 ] && shift ;;
+  esac
   local file="${1:-${CLAUDE_SLEEP_RECORD:-$HOME/.claude/state/sleep/current.json}}" now="${2:-}" boot="${3:-}" session="${4:-}" out
   if [ ! -e "$file" ]; then
     printf 'none\n\n'
@@ -62,8 +87,10 @@ _sleep_read() {
     printf 'unreadable\npython3 is not installed, so the sleep record cannot be read\n'
     return 0
   fi
-  out="$(python3 - "$file" "$now" "$boot" "$session" <<'PY' 2>&1
-import json, math, sys
+  # Read only now that there is a record to judge, so a hook on a Mac that is awake pays nothing for it.
+  [ "$named" = payload ] && who="$(_sleep_session_of "$payload")"
+  out="$(python3 - "$file" "$now" "$boot" "$session" "$who" <<'PY' 2>&1
+import json, math, os, re, sys
 sys.stdout.reconfigure(errors="replace")
 
 def num(x):
@@ -78,7 +105,12 @@ def say(state, why=""):
 # session decides (the mod: BOOT_TIME_TOLERANCE_S).
 TOLERANCE_S = 300
 
-path, now, boot, session = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+path, now, boot, session, who = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
+
+# A name as it is spelled on disk, as the mod spells it (onDisk in sleep.ts).
+def on_disk(s):
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", s)
+
 try:
     with open(path, errors="replace") as fh:
         text = fh.read()
@@ -111,11 +143,23 @@ if not same:
     say("other-boot")
 if now >= r["until"]:
     say("expired")
+# One session out of the night (#4437): asked by a session whose mark for this night is beside the
+# record, the answer is awake-here. A record naming no night can be left by nobody, and a mark that
+# cannot be looked for leaves the session asleep, as the mod reads it (readingFor in sleep.ts).
+night = r.get("generation")
+if who and isinstance(night, str) and night:
+    mark = os.path.join(os.path.dirname(path) or ".", "awake", on_disk(night), on_disk(who) + ".json")
+    try:
+        left = os.path.exists(mark)
+    except Exception:
+        left = False
+    if left:
+        say("awake-here")
 say("asleep")
 PY
 )"
   case "${out%%$'\n'*}" in
-    asleep|expired|other-boot|unreadable)
+    asleep|awake-here|expired|other-boot|unreadable)
       local why="${out#*$'\n'}"
       [ "$why" = "$out" ] && why=""
       printf '%s\n%s\n' "${out%%$'\n'*}" "$why" ;;
@@ -125,7 +169,7 @@ PY
   esac
 }
 
-# asleep, none, expired, other-boot or unreadable.
+# asleep, none, expired, other-boot or unreadable; awake-here when a session was named and it has left the night.
 sleep_state() {
   local r
   r="$(_sleep_read "$@")"
@@ -139,7 +183,7 @@ sleep_why() {
   [ "$r" = "${r#*$'\n'}" ] || printf '%s\n' "${r#*$'\n'}"
 }
 
-# Exit 0 only while the Mac is asleep.
+# Exit 0 only while the Mac is asleep and, when a session was named, that session has not left the night.
 sleep_active() {
   [ "$(sleep_state "$@")" = asleep ]
 }
