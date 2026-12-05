@@ -57,6 +57,7 @@ import {
   couldHold,
   repoIssues,
   decideProblem,
+  reasonProblem,
   foldable,
   heldCall,
   heldFiles,
@@ -90,6 +91,7 @@ import { withoutOwnFolder } from './mod-kit/scriptvars.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { askFault } from './mod-kit/shown.ts'
 import { declinedNote, engineFacts, namedReaders, type Named } from './named.ts'
+import { decidable, nextUnjudged, notJudgedProblem, proceedRecorded, proceeded, unjudgedCard, unjudgedRefusal, type Unjudged } from './unjudged.ts'
 
 // The area check (claude-config#1506), phase 2 (#1509): the HOLD. Dan, 2026-10-22: sessions build
 // in fragile areas without noticing that the area already has open structural issues, or is growing
@@ -107,12 +109,16 @@ import { declinedNote, engineFacts, namedReaders, type Named } from './named.ts'
 // `loaded` record per session start, so a week with none reads as the mod never loading rather than
 // as nothing firing (L90); then `judged` per file, or `unjudged` with why. Its own failures go to a
 // separate file, errors.jsonl, by a different write than the one that failed (L561), and the first
-// each session is one dim line; a failure of the check lets the edit through, and says so.
+// each session is one dim line. A failure of the check while it judges holds the call (#4469,
+// hooks/unjudged.ts): sent again it is judged, and one that fails twice may be decided by whoever
+// was held, so the call is never let through unjudged without a decision on record, and never held
+// for good.
 
 const MOD = 'area-check'
 const judgedRef = { plugin: 'area-check', key: 'judged' } as const
 const errorsRef = { plugin: 'area-check', key: 'errors' } as const
 const heldRef = { plugin: 'area-check', key: 'held' } as const
+const unjudgedRef = { plugin: 'area-check', key: 'unjudged' } as const
 const LOG = 'log.jsonl'
 const ERRORS = 'errors.jsonl'
 const LATE = `not read within ${DEADLINE_MS / 1000} seconds`
@@ -412,8 +418,9 @@ const keepError = async ($: EngineInterface, path: string, error: string): Promi
 }
 
 // Its own failure: counted, kept in the error file, said once a session. Every step is caught on its
-// own, so a failure here can never reach the call (L561, L95). `kept` says what it means for the edit.
-const failed = async ($: EngineInterface, path: string, err: unknown, kept: 'unchecked' | 'unlogged' | 'shell' | 'command' | 'rotation' | 'handed' = 'unchecked') => {
+// own, so a failure here can never reach the call (L561, L95). `kept` says what it means for the
+// call: `held` and `shell` hold it (an edit, a command), `between` is work off any call's path.
+const failed = async ($: EngineInterface, path: string, err: unknown, kept: 'held' | 'unlogged' | 'shell' | 'command' | 'rotation' | 'handed' | 'between' = 'held') => {
   const error = msg(err)
   let n = 1
   try {
@@ -430,13 +437,15 @@ const failed = async ($: EngineInterface, path: string, err: unknown, kept: 'unc
       kept === 'rotation'
         ? `The area check could not rotate its log (${error}); nothing was lost, and ${where}.`
         : kept === 'shell'
-        ? `The area check could not read what a shell command writes (${error}), so it went ahead unchecked; ${where}.`
+        ? `The area check could not read what a shell command writes (${error}), so it held the command; ${where}.`
+        : kept === 'between'
+        ? `The area check could not finish work it does between edits (${error}); no edit was held or let through by it, and ${where}.`
         : kept === 'handed'
         ? `The area check could not finish judging the scripts a word built as the command runs is handed to (${error}), so it judged that word as one it cannot name, which holds the command wherever a file could be held; ${where}.`
         : kept === 'command'
         ? `The area check could not check the pull request command (${error}), so it went ahead unchecked; ${where}.`
-        : kept === 'unchecked'
-          ? `The area check could not look at ${rel} (${error}), so the edit went ahead unchecked; ${where}.`
+        : kept === 'held'
+          ? `The area check could not judge ${rel} (${error}), so it held the edit; ${where}.`
           : `The area check could not write its log for ${rel} (${error}); what it decided stands, and ${where}.`,
     )
   } catch {
@@ -455,7 +464,7 @@ const logged = async ($: EngineInterface, path: string, record: Record<string, u
 
 // Off the call's path: whatever this does is caught.
 const later = ($: EngineInterface, path: string, work: () => Promise<unknown>) =>
-  $.clock.after(0, () => void work().catch(err => failed($, path, err)))
+  $.clock.after(0, () => void work().catch(err => failed($, path, err, 'between')))
 
 // ---- Judging one edit ----
 
@@ -464,12 +473,20 @@ type Verdict = typeof PASS | { held: Held }
 // The two answers of Dan's that release the file; Fold in leaves it for the session to fold.
 const RELEASING: readonly string[] = ['Restructure first', 'Proceed anyway']
 
+// Where a checkout stands, for judging a call. A read git failed is the check's own failure, thrown
+// so the call is held (#4469); a detached head is a state of the checkout, answered as it is.
+const branchOf = async ($: EngineInterface, path: string) => {
+  const b = await $.modkit.branch({ path })
+  if (b && 'unreadable' in b && !b.isDetached) throw new Error(b.unreadable)
+  return b
+}
+
 const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: string, agent: string | null, declined?: string): Promise<Verdict> => {
   const started = await $.clock.now()
   const d: Deadline = { at: started + DEADLINE_MS }
   const session = await $.session.id()
   const at = new Date(started).toISOString()
-  const b = await $.modkit.branch({ path })
+  const b = await branchOf($, path)
   if (!b) return PASS
   if ('unreadable' in b) {
     const rel = relTo(path, b.root)
@@ -580,18 +597,125 @@ const card = async ($: EngineInterface, toolUseId: string, c: { reason: string; 
   }
 }
 
+// ---- A call the check could not judge (#4469, hooks/unjudged.ts) ----
+
+// The keys this module has seen fail, so a judging that succeeds drops what the failure left with
+// no read of the state on every other call. Gone with the hooks worker, and the window then ends it.
+const troubled = new Set<string>()
+
+const UNJUDGED_BUSY = 'the list of calls not judged could not be written: another write kept changing it'
+
+type Sent = { id: string; tool: string; agent: string | null; key: string; path: string; command?: string }
+
+const unjudgedKey = (path: string, agent: string | null) => `${path}\n${agent ?? ''}`
+
+// A command's key: its hash, or its own words where the hash cannot be made.
+const commandKey = async (command: string, agent: string | null) => {
+  try {
+    return unjudgedKey(await shellKey(command), agent)
+  } catch {
+    return unjudgedKey(`shell:${command.length}:${command.slice(0, 200)}`, agent)
+  }
+}
+
+// How long a command is kept in the log line of one let through on a decision.
+const COMMAND_KEPT = 500
+
+// The check failed while judging a call: kept in the error file and said (unless `recorded` says
+// it was), then held with the way on, or let through once where whoever was held decided so after
+// it failed twice, on record. A failure that cannot be counted is held as a first one.
+const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded = false): Promise<{ deny: string } | typeof PASS> => {
+  const why = msg(err)
+  if (!recorded) await failed($, c.path, err, c.tool === 'Bash' ? 'shell' : 'held')
+  let what = c.tool === 'Bash' ? 'Bash command' : `${c.tool} to ${c.path}`
+  try {
+    if (c.tool !== 'Bash') what = `${c.tool} to ${relTo(c.path, await $.session.cwd())}`
+  } catch {
+    // The whole path names it then.
+  }
+  const first: Unjudged = { key: c.key, agent: c.agent, what, why, id: c.id, at: 0, times: 1 }
+  try {
+    const now = await $.clock.now()
+    troubled.add(c.key)
+    let next: ReturnType<typeof nextUnjudged> | undefined
+    for (let i = 0; i < 5 && !next; i++) {
+      const s = await $.state.get(unjudgedRef)
+      const tried = nextUnjudged(s.value ?? [], first, now)
+      if ((await $.state.set(unjudgedRef, tried.list, { ifVersion: s.version })).isSet) next = tried
+    }
+    if (!next) throw new Error(UNJUDGED_BUSY)
+    if ('passed' in next) {
+      troubled.delete(c.key)
+      await logged($, c.path, {
+        v: 1,
+        kind: 'unjudged',
+        at: new Date(now).toISOString(),
+        session: await $.session.id(),
+        agent: c.agent,
+        path: c.path,
+        ...(c.command !== undefined ? { command: c.command.slice(0, COMMAND_KEPT) } : {}),
+        why,
+        decision: 'proceed',
+        reason: next.passed.proceed?.reason,
+        times: next.passed.times,
+      })
+      return PASS
+    }
+    await card($, c.id, unjudgedCard(next.entry))
+    return { deny: unjudgedRefusal(next.entry) }
+  } catch {
+    return { deny: unjudgedRefusal(first) }
+  }
+}
+
+// A call judged after all: whatever its earlier failures left is dropped, a decision among it, so
+// a decision taken while the check was failing never lets a later call through.
+const judgedNow = async ($: EngineInterface, key: string) => {
+  if (!troubled.has(key)) return
+  troubled.delete(key)
+  try {
+    for (let i = 0; i < 5; i++) {
+      const s = await $.state.get(unjudgedRef)
+      const list = s.value ?? []
+      if (!list.some(u => u.key === key)) return
+      if ((await $.state.set(unjudgedRef, list.filter(u => u.key !== key), { ifVersion: s.version })).isSet) return
+    }
+  } catch {
+    // What is left ends with its window.
+  }
+}
+
+// The decision on a call that failed twice: proceed alone, with a reason, by whoever was held.
+const decideUnjudged = async ($: EngineInterface, u: Unjudged, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> => {
+  if (input.decision !== 'proceed') return { deny: notJudgedProblem(u) }
+  const problem = reasonProblem(input.reason)
+  if (problem !== undefined) return { deny: problem }
+  const now = await $.clock.now()
+  for (let i = 0; i < 5; i++) {
+    const s = await $.state.get(unjudgedRef)
+    if ((await $.state.set(unjudgedRef, proceeded(s.value ?? [], u.id, String(input.reason).trim(), now), { ifVersion: s.version })).isSet) return { result: proceedRecorded(u) }
+  }
+  throw new Error(UNJUDGED_BUSY)
+}
+
 // One edit's verdict as the call meets it: refused with the facts and how to decide, or let through.
-// Its own failure lets the edit through, said (fail loud about the check, never about the edit).
+// Its own failure holds the edit, said as the check's failure and never as the edit's (#4469).
 const gate = async ($: EngineInterface, tool: string, id: string, path: string, agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS> => {
+  const v = await tryGate($, tool, id, path, agent, declined)
+  return 'threw' in v ? couldNotJudge($, { id, tool, agent, key: unjudgedKey(path, agent), path }, v.threw) : v
+}
+
+// The judging itself, its failure handed back for the caller to hold the call on.
+const tryGate = async ($: EngineInterface, tool: string, id: string, path: string, agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS | { threw: unknown }> => {
   try {
     if (!(await $.fs.exists(path))) return PASS
     const v = await judgeEdit($, tool, id, path, agent, declined)
+    await judgedNow($, unjudgedKey(path, agent))
     if ('pass' in v) return PASS
     await card($, id, holdCard(v.held))
     return { deny: holdRefusal(v.held) }
   } catch (err) {
-    await failed($, path, err)
-    return PASS
+    return { threw: err }
   }
 }
 
@@ -609,7 +733,7 @@ const judgeUnread = async ($: EngineInterface, id: string, t: Extract<ShellTarge
   const key = `${await shellKey(command)}\n${agent ?? ''}`
   if (await isClaimed($, key)) return PASS
   const where = t.folder ?? (await $.session.cwd())
-  const b = await $.modkit.branch({ path: where })
+  const b = await branchOf($, where)
   if (!b || 'unreadable' in b) return PASS
   const remote = await runIn($, d, ['git', '-C', b.root, 'remote', 'get-url', 'origin'])
     .then(r => (r.exitCode === 0 ? r.stdout.trim() || null : null))
@@ -655,7 +779,7 @@ const judgeUnread = async ($: EngineInterface, id: string, t: Extract<ShellTarge
 // whole (FOLDER_JUDGE_MAX).
 const underTree = async ($: EngineInterface, path: string, max: number): Promise<{ paths: string[] } | { unread: string }> => {
   const d: Deadline = { at: (await $.clock.now()) + DEADLINE_MS }
-  const b = await $.modkit.branch({ path })
+  const b = await branchOf($, path)
   if (!b || 'unreadable' in b) return { paths: [] }
   const remote = await runIn($, d, ['git', '-C', b.root, 'remote', 'get-url', 'origin'])
     .then(r => (r.exitCode === 0 ? r.stdout.trim() || null : null))
@@ -816,18 +940,29 @@ const allPlaced = async ($: EngineInterface, runs: readonly ShellRun[], folder: 
 // the command naming that file. A folder whose files cannot be listed, too many of them to judge one
 // by one, or a path that may be a folder but cannot be read, comes back as a write that cannot be
 // named, held as one (fail closed: one decision lets it through, where letting it pass would let a
-// write into a held file go unasked). A judging that throws passes, said, as gate's own does.
+// write into a held file go unasked). A judging that throws holds the command, as gate's own does.
 const gatePath = async ($: EngineInterface, id: string, t: Extract<ShellTarget, { path: string }>, agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS | Unread> => {
-  const v = await gate($, 'Bash', id, t.path, agent, declined)
+  const v = await tryGate($, 'Bash', id, t.path, agent, declined)
   if ('deny' in v) return v
+  const r = await gateUnder($, id, t, agent, declined)
+  if (!('threw' in v)) return r
+  // The path's own judging threw. Where nothing else holds the command, it is held for that (#4469);
+  // where the path is held anyway, as a folder or as one that cannot be named, the failure is kept
+  // beside that hold, which is decided as it always was.
+  if ('pass' in r) return couldNotJudge($, { id, tool: 'Bash', agent, key: unjudgedKey(t.path, agent), path: t.path }, v.threw)
+  await failed($, t.path, v.threw, 'shell')
+  return r
+}
+
+// What a path a command writes reaches beyond itself: the files under it where it is a folder.
+const gateUnder = async ($: EngineInterface, id: string, t: Extract<ShellTarget, { path: string }>, agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS | Unread> => {
   let at = plain(t.path)
   if (!t.tree) {
     let kind: Awaited<ReturnType<typeof folderAt>>
     try {
       kind = await folderAt($, at)
     } catch (err) {
-      await failed($, t.path, err)
-      return PASS
+      return couldNotJudge($, { id, tool: 'Bash', agent, key: unjudgedKey(t.path, agent), path: t.path }, err)
     }
     if (kind === false) return PASS
     if ('unread' in kind) return { word: t.word, unread: `${t.word} may be a folder whose files it writes, and what it is cannot be read (${kind.unread})`, folder: at }
@@ -846,8 +981,7 @@ const gatePath = async ($: EngineInterface, id: string, t: Extract<ShellTarget, 
   try {
     under = await underTree($, at, FOLDER_JUDGE_MAX)
   } catch (err) {
-    await failed($, t.path, err)
-    return PASS
+    return couldNotJudge($, { id, tool: 'Bash', agent, key: unjudgedKey(t.path, agent), path: t.path }, err)
   }
   if ('unread' in under) return { word: t.word, unread: `${t.word} reaches every file under it, and ${under.unread}`, folder: t.path }
   return gateFolder($, id, t.word, under.paths, agent, declined)
@@ -893,19 +1027,24 @@ const gateHanded = async ($: EngineInterface, id: string, t: Unread & { runs: re
 // The files under a folder a command reaches, each judged as its first edit would be, and held once
 // for the folder (#2920): every held file named in one refusal under the call's id, and one decision
 // taken for them all, where each was held in turn, one decision and resend per file. A file whose
-// judging throws passes, said, as gate's own does, and the rest are still judged.
+// judging throws is said and the rest are still judged.
 const gateFolder = async ($: EngineInterface, id: string, word: string, paths: readonly string[], agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS> => {
   const held: Held[] = []
+  let unjudged: { path: string; err: unknown } | undefined
   for (const p of paths) {
     try {
       if (!(await $.fs.exists(p))) continue
       const v = await judgeEdit($, 'Bash', id, p, agent)
       if ('held' in v) held.push(v.held)
     } catch (err) {
-      await failed($, p, err)
+      await failed($, p, err, 'shell')
+      unjudged ??= { path: p, err }
     }
   }
   const [lead, ...more] = held
+  // With nothing held, a file that could not be judged holds the command for itself (#4469); with
+  // a file held, it is judged again when the command is sent again after that decision.
+  if (!lead && unjudged) return couldNotJudge($, { id, tool: 'Bash', agent, key: unjudgedKey(unjudged.path, agent), path: unjudged.path }, unjudged.err, true)
   if (!lead) return PASS
   const h: Held = { ...(more.length ? { ...lead, more, under: word } : lead), ...(declined ? { declined } : {}) }
   // Each judging kept its own entry under this id, each replacing the last; the one hold replaces them.
@@ -914,8 +1053,8 @@ const gateFolder = async ($: EngineInterface, id: string, word: string, paths: r
   return { deny: holdRefusal(h) }
 }
 
-// A command's verdict: the first file it writes that is held refuses it. The reader failing lets the
-// command through, said; a target whose judging fails is passed, said, and the rest are still judged.
+// A command's verdict: the first file it writes that is held refuses it. The reader failing holds
+// the command, said, and so does a target whose judging fails (#4469).
 const gateShell = async ($: EngineInterface, id: string, command: string, agent: string | null): Promise<{ deny: string } | typeof PASS> => {
   let cwd = ''
   let targets: ShellTarget[]
@@ -930,8 +1069,7 @@ const gateShell = async ($: EngineInterface, id: string, command: string, agent:
     named = read.named
     targets = shellTargets(read.writes, home)
   } catch (err) {
-    await failed($, cwd, err, 'shell')
-    return PASS
+    return couldNotJudge($, { id, tool: 'Bash', agent, key: await commandKey(command, agent), path: cwd, command }, err)
   }
   for (const target of targets) {
     let t: Unread
@@ -948,9 +1086,10 @@ const gateShell = async ($: EngineInterface, id: string, command: string, agent:
       await card($, id, holdCard(v.held))
       return { deny: holdRefusal(v.held) }
     } catch (err) {
-      await failed($, t.folder ?? cwd, err)
+      return couldNotJudge($, { id, tool: 'Bash', agent, key: await commandKey(command, agent), path: t.folder ?? cwd, command }, err)
     }
   }
+  if (troubled.size) await judgedNow($, await commandKey(command, agent))
   return PASS
 }
 
@@ -1410,7 +1549,12 @@ export const register: Register = on => {
     const call = String(input.call ?? '')
     const h = await heldOf($, call)
     // Only a held call, and only its own: no file can be cleared ahead of its edit.
-    if (!h || h.agent !== agent) return { deny: `No edit of yours is held under ${call}: it was decided already, or never held. Send the edit, and if it is held you are told how to decide.` }
+    if (!h || h.agent !== agent) {
+      // A call the check could not judge twice is decided here too, by proceed alone (#4469).
+      const u = decidable((await $.state.get(unjudgedRef)).value ?? [], call, agent, await $.clock.now())
+      if (u) return decideUnjudged($, u, input)
+      return { deny: `No edit of yours is held under ${call}: it was decided already, or never held. Send the edit, and if it is held you are told how to decide.` }
+    }
     const problem = decideProblem(input, h)
     if (problem !== undefined) return { deny: problem }
     if (input.decision === 'restructure') return restructure($, h, String(decideId ?? ''))

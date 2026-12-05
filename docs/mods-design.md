@@ -8019,7 +8019,8 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   line, the branch, merge base and origin head, `ms`), and `unjudged` with why for a checkout with no
   GitHub remote or a branch git cannot read. The mod's own failures go to `errors.jsonl` beside it,
   by a separate write (L561), and the first each session is one dim line naming the file and saying
-  nothing was held. The log is rotated, never cut (#2143): see "The read and the rotation" below.
+  the edit was held (#4469). The log is rotated, never cut (#2143): see "The read and the rotation"
+  below.
 - **The folder for one run (#2906).** `CLAUDE_AREA_CHECK_DIR`, when it names an absolute path, is
   the folder in place of `~/.claude-area-check` for every write, read and rotation, and every
   sentence naming the log or the error file names it there; the weekly line's runner already read
@@ -8117,8 +8118,8 @@ facts and the bar are unchanged.
   on), since nothing there could hold it. Removals, `touch`, `mkdir`, mode changes and a folder
   handed to a script add no lines and are not judged. Measured blind spot: a program that builds
   its own file names (`node gen.js`, `python3 gen.py` with no arguments) reads as writing nothing
-  and is not held. A failure of the reader lets the command through, kept in `errors.jsonl` and
-  said once, as for an edit.
+  and is not held. A failure of the reader holds the command as not judged (#4469), kept in
+  `errors.jsonl` and said once, as for an edit: see "When the mod fails" below.
 - **What a hold shows.** mod-kit's grey card (`$.modkit.blocked`, guard `Area check`): the file,
   each issue shown with its priority and labels, or that it is among the fastest growing large
   files, and growth as one `Rough:` line. The refusal Claude reads (`holdRefusal`) carries the same
@@ -8148,9 +8149,51 @@ facts and the bar are unchanged.
   by a standing answer carries `applied`; `decided` records name the call, the decision, its reason
   or issue, and `by: "dan"` when it came from the dialog. `loaded` and `unjudged` stay version 1.
   Session start sweeps issue lists no edit has read for a week and answers past their week.
-- **When the mod fails.** The edit goes ahead, the error goes to `errors.jsonl`, and the first each
-  session is one dim line saying the edit went ahead unchecked. A log write that fails says so in a
-  line of its own, since what was decided still stands (L11).
+- **When the mod fails.** The call is held as not judged (#4469, 2026-12-05), the error goes to
+  `errors.jsonl`, and the first each session is one dim line saying the edit was held. This reverses
+  the phase 1 rule of 2026-10-22 (#1508), which read "The edit goes ahead, the error goes to
+  `errors.jsonl`, and the first each session is one dim line saying the edit went ahead unchecked",
+  as #2148 reversed it for a command the reader could not name. The rule was written while the check
+  only observed; it now decides, and on this Mac 80 of the 89 errors recorded from 2026-11-07 to
+  2026-12-04 were a mod-kit noun unanswered inside its 10 seconds, each one an edit let through
+  with nothing judged. What the hold does, in `hooks/unjudged.ts`:
+  - A first failure for a call (one file, or one command, for one agent) is refused with the words
+    that the check could not judge it, that nothing was decided, and to send it again unchanged. The
+    resend is judged like any first edit.
+  - A second failure in a row for the same call inside ten minutes is still refused, and offers two
+    ways on: wait a minute and send it again, or call `decide` with `proceed` and a reason under the
+    held call's id. A decided call is let through once, and only if the check fails yet again; the
+    log then holds an `unjudged` record with the decision, the reason and how many times the check
+    failed. If the check answers on the resend, the call is judged and the decision is dropped
+    unused. `fold` and `restructure` are refused for such a hold, since there are no issues to act
+    on.
+  - A count the mod cannot keep (its own `$.state` failing) refuses as a first failure every time,
+    so a store that is down never turns into a pass.
+  - What still passes by rule and is no failure: a file in no checkout, a file that is neither
+    source nor test, a new file, a checkout with no GitHub origin and a detached head (both logged
+    `unjudged` with why). A branch git failed to read for any other reason is a failure and holds:
+    `$.modkit.branch` marks the detached case with `isDetached` so the two are told apart.
+  - Not covered here: a hook Claude Code cuts at its own 10 seconds refuses through mod-kit's
+    `cutCall` and `cutCheck` (#3655) with their own words and no decision to make, as before.
+  A log write that fails says so in a line of its own, since what was decided still stands (L11),
+  and so does a failure in work done between edits (the weekly sweep, the rotation), which holds
+  and passes nothing.
+- **Why the nouns went unanswered (#4469, measured).** The lookup's own work is small: 4 to 7 ms
+  for a path in no checkout and 20 to 28 ms in a worktree on a quiet session. Every `$` call a noun
+  makes is a turn on the session's one hooks worker, and the walk up to the checkout asked about one
+  folder per turn, so each turn waited behind whatever other mods were doing. With another mod kept
+  busy in 200 ms slices, the lookup for a path in no checkout (16 folders, no git process at all)
+  took a median 1,214 ms, all of it the walk, and 52 of the 80 recorded timeouts were for such
+  paths. So `workingTree` now asks about every ancestor folder at once (one wait in place of one
+  per folder), and `$.modkit.branch` keeps its answer per checkout, checked against the files that
+  invalidate it (`HEAD`, the ref `origin/HEAD` names, and the `.git` pointer of a worktree) by
+  reading them, so a repeat ask starts no process. Only a readable branch is kept, never a detached
+  head or one git cannot name files for, and at most 64 checkouts. The same busy session then took
+  201 ms for the path in no checkout and a median 404 ms in a worktree (was 704): one turn for the
+  walk and one for the reads, which is why a failure holds the call rather than this being called
+  the cure. `$.modkit.writes`
+  timed out twice in the same record for the same reason (two environment reads in turn before it
+  parses); it is not changed here.
 
 ### The pull request line, built 2026-11-03 (#1510)
 
