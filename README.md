@@ -14264,7 +14264,8 @@ whether that was measured or estimated, and what it promises; then the reason, a
 version is recommended. An offer of two versions also carries what Dan is shown (#4364): the
 job's subject, the figure both versions start from where there is one, what the version asked for
 gets, the change each version makes from that figure, and for each version its plan in plain
-words, what could break and who would notice. A third shape, no bigger version, carries why the version asked for is
+words, what could break and who would notice. A third shape, no bigger version, carries why
+the version asked for is
 already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
 missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that
 is one word, holds no word or only repeats its label, a field the offer has no place
@@ -14289,7 +14290,8 @@ it for him, and ask again with the same call. A publish of a file from that fold
 the page as the guard wrote it is refused and the page is written again (`hooks/published.ts`);
 a copy kept elsewhere is not seen. An offer of no bigger version keeps its one fact to a line
 wording. Under its
-source the mod refuses any other wording, a description on an answer, a second question, a field sent
+source the mod refuses any other wording, a description on an answer, a second question, a
+field sent
 beside the questions, answers already filled in, a subagent's picker, and an offer already
 answered; each refusal hands back the call to make. Only Dan choosing an answer in the dialog
 records a pick: it is written onto the offer with which version was recommended, read back from
@@ -14335,7 +14337,8 @@ that is not an absolute path is refused, never resolved): `decisions.jsonl`, nev
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish
 refused), moved aside whole into `rotated/` at a session start once it is over 4 MiB; and
 `errors.jsonl`, written by a call of its own. Beside them is `pages/`, one page an offer Dan
-asked to have explained, written whole each time and never removed by the guard. Every line carries a format version and whether the session was headless.
+asked to have explained, written whole each time and never removed by the guard. Every line
+of the three files carries a format version and whether the session was headless.
 Every step of a hook that can fail (the reading of one checkout, one merge, the turn end's
 reading of what is owed) runs through `hooks/step.ts`, which keeps the failure in `errors.jsonl`
 and says it to Dan as the guard's own, and a step that fails stops no other. Every program the

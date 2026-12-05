@@ -9732,20 +9732,31 @@ row allowance now describe the picker of no bigger version only, which keeps its
   and a publish naming no file of that folder are passed on with nothing read. Where the check
   cannot be made, that is the guard's own failure, said, and the publish goes ahead with the
   session told it was not checked. Not held: a copy of the page kept anywhere else, a page the
-  session words itself, a file changed after the check and before the tool reads it (measured on
-  Read on 2026-12-02: nothing holds a file between a hook and the tool), and whether a publish
-  that was passed on succeeded.
-- **What the page check rests on, measured on the work MacBook on 2026-12-05.** A mod's
-  `tool.call` hook fires on an Artifact publish (the job watcher mod's line came back on one),
-  and such a hook is handed the published file's path and can read the file (the manual steps
-  mod's hook does both, and its refusal is in three sessions' records). A hook's refusal
-  stopping a call was measured on Read, not on Artifact, and `tool.check` on Artifact has not
-  been seen, so the check is at `tool.call` alone. The guard's own hooks have not yet been seen
-  on a real Artifact call: no session that loaded the guard has made one (4 calls since the
-  shape log was installed, all in sessions that began before the guard). The shape log above
-  records the first. A page published by a dispatched agent opened nothing on Dan's screen (the
-  front app stayed as it was, and Chrome's history has no visit to it), which is why the session
-  is told to open it. The personal MacBook is not measured.
+  session words itself, a file changed after the check and before the tool reads it (nothing
+  holds a file between a hook and the tool), and whether a publish that was passed on succeeded.
+  What the check rests on, and what of it nobody has yet seen, is in
+  [what was measured of an Artifact publish](#what-was-measured-of-an-artifact-publish).
+
+### What was measured of an Artifact publish
+
+Measured on Claude Code 2.1.334, on the work MacBook, on 2026-12-05, by one publish of a throwaway
+page from a dispatched agent of a session that began before the guard was installed, and by a read
+of this Mac's session records. The personal MacBook is not measured.
+
+- A mod's `tool.call` hook fires on an Artifact publish: the publish came back carrying the line
+  the job watcher mod's hook adds to every call while a background job runs.
+- Such a hook is handed the published file's path and can read the file: the manual steps mod's
+  hook on Artifact does both, and the refusal it words from a published page is in three
+  sessions' records (2026-11-09, 2026-11-30, 2026-12-03).
+- A hook's refusal stopping a call, and a file swapped between a hook's check and the tool's
+  read, were both seen on Read, on 2026-12-02, and not on Artifact. `tool.check` on Artifact has
+  not been seen at all, so the page check is at `tool.call` alone.
+- The guard's own hooks have not been seen on a real Artifact call. Since the shape log was
+  installed, this Mac's session records hold 4 Artifact calls, every one in a session that began
+  before the guard and so never loaded it. The shape log records the first one that does.
+- The published page opened nowhere: the front app stayed as it was, and Chrome's history holds
+  no visit to it (the same read counts 430 earlier artifact pages). So the session is told to
+  open the page for Dan. A publish by the main session itself was not made.
 
 ### The watcher reads what a command changed (#4206)
 
