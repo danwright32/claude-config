@@ -211,8 +211,10 @@ def ledger_files(folder):
 
 
 def ledger_write(path, key, event, why=None, now=time.time):
-    """Append one line: test connection `key` was `fired`, `seen` (its report arrived) or `unmade`
-    (it was never made, and `why`). One write of one short line, so two processes' lines never mix."""
+    """Append one line: test connection `key` was `fired`, `seen` (its report arrived), `unmade` (its
+    program never ran, so nothing connected) or `failed` (its program ran and did not succeed, so
+    it may have connected), the last two with `why`. One write of one short line, so two
+    processes' lines never mix."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
@@ -222,9 +224,10 @@ def ledger_write(path, key, event, why=None, now=time.time):
 
 
 def ledger_read(path):
-    """A run's test connections by key: when each was fired, how it ended (`seen`, `unmade`, or None
-    while its report is outstanding) and why. Raises OSError when the file cannot be read and
-    ValueError when a line of it is not a ledger line."""
+    """A run's test connections by key: when each was fired, how it ended (`seen`, `unmade`, `failed`,
+    or None while its report is outstanding) and why. A report that arrived stands whatever else
+    is said of the connection. Raises OSError when the file cannot be read and ValueError when a
+    line of it is not a ledger line."""
     out = {}
     with open(path, errors="replace") as f:
         for line in f:
@@ -235,7 +238,7 @@ def ledger_read(path):
                     raise ValueError("the time %r in the line %r" % (ev["t"], line[:200]))
                 if event == "fired":
                     out[key] = {"fired": at, "end": None, "why": None}
-                elif key in out:
+                elif key in out and out[key]["end"] != "seen":
                     out[key].update(end=event, why=ev.get("why"))
             except (KeyError, TypeError) as e:
                 raise ValueError("%s: %s in the line %r" % (type(e).__name__, e, line[:200]))
@@ -247,7 +250,7 @@ def drive_beat(rdir, receipt_id, ledger, sandbox, call, side, run=subprocess.run
     run's beat program under a profile tagged for this connection alone. The drive helper runs in a
     process the monitor's heartbeat knows nothing of, so its connections could all fall between two
     beats; these two close that stretch from both ends. It is written to the ledger BEFORE it is
-    made, and again as unmade, with the reason, when it could not be: the monitor reads both there,
+    made, and again as unmade or failed, with the reason, when it could not be: the monitor reads both there,
     and marks the report when it arrives. Returns why it could not be made or recorded, or None."""
     key = "drive-%s-%s" % (call, side)
     profile = os.path.join(rdir, "egress-%s.sb" % key)
@@ -255,15 +258,21 @@ def drive_beat(rdir, receipt_id, ledger, sandbox, call, side, run=subprocess.run
         ledger_write(ledger, key, "fired")
     except OSError as e:
         return "%s could not be written: %s" % (ledger, e)
-    why = None
+    # Only a program that never ran is `unmade`. One that ran and exited badly, or was cut off, may
+    # have connected, and every other run on the Mac must count it unless its report arrives.
+    why, ended, program = None, "failed", beat_program_path(rdir)
     try:
+        if not os.access(program, os.X_OK):
+            raise FileNotFoundError("the run's beat program %s is not there to run" % program)
         with open(profile, "w", errors="replace") as f:
             f.write(profile_text("vg-egress-%s-%s" % (receipt_id, key)))
-        r = run([sandbox, "-f", profile, beat_program_path(rdir), "-c", ATTACH], capture_output=True, text=True,
+        r = run([sandbox, "-f", profile, program, "-c", ATTACH], capture_output=True, text=True,
                 timeout=BEAT_RUN_MAX_S, errors="replace")
         if r.returncode != 0:
             why = "exit %d: %s" % (r.returncode, (r.stderr or r.stdout).strip()[-300:])
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except OSError as e:
+        why, ended = "%s: %s" % (type(e).__name__, e), "unmade"
+    except subprocess.TimeoutExpired as e:
         why = "%s: %s" % (type(e).__name__, e)
     try:
         os.unlink(profile)
@@ -271,7 +280,7 @@ def drive_beat(rdir, receipt_id, ledger, sandbox, call, side, run=subprocess.run
         pass  # never written, or one small file left in the receipt folder: neither changes a verdict
     if why:
         try:
-            ledger_write(ledger, key, "unmade", why)
+            ledger_write(ledger, key, ended, why)
         except OSError as e:
             why += "; and %s could not be written: %s" % (ledger, e)
     return why
@@ -677,7 +686,8 @@ class Monitor:
     def _unbeat(self, rec):
         with self.cond:
             self.beats.remove(rec)
-        self._ledger("beat-%d" % rec["beat"], "unmade")
+        # The program may have been told and may have tried, so the other runs still count it.
+        self._ledger("beat-%d" % rec["beat"], "failed")
 
     def _beat_answer(self, proc):
         """The beat program's one line of answer, waited for on its pipe and never past BEAT_RUN_MAX_S."""
@@ -856,7 +866,7 @@ class Monitor:
                     closed += key.endswith("-after")
                     if r["end"] == "seen":
                         drive["reported"] += 1
-                    elif r["end"] == "unmade":
+                    elif r["end"] in ("unmade", "failed"):
                         drive["unmade"] += 1
                         drive["failure"] = r["why"] or "no reason was recorded"
                     else:
@@ -866,12 +876,12 @@ class Monitor:
                         due.append(r["fired"] + SETTLE_S)
                 continue
             during = [r for r in recs.values() if since <= r["fired"] <= until]
-            unreported = [r for r in during if r["end"] is None]
+            unreported = [r for r in during if r["end"] in (None, "failed")]
             others["runs"] += bool(during)
             if unreported:
                 others["unreported"] += len(unreported)
                 others["from"] = (others["from"] + [rid])[:UNREPORTED_KEPT]
-                due += [r["fired"] + SETTLE_S for r in unreported]
+                due += [r["fired"] + SETTLE_S for r in unreported if r["end"] is None]
         # Every drive call the harness logged as ended must have a test connection after it here:
         # one whose harness could not write to the ledger would otherwise leave no trace of that.
         # A call can be short both ways, in the log with only its first test connection here, so

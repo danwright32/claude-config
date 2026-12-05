@@ -744,6 +744,9 @@ class TheMacsLedger(unittest.TestCase):
         fired(self.m, 1)
         self.m.beats[0]["seen"] = True  # this run's own heartbeat was reported in full
         self.ran = []
+        with open(egress.beat_program_path(self.rdir), "w") as f:  # stands in for the run's beat program
+            f.write("stand in\n")
+        os.chmod(egress.beat_program_path(self.rdir), 0o700)
 
     def read(self, lines, names=None):
         self.m.proc = FakeStream(lines)
@@ -874,6 +877,39 @@ class TheMacsLedger(unittest.TestCase):
 
         self.drive_beat("before", run=gone)
         self.assertIn("could not be made", self.judged()["why"])
+        self.assertEqual(egress.ledger_read(self.m.ledger)["drive-77-1-before"]["end"], "unmade")
+
+    def test_a_drive_test_connection_with_no_beat_program_to_run_is_not_tried(self):
+        # The run's beat program is gone once its monitor's test connections have failed.
+        os.unlink(egress.beat_program_path(self.rdir))
+        self.drive_beat("before")
+        self.assertEqual(self.ran, [], "it was run with no program to run")
+        rec = egress.ledger_read(self.m.ledger)["drive-77-1-before"]
+        self.assertEqual(rec["end"], "unmade")
+        self.assertIn("is not there to run", rec["why"])
+
+    def test_a_test_connection_that_ran_and_failed_may_have_connected(self):
+        # Only one that never ran is taken back. One that ran and exited badly, or was cut off, may
+        # have connected: the others on this Mac must count it unless its report arrives.
+        self.drive_beat("before", run=self.helper(1, "connect: Network is unreachable"))
+        self.assertEqual(egress.ledger_read(self.m.ledger)["drive-77-1-before"]["end"], "failed")
+
+        def cut_off(argv, **kwargs):
+            raise egress.subprocess.TimeoutExpired(argv, egress.BEAT_RUN_MAX_S)
+
+        self.drive_beat("after", run=cut_off)
+        self.assertEqual(egress.ledger_read(self.m.ledger)["drive-77-1-after"]["end"], "failed")
+        out = self.judged()
+        self.assertEqual((out["verdict"], out["ledger"]["drive_beats"]["unmade"]), ("unmeasured", 2), out)
+        self.assertIn("could not be made", out["why"])
+
+    def test_another_runs_failed_test_connection_counts_unless_its_report_arrived(self):
+        self.other_run(("drive-1-1-before", "fired", 30), ("drive-1-1-before", "failed", 30),
+                       ("drive-1-1-after", "fired", 20), ("drive-1-1-after", "seen", 20), ("drive-1-1-after", "failed", 20))
+        out = self.judged()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual(out["ledger"]["other_runs"]["unreported"], 1)
+        self.assertEqual(self.clock.naps, 0, "a connection that had failed was waited for")
 
     # -- another run on this Mac -------------------------------------------------------------------
 
@@ -958,9 +994,10 @@ class TheMacsLedger(unittest.TestCase):
         recs = egress.ledger_read(self.m.ledger)
         self.assertEqual({k: r["end"] for k, r in recs.items()}, {"canary-1": "unmade", "canary-2": None})
 
-    def test_a_test_connection_that_was_not_made_is_taken_back(self):
+    def test_a_test_connection_the_beat_program_failed_at_is_recorded_as_failed(self):
+        # It was told to connect and said it could not: the attempt may still have drawn a report.
         self.beat_program(SH_LOOP_REFUSED)
-        self.assertEqual(egress.ledger_read(self.m.ledger)["beat-1"]["end"], "unmade")
+        self.assertEqual(egress.ledger_read(self.m.ledger)["beat-1"]["end"], "failed")
 
     def test_a_ledger_that_cannot_be_written_is_unmeasured(self):
         with open(os.path.join(self.tmp.name, "ledger"), "w") as f:
