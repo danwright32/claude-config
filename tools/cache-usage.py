@@ -44,8 +44,9 @@ MALFORMED:
   `cache_creation` split is weighed as five minute and shown as write_unsplit. DAY: one per day in
   Eastern time and kind.
 - WRITE per kind: 1 hour writes, and those no later request of the transcript read within the
-  hour (not_yet_known when the hour runs past the window). FINDING: every 1 hour write by a kind
-  that is not interactive (a headless run or a subagent).
+  hour (not_yet_known when the hour runs past the window). FINDING: every 1 hour write by a
+  headless run (sdk-cli, sdk-ts, sdk-py) or a subagent. UNCLASSIFIED: every 1 hour write by a main
+  session whose entrypoint is missing or not listed, which may be interactive.
 - LOSS: cached context lost between two requests of one transcript (the earlier request's read
   plus write, less the later one's read), by the pause before the later request and by what
   changed in its `api-request` record. A pair is lost when the fraction lost reaches the cutoff,
