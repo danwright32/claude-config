@@ -334,7 +334,7 @@ check "its mark names the reader and its own table" \
   "$([ "$(has "$WORK/reader.md" "# Global rules for a reader (generated, do not edit)")" = ok ] && [ "$(has "$WORK/reader.md" "reader-type-rules.tsv")" = ok ] && echo ok || echo "the mark does not name the reader or its table")"
 render --type reader --rules "$FX" --head "$RHEAD" --table "$RTABLE" --agent-rules "$RAR" --decisions > "$WORK/reader-decisions.md" 2>/dev/null
 check "the decisions table names the left out import and why" \
-  "$(grep -F 'LESSONS-CORE-a.md' "$WORK/reader-decisions.md" | grep -qF 'left out' && grep -qF 'reads the lessons library from disk' "$WORK/reader-decisions.md" && echo ok || echo "no left out row for it: $(tr '\n' ' ' < "$WORK/reader-decisions.md" | cut -c1-300)")"
+  "$(grep -qE 'LESSONS-CORE-a\.md \| left out' "$WORK/reader-decisions.md" && grep -qF 'reads the lessons library from disk' "$WORK/reader-decisions.md" && echo ok || echo "no left out row for it: $(tr '\n' ' ' < "$WORK/reader-decisions.md" | cut -c1-300)")"
 printf 'carry\tAlpha\tfixture\nleave\tBeta\tfixture\ncarry\tGamma\tfixture\nleave-import\tLESSONS-CORE-gone.md\ta file the rules no longer import\n' > "$WORK/reader-table-gone.tsv"
 render --type reader --rules "$FX" --head "$RHEAD" --table "$WORK/reader-table-gone.tsv" --agent-rules "$RAR" > "$WORK/reader-gone.md" 2> "$WORK/reader-err.txt"
 rc=$?
