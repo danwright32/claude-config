@@ -870,7 +870,7 @@ describe('writes: a module run with python -m and a tool run through npx (#1682)
       expect({ command, runs: runs(command) }).toEqual({ command, runs: [] })
   })
   test('python -m with nothing after the module that may name a file is a run handed none (#4332)', () => {
-    for (const [command, module] of [['python3 -m unittest', 'unittest'], ['python3 -m tool -v --quiet', 'tool']])
+    for (const [command, module] of [['python3 -m unittest', 'unittest'], ['python3 -m tool -v --quiet', 'tool']] as [string, string][])
       expect({ command, runs: runs(command).map(r => [r.script, r.args]) }).toEqual({ command, runs: [[module, []]] })
   })
   test('a tool run through npx names the tool and each argument after it, past npx options and their values', () => {
@@ -903,7 +903,7 @@ describe('writes: a module run with python -m and a tool run through npx (#1682)
   // #4332: a tool handed nothing is a run handed none, but for one whose own flags say it changes
   // nothing it is handed (prettier and eslint with no edit flag, #1827), which only prints.
   test('a tool handed nothing is a run handed none, unless its flags say it changes nothing (#4332)', () => {
-    for (const [command, tool] of [['npx vitest', 'vitest'], ['npx tsc --noEmit', 'tsc'], ['npx tsx gen.ts', 'tsx']])
+    for (const [command, tool] of [['npx vitest', 'vitest'], ['npx tsc --noEmit', 'tsc'], ['npx tsx gen.ts', 'tsx']] as [string, string][])
       expect({ command, runs: runs(command).map(r => [r.script, r.args.length > 0 ? 'handed' : 'none']) }).toEqual({ command, runs: [[tool, tool === 'tsx' ? 'handed' : 'none']] })
     for (const command of ['npx prettier', 'npx prettier --check src', 'npx eslint src'])
       expect({ command, runs: runs(command) }).toEqual({ command, runs: [] })
