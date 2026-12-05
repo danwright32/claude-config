@@ -10,7 +10,8 @@
 // command that can change the working tree, and any command mod-kit's write reader does not read
 // as only reading), git status is read in the checkout it ran in, new files included, and what
 // it lists that no named write and no earlier reading accounted for is judged from it. What the
-// first reading of a checkout lists is judged whole, whichever command left it there.
+// first reading of a checkout lists is judged whole, whichever command left it there. A command
+// behind a cd mod-kit could not follow is read in no checkout, and is logged `unjudged`.
 //
 // The lines it writes: `would-have-held` (a change with no pass, a pass that ended, or a file a
 // docs exemption does not cover), once a session for a subject, a reason and a tool;
