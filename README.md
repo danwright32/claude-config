@@ -1611,8 +1611,33 @@ The pull's run is a whole run, so it queues for this Mac's one full suite slot l
 that bound runs nothing, and the pull says so in those words, naming the run that held the slot,
 rather than reporting a suite "still running". It is recorded in `.hook-tests` as `slotwait`,
 `claude-sync status` reports it, and the next pull runs the suite again even when it carries no
-hook of its own; the change watcher does not, since every tick would queue behind the same run. A
-suite stopped at the deadline after waiting part of it for the slot says how long it waited.
+hook of its own; the change watcher does not, since every tick would queue behind the same run.
+`SYNC_HOOK_TESTS_TIMEOUT` counts from the moment the runner holds the slot, never from the start of
+the wait (#4432): the runner writes the file the pull hands it as `HOOK_TESTS_BEGUN_FILE` once it
+has the slot, and the pull's deadline starts there. So one pull can take the slot wait and the
+whole deadline on top, holding the slot and no lock. A suite stopped at the deadline after waiting
+for the slot says how long it waited. A runner that never says it began (one from before #4432, a
+stand in) is held to the deadline from the start, as before.
+
+### What each suite said, kept as it ends (#4432)
+
+The runner keeps each suite's result the moment the suite ends, in `.hook-tests-suites/` in the
+clone, which the pull hands it as `HOOK_TESTS_RESULTS`: the suite's output, its whole seconds, the
+load when it ended and its exit status, the exit status written last so a suite killed mid write
+reads as not finished. `suites` there lists every suite the run found. The runner empties the
+folder only once it holds the full suite slot, so a run queued behind another never empties the
+results of the run ahead of it, and neither variable reaches a suite. A stop of the run does not
+remove anything there; everything else a run leaves is in its work folder, which it removes on the
+way out.
+
+`.hook-tests` names every suite from those results, one line each, `suite<TAB><name><TAB><what it
+said><TAB><seconds>s`, straight after its first line: the runner's verdict (`ok`, `FAIL`, `NOT
+RUN`, `UNMEASURED`) where its report reached that suite, the exit status (`exited 1`) where the run
+was stopped before its report, and `did not finish` with `-` for a suite with no result. A run
+stopped at its deadline then keeps only the runner's own lines (`run-all-tests...`, the last 20),
+never its whole tail: each lane killed there makes bash print a notice quoting the whole lane,
+about 25 lines of the runner's source, and on 2026-12-04 two of them were all 50 lines the record
+kept. `tests/test-receive-suite-results.sh` holds both, and the deadline starting at the slot.
 
 ### A suite that could not finish is run again once the Mac is quiet (#3195)
 
@@ -8949,6 +8974,21 @@ loop is judged by the loop rules instead, a holder put in the background or made
 `exec` waits for nothing, and a sleep in the body of a stand in the suite writes through a heredoc
 is how long the fake takes, so none of those is reported.
 
+### Whether this Mac is held for a long run
+
+Before a long run (a whole suite, a load window), an agent or a session in any project runs
+`bash ~/.claude/hooks/lib/mac-hold.sh` (claude-config#3927). Its first line is `HOLD <what, until
+when in ET>` or `FREE`. Two things hold the Mac: `merge-when-ready.sh` running the suites its checks
+left untested here, and a deliberate load window. While those suites run, the helper writes a
+`suites` record in `~/.claude/state/merge-phases/` for the runner's own process (pid and start
+time), good until the suites' bound plus a minute, and removes it when they end and in its exit
+trap; a helper killed outright leaves a record that holds only while its orphaned suites still run,
+or until that time. A helper waiting on GitHub, or running its gates or lessons review, does not
+hold. A run holding the full suite slot is named on a line of its own and does not hold either,
+since whole runs already take turns in that slot. A record that cannot be read gives `HOLD`, saying
+what, with exit 2; otherwise the exit is 0. Nothing waits on it by itself: `run-all-tests.sh` and the
+push scanners do not read it.
+
 ### Measuring the section time budget's margin
 
 The sync suite fails a run whose sections add up past a fraction of the ceiling (#492). The margin
@@ -9225,8 +9265,11 @@ waiter passes it over, `HOOK_TESTS_SLOT_SAY_EVERY` (`60`) how often a wait says 
 They are settings, not measurements: the line may stand still longer than one hold so the run first
 in line is never refused while the holder is inside its own, and claude-sync's check after a pull
 hands its run `HOOK_TESTS_SLOT_WAIT` at half its 1800 second deadline, so a run still queued there
-refuses inside the deadline and is recorded as one that waited for the slot (#2758). Any of
-them unreadable is refused.
+refuses and is recorded as one that waited for the slot (#2758). Any of
+them unreadable is refused. That check also hands its run `HOOK_TESTS_BEGUN_FILE`, written once the
+run holds the slot, which its deadline counts from, and `HOOK_TESTS_RESULTS`, a folder where each
+suite's result is kept as it ends (#4432, "What each suite said, kept as it ends"). Neither is
+passed on to a suite.
 
 </td></tr>
 <tr><td>
@@ -11637,7 +11680,11 @@ scope-modes in #961, asked once per command beside `pipeline`), of the /goal a s
 record in that transcript decides, so a goal met with no `/goal clear` is none; a none whose newest
 goal its own check cleared as met carries `met`, the condition, the check's reason and the record's
 id, #1563, for the Goal accomplished box; `unreadable` with why, never none, when the file cannot be
-read; sleep mode and the goal tracker both read it), of the merge helper
+read; since #4381 answered from what it kept of each transcript under
+`~/.claude/state/mod-kit/transcripts` plus what was added since, `hooks/transcript.ts`, its one
+process cut at 8 s, under the 10 s Claude Code gives a noun, and a read that runs out of its 5 s
+budget `unreadable` until a later read goes on from where it stopped; sleep mode and the goal
+tracker both read it), of the merge helper
 (`$.modkit.mergeHelper(command)`, given a command `pipeline` gave, #1251: the `gh pr merge` it runs
 through `merge-when-ready.sh`, read as `gh` reads it, the one finding of it scope-modes and is it
 live both ask; only a command that runs it counts, as the program or the script a shell, `source` or
@@ -11879,7 +11926,13 @@ Enterprise organization as both Macs are, sends every classic hook event past th
 installs, so no mod here ever sees one (#751); a write queued before the session ended stays on the
 old record. An end that keeps its id stops being asked about once that command's look or the beat
 has looked, and a write made while the id cannot be read is held for the record the next look names,
-never failed and never put on the closed record, said once in the debug log (#739). Read through
+never failed and never put on the closed record, said once in the debug log (#739). A list always
+names the session its caller belongs to, a subagent's call its parent's. A copy of the mod that
+holds no record of the session (freshly loaded, its start not finished or failed) asks Claude Code
+whose call it is and goes on with that session's own open record, beat included; a write there
+makes the record where there is none. Where the id cannot be read the list refuses and a write is
+held, never dropped (#4476; `tools/check-mod-registry-caller.sh` fails a contract, a registry line
+or a reader that would let a list name no session). Read through
 `$.sessions` by the collision guard, the job watcher and the goal tracker, and from the shell hooks
 through `hooks/lib/session_registry.py` by the sleep queue and the merge quiz's cleanup of held
 quizzes (#1787). Records are written whole and moved into place; one that cannot be read is named,
@@ -11889,7 +11942,7 @@ looked for again on the next read (#1636).
 
 </td><td>
 
-#605, #611, #612, #700, #911, #1636
+#605, #611, #612, #700, #911, #1636, #4476
 
 </td></tr>
 <tr><td>
@@ -14064,9 +14117,13 @@ Claude Code cut it for time or it threw, is refused once, in words saying the wa
 check and that this is no finding the agent holds anything. The agent's next stop is judged as any
 stop is where the hook can judge it; where it cannot judge that one either, the stop goes ahead and
 this conversation is told it went unchecked, so a check that keeps failing never holds an agent for
-good. That notice wakes this conversation where it is idle, as a quiet background agent's does,
-rather than waiting for a next tool call that may never come. Claude Code does not stop a hook it
-cuts, so the hook's own lines run on after that refusal:
+good. That notice reaches this conversation with its next tool result. **A session that makes no
+further tool call after that stop may never see it**: in the live runs behind #3655, 2 of 3
+sessions ended with the notice still queued and unread (#4043). It carries the same wake mark as a
+quiet background agent's notice, so the watcher also submits it as a prompt once this conversation
+is idle, at a turn's end or at the watcher's next look, but a session that ends first never reads
+it, and whether that wake reached any of those runs was not measured. Claude Code does not stop a
+hook it cuts, so the hook's own lines run on after that refusal:
 they find the stop already answered, and refuse nothing, count nothing against the agent and leave
 the record of the refusal alone. Where the stop had gone ahead unchecked, they tell this
 conversation what the agent held when the late check finished, or that it held nothing. The
@@ -14536,7 +14593,13 @@ in `hooks/box.ts`, which the tool's description is built from;
 Refused, naming what, while a `/goal` is still set or cannot be
 read, an agent the session started is still running, is it live's record shows a merge owed its card
 or a deploy deploying or unconfirmed, or a pull request the session touched (Claude Code's `pr-link`
-transcript records) is still open on GitHub, asked as each account, or cannot be asked. A merge the
+transcript records) is still open on GitHub, asked as each account, or cannot be asked. An open
+pull request Dan chose to leave open, in scope modes' `leave_pr_open`, holds it no longer while it
+is on the commit he chose at (#4197): the box reads scope modes' record of that choice and asks
+mod-kit's one rule for it (`hooks/leftasis.ts`, copied byte for byte into both mods, the rule
+winding down counts the pull request settled by; `tests/test-goal-box-left-open-record.sh` holds the
+box's reading to scope modes' own record). The refusal for any other open pull request names that
+tool as a way through, and the close this session card still waits on every open one. A merge the
 helper made in the background, which is it live's record calls waiting until a turn end asks GitHub
 again, is asked again by the box itself with `gh pr view <pr> --json number,state,mergedAt,url`,
 through mod-kit's one check of whether a pull request merged, the one is it live's turn end asks
@@ -14819,23 +14882,54 @@ Takes an offer of two versions of a job before it starts, through its own tool
 realistically be. The fields are written evidence first: the kind of work (number goal, new
 feature, bug fix, visual design, upkeep) and what it is for (customer screen, internal tool screen,
 alert or automated message, background job, config and tooling, integration or data), each from
-its fixed list; each version's size as files and lines, its risk, what it removes, any new
-recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
-whether that was measured or estimated, and what it promises; then the reason, and last which
-version is recommended. A third shape, no bigger version, carries why the version asked for is
+its fixed list; each version's size as files and lines, its risk, what it removes, the path of
+each file it deletes (`removesPaths`, a list of its own, empty or left out when it deletes none),
+any new recurring cost and the safety controls it touches; for the bigger one, what its ceiling
+rests on, whether that was measured or estimated, and what it promises; then the reason, and last
+which version is recommended. An offer of two versions also carries what Dan is shown (#4364): the
+job's subject, the figure both versions start from where there is one, what the version asked for
+gets, the change each version makes from that figure, and for each version its plan in plain
+words, what could break and who would notice. A third shape, no bigger version, carries why
+the version asked for is
 already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
 missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that
-is one word, holds no word or only repeats its label, a field the offer has no place
+is one word, holds no word or only repeats its label, a file it deletes listed as anything but
+that one file's path from the root of the repository, a field the offer has no place
 for, a field holding a line break or anything Dan could not see, and an offer whose picker would
-be taller than it may be (mod-kit's `askFault`). This one picker may be 22 question rows where
-every other is held to 20: the second row of the line saying what the ceiling rests on, and of
-the line giving the reason, are not counted, and no other row is given (Dan, 2026-12-02).
+be taller than it may be (mod-kit's `askFault`). A picker of two versions is held to 15 question
+rows, so the row naming the two versions stays in a 24 row window, and the refusal names each
+cell that runs past one row. The picker of no bigger version keeps the allowance of 2026-12-02:
+the second row of the line saying why it is already at its ceiling is not counted against the 20
+every other picker is held to.
 Nothing of a refused offer is stored.
 An accepted offer is stored pending in the mod's store under its own call's id, and the answer
 hands the session the exact AskUserQuestion call to make, under `metadata.source`
-`bigger-is-better:<id>`. The mod words that picker itself from the stored offer, one fact to a line
-with what a version removes and its new recurring cost each on a line of their own, and under its
-source refuses any other wording, a description on an answer, a second question, a field sent
+`bigger-is-better:<id>`. The mod words that picker itself from the stored offer. Two versions are
+drawn as one table that compares them (`hooks/table.ts`, which draws it; `hooks/asked.ts` takes
+only its recommendation line and answer labels from there): a row naming the versions, then
+"Takes away" where either takes
+something away, "Deletes" where either lists a file it deletes, "Risk", "Recurring cost" and
+"You get", a fact the same in both written once, then the recommendation. The "Deletes" row gives
+each version's count of files and its first two by path ("5 files: a, b and 3 more", or "no
+file"), so a long list makes the table no taller, and a version that deletes files shows them
+before Dan can pick it; the page lists every one. Its answers are "As asked", "Bigger" and
+"Explain in a page", the recommended one first. "Explain in a page" is no pick: the guard writes
+a page explaining the two versions from the stored offer to `pages/<offer id>.html` in its
+records folder, with a part "Files deleted" naming every file of each version where either
+deletes one, writes an `explained` line, and tells the session to publish that file as it is as
+a private artifact, open it for him, and ask again with the same call. It writes neither the
+page nor the line for an answer a pick would not be recorded from: a dialog that answered for
+other words than the guard sent, or an offer no longer waiting as it was asked. A publish of a
+file from
+that folder that is not the page as the guard wrote it is refused and the page is written again
+(`hooks/published.ts`), and one naming a page that is not there is refused as that, a file not
+there, with the page written from the offer; a file there of more bytes than the guard's page can
+be is refused as that, with the size it was held to, and the page written again; a copy kept
+elsewhere is not seen. An offer of no bigger version keeps
+its one fact to a line wording, with what the version removes and its new recurring cost each on
+a line of their own and the files it deletes on one more where it lists any. Under its
+source the mod refuses any other wording, a description on an answer, a second question, a
+field sent
 beside the questions, answers already filled in, a subagent's picker, and an offer already
 answered; each refusal hands back the call to make. Only Dan choosing an answer in the dialog
 records a pick: it is written onto the offer with which version was recommended, read back from
@@ -14878,9 +14972,22 @@ mod removes ended passes, passes their session left behind and offers no pass na
 `decisions.jsonl` keeps every offer whole. The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value
 that is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
-`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
-whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
-a call of its own. Every line carries a format version and whether the session was headless.
+`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish
+refused), moved aside whole into `rotated/` at a session start once it is over 4 MiB; and
+`errors.jsonl`, written by a call of its own. Beside them is `pages/`, one page an offer Dan
+asked to have explained, written whole each time and never removed by the guard. Every line
+of the three files carries a format version and whether the session was headless.
+Every step of a hook that can fail (the reading of one checkout, one merge, the turn end's
+reading of what is owed) runs through `hooks/step.ts`, which keeps the failure in `errors.jsonl`
+and says it to Dan as the guard's own, and a step that fails stops no other. Every program the
+mod starts (git, gh, its own scripts) is started by `hooks/programs.ts`, never in a folder that
+is gone: a pull request named by its merge command, or by the number read before the merge, is
+read from the main working tree instead (logged once a session as `folder-gone`), one named by
+neither is not sized and that is said, and anything else with nowhere to run is the guard's own
+failure, said once a session for that folder. A gh or git the engine cannot start is started
+where the Bash tool's shell finds it.
+`tests/test-bigger-is-better-steps.sh` and `tests/test-bigger-is-better-programs.sh` fail on a
+step or a program run any other way (#4344).
 Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
 `mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, one of five
 routes, and the mod draws the line he sees (#4331): `offer`, an offer Dan picked a version on;
@@ -14958,8 +15065,12 @@ an offer for it and ask him before its first change, and his answer writes no pa
 Bash holds a merge before it runs, only for a command read as merging a pull request and only
 where the store holds a live pass under a bigger pick in the repository the command runs in.
 It holds with no result on record, with a short or uncompared result Dan has not answered,
-after he chose Keep going, and where the pull request deletes a file the picked version did
-not name under what it removes (asked as allow the deletion or keep the files). A held merge
+after he chose Keep going, and where the pull request deletes a file whose exact path the picked
+version did not list among the files it deletes (asked as allow the deletion or keep the files).
+A file of the same name in another folder is another file, and a sentence of what the version
+removes lists none. An offer is stored under format 2, which carries that list; one stored under
+format 1 holds none and still reads, so every file deleted under it is asked about (Dan, by picker
+on 2026-12-04, recorded on #4334: "Ask about each deleted file"). A held merge
 draws mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, and a
 lookup that fails, a command that cannot be read and the mod's own failure pass the merge with
 a line to Dan. Once a merge has returned, the pull request's size is written to `events.jsonl`
@@ -15397,18 +15508,21 @@ is not mod-kit's, or `watchesOnly` on a hook whose own lines refuse), and whatev
 a failure, never a pass. `tests/test-mod-guard-catch.sh` runs it in every full suite run on a
 fixture for each of those, on `payload/mods`, on the real style check with its catch taken off, and
 against Claude Code's own list of each mod's tool hooks where Claude Code is installed. Hooks at
-other events can refuse too, and none of them lets a tool call run unjudged. The job watcher's two
+other events can refuse too, and apart from one at `classic.PreToolUse`, the classic check before a
+tool call, none of them lets a tool call run unjudged. The job watcher's two
 have a catch of their own: cut at a subagent's end, it refuses the stop once and lets the next go
 ahead; cut at a permission prompt, it denies a subagent's prompt for a command it judges and leaves
 every other prompt alone. Is it live's hook at a turn's end passes when it is cut, by decision: a
 hold it could not read would cost a model turn on a guess. Its catch says so, the declared pass
 `cutPasses('why')` from mod-kit's `hooks/cutpass.ts`, which answers nothing and so changes nothing
-the hook did before. `tools/check-mod-guard-catch.sh` now holds these events too: a hook at a
-turn's end, a subagent's end, a permission prompt or a refused permission whose own lines can
-refuse fails unless it ends in a catch of the mod's own through `neverThrows` or in the declared
-pass. Some hooks are still owed one, because open pull requests were rewriting their files when the
-rule was written. They are listed inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`), an
-exemption Dan signs off: every run prints the ones it excused, and
+the hook did before. `tools/check-mod-guard-catch.sh` now holds these events too: a hook before a
+tool call (`classic.PreToolUse`, where a deny or an ask refuses), at a submitted message
+(`classic.UserPromptSubmit`), a turn's end, a subagent's end, a permission prompt or a refused
+permission whose own lines can refuse fails unless it ends in a catch of the mod's own through
+`neverThrows` or in the declared pass. Some hooks are still owed one, because open pull requests
+were rewriting their files when the rule was written. They are listed inside the check
+(`CATCH_OWED` in `tools/lib/ts_source.py`), an exemption Dan signs off: every run prints the ones
+it excused, and
 `python3 -I tools/lib/ts_source.py owed-list` prints them all. An entry whose hook gets a catch
 fails the check until it is taken off, and the check's suite holds the list to the entries it was
 written with, so the list can only shrink (#3655). The whole

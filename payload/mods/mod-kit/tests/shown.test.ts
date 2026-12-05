@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
-import { MAX_QUESTION, MAX_QUESTION_ROWS, MAX_SPARE_ROWS, QUESTION_COLUMNS, askFault, rowsAt, shownFault, unindented, unseenIn } from '../hooks/shown.ts'
+import { MAX_QUESTION, MAX_QUESTION_ROWS, MAX_SPARE_ROWS, QUESTION_COLUMNS, askFault, columnsIn, rowsAt, shownFault, unindented, unseenIn } from '../hooks/shown.ts'
 
 // Text a person approves in a picker (#3321): the one check every guard that records a picker's
 // answer runs its call through, moved here from the lesson picker (#3295), whose own suite still
@@ -69,6 +69,31 @@ test('a tall question is refused: a run of blank lines, and more rows than the l
   expect(shownFault(`${lines}\nOne more.`)).toBe(`it takes ${MAX_QUESTION_ROWS + 1} rows in a window ${QUESTION_COLUMNS} columns wide, and text is asked only up to ${MAX_QUESTION_ROWS} rows, so that no part of it is far above the answers`)
   expect(rowsAt('x'.repeat(QUESTION_COLUMNS))).toBe(1)
   expect(rowsAt('x'.repeat(QUESTION_COLUMNS + 1))).toBe(2)
+})
+
+test('a rule of box drawing as wide as the window is one row, as the terminal draws it, and any other character past ASCII still counts two columns', () => {
+  const box = (code: number) => String.fromCodePoint(code)
+  expect(rowsAt(box(0x2500).repeat(QUESTION_COLUMNS))).toBe(1)
+  expect(rowsAt(box(0x2500).repeat(QUESTION_COLUMNS + 1))).toBe(2)
+  // Both ends of the box drawing block, and the characters either side of it.
+  expect(rowsAt(box(0x257f).repeat(QUESTION_COLUMNS))).toBe(1)
+  expect(rowsAt(box(0x24ff).repeat(QUESTION_COLUMNS))).toBe(2)
+  expect(rowsAt(box(0x2580).repeat(QUESTION_COLUMNS))).toBe(2)
+  expect(rowsAt(box(0x4e2d).repeat(QUESTION_COLUMNS / 2 + 1))).toBe(2)
+  const lines = Array.from({ length: MAX_QUESTION_ROWS }, (_, k) => (k % 2 ? box(0x2500).repeat(QUESTION_COLUMNS) : `Line ${k + 1}.`)).join('\n')
+  expect(shownFault(lines)).toBeUndefined()
+})
+
+test('the columns a text takes on one row are counted by the widths its rows are counted with', () => {
+  const box = (code: number) => String.fromCodePoint(code)
+  expect(columnsIn('')).toBe(0)
+  expect(columnsIn('Risk  low')).toBe(9)
+  expect(columnsIn(`a${box(0x2500)}${box(0x4e2d)}\t`)).toBe(1 + 1 + 2 + 8)
+  for (const s of ['x'.repeat(QUESTION_COLUMNS), box(0x2500).repeat(QUESTION_COLUMNS), box(0x4e2d).repeat(QUESTION_COLUMNS / 2)]) {
+    expect(columnsIn(s)).toBe(QUESTION_COLUMNS)
+    expect(rowsAt(s)).toBe(1)
+    expect(rowsAt(`${s}x`)).toBe(2)
+  }
 })
 
 test('every text of a call is judged, in whatever field: the question, a field beside it, an answer, a field of the call', () => {

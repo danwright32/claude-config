@@ -2461,10 +2461,12 @@ test('a settings hook decision on a call the guard lets through is passed on unc
   expect(w.edits).toEqual(['/repo/notes.txt'])
 })
 
-// #4383: whose call this is. The session registry names this session by `selfId`, and a registry
-// module that has not finished starting answers null there while this session's own record still
-// reads open. Claude Code itself gives the id of the session a call belongs to, a subagent's call
-// its parent's, so the guard asks both, and a record under either id is this session's own.
+// #4383: whose call this is. The session registry names this session by `selfId`. A registry
+// loaded from before #4476, which a session that reloads each mod alone can still be running,
+// answers null there from a module that has not finished starting, while this session's own record
+// still reads open; the tests below that answer null stand in for that registry. Claude Code itself
+// gives the id of the session a call belongs to, a subagent's call its parent's, so the guard asks
+// both, and a record under either id is this session's own.
 const SKILL = '/repo/tests/test-skill.sh'
 const subEdit = (path: string, id: string) => ({ tool: 'Edit', file_path: path, old_string: 'a', new_string: 'b', tool_use_id: id, agentId: 'agent-1' }) as never
 const noId = { fails: 'the session id could not be read' }
