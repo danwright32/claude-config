@@ -12,10 +12,11 @@
 // pull request, and only where the guard's own store holds a live pass for a job under a bigger
 // pick in the repository the command runs in. Any other merge is passed on with no lookup ahead
 // of it. For a held job GitHub is asked once, with its own time limit: no result, a short or
-// unjudged result Dan has not answered, his choice to keep going, and a file the pull request
-// deletes whose exact path the picked version did not list each hold the merge. A lookup that
-// fails, a command that cannot be read and the guard's own failure pass the merge and say so to
-// Dan.
+// unjudged result Dan has not answered, his choice of Keep building until it meets it, and a file
+// the pull request deletes whose exact path the picked version did not list each hold the merge. A
+// result that waits on Dan holds it too where its question cannot be read or worded. A lookup that
+// fails and a command that cannot be read pass the merge and say so to Dan, and so does a failure
+// of the guard's own anywhere else.
 //
 // Once a merge has returned unrefused, the size of its pull request is written to the events file
 // beside the size the picked version stated, for every job with an offer on record, a released one
@@ -121,7 +122,6 @@ export type Result = {
 
 const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 const CHOSE = /^[a-z][a-z-]{0,30}$/
-const two = (n: number) => String(n).padStart(2, '0')
 
 // A day is Dan's own: the calendar day where this Mac is.
 const dayParts = (day: unknown): [number, number, number] | undefined => {
@@ -431,7 +431,7 @@ export const resultParts = (r: Result, step: Step, opening: Opening, askedWhat: 
   const what = `${opening.name} ${state} and short of its promise`
   const answers = decideAnswers(r.shipped, askedWhat)
   if (judgedDay !== undefined) return { header: 'Result', about: { kind: 'happened', what, day: judgedDay }, facts: [`You judged it partly or not met on ${judgedDay}.`], question: 'What now?', step, answers }
-  return { header: 'Result', about: { kind: 'happened', what, day: opening.day }, facts: [opening.fact, ...figures(r)], question: 'What now?', answers }
+  return { header: 'Result', about: { kind: 'happened', what, day: opening.day }, facts: [opening.fact, ...figures(r)], question: 'What now?', step, answers }
 }
 
 // What a list calls a result's question.
@@ -936,13 +936,14 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
   })
   if ('said' in keeping) return unkept(keeping, AGAIN)
   // The record beside the result this one replaces goes in a step of its own, once this one is
-  // stored, so its failure is never said as the result's. A judge step writes its own record
-  // there, and no other result has one. Where the removal fails nothing more is written: the
-  // record is read as a judge step only for a result the guard could not judge, and it goes with
-  // the next result of this offer, or with this one when the store lets go of it.
+  // stored, so its failure is never said as the result's. It goes whatever this result's verdict:
+  // a judgment Dan gave there was of the result replaced, and a judge step of this one writes a
+  // record of its own once its question is kept. Where the removal fails nothing more is written
+  // here: a judge step of this result writes over the record, and otherwise it goes with the next
+  // result of this offer, or with this one when the store lets go of it.
   let left: string | undefined
   const besideVersion = keeping.value.beside
-  if (besideVersion !== undefined && r.verdict !== 'unjudged') {
+  if (besideVersion !== undefined) {
     const clearing = await step($, 'remove the record kept beside the result this one replaces', 'this result is recorded and that record is still in the store', async () => {
       if (!(await storeRemove($, resultAskedKey(offer), besideVersion))) throw new Error('another write got there first')
     })
@@ -1530,7 +1531,7 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
           // The record beside it holds what Dan typed at its questions, and goes with it.
           await step($, `remove the record kept beside the result of offer ${r.offer}`, 'it stays in the store, read by nothing', async () => {
             const beside = await storeRead($, resultAskedKey(r.offer))
-            if (beside.value !== undefined && beside.value !== null) await storeRemove($, resultAskedKey(r.offer), beside.version)
+            if (beside.value !== undefined && beside.value !== null && !(await storeRemove($, resultAskedKey(r.offer), beside.version))) throw new Error('another write got there first')
           })
           continue
         }

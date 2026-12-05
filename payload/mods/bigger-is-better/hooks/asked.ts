@@ -38,7 +38,8 @@ export const NOT_SHOWN = 'words that could not be shown'
 const ANSWERS_MIN = 2
 const ANSWERS_MAX = 4
 const FACTS_MAX = 8
-const TYPED_MAX = 3
+/** How many typed entries a question holds, the newest last. */
+export const TYPED_MAX = 3
 // The dialog's chip over the question.
 const HEADER_MAX = 12
 const CHOSE = /^[a-z][a-z-]{0,30}$/
@@ -356,6 +357,8 @@ type Laid = { text: string; rows: Rows; order: Answer[]; fits: boolean }
  */
 export type Rows = { lead: number; sentence: number; facts: number; factsWhole: number; recommendation: number; total: number; hidden: number }
 
+// The most rows of facts a text that fits can hold: the window's own and the rows that may be above it.
+const FACT_ROWS_MOST = WINDOW_ROWS + ROWS_ABOVE_QUESTION
 // The line a recommendation not yet given will take, so the rows it needs are kept free.
 const RESERVED = { label: 'x', why: 'x' }
 const RESERVED_LINES = 3
@@ -373,12 +376,14 @@ const laid = (a: Asked): Laid => {
     recommended === undefined || a.recommend === undefined ? undefined : { label: recommended.label, why: cutTo(before, a.recommend.why, '', ASKED_ROWS.recommendation).join(' ').slice(before.length) }
   const drawn = (facts: readonly Fact[]) => questionText({ lead, sentence: sentence.join('\n'), facts: [...opening, ...facts], recommend: recommend ?? RESERVED })
   const hiddenAt = (text: string) => pickerRows(pickerFrom(a.header, text, order, a.recommend?.chose)).hidden
-  // A row of facts is given back until every row of the text is in the window.
+  // A row of facts is given back until every row of the text is in the window. The facts drawn
+  // take the rows they are given, so no text holding more of them than FACT_ROWS_MOST fits, and
+  // the first try is at that many however long a fact is.
   const factsWhole = whole.reduce((n, f) => n + f.length, 0)
   let facts: Fact[] = []
   let text = ''
   let fits = false
-  for (let budget = factsWhole; ; budget--) {
+  for (let budget = Math.min(factsWhole, FACT_ROWS_MOST); ; budget--) {
     facts = factsIn(whole, budget)
     text = drawn(facts)
     fits = hiddenAt(text) <= ROWS_ABOVE_QUESTION && text.length <= MAX_QUESTION

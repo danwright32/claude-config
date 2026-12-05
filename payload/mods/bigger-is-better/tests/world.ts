@@ -94,6 +94,28 @@ export const KIT_SCOPE_LIVE = { plugins: [kit, scope, live] }
 export const HOME = `${'/Users'}/dan`
 export const DIR = `${HOME}/.claude-bigger-is-better`
 export const T0 = Date.UTC(2026, 11, 2, 15, 0, 0)
+/** The day T0 falls on where these tests can be measured, which is the day they name outright. */
+export const T0_DAY = '2026-12-02'
+/**
+ * Why the days these tests assert cannot be measured on a machine, from the day its own time zone
+ * gives T0, or undefined where they can. The guard reads a day in the zone of the Mac it runs on,
+ * and a test's engine has no process to set a zone on and passes no TZ from the command that
+ * started it, so the zone here is the machine's, whatever a test does.
+ */
+export const zoneUnmeasured = (dayHere: string): string | undefined =>
+  dayHere === T0_DAY
+    ? undefined
+    : `UNMEASURED, and no fault of the guard: these tests name the days they expect outright, for a machine whose own time zone puts their clock's start (${new Date(T0).toISOString()}) on ${T0_DAY}. This machine's zone puts it on ${dayHere}, and a test cannot set the zone, so each day they assert would read a day off. They were measured in US Eastern time.`
+/**
+ * Called once, before its tests, by a test file that names a day the guard read off the clock: on a
+ * machine where those days cannot be measured the file fails here, saying so, in place of each such
+ * test failing on a day that is one off.
+ */
+export const daysMeasured = (): void => {
+  // Read through Intl, another route than the guard's own reading of a day.
+  const unmeasured = zoneUnmeasured(new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(T0)))
+  if (unmeasured !== undefined) throw new Error(unmeasured)
+}
 export const OFFER_TOOL = 'mcp__bigger-is-better__offer'
 /** The Claude Code a world says it is unless a test says another: one whose store answers with versions. */
 export const RELEASE = '2.1.335'

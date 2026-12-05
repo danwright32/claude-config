@@ -9,7 +9,9 @@ import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, resultParts, r
 import { tally } from '../hooks/review.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, daysMeasured, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+
+daysMeasured()
 
 const RESULT = 'mcp__bigger-is-better__result'
 const CLAIM = 'mcp__bigger-is-better__claim'
@@ -697,6 +699,42 @@ test('a record beside the replaced result that another write changed first is le
   expect(w.store['resultAsked:o1']).toEqual(theirs)
   expect(kept(w)).toMatchObject([{ verdict: 'short', question: 't2' }])
   expect(w.kept('owed:').map(o => o.id)).toEqual(['t2'])
+})
+
+test('a result the guard cannot judge that replaces one Dan judged partly or no, and whose own question could not be kept, is asked at its judge step at the next merge and never at the decide step of the result it replaced', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, WORDS_ONLY)
+  w.tctl.prs['34'] = pr()
+  const judge = await recommended($, said(await result($, WORDY)), 'not-met', 'One load showed a wait.')
+  await chose($, w, judge, 'Partly or no, ask me what next (Recommended)')
+  expect(w.kept('resultAsked:')[0]).toMatchObject({ judge: { answer: { chose: 'not-met' } } })
+  // The store keeps the new result and refuses the write after it, which is its question's.
+  w.tctl.writeFailsAt = 2
+  const r = await result($, { ...WORDY, measured: 'the report opened in under a second on each of 30 loads' }, 't5')
+  expect(r.deny).toBeUndefined()
+  expect(r.result).toContain('the result is recorded and its question is not asked yet')
+  expect(kept(w)).toMatchObject([{ verdict: 'unjudged', measured: { text: 'the report opened in under a second on each of 30 loads' } }])
+  expect(kept(w)[0]?.question).toBeUndefined()
+  const open = () => w.kept('owed:').filter(o => o.answer === undefined)
+  expect(open()).toEqual([])
+  // His judgment was of the result this one replaced, so its record goes with that result.
+  expect(w.kept('resultAsked:')).toEqual([])
+  const held = await merge($, w)
+  expect(held.deny).toContain('The guard could not judge its result against what was promised, and Dan has not answered.')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['unjudged-unanswered'] })
+  expect(open().map(o => (o.parts as { step?: string }).step)).toEqual(['judge'])
+  expect((w.kept('resultAsked:')[0] as { judge?: { answer?: unknown } }).judge?.answer).toBeUndefined()
+  expect(kept(w)[0]?.question).toBeUndefined()
+})
+
+test('the one question of a result short by its number is its decide step: in its parts, in the line written when the session recommends, and in the line of his answer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  const call = await recommended($, said(await result($, FORTY)), 'ship')
+  expect(w.kept('owed:')[0]).toMatchObject({ id: 't1', parts: { step: 'decide' } })
+  expect(of(w.events(), 'owed-recommended').at(-1)).toMatchObject({ owed: 't1', step: 'decide' })
+  await chose($, w, call, 'Ship it as it is (Recommended)')
+  expect(of(w.decisions(), 'owed-answered').map(l => [l.step, l.chose])).toEqual([['decide', 'ship']])
 })
 
 test('an after-ship result is kept with its day, asks nothing, and its merge is not held', KIT, async ($, on) => {
@@ -1431,6 +1469,25 @@ test('a settled result is removed once it is KEEP_DAYS old and no pass names its
   // The met one of a job whose pass still stands is kept: the list of merges with no result reads it.
   expect(kept(w).map(r => r.offer).sort()).toEqual(['o1', 'o7', 'o8'])
   expect(of(w.events(), 'result-removed').map(e => [e.offer, e.verdict, e.keepDays])).toEqual([['o5', 'met', KEEP_DAYS], ['o6', 'short', KEEP_DAYS]])
+})
+
+test('a record beside a removed result that another write changed first is said to stay in the store, and is never passed over as removed', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.store['result:o5'] = {
+    v: 1, offer: 'o5', subject: `${APP}@7-old-report`, main: APP, shown: '7-old-report in app', at: iso(T0), session: 's1', headless: false,
+    kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', promised: { text: 'the report loads in 2 seconds', number: 2, unit: 'seconds', direction: 'lower' },
+    label: 'measured', verdict: 'short', shipped: false, basis: 'timed over 20 loads', measured: { text: 'it loads in 2.6 seconds', number: 2.6 }, question: 'q5', answer: { at: iso(T0), chose: 'ship' },
+  }
+  const beside = { v: 1, offer: 'o5', about: { kind: 'happened', what: 'The bigger version for 7-old-report in app', day: '2026-12-02' }, typed: [{ at: iso(T0), day: '2026-12-02', words: 'was the cache cold', step: 'decide' }] }
+  const theirs = { ...beside, typed: [...beside.typed, { at: iso(T0 + HOUR), day: '2026-12-02', words: 'and on which copy', step: 'decide' }] }
+  w.store['resultAsked:o5'] = beside
+  w.tctl.raceAtDelete = { key: 'resultAsked:o5', value: theirs }
+  await w.clock.advance(KEEP_DAYS * DAY + HOUR)
+  await again($, w, 's2')
+  expect(kept(w)).toEqual([])
+  expect(of(w.events(), 'result-removed').map(e => e.offer)).toEqual(['o5'])
+  expect(w.store['resultAsked:o5']).toEqual(theirs)
+  expect(w.logs).toContain(`${FAILED}remove the record kept beside the result of offer o5 (another write got there first), so it stays in the store, read by nothing; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`)
 })
 
 // ---- Results beside an urgent patch whose checkout has no GitHub remote ----

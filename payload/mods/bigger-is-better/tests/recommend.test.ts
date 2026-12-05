@@ -3,7 +3,9 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { CUT_MARK, asked, askedPicker, dialogText, type Parts } from '../hooks/asked.ts'
 import { RECOMMEND_TOOL, callFor, readOwed } from '../hooks/owed.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
-import { APP, KIT, ask, onBranch, said, start, treeWorld, type R, type T$ } from './world.ts'
+import { APP, KIT, ask, daysMeasured, onBranch, said, start, treeWorld, type R, type T$ } from './world.ts'
+
+daysMeasured()
 
 // The recommend tool and the two refusals that send a session to it: a question built from parts is
 // asked only with the session's recommendation on it, and after Dan typed only with a reply to his
@@ -164,6 +166,35 @@ test('R6: of the words Dan typed the newest three entries are kept, each cut to 
   expect(kept[2]?.words?.endsWith(CUT_MARK)).toBe(true)
   expect(kept[2]?.words?.length).toBeLessThan(typed[3]?.length ?? 0)
   expect(kept.map(t => t.wording)).toEqual([2, 3, 4])
+})
+
+test('R6: words Dan typed are cut on a whole character, so one of two code units at the cut is kept whole and never as its first half', KIT, async ($, on) => {
+  const w = await seeded($, on)
+  const first = handedBy(await recommend($, GIVEN))
+  // A character outside the basic plane, two UTF-16 code units, as the last one kept.
+  const WIDE = '\u{1D400}'
+  w.ctl.answer = `${'a'.repeat(299)}${WIDE} and more words after it`
+  expect((await ask($, first)).deny).toBeUndefined()
+  const words = partsOf(w.store['owed:r4']).typed[0]?.words ?? ''
+  expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(words)).toBe(false)
+  expect(words === `${'a'.repeat(299)}${WIDE}${CUT_MARK}`).toBe(true)
+})
+
+test('a call whose source names no question is told how each waiting question is asked: by the input under it, or by a recommendation first where the line under it asks for one', KIT, async ($, on) => {
+  const w = await seeded($, on)
+  const unknown = { questions: [askedPicker(partsOf(BARE))], metadata: { source: 'bigger-is-better-owed:r9' } }
+  const OR_FIRST = 'Where the line under one asks for your recommendation first, give that, then ask with the input it hands back.'
+  const bare = await ask($, unknown)
+  expect(bare.deny).toContain('This source names no question the bigger is better guard owes Dan. What waits here, each asked by calling AskUserQuestion with exactly the input on the line under it.')
+  expect(bare.deny).toContain(`${OR_FIRST}\n1. `)
+  expect(bare.deny).toContain('It is not asked yet: it needs your recommendation first.')
+  // Once it holds a recommendation the line under it is the input itself, and nothing more is said.
+  const input = handedBy(await recommend($, GIVEN))
+  const ready = await ask($, unknown)
+  expect(ready.deny).toContain('each asked by calling AskUserQuestion with exactly the input on the line under it:\n1. ')
+  expect(ready.deny).not.toContain(OR_FIRST)
+  expect(ready.deny).toContain(JSON.stringify(input))
+  expect(w.asked).toEqual([])
 })
 
 test('R11: a recommendation is not replaced while the question is asked and unanswered at it, and is replaced before it was asked', KIT, async ($, on) => {

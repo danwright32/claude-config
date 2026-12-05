@@ -10192,7 +10192,12 @@ and `tests/asked.test.ts` draw each sample from its parts and compare it to the 
   take one row each, cut with a mark; the sentence is cut with a mark past two rows). Nothing of
   the question may scroll off the top: in a window 24 rows tall the dialog hides its own four
   rows first, so the question text gets 16 rows with two answers and 15 with three, and
-  `asked()` refuses parts that would take more. Counted by the code's own `pickerRows` in
+  `asked()` refuses parts that would take more. A fact is never refused for its length: the
+  facts are cut to the rows the window leaves, and the first cut tried is at the most rows a
+  window can hold, so the work of drawing does not grow with how long a fact is (for one of
+  200,000 characters the picker is measured about once a row of that window at most, counted in
+  `tests/asked.test.ts`).
+  Counted by the code's own `pickerRows` in
   `tests/asked.test.ts`: the longest judge step, asked again after he typed, takes 16 rows with
   "Promised" and "Measured" at two rows each (seven rows between them on a first asking), and
   the longest decide step asked again takes 10. This replaces the first part's rule that the
@@ -10219,8 +10224,9 @@ and `tests/asked.test.ts` draw each sample from its parts and compare it to the 
   was open is recorded nowhere, and the session is handed the question as it now stands.
 - **Typed words** (R6, R7; Dan, 2026-12-04, for these pickers: "These ten pickers only
   (Recommended)", every other picker keeping #1145's rule). Typing is never a choice. His words
-  are kept with the question in the mod's store, the newest three entries, each cut at 300 code
-  units with a mark, and the next asking opens with the newest and the reply to it. Once he
+  are kept with the question in the mod's store, the newest three entries, each cut at 300
+  whole characters with a mark, and the next asking opens with the newest and the reply to it.
+  Once he
   answers, the entries are copied to the record beside the result, which outlasts the question.
   They are written to no record file: the decisions line for typing (`owed-typed`) says only
   which question and which step, the answered line counts the entries, the night note and the
@@ -10242,7 +10248,10 @@ and `tests/asked.test.ts` draw each sample from its parts and compare it to the 
 - **Where the judge step lives.** Its question's id is kept only in the record beside the
   result (`resultAsked:<offer>`), with his answer to it, and never on the result: the result's
   own `question` field is read by code that copies any answer of it onto the result as final.
-  Only the decide step's id goes on the result. The record beside a result is removed with it.
+  Only the decide step's id goes on the result. The record beside a result is removed with it,
+  and when a new result for the same offer replaces it, whatever the new one's verdict: a
+  judgment he gave was of the result replaced, so it is never carried on as one of the new
+  result, whose own judge step writes a record of its own once its question is kept.
 - **A question already waiting is converted in place** (R9). A result question stored whole
   under format 2 is rewritten as one built from parts, under the same id, by one write over the
   version it was read at, at a session start, at a merge and before the dialog opens. For a

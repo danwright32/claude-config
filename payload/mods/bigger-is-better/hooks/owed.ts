@@ -19,15 +19,19 @@
 // Scope modes and is it live are read where they are loaded. Neither loaded reads as Dan home and
 // awake and the patch not yet live, which is the reading that asks him.
 //
-// Another feature of the guard asks Dan a question of its own through `owe`: it hands over the
-// words and the answers, and the question is kept, listed, held for, asked and answered here as the
-// two above are. Such a question is written under its own format and is due from the start.
+// Another feature of the guard asks Dan a question of its own here, due from the start, and it is
+// kept, listed, held for, asked and answered as the two above are. Through `owe` it hands over the
+// words and the answers. Through `oweAsked` it hands over the parts of a question, which
+// hooks/asked.ts reads and draws: such a question is asked only once the session has given its
+// recommendation through the `recommend` tool, and after Dan typed at it only with a reply to his
+// words, which are kept with it. Each of the two is written under its own format, and `converted`
+// rewrites a question kept as words and answers as one built from parts, in place.
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterOwed } from '../types/index.d.ts'
 import { GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
-import { CUT_MARK, asked, askedPicker, dialogText, labelShown, recordText, sessionCuts, type Asked, type Parts, type Typed } from './asked.ts'
+import { CUT_MARK, TYPED_MAX, asked, askedPicker, dialogText, labelShown, recordText, sessionCuts, type Asked, type Parts, type Typed } from './asked.ts'
 import { BIGGER_IS_BETTER_OWED_SOURCE, biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { handedUrgent, type Handed } from './handed.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
@@ -757,7 +761,7 @@ export async function converted($: EngineInterface, id: string, called: string, 
   if (next === undefined) return undefined
   const back = (await owedAt($, id)).owed
   if (back?.parts === undefined) throw new Error('the store did not keep it')
-  await event($, 'owed-converted', { owed: id, from: 2, to: ASKED_FORMAT })
+  await event($, 'owed-converted', { owed: id, from: WORDED_FORMAT, to: ASKED_FORMAT })
   return back
 }
 
@@ -1447,17 +1451,21 @@ type AskInput = { questions?: unknown; answers?: unknown; metadata?: { source?: 
 type AskResult = { answers?: Record<string, unknown>; questions?: { question?: unknown }[]; afkTimeoutMs?: unknown }
 // ---- The session's recommendation, and what Dan types in place of choosing ----
 
-/** The local day of a time, as YYYY-MM-DD. */
+/** The calendar day of a time in this Mac's own time zone, as YYYY-MM-DD: the day Dan's clock shows. */
 export const dayOf = (ms: number): string => {
   const d = new Date(ms)
   const two = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
 }
 
-// How much of one typed entry the store keeps, in UTF-16 code units, before the cut mark.
+// How much of one typed entry the store keeps, in whole characters, before the cut mark.
 const TYPED_KEPT = 300
-// How many typed entries a question keeps, the newest last.
-const TYPED_ENTRIES = 3
+// What Dan typed as the store keeps it: whole, or its first TYPED_KEPT characters and the cut mark.
+// Counted in characters, so one of two UTF-16 code units is never cut in half.
+const typedCut = (flat: string): string => {
+  const chars = Array.from(flat)
+  return chars.length > TYPED_KEPT ? `${chars.slice(0, TYPED_KEPT).join('')}${CUT_MARK}` : flat
+}
 
 const oneLine = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && !/[\r\n]/.test(v)
 const answersSaid = (p: Asked): string => p.answers.map(a => `"${a.chose}" for ${a.label}`).join(', ')
@@ -1561,9 +1569,9 @@ async function typedKept($: EngineInterface, ready: Ready, typed: string): Promi
   const flat = typed.replace(/\s+/g, ' ').trim()
   const kept = await step($, `keep what Dan typed at the question on ${id}`, 'his words are not kept', async () => {
     const now = await $.clock.now()
-    const entry: Typed = { at: iso(now), day: dayOf(now), words: flat.length > TYPED_KEPT ? `${flat.slice(0, TYPED_KEPT)}${CUT_MARK}` : flat }
+    const entry: Typed = { at: iso(now), day: dayOf(now), words: typedCut(flat) }
     const next = await changedOwed($, id, was =>
-      was.parts === undefined || was.answer !== undefined ? undefined : { ...was, parts: { ...was.parts, typed: [...was.parts.typed, { ...entry, wording: was.parts.wording }].slice(-TYPED_ENTRIES) } },
+      was.parts === undefined || was.answer !== undefined ? undefined : { ...was, parts: { ...was.parts, typed: [...was.parts.typed, { ...entry, wording: was.parts.wording }].slice(-TYPED_MAX) } },
     )
     if (next === undefined) return undefined
     const back = (await owedAt($, id)).owed
@@ -1606,7 +1614,9 @@ async function readied($: EngineInterface, e: Record<string, unknown>, id: strin
     const session = await $.session.id()
     const here = await mainAt($, await $.session.cwd())
     const open = (await allOwed($)).owed.filter(o => o.answer === undefined && (o.session === session || o.main === here))
-    const waits = open.length ? `What waits here, each asked by calling AskUserQuestion with exactly the input on the line under it:\n${callsFor(open, await $.clock.now())}` : 'No question waits on Dan in this repository.'
+    const listed = open.slice(0, LISTED_MAX)
+    const how = 'What waits here, each asked by calling AskUserQuestion with exactly the input on the line under it'
+    const waits = open.length ? `${how}${listed.some(o => wants(o) !== undefined) ? `. ${OR_RECOMMEND}` : ':'}\n${callsFor(open, await $.clock.now())}` : 'No question waits on Dan in this repository.'
     return { why: 'unknown', deny: `This source names no question ${GUARD} owes Dan. ${waits}` }
   }
   if (held.answer !== undefined) return { why: 'already-answered', deny: `The question on ${id} was already answered: Dan chose ${labelOf(held, held.answer.chose)}. It is not asked again.` }
@@ -1770,7 +1780,11 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
 
 const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId === 'string' ? x.agentId : null)
 
-/** The owed feature: the urgent and release tools, the hook that asks Dan a question the guard owes him, and the turn end held for one. */
+/**
+ * The owed feature: the urgent, release and recommend tools, the hook that asks Dan a question the
+ * guard owes him and holds one built from parts until it carries the session's recommendation, and
+ * the turn end held for one.
+ */
 export const owed = (on: On, tool: OffersTool) => {
   tool({ name: 'urgent', description: URGENT_DESCRIPTION, inputSchema: URGENT_SCHEMA })
   // A headless session has it too: nobody at the prompt is one of the three reasons for a release.

@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ASKED_ROWS, CUT_MARK, NOT_SHOWN, RECOMMENDED_MARK, asked, askedPicker, dialogText, labelShown, recordText, rowsOf, sessionCuts, type Asked, type Parts } from '../hooks/asked.ts'
 import { QUESTION_COLUMNS, askFault, columnsIn, rowsAt } from '../hooks/mod-kit/shown.ts'
-import { ROWS_ABOVE_QUESTION, pickerRows } from '../hooks/offer.ts'
+import { ROWS_ABOVE_QUESTION, WINDOW_ROWS, pickerRows } from '../hooks/offer.ts'
 import { RULE } from '../hooks/table.ts'
 import settled from './bigger-is-better-results.fixture.ts'
 
@@ -123,6 +123,41 @@ test('R8: a first asking leaves Promised and Measured seven rows on the longest 
   expect(lines.filter(l => /^\(\d more facts cut\)$/.test(l)).length).toBe(1)
   expect(pickerRows(askedPicker(many)).hidden).toBeLessThanOrEqual(ROWS_ABOVE_QUESTION)
   expect(askFault({ questions: [askedPicker(many)] })).toBeUndefined()
+})
+
+test('a fact two hundred thousand characters long is drawn cut with a mark after no more measurings of the picker than the window has rows to give back, and stays whole in the record', () => {
+  const long = `Promised: ${prose(200_000)}`
+  const a = made({ ...SHORT, facts: [DAY_LINE, long, 'Measured: 40 files.'] })
+  const first = a.answers[0]
+  if (first === undefined) throw new Error('the question has no answer')
+  // One read of an answer's label is one measuring of the whole picker, and a count past the
+  // ceiling ends the test at once, so a drawing that grows with the fact fails here and never hangs.
+  const CEILING = 1_000
+  let measured = 0
+  const watched: Asked = {
+    ...a,
+    answers: [
+      {
+        ...first,
+        get label() {
+          measured += 1
+          if (measured > CEILING) throw new Error(`the picker was measured more than ${CEILING} times to draw one question`)
+          return first.label
+        },
+      },
+      ...a.answers.slice(1),
+    ],
+  }
+  const rows = rowsOf(watched)
+  expect(measured).toBeLessThanOrEqual(WINDOW_ROWS + ROWS_ABOVE_QUESTION + 2)
+  expect(rows.factsWhole).toBeGreaterThan(2_000)
+  expect(rows.hidden).toBeLessThanOrEqual(ROWS_ABOVE_QUESTION)
+  const drawn = dialogText(a).split('\n')
+  expect(drawn.filter(l => l.startsWith('Promised')).length).toBe(1)
+  expect(drawn.filter(l => l.endsWith(CUT_MARK)).length).toBe(1)
+  expect(drawn).toContain('Measured        40 files.')
+  // Compared as a yes or no, so a failure does not print the whole fact.
+  expect(recordText(a).split('\n')[2] === long).toBe(true)
 })
 
 test('the seven questions of the settled design are drawn from parts to the character', () => {
