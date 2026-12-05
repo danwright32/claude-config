@@ -3,16 +3,22 @@
 # each suite (claude-config#4432).
 #
 # On the personal MacBook the receive's suite was stopped at its 1800 second limit on every run
-# from 2026-11-09, and the record it left, `.hook-tests`, held 50 lines of the runner's own source:
-# bash's notice for each killed lane quotes the whole lane, about 25 lines, and the record kept only
-# the last 50 lines of output. The per suite exit statuses and times were in the runner's work
-# folder, which it removes when it is stopped, so a stopped run said nothing about any suite.
+# from 2026-11-09 to 2026-12-04 but one, near 2026-11-21, and the record it left, `.hook-tests`,
+# held 50 lines of the runner's own source on 2026-12-04: bash's notice for each killed lane quotes
+# the whole lane, about 25 lines, and the record kept only the last 50 lines of output. The per
+# suite exit statuses and times were in the runner's work folder, which it removes when it is
+# stopped, so a stopped run said nothing about any suite.
 #
 # This suite holds:
 #   1. A stopped run leaves each finished suite's exit status and seconds on disk, and nothing for
 #      a suite that did not finish.
 #   2. `.hook-tests` names every suite the run found: what each finished one said and its seconds,
-#      and that the others did not finish, and none of the runner's source.
+#      and that the others did not finish.
+#   3. The deadline counts from when the runner holds the full suite slot, never from the start of
+#      its wait for it.
+#   4. A run that reaches its report gives each suite the runner's own verdict in the record.
+#   5. Bash's notices for killed lanes, which quote the runner's source, never reach the record of
+#      a stopped run, and the runner's own lines do.
 #
 # Everything runs as a fixture home: CLAUDE_HOME and SYNC_REPO are throwaways in WORK, and the REAL
 # runner and its library are installed by the pull. The pull's deadline is judged on a clock that
@@ -64,6 +70,15 @@ H="$WORK/home"; mkdir -p "$H/hooks"; echo '{"hooks":{}}' > "$H/settings.json"
 R="$WORK/repo"; mkdir -p "$R/payload/hooks"
 T="$WORK/t"; mkdir -p "$T"
 RES="$R/.hook-tests-suites"
+# This checkout's own results folder, every file and its checksum, or that there is none.
+rs_own_results(){
+  if [ -d "$HERE/../.hook-tests-suites" ]; then
+    find "$HERE/../.hook-tests-suites" -type f -exec cksum {} + 2>/dev/null | sort
+  else
+    echo absent
+  fi
+}
+OWN_BEFORE="$(rs_own_results)"
 cp "$PAY/run-all-tests.sh" "$R/payload/hooks/run-all-tests.sh"
 cp -R "$PAY/lib" "$R/payload/hooks/lib"
 
@@ -135,6 +150,8 @@ check "and what each said, beside them" \
   "grep -q 'b fails on purpose' '$RES/hooks%2Ftest-rs-b.sh.out'" "$(ls -la "$RES" 2>&1)"
 check "and no result at all for the suite that did not finish" \
   "[ ! -e '$RES/hooks%2Ftest-rs-c.sh.rc' ]" "$(ls -la "$RES" 2>&1)"
+check "(fixture) each of the three suites ran once" \
+  "[ \"\$(sort '$T/runs' | tr '\n' ' ')\" = 'a b c ' ]" "$(cat "$T/runs" 2>&1)"
 
 # ---- 2. the record names every suite, and holds none of the runner's source ----
 check ".hook-tests names the suite that passed, with its exit status and seconds" \
@@ -148,8 +165,8 @@ check ".hook-tests names the suite that was still running when the run was stopp
 # A stand in builder's run holds the slot. The runner's slot wait moves the shared clock on 120
 # seconds a look and the holder ends once ten minutes have passed on it; the pull's own reads move
 # it 120 seconds once suite c has started. Every number here is set by this suite, not measured.
-# Before #4432 those ten minutes of queueing came out of the pull's 1800 seconds; now the suite has
-# the whole 1800 after the slot.
+# The suite's start and the clock at the stop are compared, so ten minutes spent in the queue show
+# as a run of less than the whole deadline.
 SLOT="$WORK/slot"
 printf '%s\n' 1000000 > "$T/now"; rm -f "$T/c-started"
 cat > "$T/clock-move" <<CLK
@@ -215,6 +232,18 @@ check "the record gives the runner's own verdict for each suite, with its second
    && grep -qE '^suite	test-rs-b\\.sh	FAIL	[0-9]+s\$' <<< \"\$rec4\" \
    && grep -qE '^suite	test-rs-c\\.sh	ok	[0-9]+s\$' <<< \"\$rec4\"" "$rec4"
 
+# ---- 4b. results an earlier run left that cannot be removed are never read as this run's ----
+# A directory named like an exit status cannot be removed by the runner's rm -f, so it stays.
+mkdir -p "$RES/hooks%2Ftest-rs-gone.sh.rc"
+arrive four-b
+out4b="$(rs_pull SYNC_TEST_SUITE_CLOCK="$T/still-clock")"
+rec4b="$(cat "$R/.hook-tests" 2>/dev/null)"
+check "a run whose results folder could not be emptied lists no suite in the record from it, and says why" \
+  "grep -q '^outcome=failed' '$R/.hook-tests' && ! grep -q '^suite	' <<< \"\$rec4b\" \
+   && grep -q 'could not be removed' <<< \"\$rec4b\"" "$out4b
+$rec4b"
+rmdir "$RES/hooks%2Ftest-rs-gone.sh.rc"
+
 # ---- 5. bash's notices for killed lanes never fill the record ----
 # A stand in runner prints what the real one printed when it was stopped on 2026-12-04: its own
 # lines, then for each lane killed under it bash's notice, which quotes the lane's whole source,
@@ -256,8 +285,10 @@ check "and it keeps the runner's own lines" \
   "grep -q '^run-all-tests progress: 1 of 3 suite(s) finished' <<< \"\$rec5\"" "$rec5"
 
 # ---- where the writes landed (L322) ----
-check "every result this suite caused is inside the fixture clone" \
-  "[ -d '$RES' ] && [ ! -e '$HERE/../.hook-tests-suites' ]"
+# This checkout's own folder may hold a real receive's results when it is a sync clone, so the
+# check is that this suite left it exactly as it found it.
+check "every result this suite caused is inside the fixture clone, and this checkout's own results are as they were" \
+  "[ -d '$RES' ] && [ \"\$(rs_own_results)\" = \"\$OWN_BEFORE\" ]" "$(rs_own_results)"
 
 echo ""
 echo "PASS=$pass FAIL=$fail"

@@ -11355,7 +11355,7 @@ record_hook_suite_result(){   # $1 = outcome  $2 = exit status  $3 = a file of o
     # print a notice quoting the whole lane, about 25 lines of the runner's source, and two of them
     # filled all 50 lines (#4432). What the suites said is in the lines above and in the results.
     if [ -n "${3:-}" ] && [ -f "$3" ]; then
-      if [ "$1" = incomplete ]; then grep -E '^run-all-tests( progress)?: ' "$3" 2>/dev/null | tail -20 >> "$tmp"
+      if [ "$1" = incomplete ]; then { grep -E '^run-all-tests( progress)?: ' "$3" 2>/dev/null || true; } | tail -20 >> "$tmp"
       else tail -50 "$3" >> "$tmp"; fi
     fi
     if mv "$tmp" "$HOOK_TESTS_FILE" 2>/dev/null; then
@@ -11400,7 +11400,7 @@ hook_suite_results_table(){   # $1 = the runner's output -> the lines, or nothin
         printf "suite\t%s\tdid not finish\t-\n", $2
       }
     }
-  ' "${1:-/dev/null}" "$list" 2>/dev/null
+  ' "${1:-/dev/null}" "$list" 2>/dev/null || true
 }
 
 # The lock every write of the record is made under (HOOK_RECORD_LOCK), held only for the moment a
@@ -12203,12 +12203,10 @@ hook_suite_verdict(){   # prints the clause to fold into the closing line, or no
   # started this cannot stretch the wait without end.
   #
   # The deadline itself starts once the runner holds the slot, which it says by writing
-  # HOOK_TESTS_BEGUN_FILE (claude-config#4432). Counted from the start instead, the slot's queue
-  # came out of the suite's own time: 288 installed suites take about 2,300 seconds of wall on four
-  # lanes on the personal MacBook, so a run that first waited for the slot had no chance of
-  # finishing. One pull may now take the wait and the whole deadline on top, which holds the slot
-  # and no lock. Until the runner says it began, the deadline counts from the start as it always
-  # did, so a runner that never says so (one from before #4432, a stand in) is still bounded.
+  # HOOK_TESTS_BEGUN_FILE (claude-config#4432), so the slot's queue never comes out of the suite's
+  # own time (DESIGN.md has the measured run times). One pull may take the wait and the whole
+  # deadline on top, which holds the slot and no lock. Until the runner says it began, the deadline
+  # counts from the start, so a runner that never says so (an older one, a stand in) is bounded.
   local slot_wait="" slot_said=""
   if [ "$limit" -gt 0 ]; then
     slot_wait=$(( limit / 2 ))
@@ -12261,9 +12259,10 @@ hook_suite_verdict(){   # prints the clause to fold into the closing line, or no
     sleep "$SYNC_POLL_INTERVAL"
   done
   # What every suite said, from the results the runner kept as each ended, for the record. Only
-  # when this run began its suites: a run that never did (a slot wait, a stand in) kept nothing of
-  # its own, and the folder would describe an earlier run.
-  [ -e "$begun_file" ] && HOOK_SUITE_TABLE="$(hook_suite_results_table "$out")"
+  # when the runner says it began this run's results: a run that never began (a slot wait, a stand
+  # in), or whose folder could not be emptied, kept nothing of its own there, and the folder would
+  # describe an earlier run.
+  if grep -qx 'results=kept' "$begun_file" 2>/dev/null; then HOOK_SUITE_TABLE="$(hook_suite_results_table "$out")"; fi
   rm -f "$begun_file" 2>/dev/null
   # THE MOMENT THE END WAS NOTICED, for the suite's #205 check only (claude-config#1084). Timing the
   # whole pull measured the pull's own work as well, which a loaded runner inflates by hundreds of

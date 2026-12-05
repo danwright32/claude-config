@@ -79,7 +79,9 @@
 #   HOOK_TESTS_RESULTS        a folder where each suite's output, seconds and exit status are kept
 #                             the moment it ends, which outlives a stop (claude-sync's receive, #4432)
 #   HOOK_TESTS_BEGUN_FILE     a file written once the run holds the full suite slot, which the
-#                             receive starts its deadline from (#4432). Neither reaches a suite.
+#                             receive starts its deadline from (#4432), holding results=kept or
+#                             results=none for whether that folder holds this run's results.
+#                             Neither reaches a suite.
 #   HOOK_TESTS_SLOT_SAY_EVERY, HOOK_TESTS_SLOT_POLL   how often a wait says it is still waiting (60)
 #                             and looks (2); HOOK_TESTS_SLOT_NOW, HOOK_TESTS_SLOT_SLEEP, seams for tests
 #   CI                        "true" makes a suite refused its lock a FAIL rather than NOT RUN (#1083)
@@ -694,6 +696,13 @@ results_begin(){
     return 0
   fi
   find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.out' -o -name '*.sec' -o -name '*.load' -o -name '*.rc' -o -name '.keeping.*' -o -name suites \) -exec rm -f {} + 2>/dev/null
+  # Checked rather than trusted: a result an earlier run left would read as this run's.
+  _rb_left="$(find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.rc' -o -name suites \) 2>/dev/null | sed -n 1p)"
+  if [ -n "$_rb_left" ]; then
+    echo "run-all-tests: an earlier run's results in $RESULTS could not be removed ($_rb_left), so none of this run's are kept there and a stopped run will say nothing about any suite." >&2
+    RESULTS=""
+    return 0
+  fi
   _rb_tmp="$RESULTS/.keeping.suites.$$"
   : > "$_rb_tmp" 2>/dev/null || { echo "run-all-tests: could not write in $RESULTS, so no suite's result is kept as it ends." >&2; RESULTS=""; return 0; }
   for _rb_s in ${suites[@]+"${suites[@]}"}; do
@@ -1456,7 +1465,12 @@ fi
 # Only once the slot is held, so a second whole run queued behind this one never empties the
 # results of the run ahead of it.
 results_begin
-[ -z "$BEGUN_FILE" ] || : > "$BEGUN_FILE" 2>/dev/null || echo "run-all-tests: could not write $BEGUN_FILE, so the run that started this one cannot tell when the suites began." >&2
+# It says whether this run's results are kept, so the caller never reads a folder this run could
+# not empty as this run's.
+if [ -n "$BEGUN_FILE" ]; then
+  if [ -n "$RESULTS" ]; then _bg_said="results=kept"; else _bg_said="results=none"; fi
+  printf '%s\n' "$_bg_said" > "$BEGUN_FILE" 2>/dev/null || echo "run-all-tests: could not write $BEGUN_FILE, so the run that started this one cannot tell when the suites began." >&2
+fi
 if [ "$ran" -gt 0 ]; then
   # The share each suite may take. Worked out HERE, because it depends on how many suites there
   # actually are: naming one directory holding one suite gives that suite the whole machine, which
