@@ -37,7 +37,9 @@ const armedRef = { plugin: 'handoff', key: 'armed' } as const
 // Only a new start offers a handoff (#4330), and a new start is a session id this Mac has not
 // started before: a compaction, a resume and a reload of the mod keep the id, while /clear and a fork
 // start a new one. Each id is kept in $.store, which outlives the process, so a resume in a new
-// process is still known, for STARTED_KEEP_MS: a resume older than that offers again. Ids past it are
+// process is still known, for STARTED_KEEP_MS: a resume older than that offers again. The id is kept
+// before the offer runs, so an offer that fails is said in the transcript and never tried again in
+// this session; the handoff stays saved for the next new start. Ids past it are
 // swept at most once a day, in the background.
 const DAY_MS = 24 * 60 * 60_000
 const STARTED_KEEP_MS = 14 * DAY_MS
@@ -287,7 +289,12 @@ export const register: Register = on => {
         required: ['title', 'prompt'],
       },
     })
-    const fresh = await isNewStart($)
+    // A start that cannot be told new offers nothing, the side that cannot put another session's
+    // handoff in front of this one, and says so; the session's start itself always goes on.
+    const fresh = await isNewStart($).catch(err => {
+      if (e.isInteractive) $.ui.log(`A saved handoff was not offered: whether this session is newly started could not be read (${message(err)}).`)
+      return false
+    })
     // A session with no one at the prompt has no band: it reads nothing and offers nothing.
     if (e.isInteractive && fresh) {
       $.clock.after(0, () =>

@@ -128,11 +128,14 @@ const issue = (state: string, updated: string, extra: object = {}) => ({ exitCod
 // and Claude Code's own band.
 const world = (
   on: On,
-  init: { files?: Record<string, string>; stored?: Record<string, unknown>; gh?: Gh; root?: string; submit?: () => void; mvFailsTo?: string; noHome?: boolean; noRepo?: boolean; session?: string; slash?: string[]; holdFails?: string; releaseFails?: string } = {},
+  init: { files?: Record<string, string>; stored?: Record<string, unknown>; storeFails?: string; gh?: Gh; root?: string; submit?: () => void; mvFailsTo?: string; noHome?: boolean; noRepo?: boolean; session?: string; slash?: string[]; holdFails?: string; releaseFails?: string } = {},
 ) => {
   // The mod's $.store, which outlives the process on this Mac.
   const stored: Record<string, unknown> = { ...init.stored }
-  on('store.get', ($, e) => ({ value: stored[e.key] }) as never)
+  on('store.get', ($, e) => {
+    if (init.storeFails) throw new Error(init.storeFails)
+    return { value: stored[e.key] } as never
+  })
   on('store.set', ($, e) => {
     stored[e.key] = e.value
     return { value: undefined } as never
@@ -475,6 +478,19 @@ test('a start under a new session id offers what is saved', withKit, async ($, o
   await start($, w.clock)
   const ui = await mount($)
   expect((await lines(ui))[0]).toBe('Handoff saved 3h ago: Continue milestone 18 design rounds')
+  await ui.unmount()
+})
+
+test('a start that cannot be told new offers nothing, says why, and the session still starts', withKit, async ($, on) => {
+  const w = world(on, { files: { [LINE_B]: line('sess-b') }, storeFails: 'the store is locked', gh: { ...M18, 'repos/x/repo/issues/615': issue('open', 'a') } })
+  const r = await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
+  await w.clock.settle()
+  expect(r).toEqual({ cwd: '/repo' })
+  expect(w.commands).toEqual(['handoff'])
+  const ui = await mount($)
+  expect(await lines(ui)).toEqual(['engine band'])
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toMatch(/^A saved handoff was not offered: whether this session is newly started could not be read \(\S.*\)\.$/)
   await ui.unmount()
 })
 
