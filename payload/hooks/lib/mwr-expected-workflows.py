@@ -236,12 +236,15 @@ def judge(wf, base, files, disabled):
 
 
 def main():
+    sys.stdout.reconfigure(errors="replace")
     base, folder = sys.argv[1], sys.argv[2]
-    with open(os.path.join(folder, "files.txt"), encoding="utf-8") as f:
+    # Strict: a name with its bytes replaced could miss a paths filter and skip a workflow that
+    # runs. A refusal here stops the merge helper, which is the safe outcome.
+    with open(os.path.join(folder, "files.txt"), encoding="utf-8", errors="strict") as f:
         files = [x for x in f.read().split("\n") if x]
-    with open(os.path.join(folder, "disabled.json"), encoding="utf-8") as f:
+    with open(os.path.join(folder, "disabled.json"), encoding="utf-8", errors="strict") as f:
         disabled = json.load(f)
-    with open(os.path.join(folder, "workflows.tsv"), encoding="utf-8") as f:
+    with open(os.path.join(folder, "workflows.tsv"), encoding="utf-8", errors="strict") as f:
         listed_files = [x.split("\t", 1) for x in f.read().split("\n") if x]
     for n, path in listed_files:
         with open(os.path.join(folder, "wf" + n), encoding="utf-8", errors="replace") as f:

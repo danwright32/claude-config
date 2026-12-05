@@ -1284,6 +1284,14 @@ check_eq "#4317 reader: a workflow not on pull requests says nothing" "" \
 check_eq "#4317 reader: triggers it cannot read, naming pull_request, are waited for and said so" \
   "run	.github/workflows/w.yml	w	its triggers could not be read here, so it is waited for as if it runs" \
   "$(exr main $'name: w\non: {pull_request: {paths: [a]}}\n' 'a')"
+# A changed file name that is not UTF-8 could miss a paths filter once its bytes were replaced, and
+# skip a workflow that runs, so the reader refuses it and the helper stops on that refusal.
+exr_bad="$(mktemp -d "$WORKDIR/exr.XXXXXX")"
+printf 'name: w\non:\n  pull_request:\n    paths: [src/**]\n' > "$exr_bad/wf1"
+printf '1\t.github/workflows/w.yml\n' > "$exr_bad/workflows.tsv"
+printf 'src/caf\351.ts\n' > "$exr_bad/files.txt"; printf '{}' > "$exr_bad/disabled.json"
+python3 "$DIR/lib/mwr-expected-workflows.py" main "$exr_bad" >/dev/null 2>&1; exr_rc=$?
+check_eq "#4317 reader: a changed file name that is not UTF-8 is refused, never judged" "1" "$exr_rc"
 
 # =================================================================================================
 # 10. The changelog record gate is asked too (claude-config#1178). Nine Slate pull requests merged
