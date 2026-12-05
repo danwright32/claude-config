@@ -136,10 +136,10 @@ check "#3927 and the load window" "a deliberate load window is running" "$out"
 # =================================================================================================
 reset
 mkdir -p "$HOOK_TESTS_SLOT_DIR/full-run"
-printf 'pr /Users/someone/repo/.claude/worktrees/feat\npid 1\nstart %s\njoined 900\norder 2\n' "$LIVE_START" > "$HOOK_TESTS_SLOT_DIR/full-run/7"
+printf 'pr /repos/widget/.claude/worktrees/feat\npid 1\nstart %s\njoined 900\norder 2\n' "$LIVE_START" > "$HOOK_TESTS_SLOT_DIR/full-run/7"
 out="$(hold 1000)"
 check_eq "#3927 a full suite slot holder alone leaves the Mac free" "FREE" "$(first "$out")"
-check "#3927 with a line naming the holder" "this Mac's full suite slot is held by pid 1, a full run in /Users/someone/repo/.claude/worktrees/feat" "$out"
+check "#3927 with a line naming the holder" "this Mac's full suite slot is held by pid 1, a full run in /repos/widget/.claude/worktrees/feat" "$out"
 check "#3927 exiting 0" "exit 0" "$out"
 printf 'pr /elsewhere\npid %s\nstart Thu Jan  1 00:00:00 1970\njoined 900\norder 2\n' "$DEAD" > "$HOOK_TESTS_SLOT_DIR/full-run/7"
 check_not "#3927 a slot ticket whose run has gone names nobody" "full suite slot is held" "$(hold 1000)"
@@ -153,7 +153,7 @@ mkdir -p "$LOAD_WINDOW_DIR"
 printf 'start\tw1\t1000\t1180\t4242\t24\t12\tx\n' > "$LOAD_WINDOW_DIR/windows.tsv"
 chmod 000 "$LOAD_WINDOW_DIR/windows.tsv"
 if [ -r "$LOAD_WINDOW_DIR/windows.tsv" ]; then
-  echo "UNMEASURED: this shell reads a file with no permissions (run as root?), so the unreadable record case is not measured"
+  echo "SUITE-PART-UNMEASURED the unreadable load window record case: this shell reads a file with no permissions (run as root?)"
 else
   out="$(hold 2000)"
   check "#3927 a load window record that cannot be read holds the Mac" "HOLD could not read" "$(first "$out")"
@@ -163,7 +163,7 @@ fi
 reset
 mkdir -p "$MWR_PHASE_DIR"; chmod 000 "$MWR_PHASE_DIR"
 if [ -r "$MWR_PHASE_DIR" ]; then
-  echo "UNMEASURED: this shell reads a folder with no permissions, so the unreadable folder case is not measured"
+  echo "SUITE-PART-UNMEASURED the unreadable merge phase folder case: this shell reads a folder with no permissions (run as root?)"
 else
   out="$(hold 1000)"
   check "#3927 a merge phase folder that cannot be read holds the Mac" "HOLD could not read" "$(first "$out")"

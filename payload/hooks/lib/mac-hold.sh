@@ -35,18 +35,23 @@
 # epoch seconds, for its tests (L524); unset, the real clock.
 set -u
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+here="${BASH_SOURCE[0]%/*}"; [ "$here" != "${BASH_SOURCE[0]}" ] || here=.; here="$(cd "${here:-/}" && pwd)"
 unread=""; holds=""; notes=""
 add_unread(){ unread="${unread:+$unread; }$1"; }
 add_hold(){ holds="${holds:+$holds; }$1"; }
+unloaded(){
+  printf 'HOLD could not read what holds this Mac: %s, which this reader needs, did not load, so this Mac is taken as held.\n' "$here/$1"
+  exit 2
+}
 
-for lib in merge-turn.sh merge-phase.sh load-window.sh full-run-slot.sh; do
-  # shellcheck source=/dev/null
-  if ! . "$here/$lib" 2>/dev/null; then
-    printf 'HOLD could not read what holds this Mac: %s, which this reader needs, did not load, so this Mac is taken as held.\n' "$here/$lib"
-    exit 2
-  fi
-done
+# shellcheck source=merge-turn.sh
+. "$here/merge-turn.sh" 2>/dev/null || unloaded merge-turn.sh
+# shellcheck source=merge-phase.sh
+. "$here/merge-phase.sh" 2>/dev/null || unloaded merge-phase.sh
+# shellcheck source=load-window.sh
+. "$here/load-window.sh" 2>/dev/null || unloaded load-window.sh
+# shellcheck source=full-run-slot.sh
+. "$here/full-run-slot.sh" 2>/dev/null || unloaded full-run-slot.sh
 
 now="${MAC_HOLD_NOW:-$(date +%s)}"
 case "$now" in

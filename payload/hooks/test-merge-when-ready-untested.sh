@@ -595,11 +595,15 @@ check_eq "#3312 before its work could finish" "0" "$(count runner-woke woke)"
 # they end, however they end. A step at each of the helper's sleeps copies the record it finds; one
 # at the merge counts what is left by then.
 . "$DIR/lib/hang-wait.sh"
-hold_seen='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | head -n 1)"; [ -z "$f" ] || cp "$f" "$ST/hold-seen"'
+hold_seen='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; [ -z "$f" ] || cp "$f" "$ST/hold-seen"'
 suites_left(){ grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | wc -l | tr -d ' '; }
 field(){ awk -v k="$1" '$1 == k { sub(/^[^ ]* /, ""); print; exit }' "$ST/hold-seen" 2>/dev/null; }
 # The reader's first line, on the suite's clock, with no load window or full run slot of this Mac's.
-ut_hold(){ MAC_HOLD_NOW="$(cat "$ST/clock")" LOAD_WINDOW_DIR="$WORKDIR/ut-load-window" HOOK_TESTS_SLOT_DIR="$WORKDIR/ut-slot" bash "$DIR/lib/mac-hold.sh" 2>&1 | head -n 1; }
+ut_hold(){
+  local o
+  o="$(MAC_HOLD_NOW="$(cat "$ST/clock")" LOAD_WINDOW_DIR="$WORKDIR/ut-load-window" HOOK_TESTS_SLOT_DIR="$WORKDIR/ut-slot" bash "$DIR/lib/mac-hold.sh" 2>&1)"
+  printf '%s\n' "${o%%$'\n'*}"
+}
 ut_state; printf slow > "$ST/runner-mode"
 printf '%s\n' "$hold_seen" "$hold_seen" "$hold_seen" > "$ST/on-sleep"
 printf '%s\n' 'grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | wc -l | tr -d " " > "$ST/hold-at-merge"' > "$ST/on-merge"
@@ -624,7 +628,7 @@ out="$(MWR_UNTESTED_MAX_SECONDS=60 ut_run 7 --squash)"; rc=$?
 check_eq "#3927 suites stopped at their bound leave no suites record" "0" "$(suites_left)"
 
 # Stopped by a signal while the suites run: the exit trap stops them and removes the record.
-stop_step='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | head -n 1)"; if [ -n "$f" ]; then cp "$f" "$ST/hold-seen"; : > "$ST/on-sleep"; kill -TERM "$helper_pid"; fi'
+stop_step='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; if [ -n "$f" ]; then cp "$f" "$ST/hold-seen"; : > "$ST/on-sleep"; kill -TERM "$helper_pid"; fi'
 ut_state; printf sleep > "$ST/runner-mode"
 printf '%s\n' "$stop_step" "$stop_step" "$stop_step" > "$ST/on-sleep"
 out="$(MWR_UNTESTED_MAX_SECONDS=1000000 ut_run 7 --squash)"; rc=$?
@@ -637,7 +641,7 @@ check_eq "#3927 with the suites it started" "gone" "$alive"
 
 # Killed outright, the helper runs no trap and its suites run on: the record names their own live
 # process, so the reader holds the Mac while they run and frees it once they end.
-kill_step='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | head -n 1)"; if [ -n "$f" ]; then cp "$f" "$ST/hold-seen"; : > "$ST/on-sleep"; kill -KILL "$helper_pid"; fi'
+kill_step='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; if [ -n "$f" ]; then cp "$f" "$ST/hold-seen"; : > "$ST/on-sleep"; kill -KILL "$helper_pid"; fi'
 ut_state; printf sleep > "$ST/runner-mode"
 printf '%s\n' "$kill_step" "$kill_step" "$kill_step" > "$ST/on-sleep"
 out="$(MWR_UNTESTED_MAX_SECONDS=1000000 ut_run 7 --squash)"; rc=$?
