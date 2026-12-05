@@ -830,9 +830,23 @@ const readGoal = async ($: EngineInterface, seat: Seat): Promise<GoalRead> => {
   if (!seat.transcript)
     return { unread: seat.transcriptUnread ? `its transcript could not be looked up: ${seat.transcriptUnread}` : 'its transcript was not found' }
   const transcript = seat.transcript
-  const g = await Promise.resolve()
-    .then(() => $.modkit.goal({ transcript }))
-    .catch(err => ({ state: 'unreadable' as const, why: msg(err) }))
+  const read = () =>
+    Promise.resolve()
+      .then(() => $.modkit.goal({ transcript }))
+      .then(
+        g => ({ g, threw: false }),
+        err => ({ g: { state: 'unreadable' as const, why: msg(err) }, threw: true }),
+      )
+  let r = await read()
+  // #4381: a read the reader answered as failed (most often one still running at its limit while the
+  // Mac is busy) is tried once more before Dan is asked. A reader that could not be called at all is
+  // not, since calling it again changes nothing.
+  if (r.g.state === 'unreadable' && !r.threw) {
+    const first = r.g.why
+    r = await read()
+    if (r.g.state === 'unreadable') return { unread: `the read of its transcript failed twice: ${r.g.why === first ? first : `first ${first}, then ${r.g.why}`}` }
+  }
+  const g = r.g
   if (g.state === 'unreadable') return { unread: `the read of its transcript failed: ${g.why}` }
   return g.state === 'set' ? { goal: g.condition } : { none: true }
 }
