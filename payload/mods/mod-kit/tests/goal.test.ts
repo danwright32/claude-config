@@ -87,7 +87,7 @@ describe('the goal a session has set, read from its transcript file', () => {
     const { asked, run } = runs({ exitCode: 0, stdout: `${SET('close #12')}\n${END}\n`, stderr: '' })
     expect(await goalAt(T, run)).toEqual({ state: 'set', condition: 'close #12' })
     expect(asked).toHaveLength(1)
-    const [{ argv }] = asked as [{ argv: string[] }]
+    const argv = asked[0]?.argv ?? []
     expect(argv.slice(0, 3)).toEqual(['perl', '-C0', '-e'])
     expect(argv.slice(4)).toEqual(['--', GOAL_MARK, T])
     expect(argv[3]).toContain('sysseek')
