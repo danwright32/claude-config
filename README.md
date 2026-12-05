@@ -14321,23 +14321,39 @@ that is not an absolute path is refused, never resolved): `decisions.jsonl`, nev
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
 Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
-`mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, the offer Dan
-picked a version on, or an exemption, and the mod draws the line he sees. The builder, whose
+`mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, one of five
+routes, and the mod draws the line he sees (#4331): `offer`, an offer Dan picked a version on;
+`released`, an offer this session released, only while the release tool's own test says he is
+away; `urgent`, a patch the urgent tool declared, the patch only and for one issue, which the
+first dispatch under it writes onto the patch's own question (format 5); `pairing`,
+a pairing `pairings.json` lists; or `exempt`, a small mechanical edit or notes only. Under a
+release nothing is dispatched or built once he is back or has answered its question, and under
+a pairing nothing once its entry is gone. A dispatch is stored as format 2, and one written
+under format 1 still reads. Each kind of pass has a route or is named as needing none
+(`predates-guard`), and a test fails on a kind with neither. The builder, whose
 worktree branch names no issue, makes one call first: the claim tool with the issue's number,
 which gives its branch a pass only under a dispatch its own main session recorded. With none it
-is told to stop and hand back both versions to the main session, and a subagent can put a pass
-on record no other way. A reviewer's throwaway branch is not judged, and is logged `not-judged`
-once a session: its shape is one constant in `hooks/agents.ts`, which the orchestrate skill's
-suite reads its brief against. Dispatch records `KEEP_DAYS` days old go at a session start.
+is told to stop and hand back both versions to the main session, with each route and when it
+fits, and a subagent can put a pass on record no other way. A claim under a release or an
+urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the agent's branch is judged
+at its merge as the main session's own: the deeper fix comes due when that branch merges, and a
+released job is sized against the version asked for. A reviewer's throwaway branch is not
+judged, and is logged `not-judged` once a session: its shape is one constant in
+`hooks/agents.ts`, which the orchestrate skill's suite reads its brief against. Dispatch
+records `KEEP_DAYS` days old go at a session start, and so do the records beside an agent's
+pass that old, once the pass is gone or has ended.
 Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
 session that this Claude Code is too old for it to judge changes and which release it needs.
 After that line a claim, cover or exempt call is refused in a few words that point back to it,
 and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
 The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
 that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
-session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
-rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it
-from the top: the chip and up to six rows of the question (the line of labels, then the start
+session. A record beside an agent's pass that does not read stays in the store and is said two
+ways: at every merge command, in one line per command, where the merge is judged; and once a
+session for each such record where a waiting urgent patch looks for its agent's branch.
+Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own rows
+are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it from
+the top: the chip and up to six rows of the question (the line of labels, then the start
 of the version asked for) are above the top edge, the dialog says how many lines are above, and
 the bigger version, the recommendation and the answers stay in view.
 Since #4195 the mod logs the shape of each Artifact call and never a value: at the permission
@@ -14349,15 +14365,17 @@ first writes the question it owes him to the store (`owed:<id>`) and reads it ba
 that record cannot be kept no pass is made. `mcp__bigger-is-better__urgent` takes `broken`, one
 sentence saying what is broken and for whom, and passes a patch at once. The deeper fix comes
 due when the mod sees the patch merge (its pass ended by a merge, or gh listing the branch's
-pull request as merged) or the is it live card says live, never on the session's word.
+pull request as merged, the branch an agent built it on included) or the is it live card says
+live, never on the session's word.
 `mcp__bigger-is-better__release` takes a stored offer's id and passes the version asked for
 only where nobody can answer: the session start said nobody is at the prompt, or scope modes
 says asleep or away (scope modes not loaded reads as home and awake). A release is a pass of
 kind `released` and a `released` line in `decisions.jsonl`, never a pick, and the offer stays
 pending. What is owed is listed to Dan at every session start in that repository until he
 answers, and noted for the morning report while he is asleep. A patch whose checkout has no
-GitHub remote is told to him once, then listed as one that never comes due by itself; any
-other failure to ask gh is said each time. A question that has come due
+GitHub remote is told to him once, then listed as one whose deeper fix comes due only from a
+merge the guard sees itself (the declaring checkout's, or the branch an agent built the patch
+on); any other failure to ask gh is said each time. A question that has come due
 also holds the turn's end, once per question in a chain of turn ends, where the start said
 somebody is at the prompt and scope modes says neither asleep nor away. The hold hands the
 session the question to ask under a `bigger-is-better-owed:<id>` source, in the mod's own
