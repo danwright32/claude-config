@@ -3614,6 +3614,21 @@ test('#4332: argumentUnreached reads a run handed no word as handing the script 
   expect(argumentUnreached({ ...reading, runs: [{}] }, [], () => false, () => true)).toBe('it hands another script its words')
 })
 
+// #4332 (Dan, 2026-12-04: "1.1 Fix in #4332"): inline code is a word of the script's own text, so the
+// shell writes what the script was handed into the code itself, with no word after it.
+test('#4332: argumentUnreached reads inline code handed no word as code that may hold what the script was handed', () => {
+  const INLINE = 'it runs inline code, which may hold what it was handed'
+  expect(commandWrites(`deno eval "Deno.writeTextFileSync('$like', '<main/>')"`, '/s', '/h').runs?.map(r => [r.what, r.args])).toEqual([['inline code deno runs', []]])
+  expect(unreached(`${BASE_2924}deno eval "Deno.writeTextFileSync('$like', '<main/>')"\n`)).toBe(INLINE)
+  expect(unreached(`${BASE_2924}deno eval 'console.log(1)'\n`)).toBe(INLINE)
+  expect(unreached(`${BASE_2924}deno eval 'console.log(1)' "$like"\n`)).toBe(INLINE)
+  // A tool of deno's with nothing after it holds no code of the script's, so it is still no route.
+  expect(unreached(`${BASE_2924}deno fmt\n`)).toBeUndefined()
+  const reading = { files: [], changes: [], unnamed: [] }
+  expect(argumentUnreached({ ...reading, runs: [{ what: 'inline code deno runs', args: [] }] }, [], () => false, () => true)).toBe(INLINE)
+  expect(argumentUnreached({ ...reading, runs: [{ what: 'a tool deno runs', args: [] }] }, [], () => false, () => true)).toBeUndefined()
+})
+
 // #3416: each file a shell script's own text hands a program the write reader does not know, by a
 // path the reader places, as the reader's rule for a command typed whole gives it (#3323). The list
 // of programs that only read applies in a script's text as it does on a command line, and so does

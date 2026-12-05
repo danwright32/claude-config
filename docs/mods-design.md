@@ -3805,6 +3805,11 @@ run handed none like any other tool's (Dan, 2026-12-04: "1.1 Fix in #4332"), and
 carries an example of each such flag, which tests/test-runners-listed.sh requires for every tool on
 that table.
 
+Inline code handed no word (`deno eval "Deno.writeTextFileSync('$1', ...)"`) hands a script's words
+on all the same (Dan, 2026-12-04: "1.1 Fix in #4332"): the code is a word of the script's own text,
+so the shell writes what the script was handed into the code itself. The design round guard reads a
+script holding such a run as one that may write what it is handed, and judges its arguments.
+
 **What this cannot catch**, said so it is never claimed (L460): a runner the reader handles by a
 rule that names it in no table or comparison the check scans; a program the reader does not know at
 all (read as one it does not know, #3323, which already hands on the words that spell a path); a

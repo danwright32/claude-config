@@ -7844,6 +7844,8 @@ test('#2924 control: a script that may write what it is handed, or that the guar
     program: `${MC_TEXT}python3 -c 'import sys; open(sys.argv[1], "w").write("x")' "$like"\n`,
     runs: `${MC_TEXT}bash "$HERE/other.sh" "$like"\n`,
     xargs: `${MC_TEXT}printf '%s' "$like" | xargs -I{} cp "$gh_err" {}\n`,
+    // Inline code the shell writes the argument into, with no word after it (#4332).
+    inlineCode: `${MC_TEXT}deno eval "Deno.writeTextFileSync('$like', '<main/>')"\n`,
     // A file sourced that is not there, or that itself writes the argument.
     unsourced: MC_TEXT.replace('source "$HERE/catch-all.sh"', 'source "$HERE/missing.sh"'),
     sourcedWrites: MC_TEXT.replace('source "$HERE/catch-all.sh"', 'source "$HERE/writes.sh"'),
