@@ -494,12 +494,14 @@ sim_sleep(){ (
   { [ -e "$SIM_DIR/stop" ] || [ -e "$SIM_DIR/$SIM_ME.quit" ]; } && { kill -TERM "$$"; exit 0; }
   c=""; read -r c < "$ST/clock"
   printf '%s' "$(( c + $1 ))" > "$SIM_DIR/$SIM_ME.tmp" && mv -f "$SIM_DIR/$SIM_ME.tmp" "$SIM_DIR/$SIM_ME.wake"
-  while [ -e "$SIM_DIR/$SIM_ME.wake" ]; do sleep 0.01; done
+  # Bounded by the hang ceiling, so a simulation that never wakes this run stops it rather than
+  # leaving it waiting past the suite (claude-config#4481).
+  hang_wait '[ ! -e "$SIM_DIR/$SIM_ME.wake" ]' 0.01 || { echo "run $SIM_ME was never woken from its mark" >> "$SIM_DIR/said"; kill -TERM "$$"; exit 1; }
   { [ -e "$SIM_DIR/stop" ] || [ -e "$SIM_DIR/$SIM_ME.quit" ]; } && { kill -TERM "$$"; exit 0; }
   exit 0
 ) }
-export -f sim_sleep
-export SIM_DIR
+export -f sim_sleep hang_wait
+export SIM_DIR HANG_S
 # Each run is given the defaults (a base look of 60s growing to 180s, four looks a minute: settings,
 # not measured), and a line budget the simulation never reaches, since its line stands still between
 # the two runs that leave it. The runs are this shell's children, kept in SIM_PIDS and reaped by

@@ -630,7 +630,8 @@ test("a held Bash command is named as a command that writes the file, and is sen
 
 // #3856: a brief may keep a hold on a command for the main session, and the decide tool takes a
 // decision only from the agent the call was held for, so the agent is told what to hand over.
-const HAND_BACK = ' If your brief does not let you decide a hold on a command, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (toolu_1) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.'
+// #4339: the hold is the agent's own by default, so it is told so before the exception.
+const HAND_BACK = ' This hold is not a refusal, and it is yours to decide unless your brief keeps holds on commands for the main session. If it does, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (toolu_1) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.'
 
 test("a subagent's held command ends with what to hand back to the main session when it may not decide, naming the call's id (#3856)", () => {
   for (const h of [SHELL, UNREAD, LISTED]) {

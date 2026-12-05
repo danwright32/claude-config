@@ -1900,7 +1900,10 @@ A phrase quoted as a word, inside backticks or double quotes closed on the same 
 at most, is a mention and is not judged (#2133). A phrase in Title Case run straight on from another
 capitalised word, outside a markdown heading, ends a proper name (a calendar event type, say) and is
 not judged either (#3019). `deferral-edit-check.sh` says the same thing at the
-moment the text is written.
+moment the text is written, except about a file nothing will ever push (#3987): one that sits in
+no git repository and outside the installed config the sync sends from (a top level file of
+`~/.claude`, or anything under a tree in `lib/synced-trees.sh`). A memory note or a draft in a
+plain folder is such a file. When it cannot tell, it speaks.
 
 </td><td>
 
@@ -3046,6 +3049,49 @@ command naming no merge leaves, as the filter would have had it leave. `pr-revie
 refuses a command naming one of its records while the filter is missing.
 `test-merge-script-route.sh` holds the cases, with a row for every merge gate the hooks block
 registers.
+
+The merge gates of one tool call read its script files once between them
+(claude-config#4337). Each gate is a process of its own, and each used to walk every command of
+every script the call runs. Now the first gate to ask claims the reading, walks, and leaves its
+answer as a record in `~/.claude/state/merge-readings`; the gates beside it wait for that record
+for as long as the claiming process lives and holds its claim, and until the waiting gate has
+itself run 20 seconds, which a row of the suite holds ten seconds under the shortest time a merge
+gate is registered with, and take it. The wait is counted on the waiting gate's own clock, as its
+time for reading GitHub is: it stands in for that gate's own walk of the same files, which is
+counted there too and takes at least as long. A gate whose wait ends with no record walks for
+itself, so no gate ever passes a command for the want of one. The folder
+is made for its owner alone (0700), and one that is a link, another user's, or open to anybody else
+is not used: every gate then reads alone, as before. A record is filed under a SHA-256 of the tool
+call's id, the reader's library folder and every program in it, the session's folder, the command,
+what the reader cut from the script files, and the bytes of each of those files, so a changed
+script, a changed reader, another folder and another tool call each get no record. It is bound to
+the one tool call because a walk also asks git about the checkout, which no hash of files covers: a
+record is never an answer for a later call, and one older than 120 seconds is not read. A record
+that is cut short, altered, a link, or filed under another key is no record. Each is written whole
+under another name and moved into place, and each write takes away what is older than ten minutes
+and all but the newest 256. A payload that names no tool call shares nothing.
+A gate takes only a record it can prove a gate wrote. Each record ends in an HMAC-SHA256 of
+itself, worked out with a 32 byte key kept beside the folder, in
+`~/.claude/state/merge-readings.key`, which `lib/judgement-cache.py`'s `signing_key` makes once for
+its owner alone (0600) and never replaces. A record that ends in anything else is no record, and
+with no usable key (missing, a link, open to anybody else, the wrong length, or the code that reads
+it gone) no record is taken or kept, so every gate reads alone. `lessons-merge-gate.sh`, which
+already refuses a session's writes to the record of Dan's lesson answers, refuses this folder and
+its key the same way: an Edit, Write, MultiEdit or NotebookEdit that lands in the folder or on the
+key, followed on disk through `..`, another case and links, and a Bash command that names either,
+a read as much as a write. That guard is a tripwire on what a call names and no sandbox: a path a
+script builds as it runs is not named, the Read tool passes through no hook, and a process outside
+Claude Code running as the same user reads the key freely. What the key changes is that planting a
+reading now takes reading the key first, where it took one write into the folder. A claim file is
+not signed, and one put there by hand can only make gates wait before they read for themselves.
+`lib/merge-reading-share.py` keeps the records and `test-merge-reading-share.sh` holds the cases.
+Measured on 2026-12-05, on one command that runs `test-scanners-before-push.sh` (3,084 lines) through
+the merge gates started together, five samples each with a load average between 9 and 21: a median
+of 76.3 processor seconds before and 13.8 after, and the last gate answering after 6.4 to 7.6
+seconds where the first used to answer after 11.2 to 12.6. Signing the records cost nothing that
+showed: measured on 2026-12-05 on the same command, five samples each of unsigned and signed
+records with a load average between 13 and 49, the medians were 13.99 and 13.98 processor seconds.
+The push gates read their scripts apart from this and are not changed.
 
 A push that lands another branch on the default branch is read as well (claude-config#3772): `git
 push origin HEAD:main` from a branch puts its commits on main as merging its pull request would,
@@ -4758,6 +4804,16 @@ One more gate holds a rule the briefs give every agent, for everyone:
   below), so a worktree placed on the rest of a line after a `#` the shell reads inside a word is
   judged, and a command naming a worktree add or move that holds a line the reader names is refused
   as one whose path could not be read.
+  The quoted arguments of an issue spool note (`bash ~/.claude/hooks/lib/issue-spool.sh note .
+  "<finding>" "<who>"`) are data, since the helper runs none of them, so a finding that quotes a
+  worktree command is no longer refused as one (#3952). Which calls these are is the shared reader's
+  `data_call_spans`, the one reading `check-wrapped-commands.sh` makes of the same call through
+  `data_set_aside`: only arguments quoted whole, only that script and subcommand, only as a pipeline
+  of the line itself, piped into nothing but grep, head, tail or cut. A `$` or a backtick inside the
+  note's double quotes, which the shell runs before the helper starts, a real worktree command
+  beside the note, a note piped into a shell, and any other script handed the same words are judged
+  as before. Beside an older shared reader that lacks `data_call_spans`, the gate judges every call
+  as it did before.
 
 And one holds the rule CLAUDE.md gives every worktree session about a stale base:
 
@@ -12682,7 +12738,12 @@ since #1158 a checkout or restore of a `.tsx` or `.jsx` file is judged by the li
 with `git cat-file blob` from where git puts the file back, by the same rule as an Edit and one run
 of changed lines at a time, so undoing an edit the guard let through passes; since #2704 a file a
 merge left unmerged, which has no copy in the index, is read from this branch's side of the merge
-and judged against that side rather than the conflict on disk; since #2777 one run first on its line
+and judged against that side rather than the conflict on disk, and since #3920 so is an Edit,
+MultiEdit or Write of a file holding a merge's conflict markers, a mod's `.ts` hook file included,
+with the mod's other hook files in conflict read from that side too, so a resolution that draws
+nothing new passes and one that brings in a look this branch lacks is still asked about, never
+during a rebase, and with the refusal saying why wherever that side cannot be read; since #2777
+one run first on its line
 is measured the same way, since nothing after it can change what it puts back, and since #2830 one
 chained, piped, backgrounded or paired with another is too, wherever every command before or beside
 it only reads (cat, grep, git status, git log) or is another restore of named paths; one git cannot

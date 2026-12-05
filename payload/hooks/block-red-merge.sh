@@ -118,7 +118,7 @@ command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 
 # Not a merge: stay out of the way.
-mt_is_pr_merge "$command" "$cwd" || exit 0
+mt_is_pr_merge "$command" "$cwd" "$payload" || exit 0
 
 deny() {
   jq -nc --arg reason "$1" '{
