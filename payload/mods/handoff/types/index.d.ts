@@ -1,5 +1,9 @@
-/** The handoff this session shows in the band, by the repository it belongs to and when it was saved. */
-export type HandoffShown = { key: string; savedAt: number }
+/**
+ * The handoff this session shows in the band: the folder key of the session that showed it, when it
+ * was saved, and the file it is saved in (absent on a band drawn before #4330, which showed the one
+ * per folder file).
+ */
+export type HandoffShown = { key: string; savedAt: number; file?: string }
 
 declare module 'claude-code' {
   interface PluginState {

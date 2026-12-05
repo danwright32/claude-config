@@ -22,10 +22,11 @@ import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-1.ts'
+import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-2.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
-import { DECISIONS, TooOld, event, failed, headlessOf, logged } from './records.ts'
+import { DECISIONS, TooOld, event, headlessOf, logged } from './records.ts'
+import { ran, step } from './step.ts'
 
 // ---- The bars ----
 
@@ -413,7 +414,7 @@ async function headOf($: EngineInterface, root: string, headAt: string | undefin
       // Asked of git again below: the checkout may have been made anew.
     }
   }
-  const r = await $.process.run(['git', '--no-optional-locks', '-C', root, 'rev-parse', '--git-path', 'HEAD'], { timeoutMs: GIT_MS })
+  const r = await ran($, ['git', '--no-optional-locks', '-C', root, 'rev-parse', '--git-path', 'HEAD'], { timeoutMs: GIT_MS })
   const said = r.stdout.trim()
   if (r.exitCode !== 0 || !said) throw new Error(`git could not say where ${root} keeps its HEAD: ${(r.stderr || r.stdout).trim().slice(0, 200) || `it exited ${r.exitCode}`}`)
   const at = tidy(said.startsWith('/') ? said : `${root}/${said}`)
@@ -602,28 +603,23 @@ type Written = { key: string; issue: number; subject: string; before?: Pass; ver
 // the key holds the cover's own pass, `absent` where it holds anything else, and `unread` where
 // the store could not say, which is said as a failure of its own. Never throws.
 async function unconfirmed($: EngineInterface, w: Written, own: (pass: Pass) => boolean, offer: string): Promise<number | 'absent' | 'unread'> {
-  try {
+  const s = await step($, `read whether the pass this cover wrote for issue #${w.issue} was kept`, `it may still stand under offer ${offer}`, async () => {
     const held = await heldAt($, w.key, w.subject)
-    return held.pass !== undefined && own(held.pass) ? held.version : 'absent'
-  } catch (err) {
-    await failed($, `read whether the pass this cover wrote for issue #${w.issue} was kept`, `it may still stand under offer ${offer}`, err)
-    return 'unread'
-  }
+    return held.pass !== undefined && own(held.pass) ? held.version : ('absent' as const)
+  })
+  return 'said' in s ? 'unread' : s.value
 }
 
 // Undoes one pass a cover wrote before a later one of its issues failed: the pass the issue had
 // before, live or ended, is put back over it, and the key is removed only where it had none. It
 // answers whether the issue is as it was before the cover. Never throws.
 async function unkeep($: EngineInterface, w: Written, version: number, offer: string): Promise<boolean> {
-  try {
+  const doing = w.before !== undefined ? `put back the pass issue #${w.issue} had before this cover` : `take back the pass this cover wrote for issue #${w.issue}`
+  const s = await step($, doing, `it may still stand under offer ${offer}`, async () => {
     const undone = w.before !== undefined ? await setAt($, w.key, w.before, version) : await deleteAt($, w.key, version)
     if (!undone) throw new Error('it had changed since this cover wrote it')
-    return true
-  } catch (err) {
-    const doing = w.before !== undefined ? `put back the pass issue #${w.issue} had before this cover` : `take back the pass this cover wrote for issue #${w.issue}`
-    await failed($, doing, `it may still stand under offer ${offer}`, err)
-    return false
-  }
+  })
+  return !('said' in s)
 }
 
 export type Found = { pass: Pass; key: string } | { none: 'no-pass' | 'pass-ended' }
@@ -694,13 +690,12 @@ export async function counted($: EngineInterface, found: { pass: Pass; key: stri
  */
 export async function endPasses($: EngineInterface, main: string, branch: string, issues: readonly number[], pr: number): Promise<string[]> {
   const ended: string[] = []
-  let subjects: string[] = []
-  try {
+  await step($, `end the passes of pull request ${pr} it saw merge`, 'those passes still pass', async () => {
     const session = await $.session.id()
-    subjects = [`${main}@${branch}`, ...issues.map(n => issueSubject(main, n))]
+    const subjects = [`${main}@${branch}`, ...issues.map(n => issueSubject(main, n))]
     const at = iso(await $.clock.now())
     for (const subject of subjects) {
-      try {
+      await step($, `end the pass of pull request ${pr} it saw merge`, 'that pass still passes', async () => {
         // A branch's pass is under its subject where it lasts, and under this session too where it does not.
         const keys = subject.startsWith('issue:') ? [await passKey(subject, true, session)] : [await passKey(subject, true, session), await passKey(subject, false, session)]
         for (const key of keys) {
@@ -709,13 +704,9 @@ export async function endPasses($: EngineInterface, main: string, branch: string
           ended.push(subject)
           await event($, 'pass-ended', { subject, why: 'merged', pr, pass: done.kind })
         }
-      } catch (err) {
-        await failed($, `end the pass of pull request ${pr} it saw merge`, 'that pass still passes', err)
-      }
+      })
     }
-  } catch (err) {
-    await failed($, `end the passes of pull request ${pr} it saw merge`, 'those passes still pass', err)
-  }
+  })
   return ended
 }
 
@@ -762,7 +753,7 @@ const lastTouched = (s: Stored): number => Math.max(Date.parse(s.at), Date.parse
  * with the stored copy. What cannot be read is left where it is and counted. Never throws.
  */
 export async function swept($: EngineInterface): Promise<void> {
-  try {
+  await step($, 'clear out its store', 'nothing more was removed, and the store grows until a later start clears it', async () => {
     const keys = (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX) || k.startsWith(OFFER_PREFIX))
     if (!keys.length) return
     const now = await $.clock.now()
@@ -826,18 +817,15 @@ export async function swept($: EngineInterface): Promise<void> {
         `${GUARD_SAID}'s store is filling: it holds ${mb(count.bytes)} MB of the 4 MB it can, and once it is full no new offer can be kept. What stays is a pass whose pull request the guard never saw merge; ending those by age waits on claude-config#4186.`,
       )
     }
-  } catch (err) {
-    await failed($, 'clear out its store', 'nothing more was removed, and the store grows until a later start clears it', err)
-  }
+  })
 }
 
 // ---- The tools ----
 
-// A tool's refusal where its pass could not be kept: the guard's own failure line, then what to
-// do about it. A Claude Code too old is not mended by sending the call again, so its line stands alone.
-async function unkept($: EngineInterface, doing: string, so: string, err: unknown, then: string): Promise<{ deny: string }> {
-  const said = await failed($, doing, so, err)
-  return { deny: err instanceof TooOld ? said : `${said} ${then}` }
+// A tool's refusal where what it reads or keeps could not be: the line the step said for the
+// failure, then what to do about it. A Claude Code too old is not mended by sending the call again, so its line stands alone.
+export function unkept(s: { said: string; err: unknown }, then: string): { deny: string } {
+  return { deny: s.err instanceof TooOld ? s.said : `${s.said} ${then}` }
 }
 
 export type Answer = { deny: string } | { result: string }
@@ -852,12 +840,9 @@ export async function refused($: EngineInterface, tool: string, why: string, den
 // `boundElsewhere` is for a caller that holds a live pass naming this offer, which binds his answer
 // whichever session he gave it in.
 export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
-  let s: Stored | undefined
-  try {
-    s = await storedOffer($, id)
-  } catch (err) {
-    return { deny: `${await failed($, `read offer ${id}`, 'nothing was recorded', err)} Send the ${tool} again, and if it fails again tell Dan.` }
-  }
+  const read = await step($, `read offer ${id}`, 'nothing was recorded', () => storedOffer($, id))
+  if ('said' in read) return { deny: `${read.said} Send the ${tool} again, and if it fails again tell Dan.` }
+  const s: Stored | undefined = read.value
   if (s === undefined) return refused($, tool, 'unknown-offer', `No offer is stored under ${id}. Make the offer with ${OFFER_TOOL} and ask Dan first.`, { offer: id })
   if (s.state === 'pending') return refused($, tool, 'unanswered', `Offer ${id} still waits on Dan's choice, so there is nothing to build under yet. Ask him with the call the offer tool handed over.`, { offer: id })
   if (s.state === 'declined' || s.picked === undefined)
@@ -870,12 +855,9 @@ export async function pickedHere($: EngineInterface, id: string, tool: string, b
 // The subject a tool's path stands in, or the answer that refuses it. A refusal is logged under
 // the tool's own name, and `called` is the word Dan reads for what the tool records.
 export async function placed($: EngineInterface, path: string, tool: string, called: string = tool): Promise<{ subject: Subject } | Answer> {
-  let subject: Subject | null
-  try {
-    subject = await subjectAt($, path)
-  } catch (err) {
-    return { deny: `${await failed($, `read which branch this ${called} is for`, 'nothing was recorded', err)} Send it again, and if it fails again tell Dan.` }
-  }
+  const read = await step($, `read which branch this ${called} is for`, 'nothing was recorded', () => subjectAt($, path))
+  if ('said' in read) return { deny: `${read.said} Send it again, and if it fails again tell Dan.` }
+  const subject: Subject | null = read.value
   if (subject === null) return refused($, tool, 'no-checkout', `${clip(path)} is in no git checkout. The guard judges only changes inside one, so there is nothing to record a pass for.`)
   return { subject }
 }
@@ -912,12 +894,9 @@ async function takeClaim($: EngineInterface, input: Record<string, unknown>, age
     picked: offer.picked,
   }
   const key = await passKey(subject.key, subject.lasting, session)
-  let kept: Awaited<ReturnType<typeof keepPass>>
-  try {
-    kept = await keepPass($, key, () => pass)
-  } catch (err) {
-    return unkept($, 'keep the pass for this claim', 'nothing was claimed', err, 'Send the claim again, and if it fails again tell Dan.')
-  }
+  const keptStep = await step($, 'keep the pass for this claim', 'nothing was claimed', () => keepPass($, key, () => pass))
+  if ('said' in keptStep) return unkept(keptStep, 'Send the claim again, and if it fails again tell Dan.')
+  const kept = keptStep.value
   if ('standing' in kept) return { deny: `${GUARD_SAID} could not replace the pass ${subject.shown} already has. Nothing was claimed.` }
   await $.ui.log(claimLine(stored, subject.shown, subject.lasting, now))
   await logged(
@@ -949,56 +928,60 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
   const session = await $.session.id()
   const headless = await headlessOf($)
   const written: Written[] = []
-  try {
-    for (const n of issues) {
-      const name = issueSubject(subject.main, n)
-      const key = await passKey(name, true, session)
-      const w: Written = { key, issue: n, subject: name }
-      const kept = await keepPass(
-        $,
-        key,
-        () => ({
-          v: PASS_FORMAT,
-          subject: name,
-          kind: 'claimed',
-          from: 'dan',
-          at: iso(now),
-          session,
-          headless,
-          agent: null,
-          lasting: true,
-          used: iso(now),
-          kindOfWork: stored.offer.kindOfWork,
-          whatItIsFor: stored.offer.whatItIsFor,
-          offer: id,
-          picked: offer.picked,
-        }),
-        held => {
-          // Listed before the write is sent: one the store keeps and cannot read back is still undone.
-          if (!written.includes(w)) written.push(w)
-          if (held.pass !== undefined) w.before = held.pass
-          else delete w.before
-        },
-      )
-      if ('kept' in kept) w.version = kept.version
-    }
-  } catch (err) {
-    const left: Required<Left> = { restored: [], unrestored: [], untaken: [], unread: [] }
-    const own = (pass: Pass) => pass.kind === 'claimed' && pass.offer === id && pass.session === session && pass.at === iso(now)
-    for (const w of written) {
-      const version = w.version ?? (await unconfirmed($, w, own, id))
-      if (version === 'absent') continue
-      if (version === 'unread') {
-        left.unread.push(w.issue)
-        continue
+  const left: Required<Left> = { restored: [], unrestored: [], untaken: [], unread: [] }
+  // A write that fails undoes the ones before it, and only then is the failure said, naming what was left.
+  const s = await step($, 'keep the passes for this cover', () => uncovered(id, left), async () => {
+    try {
+      for (const n of issues) {
+        const name = issueSubject(subject.main, n)
+        const key = await passKey(name, true, session)
+        const w: Written = { key, issue: n, subject: name }
+        const kept = await keepPass(
+          $,
+          key,
+          () => ({
+            v: PASS_FORMAT,
+            subject: name,
+            kind: 'claimed',
+            from: 'dan',
+            at: iso(now),
+            session,
+            headless,
+            agent: null,
+            lasting: true,
+            used: iso(now),
+            kindOfWork: stored.offer.kindOfWork,
+            whatItIsFor: stored.offer.whatItIsFor,
+            offer: id,
+            picked: offer.picked,
+          }),
+          held => {
+            // Listed before the write is sent: one the store keeps and cannot read back is still undone.
+            if (!written.includes(w)) written.push(w)
+            if (held.pass !== undefined) w.before = held.pass
+            else delete w.before
+          },
+        )
+        if ('kept' in kept) w.version = kept.version
       }
-      const undone = await unkeep($, w, version, id)
-      if (w.before === undefined) {
-        if (!undone) left.untaken.push(w.issue)
-      } else (undone ? left.restored : left.unrestored).push(w.issue)
+    } catch (err) {
+      const own = (pass: Pass) => pass.kind === 'claimed' && pass.offer === id && pass.session === session && pass.at === iso(now)
+      for (const w of written) {
+        const version = w.version ?? (await unconfirmed($, w, own, id))
+        if (version === 'absent') continue
+        if (version === 'unread') {
+          left.unread.push(w.issue)
+          continue
+        }
+        const undone = await unkeep($, w, version, id)
+        if (w.before === undefined) {
+          if (!undone) left.untaken.push(w.issue)
+        } else (undone ? left.restored : left.unrestored).push(w.issue)
+      }
+      throw err
     }
-    return unkept($, 'keep the passes for this cover', uncovered(id, left), err, 'Send it again, and if it fails again tell Dan.')
-  }
+  })
+  if ('said' in s) return unkept(s, 'Send it again, and if it fails again tell Dan.')
   const where = `${listed(issues)} in ${base(subject.main)}`
   await $.ui.log(claimLine(stored, where, true, now))
   await logged(
@@ -1025,9 +1008,8 @@ async function takeExempt($: EngineInterface, input: Record<string, unknown>, ag
   const session = await $.session.id()
   const headless = await headlessOf($)
   const key = await passKey(subject.key, subject.lasting, session)
-  let kept: Awaited<ReturnType<typeof keepPass>>
-  try {
-    kept = await keepPass($, key, was => ({
+  const keptStep = await step($, 'keep the pass for this exemption', 'nothing was exempted', () =>
+    keepPass($, key, was => ({
       v: PASS_FORMAT,
       subject: subject.key,
       kind: 'exempt',
@@ -1042,10 +1024,10 @@ async function takeExempt($: EngineInterface, input: Record<string, unknown>, ag
       whatItIsFor: input.whatItIsFor as Pass['whatItIsFor'],
       // What was already written under an exemption for the same reason stays counted, so declaring one again starts no new count.
       exempt: was?.exempt?.reason === reason ? { ...was.exempt, reason, why } : { reason, why, files: [], lines: 0 },
-    }))
-  } catch (err) {
-    return unkept($, 'keep the pass for this exemption', 'nothing was exempted', err, 'Send it again, and if it fails again tell Dan.')
-  }
+    })),
+  )
+  if ('said' in keptStep) return unkept(keptStep, 'Send it again, and if it fails again tell Dan.')
+  const kept = keptStep.value
   if ('standing' in kept) {
     const under = kept.standing.offer !== undefined ? `Dan's pick (offer ${kept.standing.offer})` : "a pass from Dan's own answer"
     return refused($, 'exempt', 'claimed', `${subject.shown} is already being built under ${under}, and an exemption never replaces his answer. Carry on under that pass.`, { subject: subject.key })

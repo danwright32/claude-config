@@ -5,7 +5,8 @@ import { handedKey } from '../hooks/handed.ts'
 import { KEEP_DAYS, passKey } from '../hooks/passes.ts'
 import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, results as resultsFeature } from '../hooks/results.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, T0, answered, ask, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { FORMAT_1_PICKED } from './stored-format-1.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const RESULT = 'mcp__bigger-is-better__result'
 const CLAIM = 'mcp__bigger-is-better__claim'
@@ -118,9 +119,9 @@ const SIDE_BY_SIDE_QUESTION = [
   'Did it meet the promise? If not: ship it as it is, keep going, or fall back to the version you asked for?',
 ].join('\n')
 const REMOVAL_QUESTION = [
-  `Pull request #34 for ${SHOWN} deletes 1 file the bigger version did not list under what it removes:`,
+  `Pull request #34 for ${SHOWN} deletes 1 file the bigger version did not list among the files it deletes:`,
   'src/legacy/query.ts',
-  'It lists: the live query path; the date range filter beyond 90 days.',
+  'It lists no file.',
   'Allow the deletion, or keep the file?',
 ].join('\n')
 const DELETES = pr({
@@ -474,7 +475,7 @@ test('a pull request deleting a file the picked version did not list is held and
   await result($, ONE_TEN)
   w.tctl.prs['34'] = DELETES
   const held = await merge($, w)
-  expect(held.deny).toContain('It deletes 1 file the picked version did not list under what it removes (src/legacy/query.ts), and Dan has not answered.')
+  expect(held.deny).toContain('It deletes 1 file the picked version did not list among the files it deletes (src/legacy/query.ts), and Dan has not answered.')
   const call = callIn(held.deny)
   expect(call.questions[0]).toEqual({
     question: REMOVAL_QUESTION,
@@ -485,8 +486,8 @@ test('a pull request deleting a file the picked version did not list is held and
     ],
     multiSelect: false,
   })
-  expect(w.drawn).toMatchObject([{ toolUseId: 'c1', reason: `This merge of pull request #34 is held: it deletes 1 file the bigger version for ${SHOWN} did not list under what it removes, and you have not answered.` }])
-  expect(of(w.decisions(), 'removed')).toMatchObject([{ offer: 'o1', pr: 34, count: 1, files: ['src/legacy/query.ts'], listed: ['the live query path', 'the date range filter beyond 90 days'], subject: SUBJECT }])
+  expect(w.drawn).toMatchObject([{ toolUseId: 'c1', reason: `This merge of pull request #34 is held: it deletes 1 file the bigger version for ${SHOWN} did not list among the files it deletes, and you have not answered.` }])
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ offer: 'o1', pr: 34, count: 1, files: ['src/legacy/query.ts'], listed: [], offerFormat: 2, subject: SUBJECT }])
   expect(of(w.events(), 'merge-held')).toMatchObject([{ why: ['removal-unanswered'] }])
   // Held again, the same question and no second decisions line.
   expect(callIn((await merge($, w)).deny)).toEqual(call)
@@ -497,22 +498,109 @@ test('a pull request deleting a file the picked version did not list is held and
   expect(await merge($, w)).toEqual(RAN)
   // Another file deleted later is another question.
   w.tctl.prs['34'] = pr({ files: [...DELETES.files, { path: 'src/legacy/range.ts', additions: 0, deletions: 30, changeType: 'DELETED' }] })
-  expect((await merge($, w)).deny).toContain('It deletes 1 file the picked version did not list under what it removes (src/legacy/range.ts)')
+  expect((await merge($, w)).deny).toContain('It deletes 1 file the picked version did not list among the files it deletes (src/legacy/range.ts)')
 })
 
-test('a deleted file the picked version names under removes is not asked about, and a renamed file is no deletion', KIT, async ($, on) => {
+const deleted = (path: string) => ({ path, additions: 0, deletions: 120, changeType: 'DELETED' })
+const LISTS_BOTH = withPath(HUNDRED, 'bigger.removesPaths', ['src/legacy/query.ts', 'src/legacy/range.ts'])
+
+test('R25: a pull request deleting exactly the files the picked version lists by path merges with no question, and a renamed file is no deletion', KIT, async ($, on) => {
   const w = await app($, on)
-  await built($, w, withPath(HUNDRED, 'bigger.removes', ['the old live query in src/legacy/query.ts', 'Range.ts, the date range filter']))
+  await built($, w, LISTS_BOTH)
   await result($, ONE_TEN)
-  w.tctl.prs['34'] = pr({
-    files: [
-      { path: 'src/legacy/query.ts', additions: 0, deletions: 120, changeType: 'DELETED' },
-      { path: 'src/legacy/range.ts', additions: 0, deletions: 30, changeType: 'DELETED' },
-      { path: 'src/report/table.ts', additions: 2, deletions: 2, changeType: 'RENAMED' },
-    ],
-  })
+  w.tctl.prs['34'] = pr({ files: [deleted('src/legacy/query.ts'), deleted('src/legacy/range.ts'), { path: 'src/report/table.ts', additions: 2, deletions: 2, changeType: 'RENAMED' }] })
   expect(await merge($, w)).toEqual(RAN)
   expect(of(w.decisions(), 'removed')).toEqual([])
+  expect(w.kept('owed:')).toEqual([])
+  expect(w.drawn).toEqual([])
+})
+
+test('R25: a file of the same name in another folder, and one whose path differs only in case, is not the file the picked version lists, and each is asked about', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, LISTS_BOTH)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr({ files: [deleted('src/legacy/query.ts'), deleted('src/report/query.ts'), deleted('src/legacy/Range.ts'), deleted('legacy/range.ts')] })
+  const held = await merge($, w)
+  expect(held.deny).toContain('It deletes 3 files the picked version did not list among the files it deletes (src/report/query.ts, src/legacy/Range.ts, legacy/range.ts), and Dan has not answered.')
+  expect((callIn(held.deny).questions[0]?.question as string).split('\n')).toEqual([
+    `Pull request #34 for ${SHOWN} deletes 3 files the bigger version did not list among the files it deletes:`,
+    'src/report/query.ts',
+    'src/legacy/Range.ts',
+    'legacy/range.ts',
+    'It lists: src/legacy/query.ts; src/legacy/range.ts.',
+    'Allow the deletion, or keep the files?',
+  ])
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ count: 3, files: ['src/report/query.ts', 'src/legacy/Range.ts', 'legacy/range.ts'], listed: ['src/legacy/query.ts', 'src/legacy/range.ts'], offerFormat: 2 }])
+})
+
+test('R25: a sentence under removes that names a file, by its path or by its name, lists no file: its deletion is asked about', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, withPath(HUNDRED, 'bigger.removes', ['the old live query in src/legacy/query.ts', 'Range.ts, the date range filter', 'drop the old data.ts loader']))
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr({ files: [deleted('src/legacy/query.ts'), deleted('src/legacy/range.ts'), deleted('src/a.ts')] })
+  const held = await merge($, w)
+  expect(held.deny).toContain('It deletes 3 files the picked version did not list among the files it deletes (src/legacy/query.ts, src/legacy/range.ts, src/a.ts), and Dan has not answered.')
+  expect((callIn(held.deny).questions[0]?.question as string).split('\n').at(-2)).toBe('It lists no file.')
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ count: 3, listed: [], offerFormat: 2 }])
+})
+
+/** The offer under `id` put back as format 1 of the store wrote it: the same fields and answer, with no list of paths on either version. */
+const asFormat1 = (w: TW, id = 'o1') => {
+  const kept = JSON.parse(JSON.stringify(w.store[`offer:${id}`])) as { offer: { asked: Record<string, unknown>; bigger: Record<string, unknown> } }
+  delete kept.offer.asked.removesPaths
+  delete kept.offer.bigger.removesPaths
+  w.store[`offer:${id}`] = { ...kept, v: 1 }
+}
+
+test('an offer stored under format 1 lists no file by path, so every file its pull request deletes is asked about, one its removes names included, in words that say why', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, withPath(HUNDRED, 'bigger.removes', ['the old live query in src/legacy/query.ts', 'Range.ts, the date range filter']))
+  asFormat1(w)
+  const before = JSON.stringify(w.store['offer:o1'])
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr({ files: [deleted('src/legacy/query.ts'), deleted('src/legacy/range.ts'), { path: 'src/report/table.ts', additions: 2, deletions: 2, changeType: 'RENAMED' }] })
+  const held = await merge($, w)
+  expect(held.deny).toContain('It deletes 2 files (src/legacy/query.ts, src/legacy/range.ts). The picked version was offered before an offer listed the files it deletes by path, so each is asked about, and Dan has not answered.')
+  expect(held.deny).not.toContain('did not list')
+  const call = callIn(held.deny)
+  expect((call.questions[0]?.question as string).split('\n')).toEqual([
+    `Pull request #34 for ${SHOWN} deletes 2 files. The bigger version was offered before an offer listed the files it deletes by path, so each is asked about:`,
+    'src/legacy/query.ts',
+    'src/legacy/range.ts',
+    'It said it removes: the old live query in src/legacy/query.ts; Range.ts, the date range filter.',
+    'Allow the deletion, or keep the files?',
+  ])
+  expect(w.drawn).toMatchObject([{ reason: `This merge of pull request #34 is held: it deletes 2 files for ${SHOWN}. The bigger version was offered before an offer listed the files it deletes by path, so each is asked about, and you have not answered.` }])
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ count: 2, files: ['src/legacy/query.ts', 'src/legacy/range.ts'], listed: [], offerFormat: 1 }])
+  // The stored offer is judged as it lies, and never written again under another format.
+  expect(JSON.stringify(w.store['offer:o1'])).toBe(before)
+  await chose($, w, call, 'Allow the deletion')
+  expect(await merge($, w)).toEqual(RAN)
+  expect(JSON.stringify(w.store['offer:o1'])).toBe(before)
+})
+
+test('an offer as format 1 wrote it is still claimed under, its result judged against its promise, and a file its pull request deletes asked about, with the stored offer left as it was', KIT, async ($, on) => {
+  const w = await app($, on)
+  const written = JSON.stringify(FORMAT_1_PICKED)
+  w.store['offer:f1picked'] = JSON.parse(written)
+  expect((await tool($, CLAIM, { offer: 'f1picked', path: FILE })).deny).toBeUndefined()
+  const r = await tool($, RESULT, { offer: 'f1picked', path: FILE, label: 'measured', measured: 'the page loaded in 0.3 seconds', number: 0.3, basis: 'timed over 20 loads of the report page' })
+  expect(r.deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'f1picked', verdict: 'met' }])
+  w.tctl.prs['34'] = DELETES
+  const held = await merge($, w)
+  expect(held.deny).toContain('It deletes 1 file (src/legacy/query.ts). The picked version was offered before an offer listed the files it deletes by path, so each is asked about, and Dan has not answered.')
+  expect((callIn(held.deny).questions[0]?.question as string).split('\n').at(-2)).toBe('It said it removes: the live query path; the date range filter beyond 90 days.')
+  expect(JSON.stringify(w.store['offer:f1picked'])).toBe(written)
+})
+
+test('an offer stored under format 1 whose pull request deletes no file merges with no question', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  asFormat1(w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  expect(await merge($, w)).toEqual(RAN)
   expect(w.kept('owed:')).toEqual([])
 })
 
@@ -537,7 +625,7 @@ test('the question about deleted files is worded for several files where the pul
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr({ files: [...DELETES.files, { path: 'src/legacy/range.ts', additions: 0, deletions: 30, changeType: 'DELETED' }] })
   const call = callIn((await merge($, w)).deny)
-  expect((typeof call.questions[0]?.question === 'string' ? call.questions[0].question : 'the held call carries no question').split('\n').at(0)).toBe(`Pull request #34 for ${SHOWN} deletes 2 files the bigger version did not list under what it removes:`)
+  expect((typeof call.questions[0]?.question === 'string' ? call.questions[0].question : 'the held call carries no question').split('\n').at(0)).toBe(`Pull request #34 for ${SHOWN} deletes 2 files the bigger version did not list among the files it deletes:`)
   expect((typeof call.questions[0]?.question === 'string' ? call.questions[0].question : 'the held call carries no question').split('\n').at(-1)).toBe('Allow the deletion, or keep the files?')
   expect(call.questions[0]?.options).toEqual([
     { label: 'Allow the deletion', description: 'The files go as the pull request has it. The merge is no longer held for them.' },
@@ -555,7 +643,7 @@ test('a pull request of more files than gh lists is said to be read short, and i
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr({ changedFiles: 140 })
   expect(await merge($, w)).toEqual(RAN)
-  expect(w.logs.at(-1)).toBe(`${FAILED}read every file of pull request 34 before its merge (gh listed 1 of its 140 files), so a deletion among the rest was not checked against what the picked version removes; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`)
+  expect(w.logs.at(-1)).toBe(`${FAILED}read every file of pull request 34 before its merge (gh listed 1 of its 140 files), so a deletion among the rest was not checked against the files the picked version lists as deleted; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`)
 })
 
 test('R13: a lookup that fails, a merge command that cannot be read and a store that cannot be read each pass the merge with a visible line', KIT, async ($, on) => {
@@ -579,14 +667,14 @@ test('R13: a lookup that fails, a merge command that cannot be read and a store 
   expect((await merge($, w)).deny).toContain('No result is recorded for it.')
 })
 
-test('R13: where the stored offer no longer reads, a deletion is not checked against what it removes, and the merge passes with a visible line', KIT, async ($, on) => {
+test('R13: where the stored offer no longer reads, a deletion is not checked against the files it lists as deleted, and the merge passes with a visible line', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   await result($, ONE_TEN)
   w.tctl.prs['34'] = DELETES
   ;(w.store['offer:o1'] as Record<string, unknown>).v = 9
   expect(await merge($, w)).toEqual(RAN)
-  expect(w.logs.some(l => l.startsWith(`${FAILED}read what offer o1 lists under what it removes (`) && l.includes('so the files pull request 34 deletes were not checked against it'))).toBe(true)
+  expect(w.logs.some(l => l.startsWith(`${FAILED}read the files offer o1 lists among those it deletes (`) && l.includes('so the files pull request 34 deletes were not checked against it'))).toBe(true)
   expect(of(w.decisions(), 'removed')).toEqual([])
   expect(w.kept('owed:')).toEqual([])
 })
@@ -643,29 +731,40 @@ test('a pull request from another branch, or naming another repository, is not h
 
 // ---- A job that grew ----
 
-test('a job past the test bar is logged as grown once and never held, and every sized merge leaves its measure for setting the bar', KIT, async ($, on) => {
+/** A job claimed and recorded under the bigger pick, its pull request merged with the size given: each merge that lands ends the pass, so each size is measured on a job of its own. */
+const mergedAt = async ($: T$, on: On, over: object | string, answer = 'Bigger (Recommended)') => {
   const w = await app($, on)
-  await built($, w)
-  await result($, ONE_TEN)
-  w.tctl.prs['34'] = pr({ additions: 1200, deletions: 61, changedFiles: 9 })
+  w.tctl.mergesLand = true
+  await built($, w, HUNDRED, 'o1', answer)
+  if (answer !== 'As asked') await result($, ONE_TEN)
+  w.tctl.prs['34'] = typeof over === 'string' ? over : pr(over)
   expect(await merge($, w)).toEqual(RAN)
+  return w
+}
+
+test('a job past the test bar is logged as grown once and never held, and every sized merge leaves its measure for setting the bar', KIT, async ($, on) => {
+  const w = await mergedAt($, on, { additions: 1200, deletions: 61, changedFiles: 9 })
   expect(await merge($, w)).toEqual(RAN)
   expect(GREW_TEST_BAR).toEqual({ ratio: 3 })
   expect(of(w.decisions(), 'grew')).toMatchObject([{ offer: 'o1', picked: 'bigger', pr: 34, stated: { files: 7, lines: 420 }, counted: { files: 9, lines: 1261 }, bar: 'GREW_TEST_BAR', ratio: 3, subject: SUBJECT }])
   expect(of(w.events(), 'merge-size')).toMatchObject([{ offer: 'o1', picked: 'bigger', pr: 34, stated: { files: 7, lines: 420 }, counted: { files: 9, lines: 1261 } }])
   expect(w.drawn).toEqual([])
-  // At the bar itself nothing grew: three times the stated lines, and three times the stated files.
-  w.tctl.prs['35'] = pr({ number: 35, additions: 1260, deletions: 0, changedFiles: 21 })
-  expect(await merge($, w, 'gh pr merge 35 --squash')).toEqual(RAN)
-  expect(of(w.decisions(), 'grew')).toHaveLength(1)
-  expect(of(w.events(), 'merge-size')).toHaveLength(2)
-  w.tctl.prs['36'] = pr({ number: 36, additions: 10, deletions: 0, changedFiles: 22 })
-  expect(await merge($, w, 'gh pr merge 36 --squash')).toEqual(RAN)
-  expect(of(w.decisions(), 'grew').at(-1)).toMatchObject({ pr: 36, counted: { files: 22, lines: 10 } })
+})
+
+test('at the test bar itself nothing grew: three times the stated lines, and three times the stated files', KIT, async ($, on) => {
+  const w = await mergedAt($, on, { additions: 1260, deletions: 0, changedFiles: 21 })
+  expect(of(w.decisions(), 'grew')).toEqual([])
+  expect(of(w.events(), 'merge-size')).toHaveLength(1)
+})
+
+test('one file past the test bar grew, however few its lines', KIT, async ($, on) => {
+  const w = await mergedAt($, on, { additions: 10, deletions: 0, changedFiles: 22 })
+  expect(of(w.decisions(), 'grew')).toMatchObject([{ pr: 34, counted: { files: 22, lines: 10 } }])
 })
 
 test('R9: a released job that grew is logged once its merge has returned, and a merge refused beneath is looked up by nobody', KIT, async ($, on) => {
   const w = await app($, on, false)
+  w.tctl.mergesLand = true
   await offer($, HUNDRED, 'o1')
   expect((await tool($, RELEASE, { offer: 'o1', path: FILE })).deny).toBeUndefined()
   w.tctl.prs['34'] = pr({ additions: 900, deletions: 0, changedFiles: 3 })
@@ -680,17 +779,19 @@ test('R9: a released job that grew is logged once its merge has returned, and a 
 })
 
 test('R7: a job Dan picked as asked that grew past the version he picked is logged the same way, against the size of that version', KIT, async ($, on) => {
-  const w = await app($, on)
-  await built($, w, HUNDRED, 'o1', 'As asked')
-  w.tctl.prs['34'] = pr({ additions: 100, deletions: 21, changedFiles: 2 })
-  expect(await merge($, w)).toEqual(RAN)
+  const w = await mergedAt($, on, { additions: 100, deletions: 21, changedFiles: 2 }, 'As asked')
   expect(of(w.decisions(), 'grew')).toMatchObject([{ offer: 'o1', picked: 'asked', stated: { files: 2, lines: 40 }, counted: { files: 2, lines: 121 } }])
-  w.tctl.prs['35'] = pr({ number: 35, additions: 100, deletions: 20, changedFiles: 2 })
-  expect(await merge($, w, 'gh pr merge 35 --squash')).toEqual(RAN)
-  expect(of(w.decisions(), 'grew')).toHaveLength(1)
-  w.tctl.prs['36'] = 'HTTP 502: bad gateway'
-  expect(await merge($, w, 'gh pr merge 36 --squash')).toEqual(RAN)
-  expect(w.logs.some(l => l.startsWith(`${FAILED}read the size of pull request 36 after its merge (HTTP 502: bad gateway), so whether that job grew past the version picked is not logged`))).toBe(true)
+})
+
+test('R7: a job Dan picked as asked within its stated size is not logged as grown', KIT, async ($, on) => {
+  const w = await mergedAt($, on, { additions: 100, deletions: 20, changedFiles: 2 }, 'As asked')
+  expect(of(w.decisions(), 'grew')).toEqual([])
+})
+
+test('R7: a size that cannot be read after the merge is said, and nothing is logged as grown', KIT, async ($, on) => {
+  const w = await mergedAt($, on, 'HTTP 502: bad gateway', 'As asked')
+  expect(w.logs.some(l => l.startsWith(`${FAILED}read the size of pull request 34 after its merge (HTTP 502: bad gateway), so whether that job grew past the version picked is not logged`))).toBe(true)
+  expect(of(w.decisions(), 'grew')).toEqual([])
 })
 
 // ---- The session start's lists ----
@@ -797,9 +898,19 @@ test('R13: a start that cannot ask GitHub about a bigger pick says so, and still
   }
   w.store['result:o8'] = { v: 7, offer: 'o8' }
   await again($, w, 's2')
-  expect(w.logs.some(l => l.startsWith(`${FAILED}ask GitHub whether a bigger pick merged with no result (${SHOWN}: HTTP 502: bad gateway), so it is not listed at this start`))).toBe(true)
+  expect(w.logs.some(l => l.startsWith(`${FAILED}ask GitHub whether the bigger pick for ${SHOWN} merged with no result (HTTP 502: bad gateway), so it is not listed at this start`))).toBe(true)
   expect(w.logs.some(l => l.startsWith(`${FAILED}read 1 of the results it keeps (it was written under format 7, and this version of the guard reads only format 1), so what could not be read is not listed`))).toBe(true)
   expect(w.logs.at(-1)).toContain('has 1 result due after shipping in app: 7-old-report in app (offer o7, due after 2026-11-28, promised the report loads in 2 seconds)')
+})
+
+test('a start that cannot ask GitHub about a bigger pick because the folder gh runs in is gone says so as a gone folder is said, once a session for that folder', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.gone = [APP]
+  await again($, w, 's2')
+  const told = w.logs.filter(l => l.includes('ask GitHub whether the bigger pick'))
+  expect(told).toHaveLength(1)
+  expect(told[0]).toContain(`${FAILED}ask GitHub whether the bigger pick for ${SHOWN} merged with no result: the folder ${APP} it runs gh in is gone, so it is not listed at this start. This is said once a session for that folder`)
 })
 
 test('nothing is listed in another repository, with nobody at the prompt, while Dan is away or asleep', KIT_SCOPE_LIVE, async ($, on) => {
@@ -1005,4 +1116,220 @@ test('the hold cut by the engine answers nothing for a command with no merge in 
   expect(await mergeCatch()(w.$, { tool: 'Bash', tool_use_id: 'c1', command: MERGE }, after)).toEqual(RAN)
   expect(after.times).toBe(1)
   expect(w.logs).toEqual([])
+})
+
+// ---- Only a merge that landed is sized ----
+
+test('R30: a merge command that ran and did not merge is not sized, and the merge that lands later in the session is', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr({ additions: 1200, deletions: 61, changedFiles: 9 })
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-size')).toEqual([])
+  expect(of(w.decisions(), 'grew')).toEqual([])
+  expect(of(w.events(), 'merge-unsized')).toMatchObject([{ pr: 34, state: 'OPEN' }])
+  w.tctl.mergesLand = true
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-size')).toMatchObject([{ offer: 'o1', pr: 34, counted: { files: 9, lines: 1261 } }])
+  expect(of(w.decisions(), 'grew')).toHaveLength(1)
+})
+
+test('a merge whose worktree is gone once the command has returned is sized from the main working tree, and the gone folder is logged once', KIT, async ($, on) => {
+  const w = treeWorld($, on)
+  const WT = '/w/app-wt'
+  w.trees[APP] = onBranch('main')
+  w.trees[WT] = onBranch(BRANCH, [12], { gitdir: `${APP}/.git/worktrees/app-wt` })
+  await start($, w)
+  await built($, w, HUNDRED, 'o1', 'Bigger (Recommended)', `${WT}/src/export.ts`)
+  expect((await tool($, RESULT, { offer: 'o1', path: `${WT}/src/export.ts`, ...ONE_TEN })).deny).toBeUndefined()
+  w.tctl.prs['34'] = pr({ additions: 1200, deletions: 61 })
+  w.tctl.mergesLand = true
+  w.tctl.goneOnMerge = [WT]
+  const there = `( cd ${WT} && exec gh pr merge 34 --squash )`
+  w.tctl.pipeline[there] = [{ words: ['gh', 'pr', 'merge', '34', '--squash'], folder: WT }]
+  expect(await merge($, w, there)).toEqual(RAN)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  expect(of(w.events(), 'merge-size')).toMatchObject([{ offer: 'o1', pr: 34, counted: { files: 1, lines: 1261 } }])
+  expect(of(w.events(), 'folder-gone')).toMatchObject([{ folder: WT, program: 'gh', instead: APP }])
+})
+
+const WT = '/w/app-wt'
+/** The app's main working tree on its default branch, and a worktree of it on the job's branch. */
+const withWorktree = async ($: T$, on: On) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('main')
+  w.trees[WT] = onBranch(BRANCH, [12], { gitdir: `${APP}/.git/worktrees/app-wt` })
+  await start($, w)
+  return w
+}
+/** A job built under the bigger pick in the worktree, and its merge, which names its pull request and removes the worktree as it runs. */
+const mergedAway = async ($: T$, w: TW, id: string, number: number) => {
+  w.tctl.gone = []
+  await built($, w, HUNDRED, id, 'Bigger (Recommended)', `${WT}/src/export.ts`)
+  expect((await tool($, RESULT, { offer: id, path: `${WT}/src/export.ts`, ...ONE_TEN })).deny).toBeUndefined()
+  w.tctl.prs[String(number)] = pr({ number })
+  w.tctl.mergesLand = true
+  w.tctl.goneOnMerge = [WT]
+  const there = `( cd ${WT} && exec gh pr merge ${number} --squash )`
+  w.tctl.pipeline[there] = [{ words: ['gh', 'pr', 'merge', String(number), '--squash'], folder: WT }]
+  expect(await merge($, w, there)).toEqual(RAN)
+}
+
+test('a folder a program fell back from is logged as gone once a session, and again in a later session', KIT, async ($, on) => {
+  const w = await withWorktree($, on)
+  await mergedAway($, w, 'o1', 34)
+  expect(of(w.events(), 'folder-gone').map(e => e.session)).toEqual(['s1'])
+  await again($, w, 's2')
+  await mergedAway($, w, 'o2', 35)
+  await mergedAway($, w, 'o3', 36)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34, 35, 36])
+  expect(of(w.events(), 'folder-gone').map(e => e.session)).toEqual(['s1', 's2'])
+})
+
+test('where the list of gone folders cannot be read, a merge whose worktree is gone is still sized, the folder is logged, and the failure is said', KIT, async ($, on) => {
+  const w = await withWorktree($, on)
+  w.ctl.stateUnread = ['foldersGone']
+  await mergedAway($, w, 'o1', 34)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+  const logged = of(w.events(), 'folder-gone')
+  expect(logged.length).toBeGreaterThan(0)
+  expect(logged.every(e => e.folder === WT && e.program === 'gh' && e.instead === APP)).toBe(true)
+  const told = w.logs.filter(l => l.startsWith(FAILED))
+  expect(told).toHaveLength(logged.length)
+  expect(told.every(l => l.startsWith(`${FAILED}keep that ${WT} is gone (the state could not be read), so its folder-gone line is written again the next time a program falls back from it`))).toBe(true)
+})
+
+test('where the state refuses the note that a folder is gone, the folder is still logged each time a program falls back from it, and the failure to keep it is said', KIT, async ($, on) => {
+  const w = await withWorktree($, on)
+  w.ctl.stateRefused = ['foldersGone']
+  await mergedAway($, w, 'o1', 34)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+  const logged = of(w.events(), 'folder-gone')
+  expect(logged.length).toBeGreaterThan(0)
+  expect(logged.every(e => e.folder === WT && e.program === 'gh' && e.instead === APP)).toBe(true)
+  const told = w.logs.filter(l => l.startsWith(FAILED))
+  expect(told).toHaveLength(logged.length)
+  expect(told.every(l => l.startsWith(`${FAILED}keep that ${WT} is gone (the state did not take the note of it), so its folder-gone line is written again the next time a program falls back from it`))).toBe(true)
+})
+
+test('a folder a program fell back from, whose note loses to another call noting another folder, is logged as gone once and nothing is said', KIT, async ($, on) => {
+  const w = await withWorktree($, on)
+  w.ctl.stateRaced = { key: 'foldersGone', value: { session: 's1', folders: ['/w/billing'] } }
+  await mergedAway($, w, 'o1', 34)
+  await mergedAway($, w, 'o2', 35)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  expect(of(w.events(), 'folder-gone')).toMatchObject([{ folder: WT, program: 'gh', instead: APP }])
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34, 35])
+})
+
+test('a folder a program fell back from, whose note loses to another call noting the same folder, is left to that call to log', KIT, async ($, on) => {
+  const w = await withWorktree($, on)
+  w.ctl.stateRaced = { key: 'foldersGone', value: { session: 's1', folders: [WT] } }
+  await mergedAway($, w, 'o1', 34)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  expect(of(w.events(), 'folder-gone')).toEqual([])
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+})
+
+test('R30: a merge command that only queues the merge is not sized', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.mergesLand = true
+  w.tctl.prs['34'] = pr()
+  expect(await merge($, w, 'gh pr merge 34 --squash --auto')).toEqual(RAN)
+  expect(of(w.events(), 'merge-size')).toEqual([])
+  expect(of(w.events(), 'merge-unsized')).toMatchObject([{ pr: 34, state: 'OPEN' }])
+})
+
+/**
+ * A job built in a worktree, its merge command naming no pull request and removing the worktree as
+ * it runs, while the main working tree is parked on a branch whose own pull request (99, far
+ * larger) merged earlier. gh naming no pull request answers for the branch of the folder it runs in.
+ */
+const mergedNamingNone = async ($: T$, on: On, answer: string) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('parked-branch')
+  w.trees[WT] = onBranch(BRANCH, [12], { gitdir: `${APP}/.git/worktrees/app-wt` })
+  await start($, w)
+  await built($, w, HUNDRED, 'o1', answer, `${WT}/src/export.ts`)
+  if (answer !== 'As asked') expect((await tool($, RESULT, { offer: 'o1', path: `${WT}/src/export.ts`, ...ONE_TEN })).deny).toBeUndefined()
+  w.tctl.prs['34'] = pr()
+  w.tctl.prs['99'] = { ...pr({ number: 99, headRefName: 'parked-branch', additions: 5000, deletions: 0, changedFiles: 40 }), state: 'MERGED' }
+  w.tctl.prsHere = { [WT]: '34', [APP]: '99' }
+  w.tctl.mergesLand = true
+  w.tctl.goneOnMerge = [WT]
+  const there = `( cd ${WT} && exec gh pr merge --squash )`
+  w.tctl.pipeline[there] = [{ words: ['gh', 'pr', 'merge', '--squash'], folder: WT }]
+  expect(await merge($, w, there)).toEqual(RAN)
+  return w
+}
+
+test('R30: a merge naming no pull request, whose worktree is gone once it has returned, is sized as the pull request read before it ran and never as the one of the branch the main working tree is on', KIT, async ($, on) => {
+  const w = await mergedNamingNone($, on, 'Bigger (Recommended)')
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+  expect(of(w.events(), 'merge-size')).toMatchObject([{ offer: 'o1', picked: 'bigger', pr: 34, counted: { files: 1, lines: 340 } }])
+  expect(of(w.decisions(), 'grew')).toEqual([])
+  // The size is read. The one line said is the watcher's own, which reads a merge by no reading taken before it.
+  const told = w.logs.filter(l => l.startsWith(FAILED))
+  expect(told).toHaveLength(1)
+  expect(told[0]).toContain(`${FAILED}read whether pull request of this branch merged (the folder it was merged from, ${WT}, is gone`)
+})
+
+test('R30: a merge naming no pull request and read by nobody before it ran, whose worktree is gone once it has returned, is not sized and is said', KIT, async ($, on) => {
+  const w = await mergedNamingNone($, on, 'As asked')
+  expect(of(w.events(), 'merge-size')).toEqual([])
+  expect(of(w.decisions(), 'grew')).toEqual([])
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}read the size of pull request of this branch after its merge (`) && l.includes('/w/app-wt') && l.includes('so whether that job grew past the version picked is not logged'))).toHaveLength(1)
+  expect(w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'view')).toEqual([])
+})
+
+test('R30: a second reading that answers for another pull request than the one read before the merge is not sized and is said', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs[BRANCH] = pr()
+  w.tctl.prsOnMerge = { [BRANCH]: { ...pr({ number: 77, additions: 5000, deletions: 0, changedFiles: 40 }), state: 'MERGED' } }
+  expect(await merge($, w, `gh pr merge ${BRANCH} --squash`)).toEqual(RAN)
+  expect(of(w.events(), 'merge-size')).toEqual([])
+  expect(of(w.decisions(), 'grew')).toEqual([])
+  expect(
+    w.logs.filter(l =>
+      l.startsWith(`${FAILED}read the size of pull request ${BRANCH} after its merge (GitHub answered for pull request 77, and the one read before the merge was 34), so whether that job grew past the version picked is not logged`),
+    ),
+  ).toHaveLength(1)
+})
+
+// ---- A Claude Code older than the store's versions ----
+
+const TOO_OLD =
+  'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.'
+
+// The release is read once a load of the mod, so the world is put on the old release before the
+// guard first reads the store through its versioned read.
+
+test('R28: on a Claude Code too old for the guard, a first result is refused in the one line Dan is shown, with no advice to send it again, and the one after it in a few words', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  expect((await result($, ONE_TEN)).deny).toBe(TOO_OLD)
+  const after = await result($, ONE_TEN)
+  expect(after.deny).toBe(TOLD_BEFORE)
+  expect(after.result).toBeUndefined()
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(of(w.events(), 'too-old')).toHaveLength(1)
+  expect(kept(w)).toEqual([])
+})
+
+test('on a Claude Code new enough, a result the store cannot be read for is still refused with the advice to send it again', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.readsLeft = 0
+  const r = await result($, ONE_TEN)
+  expect(r.deny).toBe(`${FAILED}read what it keeps for offer o1 (the store could not be read), so nothing was recorded; the error is kept in ~/.claude-bigger-is-better/errors.jsonl. Send it again, and if it fails again tell Dan.`)
+  expect(kept(w)).toEqual([])
 })

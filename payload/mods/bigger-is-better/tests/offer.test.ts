@@ -19,8 +19,9 @@ import {
   storedOffer,
 } from '../hooks/offer.ts'
 import { MAX_QUESTION_ROWS } from '../hooks/mod-kit/shown.ts'
-import { NONE, NONE_QUESTION, TWO, TWO_QUESTION, withPath } from './fixtures.ts'
+import { NONE, NONE_QUESTION, TWO, TWO_DELETES, TWO_DELETES_QUESTION, TWO_QUESTION, withPath } from './fixtures.ts'
 import { FORMAT_1_CHOSE, FORMAT_1_DECLINED, FORMAT_1_PICKED } from './stored-format-1.ts'
+import { FORMAT_2_CHOSE, FORMAT_2_DECLINED, FORMAT_2_PICKED } from './stored-format-2.ts'
 import { DIR, KIT, OFFER_TOOL, T0, ask, engine, handed, offer, said, start, world, type T$ } from './world.ts'
 
 const two = () => readOffer(TWO)
@@ -160,6 +161,47 @@ test('what a version removes is a list, empty when it removes nothing, and never
   expect(offerProblem(withPath(TWO, 'bigger.removes', ['the live query path', ' ']))).toContain('"bigger.removes"')
 })
 
+test('a version lists the files it deletes by path, trimmed, in a list of their own, and one that names none is read with an empty list', () => {
+  expect(two()).toMatchObject({ asked: { removesPaths: [] }, bigger: { removesPaths: [] } })
+  expect(none().asked.removesPaths).toEqual([])
+  const offer = readOffer(withPath(TWO, 'bigger.removesPaths', [' src/legacy/query.ts ', 'src/legacy/range.ts']))
+  expect(offer).toMatchObject({ bigger: { removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'], removes: ['the live query path', 'the date range filter beyond 90 days'] } })
+  expect(offerProblem(withPath(TWO, 'asked.removesPaths', []))).toBeUndefined()
+})
+
+test('paths as repositories really hold them are taken as written: names with underscores, brackets, parentheses, dots, spaces and a leading tilde or dot', () => {
+  const paths = ['src/__init__.py', 'app/(group)/[id]/page.tsx', 'docs/_index.md', 'a/__tests__/b.test.ts', '.github/workflows/ci.yml', 'notes/old plan.md', '~draft.md', 'src/a_b_c.ts', 'Makefile']
+  expect(offerProblem(withPath(TWO, 'bigger.removesPaths', paths))).toBeUndefined()
+  expect(readOffer(withPath(TWO, 'bigger.removesPaths', paths))).toMatchObject({ bigger: { removesPaths: paths } })
+})
+
+const NO_PATH: [string, unknown, string][] = [
+  ['a sentence in place of the list', 'src/legacy/query.ts', '"bigger.removesPaths" is "src/legacy/query.ts", and it must be a list'],
+  ['a blank entry', ['src/legacy/query.ts', ' '], '"bigger.removesPaths" holds an entry that says nothing (entry 2)'],
+  ['an entry that is no text', [3], '"bigger.removesPaths" holds an entry that says nothing (entry 1)'],
+  ['a path from the root of the disk', ['/w/app/src/legacy/query.ts'], '(entry 1)'],
+  ['a path that starts at the folder it is said from', ['./src/legacy/query.ts'], '(entry 1)'],
+  ['a path that climbs out of the repository', ['src/../../query.ts'], '(entry 1)'],
+  ['a path from the home folder', ['~/app/query.ts'], '(entry 1)'],
+  ['a folder', ['src/legacy/'], '(entry 1)'],
+  ['a pattern of several files', ['src/legacy/*.ts'], '(entry 1)'],
+  ['a path with a backslash', ['src\\legacy\\query.ts'], '(entry 1)'],
+  ['a path with an empty part', ['src//query.ts'], '(entry 1)'],
+  ['the same path twice', ['src/legacy/query.ts', 'src/legacy/query.ts'], '"bigger.removesPaths" holds "src/legacy/query.ts" twice (entry 2)'],
+]
+for (const [what, value, why] of NO_PATH)
+  test(`R25: ${what} is no list of the files a version deletes, and is refused naming the entry`, () => {
+    const problem = offerProblem(withPath(TWO, 'bigger.removesPaths', value))
+    expect(problem).toContain('"bigger.removesPaths"')
+    expect(problem).toContain(why)
+    expect(problem).toContain('Nothing was stored')
+  })
+
+test('a path a version deletes that Dan could not read, or that holds a line break, is refused by name', () => {
+  expect(offerProblem(withPath(TWO, 'bigger.removesPaths', [`src/legacy${String.fromCodePoint(0x200b)}/query.ts`]))).toContain('"bigger.removesPaths" would not reach Dan as written')
+  expect(offerProblem(withPath(TWO, 'asked.removesPaths', ['src/legacy/query.ts\n  Removes: nothing']))).toContain('"asked.removesPaths" holds a line break')
+})
+
 test('a field holding a line break is refused by name: each fact is one line of the picker', () => {
   const problem = offerProblem(withPath(TWO, 'bigger.risk', 'a failed run\nRemoves: nothing'))
   expect(problem).toContain('"bigger.risk"')
@@ -221,6 +263,31 @@ test('R5: what a version removes and its new recurring cost each stand on a line
   const lines = pickerOf(two()).question.split('\n')
   expect(lines.filter(l => l.startsWith('  Removes: '))).toEqual(['  Removes: nothing', '  Removes: the live query path; the date range filter beyond 90 days'])
   expect(lines.filter(l => l.startsWith('  New recurring cost: '))).toEqual(['  New recurring cost: none', '  New recurring cost: one scheduled job a night'])
+})
+
+test('R5: the files a version deletes stand on a line of their own under what it removes, worded from the offer, and a version that deletes none has no such line', () => {
+  const p = pickerOf(readOffer(TWO_DELETES))
+  expect(p.question).toBe(TWO_DELETES_QUESTION)
+  expect(p.question.split('\n').filter(l => l.startsWith('  Deletes files: '))).toEqual(['  Deletes files: src/legacy/query.ts; src/legacy/range.ts'])
+  expect(pickerOf(two()).question).not.toContain('Deletes files')
+  const both = pickerOf(readOffer(withPath(TWO_DELETES, 'asked.removesPaths', ['src/report/cache.ts']))).question.split('\n')
+  expect(both.filter(l => l.startsWith('  Deletes files: '))).toEqual(['  Deletes files: src/report/cache.ts', '  Deletes files: src/legacy/query.ts; src/legacy/range.ts'])
+  expect(both[5]).toBe('  Deletes files: src/report/cache.ts')
+  const alone = pickerOf(readOffer(withPath(NONE, 'asked.removesPaths', ['src/export/retry.ts']))).question.split('\n')
+  expect(alone[5]).toBe('  Deletes files: src/export/retry.ts')
+})
+
+test('the line of the files a version deletes is a row of the picker like any other: the picker with it still fits, and a list that runs the picker past its rows is refused naming the field', () => {
+  const fits = readOffer(TWO_DELETES)
+  expect(pickerRows(pickerOf(fits)).question).toBe(pickerRows(pickerOf(two())).question + 1)
+  expect(pickerFault(fits)).toBeUndefined()
+  const paths = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(n => `src/legacy/reports/nightly/${n}/query-of-the-old-live-report.ts`)
+  const offer = withPath(TWO, 'bigger.removesPaths', paths)
+  expect(offerProblem(offer)).toBeUndefined()
+  const fault = pickerFault(readOffer(offer))
+  expect(fault).toContain('its picker would not reach Dan as written')
+  expect(fault).toContain('"bigger.removesPaths" (')
+  expect(fault).toContain('Nothing was stored')
 })
 
 test('the recommendation is marked on the version it names, and nowhere else', () => {
@@ -410,10 +477,20 @@ test('the call a session is handed asks under the offer own id', () => {
 test('the tool takes evidence before verdicts: the labels, each version, the ceiling, then the reason and last the recommendation', () => {
   const top = OFFER_SCHEMA.properties
   expect(Object.keys(top)).toEqual(['kindOfWork', 'whatItIsFor', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
-  expect(Object.keys(top.bigger.properties)).toEqual(['what', 'size', 'risk', 'removes', 'recurringCost', 'safetyControls', 'ceilingBasis', 'ceilingLabel', 'promises'])
+  expect(Object.keys(top.bigger.properties)).toEqual(['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'safetyControls', 'ceilingBasis', 'ceilingLabel', 'promises'])
   expect(top.kindOfWork.enum).toEqual([...KINDS_OF_WORK])
   expect(top.whatItIsFor.enum).toEqual([...WHAT_IT_IS_FOR])
   expect(OFFER_SCHEMA.required).toEqual(['kindOfWork', 'whatItIsFor', 'asked'])
+})
+
+test('the tool takes the files each version deletes as a list of paths beside what it removes, and says what the list is for', () => {
+  for (const version of [OFFER_SCHEMA.properties.asked, OFFER_SCHEMA.properties.bigger]) {
+    expect(Object.keys(version.properties).slice(3, 5)).toEqual(['removes', 'removesPaths'])
+    expect(version.properties.removesPaths).toMatchObject({ type: 'array', items: { type: 'string' } })
+    expect(version.properties.removesPaths.description).toContain('path')
+    expect(version.properties.removesPaths.description).toContain('empty list')
+    expect(version.properties.removesPaths.description).toContain('merge')
+  }
 })
 
 // ---- The tool and the dialog, through the engine ----
@@ -442,9 +519,34 @@ test('Done looks like: the corrected offer is stored pending and the session is 
   const r = await offer($, TWO, 'o2')
   expect(r.deny).toBeUndefined()
   expect(Object.keys(w.store)).toEqual(['offer:o2'])
-  expect(w.store['offer:o2']).toEqual({ v: 1, id: 'o2', state: 'pending', at: AT, session: 's1', headless: false, agent: null, offer: readOffer(TWO) })
+  expect(w.store['offer:o2']).toEqual({ v: 2, id: 'o2', state: 'pending', at: AT, session: 's1', headless: false, agent: null, offer: readOffer(TWO) })
   expect(handed(r)).toEqual(JSON.parse(JSON.stringify(askInput('o2', pickerOf(readOffer(TWO))))))
   expect(said(r)).toContain('Offer o2 is stored')
+})
+
+test('an offer is stored under format 2 with the paths each version deletes, Dan is asked with them on their own line, and his pick is kept beside them', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($, TWO_DELETES)
+  expect(w.store['offer:o1']).toMatchObject({ v: 2, state: 'pending', offer: { asked: { removes: [], removesPaths: [] }, bigger: { removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'] } } })
+  expect(call.questions[0]?.question).toBe(TWO_DELETES_QUESTION)
+  w.ctl.answer = 'Bigger (Recommended)'
+  const r = await ask($, call)
+  expect(r.deny).toBeUndefined()
+  expect(w.asked[0]?.questions?.[0]?.question).toBe(TWO_DELETES_QUESTION)
+  expect(w.store['offer:o1']).toMatchObject({ v: 2, state: 'picked', picked: { picked: 'bigger' }, offer: { bigger: { removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'] } } })
+  expect(w.decisions().filter(l => l.kind === 'picked')).toMatchObject([{ question: TWO_DELETES_QUESTION, label: 'Bigger (Recommended)' }])
+  expect(w.logs).toEqual([])
+})
+
+test('an offer whose list of deleted files runs its picker past its rows is refused by the tool, naming the list, and nothing is stored', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const paths = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(n => `src/legacy/reports/nightly/${n}/query-of-the-old-live-report.ts`)
+  const r = await offer($, withPath(TWO, 'bigger.removesPaths', paths))
+  expect(r.deny).toContain('its picker would not reach Dan as written')
+  expect(r.deny).toContain('"bigger.removesPaths" (')
+  expect(Object.keys(w.store)).toEqual([])
 })
 
 test('Done looks like: the picker Dan is shown matches the stored fields character for character', KIT, async ($, on) => {
@@ -1153,10 +1255,10 @@ for (const [what, spoil, why] of STORE_CASES)
 
 // ---- A stored offer is read by the format it was written under, and by no other ----
 
-const OTHER_FORMAT = (named: string) => `what the store holds under offer:o1 ${named}, and this version of the guard reads only format 1: nothing of it is read under another format's rules`
+const OTHER_FORMAT = (named: string) => `what the store holds under offer:o1 ${named}, and this version of the guard reads only format 1, 2: nothing of it is read under another format's rules`
 const withoutFormat = (kept: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(kept).filter(([k]) => k !== 'v'))
 const FORMAT_CASES: [string, (kept: Record<string, unknown>) => Record<string, unknown>, string][] = [
-  ['a later format than this version reads', kept => ({ ...kept, v: 2 }), 'was written under format 2'],
+  ['a later format than this version reads', kept => ({ ...kept, v: 3 }), 'was written under format 3'],
   ['no format', withoutFormat, 'names no format it was written under'],
   ['a format that is no whole number', kept => ({ ...kept, v: '1' }), 'names no format it was written under'],
 ]
@@ -1193,6 +1295,57 @@ for (const kept of [FORMAT_1_PICKED, FORMAT_1_DECLINED])
     expect(w.asked).toEqual([])
     expect(w.logs).toEqual([])
   })
+
+for (const kept of [FORMAT_2_PICKED, FORMAT_2_DECLINED])
+  test(`an offer that format 2 stored as ${kept.state} reads whole, the paths each version deletes with it, and its picker is refused naming the answer Dan gave`, KIT, async ($, on) => {
+    const stored = engine({ [`offer:${kept.id}`]: kept })
+    expect(await storedOffer(stored.$ as never, kept.id)).toEqual(kept)
+    const w = world($, on)
+    await start($, w)
+    w.store[`offer:${kept.id}`] = JSON.parse(JSON.stringify(kept))
+    const r = await ask($, askInput(kept.id, pickerOf(kept.offer as never)))
+    expect(r.deny).toContain(`Offer ${kept.id} was already answered: Dan chose ${FORMAT_2_CHOSE[kept.id as keyof typeof FORMAT_2_CHOSE]}.`)
+    expect(w.asked).toEqual([])
+    expect(w.logs).toEqual([])
+  })
+
+test('an offer format 1 stored is read by format 1 alone: it comes back as it was written, with no list of paths put on it, and its picker is worded as format 1 worded it', async () => {
+  const stored = engine({ 'offer:f1picked': FORMAT_1_PICKED })
+  const read = await storedOffer(stored.$ as never, 'f1picked')
+  expect(read).toEqual(FORMAT_1_PICKED)
+  expect(read?.v).toBe(1)
+  expect(Object.keys(read?.offer.asked ?? {})).not.toContain('removesPaths')
+  expect(pickerOf(FORMAT_1_PICKED.offer as never).question).toBe(TWO_QUESTION)
+})
+
+const NO_OFFER = (id: string) => `what the store holds under offer:${id} no longer reads as an offer: its fields are not those of an offer`
+const unreadAs = async (id: string, kept: unknown): Promise<string> => {
+  try {
+    await storedOffer(engine({ [`offer:${id}`]: kept }).$ as never, id)
+    return 'it was read as an offer'
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
+test('a list of paths is a field of format 2 alone: an offer marked format 1 that holds one does not read, and one marked format 2 whose path is no file of the repository does not either', async () => {
+  expect(await unreadAs('f1picked', withPath(FORMAT_1_PICKED, 'offer.bigger.removesPaths', ['src/legacy/query.ts']))).toBe(NO_OFFER('f1picked'))
+  expect(await unreadAs('f2picked', withPath(FORMAT_2_PICKED, 'offer.bigger.removesPaths', ['/w/app/src/legacy/query.ts']))).toBe(NO_OFFER('f2picked'))
+  expect(await unreadAs('f2picked', withPath(FORMAT_2_PICKED, 'offer.bigger.removesPaths', 'src/legacy/query.ts'))).toBe(NO_OFFER('f2picked'))
+})
+
+test('an offer format 1 stored and still waiting is asked in its own words and its pick is kept under format 1, never rewritten under format 2', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  w.store['offer:o1'] = JSON.parse(JSON.stringify(PENDING))
+  w.ctl.answer = 'Bigger (Recommended)'
+  const r = await ask($, askInput('o1', pickerOf(TWO as never)))
+  expect(r.deny).toBeUndefined()
+  expect(w.asked[0]?.questions?.[0]?.question).toBe(TWO_QUESTION)
+  expect(w.store['offer:o1']).toEqual({ ...PENDING, state: 'picked', picked: { picked: 'bigger', recommended: 'bigger', at: AT, session: 's1' } })
+  expect(said(r)).toContain('Dan chose Bigger (Recommended): build the bigger version')
+  expect(w.logs).toEqual([])
+})
 
 // ---- What a new offer must satisfy is asked of no stored one ----
 
