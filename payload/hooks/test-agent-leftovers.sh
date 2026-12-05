@@ -443,6 +443,29 @@ gate shared PreToolUse p1 "Done."
   || check "the same command started in two shells at once: neither agent is refused over one shell's child" "rc=$RC err=$ERR"
 said "it is said as one that could not be placed" "$OUT" 'could not be placed.*pid 8510'
 said "with why: more shells ran that command than the agent's own calls of it" "$OUT" 'same command'
+# u1's shell 8800 recorded u1's command, but the marker folder can be entered and not listed, so
+# the other shells started with that command cannot be counted.
+fixture unlisted <<'EOF'
+proc 8810 1 8800 -99 sleep 240
+mark sess-list 8800 -99.6 make unlisted-test
+bash u1.jsonl t1 -100 -90 make unlisted-test
+bash u2.jsonl t1 -100 -90 make unlisted-test
+EOF
+if [ "$(id -u)" -eq 0 ]; then
+  echo "SUITE-PART-UNMEASURED a marker folder that cannot be listed, because the suite is running as root, which can list any folder"
+else
+  chmod 300 "$ROOT/sess-list"
+  GATE_SESSION="sess-list" gate unlisted PreToolUse u1 "Done."
+  chmod 700 "$ROOT/sess-list"
+  [ "$RC" -eq 0 ] && check "a marker folder that cannot be listed never refuses over a count it could not make" ok \
+    || check "a marker folder that cannot be listed never refuses over a count it could not make" "rc=$RC err=$ERR"
+  said "the process is said as one that could not be placed" "$OUT" 'could not be placed.*pid 8810'
+  said "with why: the folder could not be listed" "$OUT" 'could not be listed'
+  # The control: the same world read through u2's identical transcript once the folder can be listed.
+  GATE_SESSION="sess-list" gate unlisted PreToolUse u2 "Done."
+  [ "$RC" -eq 2 ] && check "and with the folder listed again the same process is refused as the agent's own (the control)" ok \
+    || check "and with the folder listed again the same process is refused as the agent's own (the control)" "rc=$RC out=$OUT err=$ERR"
+fi
 # q1's call was running when shell 8600 started. 8600 recorded a command q1's transcript does not
 # show, and no shell recorded any command of q1's either, so the match itself may not be working:
 # 8610 is not passed over as another agent's.

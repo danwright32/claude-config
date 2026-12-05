@@ -4431,7 +4431,8 @@ What a session now sees:
   the agent's. That is so when its shell recorded no command (a session whose shells began
   recording before 2026-12-05 keeps the older line until its next start, resume, clear or
   compaction; a time limit runner's group never holds one), when the same command was started in
-  more shells at that time than the agent made calls of it, when no command of the agent's could
+  more shells at that time than the agent made calls of it (or the marker folder could not be
+  listed to count them), when no command of the agent's could
   be matched to any shell, and when every process left in the group started after the agent's
   command ended. The notice says to stop one only once no agent still running turns out to have
   started it.

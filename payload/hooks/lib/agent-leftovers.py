@@ -253,7 +253,7 @@ class Marks:
     """This session's markers, each read no further than a question needs."""
 
     def __init__(self, folder):
-        self.folder, self.made, self.commands, self.tied = folder, None, {}, None
+        self.folder, self.made, self.commands, self.tied, self.listed = folder, None, {}, None, True
 
     def command(self, name):
         name = str(name)
@@ -273,13 +273,15 @@ class Marks:
                         except OSError:
                             continue  # gone since it was listed
             except OSError:
-                pass
+                self.listed = False
             self.made.sort()
         return [name for made, name in self.made if first <= made <= last]
 
     def started_with(self, command, first, last):
-        """How many shells made in that span recorded that command."""
-        return sum(1 for name in self.between(first, last) if self.command(name) == command)
+        """How many shells made in that span recorded that command, or None when the folder could
+        not be listed, which is no count and never a count of none."""
+        names = self.between(first, last)
+        return sum(1 for name in names if self.command(name) == command) if self.listed else None
 
     def ties(self, calls, span):
         """Did any shell record a command of the agent's own while that call ran? The control for
@@ -371,13 +373,17 @@ def survey(session, transcript):
             if marks.ties(calls, span):
                 continue  # the shell recorded a command the agent did not ask for: another's, as above
             why = 'untied'
-        elif marks.started_with(ran, min(span(c)[0] for c in own), max(span(c)[1] for c in own)) > len(own):
-            why = 'shared'
-        elif oldest > max(span(c)[1] for c in own):
-            why = 'late'
         else:
-            out['mine'] += [dict(r, call=own[0]) for r in rows_out]
-            continue
+            shells = marks.started_with(ran, min(span(c)[0] for c in own), max(span(c)[1] for c in own))
+            if shells is None:
+                why = 'unlisted'
+            elif shells > len(own):
+                why = 'shared'
+            elif oldest > max(span(c)[1] for c in own):
+                why = 'late'
+            else:
+                out['mine'] += [dict(r, call=own[0]) for r in rows_out]
+                continue
         out['unsure'] += [dict(r, why=why) for r in rows_out]
     return out
 
@@ -389,6 +395,8 @@ UNPLACED = {
     'no-command': 'that shell recorded no command the check could read (a shell started before commands were recorded, or a '
                   'group a time limit runner recorded), so whether the command of agent %s\'s running at the time or another '
                   'agent\'s started it could not be told',
+    'unlisted': 'that shell ran a command of agent %s\'s, but this session\'s marker folder could not be listed, so whether '
+                'another shell was started with that same command at that time could not be told',
     'shared': 'more shells of this session were started with that same command at that time than agent %s made calls of it, '
               'so which shell was its own could not be told',
     'untied': 'that shell recorded a command the transcript of agent %s does not show, and none of agent %s\'s own commands '
