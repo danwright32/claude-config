@@ -245,6 +245,16 @@ const BOX_DRAWING_LAST = 0x257f
 const columnsOf = (code: number): number => (code <= 0x7e || (code >= BOX_DRAWING_FIRST && code <= BOX_DRAWING_LAST) ? 1 : 2)
 
 /**
+ * The columns `s` takes on one row, by the widths rowsAt counts rows with, so text laid out in
+ * columns by this count is counted by rowsAt as it was laid out.
+ */
+export const columnsIn = (s: string): number => {
+  let width = 0
+  for (const c of s) width += c === '\t' ? 8 : columnsOf(c.codePointAt(0) ?? 0)
+  return width
+}
+
+/**
  * The rows `s` takes in a window `columns` wide: one for each line, and one more each time a line
  * runs past the width, words kept whole where they fit. Counted toward more rows wherever a
  * terminal could differ (L648): a character outside ASCII takes two columns, as the widest do; a
@@ -259,8 +269,7 @@ export const rowsAt = (s: string, columns: number = QUESTION_COLUMNS): number =>
     rows++
     let col = 0
     for (const piece of line.split(/( +)/)) {
-      let width = 0
-      for (const c of piece) width += c === '\t' ? 8 : columnsOf(c.codePointAt(0) ?? 0)
+      const width = columnsIn(piece)
       // A word that does not fit beside what the row holds starts the next; spaces fill on.
       if (col > 0 && col + width > columns && !piece.startsWith(' ')) {
         rows++
