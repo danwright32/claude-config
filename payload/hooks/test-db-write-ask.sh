@@ -799,7 +799,7 @@ expect_beside "a database write read from a substitution is still asked about" a
 expect_beside "a database write run inside a substitution is still asked about" ask any "$(described_payload 'echo "$(psql -c "delete from runs")"' "d")"
 # The escape the hook looks for is the reader's own, read from the reader: its cleaning must begin
 # by handing back, unchanged, a payload that does not hold it.
-clean_line() { sed -n '/^ps_clean_payload() {/,/^}/p' "$DIR/lib/push-scope.sh" | sed -n "${1}p"; }
+clean_line() { sed -n "${1}p" <<< "$(sed -n '/^ps_clean_payload() {/,/^}/p' "$DIR/lib/push-scope.sh")"; }
 reader_escape="$(clean_line 4 | sed -n 's/^    \(.*\)) ;;$/\1/p')"
 if [ -n "$reader_escape" ] && [ "$(clean_line 3)" = '  case "$p" in' ] && [ "$(clean_line 5)" = "    *) printf '%s' \"\$p\"; return 0 ;;" ] && [ "$(clean_line 6)" = "  esac" ]; then
   check "the shared reader begins by handing back a payload that holds no lone surrogate escape" ok
