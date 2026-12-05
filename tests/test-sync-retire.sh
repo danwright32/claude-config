@@ -118,8 +118,8 @@ check "control: status on a Mac not retired says nothing of retiring" lacks "$ou
 check "control: status on a Mac not retired skips no check" lacks "$out" "Not checked while this Mac is retired"
 check "control: status on a Mac not retired still offers install-autosync" has "$out" "Install both with: claude-sync install-autosync"
 out="$(run install-autosync)"
-check "control: install-autosync wrote all three agents" test -f "$AGENTS/com.claudesync.timer.plist" -a -f "$AGENTS/com.claudesync.watch.plist" -a -f "$AGENTS/com.claudesync.leftovers.plist"
-check "control: install-autosync loaded all three agents" same "$(loaded)" "com.claudesync.leftovers com.claudesync.timer com.claudesync.watch"
+check "control: install-autosync wrote all four agents" test -f "$AGENTS/com.claudesync.timer.plist" -a -f "$AGENTS/com.claudesync.watch.plist" -a -f "$AGENTS/com.claudesync.leftovers.plist" -a -f "$AGENTS/com.claudesync.processes.plist"
+check "control: install-autosync loaded all four agents" same "$(loaded)" "com.claudesync.leftovers com.claudesync.processes com.claudesync.timer com.claudesync.watch"
 before_push="$(remote_head)"
 out="$(run push)"; rc=$?
 check "control: a push before retiring reaches the shared repo" test "$(remote_head)" != "$before_push"
@@ -133,10 +133,10 @@ out="$(run retire)"; rc=$?
 check "preview: exits 2, so nothing reads it as done" same "$rc" 2
 check "preview: says nothing was changed" has "$out" "Nothing was changed"
 check "preview: names the confirming flag" has "$out" "claude-sync retire --yes"
-check "preview: names all three agents it would remove" has "$out" "com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers"
+check "preview: names all four agents it would remove" has "$out" "com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers, com.claudesync.processes"
 check "preview: writes no retired record" test ! -e "$RECORD"
-check "preview: all three agents are still installed" test -f "$AGENTS/com.claudesync.timer.plist" -a -f "$AGENTS/com.claudesync.watch.plist" -a -f "$AGENTS/com.claudesync.leftovers.plist"
-check "preview: all three agents are still loaded" same "$(loaded)" "com.claudesync.leftovers com.claudesync.timer com.claudesync.watch"
+check "preview: all four agents are still installed" test -f "$AGENTS/com.claudesync.timer.plist" -a -f "$AGENTS/com.claudesync.watch.plist" -a -f "$AGENTS/com.claudesync.leftovers.plist" -a -f "$AGENTS/com.claudesync.processes.plist"
+check "preview: all four agents are still loaded" same "$(loaded)" "com.claudesync.leftovers com.claudesync.processes com.claudesync.timer com.claudesync.watch"
 check "preview: unloads nothing" lacks "$(cat "$LCLOG")" "unload"
 
 # ==== 3. retire --yes: recorded, unloaded, removed, confirmed from launchd, and nothing else touched ====
@@ -148,11 +148,12 @@ check "retire: writes the retired record outside ~/.claude" test -f "$RECORD"
 check "retire: unloads the timer" grep -q "^unload $AGENTS/com.claudesync.timer.plist" "$LCLOG"
 check "retire: unloads the watcher" grep -q "^unload $AGENTS/com.claudesync.watch.plist" "$LCLOG"
 check "retire: unloads the daily removal of leftovers" grep -q "^unload $AGENTS/com.claudesync.leftovers.plist" "$LCLOG"
-check "retire: removes every plist, the daily removal of leftovers (#3235) included" test ! -e "$AGENTS/com.claudesync.timer.plist" -a ! -e "$AGENTS/com.claudesync.watch.plist" -a ! -e "$AGENTS/com.claudesync.leftovers.plist"
+check "retire: unloads the process counter" grep -q "^unload $AGENTS/com.claudesync.processes.plist" "$LCLOG"
+check "retire: removes every plist, the daily removal of leftovers (#3235) and the process counter (#4036) included" test ! -e "$AGENTS/com.claudesync.timer.plist" -a ! -e "$AGENTS/com.claudesync.watch.plist" -a ! -e "$AGENTS/com.claudesync.leftovers.plist" -a ! -e "$AGENTS/com.claudesync.processes.plist"
 check "retire: no agent is loaded afterwards" same "$(loaded)" ""
 check "retire: reads launchd back rather than trusting unload" grep -q '^list$' "$LCLOG"
-check "retire: says it confirmed none is loaded" has "$out" "launchctl list shows none of com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers loaded"
-check "retire: says what it removed" has "$out" "Unloaded and removed: com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers"
+check "retire: says it confirmed none is loaded" has "$out" "launchctl list shows none of com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers, com.claudesync.processes loaded"
+check "retire: says what it removed" has "$out" "Unloaded and removed: com.claudesync.timer, com.claudesync.watch, com.claudesync.leftovers, com.claudesync.processes"
 check "retire: says what it left" has "$out" "Left alone:"
 check "retire: names the way back" has "$out" "rm $RECORD"
 check "retire: ~/.claude is untouched" same "$(tree_of "$OWN")" "$OWN_BEFORE"
@@ -175,7 +176,7 @@ check "watch after retire: says the Mac is retired" has "$out" "this Mac was ret
 : > "$LCLOG"
 out="$(run install-autosync)"; rc=$?
 check "install-autosync after retire: refused" test "$rc" -ne 0
-check "install-autosync after retire: writes no agent" test ! -e "$AGENTS/com.claudesync.timer.plist" -a ! -e "$AGENTS/com.claudesync.watch.plist" -a ! -e "$AGENTS/com.claudesync.leftovers.plist"
+check "install-autosync after retire: writes no agent" test ! -e "$AGENTS/com.claudesync.timer.plist" -a ! -e "$AGENTS/com.claudesync.watch.plist" -a ! -e "$AGENTS/com.claudesync.leftovers.plist" -a ! -e "$AGENTS/com.claudesync.processes.plist"
 check "install-autosync after retire: loads nothing" same "$(cat "$LCLOG")" ""
 check "install-autosync after retire: names the way back" has "$out" "rm $RECORD"
 out="$(run install-schedule)"; rc=$?

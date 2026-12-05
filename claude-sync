@@ -38,6 +38,7 @@
 #   claude-sync retire --yes      # a Mac being cleared: remove its agents, refuse every later sync
 #   claude-sync leftovers         # read-only: what the daily removal of leftovers would remove (#3235)
 #   claude-sync remove-leftovers  # remove it now; the launch agent runs this once a day
+#   claude-sync count-processes   # the resident process counter, which its launch agent keeps running (#4036)
 #   claude-sync help
 #
 # Env overrides (mainly for tests): CLAUDE_HOME, SYNC_REPO, SYNC_NO_GIT=1,
@@ -15592,6 +15593,7 @@ sync_stuck_records(){
   send_refused_record "$now"
   hook_suite_unverified_record "$now"
   leftovers_stuck_records "$now"
+  processes_stuck_records "$now"
   return 0
 }
 
@@ -16498,6 +16500,7 @@ report_automatic_jobs(){
     [ -f "$tp" ] && left="com.claudesync.timer"
     [ -f "$wp" ] && left="${left:+$left, }com.claudesync.watch"
     [ -f "$agentdir/$LEFTOVERS_LABEL.plist" ] && left="${left:+$left, }$LEFTOVERS_LABEL"
+    [ -f "$agentdir/$PROCESSES_LABEL.plist" ] && left="${left:+$left, }$PROCESSES_LABEL"
     if [ -z "$left" ]; then
       echo "automatic sync: off, because this Mac is retired (said at the top): no claude-sync launch agent is installed, which is how retire leaves it."
     else
@@ -16509,6 +16512,7 @@ report_automatic_jobs(){
   if [ ! -f "$tp" ] && [ ! -f "$wp" ]; then
     echo "automatic sync: neither launch agent is installed on this Mac, so nothing here sends or receives on its own and every sync is one somebody typed. Install both with: claude-sync install-autosync"
     report_leftovers_job "$agentdir"
+    report_processes_job "$agentdir"
     return 0
   fi
 
@@ -16549,6 +16553,7 @@ report_automatic_jobs(){
   # rather than in a report of its own, because this is the section about these same agents and one
   # subject split across two places reads as two subjects (L118).
   report_leftovers_job "$agentdir"
+  report_processes_job "$agentdir"
   local stale_agents
   stale_agents="$(agents_out_of_date | tr '\n' ' ' | sed 's/ $//')"
   if [ -n "$stale_agents" ]; then
@@ -17621,6 +17626,129 @@ report_leftovers_job(){   # $1 = the agents folder
   echo "removal of leftovers: installed, last ran $(age_in_words "$(( $(date +%s) - when ))") and $( [ "$outcome" = ok ] && echo "removed ${items:-0} items, $(awk -v b="$bytes" 'BEGIN { printf "%.1f MB", b / 1048576 }')" || echo "FAILED: ${reason:-no reason recorded}"). Each item is in $(leftovers_log). What it would remove now: claude-sync leftovers"
 }
 
+# ---------- the resident process counter (claude-config#4036) ----------
+# On 2026-12-01 a test handed real git a core.fsmonitor that was itself a git merge, the merge started
+# itself without end, and 9,788 copies filled Dan's per user process table: for four hours no hook on
+# that Mac could start. A hook or a timer cannot see that coming, since each is a new process. So
+# launchd keeps hooks/lib/process_counter.py running, and it counts from inside itself; the
+# threshold, the warning file and the notification are that program's. Dan chose "Small resident
+# counter" and approved the plan on #4036 on 2026-12-02.
+#
+# This script installs it (install-autosync, the same writeplist as every agent), takes it out
+# (retire, through agent_labels), and says when it is not doing its job: not installed, never ran,
+# stopped polling while the Mac was awake, or failing to read the process list. Each is a `stuck`
+# record, which sync-stuck-notice.sh says in every session with no hook of its own (L13, L98).
+processes_dir(){ printf '%s' "$CLAUDE_HOME/state/process-count"; }
+processes_job(){ printf '%s' "$SYNC_SELF_PAYLOAD/hooks/lib/process_counter.py"; }
+PROCESSES_LABEL="com.claudesync.processes"
+# Ten awake minutes with no heartbeat, against a poll every 20 seconds: thirty missed polls, so a
+# busy Mac's slow poll never reads as a dead counter.
+PROCESSES_STALE=600
+
+# When this Mac last started being awake: the later of its boot and its last wake, so a counter that
+# could not poll while the Mac slept is not reported as stopped. Nothing when neither can be read.
+mac_awake_since(){
+  if [ -n "${SYNC_WAKE_TIME:-}" ]; then printf '%s' "$SYNC_WAKE_TIME"; return 0; fi
+  sysctl -n kern.waketime kern.boottime 2>/dev/null \
+    | sed -n 's/^[^0-9]*sec *= *\([0-9][0-9]*\).*/\1/p' | sort -n | awk 'END { if (NR) print }'
+}
+
+# A failed start, written by this script because the program that would write it did not run (L561).
+processes_record_failed_start(){   # $1 = reason
+  local dir; dir="$(processes_dir)"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  { printf '%s\t%s\t-\tfailed\t0\t-\t0\t0\tunreadable=-\t%s\n' "$(date +%s)" "$$" "$(printf '%s' "$1" | tr '\t\n' '  ')" > "$dir/heartbeat.$$" \
+    && mv -f "$dir/heartbeat.$$" "$dir/heartbeat"; } 2>/dev/null || rm -f "$dir/heartbeat.$$" 2>/dev/null
+  return 0
+}
+
+# What the launch agent runs. Never through die, which posts a notification when run unattended, and
+# launchd starts a job that keeps exiting again every ten seconds: the failed start is recorded and
+# `stuck` says it.
+do_count_processes(){
+  local job; job="$(processes_job)"
+  if [ ! -f "$job" ]; then
+    processes_record_failed_start "the counter program is not at $job, so nothing is counting processes"
+    echo "claude-sync: the process counter did not start: there is no process_counter.py at $job." >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    processes_record_failed_start "python3 is not on this Mac's PATH ($PATH), so the counter cannot start"
+    echo "claude-sync: the process counter did not start: python3 is not on PATH ($PATH)." >&2
+    exit 1
+  fi
+  CLAUDE_HOME="$CLAUDE_HOME" exec python3 -B "$job" run
+}
+
+# The records `stuck` prints about the counter (see sync_stuck_records for the format). Nothing for a
+# fixture home with no agents folder or a retired Mac.
+processes_stuck_records(){   # $1 = now
+  local now="$1" agentdir plist hb awake installed since when pid ver outcome top prog total limit unread reason
+  agentdir="$(launchagents_for_this_home)"
+  [ -n "$agentdir" ] || return 0
+  this_mac_is_retired && return 0
+  plist="$agentdir/$PROCESSES_LABEL.plist"
+  if [ ! -f "$plist" ]; then
+    if [ -f "$agentdir/com.claudesync.timer.plist" ] || [ -f "$agentdir/com.claudesync.watch.plist" ]; then
+      printf 'processes-not-installed\t-\t-\t%s\n' "the process counter (#4036) is not installed on this Mac, so nothing would notice one command line running away into hundreds of copies before the process table fills and no hook can start. Install it with: claude-sync install-autosync"
+    fi
+    return 0
+  fi
+  awake="$(mac_awake_since)"
+  case "$awake" in ''|*[!0-9]*) awake=0 ;; esac
+  hb="$(processes_dir)/heartbeat"
+  if [ ! -f "$hb" ]; then
+    installed="$(file_mtime "$plist")"
+    case "$installed" in ''|*[!0-9]*) return 0 ;; esac
+    since="$installed"; [ "$awake" -gt "$since" ] && since="$awake"
+    if [ $(( now - since )) -ge "$PROCESSES_STALE" ]; then
+      printf 'processes-never-ran\t-\t%s\t%s\n' "$installed" "the process counter (#4036) has never polled on this Mac, and its launch agent was installed $(age_in_words "$(( now - installed ))"), so a runaway command would not be noticed. Its own output is in ~/.claude-sync.log. Start it again with: launchctl kickstart -k gui/$(id -u)/$PROCESSES_LABEL"
+    fi
+    return 0
+  fi
+  IFS=$'\t' read -r when pid ver outcome top prog total limit unread reason < "$hb" 2>/dev/null || true
+  case "$when" in
+    ''|*[!0-9]*)
+      printf 'processes-unreadable\t-\t-\t%s\n' "the process counter's heartbeat, at $hb, could not be read, so whether it is counting cannot be told from it. It rewrites it every 20 seconds while it runs; 'claude-sync status' says more."
+      return 0 ;;
+  esac
+  since="$when"; [ "$awake" -gt "$since" ] && since="$awake"
+  if [ $(( now - since )) -ge "$PROCESSES_STALE" ]; then
+    printf 'processes-stale\t-\t%s\t%s\n' "$when" "the process counter (#4036) last polled $(age_in_words "$(( now - when ))") and has not polled for at least $(( (now - since) / 60 )) minutes while this Mac was awake, so a runaway command would not be noticed before the process table fills. Its own output is in ~/.claude-sync.log. Start it again with: launchctl kickstart -k gui/$(id -u)/$PROCESSES_LABEL"
+  elif [ "$outcome" = failed ]; then
+    printf 'processes-failing\t-\t%s\t%s\n' "$when" "the process counter's last poll, $(age_in_words "$(( now - when ))"), failed: ${reason:-it gave no reason}. While it fails nothing counts processes, so a runaway command would not be noticed. Its own output is in ~/.claude-sync.log."
+  fi
+  return 0
+}
+
+# Status's line about the counter.
+report_processes_job(){   # $1 = the agents folder
+  local plist="$1/$PROCESSES_LABEL.plist" hb when pid ver outcome top prog total limit unread reason age dir
+  dir="$(processes_dir)"; hb="$dir/heartbeat"
+  if [ ! -f "$plist" ]; then
+    echo "process counter: not installed, so nothing notices one command line running away into hundreds of copies before the process table fills. Install it with: claude-sync install-autosync"
+    return 0
+  fi
+  if [ ! -f "$hb" ]; then
+    echo "process counter: installed (launchd keeps it running), and has not polled yet."
+    return 0
+  fi
+  IFS=$'\t' read -r when pid ver outcome top prog total limit unread reason < "$hb" 2>/dev/null || true
+  case "$when" in ''|*[!0-9]*) echo "process counter: installed, but its heartbeat at $hb cannot be read."; return 0 ;; esac
+  age=$(( $(date +%s) - when ))
+  if [ "$outcome" = failed ]; then
+    echo "process counter: installed, and its last poll, $(age_in_words "$age"), FAILED: ${reason:-no reason recorded}"
+  elif [ "$age" -ge "$PROCESSES_STALE" ]; then
+    echo "process counter: installed, but it last polled $(age_in_words "$age"). Its output is in ~/.claude-sync.log."
+  else
+    echo "process counter: running, last polled $(age_in_words "$age"): ${total:-?} processes of a limit of ${limit:-?}, the most copies of one command line ${top:-?} copies (${prog:-?}). It stops nothing.$( [ "${reason:--}" = "-" ] || printf ' But: %s.' "$reason")"
+  fi
+  if [ -e "$dir/warning" ]; then
+    echo "  A runaway warning stands, in $dir/warning; the session notice names the command."
+  fi
+  return 0
+}
+
 report_stray_processes(){
   local rc=0 probe
   # A table that could not be read is said to be that, once, and nothing is judged from it
@@ -18635,7 +18763,7 @@ watch_park(){
 # One definition, read by the installer that WRITES them and by the check that asks whether what is
 # installed still matches. Two copies would drift and the check would then be about a definition
 # nobody installs (L41, L70).
-agent_labels(){ printf '%s\n' com.claudesync.timer com.claudesync.watch com.claudesync.leftovers; }
+agent_labels(){ printf '%s\n' com.claudesync.timer com.claudesync.watch com.claudesync.leftovers com.claudesync.processes; }
 # The agents these two replaced: install-autosync removes them wherever it finds them, and so does
 # retire, so one list serves both.
 legacy_agent_labels(){ printf '%s\n' com.claudesync.pull com.claudesync.auto; }
@@ -18659,6 +18787,7 @@ agent_arg(){
     *.timer) printf 'sync' ;;
     *.watch) printf 'watch' ;;
     *.leftovers) printf 'remove-leftovers' ;;
+    *.processes) printf 'count-processes' ;;
   esac
 }
 agent_extra(){
@@ -18668,6 +18797,9 @@ agent_extra(){
     # Fixed at a day, never SYNC_INTERVAL: the keep rules are a day's work, whatever cadence the
     # receive timer is given (claude-config#3235).
     *.leftovers) printf '  <key>StartInterval</key><integer>86400</integer>' ;;
+    # Resident, like the watcher: it counts from inside itself, so it can still count when no new
+    # process can start (claude-config#4036).
+    *.processes) printf '  <key>KeepAlive</key><true/>\n  <key>RunAtLoad</key><true/>' ;;
   esac
 }
 
@@ -18842,6 +18974,9 @@ do_install_autosync(){
   # The daily removal of leftovers (claude-config#3235), on every Mac this installs on.
   writeplist "$LEFTOVERS_LABEL" "$(agent_arg "$LEFTOVERS_LABEL")" "$(agent_extra "$LEFTOVERS_LABEL")"
   echo "Installed the daily removal of leftovers: once a day it removes ended sessions' bulky leftovers and agent and test run transcripts older than 14 days, logging each item to $(leftovers_log)."
+  # The resident process counter (claude-config#4036), on every Mac this installs on.
+  writeplist "$PROCESSES_LABEL" "$(agent_arg "$PROCESSES_LABEL")" "$(agent_extra "$PROCESSES_LABEL")"
+  echo "Installed the process counter: launchd keeps it running, and every 20 seconds it counts the live copies of each command line and warns in the next session when one passes its threshold (hooks/lib/process_counter.py) or your processes pass half the limit. It stops nothing. Its files are in $(processes_dir)."
   say_not_loaded
   ensure_zsh_alias
   echo "Log: $HOME/.claude-sync.log   (change interval: SYNC_INTERVAL=<seconds> claude-sync install-autosync)"
@@ -18997,6 +19132,7 @@ case "$cmd" in
   reap-scratch) do_reap_scratch ;;
   leftovers) do_leftovers ;;                  # read-only: lists, writes nothing (#3235)
   remove-leftovers) do_remove_leftovers ;;    # what com.claudesync.leftovers runs once a day
+  count-processes) do_count_processes ;;      # what com.claudesync.processes keeps running (#4036)
   # Not locked: it removes copies beside the config that nothing else reads or writes, and the one
   # thing it must never do is queue behind a long send while somebody waits to reclaim disk.
   clean-backups) do_clean_backups ;;

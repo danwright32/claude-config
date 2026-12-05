@@ -187,6 +187,14 @@ populate(){ # populate <name> <N> -> 0, or 1 with REASON set when the hook reads
     suite-pile-notice.sh)
       EXTRA_ENV=(SYNC_PS_FIXTURE="$F/ps.txt")
       awk -v n="$n" 'BEGIN { for (i = 0; i < n; i++) printf "%d 1 00:01 /bin/sleep %d\n", 1000 + i, i }' > "$F/ps.txt" ;;
+    process-runaway-notice.sh)
+      # The counter's history, one line per runaway episode, kept for ever, and the record of the
+      # episodes already said on this Mac beside it (claude-config#4036). The last episode is told
+      # already, so the measured prompts are the ordinary ones that say nothing.
+      EXTRA_ENV=(CLAUDE_PROCESS_COUNT_DIR="$F/process-count" CLAUDE_PROCESS_NOTICE_STATE_DIR="$F/tmp")
+      mkdir -p "$F/process-count"
+      awk -v n="$n" 'BEGIN { for (i = 0; i < n; i++) printf "%d\t%d\t400\tgit\tmerge\t0a1b2c3d4e\t500\t10666\tno\n", 1700000000 + i * 600, 1700000300 + i * 600 }' > "$F/process-count/history"
+      awk -v n="$n" 'BEGIN { for (i = 0; i < n; i++) printf "%d\n", 1700000000 + i * 600 }' > "$F/tmp/claude-process-runaway-mac.told" ;;
     lessons-core-notice.sh)
       printf 'fallback the list is empty\n' > "$F/home/.claude/.lessons-core-state"
       mkdir -p "$F/home/.claude/state/lessons-core-notice"
