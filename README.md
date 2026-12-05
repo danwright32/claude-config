@@ -14324,9 +14324,10 @@ Every step of a hook that can fail (the reading of one checkout, one merge, the 
 reading of what is owed) runs through `hooks/step.ts`, which keeps the failure in `errors.jsonl`
 and says it to Dan as the guard's own, and a step that fails stops no other. Every program the
 mod starts (git, gh, its own scripts) is started by `hooks/programs.ts`, never in a folder that
-is gone: a pull request is read from the main working tree instead (logged once as
-`folder-gone`), and anything with nowhere else to run is the guard's own failure, said once a
-session for that folder. A gh or git the engine cannot start is started where the Bash tool's
+is gone: a pull request named by its merge command, or by the number read before the merge, is
+read from the main working tree instead (logged once a session as `folder-gone`), one named by
+neither is not sized and that is said, and anything else with nowhere to run is the guard's own
+failure, said once a session for that folder. A gh or git the engine cannot start is started where the Bash tool's
 shell finds it.
 `tests/test-bigger-is-better-steps.sh` and `tests/test-bigger-is-better-programs.sh` fail on a
 step or a program run any other way (#4344).

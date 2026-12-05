@@ -476,8 +476,21 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     mergesLand?: boolean
     // Folders a merge command removes as it runs, as a merge helper that cleans up its worktree does.
     goneOnMerge?: string[]
+    // The pull request gh takes a command naming none to be for, by the folder it runs in: the
+    // number of the one whose branch that folder has checked out. A folder not listed has none.
+    prsHere?: Record<string, string>
+    // What gh answers once a merge command has run, where that differs, by what names the pull request.
+    prsOnMerge?: Record<string, Record<string, unknown> | string>
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
   const isGone = (path: string) => (tctl.gone ?? []).some(g => path === g || path.startsWith(`${g}/`))
+  // The pull request a merge command is for: the one it names, or, naming none, the one of the
+  // branch checked out where the test says the command runs.
+  const merged = (command: string): string | undefined => {
+    const named = /\bgh pr merge ([0-9]+)\b/.exec(command)?.[1]
+    if (named !== undefined || !/\bgh pr merge\b/.test(command)) return named
+    const ran = tctl.pipeline[command] as { words?: string[]; folder?: string }[] | undefined
+    return tctl.prsHere?.[ran?.find(c => c.words?.[0] === 'gh')?.folder ?? '/w/app']
+  }
   // Each path the exempt pairings file was read at, in order.
   const pairingReads: string[] = []
   // Each blocked card the mod asked mod-kit to draw, as it was asked.
@@ -705,7 +718,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       if (argv[1] === 'auth') return answer(ok(''))
       const json = argv.indexOf('--json')
       const named = argv.slice(3, json).filter((w, i, all) => !w.startsWith('-') && all[i - 1] !== '--repo')[0] ?? ''
-      const pr = tctl.prs[named]
+      const key = named === '' && tctl.prsHere !== undefined ? tctl.prsHere[cwd ?? ''] : named
+      const pr = key === undefined ? undefined : tctl.prs[key]
       if (pr === undefined || typeof pr === 'string') return answer({ exitCode: 1, stdout: '', stderr: pr ?? 'no pull requests found' })
       return answer(ok(JSON.stringify(pr)))
     }
@@ -723,10 +737,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       // Where the test says merges land, a merge command that runs merges its pull request, as GitHub
       // then answers for it, unless it only queues the merge (--auto).
       const command = e.tool === 'Bash' ? String((e as unknown as { command?: unknown }).command ?? '') : ''
-      const merging = /\bgh pr merge ([0-9]+)\b/.exec(command)
-      const pr = merging === null ? undefined : tctl.prs[merging[1] as string]
-      if (tctl.mergesLand === true && pr !== undefined && typeof pr !== 'string' && !/--auto\b/.test(command)) tctl.prs[merging?.[1] as string] = { ...pr, state: 'MERGED' }
-      if (merging !== null && tctl.goneOnMerge !== undefined) tctl.gone = [...(tctl.gone ?? []), ...tctl.goneOnMerge]
+      const merging = merged(command)
+      const pr = merging === undefined ? undefined : tctl.prs[merging]
+      if (tctl.mergesLand === true && merging !== undefined && pr !== undefined && typeof pr !== 'string' && !/--auto\b/.test(command)) tctl.prs[merging] = { ...pr, state: 'MERGED' }
+      if (merging !== undefined && tctl.goneOnMerge !== undefined) tctl.gone = [...(tctl.gone ?? []), ...tctl.goneOnMerge]
+      if (/\bgh pr merge\b/.test(command) && tctl.prsOnMerge !== undefined) Object.assign(tctl.prs, tctl.prsOnMerge)
       return undefined
     },
     storeGet,

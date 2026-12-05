@@ -9827,17 +9827,25 @@ in the session's folder.
   step.ts's `ran` logs `folder-gone` once a session for that folder; with none it throws
   `FolderGone`, said once a session for that folder and kept in `errors.jsonl` each time. The
   read of a pull request around a merge falls back to the main working tree of the checkout the
-  merge ran in, so a worktree removed by the merge is still sized. The watcher's own read of a
+  merge ran in, so a worktree removed by the merge is still sized, but only where the pull
+  request is named: by the merge command's own word for it, or else by the number the reading
+  before the merge found. gh naming no pull request answers for the branch of the folder it runs
+  in, and the main working tree is on another branch, so a merge named by neither whose folder
+  is gone is not sized and that is said at the merge. A second reading that answers for another
+  number than the first is not sized either, and is said. The watcher's own read of a
   merge it waits on keeps #4415's way: run from `/` with `--repo`. A program the engine cannot start by name is looked for the way the
   Bash tool finds one, in the PATH of the newest shell snapshot under `~/.claude/shell-snapshots`,
-  and started by that path for the rest of the session (`programsFound` in `$.state`). Where that
+  and started by that path for the rest of the session (`programsFound` in `$.state`, kept with
+  the session's id, as the folders logged gone are, so a later session looks again). Where that
   finds none either, the failure names both.
 - **What each fallback gets wrong.** The program found from the snapshot is the real one, never
   the work names wrapper the Bash tool puts first on its PATH (`hooks/bin/gh`); the guard only
   reads (`gh pr view`, `gh pr list`, `gh auth token`), which the wrapper does not judge. The pull
-  request read in the main working tree in place of a worktree that is gone answers for the same
-  repository, unless that main working tree's gh default repository was set to another one by
-  hand, which the mod cannot see. No git question about a working tree's own files falls back.
+  request read by its name in the main working tree in place of a worktree that is gone answers
+  for the same repository, unless that main working tree's gh default repository was set to
+  another one by hand, which the mod cannot see. A merge naming no pull request, for a job with
+  no bigger pick (so read by nobody before it ran), in a worktree gone when it returns, is left
+  unsized. No git question about a working tree's own files falls back.
 - **Where gh is found.** Every kind of session that could be started on the work MacBook had the
   real gh on the PATH the engine was started with; a session the desktop app starts could not be
   ([where gh was found](#what-was-measured-of-where-gh-is-found)).

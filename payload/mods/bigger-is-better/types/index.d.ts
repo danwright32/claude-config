@@ -47,19 +47,19 @@ export type BiggerIsBetterListed = Record<string, string[]>
 export type BiggerIsBetterTooOldTold = string | null
 /**
  * Where the Bash tool's shell finds each program the engine could not start by name, by the
- * program's name, as an absolute path: found once, then used for the rest of the session.
+ * program's name, as an absolute path: found once, then used for the rest of the session named.
  */
-export type BiggerIsBetterProgramsFound = Record<string, string>
+export type BiggerIsBetterProgramsFound = { session: string; found: Record<string, string> }
 /**
  * The folders a program of the guard was to run in that were gone, told to Dan in the session
  * named: each is said once a session.
  */
 export type BiggerIsBetterGoneTold = { session: string; folders: string[] }
 /**
- * The folders a program of the guard fell back from because they were gone, each logged once as a
- * `folder-gone` events line.
+ * The folders a program of the guard fell back from because they were gone, in the session named:
+ * each is logged once a session as a `folder-gone` events line.
  */
-export type BiggerIsBetterFoldersGone = string[]
+export type BiggerIsBetterFoldersGone = { session: string; folders: string[] }
 /**
  * The records beside an agent's pass that do not read, by store key, that `session` has been told
  * of, so each is said once a session. A session with another id is told again.

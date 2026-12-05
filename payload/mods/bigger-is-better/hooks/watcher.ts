@@ -348,11 +348,13 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
   const named = [...w.files, ...w.changes, ...(w.byGit ?? [])].flatMap(f => (f.path !== undefined ? [f.path] : []))
   await judgedPaths($, call, named, null)
   const commands = await $.modkit.pipeline({ command, cwd, home })
-  // One reading a checkout, however many of the call's commands ran in it.
+  // One reading a checkout, however many of the call's commands ran in it. Which checkout a folder
+  // is in, and on which branch, is read as a step of its own too.
   const read = new Map<string, Subject>()
   for (const dir of await readsAfter($, w, commands, cwd, home)) {
-    const subject = await subjectAt($, dir)
-    if (subject !== null) read.set(subject.root, subject)
+    const s = await step($, `judge a Bash call it watched in ${dir}`, 'what changed there since its last reading is not known, and nothing was held', () => subjectAt($, dir))
+    if ('said' in s) await event($, 'unjudged', { tool: call.tool, agent: call.agent, root: dir, error: readable(s.err) })
+    else if (s.value !== null) read.set(s.value.root, s.value)
   }
   const merges: { gh: MergeCommand; folder: string | null }[] = []
   for (const c of commands) {

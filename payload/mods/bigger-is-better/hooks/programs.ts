@@ -75,10 +75,17 @@ export const foundIn = (r: { exitCode: number; stdout: string; stderr: string })
 
 const foundRef = { plugin: 'bigger-is-better', key: 'programsFound' } as const
 
-async function foundBefore($: EngineInterface, program: string): Promise<string | null> {
+// The paths this session found, by program. What is kept outlives its session, and a path a past
+// session found may since have moved, so one kept under another session's id counts for nothing.
+async function foundThisSession($: EngineInterface, session: string): Promise<Record<string, string>> {
   const kept = (await $.state.get(foundRef)).value
-  const at = typeof kept === 'object' && kept !== null ? (kept as Record<string, unknown>)[program] : undefined
-  return typeof at === 'string' && at.startsWith('/') ? at : null
+  const x = typeof kept === 'object' && kept !== null ? (kept as { session?: unknown; found?: unknown }) : {}
+  if (x.session !== session || typeof x.found !== 'object' || x.found === null) return {}
+  return Object.fromEntries(Object.entries(x.found).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1].startsWith('/')))
+}
+
+async function foundBefore($: EngineInterface, program: string): Promise<string | null> {
+  return (await foundThisSession($, await $.session.id()))[program] ?? null
 }
 
 // Where the Bash tool finds a program, kept for the session once found.
@@ -87,8 +94,8 @@ async function bashFinds($: EngineInterface, program: string): Promise<{ at: str
   if (!home.startsWith('/')) return { why: "HOME is not set, so the Bash tool's shell snapshot could not be found" }
   const found = foundIn(await $.process.run(findArgv(home, program), { timeoutMs: FIND_MS }))
   if ('at' in found) {
-    const kept = (await $.state.get(foundRef)).value
-    await $.state.set(foundRef, { ...(typeof kept === 'object' && kept !== null ? kept : {}), [program]: found.at })
+    const session = await $.session.id()
+    await $.state.set(foundRef, { session, found: { ...(await foundThisSession($, session)), [program]: found.at } })
   }
   return found
 }

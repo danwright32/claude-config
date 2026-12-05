@@ -14,7 +14,7 @@
 
 import type { EngineInterface } from 'claude-code'
 import { started, type StartInit, type Started } from './programs.ts'
-import { event, failed } from './records.ts'
+import { GONE_MAX, event, failed, goneThisSession } from './records.ts'
 
 /** What a step came to: its value, or the line said for its failure and the failure itself. */
 export type Stepped<T> = { value: T } | { said: string; err: unknown }
@@ -49,18 +49,27 @@ export async function fault($: EngineInterface, doing: string, so: string, err: 
 }
 
 const goneRef = { plugin: 'bigger-is-better', key: 'foldersGone' } as const
-const GONE_MAX = 200
 
-/** One program started through the runner. Throws what the runner throws. */
+// Whether `folder` is new this session to the folders a program fell back from, which then hold it.
+async function firstFallback($: EngineInterface, folder: string): Promise<boolean> {
+  const session = await $.session.id()
+  const held = await $.state.get(goneRef)
+  const folders = goneThisSession(held.value, session)
+  if (folders.includes(folder)) return false
+  return (await $.state.set(goneRef, { session, folders: [...folders, folder].slice(-GONE_MAX) }, { ifVersion: held.version })).isSet
+}
+
+/**
+ * One program started through the runner. Throws what the runner throws, and nothing else: the
+ * program has run by the time its gone folder is noted, so that note is a step of its own and its
+ * failure leaves the program's answer standing. Where the list of folders cannot be kept, the line
+ * is written anyway.
+ */
 export async function ran($: EngineInterface, argv: readonly string[], init: StartInit): Promise<Started> {
   const { r, gone } = await started($, argv, init)
   if (gone !== null) {
-    const kept = (await $.state.get(goneRef)).value
-    const known = Array.isArray(kept) ? kept.filter((f): f is string => typeof f === 'string') : []
-    if (!known.includes(gone)) {
-      await $.state.set(goneRef, [...known, gone].slice(-GONE_MAX))
-      await event($, 'folder-gone', { folder: gone, program: argv[0] ?? '', instead: init.instead ?? null })
-    }
+    const first = await step($, `keep that ${gone} is gone`, 'its folder-gone line is written again the next time a program falls back from it', () => firstFallback($, gone))
+    if ('said' in first || first.value) await event($, 'folder-gone', { folder: gone, program: argv[0] ?? '', instead: init.instead ?? null })
   }
   return r
 }

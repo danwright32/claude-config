@@ -1046,6 +1046,49 @@ test('R28: a reading of one checkout that fails ends neither the reading of the 
   expect(said[0]).toContain(`${FAILED}judge a Bash call it watched in ${APP} (git could not read the status of ${APP}: fatal: index file corrupt)`)
 })
 
+test('R28: a checkout whose branch cannot be read ends neither the reading of the others nor a merge in the same call', KIT, async ($, on) => {
+  const w = await onIssue12($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/a.ts\n' })
+  w.trees[BILLING] = { ...onBranch('7-other-job', [7], { status: ' M lib/x.ts\n' }), main: BILLING }
+  w.tctl.unreadable.push(BILLING)
+  w.tctl.notKnown = ['make']
+  w.tctl.prs['34'] = MERGED
+  const command = `make && cd ${BILLING} && make && cd ${APP} && gh pr merge 34 --squash`
+  w.tctl.pipeline[command] = [
+    { words: ['make'], folder: APP },
+    { words: ['cd', BILLING], folder: APP },
+    { words: ['make'], folder: BILLING },
+    { words: ['cd', APP], folder: BILLING },
+    { words: ['gh', 'pr', 'merge', '34', '--squash'], folder: APP },
+  ]
+  await w.call($, 'Bash', { command })
+  expect(w.reads.status.map(a => a[3])).toEqual([APP])
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#12`])
+  expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Bash', root: BILLING }])
+  const said = w.logs.filter(l => l.startsWith(FAILED))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain(`${FAILED}judge a Bash call it watched in ${BILLING} (git could not say which branch ${BILLING} is on`)
+})
+
+test("where gh was found is kept for its session only: a later session asks the Bash tool's shell again and starts the gh it finds then", KIT, async ($, on) => {
+  const w = await onIssue12($, on)
+  w.tctl.notOnPath = ['gh']
+  w.tctl.bashFinds = { gh: GH_AT }
+  w.tctl.prs['34'] = MERGED
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(w.counts.found).toEqual(['gh'])
+  w.tctl.session = 's2'
+  await start($, w)
+  const found = w.counts.found.length
+  w.tctl.bashFinds = { gh: '/usr/local/bin/gh' }
+  w.tctl.prs['35'] = { ...MERGED, number: 35 }
+  await w.call($, 'Bash', { command: 'gh pr merge 35 --squash' })
+  expect(w.counts.found.slice(found)).toEqual(['gh'])
+  expect(w.counts.byPath.at(-1)).toBe('/usr/local/bin/gh')
+  expect(lines(w, 'merge-seen')).toHaveLength(2)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+})
+
 test('a merge whose folder mod-kit cannot follow is logged as unread and never read in the folder the session is in', KIT, async ($, on) => {
   const w = await onIssue12($, on)
   w.tctl.prs['34'] = MERGED

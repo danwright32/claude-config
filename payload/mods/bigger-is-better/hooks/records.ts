@@ -281,16 +281,25 @@ async function tooOld($: EngineInterface, err: TooOld): Promise<string> {
 
 const goneToldRef = { plugin: 'bigger-is-better', key: 'goneTold' } as const
 
-// Whether this is the first telling in this session that `folder` is gone, kept as the session's
-// id and the folders told, like the release above. Told again where that cannot be read or written.
+export const GONE_MAX = 200
+/**
+ * The folders a kept list of gone folders holds for this session. A list is kept as the session's
+ * id and its folders, like the release above, so one a past session left counts for nothing.
+ */
+export const goneThisSession = (kept: unknown, session: string): string[] => {
+  const x = typeof kept === 'object' && kept !== null ? (kept as { session?: unknown; folders?: unknown }) : {}
+  return x.session === session && Array.isArray(x.folders) ? x.folders.filter((f): f is string => typeof f === 'string') : []
+}
+
+// Whether this is the first telling in this session that `folder` is gone. Told again where that
+// cannot be read or written.
 async function firstGone($: EngineInterface, folder: string): Promise<boolean> {
   try {
     const session = await $.session.id()
     const held = await $.state.get(goneToldRef)
-    const x = typeof held.value === 'object' && held.value !== null ? (held.value as { session?: unknown; folders?: unknown }) : {}
-    const folders = x.session === session && Array.isArray(x.folders) ? x.folders.filter((f): f is string => typeof f === 'string') : []
+    const folders = goneThisSession(held.value, session)
     if (folders.includes(folder)) return false
-    return (await $.state.set(goneToldRef, { session, folders: [...folders, folder].slice(-200) }, { ifVersion: held.version })).isSet
+    return (await $.state.set(goneToldRef, { session, folders: [...folders, folder].slice(-GONE_MAX) }, { ifVersion: held.version })).isSet
   } catch {
     return true
   }

@@ -1056,6 +1056,52 @@ test('a merge whose worktree is gone once the command has returned is sized from
   expect(of(w.events(), 'folder-gone')).toMatchObject([{ folder: WT, program: 'gh', instead: APP }])
 })
 
+const WT = '/w/app-wt'
+/** The app's main working tree on its default branch, and a worktree of it on the job's branch. */
+const withWorktree = async ($: T$, on: On) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('main')
+  w.trees[WT] = onBranch(BRANCH, [12], { gitdir: `${APP}/.git/worktrees/app-wt` })
+  await start($, w)
+  return w
+}
+/** A job built under the bigger pick in the worktree, and its merge, which names its pull request and removes the worktree as it runs. */
+const mergedAway = async ($: T$, w: TW, id: string, number: number) => {
+  w.tctl.gone = []
+  await built($, w, HUNDRED, id, 'Bigger (Recommended)', `${WT}/src/export.ts`)
+  expect((await tool($, RESULT, { offer: id, path: `${WT}/src/export.ts`, ...ONE_TEN })).deny).toBeUndefined()
+  w.tctl.prs[String(number)] = pr({ number })
+  w.tctl.mergesLand = true
+  w.tctl.goneOnMerge = [WT]
+  const there = `( cd ${WT} && exec gh pr merge ${number} --squash )`
+  w.tctl.pipeline[there] = [{ words: ['gh', 'pr', 'merge', String(number), '--squash'], folder: WT }]
+  expect(await merge($, w, there)).toEqual(RAN)
+}
+
+test('a folder a program fell back from is logged as gone once a session, and again in a later session', KIT, async ($, on) => {
+  const w = await withWorktree($, on)
+  await mergedAway($, w, 'o1', 34)
+  expect(of(w.events(), 'folder-gone').map(e => e.session)).toEqual(['s1'])
+  await again($, w, 's2')
+  await mergedAway($, w, 'o2', 35)
+  await mergedAway($, w, 'o3', 36)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34, 35, 36])
+  expect(of(w.events(), 'folder-gone').map(e => e.session)).toEqual(['s1', 's2'])
+})
+
+test('where the list of gone folders cannot be read, a merge whose worktree is gone is still sized, the folder is logged, and the failure is said', KIT, async ($, on) => {
+  const w = await withWorktree($, on)
+  w.ctl.stateUnread = ['foldersGone']
+  await mergedAway($, w, 'o1', 34)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+  const logged = of(w.events(), 'folder-gone')
+  expect(logged.length).toBeGreaterThan(0)
+  expect(logged.every(e => e.folder === WT && e.program === 'gh' && e.instead === APP)).toBe(true)
+  const told = w.logs.filter(l => l.startsWith(FAILED))
+  expect(told).toHaveLength(logged.length)
+  expect(told.every(l => l.startsWith(`${FAILED}keep that ${WT} is gone (the state could not be read), so its folder-gone line is written again the next time a program falls back from it`))).toBe(true)
+})
+
 test('R30: a merge command that only queues the merge is not sized', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
@@ -1065,4 +1111,62 @@ test('R30: a merge command that only queues the merge is not sized', KIT, async 
   expect(await merge($, w, 'gh pr merge 34 --squash --auto')).toEqual(RAN)
   expect(of(w.events(), 'merge-size')).toEqual([])
   expect(of(w.events(), 'merge-unsized')).toMatchObject([{ pr: 34, state: 'OPEN' }])
+})
+
+/**
+ * A job built in a worktree, its merge command naming no pull request and removing the worktree as
+ * it runs, while the main working tree is parked on a branch whose own pull request (99, far
+ * larger) merged earlier. gh naming no pull request answers for the branch of the folder it runs in.
+ */
+const mergedNamingNone = async ($: T$, on: On, answer: string) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('parked-branch')
+  w.trees[WT] = onBranch(BRANCH, [12], { gitdir: `${APP}/.git/worktrees/app-wt` })
+  await start($, w)
+  await built($, w, HUNDRED, 'o1', answer, `${WT}/src/export.ts`)
+  if (answer !== 'As asked') expect((await tool($, RESULT, { offer: 'o1', path: `${WT}/src/export.ts`, ...ONE_TEN })).deny).toBeUndefined()
+  w.tctl.prs['34'] = pr()
+  w.tctl.prs['99'] = { ...pr({ number: 99, headRefName: 'parked-branch', additions: 5000, deletions: 0, changedFiles: 40 }), state: 'MERGED' }
+  w.tctl.prsHere = { [WT]: '34', [APP]: '99' }
+  w.tctl.mergesLand = true
+  w.tctl.goneOnMerge = [WT]
+  const there = `( cd ${WT} && exec gh pr merge --squash )`
+  w.tctl.pipeline[there] = [{ words: ['gh', 'pr', 'merge', '--squash'], folder: WT }]
+  expect(await merge($, w, there)).toEqual(RAN)
+  return w
+}
+
+test('R30: a merge naming no pull request, whose worktree is gone once it has returned, is sized as the pull request read before it ran and never as the one of the branch the main working tree is on', KIT, async ($, on) => {
+  const w = await mergedNamingNone($, on, 'Bigger (Recommended)')
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+  expect(of(w.events(), 'merge-size')).toMatchObject([{ offer: 'o1', picked: 'bigger', pr: 34, counted: { files: 1, lines: 340 } }])
+  expect(of(w.decisions(), 'grew')).toEqual([])
+  // The size is read. The one line said is the watcher's own, which reads a merge by no reading taken before it.
+  const told = w.logs.filter(l => l.startsWith(FAILED))
+  expect(told).toHaveLength(1)
+  expect(told[0]).toContain(`${FAILED}read whether pull request of this branch merged (the folder it was merged from, ${WT}, is gone`)
+})
+
+test('R30: a merge naming no pull request and read by nobody before it ran, whose worktree is gone once it has returned, is not sized and is said', KIT, async ($, on) => {
+  const w = await mergedNamingNone($, on, 'As asked')
+  expect(of(w.events(), 'merge-size')).toEqual([])
+  expect(of(w.decisions(), 'grew')).toEqual([])
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}read the size of pull request of this branch after its merge (`) && l.includes('/w/app-wt') && l.includes('so whether that job grew past the version picked is not logged'))).toHaveLength(1)
+  expect(w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'view')).toEqual([])
+})
+
+test('R30: a second reading that answers for another pull request than the one read before the merge is not sized and is said', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs[BRANCH] = pr()
+  w.tctl.prsOnMerge = { [BRANCH]: { ...pr({ number: 77, additions: 5000, deletions: 0, changedFiles: 40 }), state: 'MERGED' } }
+  expect(await merge($, w, `gh pr merge ${BRANCH} --squash`)).toEqual(RAN)
+  expect(of(w.events(), 'merge-size')).toEqual([])
+  expect(of(w.decisions(), 'grew')).toEqual([])
+  expect(
+    w.logs.filter(l =>
+      l.startsWith(`${FAILED}read the size of pull request ${BRANCH} after its merge (GitHub answered for pull request 77, and the one read before the merge was 34), so whether that job grew past the version picked is not logged`),
+    ),
+  ).toHaveLength(1)
 })

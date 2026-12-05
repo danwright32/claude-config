@@ -40,6 +40,7 @@ import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer
 import { handedOf } from './handed.ts'
 import { OFFER_FIRST, callFor, owe, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
 import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, type Answer, type Pass } from './passes.ts'
+import { FolderGone } from './programs.ts'
 import { DECISIONS, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { behind, mergeOf, originOf, type MergeCommand } from './watcher.ts'
@@ -800,20 +801,26 @@ const PULL_FIELDS = 'number,state,headRefName,closingIssuesReferences,additions,
 
 // What gh says of the pull request a merge command names, within `ms` for every account it is
 // asked as together, or why it could not be read. Throws when gh answers what does not read as one.
-// gh runs in the checkout the merge ran in, or, once that folder is gone, in its main working tree,
-// which names the same repository.
-async function pullRead($: EngineInterface, root: string, main: string, gh: MergeCommand, ms: number): Promise<{ pull: Pull } | { unread: string }> {
-  const args = ['pr', 'view', ...(gh.positionals[0] !== undefined ? [gh.positionals[0]] : []), ...(typeof gh.named === 'string' ? ['--repo', gh.named] : []), '--json', PULL_FIELDS]
+// The pull request is named by the command's own word for it, or, where the command names none,
+// by the number `before` holds from the reading taken before the merge ran.
+// gh runs in the checkout the merge ran in. Once that folder is gone it runs in the main working
+// tree, which names the same repository, but only where the pull request is named: gh naming none
+// answers for the branch of the folder it runs in, and the main working tree is on another branch,
+// so that reading would be of another pull request and is not taken.
+async function pullRead($: EngineInterface, root: string, main: string, gh: MergeCommand, ms: number, before?: Pull): Promise<{ pull: Pull } | { unread: string }> {
+  const names = gh.positionals[0] ?? (before === undefined ? undefined : String(before.number))
+  const args = ['pr', 'view', ...(names !== undefined ? [names] : []), ...(typeof gh.named === 'string' ? ['--repo', gh.named] : []), '--json', PULL_FIELDS]
   const until = (await $.clock.now()) + ms
   const run: GhRunner = async (argv, env) => {
     const left = until - (await $.clock.now())
     if (left < LOOKUP_LEAST_MS) return { exitCode: 1, stdout: '', stderr: 'the time the guard gives this lookup ran out' }
-    return ran($, argv, { cwd: root, instead: main, timeoutMs: left, ...(env ? { env } : {}) })
+    return ran($, argv, { cwd: root, ...(names !== undefined ? { instead: main } : {}), timeoutMs: left, ...(env ? { env } : {}) })
   }
   let r: Awaited<ReturnType<typeof askAnyAccount>>
   try {
     r = await askAnyAccount(run, args)
   } catch (err) {
+    if (err instanceof FolderGone && names === undefined) return { unread: clip(`the merge command named no pull request, and ${err.folder}, the folder whose branch said which one it was for, is gone`) }
     return { unread: clip(readable(err)) }
   }
   if ('failures' in r) return { unread: clip(firstLine(r.failures[0]?.stderr ?? '') || 'gh gave no reason') }
@@ -1119,15 +1126,26 @@ async function sizedJob($: EngineInterface, job: Standing, pull: Pull): Promise<
 // Never throws: a size that cannot be read is the guard's own failure, said and not logged. The pull
 // request is read again once the command has returned, and sized only where GitHub says it merged: a
 // reading taken before the merge ran, or a merge command that failed or only queued it, is no merge.
+// The jobs of a merge read before it ran were matched to that pull request, so a second reading
+// that answers for another one is no size of theirs.
 async function sized($: EngineInterface, after: readonly After[]): Promise<void> {
   for (const a of after) {
     await step($, `log the size of pull request ${a.pr} after its merge`, 'whether that job grew past the version picked is not logged', async () => {
-      const read = await pullRead($, a.root, a.main, a.gh, AFTER_MS)
+      const read = await pullRead($, a.root, a.main, a.gh, AFTER_MS, a.pull)
       if ('unread' in read) {
         await fault($, `read the size of pull request ${a.pr} after its merge`, 'whether that job grew past the version picked is not logged', new Error(read.unread))
         return
       }
       const pull = read.pull
+      if (a.pull !== undefined && pull.number !== a.pull.number) {
+        await fault(
+          $,
+          `read the size of pull request ${a.pr} after its merge`,
+          'whether that job grew past the version picked is not logged',
+          new Error(`GitHub answered for pull request ${pull.number}, and the one read before the merge was ${a.pull.number}`),
+        )
+        return
+      }
       if (pull.state !== 'MERGED') {
         await event($, 'merge-unsized', { pr: pull.number, state: pull.state })
         return
