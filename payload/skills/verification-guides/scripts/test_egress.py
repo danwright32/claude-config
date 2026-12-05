@@ -23,6 +23,10 @@ import run_session  # noqa: E402
 import verification as v  # noqa: E402
 
 RID = "20261023T230000Z-1234567-abcdef"
+# No monitor here makes a real connection, so none may write to this Mac's ledger of test connections,
+# which real runs read (claude-config#3576): the suite keeps one of its own.
+LEDGERS = tempfile.TemporaryDirectory()
+os.environ["VERIFICATION_EGRESS_LEDGER"] = LEDGERS.name
 
 
 def report(pid, port, tag, process="node", dupes=None):
@@ -604,6 +608,13 @@ class StopBudget(unittest.TestCase):
         beats = 2 * egress.BEAT_RUN_MAX_S + egress.SETTLE_S + egress.BEAT_STOP_S
         self.assertGreaterEqual(egress.finish_budget_s(30), 30 + egress.CANARY_RUN_MAX_S + 2 * egress.STREAM_STOP_S + beats)
 
+    def test_the_budget_covers_the_wait_for_reports_the_ledger_still_shows_outstanding(self):
+        # After its own reports have settled, finish waits as long again for a drive call's or
+        # another run's (claude-config#3576).
+        beats = 2 * egress.BEAT_RUN_MAX_S + 1 + 2 * egress.SETTLE_S + egress.BEAT_STOP_S
+        self.assertGreaterEqual(egress.BEAT_FINISH_S, beats)
+        self.assertGreaterEqual(egress.finish_budget_s(30), 30 + egress.CANARY_RUN_MAX_S + 3 * egress.STREAM_STOP_S + beats)
+
     def test_a_copy_of_areas_json_from_before_egress_s_still_has_a_budget(self):
         self.assertGreater(run_session.stop_wait_s({"stop_s": 10}), 2 * 10 + 30)
 
@@ -689,6 +700,319 @@ class StreamEnding(unittest.TestCase):
         self.assertEqual(verdicts[0]["verdict"], "clean")
         self.assertEqual(verdicts[1], verdicts[0])
         self.assertEqual(verdicts[2], verdicts[0])
+
+
+OTHER = "20261023T230100Z-7654321-fedcba"
+
+
+class Clock:
+    """A clock the test sets: a nap moves it on and waits for nothing (L524)."""
+
+    def __init__(self):
+        self.at, self.naps, self.on_nap = egress.time.time(), 0, None
+
+    def now(self):
+        return self.at
+
+    def nap(self, seconds):
+        self.at += seconds
+        self.naps += 1
+        if self.on_nap:
+            self.on_nap()
+
+
+class TheMacsLedger(unittest.TestCase):
+    """What a run cannot see from its own heartbeat (claude-config#3576): a report withheld beside a
+    drive call, which another process makes, and one withheld from another run on this Mac, whose
+    test connections draw on the same kernel limit. Each test connection is written to a ledger
+    when it is made and again when its report arrives, and a run reads its own drive calls and
+    every other run's lines there before it may read clean. The report stream, the drive helper's
+    sandbox and the clock are all set here: nothing depends on what this Mac withholds."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = mock.patch.dict(os.environ, VERIFICATION_EGRESS_LEDGER=os.path.join(self.tmp.name, "ledger"))
+        env.start()
+        self.addCleanup(env.stop)
+        self.rdir = os.path.join(self.tmp.name, "receipt")
+        os.makedirs(self.rdir)
+        self.m = egress.Monitor(self.rdir, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+        self.clock = Clock()
+        self.m.clock, self.m.nap = self.clock.now, self.clock.nap
+        self.m.measured_since = self.clock.at - 60
+        fired(self.m, 1)
+        self.m.beats[0]["seen"] = True  # this run's own heartbeat was reported in full
+        self.ran = []
+
+    def read(self, lines, names=None):
+        self.m.proc = FakeStream(lines)
+        with mock.patch.object(self.m, "_name", side_effect=lambda pid, port: ((names or {}).get(pid, []), None)):
+            self.m._read()
+
+    def helper(self, exit_status=0, said=""):
+        def run(argv, **kwargs):
+            with open(argv[2]) as f:
+                self.ran.append({"argv": argv, "profile": f.read(), "ledger": egress.ledger_read(self.m.ledger)})
+            return egress.subprocess.CompletedProcess(argv, exit_status, "", said)
+        return run
+
+    def drive_beat(self, side, call="77-1", run=None):
+        """One test connection beside a drive call, made as run_session's drive makes it, and its tag."""
+        egress.drive_beat(self.rdir, RID, self.m.ledger, "/stand/in/sandbox-exec", call, side, run=run or self.helper())
+        return "%s-drive-%s-%s" % (self.m.tag, call, side)
+
+    def other_run(self, *lines, rid=OTHER):
+        for key, event, ago in lines:
+            egress.ledger_write(egress.ledger_path(rid), key, event, now=lambda: self.clock.at - ago)
+
+    def beat_program(self, loop):
+        """Start the monitor's beat program as a /bin/sh loop, as BeatProgram does, with no beat made yet."""
+        def made():
+            with open(self.m.beat_program, "w") as f:
+                f.write("stand in\n")
+
+        self.m.beats = []
+        self.addCleanup(self.m._stop_beats)
+        with mock.patch.object(self.m, "_make_beat_program", side_effect=made), \
+                mock.patch.object(self.m, "_beat_argv", return_value=["/bin/sh", "-c", loop]):
+            self.m._start_beats()
+
+    def judged(self):
+        self.m._read_ledgers()
+        return self.m.judge()
+
+    # -- a drive call ------------------------------------------------------------------------------
+
+    def test_a_drive_test_connection_is_recorded_before_it_is_made_and_runs_the_beat_program(self):
+        tag = self.drive_beat("before")
+        (ran,) = self.ran
+        self.assertEqual(ran["argv"][:2] + ran["argv"][3:],
+                         ["/stand/in/sandbox-exec", "-f", egress.beat_program_path(self.rdir), "-c", egress.ATTACH])
+        self.assertEqual(ran["profile"], egress.profile_text(tag))
+        self.assertIsNotNone(ran["ledger"]["drive-77-1-before"]["fired"], "it connected before it was recorded")
+        self.assertFalse(os.path.exists(ran["argv"][2]), "the test connection's profile was left behind")
+
+    def logged(self, calls):
+        """The harness's own log of the drive calls that ended, one line each, beside the receipt."""
+        with open(os.path.join(self.rdir, egress.DRIVES), "w") as f:
+            f.write('{"area": "invoices", "exit": 0}\n' * calls)
+
+    def test_drive_calls_whose_test_connections_were_all_reported_read_clean(self):
+        self.read([report(900, 9, self.drive_beat("before"), process="egress-beat"),
+                   report(901, 9, self.drive_beat("after"), process="egress-beat")])
+        self.logged(1)
+        out = self.judged()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertEqual(out["ledger"]["drive_beats"],
+                         {"fired": 2, "reported": 2, "unmade": 0, "unclosed": 0, "failure": None})
+        self.assertEqual((out["destinations"], out["unnamed"]), ([], []), "a test connection was read as the helper's")
+        self.assertEqual(self.clock.naps, 0, "nothing was outstanding, and it waited all the same")
+
+    def test_a_drive_test_connection_never_reported_is_unmeasured(self):
+        self.read([report(900, 9, self.drive_beat("before"), process="egress-beat")])
+        self.drive_beat("after")
+        began = self.clock.at
+        out = self.judged()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("this Mac did not report every connection it was asked to report", out["why"])
+        self.assertIn("1 of the 2 test connections made around drive calls", out["why"])
+        self.assertIn("cannot be trusted", out["why"])
+        self.assertEqual((out["ledger"]["drive_beats"]["fired"], out["ledger"]["drive_beats"]["reported"]), (2, 1))
+        # A report that is only late is waited for, on the clock, and never past SETTLE_S.
+        self.assertGreaterEqual(self.clock.at - began, egress.SETTLE_S)
+        self.assertLess(self.clock.at - began, egress.SETTLE_S + 1)
+
+    def test_a_drive_report_that_is_only_late_is_waited_for(self):
+        self.read([report(900, 9, self.drive_beat("before"), process="egress-beat")])
+        late = report(901, 9, self.drive_beat("after"), process="egress-beat")
+        self.clock.on_nap = lambda: self.clock.naps == 3 and self.read([late])
+        out = self.judged()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertEqual(self.clock.naps, 3)
+
+    def test_a_drive_call_with_no_test_connection_after_it_is_unmeasured(self):
+        # The helper was still running when the run ended, or its harness was killed: nothing closes it.
+        self.read([report(900, 9, self.drive_beat("before"), process="egress-beat")])
+        out = self.judged()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("1 drive call had no test connection after it", out["why"])
+        self.assertEqual(out["ledger"]["drive_beats"]["unclosed"], 1)
+
+    def test_a_drive_call_the_harness_logged_that_left_no_test_connection_is_unmeasured(self):
+        # Two calls ended and one wrote its test connections: the other's harness could not write here.
+        self.read([report(900, 9, self.drive_beat("before"), process="egress-beat"),
+                   report(901, 9, self.drive_beat("after"), process="egress-beat")])
+        self.logged(2)
+        out = self.judged()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("1 drive call had no test connection after it", out["why"])
+        self.assertEqual(out["ledger"]["drive_beats"]["unclosed"], 1)
+        self.assertEqual(self.clock.naps, 0, "there was no report to wait for")
+
+    def test_a_drive_test_connection_that_could_not_be_made_is_unmeasured(self):
+        self.read([report(900, 9, self.drive_beat("before"), process="egress-beat")])
+        self.drive_beat("after", run=self.helper(126, "egress-beat: cannot execute"))
+        out = self.judged()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("a test connection around a drive call could not be made", out["why"])
+        self.assertIn("exit 126: egress-beat: cannot execute", out["why"])
+        self.assertEqual(out["ledger"]["drive_beats"]["unmade"], 1)
+        self.assertEqual(self.clock.naps, 0, "a connection that was never made was waited for")
+
+    def test_a_drive_test_connection_whose_program_cannot_run_is_unmeasured(self):
+        def gone(argv, **kwargs):
+            raise FileNotFoundError(2, "No such file or directory", argv[3])
+
+        self.drive_beat("before", run=gone)
+        self.assertIn("could not be made", self.judged()["why"])
+
+    # -- another run on this Mac -------------------------------------------------------------------
+
+    def test_another_runs_unreported_test_connection_during_this_run_is_unmeasured(self):
+        # The other run's heartbeat and canary took withheld reports; this run's own were all reported.
+        self.other_run(("beat-1", "fired", 30), ("beat-1", "seen", 30), ("beat-2", "fired", 29),
+                       ("canary-1", "fired", 28))
+        out = self.judged()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("this Mac did not report every connection it was asked to report", out["why"])
+        self.assertIn("2 that other verification runs on this Mac made meanwhile never reported", out["why"])
+        self.assertIn("the limit on reports is one for the whole Mac", out["why"])
+        self.assertIn("cannot be trusted", out["why"])
+        self.assertEqual(out["ledger"]["other_runs"], {"runs": 1, "unreported": 2, "from": [OTHER], "failure": None})
+        self.assertEqual(self.clock.naps, 0, "reports long overdue were waited for again")
+
+    def test_other_runs_whose_test_connections_were_all_reported_leave_this_run_clean(self):
+        self.other_run(("beat-1", "fired", 30), ("beat-1", "seen", 30), ("beat-2", "fired", 20), ("beat-2", "unmade", 20))
+        self.other_run(("canary-1", "fired", 10), ("canary-1", "seen", 10), rid="20261023T230200Z-1111111-aaaaaa")
+        out = self.judged()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertEqual(out["ledger"]["other_runs"], {"runs": 2, "unreported": 0, "from": [], "failure": None})
+
+    def test_another_runs_unreported_test_connection_outside_this_run_is_not_counted(self):
+        # Both ways (L497): one made before this run began to measure, one after it had stopped.
+        self.other_run(("beat-1", "fired", 61), ("beat-2", "fired", 30), ("beat-2", "seen", 30), ("beat-3", "fired", -1))
+        out = self.judged()
+        self.assertEqual(out["verdict"], "clean", out)
+        self.assertEqual(out["ledger"]["other_runs"]["unreported"], 0)
+
+    def test_another_runs_late_report_is_waited_for(self):
+        self.other_run(("beat-1", "fired", 0))
+        self.clock.on_nap = lambda: self.clock.naps == 2 and self.other_run(("beat-1", "seen", 0))
+        self.assertEqual(self.judged()["verdict"], "clean")
+
+    def test_another_runs_record_that_cannot_be_read_is_unmeasured(self):
+        os.makedirs(os.path.dirname(self.m.ledger))
+        with open(egress.ledger_path(OTHER), "w") as f:
+            f.write('{"k": "beat-1", "e": "fired", "t": "not a time"}\n')
+        out = self.judged()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("the record another verification run on this Mac kept of its test connections could not be read",
+                      out["why"])
+        self.assertIn(egress.ledger_path(OTHER), out["ledger"]["other_runs"]["failure"])
+
+    def test_a_record_last_written_before_this_run_began_is_not_read(self):
+        os.makedirs(os.path.dirname(self.m.ledger))
+        with open(egress.ledger_path(OTHER), "w") as f:
+            f.write("not a record\n")
+        os.utime(egress.ledger_path(OTHER), (self.m.measured_since - 60, self.m.measured_since - 60))
+        self.assertEqual(self.judged()["verdict"], "clean")
+
+    def test_a_seen_outside_connection_stays_not_clean_beside_another_runs_gap(self):
+        self.other_run(("beat-1", "fired", 30))
+        self.read([report(700, 443, self.m.tag)], {700: ["203.0.113.7"]})
+        out = self.judged()
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertIn("203.0.113.7 port 443", out["why"])
+        self.assertIn("there may have been more", out["why"])
+        self.assertIn("other verification runs on this Mac", out["why"])
+
+    # -- what this monitor writes for the others ---------------------------------------------------
+
+    def test_the_monitor_records_each_test_connection_and_canary_it_makes_and_each_report(self):
+        self.beat_program(SH_LOOP_OK)
+        self.m._beat()
+        with mock.patch.object(egress.subprocess, "run",
+                               return_value=egress.subprocess.CompletedProcess([], 0, "4242\n", "")):
+            canary = self.m._fire_canary()
+        self.read([beat_report(self.m, 1), report(501, 9, canary, process="Python")])
+        recs = egress.ledger_read(self.m.ledger)
+        self.assertEqual({k: r["end"] for k, r in recs.items()}, {"beat-1": "seen", "beat-2": None, "canary-1": "seen"})
+        self.assertEqual([r["fired"] for r in recs.values()], [self.clock.at] * 3)
+
+    def test_a_test_connection_that_was_not_made_is_taken_back(self):
+        self.beat_program(SH_LOOP_REFUSED)
+        self.assertEqual(egress.ledger_read(self.m.ledger)["beat-1"]["end"], "unmade")
+
+    def test_a_ledger_that_cannot_be_written_is_unmeasured(self):
+        with open(os.path.join(self.tmp.name, "ledger"), "w") as f:
+            f.write("a file where the ledger's folder should be\n")
+        self.m._ledger("beat-1", "fired")
+        out = self.judged()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("the monitor could not record its test connections", out["why"])
+        self.assertIn(self.m.ledger, out["ledger"]["failure"])
+
+    def test_records_older_than_a_day_are_removed_and_newer_ones_kept(self):
+        self.other_run(("beat-1", "fired", 0))
+        self.other_run(("beat-1", "fired", 0), rid="20261022T230200Z-1111111-aaaaaa")
+        old = egress.ledger_path("20261022T230200Z-1111111-aaaaaa")
+        os.utime(old, (self.clock.at - egress.LEDGER_KEPT_S - 60, self.clock.at - egress.LEDGER_KEPT_S - 60))
+        stray = os.path.join(os.path.dirname(old), "not-a-run.jsonl")  # as old, and no run's: never removed
+        with open(stray, "w") as f:
+            f.write("somebody else's file\n")
+        os.utime(stray, (self.clock.at - egress.LEDGER_KEPT_S - 60, self.clock.at - egress.LEDGER_KEPT_S - 60))
+        self.m._prune_ledgers()
+        self.assertEqual(sorted(os.listdir(os.path.dirname(old))), [OTHER + ".jsonl", "not-a-run.jsonl"])
+        self.assertEqual(self.judged()["ledger"]["other_runs"]["failure"], None, "a file that is no run's was read")
+
+    def test_this_runs_own_record_that_cannot_be_read_back_is_unmeasured(self):
+        # A time no clock gave: nothing may wait on it, and nothing in the file can be trusted.
+        os.makedirs(os.path.dirname(self.m.ledger))
+        with open(self.m.ledger, "w") as f:
+            f.write('{"k": "drive-77-1-before", "e": "fired", "t": 1e999}\n')
+        began = self.clock.at
+        out = self.judged()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertIn("could not read them back", out["why"])
+        self.assertIn(self.m.ledger, out["ledger"]["failure"])
+        self.assertLess(self.clock.at - began, egress.SETTLE_S + 1)
+
+    def test_finish_reads_the_ledger_before_it_judges(self):
+        self.other_run(("beat-1", "fired", 30))
+        self.m.started_at = "2026-11-26T10:00:00Z"
+        self.m.proc = FakeEnding()
+        with mock.patch.object(self.m, "_last_beat"), mock.patch.object(self.m, "_canary_seen", return_value=True), \
+                mock.patch.object(self.m, "_settle"), mock.patch.object(self.m, "_stop_beats"), \
+                mock.patch.object(egress.os, "killpg"):
+            out = self.m.finish()
+        self.assertEqual(out["verdict"], "unmeasured", out)
+        self.assertEqual(out["ledger"]["other_runs"]["unreported"], 1)
+
+    # -- a test connection asked for at a moment of the supervisor's choosing ------------------------
+
+    def test_a_test_connection_can_be_asked_for_at_any_moment(self):
+        self.beat_program(SH_LOOP_OK)
+        self.m.beat_now()
+        self.m.beat_now()
+        self.assertEqual([b["beat"] for b in self.m.beats], [1, 2, 3])
+        self.assertIsNone(self.m.beat_failure)
+
+    def test_a_test_connection_asked_for_and_not_made_is_the_runs_reason_and_never_raises(self):
+        with open(self.m.beat_program, "w") as f:
+            f.write("stand in\n")
+        self.m.beat_proc = egress.subprocess.Popen(["/bin/sh", "-c", "exit 3"], stdin=egress.subprocess.PIPE,
+                                                   stdout=egress.subprocess.PIPE, bufsize=0)
+        self.m.beat_proc.wait()
+        self.m.beat_now()
+        self.assertIn("the beat program", self.m.beat_failure or "")
+        self.assertEqual(self.m.judge()["verdict"], "unmeasured")
+
+    def test_a_monitor_whose_test_connections_already_failed_is_asked_for_no_more(self):
+        self.m.beat_failure = "the copy of /bin/bash could not be signed ad hoc"
+        self.m.beat_now()
+        self.assertEqual(len(self.m.beats), 1)
+        self.assertEqual(self.m.beat_failure, "the copy of /bin/bash could not be signed ad hoc")
 
 
 if __name__ == "__main__":
