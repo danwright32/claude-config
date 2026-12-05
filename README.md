@@ -10594,10 +10594,12 @@ beside each subagent transcript. Each request is counted once, by its message id
   not measured.
 - **WRITE and FINDING.** 1 hour cache writes by kind, and those no later request of the same
   transcript read within the hour. Any 1 hour write by a headless run or a subagent is printed as a
-  FINDING, since neither should ever ask for the 1 hour cache. The two cache lifetimes are the
-  platform's, not measured.
+  FINDING, since neither should ever ask for the 1 hour cache. One by a session whose entrypoint is
+  missing or not one the tool lists is printed as UNCLASSIFIED instead, since that session may be
+  interactive. The two cache lifetimes are the platform's, not measured.
 - **LOSS.** Cached context lost between two requests of one transcript, by the pause before the
-  later one (under 5 minutes, 5 to 60, over an hour) and by what changed in its `api-request`
+  later one (under 5 minutes, 5 to 60, over an hour, or untimed when either request's time is
+  missing) and by what changed in its `api-request`
   record (model, cache length asked, tool list, system prompt, another change to the request's
   shape, a compaction, a request record missing on one side, or nothing). The cutoff
   for a lost pair is chosen from the measured spread of lost fractions and printed with it. The

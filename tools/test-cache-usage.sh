@@ -338,7 +338,7 @@ check "post: findings are totals by kind" $'FINDING\tkind=sdk-cli\ttranscripts=1
 check "post: unmeasured is a count" $'UNMEASURED\tkind=subagent:other\tno_usage=0\tno_request_records=1' "$out"
 nokind=0
 while IFS= read -r line; do
-  case "$line" in WEIGHTED*|DAY*|WRITE*|START*|UNMEASURED*|FINDING*) [[ "$line" == *$'\tkind='* ]] || nokind=$((nokind + 1)) ;; LOSS*) [[ "$line" == *$'\tkind='* || "$line" == LOSS$'\tcutoff='* ]] || nokind=$((nokind + 1)) ;; esac
+  case "$line" in WEIGHTED*|DAY*|WRITE*|START*|UNMEASURED*|FINDING*|UNCLASSIFIED*) [[ "$line" == *$'\tkind='* ]] || nokind=$((nokind + 1)) ;; LOSS*) [[ "$line" == *$'\tkind='* || "$line" == LOSS$'\tcutoff='* ]] || nokind=$((nokind + 1)) ;; esac
 done <<< "$out"
 [ "$nokind" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: every post figure names its kind (R4): $nokind rows did not"; }
 
@@ -358,6 +358,65 @@ check "post check passes plain totals" "good=0" "$verdict"
 check "post check refuses an unknown kind name" "name=1" "$verdict"
 check "post check refuses a connector part" "text=1" "$verdict"
 check "post check refuses a bare field" "bare=1" "$verdict"
+
+# A session whose entrypoint is missing or one the tool does not list may be interactive, so its
+# 1 hour write is printed apart from the headless findings; and two requests whose shapes differ
+# with the same tools and system are a shape change. Invented, not measured.
+U="$WORK/projects-u"
+python3 - "$U" <<'PY'
+import json, os, sys
+proj = os.path.join(sys.argv[1], "-Users-someone-code-u")
+os.makedirs(proj, exist_ok=True)
+def u(read=0, w5=0, w1=0):
+    return {"input_tokens": 1, "cache_read_input_tokens": read, "cache_creation_input_tokens": w5 + w1,
+            "cache_creation": {"ephemeral_5m_input_tokens": w5, "ephemeral_1h_input_tokens": w1}, "output_tokens": 1}
+def asst(sess, mid, ts, usage, entry=None):
+    d = {"type": "assistant", "isSidechain": False, "sessionId": sess, "timestamp": ts,
+         "message": {"id": mid, "model": "m", "usage": usage}}
+    if entry: d["entrypoint"] = entry
+    return d
+def req(sess, rid, ts, shape, ttl=None):
+    v = {"type": "ephemeral"}
+    if ttl: v["ttl"] = ttl
+    return {"type": "api-request", "id": rid, "sessionId": sess, "timestamp": ts, "shapeHash": shape, "tail": [],
+            "keep": 0, "querySource": "repl_main_thread", "thread": {"type": "create"},
+            "cacheControl": [{"path": ["system", 0], "value": v}], "params": {"model": "m1", "max_tokens": 1}}
+def shape(sess, h, ts):
+    return {"type": "api-request-shape", "sessionId": sess, "shapeHash": h, "timestamp": ts,
+            "shape": {"system": [{"type": "text", "text": "s" * 20}],
+                      "tools": [{"name": "Read", "description": "d", "input_schema": {}}]}}
+def user(sess, ts):
+    return {"type": "user", "isSidechain": False, "sessionId": sess, "timestamp": ts, "promptId": "p" + sess,
+            "message": {"role": "user", "content": "invented"}}
+def write(name, rows):
+    with open(os.path.join(proj, name + ".jsonl"), "w") as fh:
+        fh.write("".join(json.dumps(r) + "\n" for r in rows))
+write("u1", [user("u1", "2026-10-20T14:00:00Z"), shape("u1", "V1", "2026-10-20T14:00:01Z"),
+             req("u1", "q1", "2026-10-20T14:00:01Z", "V1", ttl="1h"),
+             asst("u1", "msg_u1", "2026-10-20T14:00:02Z", u(w1=400))])
+write("u3", [user("u3", "2026-10-20T14:10:00Z"), shape("u3", "V3", "2026-10-20T14:10:01Z"),
+             req("u3", "q3", "2026-10-20T14:10:01Z", "V3", ttl="1h"),
+             asst("u3", "msg_u3", "2026-10-20T14:10:02Z", u(w1=600), entry="claude-newapp")])
+write("u2", [user("u2", "2026-10-20T15:00:00Z"), shape("u2", "W1", "2026-10-20T15:00:01Z"),
+             req("u2", "q21", "2026-10-20T15:00:01Z", "W1"),
+             asst("u2", "msg_u2a", "2026-10-20T15:00:02Z", u(w5=1000), entry="cli"),
+             shape("u2", "W2", "2026-10-20T15:01:00Z"), req("u2", "q22", "2026-10-20T15:01:00Z", "W2"),
+             asst("u2", "msg_u2b", "2026-10-20T15:01:02Z", u(w5=1000), entry="cli")])
+PY
+runu(){ python3 "$TOOL" --root "$U" --rules "$R/CLAUDE.md" --agents "$AG" --now 2026-10-23T00:00:00Z --days 7 "$@" 2>&1; }
+out="$(runu)"
+check "a 1 hour write by a session with no entrypoint is printed apart" \
+  $'UNCLASSIFIED\t1h write\tkind=unknown\tu1\trequests=1\ttokens=400' "$out"
+absent "and is not a headless finding" $'FINDING\t1h write\tkind=unknown' "$out"
+check "a 1 hour write by an entrypoint the tool does not list is printed apart" \
+  $'UNCLASSIFIED\t1h write\tkind=claude-newapp\tu3\trequests=1\ttokens=600' "$out"
+check "with no headless or subagent write, no finding" $'FINDING\tnone' "$out"
+check "shapes that differ with the same tools and system are a shape change" \
+  $'LOSS\tkind=cli\tchange=shape\tpairs=1' "$out"
+out="$(runu --post)"; rc=$?
+[ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: unclassified post run exit $rc"; echo "${out:0:2000}"; }
+check "post: unclassified writes are totals by kind" $'UNCLASSIFIED\tkind=unknown\ttranscripts=1\trequests=1\ttokens=400' "$out"
+check "post: an unlisted entrypoint is main:other" $'UNCLASSIFIED\tkind=main:other\ttranscripts=1\trequests=1\ttokens=600' "$out"
 
 # The tool writes no file, in any form (R6): nothing appears under the fixtures, the folder it runs
 # from, or the tool's own folders.
