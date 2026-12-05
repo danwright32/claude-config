@@ -2566,7 +2566,9 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
   }
   const linked = await linkInto($, claims, name, by)
   if (linked === 'taken') {
-    const holder = await $.fs.read(`${claims}/${name}`).catch(() => '')
+    const holder = await $.fs.read(`${claims}/${name}`).catch((err: unknown) => ({ unread: msg(err) }))
+    if (typeof holder !== 'string')
+      return [`Dan's answer to ${n} is claimed for posting on ${where} already, so it is not posted again here; which session claimed it could not be read (${holder.unread}).`]
     return [holder === by ? `Dan's answer to ${n} was posted on ${where} already, so it is not posted again.` : `Dan's answer to ${n} is posted on ${where} by another session, which claimed it first, so it is not posted again here.`]
   }
   if (linked !== 'linked') return failed(`the claim that keeps two sessions from posting it could not be written: ${linked.error}`)
