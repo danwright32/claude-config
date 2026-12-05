@@ -174,14 +174,30 @@ that exited non zero, or that had to be killed makes the run `unmeasured` with t
 (`egress.jsonl` records every ending as `beat-ended`). A connection that was seen outside the
 allowed hosts still reads `not-clean`, with the gap said beside it.
 
+Test connections are also made where the heartbeat alone leaves a stretch open: one right before
+serve is started and one right after, and one right before each drive call's helper starts and one
+right after it ends. The kernel's limit on reports is one for the whole Mac, so every monitor also
+writes each test connection and canary it makes, and each report of one, to a ledger every run on
+the Mac shares (`~/.claude-verification/egress-ledger`, one file a run, removed a day after its
+last line; `VERIFICATION_HOME` does not move it). A run reads `unmeasured` when a test connection
+around one of its drive calls was never reported or could not be made, when a drive call has none
+after it (its helper was still running when the run ended, `drive` was killed, or `drives.jsonl`
+logs more calls than the ledger closes), when another
+run's test connection made while this run measured was never reported, or when the ledger could
+not be written or read. The receipt records it as `egress.ledger`: `drive_beats` (`fired`,
+`reported`, `unmade`, `unclosed`, `failure`), `other_runs` (`runs`, `unreported`, the receipt ids
+they came `from`, `failure`) and `failure`.
+
 So on a Mac that withholds reports this check cannot be relied on for a clean reading, and in
 `block` mode a pull request that needs an area's run cannot merge on a receipt from that Mac,
 until the monitor refuses every host the project has not allowed instead of watching for them
-(#3576, not built). A Mac that reports everything reads as before. Two things are not covered,
+(#3576, not built). A Mac that reports everything reads as before. Three things are not covered,
 stated: a run on a withholding Mac that starts and ends after a window's withheld reports are
 spent (a second run within the minute) can still read `clean`, with every one of its test
-connections reported; and a window whose withheld reports all fall on connections by serve or the
-drive helper, between two test connections a second apart, leaves no test connection unreported.
+connections reported; a window whose withheld reports all fall on connections by serve or the
+drive helper, between two test connections, leaves no test connection unreported; and a report
+withheld from a program that is no verification run's, or from a run whose monitor predates the
+ledger, is seen by nobody.
 Whether the work MacBook or another macOS version withholds reports is not established.
 
 ## CREATE

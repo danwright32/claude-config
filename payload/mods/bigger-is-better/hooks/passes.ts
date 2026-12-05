@@ -833,9 +833,9 @@ export async function swept($: EngineInterface): Promise<void> {
 
 // ---- The tools ----
 
-// A tool's refusal where its pass could not be kept: the guard's own failure line, then what to
-// do about it. A Claude Code too old is not mended by sending the call again, so its line stands alone.
-async function unkept($: EngineInterface, doing: string, so: string, err: unknown, then: string): Promise<{ deny: string }> {
+// A tool's refusal where what it reads or keeps could not be: the guard's own failure line, then
+// what to do about it. A Claude Code too old is not mended by sending the call again, so its line stands alone.
+export async function unkept($: EngineInterface, doing: string, so: string, err: unknown, then: string): Promise<{ deny: string }> {
   const said = await failed($, doing, so, err)
   return { deny: err instanceof TooOld ? said : `${said} ${then}` }
 }

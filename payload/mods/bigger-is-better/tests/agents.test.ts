@@ -17,7 +17,7 @@ import * as A from '../hooks/agents.ts'
 import { CLAIM_SCHEMA, EXEMPT_REASONS, KEEP_DAYS, PASS_KINDS, issueSubject } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
@@ -1190,4 +1190,55 @@ test('a builder whose claim is refused is told which route fits its job, each ro
   await dispatched($, w)
   w.tctl.session = 's2'
   expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toContain(A.ROUTES_TOLD)
+})
+
+// ---- A Claude Code older than the store's versions ----
+
+const TOO_OLD =
+  'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.'
+
+// The release is read once a load of the mod, so each world is put on the old release before the
+// guard first reads the store through its versioned read.
+
+test('R28: on a Claude Code too old for the guard, a first dispatch is refused in the one line Dan is shown, with no advice to send it again, and every dispatch and claim after it in a few words that point back to it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  expect((await tool($, DISPATCH, { issue: 15, exempt: SMALL, path: APP })).deny).toBe(TOO_OLD)
+  const after = [
+    [DISPATCH, { issue: 15, exempt: SMALL, path: APP }, {}],
+    [DISPATCH, { issue: 16, offer: 'o1', path: APP }, {}],
+    [CLAIM, { issue: 15, path: WT_FILE }, BUILDER],
+  ] as const
+  for (const [name, input, extra] of after) {
+    const r = await tool($, name, input, extra)
+    expect(r.deny).toBe(TOLD_BEFORE)
+    expect(r.result).toBeUndefined()
+  }
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(lines(w, 'too-old')).toHaveLength(1)
+  expect(dispatchesKept(w)).toEqual([])
+  expect(passesKept(w)).toEqual([])
+})
+
+test("R28: on a Claude Code too old for the guard, a builder's first claim under a dispatch the store holds is refused in the one line Dan is shown, with no advice to send it again, and the claim after it in a few words", KIT, async ($, on) => {
+  const w = await app($, on)
+  const subject = issueSubject(APP, 15)
+  const standing = { v: DISPATCH_FORMAT, subject, issue: 15, at: '2026-12-02T15:00:00.000Z', session: 's1', headless: false, kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', exempt: { reason: SMALL.reason, why: SMALL.why } }
+  expect(readDispatch(subject, standing)).toEqual({ dispatch: standing })
+  const key = await dispatchKey(subject)
+  w.store[key] = standing
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBe(TOO_OLD)
+  const again = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
+  expect(again.deny).toBe(TOLD_BEFORE)
+  expect(again.result).toBeUndefined()
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(builderPasses(w)).toEqual([])
+  expect(w.store[key]).toEqual(standing)
 })
