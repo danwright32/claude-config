@@ -326,6 +326,29 @@ test('R5, R10: Partly or no records his judgment, owes the decide step at once w
   expect(of(w.decisions(), 'owed-answered').map(l => [l.step, l.chose, l.recommended])).toEqual([['judge', 'not-met', 'not-met'], ['decide', 'ship', 'ship']])
 })
 
+test('R5: where the session ended after Dan judged partly or no and before the next step was owed, the next session start owes the decide step, and a merge sent before he answers it is held', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, WORDS_ONLY)
+  w.tctl.prs['34'] = pr()
+  const r = await result($, WORDY)
+  await recommended($, said(r), 'not-met', 'One load showed a wait.')
+  // His judgment as the dialog's hook stores it, with nothing run after it.
+  const judged = w.store['owed:t1'] as { parts: { wording: number } }
+  w.store['owed:t1'] = { ...judged, answer: { at: iso(T0), session: 's1', chose: 'not-met', wording: judged.parts.wording, recommended: 'not-met' } }
+  expect(kept(w)[0]?.question).toBeUndefined()
+  expect(w.kept('owed:')).toHaveLength(1)
+  await again($, w, 's2')
+  expect(w.kept('resultAsked:')[0]).toMatchObject({ judge: { question: 't1', answer: { chose: 'not-met' } } })
+  const decideId = String(kept(w)[0]?.question)
+  expect(decideId).not.toBe('t1')
+  expect(w.kept('owed:').find(o => o.id === decideId)).toMatchObject({ v: 4, parts: { step: 'decide', facts: ['You judged it partly or not met on 2026-12-02.'] } })
+  expect(kept(w)[0]?.answer).toBeUndefined()
+  const waiting = await merge($, w)
+  expect(waiting.deny).toContain('Dan judged its result partly or not met and has not said what happens next.')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['decide-unanswered'] })
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+})
+
 test('every answer of the four result pickers keeps its label and what it does in one row, which a session on the version before needs to read the question at all', KIT, async () => {
   const base = { promised: { text: 'the report opens without a visible wait' }, measured: { text: 'it opened in under a second' }, basis: 'watched on the staging copy', label: 'measured' } as unknown as Result
   const opening = { name: NAME, fact: 'You picked its bigger version on 2026-12-02.', day: '2026-12-02' }
