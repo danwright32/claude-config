@@ -4,9 +4,11 @@
 merge-when-ready.sh asks this before it calls a head green, so a finished check from something else
 (Dependabot's, a commit status) is never read as the head's own CI having run.
 
-Usage: mwr-expected-workflows.py <base branch> < {"files": [...], "disabled": {path: state},
-"workflows": [{"path": ..., "text": ...}]}, where disabled maps each workflow GitHub lists as not
-active to its state, which the skip line names.
+Usage: mwr-expected-workflows.py <base branch> <folder>, the folder holding workflows.tsv (one line
+per workflow file, "<n><TAB><path>", its text in wf<n>), files.txt (the files the pull request
+changes, one per line) and disabled.json (an object mapping each workflow GitHub lists as not active
+to its state, which the skip line names). Files, not arguments, since a repository's workflows can
+outgrow what a system allows one argument to carry.
 
 Prints one line per workflow that runs on pull_request, tab separated: "run" or "skip", its path, its
 name (its path when it has none, as GitHub names it), and why ("" for a plain run). A workflow not
@@ -17,6 +19,7 @@ the top level name and on are read, with a small YAML reader; triggers it cannot
 that names pull_request, print "run", so a misread waits rather than merges.
 """
 import json
+import os
 import re
 import sys
 
@@ -233,12 +236,16 @@ def judge(wf, base, files, disabled):
 
 
 def main():
-    base = sys.argv[1]
-    given = json.load(sys.stdin)
-    files = given.get("files") or []
-    disabled = given.get("disabled") or {}
-    for wf in given.get("workflows") or []:
-        row = judge(wf, base, files, disabled)
+    base, folder = sys.argv[1], sys.argv[2]
+    with open(os.path.join(folder, "files.txt"), encoding="utf-8") as f:
+        files = [x for x in f.read().split("\n") if x]
+    with open(os.path.join(folder, "disabled.json"), encoding="utf-8") as f:
+        disabled = json.load(f)
+    with open(os.path.join(folder, "workflows.tsv"), encoding="utf-8") as f:
+        listed_files = [x.split("\t", 1) for x in f.read().split("\n") if x]
+    for n, path in listed_files:
+        with open(os.path.join(folder, "wf" + n), encoding="utf-8", errors="replace") as f:
+            row = judge({"path": path, "text": f.read()}, base, files, disabled)
         if row:
             print("\t".join(x.replace("\t", " ").replace("\n", " ") for x in row))
 

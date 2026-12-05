@@ -1183,6 +1183,14 @@ check_eq "#4317 exactly one merge" "1" "$(count gh-calls 'pr merge')"
 check "#4317 after waiting for that run" "waiting, no run yet of ci (.github/workflows/ci.yml)" "$out"
 check_eq "#4317 the workflows are read once for the head, not at every look" "1" "$(count gh-calls 'contents/.github/workflows?')"
 
+# A workflow larger than a system lets a command's arguments carry (1 MB on macOS) is read whole.
+fresh "$OLD" 0 "$DEP_CI_GREEN"
+ex_wf ci.yml "$WF_CI$(printf '# %01000d\n' $(seq 1 1300))"
+printf '%s' "$RUNS_CI_DONE" > "$ST/runs"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4317 a 1.3 MB workflow is judged, its run found, and the head merged" "0 1" "$rc $(count gh-calls 'pr merge')"
+check_not "#4317 with no argument list too long" "too long" "$out"
+
 # The only pull request workflow has a paths filter none of the changed files match: GitHub makes
 # no run of it, so nothing is waited for, and it says why.
 fresh "$OLD" 0 "$DEPENDABOT"
@@ -1242,34 +1250,39 @@ check_eq "#4317 a 404 for the changed files stops without merging" "1 0" "$rc $(
 check "#4317 naming that read" "could not read the files #7 changes" "$out"
 
 # The filter reader on its own, for the patterns GitHub's filters use.
-exr(){ printf '%s' "$2" | python3 "$DIR/lib/mwr-expected-workflows.py" "$1" 2>&1; }
-exj(){ jq -nc --arg t "$1" --argjson f "$2" '{files: $f, disabled: {}, workflows: [{path: ".github/workflows/w.yml", text: $t}]}'; }
+# exr <base> <workflow text> <changed files, one per line>: the reader's lines for one workflow.
+exr(){
+  local d; d="$(mktemp -d "$WORKDIR/exr.XXXXXX")"
+  printf '%s' "$2" > "$d/wf1"; printf '1\t.github/workflows/w.yml\n' > "$d/workflows.tsv"
+  printf '%s\n' "$3" > "$d/files.txt"; printf '{}' > "$d/disabled.json"
+  python3 "$DIR/lib/mwr-expected-workflows.py" "$1" "$d" 2>&1
+}
 check_eq "#4317 reader: ** crosses folders, a later ! pattern takes a file back out" \
   "skip	.github/workflows/w.yml	w	none of the 1 file(s) this pull request changes match its paths filter" \
-  "$(exr main "$(exj $'name: w\non:\n  pull_request:\n    paths: [\'docs/**\', \'!docs/internal/**\']\n' '["docs/internal/a/b.md"]')")"
+  "$(exr main $'name: w\non:\n  pull_request:\n    paths: [\'docs/**\', \'!docs/internal/**\']\n' 'docs/internal/a/b.md')"
 check_eq "#4317 reader: ** crosses folders for a file the ! pattern does not take" "run	.github/workflows/w.yml	w	" \
-  "$(exr main "$(exj $'name: w\non:\n  pull_request:\n    paths: [\'docs/**\', \'!docs/internal/**\']\n' '["docs/a/b.md"]')")"
+  "$(exr main $'name: w\non:\n  pull_request:\n    paths: [\'docs/**\', \'!docs/internal/**\']\n' 'docs/a/b.md')"
 check_eq "#4317 reader: a single * stops at a folder" \
   "skip	.github/workflows/w.yml	w	none of the 1 file(s) this pull request changes match its paths filter" \
-  "$(exr main "$(exj $'name: w\non:\n  pull_request:\n    paths:\n    - \'src/*\'\n' '["src/a/b.ts"]')")"
+  "$(exr main $'name: w\non:\n  pull_request:\n    paths:\n    - \'src/*\'\n' 'src/a/b.ts')"
 check_eq "#4317 reader: paths-ignore covering every changed file skips it" \
   "skip	.github/workflows/w.yml	w	every file this pull request changes matches its paths-ignore filter" \
-  "$(exr main "$(exj $'name: w\non:\n  pull_request:\n    paths-ignore: [\'**.md\']\n' '["README.md", "docs/x.md"]')")"
+  "$(exr main $'name: w\non:\n  pull_request:\n    paths-ignore: [\'**.md\']\n' $'README.md\ndocs/x.md')"
 check_eq "#4317 reader: a branches filter the base misses skips it" \
   "skip	.github/workflows/w.yml	w	its branches filter does not include main" \
-  "$(exr main "$(exj $'name: w\non:\n  pull_request:\n    branches:\n      - \'release/**\'\n' '["a"]')")"
+  "$(exr main $'name: w\non:\n  pull_request:\n    branches:\n      - \'release/**\'\n' 'a')"
 check_eq "#4317 reader: types without opened, synchronize or reopened skips it" \
   "skip	.github/workflows/w.yml	w	its types (labeled) never include a push to the pull request" \
-  "$(exr main "$(exj $'on:\n  pull_request:\n    types: [labeled]\nname: w\n' '["a"]')")"
+  "$(exr main $'on:\n  pull_request:\n    types: [labeled]\nname: w\n' 'a')"
 check_eq "#4317 reader: on as a list, and no name, is named by its path" "run	.github/workflows/w.yml	.github/workflows/w.yml	" \
-  "$(exr main "$(exj $'on: [push, pull_request]\n' '["a"]')")"
+  "$(exr main $'on: [push, pull_request]\n' 'a')"
 check_eq "#4317 reader: a schedule listed as mappings beside pull_request is read" "run	.github/workflows/w.yml	w	" \
-  "$(exr main "$(exj $'name: w\non:\n  pull_request:\n    branches: [main]\n  # pull_request is the one that counts\n  schedule:\n    - cron: "0 7 * * *"\n      timezone: x\n  workflow_dispatch:\n' '["a"]')")"
+  "$(exr main $'name: w\non:\n  pull_request:\n    branches: [main]\n  # pull_request is the one that counts\n  schedule:\n    - cron: "0 7 * * *"\n      timezone: x\n  workflow_dispatch:\n' 'a')"
 check_eq "#4317 reader: a workflow not on pull requests says nothing" "" \
-  "$(exr main "$(exj $'name: w\non:\n  push:\n  pull_request_target:\n' '["a"]')")"
+  "$(exr main $'name: w\non:\n  push:\n  pull_request_target:\n' 'a')"
 check_eq "#4317 reader: triggers it cannot read, naming pull_request, are waited for and said so" \
   "run	.github/workflows/w.yml	w	its triggers could not be read here, so it is waited for as if it runs" \
-  "$(exr main "$(exj $'name: w\non: {pull_request: {paths: [a]}}\n' '["a"]')")"
+  "$(exr main $'name: w\non: {pull_request: {paths: [a]}}\n' 'a')"
 
 # =================================================================================================
 # 10. The changelog record gate is asked too (claude-config#1178). Nine Slate pull requests merged

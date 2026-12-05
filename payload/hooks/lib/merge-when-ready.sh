@@ -465,7 +465,10 @@ ut_stop_runner(){
   ut_pid=""; return 0
 }
 ut_cleanup(){ ut_stop_runner; [ -z "$ut_dir" ] || rm -rf "$ut_dir"; ut_dir=""; return 0; }
-trap 'mwr_rc=$?; turn_leave; mp_clear; rr_cleanup; ut_cleanup; log_result "$mwr_rc"' EXIT
+# The folder expected_runs hands its reader (claude-config#4317), removed however the run ends.
+ex_dir=""
+ex_cleanup(){ [ -z "$ex_dir" ] || rm -rf "$ex_dir"; ex_dir=""; return 0; }
+trap 'mwr_rc=$?; turn_leave; mp_clear; rr_cleanup; ut_cleanup; ex_cleanup; log_result "$mwr_rc"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 for t in gh jq git; do
   command -v "$t" >/dev/null 2>&1 || early "$t is not on PATH. Nothing was merged."
@@ -1375,7 +1378,7 @@ ex_none_ok=""
 ex_get_none(){ local rc; ex_none_ok=1; ex_get "$@"; rc=$?; ex_none_ok=""; return "$rc"; }   # ex_get, with a 404 read as none
 EX_LIST='if type == "array" then .[] else error("not a list") end'
 expected_runs(){
-  local list wfs='[]' p u files off rows rc names k n why req="" missing="" req_missing="" b
+  local list p u n=0 err rows names k why req="" missing="" req_missing="" b
   if [ "$ex_for" != "$head" ]; then
     ex_get_none "the workflows at #$pr's head ${head:0:7}" "repos/$slug/contents/.github/workflows?ref=$head" || return 5
     list="$(printf '%s' "$ex_ans" | jq -r "$EX_LIST"' | select(.type == "file" and (.name | test("\\.ya?ml$"))) | [.path, (.path | split("/") | map(@uri) | join("/"))] | @tsv' 2>&1)" \
@@ -1383,19 +1386,24 @@ expected_runs(){
     ex_nowf=1; rows=""
     if [ -n "$list" ]; then
       ex_nowf=""
+      # What the reader judges goes to it as files in one folder, never as arguments, which a
+      # system caps in size and a repository's workflows can outgrow.
+      ex_cleanup
+      ex_dir="$(mktemp -d "${TMPDIR:-/tmp}/mwr-expected.XXXXXX")" || ex_unknown "could not make a folder to judge its workflows in"
       while IFS=$'\t' read -r p u; do
         ex_get "workflow $p at #$pr's head ${head:0:7}" "repos/$slug/contents/$u?ref=$head" -H "Accept: application/vnd.github.raw" || return 5
-        wfs="$(jq -c --arg p "$p" --arg t "$ex_ans" '. + [{path: $p, text: $t}]' <<< "$wfs")"
+        n=$((n + 1)); printf '%s' "$ex_ans" > "$ex_dir/wf$n"; printf '%s\t%s\n' "$n" "$p" >> "$ex_dir/workflows.tsv"
       done <<< "$list"
       ex_get "the files #$pr changes" "repos/$slug/pulls/$pr/files?per_page=100" --paginate || return 5
-      files="$(printf '%s' "$ex_ans" | jq -cs "map($EX_LIST | .filename)" 2>&1)" \
-        || ex_unknown "GitHub's answer for the files #$pr changes was not a list of them (${files:0:200})"
+      err="$({ printf '%s' "$ex_ans" | jq -rs "map($EX_LIST | .filename) | .[]" > "$ex_dir/files.txt"; } 2>&1)" \
+        || ex_unknown "GitHub's answer for the files #$pr changes was not a list of them (${err:0:200})"
       ex_get "the workflows GitHub lists for $slug" "repos/$slug/actions/workflows?per_page=100" --paginate || return 5
-      off="$(printf '%s' "$ex_ans" | jq -cs "map(.workflows | $EX_LIST | select(.state != \"active\") | {key: .path, value: .state}) | from_entries" 2>&1)" \
-        || ex_unknown "GitHub's answer for the workflows it lists for $slug was not a list of them (${off:0:200})"
-      rows="$(jq -nc --argjson f "$files" --argjson o "$off" --argjson w "$wfs" '{files: $f, disabled: $o, workflows: $w}' | python3 "$EX_READER" "$base" 2>&1)" \
+      err="$({ printf '%s' "$ex_ans" | jq -cs "map(.workflows | $EX_LIST | select(.state != \"active\") | {key: .path, value: .state}) | from_entries" > "$ex_dir/disabled.json"; } 2>&1)" \
+        || ex_unknown "GitHub's answer for the workflows it lists for $slug was not a list of them (${err:0:200})"
+      rows="$(python3 "$EX_READER" "$base" "$ex_dir" 2>&1)" \
         || ex_unknown "could not judge which workflows run on it ($EX_READER: ${rows:0:300})"
       rows="$(grep -E $'^(run|skip)\t' <<< "$rows")"
+      ex_cleanup
     fi
     ex_rows="$rows"; ex_for="$head"
     while IFS=$'\t' read -r k p n why; do
