@@ -41,6 +41,9 @@ for tool in jq python3 make; do
 done
 mpr_make_feat
 mpr_gates
+# The stand in gh answers about acme/widget's pull request 7, so the checkout the merges run in
+# names that repository as its remote, and the red checks gate reads the pull request's checks.
+git -C "$FEAT" remote set-url origin https://github.com/acme/widget.git
 
 # The gh the guard finds past itself: it records each call, saves what a merge read on standard
 # input, exits FAKE_MERGE_RC for a merge, and answers every read as the harness's stand in does.
@@ -76,6 +79,7 @@ typed="$(gate block-red-merge.sh "$FEAT" "$MERGE")"
 if refused "$typed"; then pass; else fail "control: block-red-merge.sh did not refuse the typed merge of a pull request whose checks failed: $typed"; fi
 typed_why="$(printf '%s\n' "$typed" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)"
 if [ "${#typed_why}" -ge 40 ]; then pass; else fail "control: the typed refusal's reason was not read, so the rows below compare with nothing: [$typed]"; fi
+if holds "$typed_why" "FAILURE"; then pass; else fail "control: the typed refusal is not about the pull request's failed check, so the rows below are not rows of a red pull request: [$typed_why]"; fi
 
 printf 'land:\n\tgh pr merge 7 --squash\nlook:\n\tgh run list\n' > "$FEAT/Makefile"
 cat > "$FEAT/land.py" <<'PY'
@@ -224,6 +228,47 @@ tree_gates allows-and-says.sh
 out="$(copy gh pr merge 7 --squash)"
 if called "pr merge 7 --squash" && holds "$out" "the stand in gate wants this read"; then pass; else fail "what an allowing gate wanted read was not said, or the merge did not run: $out"; fi
 
+# A gate that ran out of its own time decided nothing, so it is asked again, as the merge helper
+# asks it again. The sentence is the one a real gate builds, read from its source.
+spent="$(sed -n 's/^BUDGET_SPENT="\(.*\)"$/\1/p' "$HOOK_DIR/check-work-names-merge.sh")"; spent="${spent//\$READ_DEADLINE/15}"
+if holds "$spent" "seconds was spent"; then pass; else fail "control: check-work-names-merge.sh no longer says in BUDGET_SPENT that its read budget was spent, so the rows below ask about a sentence no gate writes: [$spent]"; fi
+jq -nc --arg r "Refusing to merge PR #7: $spent." '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}' > "$TREE/spent.json"
+stand_gate out-of-time-once.sh "[ -e '$TREE/once.done' ] && exit 0; : > '$TREE/once.done'; cat '$TREE/spent.json'; exit 0"
+stand_gate out-of-time.sh "cat '$TREE/spent.json'; exit 0"
+asks() { grep -o '"hook_event_name"' "$ASKED/$1" 2>/dev/null | wc -l | tr -d ' '; }
+# A sleep that records what it was asked for and returns at once, so no row waits for real.
+mkdir -p "$TREE/sleepbin"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> "%s/slept"\n' "$TREE" > "$TREE/sleepbin/sleep"
+chmod +x "$TREE/sleepbin/sleep"
+copy_waits() {  # as copy, with the recording sleep first on PATH
+  local out rc
+  rm -f "$TREE/slept" "$TREE/once.done"
+  out="$(cd "$FEAT" && HOME="$WORK/home" PATH="$T_HOOKS/bin:$TREE/sleepbin:$WORK/real:$PATH" "$@" 2>&1)"; rc=$?
+  printf '%s\nexit=%s\n' "$out" "$rc"
+}
+
+tree_gates allows.sh out-of-time-once.sh
+out="$(copy_waits gh pr merge 7 --squash)"
+if called "pr merge 7 --squash" && holds "$out" "exit=0"; then pass; else fail "a gate that ran out of time once and then allowed: the merge did not run: $out"; fi
+if [ "$(asks out-of-time-once.sh)" = 2 ]; then pass; else fail "a gate that ran out of time once was asked $(asks out-of-time-once.sh) times, not 2"; fi
+if holds "$out" "ran out of its own time"; then pass; else fail "asking a gate again was not said: $out"; fi
+if [ "$(cat "$TREE/slept" 2>/dev/null)" = 30 ]; then pass; else fail "the wait before asking again was not one of 30 seconds: [$(cat "$TREE/slept" 2>/dev/null)]"; fi
+
+tree_gates out-of-time.sh
+out="$(copy_waits gh pr merge 7 --squash)"
+if ! holds "$out" "exit=0" && ! called "pr merge"; then pass; else fail "a gate that never has the time: the merge was not refused: $out"; fi
+if [ "$(asks out-of-time.sh)" = 4 ]; then pass; else fail "a gate that never has the time was asked $(asks out-of-time.sh) times, not 4"; fi
+if holds "$out" "on each of 4 asks" && holds "$out" "seconds was spent"; then pass; else fail "the refusal does not say how many asks the gate had, or what it said: $out"; fi
+
+tree_gates out-of-time.sh
+out="$(MG_GATE_TIMEOUT_TRIES=2 MG_GATE_TIMEOUT_RETRY_SECONDS=7 copy_waits gh pr merge 7 --squash)"
+if [ "$(asks out-of-time.sh)" = 2 ] && [ "$(cat "$TREE/slept" 2>/dev/null)" = 7 ]; then pass; else fail "with 2 tries 7 seconds apart set, the gate was asked $(asks out-of-time.sh) times and the waits were [$(cat "$TREE/slept" 2>/dev/null)]"; fi
+
+# A refusal that is a decision is not asked again.
+tree_gates denies.sh
+out="$(copy_waits gh pr merge 7 --squash)"
+if [ "$(asks denies.sh)" = 1 ] && [ ! -e "$TREE/slept" ]; then pass; else fail "a gate that decided no was asked $(asks denies.sh) times, or waited on: $out"; fi
+
 # The words a gate reads in front of a typed merge are written there from the environment.
 tree_gates allows.sh
 copy_bare ALLOW_RED_MERGE=1 PR_REVIEW_READ='a key' GH_REPO=acme/widget UNRELATED=1 gh pr merge 7 --squash
@@ -284,5 +329,22 @@ for name in $words; do
   text="$(env -i PATH="$PATH" "$name=1" bash -c '. "$1" && mg_gh_text pr merge 7 && printf "%s" "$MG_TEXT"' _ "$HOOK_DIR/lib/merge-gates.sh" 2>&1)"
   if [ "$text" = "$name=1 gh pr merge 7" ]; then pass; else fail "a gate reads $name= from a command's text, and the guard does not write it there from the environment: [$text]"; fi
 done
+
+echo "gh-merge-gates: the rule for which hooks are merge gates is written once (#4485)"
+
+# The rule is a grep of a hook's file for the reader's two names. A second copy of it lists the
+# gates its own way, and a gate one listing knows and another does not is a gate one route skips.
+# The folders read are this suite's own and, in the repository, the suites and tools beside it.
+listing_rule='grep.*mt_(runs_merge|is_pr_merge).*mt_(runs_merge|is_pr_merge)'
+scan_in=("$HOOK_DIR")
+if [ -f "$HOOK_DIR/../../tests/test-ci-workflow.sh" ]; then
+  for d in "$HOOK_DIR/../../tests" "$HOOK_DIR/../../tools"; do [ -d "$d" ] && scan_in+=("$(cd "$d" && pwd)"); done
+fi
+writers="$(grep -r -I -n -E "$listing_rule" "${scan_in[@]}" 2>/dev/null | grep -v -E '^[^:]*:[0-9]+:[[:space:]]*#' | cut -d: -f1 | sort -u)"
+if holds "$writers" "$HOOK_DIR/lib/merge-gates.sh"; then pass
+else fail "control: the scan for the rule did not find it in lib/merge-gates.sh, where it is written, so it would find no copy either: [$writers]"; fi
+copies="$(printf '%s\n' "$writers" | grep -v -x -F "$HOOK_DIR/lib/merge-gates.sh")"
+if [ -z "$copies" ]; then pass
+else fail "the rule for which hooks are merge gates is written again outside lib/merge-gates.sh. List the gates with mg_gate_files from that file instead: $(printf '%s' "$copies" | tr '\n' ' ')"; fi
 
 mpr_harness_result

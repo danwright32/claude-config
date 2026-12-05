@@ -2843,6 +2843,31 @@ know and asks for again; and a change that deserved an announcement that nobody 
 reading in before the helper runs, `hooks/test-announce-answer-note.sh` the note, and
 `skills/milestone/test-create-milestone.sh` the helper.
 
+A merge a program runs meets the same gates (claude-config#4485). The gates are hooks on a Bash
+command, so a `gh pr merge` inside a Makefile, a Python file, a package script or a Monitor's
+command was a merge none of them was handed (#4360, #4327). That gh is found at `hooks/bin/gh`,
+the guard first on a session's PATH, which now hands any call that merges a pull request (`gh pr
+merge`, or `gh api` to a merge endpoint or mutation) to every merge gate the hooks block registers,
+written as the command a session would have typed, and runs it only when each allows it. A refusal
+prints the gate's own message on stderr and exits 1. The words a gate reads in front of a typed
+merge (its override such as `ALLOW_RED_MERGE=1`, the lessons review's `PR_REVIEW_READ`, `GIT_DIR`,
+`GIT_WORK_TREE`) are taken from the call's environment, which is where a typed assignment puts
+them, so an override a gate names still works on a merge that reaches the guard, as every typed
+merge now does after its hooks. The gates are listed and asked by `lib/merge-gates.sh`, the one
+place the rule for which hooks are merge gates is written: every suite that lists them takes the
+list from it, and `test-gh-merge-gates.sh` fails on a second copy of the rule. A guard that cannot
+ask (the library gone, no gate listed) refuses the merge. A gate that ran out of its own read
+budget decided nothing, so it is asked again, 4 asks in all and 30 seconds apart
+(`MG_GATE_TIMEOUT_TRIES`, `MG_GATE_TIMEOUT_RETRY_SECONDS`), as the merge helper asks it again
+(#2558). A typed merge is therefore judged twice, by the
+hooks and then by the guard, and `merge-when-ready.sh`'s own merge is judged again by the guard
+after the helper asked the same gates. What the guard cannot see is a gh run by its full path,
+the merge API called with curl inside a program, and a session with no guard on its PATH. Those
+are refused only where GitHub refuses them: `tools/main-requires-ci.sh` creates, reads back and
+turns off the ruleset that makes main require the `suite` check, and applying it is Dan's call,
+because with nobody on its bypass list it also refuses the commits `claude-sync` pushes straight
+to main.
+
 Every merge gate judges a merge however it is made (claude-config#1181): `gh pr merge`, a repo's own
 merge tool, the GitHub API's merge endpoint (`gh api -X PUT repos/<owner>/<name>/pulls/<n>/merge`,
 any method but GET, any spelling), and a GraphQL mutation that merges a pull request
@@ -5482,6 +5507,15 @@ script runs. In the same readings on 2026-11-03 it added 0.02 to 0.20 seconds to
 does not judge (`gh --version`: real 0.07 to 0.11, guard 0.09 to 0.27) and about 0.11 to one it
 judges (`gh pr view --help`: real 0.08 to 0.12, guard 0.18 to 0.22), its python3 start; a judged
 write then pays the publish gate's own reads in the row above. Re-measure at a quieter load.
+
+Asking the merge gates from the guard (#4485), measured on 2026-12-05 against main's guard with a
+stand in gh, the two interleaved, at a load average of 55 to 137: a call that is no merge and holds
+neither `merge` nor `api` as an argument of its own gained a median of 2 to 6 milliseconds over 15
+pairs each (`gh run list` 19.9 to 24.4, `gh workflow list` 22.9 to 27.1, `gh run view 5 --json
+mergeable` 34.2 to 35.3). A `gh api` read that names a merge, a push or graphql loads the merge
+reader, and gained a median of about 0.65 seconds over 10 pairs (`gh api repos/<o>/<r>/pulls/7 --jq
+.mergeable`, 0.76 to 1.31), where one naming none of them gained 0.04. A merge itself pays every
+merge gate's own reads, which the hooks already cost a typed one. Re-measure at a quieter load.
 
 Claude Code runs every matching hook in parallel ("All matching hooks run in parallel", the hooks
 reference), so a push waits for the SLOWEST gate, not for their sum, and the tool runs them together

@@ -1921,6 +1921,34 @@ unchanged (a body piped in is copied to a temporary file, judged, and handed on)
 refuses. Both modes take the guard off PATH at import, or the gate's own gh reads would start the
 gate again.
 
+The merge gates asked from the guard (#4485). A merge a program runs (make, a Python subprocess, a
+package script, a Monitor's shell) was handed to no merge gate, for the reason above: the gates are
+hooks on the Bash command. Reading each kind of file for a merge does not end (#4360 lists the
+programs), so the question is asked where the gh call passes. The guard writes the call as the
+command a session would have typed and hands it to each merge gate as a hook payload, the way
+`merge-when-ready.sh` already asks them, so every rule keeps its one implementation and the guard
+decides nothing itself. Three choices inside that. The gates read an override, the lessons
+review's read key and git's folders from a command's words, and a program's gh has those only in
+its environment, so the guard writes each one the environment holds in front of gh; without that a
+typed `ALLOW_UNTAGGED_MERGE=1 gh pr merge` would pass its hooks and then be refused by the guard,
+with the override the refusal names unable to clear it. The gates run a second time for a typed
+merge and for the helper's own, because nothing a hook could leave behind to say "already judged"
+is worth more than a file any program can write. And the reader, which costs about half a second
+under load, is loaded only for a call both filters send on: the first filter every gate asks, then
+whether `merge` or `api` is an argument of its own, since gh takes a command's name only as a whole
+argument. A gate that ran out of its own time decided nothing, so the guard asks it again (4 asks
+in all, 30 seconds apart, both settings), as the helper does (#2558): asked once, under a heavy
+load the helper's merge would be refused by the guard on a gate the helper had just been allowed
+by. The helper keeps its own loop and its own named gates. Each gate has a place in its run (the
+review gate is handed another command, four are asked before the wait, each has its own stop
+sentence), and the helper may not source what loads the reader (#3772), so the two share the gate
+files and the listing its suite holds it to, and not the asking code. What no guard on PATH can see (gh by its full path, curl to the merge
+API inside a program, a session elsewhere) is GitHub's to refuse, through a ruleset on main
+requiring the `suite` check (`tools/main-requires-ci.sh`). That rule also refuses a commit pushed
+straight to main, which is how `claude-sync` publishes (46 of the 348 commits on main in the two
+weeks to 2026-12-05), so who is on its bypass list decides what it stops, and applying it is
+Dan's decision.
+
 A session that started before the guard was installed has no guard in front, and the command hook
 cannot see its scripts' writes. Two ways were weighed: refuse every script that might make one, or
 keep that session's checks exactly as they were and tell it. Refusing would stop

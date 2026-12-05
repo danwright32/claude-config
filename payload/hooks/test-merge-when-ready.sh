@@ -1592,10 +1592,8 @@ SETTINGS="$(hook_settings_file "$DIR/..")"
 if [ -z "$SETTINGS" ]; then
   bad "#1178 neither settings.hooks.json nor settings.json beside $DIR, so the merge gates cannot be listed"
 else
-  typed_gates="$(jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]?.command' "$SETTINGS" \
-    | sed 's#.*/##' | sort -u | while IFS= read -r h; do
-        [ -f "$DIR/$h" ] && grep -Eq 'mt_runs_merge|mt_is_pr_merge' "$DIR/$h" && printf '%s\n' "$h"
-      done)"
+  . "$DIR/lib/merge-gates.sh"
+  typed_gates="$(mg_gate_files "$SETTINGS" "$DIR")"
   helper_gates="$(grep -oE '\$MWR_HOOKS/[A-Za-z0-9_.-]+\.sh' "$HELPER" | sed 's#.*/##' | sort -u)"
   # The control: the listing must find the gate this suite already proves the helper asks, or an
   # empty listing would agree with anything (L98).

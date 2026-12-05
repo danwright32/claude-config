@@ -19,7 +19,8 @@
 #                                  Returns 0 when it allows the call, with what it wanted read in
 #                                  MG_CONTEXT, and 1 when it refuses or asks, with its message in
 #                                  MG_REASON.
-#   mg_gh_judge ARG...             the guard's question about one gh call. Returns 0 when the call
+#   mg_ask GATE COMMAND DIR        the same, asking again a gate that ran out of its own time.
+#   mg_gh_judge ARG...           the guard's question about one gh call. Returns 0 when the call
 #                                  is no merge, or every merge gate allows it, and 1, with the
 #                                  refusal on stderr, when a gate refuses it or when the gates
 #                                  could not be asked. It reads nothing from standard input. The
@@ -103,6 +104,31 @@ mg_ask_once() {  # $1 = the gate's file, $2 = command text, $3 = the directory i
   return 0
 }
 
+# A gate that ran out of its own read budget decided nothing, and under load one does, so it is
+# asked again: MG_GATE_TIMEOUT_TRIES (4) asks in all, MG_GATE_TIMEOUT_RETRY_SECONDS (30) apart,
+# the policy the merge helper keeps for the same gates. Both are settings, not measurements. Any
+# other refusal is a decision and is not asked again. The sentence is the one the gates build as
+# BUDGET_SPENT.
+mg__whole() {  # $1 = a value, $2 = what to use when it is not a whole number
+  case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac
+}
+mg_ask() {  # as mg_ask_once ; each ask again is said on stderr
+  local tries gap ask=1
+  tries="$(mg__whole "${MG_GATE_TIMEOUT_TRIES:-}" 4)"; [ "$tries" -ge 1 ] || tries=1
+  gap="$(mg__whole "${MG_GATE_TIMEOUT_RETRY_SECONDS:-}" 30)"
+  while :; do
+    mg_ask_once "$@" && return 0
+    case "$MG_REASON" in *"read budget of "*" seconds was spent"*) ;; *) return 1 ;; esac
+    if [ "$ask" -ge "$tries" ]; then
+      [ "$ask" -le 1 ] || MG_REASON="$MG_REASON (it ran out of its own time on each of $ask asks, $gap seconds apart)"
+      return 1
+    fi
+    printf '%s\n' "gh: ${1##*/} ran out of its own time and decided nothing about this merge (ask $ask of $tries); asking it again in $gap seconds." >&2
+    [ "$gap" -eq 0 ] || sleep "$gap"
+    ask=$((ask + 1))
+  done
+}
+
 # gh runs a command only when the command's name is a whole argument of its own, and one gh call
 # merges a pull request only as `gh pr merge` or through `gh api`. So a call with neither word
 # among its arguments merges nothing, whatever else they name (a field called mergeable, a search
@@ -155,7 +181,7 @@ mg_gh_judge() {  # gh's arguments
   fi
   while IFS= read -r gate; do
     [ -n "$gate" ] || continue
-    if ! mg_ask_once "$hooks/$gate" "$MG_TEXT" "$PWD"; then
+    if ! mg_ask "$hooks/$gate" "$MG_TEXT" "$PWD"; then
       mg__refuse "$gate, one of the merge gates the guard on gh asks before a merge a program runs, refused it (claude-config#4485). It read the call as: $MG_TEXT
 $MG_REASON"
       return 1
