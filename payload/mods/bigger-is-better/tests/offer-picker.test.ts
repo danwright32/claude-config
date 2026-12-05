@@ -9,13 +9,13 @@ import { FORMAT_1_PICKED } from './stored-format-1.ts'
 import { FORMAT_3_CHOSE, FORMAT_3_DECLINED, FORMAT_3_PICKED } from './stored-format-3.ts'
 import { DIR, KIT, T0, ask, engine, handed, offer, said, start, world } from './world.ts'
 
-// The picker of two versions, one decision a test, on the settled design's own sample offer. Its
-// design (docs/design/bigger-is-better-offer.html) set the facts in a table of space padded
-// columns with rules between them, which the phone app cannot draw (#4501), so each fact is now
-// lines laid out by mod-kit's hooks/questionlayout.ts. The decisions that were about the table
-// (D5, D6, D7, D11 and D17) are tested here as what replaced them, and the others stand as they
-// were. D13, D16 and D18 are proved elsewhere, as the design says: D13 by the tests of the Explain
-// in a page answer below, D16 by mod-kit's rowsAt tests, and D18 by tests/asked.test.ts.
+// The picker of two versions, one decision a test, on the settled design's own sample offer
+// (docs/design/bigger-is-better-offer.html). Its facts are labeled lines laid out by mod-kit's
+// hooks/questionlayout.ts, because the phone app shows a question in a proportional font and can
+// draw neither columns nor rules (#4501); the tests named #4501 hold D5, D6 and D7. D13, D16, D17
+// and D18 are proved elsewhere, as the design says: D13 by the tests of the Explain in a page
+// answer below, D16 by mod-kit's rowsAt tests, D17 by mod-kit's tests/questionlayout.test.ts and
+// tests/test-mod-question-layout.sh, and D18 by tests/asked.test.ts.
 
 const SAMPLE = settledOffer(offerSample)
 const sample = () => readOffer(SAMPLE)

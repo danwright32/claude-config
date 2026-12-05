@@ -246,6 +246,26 @@ fails_with bigger-is-better "hooks/table.ts:43 pads text with spaces" "naming th
 
 [ -x "$CHECK" ] && check "tools/check-mod-question-layout.sh is executable" ok || check "tools/check-mod-question-layout.sh is executable" "not executable"
 
+# 7. The two settled designs of the picker show what ships: the facts as labeled lines, no table,
+# and a closing line on the page that names no terminal. Each is still as make-settled.py sealed
+# it, and each says whose answer let it change, since a settled design changes on Dan's word only.
+OFFER="$ROOT/docs/design/bigger-is-better-offer.html"
+EXPLAINER="$ROOT/docs/design/bigger-is-better-explainer.html"
+SEALED="$ROOT/payload/skills/design-rounds/design_file.py"
+has(){ grep -qF -- "$2" "$1"; }   # $1 = file  $2 = the text it must hold, as written
+for page in "$OFFER" "$EXPLAINER"; do
+  name="$(basename "$page")"
+  sealed="$(python3 "$SEALED" --sealed < "$page" 2>&1)" && check "$name is as make-settled.py sealed it" ok || check "$name is as make-settled.py sealed it" "$sealed"
+  has "$page" '1.1 Update the design pages' && check "$name quotes the answer of Dan's that let it change" ok || check "$name quotes the answer of Dan's that let it change" "it does not name his answer"
+  has "$page" '2026-12-05' && check "$name gives that answer's day" ok || check "$name gives that answer's day" "it names no 2026-12-05"
+done
+has "$OFFER" '\"layout\": \"labeled\"' && check "the picker's settled frame is drawn as labeled lines" ok || check "the picker's settled frame is drawn as labeled lines" "its frame's variant names another layout"
+has "$OFFER" '"decision": "The facts are labeled lines' && check "and its decisions say the facts are labeled lines" ok || check "and its decisions say the facts are labeled lines" "no decision says so"
+still="$(grep -cE '"decision": "[^"]*([Tt]able|[Cc]olumn names|label column|both columns|Columns: label )' "$OFFER")"
+[ "$still" -eq 0 ] && check "and no decision of it still speaks of a table or its columns" ok || check "and no decision of it still speaks of a table or its columns" "$still decisions do"
+has "$EXPLAINER" 'The question is waiting in the Claude session that asked it.' && check "the page's settled closing line names the Claude session that asked" ok || check "the page's settled closing line names the Claude session that asked" "the line is not there"
+has "$EXPLAINER" 'waiting: \"The question is waiting in the terminal.' && check "and its builder no longer says the question waits in the terminal" "the builder still holds the old line" || check "and its builder no longer says the question waits in the terminal" ok
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

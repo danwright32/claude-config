@@ -10032,12 +10032,18 @@ every guard's picker, a scan, and renders of the phone.
   what every guard's picker is refused for, and was left for Dan to decide. The picker of no
   bigger version keeps its wording (his decision of 2026-12-05, on #4364): it pads nothing and
   draws no rule, and its facts begin with a two space indent.
-- **The settled design is behind this.** `docs/design/bigger-is-better-offer.html` still records
-  the table: D5, D6, D7, D11's rule and D17, and the parts of D4 (one entry a row), D8 ("for both"
-  across the columns), D9 (the change under the result), D10 and D14 that name the row of column
-  names, and `docs/design/bigger-is-better-explainer.html` still gives the page's last line as
-  naming the terminal. Neither carries an exception yet, since each takes one only in Dan's own
-  words.
+- **The settled designs were redrawn to match, on Dan's answer.** Dan chose "1.1 Update the design
+  pages" on 2026-12-05, in the main session's picker "Which of these should I act on?", under the
+  line "the settled design pages for the offer picker (docs/design/bigger-is-better-offer.html and
+  the explainer) get redrawn to the labeled lines #4501 ships, replacing the table". No design
+  round was run. `docs/design/bigger-is-better-offer.html` now draws its one frame as labeled
+  lines, and D4 to D11, D14 and D17 are reworded, each keeping what it said before in its reason;
+  D17 is proved by mod-kit's tests and the scan. `docs/design/bigger-is-better-explainer.html`
+  changes its closing line and P8, and nothing else. Each page's spec was first rebuilt from the
+  sealed page and written again with `make-settled.py`, which gave the committed page back byte
+  for byte, so the redrawn pages differ from the old ones only where the spec was changed. Each
+  is sealed, and section 7 of `tests/test-mod-question-layout.sh` holds that, the quoted answer
+  and its day, the labeled frame and the closing line.
   `tests/offer-picker.test.ts` holds the picker to what is built.
 
 ### What was measured of an Artifact publish
