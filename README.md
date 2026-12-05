@@ -14287,19 +14287,22 @@ fits, and a subagent can put a pass on record no other way. A claim under a rele
 urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the agent's branch is judged
 at its merge as the main session's own: the deeper fix comes due when that branch merges, and a
 released job is sized against the version asked for. A reviewer's throwaway branch is not
-judged, and is logged `not-judged` once a session: its shape is one constant in `hooks/agents.ts`, which the orchestrate skill's
-suite reads its brief against. Dispatch records `KEEP_DAYS` days old go at a session start, and
-so do the records beside an agent's pass that old, once the pass is gone or has ended.
+judged, and is logged `not-judged` once a session: its shape is one constant in
+`hooks/agents.ts`, which the orchestrate skill's suite reads its brief against. Dispatch
+records `KEEP_DAYS` days old go at a session start, and so do the records beside an agent's
+pass that old, once the pass is gone or has ended.
 Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
 session that this Claude Code is too old for it to judge changes and which release it needs.
 After that line a claim, cover or exempt call is refused in a few words that point back to it,
 and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
 The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
 that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
-session, except a record beside an agent's pass that does not read, which stays in the store and
-is said once a session for each such record. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
-rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it
-from the top: the chip and up to six rows of the question (the line of labels, then the start
+session. A record beside an agent's pass that does not read stays in the store and is said two
+ways: at every merge command, in one line per command, where the merge is judged; and once a
+session for each such record where a waiting urgent patch looks for its agent's branch.
+Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own rows
+are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it from
+the top: the chip and up to six rows of the question (the line of labels, then the start
 of the version asked for) are above the top edge, the dialog says how many lines are above, and
 the bigger version, the recommendation and the answers stay in view.
 Since #4195 the mod logs the shape of each Artifact call and never a value: at the permission
