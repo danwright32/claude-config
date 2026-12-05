@@ -507,13 +507,17 @@ class Monitor:
         with self.cond:
             self.canary_at[tag] = time.monotonic()
         self._event({"event": "canary-fired", "at": v.utc_now(), "canary": tag})
-        self._ledger("canary-%d" % self.canaries_fired, "fired")
         with open(self.canary_profile, "w", errors="replace") as f:
             f.write(profile_text(tag))
+        self._ledger("canary-%d" % self.canaries_fired, "fired")
         try:
             r = subprocess.run([self.sandbox, "-f", self.canary_profile, sys.executable, "-c", CANARY],
                                capture_output=True, text=True, timeout=CANARY_RUN_MAX_S, errors="replace")
         except (OSError, subprocess.TimeoutExpired) as e:
+            # One that never ran is taken back, or every other run would read it as a report withheld.
+            # One that ran and was cut off, or exited badly, may have connected, and stays as fired.
+            if isinstance(e, OSError):
+                self._ledger("canary-%d" % self.canaries_fired, "unmade")
             raise Unavailable("the canary could not run under %s: %s" % (self.sandbox, e))
         out = r.stdout.strip()
         if r.returncode != 0 or not out.isdigit():
@@ -870,9 +874,11 @@ class Monitor:
                 due += [r["fired"] + SETTLE_S for r in unreported]
         # Every drive call the harness logged as ended must have a test connection after it here:
         # one whose harness could not write to the ledger would otherwise leave no trace of that.
+        # A call can be short both ways, in the log with only its first test connection here, so
+        # the larger count is taken and never the sum.
         try:
             with open(os.path.join(self.rdir, DRIVES), errors="replace") as f:
-                drive["unclosed"] += max(0, sum(1 for line in f if line.strip()) - closed)
+                drive["unclosed"] = max(drive["unclosed"], sum(1 for line in f if line.strip()) - closed)
         except FileNotFoundError:
             pass  # no drive call has ended in this run
         except OSError as e:

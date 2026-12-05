@@ -850,6 +850,14 @@ class TheMacsLedger(unittest.TestCase):
         self.assertEqual(out["ledger"]["drive_beats"]["unclosed"], 1)
         self.assertEqual(self.clock.naps, 0, "there was no report to wait for")
 
+    def test_a_logged_drive_call_with_only_its_first_test_connection_is_counted_once(self):
+        # Its harness could not write the second: the call is in the log and half in the ledger.
+        self.read([report(900, 9, self.drive_beat("before"), process="egress-beat")])
+        self.logged(1)
+        out = self.judged()
+        self.assertEqual(out["ledger"]["drive_beats"]["unclosed"], 1)
+        self.assertIn("1 drive call had no test connection after it", out["why"])
+
     def test_a_drive_test_connection_that_could_not_be_made_is_unmeasured(self):
         self.read([report(900, 9, self.drive_beat("before"), process="egress-beat")])
         self.drive_beat("after", run=self.helper(126, "egress-beat: cannot execute"))
@@ -939,6 +947,16 @@ class TheMacsLedger(unittest.TestCase):
         recs = egress.ledger_read(self.m.ledger)
         self.assertEqual({k: r["end"] for k, r in recs.items()}, {"beat-1": "seen", "beat-2": None, "canary-1": "seen"})
         self.assertEqual([r["fired"] for r in recs.values()], [self.clock.at] * 3)
+
+    def test_a_canary_that_never_ran_is_taken_back_and_one_that_may_have_connected_is_not(self):
+        # Left as fired, a canary that never ran would read to every other run as a report withheld.
+        # One that ran and was cut off may have connected, so it stays: unmeasured is the safe error.
+        cut_off = egress.subprocess.TimeoutExpired("sandbox-exec", egress.CANARY_RUN_MAX_S)
+        for fault in (FileNotFoundError(2, "No such file or directory"), cut_off):
+            with mock.patch.object(egress.subprocess, "run", side_effect=fault), self.assertRaises(egress.Unavailable):
+                self.m._fire_canary()
+        recs = egress.ledger_read(self.m.ledger)
+        self.assertEqual({k: r["end"] for k, r in recs.items()}, {"canary-1": "unmade", "canary-2": None})
 
     def test_a_test_connection_that_was_not_made_is_taken_back(self):
         self.beat_program(SH_LOOP_REFUSED)
