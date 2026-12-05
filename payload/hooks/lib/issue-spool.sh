@@ -682,8 +682,9 @@ GIVEN_KEYS
   printf '%s\n' "$given"
 }
 
-# Echo the pending keys, other than the ones already named, whose first record names a cwd belonging to
-# this project. One line read per pending file, so the cost is a handful of reads.
+# Echo the pending keys, other than the ones already named, holding a record of this project's: one
+# stamped with its key, or one with no stamp whose cwd resolves to it. Each cwd resolved costs a git
+# call and a digest, so only records with no stamp are resolved.
 issue_spool_keys_written_from() { # keys-written-from <dir> [already-named...]
   local dir="${1:-$PWD}" root mine file key cwd named matched="" unstamped=()
   shift || true
@@ -714,6 +715,11 @@ issue_spool_keys_written_from() { # keys-written-from <dir> [already-named...]
   # file by ONE parser in one pass. Deduplicated per file, because a file holds one cwd repeated far
   # more often than it holds many, and each distinct one costs a digest.
   #
+  # A record stamped with ANOTHER project's key is not resolved at all (#4357). Its stamp came from
+  # issue_spool_key on this same folder when the record was written, so a lookup now can only agree
+  # with it or, once the folder has gone, be wrong where the stamp is right, and each lookup costs
+  # about 24 ms of git and shasum, which is what pushed the review past its 15 second limit.
+  #
   # PARSED AS JSON, never pulled out with sed (#1020). The writers store a record with json.dumps, so
   # a path holding a character outside ASCII is on disk as an escape: the work MacBook's projects sit
   # under `Documents - Dan<U+2019>s MacBook Pro`, sed handed on the escape undecoded, and the path was
@@ -737,15 +743,19 @@ $(issue_spool_record_cwds "${unstamped[@]}")
 KEYS_FROM_CWDS
 }
 
-# "<key><TAB><cwd>" for each distinct `cwd` named by the records of each spool file given, decoded as
-# JSON. A line that does not parse is still asked for its cwd by pattern, and that string decoded as a
-# JSON string where it can be, because a damaged line still names the directory it came from. A cwd
+# "<key><TAB><cwd>" for each distinct `cwd` named by the records of each spool file given that carry
+# no project stamp, decoded as JSON. A record whose `project` is a key (twelve lowercase hex digits, as
+# issue_spool_sha12 makes one) is left out, since the caller has already matched every file holding
+# this project's stamp; a stamp of any other shape counts as none, so it can never hide a record. A
+# line that does not parse is still asked for its cwd by pattern, and that string decoded as a JSON
+# string where it can be, because a damaged line still names the directory it came from. A cwd
 # holding a tab or a newline cannot be carried on one line, so it is left out.
 issue_spool_record_cwds() { # record-cwds <spool file>...
   python3 - "$@" <<'PY'
 import json, os, re, sys
 
 RAW_CWD = re.compile(r'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"')
+PROJECT_KEY = re.compile(r"[0-9a-f]{12}\Z")
 
 
 def cwd_of(line):
@@ -754,6 +764,9 @@ def cwd_of(line):
     except ValueError:
         rec = None
     if isinstance(rec, dict):
+        project = rec.get("project")
+        if isinstance(project, str) and PROJECT_KEY.match(project):
+            return None
         cwd = rec.get("cwd")
         return cwd if isinstance(cwd, str) else None
     found = RAW_CWD.findall(line)
