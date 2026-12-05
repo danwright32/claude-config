@@ -2858,8 +2858,8 @@ place the rule for which hooks are merge gates is written: every suite that list
 list from it, and `test-gh-merge-gates.sh` fails on a second copy of the rule. A guard that cannot
 ask (the library gone, no gate listed) refuses the merge. A gate that ran out of its own read
 budget decided nothing, so it is asked again, 4 asks in all and 30 seconds apart
-(`MG_GATE_TIMEOUT_TRIES`, `MG_GATE_TIMEOUT_RETRY_SECONDS`), as the merge helper asks it again
-(#2558). A typed merge is therefore judged twice, by the
+(`MG_GATE_TIMEOUT_TRIES`, `MG_GATE_TIMEOUT_RETRY_SECONDS`, settings and not measurements), as the
+merge helper asks it again (#2558). A typed merge is therefore judged twice, by the
 hooks and then by the guard, and `merge-when-ready.sh`'s own merge is judged again by the guard
 after the helper asked the same gates. What the guard cannot see is a gh run by its full path,
 the merge API called with curl inside a program, and a session with no guard on its PATH. Those

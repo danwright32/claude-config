@@ -194,8 +194,11 @@ job="$(awk -v job="  $check:" '$0 == job { on = 1; next } on && /^  [A-Za-z_-]+:
 if holds "$job" "needs: [deal, parts]" && holds "$job" 'if: ${{ always() }}'; then ok
 else no "the job named $check in .github/workflows/tests.yml is not the fan in (it does not need the deal and the parts, or does not always run), so requiring it would not require the suites: [${job:0:200}]"; fi
 if grep -q -E '^    name:' <<<"$job"; then no "the job $check now carries a name of its own, so its check is reported under that name and not as $check"; else ok; fi
-triggers="$(awk '/^on:/ { on = 1 } /^concurrency:/ { on = 0 } on' "$WORKFLOW" 2>/dev/null)"
-if grep -q -E '^  pull_request:$' <<<"$triggers" && ! grep -q -E '^ +paths(-ignore)?:' <<<"$triggers"; then ok
+triggers_of() { awk '/^on:/ { on = 1 } /^concurrency:/ { on = 0 } on' "$1" 2>/dev/null; }
+filters_paths() { grep -q -E '^ +paths(-ignore)?:' <<<"$(triggers_of "$1")"; }
+printf 'name: filtered\non:\n  pull_request:\n    paths:\n      - "app/**"\njobs: {}\n' > "$WORK/filtered.yml"
+if filters_paths "$WORK/filtered.yml"; then ok; else no "control: a workflow that runs only for some paths was not read as filtered, so the row below would pass on any workflow"; fi
+if grep -q -E '^  pull_request:$' <<<"$(triggers_of "$WORKFLOW")" && ! filters_paths "$WORKFLOW"; then ok
 else no "the tests workflow no longer runs on every pull request with no path filter, so a required check from it could never report on some pull requests"; fi
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"

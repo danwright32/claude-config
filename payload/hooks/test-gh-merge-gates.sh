@@ -102,7 +102,7 @@ red_row "a python subprocess" python3 land.py
 if command -v npm >/dev/null 2>&1; then
   red_row "an npm script" npm run --silent land
 else
-  echo "  UNMEASURED: npm is not on PATH, so the row of a merge run by an npm script was not run."
+  echo "SUITE-PART-UNMEASURED the row of a merge run by an npm script, because npm is not on PATH"
 fi
 red_row "a Monitor's shell loop" bash -c 'until gh pr merge 7 --squash; do echo "not merged yet"; break; done; gh pr merge 7 --squash'
 red_row "a shell handed the command" sh -c 'gh pr merge 7 --squash'
@@ -337,8 +337,11 @@ echo "gh-merge-gates: the rule for which hooks are merge gates is written once (
 # The folders read are this suite's own and, in the repository, the suites and tools beside it.
 listing_rule='grep.*mt_(runs_merge|is_pr_merge).*mt_(runs_merge|is_pr_merge)'
 scan_in=("$HOOK_DIR")
-if [ -f "$HOOK_DIR/../../tests/test-ci-workflow.sh" ]; then
-  for d in "$HOOK_DIR/../../tests" "$HOOK_DIR/../../tools"; do [ -d "$d" ] && scan_in+=("$(cd "$d" && pwd)"); done
+scan_root="$(bash "$HOOK_DIR/lib/checkout-root.sh" "$HOOK_DIR/.." 2>/dev/null || true)"
+if [ -n "$scan_root" ]; then
+  for d in "$scan_root/tests" "$scan_root/tools"; do [ -d "$d" ] && scan_in+=("$d"); done
+else
+  echo "SUITE-PART-UNMEASURED the suites and tools beside the payload, scanned for a second copy of the merge gate rule, because $HOOK_DIR/.. is not the payload of a claude-config checkout"
 fi
 writers="$(grep -r -I -n -E "$listing_rule" "${scan_in[@]}" 2>/dev/null | grep -v -E '^[^:]*:[0-9]+:[[:space:]]*#' | cut -d: -f1 | sort -u)"
 if holds "$writers" "$HOOK_DIR/lib/merge-gates.sh"; then pass
