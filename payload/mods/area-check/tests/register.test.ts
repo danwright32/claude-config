@@ -682,6 +682,22 @@ test('a checkout whose branch git failed to read holds the edit', KIT, async ($,
   expect(w.passed).toEqual([])
 })
 
+test('a command held because the file it writes could not be judged is said as that, and never as the shell reader failing', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = true
+  w.ctl.branchError = SILENT
+  expect(refusal(await bash($ as never, w, "sed -i '' 's/a/b/' src/lib/slack.ts"))).toContain(`The area check could not judge this Bash command (${SILENT}), so it is held`)
+  expect(w.logs.filter(l => l.includes('area check'))).toEqual([`The area check could not judge a shell command (${SILENT}), so it held the command; the error is kept in ~/.claude-area-check/errors.jsonl.`])
+})
+
+test('in a checkout whose branch git failed to read, a file that is neither source nor test passes by rule, as it does anywhere', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchSays = { root: APP, main: APP, unreadable: 'git could not read the branch: aborted: still running after 3000ms' }
+  expect((await edit($ as never, w, `${APP}/docs/x.md`)).result).toBe('done')
+  expect(w.records(ERRORS)).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
 test('a detached head is a state of the checkout, not a failure: the edit passes, said in the log', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.branchSays = { root: APP, main: APP, unreadable: 'a detached head names no branch', isDetached: true }

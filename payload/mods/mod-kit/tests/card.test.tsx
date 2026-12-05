@@ -150,6 +150,24 @@ test("$.modkit.writes keeps an unquoted value whole when the session's shell is 
 test('$.modkit.writes follows CLAUDE_CODE_SHELL over SHELL', { plugins: [writesReader] }, async ($, on) => {
   expect(await handedUnder($, on, { CLAUDE_CODE_SHELL: '/bin/bash', SHELL: '/bin/zsh', HOME: '/h' })).toEqual([['/w/a.ts', '/w/b.ts']])
 })
+// #4469: each read of the environment is a turn on the session's one hooks worker, so the two are
+// asked together and the noun waits behind other mods' work once.
+test('$.modkit.writes asks for both shell variables at once, before either is answered', { plugins: [writesReader] }, async ($, on) => {
+  const env: Record<string, string> = { CLAUDE_CODE_SHELL: '/bin/bash', SHELL: '/bin/zsh' }
+  const seen: string[] = []
+  on('env.get', async ($, e) => {
+    const name = (e as unknown as { name: string }).name
+    seen.push(`asked ${name}`)
+    // The first ask is held until the second arrives, for a bounded number of turns of the queue.
+    for (let i = 0; i < 100 && seen.filter(s => s.startsWith('asked ') && s.endsWith('SHELL')).length < 2; i++) await Promise.resolve()
+    seen.push(`answered ${name}`)
+    return { value: env[name] } as never
+  })
+  on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  const r = (await ($ as unknown as { tool: { call: (e: never) => Promise<{ deny?: string; text?: string }> } }).tool.call({ tool: 'Bash', command: 'F="a.ts b.ts"; python3 gen.py $F' } as never))
+  expect(JSON.parse(r.deny ?? r.text ?? '[]')).toEqual([['/w/a.ts', '/w/b.ts']])
+  expect(seen.filter(s => s.endsWith('SHELL')).slice(0, 2)).toEqual(['asked CLAUDE_CODE_SHELL', 'asked SHELL'])
+})
 
 // #3478: where a mv puts a file is read from the words alone. The second fix round settled it
 // against the disk, with no deadline on the look; the third took that out, and a reader that words

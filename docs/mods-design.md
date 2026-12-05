@@ -8017,7 +8017,10 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   not loading, never no firings, L90), `judged` per file (decision, why, the issues shown and left
   out, every match with how it matched and its priority, the issue read's state and age, the growth
   line, the branch, merge base and origin head, `ms`), and `unjudged` with why for a checkout with no
-  GitHub remote or a branch git cannot read. The mod's own failures go to `errors.jsonl` beside it,
+  GitHub remote or a detached head, and for a call let through on a decision after the check failed
+  on it twice (#4469: the decision, its reason and the count). A branch git failed to read for any
+  other reason is no longer logged here: it holds the call. The mod's own failures go to
+  `errors.jsonl` beside it,
   by a separate write (L561), and the first each session is one dim line naming the file and saying
   the edit was held (#4469). The log is rotated, never cut (#2143): see "The read and the rotation"
   below.
@@ -8191,9 +8194,9 @@ facts and the bar are unchanged.
   head or one git cannot name files for, and at most 64 checkouts. The same busy session then took
   201 ms for the path in no checkout and a median 404 ms in a worktree (was 704): one turn for the
   walk and one for the reads, which is why a failure holds the call rather than this being called
-  the cure. `$.modkit.writes`
-  timed out twice in the same record for the same reason (two environment reads in turn before it
-  parses); it is not changed here.
+  the cure. `$.modkit.writes` timed out twice in the same record for the same reason: it read two
+  environment variables in turn before parsing. It now asks for both at once, one turn in place of
+  two; the parse itself asks Claude Code nothing.
 
 ### The pull request line, built 2026-11-03 (#1510)
 

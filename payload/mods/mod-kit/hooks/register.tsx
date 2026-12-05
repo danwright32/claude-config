@@ -339,8 +339,12 @@ export const register: Register = (on, options) => {
       },
       commands: async ({ command }) => commands(command),
       // Read as the shell the call runs in reads it (#1834), found from the session's environment.
-      writes: async ({ command, cwd, home }) =>
-        commandWrites(command, cwd, home, callShell({ CLAUDE_CODE_SHELL: await built.env.get('CLAUDE_CODE_SHELL'), SHELL: await built.env.get('SHELL') })),
+      // The two reads are asked together: each is a turn on the session's one hooks worker, and
+      // asked in turn the noun waits behind other mods' work twice (#4469).
+      writes: async ({ command, cwd, home }) => {
+        const [CLAUDE_CODE_SHELL, SHELL] = await Promise.all([built.env.get('CLAUDE_CODE_SHELL'), built.env.get('SHELL')])
+        return commandWrites(command, cwd, home, callShell({ CLAUDE_CODE_SHELL, SHELL }))
+      },
       git: async ({ words, env }) => git(words, env),
       gh: async ({ words }) => ghArgs(words),
       mergeHelper: async command => mergeHelperArgs(command),

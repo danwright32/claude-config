@@ -419,8 +419,9 @@ const keepError = async ($: EngineInterface, path: string, error: string): Promi
 
 // Its own failure: counted, kept in the error file, said once a session. Every step is caught on its
 // own, so a failure here can never reach the call (L561, L95). `kept` says what it means for the
-// call: `held` and `shell` hold it (an edit, a command), `between` is work off any call's path.
-const failed = async ($: EngineInterface, path: string, err: unknown, kept: 'held' | 'unlogged' | 'shell' | 'command' | 'rotation' | 'handed' | 'between' = 'held') => {
+// call: `held` holds an edit, `shell` a command whose writes could not be read and `run` a command
+// whose judging failed after that; `between` is work off any call's path.
+const failed = async ($: EngineInterface, path: string, err: unknown, kept: 'held' | 'unlogged' | 'shell' | 'run' | 'command' | 'rotation' | 'handed' | 'between' = 'held') => {
   const error = msg(err)
   let n = 1
   try {
@@ -438,6 +439,8 @@ const failed = async ($: EngineInterface, path: string, err: unknown, kept: 'hel
         ? `The area check could not rotate its log (${error}); nothing was lost, and ${where}.`
         : kept === 'shell'
         ? `The area check could not read what a shell command writes (${error}), so it held the command; ${where}.`
+        : kept === 'run'
+        ? `The area check could not judge a shell command (${error}), so it held the command; ${where}.`
         : kept === 'between'
         ? `The area check could not finish work it does between edits (${error}); no edit was held or let through by it, and ${where}.`
         : kept === 'handed'
@@ -473,8 +476,9 @@ type Verdict = typeof PASS | { held: Held }
 // The two answers of Dan's that release the file; Fold in leaves it for the session to fold.
 const RELEASING: readonly string[] = ['Restructure first', 'Proceed anyway']
 
-// Where a checkout stands, for judging a call. A read git failed is the check's own failure, thrown
-// so the call is held (#4469); a detached head is a state of the checkout, answered as it is.
+// Where a checkout stands, for judging a command's folder or a write that cannot be named. A read
+// git failed is the check's own failure, thrown so the call is held (#4469); a detached head is a
+// state of the checkout, answered as it is.
 const branchOf = async ($: EngineInterface, path: string) => {
   const b = await $.modkit.branch({ path })
   if (b && 'unreadable' in b && !b.isDetached) throw new Error(b.unreadable)
@@ -486,11 +490,16 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
   const d: Deadline = { at: started + DEADLINE_MS }
   const session = await $.session.id()
   const at = new Date(started).toISOString()
-  const b = await branchOf($, path)
+  const b = await $.modkit.branch({ path })
   if (!b) return PASS
   if ('unreadable' in b) {
     const rel = relTo(path, b.root)
-    if (fileKind(rel) && (await claim($, keyOf(b.main ?? b.root, rel, agent)))) await logged($, path, { v: 1, kind: 'unjudged', at, session, agent, path: rel, why: b.unreadable })
+    // A file the check never judges passes by rule whatever git could read. For one it would judge,
+    // a read git failed is the check's own failure, thrown so the call is held (#4469), and a
+    // detached head is a state of the checkout, logged and passed.
+    if (!fileKind(rel)) return PASS
+    if (!b.isDetached) throw new Error(b.unreadable)
+    if (await claim($, keyOf(b.main ?? b.root, rel, agent))) await logged($, path, { v: 1, kind: 'unjudged', at, session, agent, path: rel, why: b.unreadable })
     return PASS
   }
   const rel = relTo(path, b.root)
@@ -605,7 +614,8 @@ const troubled = new Set<string>()
 
 const UNJUDGED_BUSY = 'the list of calls not judged could not be written: another write kept changing it'
 
-type Sent = { id: string; tool: string; agent: string | null; key: string; path: string; command?: string }
+// `reader` marks a command whose writes could not be read, said as that.
+type Sent = { id: string; tool: string; agent: string | null; key: string; path: string; command?: string; reader?: true }
 
 const unjudgedKey = (path: string, agent: string | null) => `${path}\n${agent ?? ''}`
 
@@ -626,7 +636,7 @@ const COMMAND_KEPT = 500
 // it failed twice, on record. A failure that cannot be counted is held as a first one.
 const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded = false): Promise<{ deny: string } | typeof PASS> => {
   const why = msg(err)
-  if (!recorded) await failed($, c.path, err, c.tool === 'Bash' ? 'shell' : 'held')
+  if (!recorded) await failed($, c.path, err, c.tool !== 'Bash' ? 'held' : c.reader ? 'shell' : 'run')
   let what = c.tool === 'Bash' ? 'Bash command' : `${c.tool} to ${c.path}`
   try {
     if (c.tool !== 'Bash') what = `${c.tool} to ${relTo(c.path, await $.session.cwd())}`
@@ -950,7 +960,7 @@ const gatePath = async ($: EngineInterface, id: string, t: Extract<ShellTarget, 
   // where the path is held anyway, as a folder or as one that cannot be named, the failure is kept
   // beside that hold, which is decided as it always was.
   if ('pass' in r) return couldNotJudge($, { id, tool: 'Bash', agent, key: unjudgedKey(t.path, agent), path: t.path }, v.threw)
-  await failed($, t.path, v.threw, 'shell')
+  await failed($, t.path, v.threw, 'run')
   return r
 }
 
@@ -1037,7 +1047,7 @@ const gateFolder = async ($: EngineInterface, id: string, word: string, paths: r
       const v = await judgeEdit($, 'Bash', id, p, agent)
       if ('held' in v) held.push(v.held)
     } catch (err) {
-      await failed($, p, err, 'shell')
+      await failed($, p, err, 'run')
       unjudged ??= { path: p, err }
     }
   }
@@ -1069,7 +1079,7 @@ const gateShell = async ($: EngineInterface, id: string, command: string, agent:
     named = read.named
     targets = shellTargets(read.writes, home)
   } catch (err) {
-    return couldNotJudge($, { id, tool: 'Bash', agent, key: await commandKey(command, agent), path: cwd, command }, err)
+    return couldNotJudge($, { id, tool: 'Bash', agent, key: await commandKey(command, agent), path: cwd, command, reader: true }, err)
   }
   for (const target of targets) {
     let t: Unread
