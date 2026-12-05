@@ -1,7 +1,7 @@
-import { describe, expect } from 'claude-code/testing'
+import { describe, expect, mock } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
 import type { Register } from 'claude-code'
-import { GOAL_MARK, GOAL_TIMEOUT_MS, goalAt, goalIn, goalReadEnd, type GoalRun } from '../hooks/goal.ts'
+import { GOAL_BUDGET_MS, GOAL_MARK, GOAL_TIMEOUT_MS, goalAt, goalIn, goalReadEnd, type GoalRun } from '../hooks/goal.ts'
 
 // The goal a session has set with Claude Code's own /goal, read from its transcript (#1242, moved
 // here from scope-modes in #1252 so the goal tracker reads it the same way). Claude Code records a
@@ -75,9 +75,9 @@ describe('the goal a session has set, read from its transcript file', () => {
   // A whole read ends with the line saying how far back it went (#4381).
   const END = goalReadEnd(1048576, 'goal')
   const runs = (answer: Awaited<ReturnType<GoalRun>> | 'throws') => {
-    const asked: { argv: string[]; timeoutMs: number }[] = []
-    const run: GoalRun = async (argv, timeoutMs) => {
-      asked.push({ argv, timeoutMs })
+    const asked: { argv: string[] }[] = []
+    const run: GoalRun = async argv => {
+      asked.push({ argv })
       if (answer === 'throws') throw new Error('perl could not be started')
       return answer
     }
@@ -89,14 +89,18 @@ describe('the goal a session has set, read from its transcript file', () => {
     expect(asked).toHaveLength(1)
     const argv = asked[0]?.argv ?? []
     expect(argv.slice(0, 3)).toEqual(['perl', '-C0', '-e'])
-    expect(argv.slice(4)).toEqual(['--', GOAL_MARK, T])
+    expect(argv.slice(4)).toEqual(['--', GOAL_MARK, T, '0', '-1', '50', String(GOAL_BUDGET_MS)])
     expect(argv[3]).toContain('sysseek')
   })
-  test('#4381 each read is bounded at 20 seconds', async () => {
-    const { asked, run } = runs({ exitCode: 0, stdout: `${END}\n`, stderr: '' })
-    await goalAt(T, run)
-    expect(GOAL_TIMEOUT_MS).toBe(20_000)
-    expect(asked.map(a => a.timeoutMs)).toEqual([20_000])
+  test('#4381 the reader stops itself inside its time budget, and the budget and the limit it is cut at are both under the 10 seconds Claude Code gives a noun', () => {
+    expect(GOAL_BUDGET_MS).toBeLessThan(GOAL_TIMEOUT_MS)
+    expect(GOAL_TIMEOUT_MS).toBeLessThan(10_000)
+  })
+  test('#4381 a read that ran out of its time budget is unreadable, saying how far it read, never no goal', async () => {
+    const { run } = runs({ exitCode: 0, stdout: `${goalReadEnd(1048576, 'time', 3145728, 4194304)}\n`, stderr: '' })
+    const g = await goalAt(T, run)
+    expect(g.state).toBe('unreadable')
+    expect((g as { why: string }).why).toContain('time')
   })
   test('a goal met without /goal clear is no goal, and says it was met (#1563)', async () => {
     const { run } = runs({ exitCode: 0, stdout: [SET('close #12'), MET('close #12'), END].join('\n'), stderr: '' })
@@ -148,12 +152,86 @@ const goalOf = async ($: { tool: { call: (e: never) => Promise<unknown> } }) => 
   const r = (await $.tool.call({ tool: 'Bash', command: `${'/Users'}/x/.claude/projects/-repo/s1.jsonl` } as never)) as { deny?: string; text?: string }
   return JSON.parse(r.deny ?? r.text ?? 'null') as unknown
 }
-test('#4381 a read slower than a few seconds but inside the 20 second limit is read', { plugins: [goalCaller] }, async ($, on) => {
-  const limits = slowedReader(on, 7_000)
+test('#4381 a read slower than a few seconds but inside the limit is read, and the limit is under the 10 seconds a noun has', { plugins: [goalCaller] }, async ($, on) => {
+  const limits = slowedReader(on, GOAL_TIMEOUT_MS - 1_000)
   expect(await goalOf($ as never)).toEqual({ state: 'set', condition: 'close #12' })
-  expect(limits).toEqual([20_000])
+  expect(limits).toEqual([GOAL_TIMEOUT_MS])
+  expect(limits.every(l => l !== undefined && l < 10_000)).toBe(true)
 })
-test('#4381 a read still running at 20 seconds is unreadable, saying so, never no goal', { plugins: [goalCaller] }, async ($, on) => {
+test('#4381 a read still running at the limit is unreadable, saying so, never no goal', { plugins: [goalCaller] }, async ($, on) => {
   slowedReader(on, 25_000)
-  expect(await goalOf($ as never)).toEqual({ state: 'unreadable', why: 'mod-kit: $.process.run: aborted: still running after 20000ms' })
+  expect(await goalOf($ as never)).toEqual({ state: 'unreadable', why: `mod-kit: $.process.run: aborted: still running after ${GOAL_TIMEOUT_MS}ms` })
+})
+
+// The cache $.modkit.goal keeps each transcript's reading in (#4381), in a world whose files are
+// held here: a transcript read once is answered again with no process started, and what is added
+// to it after is read from the kept place on, a goal ended since included.
+const filesWorld = (on: Parameters<Register>[0], files: Record<string, string>) => {
+  const runs: string[][] = []
+  const logs: string[] = []
+  mock.env(on, { HOME: '/h' })
+  mock.clock(on, { now: 0 })
+  on('ui.log', ($, e) => {
+    logs.push(String((e as { text?: string }).text ?? ''))
+    return { value: undefined } as never
+  })
+  const missing = (p: string) => ({ deny: `ENOENT: no such file or directory, '${p}'` }) as never
+  on('fs.stat', ($, e) => (files[e.path] === undefined ? missing(e.path) : ({ value: { kind: 'file', size: (files[e.path] ?? '').length, mtimeMs: 0, isLink: false, version: 1 } } as never)))
+  on('fs.read', ($, e) => {
+    const t = files[e.path]
+    if (t === undefined) return missing(e.path)
+    const piece = t.slice(e.offset ?? 0, e.length === undefined ? undefined : (e.offset ?? 0) + e.length)
+    return { value: e.as === 'bytes' ? { base64: btoa(piece) } : piece } as never
+  })
+  on('fs.write', ($, e) => {
+    files[e.path] = e.text
+    return { value: undefined } as never
+  })
+  on('fs.rename', ($, e) => {
+    const t = files[e.from]
+    if (t === undefined) return missing(e.from)
+    files[e.to] = t
+    delete files[e.from]
+    return { value: undefined } as never
+  })
+  on('fs.list', ($, e) => ({ value: Object.keys(files).filter(f => f.startsWith(`${e.path}/`)).map(f => ({ name: f.slice(e.path.length + 1), kind: 'file', size: 1, mtimeMs: 0, isLink: false })) }) as never)
+  on('fs.remove', ($, e) => {
+    delete files[e.path]
+    return { value: undefined } as never
+  })
+  // The reader as perl would answer for the transcript as it stands: its goal records and where it read to.
+  on('process.run', ($, e) => {
+    runs.push(e.argv)
+    const t = files[e.argv[6] ?? ''] ?? ''
+    const recs = t.split('\n').filter(l => l.includes(GOAL_MARK))
+    return { value: { exitCode: 0, stdout: [...recs, goalReadEnd(t.length, 'start', 0, t.length)].join('\n') + '\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  return { runs, logs }
+}
+const S1 = `${'/Users'}/x/.claude/projects/-repo/s1.jsonl`
+const filler = `${JSON.stringify({ type: 'assistant', message: { content: 'x'.repeat(200) } })}\n`
+const askOf = ($: { tool: { call: (e: never) => Promise<unknown> } }) => async () =>
+  JSON.parse(((await $.tool.call({ tool: 'Bash', command: S1 } as never)) as { deny: string }).deny) as unknown
+test('#4381 a transcript read once is answered again from what was kept, with no process started', { plugins: [goalCaller] }, async ($, on) => {
+  const files: Record<string, string> = { [S1]: `${filler.repeat(50)}${SET('close #12')}\n${filler}` }
+  const { runs, logs } = filesWorld(on, files)
+  const ask = askOf($ as never)
+  expect(await ask()).toEqual({ state: 'set', condition: 'close #12' })
+  expect(runs).toHaveLength(1)
+  expect(Object.keys(files).filter(f => f.startsWith('/h/.claude/state/mod-kit/transcripts/'))).toEqual([expect.stringMatching(/\/goal-[0-9a-f]{16}\.json$/)])
+  expect(await ask()).toEqual({ state: 'set', condition: 'close #12' })
+  expect(runs).toHaveLength(1)
+  files[S1] += `${filler}${CLEARED('close #12')}\n`
+  expect(await ask()).toEqual({ state: 'none' })
+  expect(runs).toHaveLength(1)
+  expect(logs).toEqual([])
+})
+test('#4381 a kept reading whose transcript was written anew is never used: the file is read again', { plugins: [goalCaller] }, async ($, on) => {
+  const files: Record<string, string> = { [S1]: `${filler.repeat(20)}${SET('close #12')}\n` }
+  const { runs } = filesWorld(on, files)
+  const ask = askOf($ as never)
+  expect(await ask()).toEqual({ state: 'set', condition: 'close #12' })
+  files[S1] =`${SET('ship the band')}\n${filler.repeat(40)}`
+  expect(await ask()).toEqual({ state: 'set', condition: 'ship the band' })
+  expect(runs).toHaveLength(2)
 })

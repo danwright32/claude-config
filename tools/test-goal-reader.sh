@@ -166,6 +166,160 @@ has "a goal met in more records than the reader keeps stops at what it keeps" "$
 r="$(read_goal "$W/absent.jsonl")"
 case "$r" in *got=unreadable=*absent.jsonl*) check "a transcript that is not there is unreadable, naming it" ok ;; *) check "a transcript that is not there is unreadable, naming it" "got: $r" ;; esac
 
+# The cached reader (goalCached, the one $.modkit.goal answers with): the same answers, kept per
+# transcript under a cache folder so a later read takes in only what was added. It runs with an io
+# that does what the engine's $.fs and $.process.run do, and prints one word per answer: what it
+# says, what goalIn says of the whole file, how many perl reads it started, how many bytes perl
+# read, and whether the kept entry is there and parses.
+cat > "$W/cached.ts" <<EOF
+import { spawnSync } from 'node:child_process'
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { GOAL_MARK, GOAL_TIMEOUT_MS, goalCached, goalIn } from '$DIR/../payload/mods/mod-kit/hooks/goal.ts'
+const [path, home, budget] = process.argv.slice(2) as [string, string, string | undefined]
+const word = (g: { state: string; condition?: string; met?: { condition: string }; why?: string }) =>
+  g.state === 'set' ? \`set=\${g.condition}\` : g.state === 'none' ? (g.met ? \`none-met=\${g.met.condition}\` : 'none') : \`unreadable=\${g.why}\`
+let perl = 0
+let bytes = 0
+const g = await goalCached(path, {
+  home,
+  ...(budget === undefined ? {} : { budgetMs: Number(budget) }),
+  size: async p => statSync(p).size,
+  bytes: async (p, offset, length) => {
+    const fd = openSync(p, 'r')
+    try {
+      const b = Buffer.alloc(length)
+      const n = readSync(fd, b, 0, length, offset)
+      return b.subarray(0, n).toString('base64')
+    } finally {
+      closeSync(fd)
+    }
+  },
+  text: async p => readFileSync(p, 'utf8'),
+  write: async (p, t) => {
+    mkdirSync(dirname(p), { recursive: true })
+    writeFileSync(p, t)
+  },
+  rename: async (a, b) => renameSync(a, b),
+  list: async d => readdirSync(d).map(name => ({ name, mtimeMs: statSync(\`\${d}/\${name}\`).mtimeMs })),
+  remove: async p => unlinkSync(p),
+  now: async () => Date.now(),
+  said: line => console.error(line),
+  run: async (argv: string[]) => {
+    perl += 1
+    const r = spawnSync(argv[0] as string, argv.slice(1), { maxBuffer: 2 ** 31 - 1, timeout: GOAL_TIMEOUT_MS })
+    const out = r.stdout.toString('utf8')
+    try {
+      bytes += Number((JSON.parse(out.trim().split('\n').pop() ?? '') as { goalRead: { bytes: number } }).goalRead.bytes)
+    } catch {}
+    return { exitCode: r.status ?? 1, stdout: out, stderr: r.stderr.toString('utf8') }
+  },
+})
+let whole = 'missing'
+try {
+  whole = word(goalIn(readFileSync(path, 'utf8').split('\n').filter(l => l.includes(GOAL_MARK)).join('\n')))
+} catch {}
+let entry = 'missing'
+let tmp = 0
+try {
+  const dir = \`\${home}/.claude/state/mod-kit/transcripts\`
+  const names = readdirSync(dir)
+  tmp = names.filter(n => n.endsWith('.tmp')).length
+  const kept = names.filter(n => n.endsWith('.json'))
+  entry = kept.length === 0 ? 'missing' : kept.every(n => { try { JSON.parse(readFileSync(\`\${dir}/\${n}\`, 'utf8')); return true } catch { return false } }) ? 'parses' : 'broken'
+} catch {}
+console.log(\`got=\${word(g).replace(/ /g, '_')} whole=\${whole.replace(/ /g, '_')} perl=\${perl} bytes=\${bytes} entry=\${entry} tmp=\${tmp} same=\${word(g) === whole}\`)
+EOF
+cached(){ node "$W/cached.ts" "$@" 2>/dev/null | tail -n 1; }
+H="$W/home"
+
+# 7. A transcript read once is kept: read again unchanged, or with a little added, no perl runs and
+# the answer is the whole file's, a goal set or ended after the first read included (never an old
+# goal shown as current).
+make "$W/kept.jsonl" "to:$((20 * MIB))" >/dev/null
+r="$(cached "$W/kept.jsonl" "$H")"
+has "a first cached read of a transcript with no goal is no goal" "$r" "got=none"
+has "a first cached read runs the reader once" "$r" "perl=1"
+has "a first cached read keeps an entry that parses" "$r" "entry=parses"
+r="$(cached "$W/kept.jsonl" "$H")"
+has "a second read of an unchanged transcript is answered from what was kept, with no perl" "$r" "perl=0"
+has "a second read of an unchanged transcript is still no goal" "$r" "got=none"
+node "$W/make.mjs" "$W/add.jsonl" "set:added after the first read" "fill:3000" >/dev/null
+cat "$W/add.jsonl" >> "$W/kept.jsonl"
+r="$(cached "$W/kept.jsonl" "$H")"
+has "a goal set after the transcript was kept is read" "$r" "got=set=added_after_the_first_read"
+has "a goal set after the transcript was kept is read with no perl" "$r" "perl=0"
+has "a goal set after the transcript was kept reads as the whole file does" "$r" "same=true"
+node "$W/make.mjs" "$W/add.jsonl" "cleared:added after the first read" "fill:2000" >/dev/null
+cat "$W/add.jsonl" >> "$W/kept.jsonl"
+r="$(cached "$W/kept.jsonl" "$H")"
+has "a goal ended after it was kept is no goal, never the kept one" "$r" "got=none"
+has "a goal ended after it was kept reads as the whole file does" "$r" "same=true"
+
+# 8. A kept entry that cannot be shown to match the file is never used: a transcript written anew
+# in its place, one cut shorter, or an entry that does not parse is read again from the file.
+make "$W/kept.jsonl" "set:a different file" "to:$((21 * MIB))" >/dev/null
+r="$(cached "$W/kept.jsonl" "$H")"
+has "a transcript written anew at the same path is read again, not answered from the old entry" "$r" "got=set=a_different_file"
+has "a transcript written anew at the same path runs the reader" "$r" "perl=1"
+make "$W/kept.jsonl" "cleared:a different file" "to:$((MIB))" >/dev/null
+r="$(cached "$W/kept.jsonl" "$H")"
+has "a transcript cut shorter than what was kept is read again" "$r" "got=none"
+has "a transcript cut shorter reads as the whole file does" "$r" "same=true"
+for f in "$H"/.claude/state/mod-kit/transcripts/*.json; do printf '{"v":1,"kind":"goal","pa' > "$f"; done
+r="$(cached "$W/kept.jsonl" "$H")"
+has "a kept entry that does not parse is read again from the file" "$r" "perl=1"
+has "a kept entry that does not parse is written anew" "$r" "entry=parses"
+has "a kept entry that does not parse still gives the whole file's answer" "$r" "same=true"
+
+# 9. Half a record at the end (Claude Code still writing it) is not taken in until its line ends.
+make "$W/half.jsonl" "fill:5000" >/dev/null
+r="$(cached "$W/half.jsonl" "$H")"
+node "$W/make.mjs" "$W/add.jsonl" "set:written in two parts" >/dev/null
+head -c 100 "$W/add.jsonl" >> "$W/half.jsonl"
+r="$(cached "$W/half.jsonl" "$H")"
+has "half a goal record at the end is not yet a goal" "$r" "got=none"
+tail -c +101 "$W/add.jsonl" >> "$W/half.jsonl"
+r="$(cached "$W/half.jsonl" "$H")"
+has "the goal record is read once its line ends" "$r" "got=set=written_in_two_parts"
+has "the goal record written in two parts is read with no perl" "$r" "perl=0"
+
+# 10. More than the engine reads at once added since the last read: perl reads only what was added.
+make "$W/grown.jsonl" "to:$((10 * MIB))" >/dev/null
+r="$(cached "$W/grown.jsonl" "$H")"
+node "$W/make.mjs" "$W/add.jsonl" "set:in a large addition" "fill:$((6 * MIB))" >/dev/null
+cat "$W/add.jsonl" >> "$W/grown.jsonl"
+r="$(cached "$W/grown.jsonl" "$H")"
+has "a goal in a large addition is read" "$r" "got=set=in_a_large_addition"
+under "a large addition is read by perl from where the last read ended" "$r" $((8 * MIB))
+has "a large addition reads as the whole file does" "$r" "same=true"
+
+# 11. A read that runs out of time keeps how far it got and says the transcript could not be read
+# yet, never no goal; each read after goes on from there until the answer is the whole file's.
+make "$W/slow.jsonl" "set:at the very start" "to:$((12 * MIB))" >/dev/null
+r="$(cached "$W/slow.jsonl" "$H" 0)"
+case "$r" in *got=unreadable=*) check "a read out of time is unreadable, never no goal" ok ;; *) check "a read out of time is unreadable, never no goal" "got: $r" ;; esac
+n=1
+while [ "$n" -lt 30 ]; do
+  case "$r" in *got=unreadable=*) ;; *) break ;; esac
+  r="$(cached "$W/slow.jsonl" "$H" 0)"
+  n=$((n + 1))
+done
+has "reads out of time go on from where the last stopped until the goal is read" "$r" "got=set=at_the_very_start"
+has "the goal read over several reads out of time reads as the whole file does" "$r" "same=true"
+if [ "$n" -ge 5 ] && [ "$n" -le 14 ]; then check "reads out of time each take in more of the file (12 reads of 1 MB, not starting over)" ok; else check "reads out of time each take in more of the file" "took $n reads"; fi
+
+# 12. Readers at once (sessions and agents asking together) leave one entry that parses, no half
+# written file, and each answers with the whole file's goal.
+make "$W/shared.jsonl" "set:read by many at once" "to:$((6 * MIB))" >/dev/null
+for i in 1 2 3 4 5 6; do cached "$W/shared.jsonl" "$H" > "$W/at-once.$i" & done
+wait
+for i in 1 2 3 4 5 6; do has "reader $i of 6 at once gives the whole file's goal" "$(cat "$W/at-once.$i")" "got=set=read_by_many_at_once"; done
+r="$(cached "$W/shared.jsonl" "$H")"
+has "after readers at once the entry parses" "$r" "entry=parses"
+has "after readers at once no half written file is left" "$r" "tmp=0"
+has "after readers at once the next read is answered from the entry" "$r" "perl=0"
+
 echo "goal reader: $pass passed, $fail failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

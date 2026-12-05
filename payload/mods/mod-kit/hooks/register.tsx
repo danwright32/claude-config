@@ -7,7 +7,7 @@ import { commands, git, pipeline } from './commands.ts'
 import { dependsOn, holdRefusal, holdsOf, judgeProviders, newestFile, reloadedUnder, withHold, withoutHold } from './dependents.ts'
 import type { Hold } from './dependents.ts'
 import { ghArgs, mergeHelperArgs } from './gh.ts'
-import { goalAt } from './goal.ts'
+import { GOAL_TIMEOUT_MS, goalCached } from './goal.ts'
 import { sendTwice } from './send.ts'
 import { ghRepo, githubRepo, linkRepo, repoName } from './repo.ts'
 import { branchAt } from './branch.ts'
@@ -340,8 +340,23 @@ export const register: Register = (on, options) => {
       git: async ({ words, env }) => git(words, env),
       gh: async ({ words }) => ghArgs(words),
       mergeHelper: async command => mergeHelperArgs(command),
-      // The one reader of a transcript's /goal (#1252), each read bounded at the limit goalAt names.
-      goal: async ({ transcript }) => goalAt(transcript, (argv, timeoutMs) => built.process.run(argv, { timeoutMs })),
+      // The one reader of a transcript's /goal (#1252), answering from what it kept of the transcript
+      // (#4381), its one process cut under the 10 s Claude Code gives this call.
+      goal: async ({ transcript }) =>
+        goalCached(transcript, {
+          // Without a home folder nothing is kept, and the transcript is read whole.
+          home: await built.env.get('HOME').catch(() => undefined),
+          size: async path => (await built.fs.stat(path)).size,
+          bytes: async (path, offset, length) => (await built.fs.read(path, { as: 'bytes', offset, length })).base64,
+          text: path => built.fs.read(path),
+          write: (path, text) => built.fs.write(path, text),
+          rename: (from, to) => built.fs.rename(from, to),
+          list: async dir => (await built.fs.list(dir)).map(e => ({ name: e.name, mtimeMs: e.mtimeMs })),
+          remove: path => built.fs.remove(path),
+          now: () => built.clock.now(),
+          said: line => void built.ui.log(line, { to: 'debug' }),
+          run: argv => built.process.run(argv, { timeoutMs: GOAL_TIMEOUT_MS }),
+        }),
       // Each command with the folder it runs in where the caller says where the call starts (#2000),
       // and the commands that only set a value where the caller asks for them (#3093), and what a
       // variable the call itself sets holds where the caller asks to follow one (#3398).
