@@ -82,7 +82,7 @@ H="$WORK/h3"; home "$H" 1.5.12 "$URL"; enabled "$H" true
 userjson "$H" "\"monitor\": {\"type\": \"http\", \"url\": \"$URL\"}"
 sec="$(section "$(status "$H")")"
 said "an entry at its address with no alwaysLoad still loads in full" "$sec" "load in full"
-said "and the fix replaces that entry by name" "$sec" "claude mcp remove --scope user monitor"
+said "and the fix replaces that entry by name, as one command that can be pasted and run" "$sec" "run: claude mcp remove --scope user monitor && claude mcp add-json --scope user monitor '{"
 userjson "$H" "\"monitor\": {\"type\": \"http\", \"url\": \"$URL\", \"alwaysLoad\": true}"
 said "and so does one with alwaysLoad true" "$(section "$(status "$H")")" "load in full"
 
@@ -125,6 +125,16 @@ said "a ~/.claude.json that is not valid JSON is named as not known" "$(section 
 userjson "$H" ""
 printf 'not json' > "$H/plugins/cache/some-market/$NAME/1.5.12/.mcp.json"
 said "a plugin .mcp.json that cannot be read is named as not known" "$(section "$(status "$H")")" "not known"
+H="$WORK/h10"; home "$H" 1.5.12 "$URL"; enabled "$H" true; userjson "$H" ""
+printf '{"hooks": {}, "enabledPlugins": ' > "$H/settings.json"
+said "a settings.json that is not valid JSON is named as not known, never taken as the plugin being off" "$(section "$(status "$H")")" "could not be read as JSON"
+enabled "$H" true
+printf '{"version": 2, "plugins": ' > "$H/plugins/installed_plugins.json"
+said "an install record that is not valid JSON is named as not known, never taken as no plugin" "$(section "$(status "$H")")" "could not be read as JSON"
+printf '{"version": 2, "plugins": {"%s": [{"scope": "user", "version": "1.5.12"}]}}\n' "$ID" > "$H/plugins/installed_plugins.json"
+sec="$(section "$(status "$H")")"
+said "an install record naming no folder for the plugin says so" "$sec" "names no folder"
+case "$sec" in *"/.mcp.json"*) check "and names no file it never looked at" "$sec" ;; *) check "and names no file it never looked at" ok ;; esac
 
 # ---- 8. it reads only ----
 H="$WORK/h2"; userjson "$H" ""
