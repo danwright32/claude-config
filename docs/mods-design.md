@@ -8668,9 +8668,10 @@ measured and set by #4186.
   throws `TooOld` on an older release, before the store is asked. `failed` says that one failure
   once a session: a line through `$.ui.log` saying this Claude Code is too old for the guard to
   judge changes, the release it is and the release the guard needs, with one `errors.jsonl` line
-  and one `too-old` event. A claim, cover or exempt call that meets it first is refused with
-  that whole line. Each such call after the telling is refused in a few words that point back to
-  it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
+  and one `too-old` event. A claim, cover or exempt call, a dispatch, or a builder agent's claim
+  that meets it first is refused with that whole line, through `unkept`, which leaves off the
+  advice to send the call again that the guard's other failures carry (#4345). Each such call
+  after the telling is refused in a few words that point back to it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
   is kept by its id in `$.state` (`tooOldTold`), written at the version read, so a new session
   is told again; where that state cannot be read or written the line is said again. A release
   that cannot be read is let through to the store, and a store that then gives no version is
