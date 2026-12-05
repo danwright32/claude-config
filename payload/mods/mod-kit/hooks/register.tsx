@@ -340,9 +340,8 @@ export const register: Register = (on, options) => {
       git: async ({ words, env }) => git(words, env),
       gh: async ({ words }) => ghArgs(words),
       mergeHelper: async command => mergeHelperArgs(command),
-      // The one reader of a transcript's /goal (#1252), each read bounded at 5 seconds (chosen, not
-      // measured: a grep of one file).
-      goal: async ({ transcript }) => goalAt(transcript, argv => built.process.run(argv, { timeoutMs: 5_000 })),
+      // The one reader of a transcript's /goal (#1252), each read bounded at the limit goalAt names.
+      goal: async ({ transcript }) => goalAt(transcript, (argv, timeoutMs) => built.process.run(argv, { timeoutMs })),
       // Each command with the folder it runs in where the caller says where the call starts (#2000),
       // and the commands that only set a value where the caller asks for them (#3093), and what a
       // variable the call itself sets holds where the caller asks to follow one (#3398).
