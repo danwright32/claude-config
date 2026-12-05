@@ -29,8 +29,8 @@ const under = <T>(map: Record<string, T>, dir: string): T | null => {
   return null
 }
 // Folders the disk shows are in no checkout at all (#4382): the home folder is one, where a session
-// started for a read only job stands. /Users/x/odd is a checkout whose remotes name no one
-// repository. A folder on no list here is one the walk could not answer for.
+// started for a read only job stands. The one entry that is true is a checkout whose remotes name
+// no one repository. A folder on no list here is one the walk could not answer for.
 const BARE: Record<string, boolean> = { '/nowhere': false, '/tmp': false, [`${'/Users'}/x/nowhere`]: false, [`${'/Users'}/x/odd`]: true }
 const look: Look = {
   repoOf: async dir => under(REPOS, dir),
