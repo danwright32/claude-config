@@ -815,6 +815,26 @@ test('R13: a merge is held, never let through, when the question its result owes
   expect(w.reached.filter(t => t === 'Bash')).toEqual([])
 })
 
+test('R13: a merge stays held when the offer of a short result no longer reads, and a question owed again then names the job by its branch and project and opens with the day its result was recorded', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  await result($, FORTY)
+  ;(w.store['offer:o1'] as Record<string, unknown>).v = 9
+  // The question as it was owed still stands, and holds.
+  expect((await merge($, w)).deny).toContain(`Its result came in short of what was promised and Dan has not answered. ${NEEDS}`)
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  // Lost as well, it is owed again from what the result itself holds.
+  delete w.store['owed:t1']
+  expect((await merge($, w)).deny).toContain(`Its result came in short of what was promised and Dan has not answered. ${NEEDS}`)
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  const again = w.kept('owed:')
+  expect(again).toHaveLength(1)
+  const parts = (again[0] as { parts: { about: { what: string }; facts: string[] } }).parts
+  expect(parts.about.what).toBe(`The bigger version for ${SHOWN} is not live yet and short of its promise`)
+  expect(parts.facts[0]).toBe('Its result was recorded on 2026-12-02.')
+})
+
 test('a merge for a job with no bigger pick makes no lookup before it runs and is never held', KIT, async ($, on) => {
   const w = await app($, on)
   w.tctl.prs['34'] = DELETES
