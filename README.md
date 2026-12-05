@@ -8484,6 +8484,19 @@ line he approved passes, and says so when the record could not take one (below).
   Since #3472 the database call library loads for every commit again, because the command is read
   a second time whatever it holds (below): 60 runs a side taken turn about on 2026-11-26, at a load
   average of 35 to 36, gave a median of 127.5 ms before and 139.8 after, least 101.3 and 118.6.
+- What a call naming no database tool costs (#4362), measured on the personal MacBook on 2026-12-05,
+  40 runs each of the hook from main and from #4362 taken turn about at a load average of 138 to
+  143. A read only `gh api` call holding no screen word leaves at the screen: median 14.2 ms before
+  and 12.9 after, least 8.9 and 7.8. The same call with a screen word only in its description: 84.2
+  and 69.8. A `git log` with the word commits only in its description: 68.9 and 55.8. Cut: the
+  subshell that finds the hook's own folder runs below the screen, and `lib/push-scope.sh` loads
+  only for a payload holding a lone surrogate escape, the one thing its cleaning changes (7.4 ms a
+  load, at a load average of 33 to 37). Left alone, the largest: python3 still starts for every call
+  the screen sends on (22 ms with its imports, 34 with `lib/db-write-calls.py`), because a second
+  reading in bash that left before it would pass calls the hook asks about today wherever python3
+  fails or that library does not load. None of this accounts for a time out: the limit is 10 s, the
+  slowest of those 40 runs on the `gh api` call took 27.3 ms, and 14 of the 18 time outs of this
+  hook recorded on that Mac by 2026-12-05 were on calls that leave at the screen.
 
 What it refuses (`deny`), the one thing, since #3472: a Bash command holding a line the shared
 reader (`lib/shell-words.py`) names as one it cannot vouch for. The reader takes a `#` for a comment
