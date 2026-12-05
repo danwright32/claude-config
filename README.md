@@ -10948,13 +10948,18 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
 - **The context line** (`CONTEXT_LINE_TOKENS`, 330,000 tokens of work, Dan, 2026-11-05). Work is a
   request's context minus the floor, the fixed load the session started with: the context of the
   session's first request, or of the first request after its latest compaction. A builder (any
-  subagent) or an orchestrator (a main session that has dispatched an agent or set a /goal) whose
-  last request carried more work than that is told to write down what it has decided and then restart or compact. A builder writes
+  subagent) or a main session whose last request carried more work than that is told to write
+  down what it has decided and then restart or compact. Every main session is told (claude-config#4414,
+  Dan 2026-12-04, "Tell every main session"), except a headless run (`claude -p`, an SDK run, read
+  from the `entrypoint` every assistant line of its transcript carries) that sent no agent and set
+  no goal, which stays silent as before. A builder writes
   `handoff.md` in the working folder its brief names and hands back, unless only the push and the report are
-  left, and the orchestrator gives the rest to a fresh agent that starts from the note. An
-  orchestrator puts each decision that belongs to an issue on that issue as a comment and the rest
+  left, and the orchestrator gives the rest to a fresh agent that starts from the note. A main
+  session puts each decision that belongs to an issue on that issue as a comment and the rest
   in `handoff.md` in its notes folder (below), named in full in the notice, then tells Dan, who sees the notice too, so he can type /compact or start a
-  fresh session.
+  fresh session. An orchestrator (a main session that has dispatched an agent or set a /goal) then
+  queues a compact with `mcp__status-bar__queue_compact`, which Dan can cancel; any other main
+  session is told to leave compacting to Dan and never compacts itself.
 - **The notes folder** (claude-config#2490). The scratchpad Claude Code gives a session is under
   `/private/tmp`, which macOS empties on every restart; on 2026-11-09 a restart of the work
   MacBook took a session's `handoff.md`, a guide and a background agent's working tree with it.
