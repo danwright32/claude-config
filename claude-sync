@@ -265,6 +265,10 @@ MY_PUSH_FILE="$SYNC_REPO/.my-push"   # the head this Mac last sent, and what bec
 RESURRECTED_REPORTED_FILE="$SYNC_REPO/.resurrected-reported"   # leftovers already reported once (#331)
 UNLOADABLE_NOTIFIED_FILE="$SYNC_REPO/.unloadable-notified"   # skills entries the cannot load notice already named (#968)
 HOOK_TESTS_FILE="$SYNC_REPO/.hook-tests"
+# Where the receive's runner keeps each suite's result the moment it ends (claude-config#4432), so a
+# run stopped at its deadline still says what every finished suite said and how long it took. The
+# runner writes it and empties it; this file only reads it, into the record above.
+HOOK_TESTS_RESULTS_DIR="$SYNC_REPO/.hook-tests-suites"
 # Every write of that record is made under this lock, since a receive that could not read the rerun's
 # claim may give the record up while the claim's holder writes its verdict (claude-config#3601). Named
 # under the claim's own ignore pattern.
@@ -11422,8 +11426,18 @@ record_hook_suite_result(){   # $1 = outcome  $2 = exit status  $3 = a file of o
   if tmp="$(scratch_file)"; then
     printf 'outcome=%s\tat=%s\texit=%s\tran=%s\tnotrun=%s\tseconds=%s\tnotrun_names=%s%s\n' \
       "$1" "$now" "$2" "${4:-?}" "${5:-?}" "${6:-?}" "${7:-?}" "$chain" > "$tmp"
-    # Capped: the point is the reason, not a transcript, and this file is read by a person.
-    [ -n "${3:-}" ] && [ -f "$3" ] && tail -50 "$3" >> "$tmp"
+    # Every suite the run found, what each said and its seconds (claude-config#4432), set by
+    # hook_suite_verdict from the results the runner kept, before any of the runner's own output, so
+    # nothing it prints can push a suite out of the record.
+    [ -z "${HOOK_SUITE_TABLE:-}" ] || printf '%s\n' "$HOOK_SUITE_TABLE" >> "$tmp"
+    # Capped: the point is the reason, not a transcript, and this file is read by a person. A run
+    # stopped at its deadline keeps only the runner's own lines: each lane killed there makes bash
+    # print a notice quoting the whole lane, about 25 lines of the runner's source, and two of them
+    # filled all 50 lines (#4432). What the suites said is in the lines above and in the results.
+    if [ -n "${3:-}" ] && [ -f "$3" ]; then
+      if [ "$1" = incomplete ]; then { grep -E '^run-all-tests( progress)?: ' "$3" 2>/dev/null || true; } | tail -20 >> "$tmp"
+      else tail -50 "$3" >> "$tmp"; fi
+    fi
     if mv "$tmp" "$HOOK_TESTS_FILE" 2>/dev/null; then
       case "$chain" in *"gave_up="*) HOOK_SUITE_WROTE_GIVE_UP=1 ;; esac
     else
@@ -11433,6 +11447,42 @@ record_hook_suite_result(){   # $1 = outcome  $2 = exit status  $3 = a file of o
   [ "$locked" -ne 0 ] || hook_record_unlock
   return 0
 }
+# One line per suite the runner found, from the results it kept as each ended (claude-config#4432):
+# "suite<TAB><name><TAB><what it said><TAB><seconds>s". What it said is the runner's verdict where
+# its report reached that suite (ok, FAIL, NOT RUN, UNMEASURED), its exit status where the run was
+# stopped before the report, and "did not finish" where there is no result, with "-" for seconds.
+# Nothing at all when the runner kept no list, so no line claims a suite the run never named.
+hook_suite_results_table(){   # $1 = the runner's output -> the lines, or nothing
+  local list="$HOOK_TESTS_RESULTS_DIR/suites"
+  [ -f "$list" ] || return 0
+  awk -F '\t' -v dir="$HOOK_TESTS_RESULTS_DIR" '
+    FILENAME == ARGV[1] {
+      if (match($0, /^  (ok|FAIL|NOT RUN|UNMEASURED) +[^ ]+/)) {
+        line = substr($0, 3, RLENGTH - 2)
+        verdict = line; sub(/ +[^ ]+$/, "", verdict)
+        name = line; sub(/^.* /, "", name)
+        said[name] = verdict
+      }
+      next
+    }
+    NF >= 2 {
+      rc = ""; sec = ""
+      f = dir "/" $1 ".rc"
+      if ((getline rc < f) > 0) {
+        close(f)
+        f = dir "/" $1 ".sec"
+        if ((getline sec < f) <= 0 || sec !~ /^[0-9]+$/) sec = "-"; else sec = sec "s"
+        close(f)
+        v = ($2 in said) ? said[$2] : "exited " rc
+        printf "suite\t%s\t%s\t%s\n", $2, v, sec
+      } else {
+        close(f)
+        printf "suite\t%s\tdid not finish\t-\n", $2
+      }
+    }
+  ' "${1:-/dev/null}" "$list" 2>/dev/null || true
+}
+
 # The lock every write of the record is made under (HOOK_RECORD_LOCK), held only for the moment a
 # write takes. 0 held, 1 not taken in the whole wait, 2 it could not be written, as lib/pid-lock.sh
 # answers. Only a claude-sync run takes it, so its holder is read as the rerun claim's is: one that
@@ -12172,6 +12222,7 @@ hook_suite_landed(){
 
 hook_suite_verdict(){   # prints the clause to fold into the closing line, or nothing at all
   local runner out pid started dl_started now limit rc=0 killed=0 ran='?' notrun='?' took='?' nrnames='?' suite_notes=''
+  local begun_file="" begun_at="" HOOK_SUITE_TABLE=""
   [ "${SYNC_NO_HOOK_TESTS:-0}" = "1" ] && return 0
   # Normally this runs only when an apply actually wrote a hook, which is the right trigger for a
   # receive. It is also the ONLY writer of the record, so a Mac that FIXED a failure without a hook
@@ -12212,10 +12263,11 @@ hook_suite_verdict(){   # prints the clause to fold into the closing line, or no
     printf ', and the hook suite could NOT be run here: no scratch file could be made to hold its output'
     return 0
   }
-  # A wait with no deadline cannot fail, it can only hang, and this one holds the sync lock while
-  # it does (L110). Generous rather than tight: the real suite was measured between 220 and 400
-  # seconds on this hardware, and a deadline that fires on a loaded Mac would report a stopped run
-  # as an unverified one on exactly the days everything is busy.
+  # A wait with no deadline cannot fail, it can only hang (L110). It does not hold the sync lock:
+  # flush_pending_report runs this verdict after report_when_lock_released has let the lock go, so
+  # what a longer run holds is this Mac's full suite slot. Generous rather than tight, and counted
+  # from when the runner holds that slot (claude-config#4432), because a deadline that fires on a
+  # loaded Mac reports a stopped run as an unverified one on exactly the days everything is busy.
   limit="${SYNC_HOOK_TESTS_TIMEOUT:-1800}"
   case "$limit" in ''|*[!0-9]*) limit=1800 ;; esac
   # How long the runner may queue for this Mac's one full suite slot (claude-config#2758). The run
@@ -12225,14 +12277,16 @@ hook_suite_verdict(){   # prints the clause to fold into the closing line, or no
   # slot a builder held could spend the whole deadline in the queue, run nothing, and be stopped as
   # a suite "still running": 17 of 34 pulls landing hooks in one session on 2026-11-10 and 11.
   #
-  # So the wait gets its own bound, inside the deadline: half of it, which leaves the suite the
-  # other half (the deployed suite's longest single suite measured 365 seconds on 2026-11-11, and
-  # it no longer competes with other full runs once it holds the slot). Waiting the whole bound,
-  # the runner refuses with exit 75 and runs nothing, which is said and recorded as exactly that
-  # and owed to the next pull (hook_suite_owed_by_slot_wait). Always handed down, so a value left
-  # in the shell that started this cannot stretch the wait past the deadline again. The lever NOT
-  # pulled: starting the deadline only once the slot is taken, which needs the runner to say when
-  # that happens and would let one pull run for the wait and the whole deadline on top (L308).
+  # So the wait gets its own bound: half the deadline. Waiting the whole bound, the runner refuses
+  # with exit 75 and runs nothing, which is said and recorded as exactly that and owed to the next
+  # pull (hook_suite_owed_by_slot_wait). Always handed down, so a value left in the shell that
+  # started this cannot stretch the wait without end.
+  #
+  # The deadline itself starts once the runner holds the slot, which it says by writing
+  # HOOK_TESTS_BEGUN_FILE (claude-config#4432), so the slot's queue never comes out of the suite's
+  # own time (DESIGN.md has the measured run times). One pull may take the wait and the whole
+  # deadline on top, which holds the slot and no lock. Until the runner says it began, the deadline
+  # counts from the start, so a runner that never says so (an older one, a stand in) is bounded.
   local slot_wait="" slot_said=""
   if [ "$limit" -gt 0 ]; then
     slot_wait=$(( limit / 2 ))
@@ -12264,8 +12318,12 @@ hook_suite_verdict(){   # prints the clause to fold into the closing line, or no
   # before it. `started` stays real, because the duration recorded below is a fact about this Mac,
   # never about a test's clock.
   dl_started="$(suite_clock_now)" || suite_clock_stop_run
+  # Beside this run's own scratch output, so it is new for every run and goes with that output.
+  begun_file="$out.begun"
+  rm -f "$begun_file" 2>/dev/null
   env ${SUITE_ENV_STRIP[@]+"${SUITE_ENV_STRIP[@]}"} \
     ${slot_wait:+HOOK_TESTS_SLOT_WAIT="$slot_wait"} \
+    HOOK_TESTS_RESULTS="$HOOK_TESTS_RESULTS_DIR" HOOK_TESTS_BEGUN_FILE="$begun_file" \
     SYNC_NO_HOOK_TESTS=1 RUN_ALL_TESTS_CHECKOUT="$SYNC_REPO" bash "$runner" > "$out" 2>&1 &
   pid=$!
   started="$(date +%s)"
@@ -12273,12 +12331,19 @@ hook_suite_verdict(){   # prints the clause to fold into the closing line, or no
     # Against the clock, never by adding up the sleeps below: a timer built from its own sleeps
     # measures iterations rather than elapsed time (L226).
     now="$(suite_clock_now)" || suite_clock_stop_run "$pid"
-    if [ "$limit" -gt 0 ] && [ "$(( now - dl_started ))" -ge "$limit" ]; then
+    [ -n "$begun_at" ] || [ ! -e "$begun_file" ] || begun_at="$now"
+    if [ "$limit" -gt 0 ] && [ "$(( now - ${begun_at:-$dl_started} ))" -ge "$limit" ]; then
       killed=1
       break
     fi
     sleep "$SYNC_POLL_INTERVAL"
   done
+  # What every suite said, from the results the runner kept as each ended, for the record. Only
+  # when the runner says it began this run's results: a run that never began (a slot wait, a stand
+  # in), or whose folder could not be emptied, kept nothing of its own there, and the folder would
+  # describe an earlier run.
+  if grep -qx 'results=kept' "$begun_file" 2>/dev/null; then HOOK_SUITE_TABLE="$(hook_suite_results_table "$out")"; fi
+  rm -f "$begun_file" 2>/dev/null
   # THE MOMENT THE END WAS NOTICED, for the suite's #205 check only (claude-config#1084). Timing the
   # whole pull measured the pull's own work as well, which a loaded runner inflates by hundreds of
   # milliseconds against a claim of two hundred, so the check flaked on CI (L290, L293). Marked with a
@@ -12312,7 +12377,9 @@ hook_suite_verdict(){   # prints the clause to fold into the closing line, or no
     # sends the reader to look for a hang (L11).
     local slot_took
     slot_took="$(sed -n "s/^run-all-tests: took this Mac's full suite slot after waiting \(.*\)\.\$/\1/p" "$out" 2>/dev/null | tail -1)"
-    if [ -n "$slot_took" ]; then
+    if [ -n "$slot_took" ] && [ -n "$begun_at" ]; then
+      printf ', and the hook suite could NOT be completed here: it was still running after %ss, counted from when it took this Mac'"'"'s full suite slot, and was stopped, having waited %s for that slot before it began, so nothing that just landed has been verified' "$limit" "$slot_took"
+    elif [ -n "$slot_took" ]; then
       printf ', and the hook suite could NOT be completed here: it was still running after %ss and was stopped, having waited %s of that for this Mac'"'"'s full suite slot before it began, so nothing that just landed has been verified' "$limit" "$slot_took"
     elif grep -q "^run-all-tests: waiting for this Mac's full suite slot" "$out" 2>/dev/null; then
       printf ', and the hook suite could NOT be run here: it was still waiting for this Mac'"'"'s full suite slot after %ss and was stopped, so it ran nothing and nothing that just landed has been verified' "$limit"
