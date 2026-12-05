@@ -89,7 +89,7 @@ describe('the goal a session has set, read from its transcript file', () => {
     expect(asked).toHaveLength(1)
     const argv = asked[0]?.argv ?? []
     expect(argv.slice(0, 3)).toEqual(['perl', '-C0', '-e'])
-    expect(argv.slice(4)).toEqual(['--', GOAL_MARK, T, '0', '-1', '50', String(GOAL_BUDGET_MS)])
+    expect(argv.slice(4)).toEqual(['--', GOAL_MARK, T, '50', String(GOAL_BUDGET_MS), '-1', '', '', '0', '-1'])
     expect(argv[3]).toContain('sysseek')
   })
   test('#4381 the reader stops itself inside its time budget, and the budget and the limit it is cut at are both under the 10 seconds Claude Code gives a noun', () => {
@@ -163,48 +163,61 @@ test('#4381 a read still running at the limit is unreadable, saying so, never no
   expect(await goalOf($ as never)).toEqual({ state: 'unreadable', why: `mod-kit: $.process.run: aborted: still running after ${GOAL_TIMEOUT_MS}ms` })
 })
 
+
 // The cache $.modkit.goal keeps each transcript's reading in (#4381), in a world whose files are
-// held here: a transcript read once is answered again with no process started, and what is added
-// to it after is read from the kept place on, a goal ended since included.
+// held here (one character a byte): a transcript unchanged since it was read is answered with no
+// process started, and what is added to it after is read by one process from the kept point on, a
+// goal ended since included.
+const marksOf = (t: string, at: number) => ({ head: btoa(t.slice(0, Math.min(512, at))), near: btoa(t.slice(Math.max(0, at - 1024), at)) })
+// The reader as perl answers for the transcript as it stands, given its arguments: the check of the
+// kept point, then each part's goal records and where it read to, then the marks at the first part's end.
+const readerAnswer = (t: string, argv: readonly string[]) => {
+  const khi = Number(argv[9])
+  let parts = argv.slice(12).map(Number)
+  const out: string[] = []
+  const was = marksOf(t, khi)
+  if (khi >= 0 && (khi > t.length || was.head !== argv[10] || was.near !== argv[11])) {
+    out.push(JSON.stringify({ goalStale: true }))
+    parts = [0, -1]
+  }
+  let first = -1
+  for (let i = 0; i < parts.length; i += 2) {
+    const from = parts[i] ?? 0
+    const to = parts[i + 1] ?? -1
+    const hi = to < 0 ? Math.max(from, t.lastIndexOf('\n') + 1) : to
+    if (first < 0) first = hi
+    out.push(...t.slice(from, hi).split('\n').filter(l => l.includes(GOAL_MARK)))
+    out.push(JSON.stringify({ goalPart: { bytes: hi - from, stop: 'start', lo: from, hi } }))
+  }
+  out.push(JSON.stringify({ goalMarks: { at: first, ...marksOf(t, first) } }), JSON.stringify({ goalRead: { bytes: 0 } }))
+  return `${out.join('\n')}\n`
+}
 const filesWorld = (on: Parameters<Register>[0], files: Record<string, string>) => {
   const runs: string[][] = []
   const logs: string[] = []
   mock.env(on, { HOME: '/h' })
-  mock.clock(on, { now: 0 })
   on('ui.log', ($, e) => {
     logs.push(String((e as { text?: string }).text ?? ''))
     return { value: undefined } as never
   })
   const missing = (p: string) => ({ deny: `ENOENT: no such file or directory, '${p}'` }) as never
-  on('fs.stat', ($, e) => (files[e.path] === undefined ? missing(e.path) : ({ value: { kind: 'file', size: (files[e.path] ?? '').length, mtimeMs: 0, isLink: false, version: 1 } } as never)))
+  // Every change in these tests changes a file's length, which stands in for its modification time.
+  on('fs.stat', ($, e) => {
+    const t = files[e.path]
+    return t === undefined ? missing(e.path) : ({ value: { kind: 'file', size: t.length, mtimeMs: t.length, isLink: false } } as never)
+  })
   on('fs.read', ($, e) => {
     const t = files[e.path]
-    if (t === undefined) return missing(e.path)
-    const piece = t.slice(e.offset ?? 0, e.length === undefined ? undefined : (e.offset ?? 0) + e.length)
-    return { value: e.as === 'bytes' ? { base64: btoa(piece) } : piece } as never
+    return t === undefined ? missing(e.path) : ({ value: t } as never)
   })
   on('fs.write', ($, e) => {
     files[e.path] = e.text
     return { value: undefined } as never
   })
-  on('fs.rename', ($, e) => {
-    const t = files[e.from]
-    if (t === undefined) return missing(e.from)
-    files[e.to] = t
-    delete files[e.from]
-    return { value: undefined } as never
-  })
-  on('fs.list', ($, e) => ({ value: Object.keys(files).filter(f => f.startsWith(`${e.path}/`)).map(f => ({ name: f.slice(e.path.length + 1), kind: 'file', size: 1, mtimeMs: 0, isLink: false })) }) as never)
-  on('fs.remove', ($, e) => {
-    delete files[e.path]
-    return { value: undefined } as never
-  })
-  // The reader as perl would answer for the transcript as it stands: its goal records and where it read to.
   on('process.run', ($, e) => {
-    runs.push(e.argv)
-    const t = files[e.argv[6] ?? ''] ?? ''
-    const recs = t.split('\n').filter(l => l.includes(GOAL_MARK))
-    return { value: { exitCode: 0, stdout: [...recs, goalReadEnd(t.length, 'start', 0, t.length)].join('\n') + '\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+    runs.push([...e.argv])
+    const out = readerAnswer(files[e.argv[6] ?? ''] ?? '', e.argv)
+    return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
   return { runs, logs }
 }
@@ -212,18 +225,20 @@ const S1 = `${'/Users'}/x/.claude/projects/-repo/s1.jsonl`
 const filler = `${JSON.stringify({ type: 'assistant', message: { content: 'x'.repeat(200) } })}\n`
 const askOf = ($: { tool: { call: (e: never) => Promise<unknown> } }) => async () =>
   JSON.parse(((await $.tool.call({ tool: 'Bash', command: S1 } as never)) as { deny: string }).deny) as unknown
-test('#4381 a transcript read once is answered again from what was kept, with no process started', { plugins: [goalCaller] }, async ($, on) => {
-  const files: Record<string, string> = { [S1]: `${filler.repeat(50)}${SET('close #12')}\n${filler}` }
+test('#4381 a transcript read once is answered again from what was kept: with no process while unchanged, and from the kept point once added to', { plugins: [goalCaller] }, async ($, on) => {
+  const first = `${filler.repeat(50)}${SET('close #12')}\n${filler}`
+  const files: Record<string, string> = { [S1]: first }
   const { runs, logs } = filesWorld(on, files)
   const ask = askOf($ as never)
   expect(await ask()).toEqual({ state: 'set', condition: 'close #12' })
   expect(runs).toHaveLength(1)
-  expect(Object.keys(files).filter(f => f.startsWith('/h/.claude/state/mod-kit/transcripts/'))).toEqual([expect.stringMatching(/\/goal-[0-9a-f]{16}\.json$/)])
+  expect(Object.keys(files).filter(f => f.startsWith('/h/.claude/state/mod-kit/transcripts/'))).toEqual([expect.stringMatching(/\/goal-[0-9]{4}\.json$/)])
   expect(await ask()).toEqual({ state: 'set', condition: 'close #12' })
   expect(runs).toHaveLength(1)
   files[S1] += `${filler}${CLEARED('close #12')}\n`
   expect(await ask()).toEqual({ state: 'none' })
-  expect(runs).toHaveLength(1)
+  expect(runs).toHaveLength(2)
+  expect(runs[1]?.slice(12)).toEqual([String(first.length), '-1'])
   expect(logs).toEqual([])
 })
 test('#4381 a kept reading whose transcript was written anew is never used: the file is read again', { plugins: [goalCaller] }, async ($, on) => {
@@ -231,7 +246,7 @@ test('#4381 a kept reading whose transcript was written anew is never used: the 
   const { runs } = filesWorld(on, files)
   const ask = askOf($ as never)
   expect(await ask()).toEqual({ state: 'set', condition: 'close #12' })
-  files[S1] =`${SET('ship the band')}\n${filler.repeat(40)}`
+  files[S1] = `${SET('ship the band')}\n${filler.repeat(40)}`
   expect(await ask()).toEqual({ state: 'set', condition: 'ship the band' })
   expect(runs).toHaveLength(2)
 })

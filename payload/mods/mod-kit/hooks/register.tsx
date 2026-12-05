@@ -346,14 +346,9 @@ export const register: Register = (on, options) => {
         goalCached(transcript, {
           // Without a home folder nothing is kept, and the transcript is read whole.
           home: await built.env.get('HOME').catch(() => undefined),
-          size: async path => (await built.fs.stat(path)).size,
-          bytes: async (path, offset, length) => (await built.fs.read(path, { as: 'bytes', offset, length })).base64,
+          stat: path => built.fs.stat(path),
           text: path => built.fs.read(path),
           write: (path, text) => built.fs.write(path, text),
-          rename: (from, to) => built.fs.rename(from, to),
-          list: async dir => (await built.fs.list(dir)).map(e => ({ name: e.name, mtimeMs: e.mtimeMs })),
-          remove: path => built.fs.remove(path),
-          now: () => built.clock.now(),
           said: line => void built.ui.log(line, { to: 'debug' }),
           run: argv => built.process.run(argv, { timeoutMs: GOAL_TIMEOUT_MS }),
         }),

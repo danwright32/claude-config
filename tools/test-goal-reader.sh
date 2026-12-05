@@ -76,13 +76,13 @@ make(){ node "$W/make.mjs" "$@"; }
 cat > "$W/read.ts" <<EOF
 import { spawnSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
-import { GOAL_MARK, goalAt, goalIn } from '$DIR/../payload/mods/mod-kit/hooks/goal.ts'
+import { GOAL_MARK, GOAL_TIMEOUT_MS, goalAt, goalIn } from '$DIR/../payload/mods/mod-kit/hooks/goal.ts'
 const path = process.argv[2] as string
 const word = (g: { state: string; condition?: string; met?: { condition: string }; why?: string }) =>
   g.state === 'set' ? \`set=\${g.condition}\` : g.state === 'none' ? (g.met ? \`none-met=\${g.met.condition}\` : 'none') : \`unreadable=\${g.why}\`
 let out = ''
-const g = await goalAt(path, async (argv: string[], timeoutMs?: number) => {
-  const r = spawnSync(argv[0] as string, argv.slice(1), { maxBuffer: 2 ** 31 - 1, timeout: timeoutMs })
+const g = await goalAt(path, async (argv: string[]) => {
+  const r = spawnSync(argv[0] as string, argv.slice(1), { maxBuffer: 2 ** 31 - 1, timeout: GOAL_TIMEOUT_MS })
   out = r.stdout.toString('utf8')
   return { exitCode: r.status ?? 1, stdout: out, stderr: r.stderr.toString('utf8') }
 })
@@ -92,18 +92,20 @@ try {
   size = statSync(path).size
   whole = word(goalIn(readFileSync(path, 'utf8').split('\n').filter(l => l.includes(GOAL_MARK)).join('\n')))
 } catch {}
-const end = out.trim().split('\n').pop() ?? ''
+// The reader's line for the one part a whole read reads: how many bytes and where it stopped.
+const end = out.trim().split('\n').find(l => l.startsWith('{"goalPart"')) ?? ''
 let bytes = 'unknown'
 let stop = 'unknown'
 try {
-  const e = JSON.parse(end) as { goalRead?: { bytes?: number; stop?: string } }
-  bytes = String(e.goalRead?.bytes ?? 'unknown')
-  stop = String(e.goalRead?.stop ?? 'unknown')
+  const e = JSON.parse(end) as { goalPart?: { bytes?: number; stop?: string } }
+  bytes = String(e.goalPart?.bytes ?? 'unknown')
+  stop = String(e.goalPart?.stop ?? 'unknown')
 } catch {}
 console.log(\`got=\${word(g).replace(/ /g, '_')} whole=\${whole.replace(/ /g, '_')} bytes=\${bytes} stop=\${stop} size=\${size} same=\${word(g) === whole}\`)
 EOF
 read_goal(){ node "$W/read.ts" "$1" 2>&1 | tail -n 1; }
 under(){ local n="${2#*bytes=}"; n="${n%% *}"; case "$n" in ''|*[!0-9]*) check "$1" "no byte count: $2" ;; *) if [ "$n" -lt "$3" ]; then check "$1" ok; else check "$1" "read $n bytes, wanted under $3: $2"; fi ;; esac; }
+over(){ local n="${2#*bytes=}"; n="${n%% *}"; case "$n" in ''|*[!0-9]*) check "$1" "no byte count: $2" ;; *) if [ "$n" -ge "$3" ]; then check "$1" ok; else check "$1" "read $n bytes, wanted at least $3: $2"; fi ;; esac; }
 whole_file(){ local n="${2#*bytes=}"; n="${n%% *}"; local s="${2#*size=}"; s="${s%% *}"; if [ "$n" = "$s" ]; then check "$1" ok; else check "$1" "read $n of $s bytes: $2"; fi; }
 
 # 1. A goal set in the last 1 MB of a 20 MB transcript is read from the end alone (#4381).
@@ -173,7 +175,7 @@ case "$r" in *got=unreadable=*absent.jsonl*) check "a transcript that is not the
 # read, and whether the kept entry is there and parses.
 cat > "$W/cached.ts" <<EOF
 import { spawnSync } from 'node:child_process'
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { GOAL_MARK, GOAL_TIMEOUT_MS, goalCached, goalIn } from '$DIR/../payload/mods/mod-kit/hooks/goal.ts'
 const [path, home, budget] = process.argv.slice(2) as [string, string, string | undefined]
@@ -184,26 +186,15 @@ let bytes = 0
 const g = await goalCached(path, {
   home,
   ...(budget === undefined ? {} : { budgetMs: Number(budget) }),
-  size: async p => statSync(p).size,
-  bytes: async (p, offset, length) => {
-    const fd = openSync(p, 'r')
-    try {
-      const b = Buffer.alloc(length)
-      const n = readSync(fd, b, 0, length, offset)
-      return b.subarray(0, n).toString('base64')
-    } finally {
-      closeSync(fd)
-    }
+  stat: async p => {
+    const s = statSync(p)
+    return { size: s.size, mtimeMs: s.mtimeMs }
   },
   text: async p => readFileSync(p, 'utf8'),
   write: async (p, t) => {
     mkdirSync(dirname(p), { recursive: true })
     writeFileSync(p, t)
   },
-  rename: async (a, b) => renameSync(a, b),
-  list: async d => readdirSync(d).map(name => ({ name, mtimeMs: statSync(\`\${d}/\${name}\`).mtimeMs })),
-  remove: async p => unlinkSync(p),
-  now: async () => Date.now(),
   said: line => console.error(line),
   run: async (argv: string[]) => {
     perl += 1
@@ -233,9 +224,9 @@ EOF
 cached(){ node "$W/cached.ts" "$@" 2>/dev/null | tail -n 1; }
 H="$W/home"
 
-# 7. A transcript read once is kept: read again unchanged, or with a little added, no perl runs and
-# the answer is the whole file's, a goal set or ended after the first read included (never an old
-# goal shown as current).
+# 7. A transcript read once is kept: read again unchanged, no perl runs; with a little added, perl
+# reads only what was added. Either way the answer is the whole file's, a goal set or ended after the
+# first read included (never an old goal shown as current).
 make "$W/kept.jsonl" "to:$((20 * MIB))" >/dev/null
 r="$(cached "$W/kept.jsonl" "$H")"
 has "a first cached read of a transcript with no goal is no goal" "$r" "got=none"
@@ -248,7 +239,7 @@ node "$W/make.mjs" "$W/add.jsonl" "set:added after the first read" "fill:3000" >
 cat "$W/add.jsonl" >> "$W/kept.jsonl"
 r="$(cached "$W/kept.jsonl" "$H")"
 has "a goal set after the transcript was kept is read" "$r" "got=set=added_after_the_first_read"
-has "a goal set after the transcript was kept is read with no perl" "$r" "perl=0"
+under "a goal set after the transcript was kept is read from the kept point alone" "$r" 100000
 has "a goal set after the transcript was kept reads as the whole file does" "$r" "same=true"
 node "$W/make.mjs" "$W/add.jsonl" "cleared:added after the first read" "fill:2000" >/dev/null
 cat "$W/add.jsonl" >> "$W/kept.jsonl"
@@ -261,7 +252,7 @@ has "a goal ended after it was kept reads as the whole file does" "$r" "same=tru
 make "$W/kept.jsonl" "set:a different file" "to:$((21 * MIB))" >/dev/null
 r="$(cached "$W/kept.jsonl" "$H")"
 has "a transcript written anew at the same path is read again, not answered from the old entry" "$r" "got=set=a_different_file"
-has "a transcript written anew at the same path runs the reader" "$r" "perl=1"
+over "a transcript written anew at the same path is read again from its start" "$r" $((20 * MIB))
 make "$W/kept.jsonl" "cleared:a different file" "to:$((MIB))" >/dev/null
 r="$(cached "$W/kept.jsonl" "$H")"
 has "a transcript cut shorter than what was kept is read again" "$r" "got=none"
@@ -282,7 +273,7 @@ has "half a goal record at the end is not yet a goal" "$r" "got=none"
 tail -c +101 "$W/add.jsonl" >> "$W/half.jsonl"
 r="$(cached "$W/half.jsonl" "$H")"
 has "the goal record is read once its line ends" "$r" "got=set=written_in_two_parts"
-has "the goal record written in two parts is read with no perl" "$r" "perl=0"
+under "the goal record written in two parts is read from the kept point alone" "$r" 100000
 
 # 10. More than the engine reads at once added since the last read: perl reads only what was added.
 make "$W/grown.jsonl" "to:$((10 * MIB))" >/dev/null
@@ -317,7 +308,6 @@ wait
 for i in 1 2 3 4 5 6; do has "reader $i of 6 at once gives the whole file's goal" "$(cat "$W/at-once.$i")" "got=set=read_by_many_at_once"; done
 r="$(cached "$W/shared.jsonl" "$H")"
 has "after readers at once the entry parses" "$r" "entry=parses"
-has "after readers at once no half written file is left" "$r" "tmp=0"
 has "after readers at once the next read is answered from the entry" "$r" "perl=0"
 
 echo "goal reader: $pass passed, $fail failed"
