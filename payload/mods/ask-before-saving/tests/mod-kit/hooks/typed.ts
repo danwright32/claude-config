@@ -1,5 +1,6 @@
 // A typed answer to a mod's question (#1138, #1145). When Dan types in a question's dialog instead
-// of choosing one of its answers, a guard records nothing, and he must hear that, not only Claude:
+// of choosing one of its answers, a guard records no answer, and either records nothing of what he
+// typed or, with `kept`, keeps his words with its question. He must hear which, not only Claude:
 // Dan, 2026-10-13, on the design round guard's question, asked that a typed answer not be silently
 // ignored, and that it be said and asked again. The design round guard and ask before saving both
 // say it through `$.modkit.typedAnswer`, so the wording is one (L613). Pure: the toast itself is
