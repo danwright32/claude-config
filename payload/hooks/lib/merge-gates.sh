@@ -12,11 +12,12 @@
 #
 #   mg_gate_files SETTINGS HOOKS   prints every merge gate's file name, sorted, one a line, listed
 #                                  from the hooks block in SETTINGS and the files in HOOKS.
-#   mg_gh_text ARG...              sets MG_TEXT to the gh call as a command: the words a gate reads
-#                                  in front of a typed merge that this call's environment holds
-#                                  (see mg_gh_text), then gh, then each argument as one word.
-#                                  MG_SHOWN is that text for a message, with each of those words
-#                                  named and what it holds left out.
+#   mg_gh_text ARG...              sets MG_TEXT to the gh call as a command: the words that say
+#                                  what a typed merge is about and that this call's environment
+#                                  holds (see mg_gh_text), then gh, then each argument as one
+#                                  word. MG_SHOWN is that text for a message, with each of those
+#                                  words named and what it holds left out. MG_IGNORED names the
+#                                  override words the environment holds, which are in neither.
 #   mg_ask_once GATE COMMAND DIR   hands the gate file GATE a hook payload for COMMAND run in DIR.
 #                                  Returns 0 when it allows the call, with what it wanted read in
 #                                  MG_CONTEXT, and 1 when it refuses or asks, with its message in
@@ -54,21 +55,33 @@ mg__word() {  # $1 = one word ; sets MG_WORD to it as a shell writes one word
   esac
 }
 
-# A gate reads its override (ALLOW_RED_MERGE=1 and the like), the lessons review's read key and
-# the folders git is pointed at from the words of the command, where a typed merge carries them
-# as assignments in front. A gh a program starts has them only in its environment, so each one
-# this call's environment holds is written in front of gh, as typing it would have. Without that
-# an override a gate's own refusal names could never be given to a merge that reaches the guard,
-# which every typed merge does. GH_REPO and GH_HOST are written the same way because they change
-# which pull request gh acts on. MG_SHOWN is the same text for a message: it names each of those
-# words and leaves out what it holds, because a refusal is printed on the stderr of whatever
-# program ran gh, and that may be kept in a log.
-mg_gh_text() {  # gh's arguments ; sets MG_TEXT and MG_SHOWN
+# An override word: one a gate reads as leave to pass what it would refuse (ALLOW_RED_MERGE=1 and
+# the like). In the environment of a gh call it is no override to the guard, because the
+# environment is where a program puts it, and an override is given on a command a session types,
+# where a hook reads it and the person sees it. The merge helper's own words (MWR_*) are not
+# listed: the guard reads none and writes none into the command, and the ones a gate's libraries
+# read from the environment say where state is kept, which a suite sets to stay out of the real
+# folders, so taking them away would send a gate there.
+mg__override_name() {  # $1 = a variable's name
+  case "$1" in ALLOW_*|SKIP_*) return 0 ;; esac
+  return 1
+}
+
+# A gate reads the lessons review's read key and the folders git is pointed at from the words of
+# the command, where a typed merge carries them as assignments in front. A gh a program starts has
+# them only in its environment, so each one this call's environment holds is written in front of
+# gh, as typing it would have. GH_REPO and GH_HOST are written the same way because they change
+# which pull request gh acts on. An override word is never written: the gates judge the merge with
+# none, and MG_IGNORED names the ones found so a refusal can say they were left out. MG_SHOWN is
+# MG_TEXT for a message: it names each word written and leaves out what it holds, because a
+# refusal is printed on the stderr of whatever program ran gh, and that may be kept in a log.
+mg_gh_text() {  # gh's arguments ; sets MG_TEXT, MG_SHOWN and MG_IGNORED
   local name a
-  MG_TEXT=""; MG_SHOWN=""
+  MG_TEXT=""; MG_SHOWN=""; MG_IGNORED=""
   for name in $(compgen -e); do
+    if mg__override_name "$name"; then MG_IGNORED="${MG_IGNORED:+$MG_IGNORED }$name"; continue; fi
     case "$name" in
-      ALLOW_*|SKIP_*|PR_REVIEW_READ|GIT_DIR|GIT_WORK_TREE|GH_REPO|GH_HOST)
+      PR_REVIEW_READ|GIT_DIR|GIT_WORK_TREE|GH_REPO|GH_HOST)
         mg__word "${!name}"; MG_TEXT="$MG_TEXT$name=$MG_WORD "; MG_SHOWN="$MG_SHOWN$name=<from the environment> " ;;
     esac
   done
@@ -88,14 +101,19 @@ mg__json() {  # $1 = a text ; prints it as a JSON string
 MG_READ_BUDGET_SECONDS=90
 
 mg_ask_once() {  # $1 = the gate's file, $2 = command text, $3 = the directory it runs in
-  local c d out rc decision
+  local c d out rc decision name drop=()
   MG_REASON=""; MG_CONTEXT=""
   c="$(mg__json "$2")" && d="$(mg__json "$3")" && [ -n "$c" ] && [ -n "$d" ] || {
     MG_REASON="neither jq nor python3 could write the hook payload ${1##*/} reads, so it was not asked."
     return 1
   }
+  # The gate runs with no override word in its environment either, so one that came to read such
+  # a word from there would still be handed none.
+  for name in $(compgen -e); do
+    if mg__override_name "$name"; then drop+=(-u "$name"); fi
+  done
   out="$(printf '{"session_id":"gh-on-path","cwd":%s,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":%s}}' "$d" "$c" \
-    | MG_ASKING=1 MT_GATE_READ_BUDGET_SECONDS="${MT_GATE_READ_BUDGET_SECONDS:-$MG_READ_BUDGET_SECONDS}" bash "$1" 2>&1)"; rc=$?
+    | env ${drop[@]+"${drop[@]}"} MG_ASKING=1 MT_GATE_READ_BUDGET_SECONDS="${MT_GATE_READ_BUDGET_SECONDS:-$MG_READ_BUDGET_SECONDS}" bash "$1" 2>&1)"; rc=$?
   # A decision is read off the gate's words as well as through jq: what a gate wrote to stderr
   # stands beside its JSON here, and jq reads none of a text that is not all JSON.
   decision='"permissionDecision"[[:space:]]*:[[:space:]]*"(deny|ask)"'
@@ -154,7 +172,7 @@ mg__refuse() {  # $1 = the sentence
 }
 
 mg_gh_judge() {  # gh's arguments
-  local hooks settings gates gate why
+  local hooks settings gates gate why left=""
   mg_gh_text "$@"
   mfw_may_merge "$MG_TEXT" || return 0
   mg__gh_could_merge "$@" || return 0
@@ -187,8 +205,10 @@ mg_gh_judge() {  # gh's arguments
   while IFS= read -r gate; do
     [ -n "$gate" ] || continue
     if ! mg_ask "$hooks/$gate" "$MG_TEXT" "$PWD"; then
+      [ -z "$MG_IGNORED" ] || left="
+The guard found these override words in the environment and left out each one: $MG_IGNORED. A gate asked by the guard is handed no override, because a word in the environment may be one a program set, and the guard cannot tell that from one a session typed."
       mg__refuse "$gate, one of the merge gates the guard on gh asks before a merge a program runs, refused it (claude-config#4485). It read the call as: $MG_SHOWN
-$MG_REASON"
+$MG_REASON$left"
       return 1
     fi
     [ -z "$MG_CONTEXT" ] || printf '%s\n' "gh: $gate allows the merge and says: $MG_CONTEXT" >&2

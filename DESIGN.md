@@ -1927,11 +1927,18 @@ hooks on the Bash command. Reading each kind of file for a merge does not end (#
 programs), so the question is asked where the gh call passes. The guard writes the call as the
 command a session would have typed and hands it to each merge gate as a hook payload, the way
 `merge-when-ready.sh` already asks them, so every rule keeps its one implementation and the guard
-decides nothing itself. The choices inside that follow. The gates read an override, the lessons
-review's read key and git's folders from a command's words, and a program's gh has those only in
-its environment, so the guard writes each one the environment holds in front of gh; without that a
-typed `ALLOW_UNTAGGED_MERGE=1 gh pr merge` would pass its hooks and then be refused by the guard,
-with the override the refusal names unable to clear it. The gates run a second time for a typed
+decides nothing itself. The choices inside that follow. The gates read the lessons review's read
+key and git's folders from a command's words, and a program's gh has those only in its
+environment, so the guard writes each one the environment holds in front of gh. An override word
+(`ALLOW_*`, `SKIP_*`) is the exception: the guard writes none and takes each out of the environment
+a gate runs in, so a program that exports one gets a merge judged without it. The first build
+carried them, so that a typed `ALLOW_RED_MERGE=1 gh pr merge` would not pass its hooks and then be
+refused by the guard; that was given up on purpose, because the guard cannot tell a word a session
+typed from one a program exported, and carrying both let any program override every gate. The cost
+is that a typed override no longer clears a merge that goes through the gh on PATH, and nothing
+built here gives it back: that would take a record a hook leaves for the guard when it reads an
+override on a typed command, which is a decision of its own. The gates run a second time for a
+typed
 merge and for the helper's own, because nothing a hook could leave behind to say "already judged"
 is worth more than a file any program can write. And the reader, which costs about half a second
 under load, is loaded only for a call both filters send on: the first filter every gate asks, then

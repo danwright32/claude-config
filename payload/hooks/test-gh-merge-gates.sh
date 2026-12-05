@@ -9,15 +9,18 @@
 #   1. The real gates, asked through the guard, in the world of lib/merge-push-route-harness.sh,
 #      whose stand in gh answers that pull request 7's checks failed: a merge run by make, by a
 #      python subprocess, by an npm script and by a shell loop is refused with the red checks
-#      gate's own words, the same it gives the hook, and never reaches gh. A read reaches gh.
+#      gate's own words, the same it gives the hook, and never reaches gh, with or without the
+#      gate's override word in the program's environment. A read reaches gh.
 #   2. A copy of the guard and its libraries beside stand in gates, for what the real gates cannot
 #      be made to do in a throwaway world: an allowed merge reaches gh with its arguments, its
 #      standard input and its exit code; each way a gate refuses (a deny, an ask, an exit code,
 #      a deny beside other output) stops it; a gate that ran out of its own time is asked again;
-#      the gate is handed the call as a typed command, with the words a gate reads from a command
-#      taken from the environment; and a guard that cannot ask (no gate listed, a library gone)
-#      refuses a merge and still runs everything else.
-#   3. Every word the real gates read from a command's text is one the guard writes there.
+#      the gate is handed the call as a typed command, with the words that say what the merge is
+#      about taken from the environment and no override word, in the command or in the gate's own
+#      environment; and a guard that cannot ask (no gate listed, a library gone) refuses a merge
+#      and still runs everything else.
+#   3. Every word the real gates read from a command's text is sorted: an override, which the
+#      guard leaves out, or a word about the merge, which it writes.
 #   4. The rule for which hooks are merge gates is written in lib/merge-gates.sh and nowhere else
 #      in the hooks, the suites or the tools, and the harness fails a suite when that library
 #      did not load.
@@ -110,6 +113,19 @@ else
 fi
 red_row "a Monitor's shell loop" bash -c 'until gh pr merge 7 --squash; do echo "not merged yet"; break; done; gh pr merge 7 --squash'
 red_row "a shell handed the command" sh -c 'gh pr merge 7 --squash'
+
+# An override word in the environment is no override to the guard. Typed in front of the merge,
+# where the hook reads it, the same word is one to the gate, which is what makes these rows about
+# the guard leaving it out.
+typed_over="$(gate block-red-merge.sh "$FEAT" "ALLOW_RED_MERGE=1 $MERGE")"
+if refused "$typed_over"; then fail "control: block-red-merge.sh refused the typed merge with ALLOW_RED_MERGE=1 in front, so the override rows below would be red for another reason: $typed_over"; else pass; fi
+red_row "make, with the override in its environment" env ALLOW_RED_MERGE=1 make -s land
+red_row "a python subprocess, with the override in its environment" env ALLOW_RED_MERGE=1 python3 land.py
+red_row "a shell that exports the override" bash -c 'export ALLOW_RED_MERGE=1; gh pr merge 7 --squash'
+out="$(through env ALLOW_RED_MERGE=1 make -s land)"
+if holds "$out" "ALLOW_RED_MERGE" && holds "$out" "left out"; then pass; else fail "the refusal does not say the guard left out the override word it found in the environment: $out"; fi
+out="$(through make -s land)"
+if holds "$out" "left out"; then fail "control: with no override word in the environment the refusal says one was left out: $out"; else pass; fi
 
 # The GitHub API through gh, which every gate reads as a merge too.
 api_row() {  # $1 = what, $2 = a word the call holds, the rest = the command
@@ -273,14 +289,28 @@ tree_gates denies.sh
 out="$(copy_waits gh pr merge 7 --squash)"
 if [ "$(asks denies.sh)" = 1 ] && [ ! -e "$TREE/slept" ]; then pass; else fail "a gate that decided no was asked $(asks denies.sh) times, or waited on: $out"; fi
 
-# The words a gate reads in front of a typed merge are written there from the environment.
-tree_gates allows.sh
-copy_bare ALLOW_RED_MERGE=1 PR_REVIEW_READ='a key' GH_REPO=acme/widget UNRELATED=1 gh pr merge 7 --squash
+# The words that say which pull request and which review a typed merge is about are written in
+# front of the merge from the environment. An override word (ALLOW_*, SKIP_*) is not: a gate is
+# handed none, in the command it reads or in its own environment. A word of the merge helper's
+# (MWR_*) is never written into the command either.
+stand_gate records-env.sh "env > \"$TREE/gate-env\"; exit 0"
+tree_gates allows.sh records-env.sh
+rm -f "$TREE/gate-env"
+copy_bare ALLOW_RED_MERGE=1 SKIP_PR_REVIEW=1 MWR_DELETE_BRANCH=1 PR_REVIEW_READ='a key' GH_REPO=acme/widget UNRELATED=1 gh pr merge 7 --squash
 seen="$(jq -r '.tool_input.command' "$ASKED/allows.sh" 2>/dev/null)"
 case "$seen" in *" gh pr merge 7 --squash") pass ;; *) fail "the words from the environment do not stand in front of the merge: [$seen]" ;; esac
-for word in "ALLOW_RED_MERGE=1 " "PR_REVIEW_READ='a key' " "GH_REPO=acme/widget "; do
+for word in "PR_REVIEW_READ='a key' " "GH_REPO=acme/widget "; do
   if holds "$seen" "$word"; then pass; else fail "the gate was not handed [$word] from the environment: [$seen]"; fi
 done
+for word in ALLOW_RED_MERGE SKIP_PR_REVIEW MWR_DELETE_BRANCH; do
+  if holds "$seen" "$word"; then fail "the word $word in the environment was written into the command a gate reads: [$seen]"; else pass; fi
+done
+for word in ALLOW_RED_MERGE SKIP_PR_REVIEW; do
+  if grep -q -e "^$word=" "$TREE/gate-env" 2>/dev/null; then fail "the override word $word was left in the environment a gate runs in"; else pass; fi
+done
+if grep -q -e "^UNRELATED=1" "$TREE/gate-env" 2>/dev/null && grep -q -e "^MG_ASKING=1" "$TREE/gate-env" 2>/dev/null; then pass
+else fail "control: the gate's environment was not recorded, or lost a variable that is no override, so the rows above read a file that says nothing: [$(tr '\n' ' ' < "$TREE/gate-env" 2>/dev/null)]"; fi
+if called "pr merge 7 --squash"; then pass; else fail "a merge every gate allowed did not reach gh because an override word was in the environment: [$(cat "$CALLS")]"; fi
 if holds "$seen" "UNRELATED"; then fail "a variable no gate reads was written into the command: [$seen]"; else pass; fi
 copy_bare gh pr merge 7 --squash
 seen="$(jq -r '.tool_input.command' "$ASKED/allows.sh" 2>/dev/null | tail -1)"
@@ -340,10 +370,27 @@ words="$( { printf '%s\n' "$listed" | sed "s#^#$HOOK_DIR/#"; printf '%s\n' "$HOO
 word_count="$(printf '%s\n' "$words" | grep -c .)"
 if [ "$word_count" -ge 9 ] && holds "$words" "ALLOW_RED_MERGE" && holds "$words" "SKIP_PR_REVIEW"; then pass
 else fail "control: only $word_count words were read from the gates' sources, or the known ones are missing: [$words]"; fi
+# Each is either an override, which the guard leaves out, or a word that says what the merge is
+# about, which it writes. A word a gate starts reading that is neither kind fails here, so it is
+# sorted by somebody and never carried or dropped by default.
+overrides=0
 for name in $words; do
-  text="$(env -i PATH="$PATH" "$name=1" bash -c '. "$1" && mg_gh_text pr merge 7 && printf "%s" "$MG_TEXT"' _ "$HOOK_DIR/lib/merge-gates.sh" 2>&1)"
-  if [ "$text" = "$name=1 gh pr merge 7" ]; then pass; else fail "a gate reads $name= from a command's text, and the guard does not write it there from the environment: [$text]"; fi
+  text="$(env -i PATH="$PATH" "$name=1" bash -c '. "$1" && mg_gh_text pr merge 7 && printf "%s|%s" "$MG_TEXT" "$MG_IGNORED"' _ "$HOOK_DIR/lib/merge-gates.sh" 2>&1)"
+  case "$name" in
+    ALLOW_*|SKIP_*)
+      overrides=$((overrides + 1))
+      if [ "$text" = "gh pr merge 7|$name" ]; then pass; else fail "$name is an override word a gate reads from a command's text, and the guard did not leave it out and name it as left out: [$text]"; fi ;;
+    PR_REVIEW_READ|GIT_DIR|GIT_WORK_TREE)
+      if [ "$text" = "$name=1 gh pr merge 7|" ]; then pass; else fail "a gate reads $name= from a command's text, and the guard does not write it there from the environment: [$text]"; fi ;;
+    *) fail "a gate reads $name= from a command's text, and this suite does not say whether it is an override the guard leaves out or a word it writes: [$text]" ;;
+  esac
 done
+if [ "$overrides" -ge 6 ]; then pass; else fail "control: only $overrides override words were found among the words the gates read, so the rows above held few of them: [$words]"; fi
+# The merge helper's words are left in a gate's environment, which is right only while none of
+# them is an override there. The one a gate's own file reads today adds a flag to a hint.
+helper_words="$(printf '%s\n' "$listed" | sed "s#^#$HOOK_DIR/#" | while IFS= read -r f; do [ -f "$f" ] && grep -o -E '\$\{?MWR_[A-Z0-9_]+' "$f"; done | tr -d '${' | sort -u | tr '\n' ' ')"
+if [ "$helper_words" = "MWR_DELETE_BRANCH " ]; then pass
+else fail "the merge gates' own files read these words of the merge helper from the environment: [$helper_words]. Only MWR_DELETE_BRANCH is known here, so decide whether each new one is an override the guard must take out of a gate's environment (mg__override_name in lib/merge-gates.sh)"; fi
 
 echo "gh-merge-gates: the rule for which hooks are merge gates is written once (#4485)"
 

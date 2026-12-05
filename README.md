@@ -2849,11 +2849,17 @@ command was a merge none of them was handed (#4360, #4327). That gh is found at 
 the guard first on a session's PATH, which now hands any call that merges a pull request (`gh pr
 merge`, or `gh api` to a merge endpoint or mutation) to every merge gate the hooks block registers,
 written as the command a session would have typed, and runs it only when each allows it. A refusal
-prints the gate's own message on stderr and exits 1. The words a gate reads in front of a typed
-merge (its override such as `ALLOW_RED_MERGE=1`, the lessons review's `PR_REVIEW_READ`, `GIT_DIR`,
-`GIT_WORK_TREE`) are taken from the call's environment, which is where a typed assignment puts
-them, so an override a gate names still works on a merge that reaches the guard, as every typed
-merge now does after its hooks. The gates are listed and asked by `lib/merge-gates.sh`, the one
+prints the gate's own message on stderr and exits 1. The words that say what a typed merge is
+about (the lessons review's `PR_REVIEW_READ`, `GIT_DIR`, `GIT_WORK_TREE`, `GH_REPO`, `GH_HOST`) are
+taken from the call's environment, which is where a typed assignment puts them. An override word
+(`ALLOW_*`, `SKIP_*`, such as `ALLOW_RED_MERGE=1`) is not: the guard hands the gates the merge with
+none, takes those words out of the environment each gate runs in, and its refusal names the ones it
+left out. The environment is where a program puts such a word, and the guard cannot tell that from
+one a session typed. So an override counts only where a hook reads it on a typed command, and a
+typed `ALLOW_RED_MERGE=1 gh pr merge` passes its hooks, which read the override, and is then
+refused by the guard, which is handed none: every typed gh reaches the guard after its hooks, so an
+override no longer clears a merge that goes through the gh on PATH. The gates are listed and asked
+by `lib/merge-gates.sh`, the one
 place the rule for which hooks are merge gates is written: every suite that lists them takes the
 list from it, and `test-gh-merge-gates.sh` fails on a second copy of the rule. A guard that cannot
 ask (the library gone, no gate listed) refuses the merge. A gate that ran out of its own read
@@ -2866,7 +2872,12 @@ the merge API called with curl inside a program, and a session with no guard on 
 are refused only where GitHub refuses them: `tools/main-requires-ci.sh` creates, reads back and
 turns off the ruleset that makes main require the `suite` check, and applying it is Dan's call,
 because with nobody on its bypass list it also refuses the commits `claude-sync` pushes straight
-to main.
+to main. Once that rule is applied, `ALLOW_RED_MERGE=1` alone no longer merges a red pull request:
+the override is read by `block-red-merge.sh` on this Mac, and GitHub then refuses the merge itself,
+whatever sent it. What merges a red pull request then is a repository administrator going past the
+rule on GitHub. Applied with `--bypass admin`, the rule lets that role past it, for example with
+the bypass box beside the merge button on the pull request's page. That was not measured, because
+the rule has not been applied.
 
 Every merge gate judges a merge however it is made (claude-config#1181): `gh pr merge`, a repo's own
 merge tool, the GitHub API's merge endpoint (`gh api -X PUT repos/<owner>/<name>/pulls/<n>/merge`,
