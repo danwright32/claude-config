@@ -8797,7 +8797,9 @@ change on, and #4182 adds the hold on a merge that grew past the version picked.
 
 - **The dispatch.** `mcp__bigger-is-better__dispatch` takes the issue a builder will work on, a
   path in that issue's repository, and either an offer Dan picked a version on or an exemption
-  with its reason. The main session alone may call it. It keeps one record for an issue, under
+  with its reason (since #4331 one of five routes, ["Every route a builder starts
+  under"](#every-route-a-builder-starts-under-4331-built-2026-12-04) below). The main session
+  alone may call it. It keeps one record for an issue, under
   the store key `dispatch:` and a digest of the issue's subject, the same subject a cover pass is
   kept for. A record names the session that wrote it and the format it was written under, and is
   read back by that format's reader, field by field. The mod draws the line Dan sees and writes
@@ -8847,8 +8849,8 @@ change on, and #4182 adds the hold on a merge that grew past the version picked.
   branch, so any agent that puts its worktree on a branch of that shape is not judged; the
   `not-judged` lines are the count of them. With nobody at the prompt there is no answer to
   dispatch under, so a builder sent then makes no claim and its changes are logged with no pass,
-  until #4181 gives those sessions a release. The dispatch names an issue, so a job with no
-  issue has nothing to be recorded under. A builder that never claims is not stopped: its first
+  until #4181 gives those sessions a release and #4331 a dispatch under it. The dispatch names
+  an issue, so a job with no issue has nothing to be recorded under. A builder that never claims is not stopped: its first
   change is logged `would-have-held` with its agent id, by the watcher. The bytes the `swept`
   line reports do not count dispatch records.
 - **Seen in a real session, Claude Code 2.1.335, with a stand in for the model.** A subagent's
@@ -8862,6 +8864,120 @@ change on, and #4182 adds the hold on a merge that grew past the version picked.
   `payload/mods/bigger-is-better/tests/live-run-4180.txt`. Not run in a real session: the
   clearing out of old records, which needs a clock `KEEP_DAYS` days on, and a dispatch another
   session recorded. Both are in `tests/agents.test.ts` only.
+
+### Every route a builder starts under (#4331), built 2026-12-04
+
+Dan's pick of 2026-12-04, "Bigger: every route (Recommended)": the dispatch tool takes every way
+a builder can start, and a builder refused is told which fits. His answer to the open question,
+"1.1 Only while you are away (Recommended)", governs the release route, and "1.1 Yes, the patch
+only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` and
+`tests/agents.test.ts`, with two read only additions to `hooks/owed.ts` (`absence` exported,
+`releasesOf`) and the readers in `hooks/owed.ts` and `hooks/results.ts` named below.
+
+- **The routes.** `DISPATCH_ROUTES` lists each field the dispatch tool takes, the kind of pass a
+  claim under it writes, and when it fits; a dispatch names exactly one.
+  - `offer`: an offer Dan picked a version on, as before. The claim writes a `claimed` pass.
+  - `released`: an offer this session made and released with the release tool. It is dispatched
+    and claimed only while `absence` in `hooks/owed.ts`, the release tool's own test, says he is
+    away, and only while no question a release of the offer kept carries an answer: answering
+    writes the question, never the offer, which stays pending, so the guard reads every release
+    question of the offer, and releasing it again after his answer does not reopen the route. Once he is
+    back nothing is dispatched under the release, and a dispatch made while he was away passes no
+    builder. The claim writes a `released` pass for the version he asked for.
+  - `urgent`: a patch the urgent tool declared, named by its question. The claim writes the
+    urgent tool's own pass, an exemption whose reason is `urgent patch`, and is refused once the
+    question has come due, been answered or is gone. One patch is dispatched for one issue, and
+    the question itself holds which (Dan, 2026-12-04, "On the urgent question (Recommended)"):
+    the first dispatch under it writes its issue onto the question (`urgentTied`), a later one
+    for another issue is refused, and one for the same issue passes. The tie is written only once
+    the dispatch record is kept, and read again for that write: where another dispatch tied the
+    question first, or the patch was settled, meanwhile, the record just kept is taken back
+    (`dispatchTakenBack`: what it replaced is written back, only while the store still holds it)
+    and the dispatch refused, so a refused dispatch never ties a question. A claim under an urgent
+    dispatch whose question is not tied to that issue is refused, which covers a record a failed
+    take back left; that failure's line says what a claim under the record meets in each case
+    (refused for a settled patch, another issue, or no tie; passing where the tie may have landed
+    before the failure) and names the dispatch it replaced, which was not written back. The
+    refusal for another issue names the tied issue and its repository, and
+    the way out: a patch declared again from the same checkout keeps a new question beside one a
+    dispatch has tied (`takeUrgent` reuses only an untied one whose format can take a tie, and
+    reads the tie again inside its versioned write, so a dispatch tying it meanwhile keeps its
+    words), and that question is dispatched
+    for the other issue. Other dispatch records, readable or not, play no part. A question whose
+    record does not read, or whose format cannot hold the tie, refuses the urgent dispatch as the
+    guard's own failure, naming that question, and says to declare the patch again, since sending
+    the same dispatch changes nothing (`QuestionUnread`, `QuestionUnwritable`). The dispatch's result says the
+    deeper fix comes due once the guard sees the declaring checkout merge, or the agent's branch
+    merge while the pass its claim kept there stands, and that a merge of that branch after it is
+    claimed again makes nothing due, so the patch stays listed as waiting until Dan settles it.
+  - `pairing`: a pairing `pairings.json` lists. The dispatch and the claim each read the
+    committed file, so a pairing it does not list, or one taken out of it after the dispatch,
+    passes no builder, in the pairing tool's own words, and a file that cannot be read passes
+    none and says it is the guard's own failure. A pairing never takes the place of Dan's pick,
+    over a dispatch under it, for an issue it covers or on a branch built under it.
+  - `exempt`: a small mechanical edit or notes only, as before.
+- **The stored format.** A dispatch is written as format 2 and read by `readDispatch2`.
+  Format 1's reader is unchanged, so a dispatch written before this reads and passes its builder.
+  An urgent question tied to its issue is rewritten under question format 5
+  (`DISPATCHED_FORMAT`, read by `readOwed5`): format 1's urgent question, with or without format
+  3's `remoteless`, and `dispatched`, the issue, its subject and when. Being marked as having no
+  remote, and GitHub answering again, keep it under format 5, the one format holding the tie:
+  those two rewrites keep the format the question has, and only `urgentTied` sets format 5.
+  The readers of formats 1 to 4 are unchanged, so a question stored under any of them still
+  reads, and an urgent one declared before this is tied by the first dispatch under it after.
+  Format 4's reader drops `dispatched` and format 5's drops `parts` and `called`, so no format
+  carries both. Every rewrite of a stored question goes through `changedOwed`, which now refuses
+  (throws) a change that would not read back whole under the format it names (`fieldsDropped`),
+  rather than write it: a format 4 urgent question is never tied, never marked as having no
+  remote, and a format 5 one is never rewritten under format 4. Nothing writes format 4 yet; the
+  part of #4375 that writes urgent questions under it needs a format that carries both first.
+- **A kind of pass with no route.** `unrouted` returns each kind in `PASS_KINDS` that no route
+  writes and `NEEDS_NO_ROUTE` does not name, and a test fails when it returns any. The one kind
+  named is `predates-guard`: it is seeded for a job already under way when the guard began, never
+  written for an agent that starts now.
+- **What a refused builder is told.** `ROUTES_TOLD`, built from `DISPATCH_ROUTES`, is added to a
+  refusal that finds no dispatch to build under (none, another session's, or one whose offer,
+  release or patch is gone), so the builder's report can name the route its job fits. A builder
+  refused under a release is also told what the guard read, so a scope modes that could not
+  answer is never reported as Dan being back.
+- **The record beside an agent's pass.** A pass has no field for the release or urgent patch it
+  is built under, so a claim under either keeps a `Handed` record (`hooks/handed.ts`, format 1,
+  under `handed:` and a digest of the branch's subject) before the pass, at the pass's own time,
+  and refuses the claim where it cannot. A record matches only the pass written at its time, so
+  a later claim on the same branch makes neither judgment below. An urgent patch's question comes
+  due when the agent's branch merges: when the guard sees the merge end that pass (`passDue`), or
+  when gh lists the branch's pull request as merged since the patch was declared (`sought`). A
+  released job an agent built is sized at its merge against the version asked for, as the main
+  session's own release is (`standing` in `hooks/results.ts`). A record that does not read
+  leaves out only its own job, which is released and so never held, and is said as the guard's
+  own failure at each merge command while it does not read, in one line per command that says
+  so; every other job is still judged, so no merge hold is lost to it. Looking for the records of
+  an urgent patch, one that does not read is passed over and said as the guard's own failure,
+  since if it is one of that patch's its branch's merge makes nothing due. It stays in the store
+  and every waiting urgent patch meets it at every start and turn end, so each such record is
+  said once a session, in one line of its own, by whichever patch meets it first (the session's
+  `handedUnreadTold` state); a new session says it again once. Where that state cannot be read
+  or kept, it is said again rather than left unsaid.
+- **What ends a record.** `sweptDispatches` clears the records beside a pass with the dispatch
+  records: one is removed once it is `KEEP_DAYS` days old and its pass is gone, replaced or
+  ended, and kept at any age while its pass stands. One that does not read is counted in the
+  `dispatches-swept` line and stays.
+- **The review** counts a release and a dispatched agent's claim under it as one release, and an
+  urgent patch handed to an agent as one patch.
+- **What this part does not see or stop.** An urgent question already dispatched by a version
+  before this one is tied only by its first dispatch after it. A patch declared again from the
+  same checkout after its question was tied, to change its words, keeps a new question rather
+  than rewording the tied one, and the new one comes due only when the declaring checkout's own
+  patch merges, or once Dan settles it. gh is asked about an agent's branch only where the checkout
+  that declared the patch is on a branch, since `sought` asks nothing for a patch on none. A
+  question comes due only at a start or a turn end, so in the turn the agent's branch merges a
+  second urgent dispatch for the same issue still passes. A record is kept by subject, so a claim
+  whose pass fails to be kept after the record was written, or another session's claim on the
+  same branch name, leaves the standing pass with no matching record, and its merge makes neither
+  judgment. gh's merged pull request for an agent's branch is compared with the time the patch was
+  declared, not the claim's, so an older pull request of the same branch name merged in between
+  can make the question due early. The orchestrate skill's dispatch step names only `offer`. The routes have been driven only through
+  the mod's test kit, never by a real main session and builder.
 
 ### A settled design binds its pick (#4183), built 2026-12-03
 
@@ -8959,7 +9075,9 @@ due, and records only his own choice.
   subject's pass has ended as merged at or after the patch was declared (the watcher saw the
   merge command and asked gh, "Passes and the watcher" above), or gh lists a pull request of the
   branch as merged since the patch was declared, or lists one open that is it live's newest card
-  in this session calls live. gh is asked at a session start in that repository and, off the
+  in this session calls live. A branch an agent built the patch on counts the same way, by its
+  own pass ended as merged or its own pull request merged ("Every route a builder starts under"
+  above). gh is asked at a session start in that repository and, off the
   turn end's own path, no more than once in ten minutes for a question and three questions at a
   time; a start that asked counts toward the ten minutes. A patch on no branch, or one whose
   branch never gets a pull request, never comes due by itself: it is listed as waiting at every
@@ -8974,8 +9092,9 @@ due, and records only his own choice.
   rewritten, so no question is marked for a line that was not shown; a rewrite the store does
   not keep is the guard's own failure, said, and the line is said again the next time. From
   then on the same failure says nothing for that question, in any session, and each start
-  lists the patch on a line of its own as one that will never come due by itself, with how to
-  settle it. gh is still asked on the same schedule: once it answers, the question goes back
+  lists the patch on a line of its own as one GitHub cannot be asked about, whose deeper fix
+  comes due only from a merge the guard sees itself (the declaring checkout's, or the branch an
+  agent built the patch on), with how to settle it. gh is still asked on the same schedule: once it answers, the question goes back
   to format 1 and waits on a merge like any other (`owed-remote-found`). Every other failure
   is said as the guard's own failure each time it happens: a time out, a rate limit, words of
   gh's the guard does not know, remotes git could not list, and gh not signed in where the
@@ -9277,10 +9396,8 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
 
 What this part leaves open, each for the phase named:
 
-- A job of an exempt pairing handed to a builder has no dispatch of its own: the dispatch tool
-  takes an offer or an exemption's reason. A pass is kept for a branch and the watcher looks a
-  change's pass up by its branch, so the main session can record the pairing pass by a path in
-  the builder's checkout once that exists. That route ran in no test and no session.
+- A job of an exempt pairing handed to a builder had no dispatch of its own here; #4331 adds
+  the `pairing` route ("Every route a builder starts under" above).
 - The two reviews, one month and three months after the guard refuses everywhere, are rows on
   Dan's list made when #4185 ships. Each Mac runs the command above with `--since` set to the
   day that shipped.

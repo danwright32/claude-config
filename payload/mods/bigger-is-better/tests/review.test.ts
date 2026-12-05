@@ -181,6 +181,18 @@ test('a release, its answer afterwards and a seeded pass are left out of the pic
   expect(printed({ ...RECORDS, decisions: read(more) })).toContain('  Left out of the picks: 2 releases, 1 seeded pass.')
 })
 
+test('a release and a dispatched agent claim under it are one release, and an urgent patch handed to an agent is one patch', () => {
+  const agent = 'branch:/w/app#worktree-agent-a1'
+  const more = [
+    ...DECISIONS,
+    rec('released', NOW - 2 * DAY + 2 * MIN, 's6', { offer: 'oR1', absent: 'away', read: 'scope-modes', ...B, subject: agent, lasting: false, issue: 17, agent: 'a1' }),
+    rec('exempt', NOW - 2 * DAY + MIN, 's8', { reason: 'urgent patch', why: 'Sign in fails for every agent.', kindOfWork: 'bug fix', subject: agent, lasting: false, owed: 'q4', issue: 18, agent: 'a1' }),
+  ]
+  const out = printed({ ...RECORDS, decisions: read(more) })
+  expect(out).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet).')
+  expect(out).toContain('  By reason: small mechanical edit 2, notes or docs only 1, urgent patch 1.')
+})
+
 test('a seeded pass nothing has written prints as not measured, never as zero', () => {
   expect(NOT_WRITTEN_YET).toContain('seeded')
   expect(printed()).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet).')

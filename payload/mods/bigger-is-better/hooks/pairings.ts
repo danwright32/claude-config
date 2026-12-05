@@ -195,10 +195,20 @@ async function takeAsk($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIs
   }
 }
 
+/** That a pairing is not in the committed list, the first words of a refusal under such a pairing. */
+export const notExemptFact = (p: { kindOfWork: string; whatItIsFor: string }): string => `${pairingName(p)} jobs are not exempt: ${PAIRINGS_FILE} holds no entry for the pairing.`
+/** Why a job of a pairing the committed list does not hold is built under no pairing, and what the main session does instead. */
+export const notExemptSaid = (p: { kindOfWork: string; whatItIsFor: string }): string => `${notExemptFact(p)} Make the offer with ${OFFER_TOOL} and ask Dan.`
+/** Why a branch already built under Dan's pick is not moved onto a pairing. */
+export const underPickSaid = (shown: string, standing: { offer?: string }): string =>
+  `${shown} is already being built under ${standing.offer !== undefined ? `Dan's pick (offer ${standing.offer})` : "a pass from Dan's own answer"}, and an exempt pairing never replaces his answer. Carry on under that pass.`
+/** What the guard could not do, and what that leaves, when the list of exempt pairings does not read. */
+export const LIST_UNREAD = { what: 'read its list of exempt pairings', then: 'no pairing is exempt until the list reads, and nothing was recorded' } as const
+
 async function takeBuild($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIsFor: WhatItIsFor }, path: string, list: readonly Pairing[]): Promise<Answer> {
   const name = pairingName(p)
   const entry = list.find(e => samePairing(e, p))
-  if (entry === undefined) return refused($, 'pairing', 'not-exempt', `${name} jobs are not exempt: ${PAIRINGS_FILE} holds no entry for the pairing. Make the offer with ${OFFER_TOOL} and ask Dan.`, p)
+  if (entry === undefined) return refused($, 'pairing', 'not-exempt', notExemptSaid(p), p)
   const at = await placed($, path, 'pairing', 'exempt pairing')
   if (!('subject' in at)) return at
   const { subject } = at
@@ -224,10 +234,7 @@ async function takeBuild($: EngineInterface, p: { kindOfWork: KindOfWork; whatIt
   } catch (err) {
     return { deny: `${await failed($, 'keep the pass for this exempt pairing', 'nothing was recorded', err)} Send it again, and if it fails again tell Dan.` }
   }
-  if ('standing' in kept) {
-    const under = kept.standing.offer !== undefined ? `Dan's pick (offer ${kept.standing.offer})` : "a pass from Dan's own answer"
-    return refused($, 'pairing', 'claimed', `${subject.shown} is already being built under ${under}, and an exempt pairing never replaces his answer. Carry on under that pass.`, { subject: subject.key })
-  }
+  if ('standing' in kept) return refused($, 'pairing', 'claimed', underPickSaid(subject.shown, kept.standing), { subject: subject.key })
   await $.ui.log(pairingLine(entry, subject.shown, subject.lasting))
   await logged(
     $,
@@ -250,7 +257,7 @@ async function takePairing($: EngineInterface, input: Record<string, unknown>, c
   try {
     list = await exemptPairings($)
   } catch (err) {
-    return { deny: `${await failed($, 'read its list of exempt pairings', 'no pairing is exempt until the list reads, and nothing was recorded', err)} Make the offer with ${OFFER_TOOL} for this job, and tell Dan.` }
+    return { deny: `${await failed($, LIST_UNREAD.what, LIST_UNREAD.then, err)} Make the offer with ${OFFER_TOOL} for this job, and tell Dan.` }
   }
   const p = { kindOfWork: read.kindOfWork, whatItIsFor: read.whatItIsFor }
   return 'path' in read ? takeBuild($, p, read.path, list) : takeAsk($, p, read.asking, list, callId)

@@ -1284,6 +1284,25 @@ one jq definition, so `status` lists the file as unapplied while a Mac still hol
 shipped file carries `"CLAUDE_CODE_SUBAGENT_MODEL": null`; once both Macs have pulled it, the entry
 could be dropped, but keeping it costs nothing and covers a Mac restored from an old backup.
 
+The main conversation's prompt cache length is shared as `promptCacheTtl: "1h"` (#4409, phase 2 of
+the milestone to lower usage per request). Claude Code keeps the main conversation, headless `-p`
+runs included, on the 1 hour cache only inside the plan's included usage and drops to 5 minutes on
+usage credits, and in the week of 2026-11-30 43,807 interactive requests asked for 5 minutes against
+11,561 for 1 hour, so a session paused for more than 5 minutes wrote its whole conversation again.
+The value is `1h`, `5m` or `null`; `null` deletes the top level key, the second stated removal
+beside `null` under `env`, since leaving the key out would leave each Mac's value in place. Anything
+else refuses the file. `subagentPromptCacheTtl` is refused by name rather than as one more unknown
+key, because putting subagents on the 1 hour cache would make each agent pay twice the input price
+to write context it rarely reads back after five minutes. Claude Code ranks a variable on the launch
+above the setting, measured on 2.1.336 before merge: a headless run with the setting at `1h` in its
+own `--settings` and `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` on the launch, as the lessons review runner
+launches, asked and wrote 5 minutes, and with the setting alone at `5m` or `1h` each run asked and
+wrote what the setting said. So a headless launch that sets `5m`, as
+`hooks/lib/headless-claude-config.py` makes each launch here decide, stays on 5 minutes; one that
+turns caching off writes nothing, and one excused by a `# prompt-cache-ok` comment now takes the
+1 hour setting. Claude Code older than 2.1.242
+ignores the key.
+
 Both are written in one pass, decided on the value rather than the bytes, because `settings.json` is
 a WatchPath and a rewrite for formatting alone would trigger the next sync.
 
@@ -3253,8 +3272,9 @@ tool, would have lost the lessons entirely. The conclusion drawn that day, that 
 therefore keep every lesson, was REVERSED the next day (below); the headless runs hooks start still
 switch the global config off or say why they keep it, enforced by `hooks/test-headless-claude-config.sh` (#538).
 The same scan makes each headless launch choose its prompt cache lifetime (`DISABLE_PROMPT_CACHING=1`,
-`CLAUDE_CODE_PROMPT_CACHE_TTL=<lifetime>`, or a `# prompt-cache-ok: <reason>` comment), because on a
-subscription the default writes to the one hour cache at twice the input price (#1573, #1601).
+`CLAUDE_CODE_PROMPT_CACHE_TTL=<lifetime>`, or a `# prompt-cache-ok: <reason>` comment), because the
+default writes to the one hour cache at twice the input price inside included usage, and always once
+the shared `promptCacheTtl` is `1h`, which only a choice on the launch outranks (#1573, #1601, #4409).
 And it holds each launch to its tools (#4114): `--tools` on the launch, naming no tool or only Read,
 Grep and Glob, because a headless run that names none has a shell, and the lessons review, which
 also inherited the session's permission mode, ran a project's own script while reviewing it. Two

@@ -291,12 +291,21 @@ pick before sending it, and the agent claims under that record. Until the guard'
 on (#4185) it only records here too: a change an agent makes with no pass is written to its log.
 
 - **The main session records the dispatch.** Before sending a builder, load
-  `mcp__bigger-is-better__dispatch` with ToolSearch, then call it with `issue`, the number of the issue the builder will work
-  on, `path`, the checkout of that issue's repository, and one of two:
+  `mcp__bigger-is-better__dispatch` with ToolSearch, then call it with `issue`, the number of the
+  issue the builder will work on, `path`, the checkout of that issue's repository, and one route:
   - `offer`, the id of the offer Dan picked a version on. The guard shows him a line naming the
     version the agent is sent to build. An offer he answered in another session is taken only
     where his pick already covers that issue, through `mcp__bigger-is-better__cover` (loaded
     with ToolSearch).
+  - `released`, the id of an offer this session released, only while Dan is away. The agent
+    builds the version he asked for and no more, and the bigger one waits as his picker. Once he
+    is back nothing is dispatched under it, even before he has answered it: ask him first.
+  - `urgent`, the id of the question kept for an urgent patch this session declared. The agent
+    builds the patch and no more; the deeper fix waits for his pick. One patch is for one issue:
+    the first dispatch under it names the issue, and another issue needs its own patch or an offer.
+  - `pairing`, only for a pairing the committed list of exempt pairings holds: `kindOfWork` and
+    `whatItIsFor`. A pairing the list does not hold, or one taken out of it later, passes no
+    agent, and a pairing never takes the place of his pick.
   - `exempt`, for a job that is exempt: `reason`, `why`, `kindOfWork` and `whatItIsFor`, as an
     exemption takes them. The guard shows him a line with your reason. An exemption never
     replaces a dispatch or a pass under his pick.
@@ -316,11 +325,11 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
 - **A reviewer is not judged.** A branch named as the orchestrate skill names a reviewer's,
   `review/<pull request or issue number>-<round>-throwaway`, needs no dispatch and no claim. The
   guard judges no change on it and writes one line to its log for each such branch in a session.
-- **Nobody at the prompt.** The guard takes a dispatch only under an offer Dan answered or an
-  exemption. So a session in away or asleep mode, or a headless run, dispatches the builder once,
-  to build the version asked for, with no dispatch recorded and no claim made, until the guard's
-  release for those sessions exists (#4181). The builder's report carries the bigger version for
-  the report Dan reads on his return.
+- **Nobody at the prompt.** A session in away or asleep mode, or a headless run, makes the offer,
+  releases it, and dispatches the builder under `released`. The builder claims as any builder
+  does and builds the version asked for; the bigger version waits as a question for Dan's return.
+  Once he is back, or once he has answered that question, nothing more is dispatched or claimed
+  under the release: ask him.
 
 ## A visual design settled in design rounds
 
@@ -362,8 +371,9 @@ Something live is harming people now, so the patch does not wait on a picker.
 4. Dan chooses between leaving it at the patch and building the deeper fix. The deeper fix is a new
    job: work out the fix, make the offer for it with `mcp__bigger-is-better__offer`, and ask him.
 
-A patch with no pull request never comes due by itself, and neither does one whose checkout has no
-GitHub remote, which the guard tells Dan once. The guard lists each to Dan at every session start
+A patch with no pull request never comes due by itself. One whose checkout has no GitHub remote,
+which the guard tells Dan once, comes due only from a merge the guard sees itself (the declaring
+checkout's, or the branch an agent built the patch on). The guard lists each to Dan at every session start
 in that repository. When he asks to settle one, call AskUserQuestion with
 `metadata` set to `{"source": "bigger-is-better-owed:"}`: the guard refuses that call and hands
 back each question that waits, with the call that asks it.

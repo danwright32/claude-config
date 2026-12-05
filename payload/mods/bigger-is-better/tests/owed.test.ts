@@ -1,7 +1,8 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, owed as owedFeature, readOwed, remotelessSaid } from '../hooks/owed.ts'
-import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, readPass } from '../hooks/passes.ts'
+import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, fieldsDropped, owed as owedFeature, readOwed, remotelessSaid } from '../hooks/owed.ts'
+import { FORMAT_4_JUDGE } from './stored-format-4.ts'
+import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, issueSubject, readPass } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { APP, HANDED, KIT, KIT_SCOPE_LIVE, T0, answered, ask, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
@@ -447,11 +448,11 @@ const GH_NO_REMOTES = 'no git remotes found'
 const GH_NOT_GITHUB = 'none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`'
 const GH_SIGNED_OUT = 'To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.'
 // The lines as Dan reads them, written out here and never taken from the code under test.
-const SETTLE = 'The deeper fix after it will never come due by itself, and this is said once. To settle it, tell the session to ask you about it.'
+const SETTLE = 'The deeper fix after it comes due only from a merge the guard sees itself, and this is said once. To settle it, tell the session to ask you about it.'
 const NO_REMOTE_SAID = `The bigger is better guard cannot ask GitHub whether the urgent patch for hotfix-signin in app merged: git lists no remote for app. ${SETTLE}`
 const NOT_GITHUB_SAID = `The bigger is better guard cannot ask GitHub whether the urgent patch for hotfix-signin in app merged: gh finds no GitHub host among the remotes of app. ${SETTLE}`
 const NO_REMOTE_LISTED = (made: string) =>
-  `The bigger is better guard cannot see 1 urgent patch merge in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app (made ${made}). The deeper fix after it will never come due by itself. To settle it, tell the session to ask you about it.`
+  `The bigger is better guard cannot ask GitHub about 1 urgent patch in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app (made ${made}). The deeper fix after it comes due only from a merge the guard sees itself. To settle it, tell the session to ask you about it.`
 const ASK_FAILED = `${FAILED}ask GitHub whether an urgent patch merged`
 const MINUTES = 60 * 1000
 /** The app's checkout as git and gh answer for it: with no remote, or with one gh cannot use. */
@@ -590,6 +591,28 @@ test('the saying comes before the record of it: where the question cannot be wri
   expect(w.logs.filter(l => l === NO_REMOTE_SAID)).toHaveLength(2)
 })
 
+test("no rewrite drops a field another format holds: format 5 drops a question's parts, format 4 drops its tie to an issue, and either is refused rather than written", async () => {
+  const urgent = { v: 1, id: 't1', kind: 'urgent', subject: `${APP}@hotfix-signin`, main: APP, branch: 'hotfix-signin', lasting: false, shown: 'hotfix-signin in app', at: iso(T0), session: 's1', headless: false, broken: BROKEN } as const
+  const fromParts = { ...urgent, v: 4, called: 'the deeper fix for hotfix-signin in app', parts: FORMAT_4_JUDGE.parts } as const
+  const tie = { issue: 18, subject: issueSubject(APP, 18), at: iso(T0) }
+  expect(readOwed('t1', fromParts)).toMatchObject({ owed: { v: 4 } })
+  expect(fieldsDropped('t1', { ...fromParts, v: 5, dispatched: tie } as never)).toEqual(['called', 'parts'])
+  expect(fieldsDropped('t1', { ...urgent, v: 4, called: fromParts.called, parts: fromParts.parts, dispatched: tie } as never)).toEqual(['dispatched'])
+  expect(fieldsDropped('t1', { ...urgent, v: 5, dispatched: tie } as never)).toEqual([])
+  expect(fieldsDropped('t1', { ...fromParts, remoteless: { at: iso(T0), why: 'no-remote' } } as never)).toEqual([])
+})
+
+test('an urgent question built from parts, marked as having no remote, is left as it was rather than rewritten under format 3, which drops its parts, and the failure is said', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const fromParts = { ...owedKept(w)[0], v: 4, called: 'the deeper fix for hotfix-signin in app', parts: FORMAT_4_JUDGE.parts }
+  w.store['owed:t1'] = fromParts
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  expect(owedKept(w)[0]).toEqual(fromParts)
+  expect(w.errors().filter(e => e.doing === 'keep on question t1 that it said its checkout has no GitHub remote').map(e => e.error)).toEqual(['format 3 would drop called, parts from question t1'])
+})
+
 test('a line that could not be shown is not recorded as said: the question is left as it was, nothing is written to the store, and the failure is kept', async () => {
   const kept = { v: 1, id: 't1', kind: 'urgent', subject: `${APP}@hotfix-signin`, main: APP, branch: 'hotfix-signin', lasting: false, shown: 'hotfix-signin in app', at: iso(T0), session: 's1', headless: false, broken: BROKEN } as const
   const w = engine({ 'owed:t1': kept })
@@ -672,6 +695,23 @@ test('once GitHub answers for the patch again the question is an ordinary waitin
   expect(owedKept(w)[0]).toMatchObject({ v: 1, due: { by: 'merged', pr: 31 } })
 })
 
+test('a question tied to the issue its patch was dispatched for keeps the tie, under format 5, when its checkout is found to have no remote and when GitHub answers again', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const tie = { issue: 18, subject: issueSubject(APP, 18), at: iso(T0) }
+  w.store['owed:t1'] = { ...owedKept(w)[0], v: 5, dispatched: tie }
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  expect(owedKept(w)[0]).toMatchObject({ v: 5, kind: 'urgent', remoteless: { why: 'no-remote' }, dispatched: tie })
+  remoteIs(w, 'git@github.com:sam/app.git', '')
+  w.tctl.lists['hotfix-signin'] = []
+  await w.clock.advance(HOUR)
+  await again($, w, 's3')
+  expect(owedKept(w)[0]).toMatchObject({ v: 5, kind: 'urgent', dispatched: tie })
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  expect(w.events().filter(e => e.kind === 'owed-remote-found')).toMatchObject([{ owed: 't1' }])
+})
+
 test('a merge the guard saw makes a question marked as having no remote due, and it is then listed as due and held for like any other', KIT, async ($, on) => {
   const w = await app($, on)
   await tool($, URGENT, PATCH)
@@ -718,7 +758,7 @@ test('a start lists what is due, what waits on a merge and what has no remote ea
   expect(w.logs.slice(before)).toEqual([
     'The bigger is better guard has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-mail in app (merged, made 1 hour ago). The session asks at the end of its first turn.',
     'The bigger is better guard is waiting to see 1 urgent patch merge in app: the patch for hotfix-signin in app (made 1 hour ago). The deeper fix is offered once it does. To settle one now, tell the session to ask you about it.',
-    'The bigger is better guard cannot see 2 urgent patches merge in app, where the checkout has no GitHub remote: the patch for hotfix-export in app (made 1 hour ago); the patch for hotfix-login in app (made 1 hour ago). The deeper fix after each will never come due by itself. To settle one, tell the session to ask you about it.',
+    'The bigger is better guard cannot ask GitHub about 2 urgent patches in app, where the checkout has no GitHub remote: the patch for hotfix-export in app (made 1 hour ago); the patch for hotfix-login in app (made 1 hour ago). The deeper fix after each comes due only from a merge the guard sees itself. To settle one, tell the session to ask you about it.',
   ])
   expect(w.events().filter(e => e.kind === 'owed-listed').at(-1)).toMatchObject({ due: 1, waiting: 1, remoteless: 2 })
 })
@@ -1058,7 +1098,11 @@ test('a stored question is read by the format that wrote it, field by field, and
   for (const [change, why] of [
     [{ v: 4 }, 'it does not say what a list calls it'],
     [{ v: 2 }, 'it is not a question another feature of the guard worded, the one kind this format holds'],
-    [{ v: 5 }, 'it was written under format 5, and this version of the guard reads only format 1, 2, 3, 4'],
+    [{ v: 5 }, 'it does not say which issue its patch was dispatched for'],
+    [{ v: 5, dispatched: { issue: 0, subject: issueSubject(APP, 18), at: good.at } }, 'it does not say which issue its patch was dispatched for'],
+    [{ v: 5, kind: 'released' }, 'it is not an urgent patch, the one kind this format holds'],
+    [{ v: 5, dispatched: { issue: 18, subject: issueSubject(APP, 18), at: good.at }, remoteless: { at: good.at } }, 'it does not say when and why GitHub could not be asked about it'],
+    [{ v: 6 }, 'it was written under format 6, and this version of the guard reads only format 1, 2, 3, 4, 5'],
     [{ v: undefined }, 'it names no format it was written under'],
     [{ id: 't9' }, 'it is kept under another id than its own'],
     [{ kind: 'pick' }, 'its kind is none a question has'],

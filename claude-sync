@@ -6872,7 +6872,8 @@ write_mod_plugin_dirs(){   # $1 = keep-leftovers on a send, which never sweeps (
 # merge to get wrong. Only keys on SHARED_SETTINGS_ALLOWED are ever written: a file holding any other
 # key is refused whole, naming it, so it cannot become a way to carry the model or anything else
 # nobody chose to share. Off is false, never a deletion, so the apply never has to infer a removal.
-# The one removal is stated, never inferred: a variable under env set to null (#2949, below).
+# A removal is stated, never inferred: a variable under env set to null (#2949, below), or
+# promptCacheTtl set to null (#4409, below).
 #
 # Effort is shared PER MODEL (2026-10-06): Claude Code reads a user's effort from
 # modelSettings.<full model name>.effortLevel, where /effort saves it, and applies the top level
@@ -6937,8 +6938,18 @@ SHARED_SETTINGS_FILE="settings.shared.json"
 # any other rule is refused whole: Read(~/**) would stop every session on both Macs reading its
 # own project, and would stay until removed by hand on each.
 SHARED_DENY_RULES="Read(~/.ssh/**) Read(~/.sfdx/**) Read(~/Library/Preferences/.wrangler/config/**)"
-SHARED_SETTINGS_ALLOWED="ultracode modelSettings skillListingMaxDescChars outputStyle env claudeMdExcludes permissions"
-SHARED_SETTINGS_DESC="ultracode, modelSettings.<model>.effortLevel, skillListingMaxDescChars, outputStyle, env.CLAUDE_CODE_SUBAGENT_MODEL, claudeMdExcludes, permissions.deny"
+#
+# The main conversation's prompt cache length is shared (#4409). Claude Code keeps the main
+# conversation, headless -p runs included, on the 1 hour cache only inside the plan's included
+# usage, and drops to 5 minutes on usage credits unless promptCacheTtl asks for 1h, so a session
+# paused for more than 5 minutes wrote its whole conversation again. The value is "1h" or "5m",
+# the two Claude Code takes, or null, which deletes the key from settings.json: a top level key is
+# otherwise never deleted, so null is the way back. A variable on a launch
+# (CLAUDE_CODE_PROMPT_CACHE_TTL, FORCE_PROMPT_CACHING_5M) ranks above the setting, so a headless
+# launch that sets 5m keeps it. subagentPromptCacheTtl is refused by name, never just as an unknown
+# key: a subagent stays on the 5 minute cache. Claude Code older than 2.1.242 ignores the key.
+SHARED_SETTINGS_ALLOWED="ultracode modelSettings skillListingMaxDescChars outputStyle env claudeMdExcludes permissions promptCacheTtl"
+SHARED_SETTINGS_DESC="ultracode, modelSettings.<model>.effortLevel, skillListingMaxDescChars, outputStyle, env.CLAUDE_CODE_SUBAGENT_MODEL, claudeMdExcludes, permissions.deny, promptCacheTtl"
 SHARED_OUTPUT_STYLES="default Explanatory Learning"
 SHARED_ENV_ALLOWED="CLAUDE_CODE_SUBAGENT_MODEL"
 SHARED_MODEL_ALIASES="opus sonnet haiku fable"
@@ -6949,6 +6960,7 @@ SHARED_SETTINGS_APPLY_JQ='def apply_shared($s): reduce ($s | to_entries[]) as $e
     reduce ($e.value | to_entries[]) as $m (.; reduce ($m.value | to_entries[]) as $f (.; .modelSettings[$m.key][$f.key] = $f.value))
   elif $e.key == "env" then
     reduce ($e.value | to_entries[]) as $v (.; if $v.value == null then del(.env[$v.key]) else .env[$v.key] = $v.value end)
+  elif $e.key == "promptCacheTtl" and $e.value == null then del(.promptCacheTtl)
   elif $e.key == "permissions" then
     reduce (($e.value.deny // [])[]) as $r (.;
       (.permissions.deny // []) as $have
@@ -6979,6 +6991,10 @@ shared_settings_wanted(){
     echo "claude-sync: $SHARED_SETTINGS_FILE in the payload is not a JSON object, so no shared setting ($SHARED_SETTINGS_DESC) was written into settings.json. Fix it in the repo with 'jq . payload/$SHARED_SETTINGS_FILE'." >&2
     printf '{}'; return 0
   fi
+  if jq -e 'has("subagentPromptCacheTtl")' <<< "$obj" >/dev/null 2>&1; then
+    echo "claude-sync: refused $SHARED_SETTINGS_FILE because it carries subagentPromptCacheTtl, so nothing from it was written into settings.json. subagentPromptCacheTtl is never shared: a subagent stays on the 5 minute cache, and only the main conversation's promptCacheTtl travels. Remove subagentPromptCacheTtl from the file in the repo." >&2
+    printf '{}'; return 0
+  fi
   bad="$(jq -r --arg ok "$SHARED_SETTINGS_ALLOWED" 'keys - ($ok | split(" ")) | join(", ")' <<< "$obj" 2>/dev/null || true)"
   if [ -n "$bad" ]; then
     echo "claude-sync: refused $SHARED_SETTINGS_FILE because it carries $bad, which is not a setting the sync shares (only $SHARED_SETTINGS_DESC), so nothing from it was written into settings.json. Every other setting stays per Mac: remove $bad from the file in the repo." >&2
@@ -6992,6 +7008,7 @@ shared_settings_wanted(){
   bad="$(jq -r '
     def level: . == "low" or . == "medium" or . == "high" or . == "xhigh";
     [ (if has("ultracode") and (.ultracode | type) != "boolean" then "ultracode is not a boolean (true or false)" else empty end),
+      (if has("promptCacheTtl") and (.promptCacheTtl as $t | $t != null and $t != "1h" and $t != "5m") then "promptCacheTtl is \(.promptCacheTtl | tojson), not \"1h\", \"5m\" or null to remove it (the two lengths Claude Code takes)" else empty end),
       (if has("outputStyle") and ((.outputStyle | type) != "string" or (.outputStyle as $o | $styles | split(" ") | index($o) | not)) then "outputStyle is \(.outputStyle | tojson), not one of the built in styles (\($styles | split(" ") | join(", "))); a custom style is a file the sync does not carry" else empty end),
       (if has("modelSettings") then
         (.modelSettings | if type != "object" then "modelSettings is not an object of model names" else
@@ -7044,7 +7061,8 @@ write_settings_extras(){
   [ "$shared" = '{}' ] && [ -z "$want_sl" ] && [ "$sl_state" != unreadable ] && return 0
   # Every leaf by its path. Not paths(scalars): that keeps a path only where the filter's OUTPUT is
   # truthy, and for a false leaf the output is false, so a setting turned off went unnamed.
-  # A null leaf is a removal (only env carries one, #2949), so it is named as removed, never as written.
+  # A null leaf is a removal (a variable under env, #2949, or promptCacheTtl, #4409), so it is named
+  # as removed, never as written.
   # A list is one setting (claudeMdExcludes, #3635), named once rather than element by element.
   names="$(jq -r '. as $s | [paths(type | . != "object") as $p | select($p | any(type == "number") | not) |($p | map(tostring) | join(".")) + (if ($s | getpath($p)) == null then " removed" else "" end)] | join(", ")' <<< "$shared" 2>/dev/null || true)"
   tmp="$(scratch_file)"
