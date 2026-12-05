@@ -11884,7 +11884,13 @@ Enterprise organization as both Macs are, sends every classic hook event past th
 installs, so no mod here ever sees one (#751); a write queued before the session ended stays on the
 old record. An end that keeps its id stops being asked about once that command's look or the beat
 has looked, and a write made while the id cannot be read is held for the record the next look names,
-never failed and never put on the closed record, said once in the debug log (#739). Read through
+never failed and never put on the closed record, said once in the debug log (#739). A list always
+names the session its caller belongs to, a subagent's call its parent's. A copy of the mod that
+holds no record of the session (freshly loaded, its start not finished or failed) asks Claude Code
+whose call it is and goes on with that session's own open record, beat included; a write there
+makes the record where there is none. Where the id cannot be read the list refuses and a write is
+held, never dropped (#4476; `tools/check-mod-registry-caller.sh` fails a contract, a registry line
+or a reader that would let a list name no session). Read through
 `$.sessions` by the collision guard, the job watcher and the goal tracker, and from the shell hooks
 through `hooks/lib/session_registry.py` by the sleep queue and the merge quiz's cleanup of held
 quizzes (#1787). Records are written whole and moved into place; one that cannot be read is named,
@@ -11894,7 +11900,7 @@ looked for again on the next read (#1636).
 
 </td><td>
 
-#605, #611, #612, #700, #911, #1636
+#605, #611, #612, #700, #911, #1636, #4476
 
 </td></tr>
 <tr><td>

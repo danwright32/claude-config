@@ -67,12 +67,13 @@ const asked = async ($: EngineInterface, what: string, argv: string[]): Promise<
 // left unanswered refuses at once, so a call's reads cannot each wait again.
 const twice = <T>(call: SecondAsk, ask: () => Promise<T>): Promise<T> => askedTwice(ask, 'collision-guard', call)
 // The session list, the one read every judgement here starts from, and whose call this is (#4383).
-// The registry names this session by `selfId`, which is null from a registry module that has not
-// finished starting, while this session's own record still reads open. Claude Code itself gives the
-// id of the session a call belongs to, a subagent's call its parent's. So both are asked, and a
-// record under either id (`mine`) is this session's own. Where neither answers, `unplaced` says
-// why: no open record can then be told from this session's own, so none may be named as another
-// session's, put to the judge or sent a message.
+// The registry names the caller's session by `selfId` and refuses the list where it cannot (#4476).
+// A session reloads each mod alone, so a registry loaded from before that can still answer with no
+// id while this session's own record reads open: the value is checked here, never taken as given.
+// Claude Code itself gives the id of the session a call belongs to, a subagent's call its parent's.
+// So both are asked, and a record under either id (`mine`) is this session's own. Where neither
+// answers, `unplaced` says why: no open record can then be told from this session's own, so none
+// may be named as another session's, put to the judge or sent a message.
 type Sessions = Awaited<ReturnType<EngineInterface['sessions']['list']>> & { mine: string[]; unplaced?: string }
 const sessionsNow = async ($: EngineInterface, call: SecondAsk): Promise<Sessions> => {
   const list = await twice(call, () => $.sessions.list())
