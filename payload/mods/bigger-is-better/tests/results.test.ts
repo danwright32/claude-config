@@ -5,6 +5,7 @@ import { handedKey } from '../hooks/handed.ts'
 import { KEEP_DAYS, passKey } from '../hooks/passes.ts'
 import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, results as resultsFeature } from '../hooks/results.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
+import { FORMAT_1_PICKED } from './stored-format-1.ts'
 import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const RESULT = 'mcp__bigger-is-better__result'
@@ -120,7 +121,7 @@ const SIDE_BY_SIDE_QUESTION = [
 const REMOVAL_QUESTION = [
   `Pull request #34 for ${SHOWN} deletes 1 file the bigger version did not list under what it removes:`,
   'src/legacy/query.ts',
-  'It lists: the live query path; the date range filter beyond 90 days.',
+  'It lists no file.',
   'Allow the deletion, or keep the file?',
 ].join('\n')
 const DELETES = pr({
@@ -486,7 +487,7 @@ test('a pull request deleting a file the picked version did not list is held and
     multiSelect: false,
   })
   expect(w.drawn).toMatchObject([{ toolUseId: 'c1', reason: `This merge of pull request #34 is held: it deletes 1 file the bigger version for ${SHOWN} did not list under what it removes, and you have not answered.` }])
-  expect(of(w.decisions(), 'removed')).toMatchObject([{ offer: 'o1', pr: 34, count: 1, files: ['src/legacy/query.ts'], listed: ['the live query path', 'the date range filter beyond 90 days'], subject: SUBJECT }])
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ offer: 'o1', pr: 34, count: 1, files: ['src/legacy/query.ts'], listed: [], offerFormat: 2, subject: SUBJECT }])
   expect(of(w.events(), 'merge-held')).toMatchObject([{ why: ['removal-unanswered'] }])
   // Held again, the same question and no second decisions line.
   expect(callIn((await merge($, w)).deny)).toEqual(call)
@@ -500,19 +501,106 @@ test('a pull request deleting a file the picked version did not list is held and
   expect((await merge($, w)).deny).toContain('It deletes 1 file the picked version did not list under what it removes (src/legacy/range.ts)')
 })
 
-test('a deleted file the picked version names under removes is not asked about, and a renamed file is no deletion', KIT, async ($, on) => {
+const deleted = (path: string) => ({ path, additions: 0, deletions: 120, changeType: 'DELETED' })
+const LISTS_BOTH = withPath(HUNDRED, 'bigger.removesPaths', ['src/legacy/query.ts', 'src/legacy/range.ts'])
+
+test('R25: a pull request deleting exactly the files the picked version lists by path merges with no question, and a renamed file is no deletion', KIT, async ($, on) => {
   const w = await app($, on)
-  await built($, w, withPath(HUNDRED, 'bigger.removes', ['the old live query in src/legacy/query.ts', 'Range.ts, the date range filter']))
+  await built($, w, LISTS_BOTH)
   await result($, ONE_TEN)
-  w.tctl.prs['34'] = pr({
-    files: [
-      { path: 'src/legacy/query.ts', additions: 0, deletions: 120, changeType: 'DELETED' },
-      { path: 'src/legacy/range.ts', additions: 0, deletions: 30, changeType: 'DELETED' },
-      { path: 'src/report/table.ts', additions: 2, deletions: 2, changeType: 'RENAMED' },
-    ],
-  })
+  w.tctl.prs['34'] = pr({ files: [deleted('src/legacy/query.ts'), deleted('src/legacy/range.ts'), { path: 'src/report/table.ts', additions: 2, deletions: 2, changeType: 'RENAMED' }] })
   expect(await merge($, w)).toEqual(RAN)
   expect(of(w.decisions(), 'removed')).toEqual([])
+  expect(w.kept('owed:')).toEqual([])
+  expect(w.drawn).toEqual([])
+})
+
+test('R25: a file of the same name in another folder, and one whose path differs only in case, is not the file the picked version lists, and each is asked about', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, LISTS_BOTH)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr({ files: [deleted('src/legacy/query.ts'), deleted('src/report/query.ts'), deleted('src/legacy/Range.ts'), deleted('legacy/range.ts')] })
+  const held = await merge($, w)
+  expect(held.deny).toContain('It deletes 3 files the picked version did not list under what it removes (src/report/query.ts, src/legacy/Range.ts, legacy/range.ts), and Dan has not answered.')
+  expect((callIn(held.deny).questions[0]?.question as string).split('\n')).toEqual([
+    `Pull request #34 for ${SHOWN} deletes 3 files the bigger version did not list under what it removes:`,
+    'src/report/query.ts',
+    'src/legacy/Range.ts',
+    'legacy/range.ts',
+    'It lists: src/legacy/query.ts; src/legacy/range.ts.',
+    'Allow the deletion, or keep the files?',
+  ])
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ count: 3, files: ['src/report/query.ts', 'src/legacy/Range.ts', 'legacy/range.ts'], listed: ['src/legacy/query.ts', 'src/legacy/range.ts'], offerFormat: 2 }])
+})
+
+test('R25: a sentence under removes that names a file, by its path or by its name, lists no file: its deletion is asked about', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, withPath(HUNDRED, 'bigger.removes', ['the old live query in src/legacy/query.ts', 'Range.ts, the date range filter', 'drop the old data.ts loader']))
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr({ files: [deleted('src/legacy/query.ts'), deleted('src/legacy/range.ts'), deleted('src/a.ts')] })
+  const held = await merge($, w)
+  expect(held.deny).toContain('It deletes 3 files the picked version did not list under what it removes (src/legacy/query.ts, src/legacy/range.ts, src/a.ts), and Dan has not answered.')
+  expect((callIn(held.deny).questions[0]?.question as string).split('\n').at(-2)).toBe('It lists no file.')
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ count: 3, listed: [], offerFormat: 2 }])
+})
+
+/** The offer under `id` put back as format 1 of the store wrote it: the same fields and answer, with no list of paths on either version. */
+const asFormat1 = (w: TW, id = 'o1') => {
+  const kept = JSON.parse(JSON.stringify(w.store[`offer:${id}`])) as { offer: { asked: Record<string, unknown>; bigger: Record<string, unknown> } }
+  delete kept.offer.asked.removesPaths
+  delete kept.offer.bigger.removesPaths
+  w.store[`offer:${id}`] = { ...kept, v: 1 }
+}
+
+test('an offer stored under format 1 lists no file by path, so every file its pull request deletes is asked about, one its removes names included, in words that say why', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, withPath(HUNDRED, 'bigger.removes', ['the old live query in src/legacy/query.ts', 'Range.ts, the date range filter']))
+  asFormat1(w)
+  const before = JSON.stringify(w.store['offer:o1'])
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr({ files: [deleted('src/legacy/query.ts'), deleted('src/legacy/range.ts'), { path: 'src/report/table.ts', additions: 2, deletions: 2, changeType: 'RENAMED' }] })
+  const held = await merge($, w)
+  expect(held.deny).toContain('It deletes 2 files (src/legacy/query.ts, src/legacy/range.ts). The picked version was offered before an offer listed the files it deletes by path, so each is asked about, and Dan has not answered.')
+  expect(held.deny).not.toContain('did not list')
+  const call = callIn(held.deny)
+  expect((call.questions[0]?.question as string).split('\n')).toEqual([
+    `Pull request #34 for ${SHOWN} deletes 2 files. The bigger version was offered before an offer listed the files it deletes by path, so each is asked about:`,
+    'src/legacy/query.ts',
+    'src/legacy/range.ts',
+    'It said it removes: the old live query in src/legacy/query.ts; Range.ts, the date range filter.',
+    'Allow the deletion, or keep the files?',
+  ])
+  expect(w.drawn).toMatchObject([{ reason: `This merge of pull request #34 is held: it deletes 2 files for ${SHOWN}. The bigger version was offered before an offer listed the files it deletes by path, so each is asked about, and you have not answered.` }])
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ count: 2, files: ['src/legacy/query.ts', 'src/legacy/range.ts'], listed: [], offerFormat: 1 }])
+  // The stored offer is judged as it lies, and never written again under another format.
+  expect(JSON.stringify(w.store['offer:o1'])).toBe(before)
+  await chose($, w, call, 'Allow the deletion')
+  expect(await merge($, w)).toEqual(RAN)
+  expect(JSON.stringify(w.store['offer:o1'])).toBe(before)
+})
+
+test('an offer as format 1 wrote it is still claimed under, its result judged against its promise, and a file its pull request deletes asked about, with the stored offer left as it was', KIT, async ($, on) => {
+  const w = await app($, on)
+  const written = JSON.stringify(FORMAT_1_PICKED)
+  w.store['offer:f1picked'] = JSON.parse(written)
+  expect((await tool($, CLAIM, { offer: 'f1picked', path: FILE })).deny).toBeUndefined()
+  const r = await tool($, RESULT, { offer: 'f1picked', path: FILE, label: 'measured', measured: 'the page loaded in 0.3 seconds', number: 0.3, basis: 'timed over 20 loads of the report page' })
+  expect(r.deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'f1picked', verdict: 'met' }])
+  w.tctl.prs['34'] = DELETES
+  const held = await merge($, w)
+  expect(held.deny).toContain('It deletes 1 file (src/legacy/query.ts). The picked version was offered before an offer listed the files it deletes by path, so each is asked about, and Dan has not answered.')
+  expect((callIn(held.deny).questions[0]?.question as string).split('\n').at(-2)).toBe('It said it removes: the live query path; the date range filter beyond 90 days.')
+  expect(JSON.stringify(w.store['offer:f1picked'])).toBe(written)
+})
+
+test('an offer stored under format 1 whose pull request deletes no file merges with no question', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  asFormat1(w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  expect(await merge($, w)).toEqual(RAN)
   expect(w.kept('owed:')).toEqual([])
 })
 
