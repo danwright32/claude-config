@@ -4807,10 +4807,13 @@ was (#3472).
 
 The gates that ask, and refuse a command holding a line the reader names as one they could not
 check: `slack-drafts-only-gate.sh` (#3464), `db-write-ask.sh` with `read-only-query-allow.sh`
-(#3472, the first group), and since the second group `check-zsh-builtins.sh`,
+(#3472, the first group), since the second group `check-zsh-builtins.sh`,
 `check-screenshot-window.sh`, `temp-worktree-gate.sh` and the check `pr-review-gate.sh` makes of a
-command naming the lessons review's read records (`lib/review-record-writes.py`). The rest of the
-callers do not ask yet, and #3472 lists them.
+command naming the lessons review's read records (`lib/review-record-writes.py`), and since the
+third group the four that find a gh command through `gh_issue_scan.py`:
+`check-work-names-publish.sh`, `require-issue-fields.sh`, `no-session-link-in-comments.sh` and the
+check `announce-label-ask.sh` makes of a command naming the label. The rest of the callers do not
+ask yet, and #3472 lists them.
 
 Each of the four in the second group reads the command twice. First as it always did, and what
 that reading finds is refused in the words it always was. Then through `lib/unsure-reading.py`,
@@ -4864,6 +4867,43 @@ a load average of 23 to 27, gave medians of 59.0 ms before and 69.4 after for th
 and 65.8 for the screenshot check, 76.6 and 89.1 for the temp worktree gate, and 70.4 and 80.9 for
 `pr-review-gate.sh` on a grep naming a record. Most of it is loading `lib/db-write-calls.py`, where
 the rule lives, which was 8 to 16 ms of python3 on the same day.
+
+The third group is the four gates that find a gh command through `gh_issue_scan.py`: the work
+names check, the issue field gate, the session link gate, and the announce label gate's check of a
+command that names the label. They share one function there, `asked_too()`, which reads a command
+twice as the second group does: first as it always was, and what that finds is refused in the
+words it always was, then through the door. These judges ask GitHub and git while they read (is the
+repository public, what does the pull request hold), so the second reading is not a second run of
+the judge. The door keeps each reading the first run asked the reader for (`keeping()`) and asks
+the reader for each again as a caller that asks (`again()`). Where every one comes back the same,
+with no line named, the first verdict stands and nothing was asked of GitHub twice. The judge runs
+a second time only where the reader reads the command differently for a caller that asks. The work
+names check reads a body file through the issue field gate's own copy of the scanner, which holds
+its own copy of the reader, so both copies are kept and asked.
+
+A line the reader names is refused for any command that reaches the judge, whatever stands on the
+line, as in the second group. What reaches each judge here is narrower than there: a command that
+holds `gh` as a word, and for the label check one that also names `changelog/announce`. So a
+commit message that mentions gh and quotes a line with a `#` between backquotes is refused by the
+first three, though it posts nothing. No override waives a named line (the session link gate's
+`ALLOW_SESSION_LINK_IN_COMMENT=1` and the issue field gate's overrides still waive what they did),
+since which command an override stands before could not be read either. Beside a library folder
+with no door, no `lib/db-write-calls.py`, or a reader that cannot be asked, each gate still refuses
+what the first reading finds, and a command it can then read only once is refused where its text
+plainly names what the gate judges (a gh command that posts text, an issue create or a body file, a
+post of a comment, a gh command that can put the label on), as each gate already did with a
+command it could not read. Not covered by this group: the guard on gh a script reaches (`bin/gh`,
+the work names check's `gh_main`), which judges one gh call a script makes, or the alias that call
+expands to, and still reads it once, and the label gate's two checks of a command that may write
+the approvals record, which are unchanged. Suite: `hooks/test-unsure-reading-gh-gates.sh`.
+
+What it costs these four, on a command the judge reads and passes, 15 runs a side taken turn about
+on 2026-12-03 on the personal MacBook, at a load average of 186 to 420, where the wall clock mostly
+measures the wait for a processor: medians of 545 ms before and 641 after for the work names check,
+212 and 239 for the issue field gate, 160 and 204 for the session link gate, and 200 and 213 for
+the label check. In processor time, which the load moves less, the medians were 170 ms and 190,
+100 and 110, 100 and 110, and 120 and 130, read from a clock that ticks every 10 ms. A command that
+leaves at a hook's first match costs what it did.
 
 ### What a push actually waits on
 

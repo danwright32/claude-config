@@ -1136,6 +1136,104 @@ def gh_writes(command, cwd=None, environ=None, kinds=WRITE_KINDS):
     return found, apis, sum(1 for kind, _, _, _ in found if kind in WRITE_KINDS) + len(apis)
 
 
+# ---- asked_too: a gate's two readings of one command (claude-config#3472) ----
+#
+# The shared reader took a # for a comment by a rule the shell does not follow, so a gh command on
+# the rest of that line was left out of everything here (claude-config#3464). It now reads on where
+# every shell does, and names the lines it cannot vouch for, but only for a caller that asks. The
+# asking, the rule and the words for each named line live in lib/unsure-reading.py, the door every
+# gate that asks goes through. What is here is the one way the gates reading through this file
+# use it, so that the four of them read a command twice by one rule.
+
+
+class UnsureLine(Exception):
+    """The command holds a line the shared reader named: one it cannot vouch for. The words say
+    which line, why, and how to write the command so that it can be read."""
+
+
+class Unasked(Exception):
+    """The reading the reader gives a caller that asks could not be made (the door or the library
+    its rule lives in is missing, or the reader cannot be asked). The words say which."""
+
+
+def unsure_door():
+    """(lib/unsure-reading.py, None), or (None, why it could not be loaded)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "unsure-reading.py")
+    try:
+        spec = importlib.util.spec_from_file_location("unsure_reading", path)
+        door = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(door)
+        if not (callable(getattr(door, "keeping", None)) and callable(getattr(door, "again", None))):
+            return None, (path + " is a copy from before it could keep a gate's first reading (reinstall the "
+                          "hooks with claude-sync pull)")
+        return door, None
+    except Exception:  # noqa: BLE001  whatever stops the load, the gate is told and decides
+        return None, (path + ", through which the reader is asked which lines it is unsure of, could not be "
+                      "loaded (reinstall the hooks with claude-sync pull)")
+
+
+def asked_too(read, others=()):
+    """What read() finds in a command, by the reading every gate here always made and then by the
+    reading the shared reader gives a caller that asks which lines it is unsure of.
+
+    read() is a gate's whole judging of one command: it returns what the gate refuses, or nothing.
+    It is run first exactly as it always was, and what it finds, or raises, is the gate's to answer
+    in the words it always used: the reader is asked nothing more when read() found something. When
+    it found nothing, or could not read the command, the readings it made are made again as the
+    reader gives them to a caller that asks:
+
+      - a line the reader names raises UnsureLine, whatever read() made of the rest;
+      - a reading that comes back different (a # every shell reads inside a word, read on past)
+        has read() run again by that reading, and what it finds then is returned;
+      - readings that all come back the same return what read() found, with read() run once, so a
+        gate that asks GitHub or git as it judges asks once;
+      - a second reading that cannot be made raises Unasked.
+
+    A command read() could not read (it raised Unreadable) raises that Unreadable again unless a
+    line was named or the asked reading found something. So asking never refuses less than not
+    asking did. others are readers besides this file's own that read() reads through (a second
+    copy of this file loaded by a library, which holds its own)."""
+    if READER_ERROR is not None:
+        return read()
+    door, why = unsure_door()
+    if door is None:
+        found = read()
+        if found:
+            return found
+        raise Unasked(why)
+    unread = None
+    with door.keeping(_sw, *others) as kept:
+        try:
+            found = read()
+        except ReaderMissing:
+            raise
+        except Unreadable as e:
+            found, unread = None, e
+    if found:
+        return found
+
+    def guarded():
+        try:
+            return read()
+        except Unreadable as e:
+            return e
+
+    got, fault = door.again(kept, None, guarded)
+    if fault is not None and door.named(fault):
+        raise UnsureLine(door.told(fault))
+    if unread is not None and not (got and not isinstance(got, Unreadable)):
+        raise unread
+    if isinstance(got, Unreadable):
+        # Read on past a # the shells read inside a word, the command could not be read to its
+        # end, and no line was named: it is a command the gate cannot read.
+        raise got
+    if got:
+        return got
+    if fault is not None:
+        raise Unasked(str(fault))
+    return None
+
+
 def deny_payload(reason):
     """The PreToolUse response that blocks the tool call."""
     return {

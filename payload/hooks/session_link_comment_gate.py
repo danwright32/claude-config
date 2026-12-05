@@ -151,25 +151,66 @@ def _api_writes_with_link(command, cwd):
     return False
 
 
+class Whole(str):
+    """A refusal judge_bash words in full, where REASON's sentence about a post that carries the
+    link would claim more than was read."""
+
+
+# What is said of a command holding a line the shared reader names (claude-config#3472). The %s is
+# the reader's own sentence for that line, with how to write the command so that it can be read.
+UNCHECKED = (
+    "The session link gate could not check this command: %s. So whether it posts the Claude session "
+    "link in a comment, review or reply could not be told, and it is refused.\n"
+    "Write the command as that says, then re-run."
+)
+# What is said when the reading the reader gives a gate that asks could not be made at all, of a
+# command that plainly posts a comment, a review or a reply.
+UNASKED = (
+    "The session link gate cannot read this command as the shared reader gives one to a gate that asks "
+    "which lines it is unsure of: %s. So it cannot tell whether the comment, review or reply it posts "
+    "carries the Claude session link, and refuses it.\n"
+    "Restore the hooks with claude-sync pull, then re-run."
+)
+
+
+def _posts_link(command, cwd):
+    """judge_bash's answer by one reading of the command, whichever the reader is giving. Raises
+    scan.Unreadable."""
+    found = scan.scan_gh_in_context(command, cwd, dict(os.environ), COMMENT_KINDS | CLOSE_KINDS)
+    for kind, args, envs, place in found:
+        if OVERRIDE in envs:
+            continue
+        if kind in CLOSE_KINDS:
+            if any(LINK.search(a) for a in scan.flag_values(args, "--comment", "-c")):
+                return "closing comment"
+            continue
+        if _comment_body_has_link(args, command, place):
+            return "review" if kind == ("pr", "review") else "comment"
+    if _api_writes_with_link(command, cwd):
+        return "comment or reply"
+    return None
+
+
 def judge_bash(command, cwd):
     """The kind of post that would carry the link ("comment", "review", "closing comment" or
-    "comment or reply"), or None."""
+    "comment or reply"), READER_MISSING, a Whole refusal, or None.
+
+    The command is read twice (scan.asked_too, claude-config#3472): as it always was, and what
+    that finds is answered as it always was, then as the reader gives it to a caller that asks
+    which lines it is unsure of. A # every shell reads inside a word no longer hides a comment
+    posted on the rest of its line, and a command naming gh that holds a line the reader names is
+    refused as one this gate could not check, whatever stands on that line."""
     # Only a command naming gh can post; a body file may hold the link the command text does not.
     if not re.search(r"\bgh\b", command):
         return None
     try:
-        found = scan.scan_gh_in_context(command, cwd, dict(os.environ), COMMENT_KINDS | CLOSE_KINDS)
-        for kind, args, envs, place in found:
-            if OVERRIDE in envs:
-                continue
-            if kind in CLOSE_KINDS:
-                if any(LINK.search(a) for a in scan.flag_values(args, "--comment", "-c")):
-                    return "closing comment"
-                continue
-            if _comment_body_has_link(args, command, place):
-                return "review" if kind == ("pr", "review") else "comment"
-        if _api_writes_with_link(command, cwd):
-            return "comment or reply"
+        return scan.asked_too(lambda: _posts_link(command, cwd))
+    except scan.UnsureLine as e:
+        return Whole(UNCHECKED % e)
+    except scan.Unasked as e:
+        # No rewriting of the command clears this, so it is answered as a missing reader is.
+        if OVERRIDE not in command and POSTS.search(command):
+            return Whole(UNASKED % e + BASH_OVERRIDE)
     except scan.ReaderMissing:
         # No reader, so no command can be read and a body file cannot be found (claude-config#2059):
         # refuse every gh command that plainly posts a comment, a review or a reply.
@@ -200,6 +241,8 @@ def main():
         what = written if written and LINK.search(json.dumps(tool_input)) else None
     if what == READER_MISSING:
         json.dump(scan.deny_payload(READER_MISSING_REASON % scan.READER_ERROR + BASH_OVERRIDE), sys.stdout)
+    elif isinstance(what, Whole):
+        json.dump(scan.deny_payload(str(what)), sys.stdout)
     elif what:
         reason = REASON % what + (BASH_OVERRIDE if tool == "Bash" else "")
         json.dump(scan.deny_payload(reason), sys.stdout)

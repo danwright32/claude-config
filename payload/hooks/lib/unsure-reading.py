@@ -32,7 +32,17 @@ A gate calls its reading twice: first as it always did, and refuses what that fi
 it always used, then through second(). So a gate that asks never refuses less than it did: what
 the asked reading drops (a command the shell does not run, inside a heredoc that a # read as text
 opens) the first reading still finds.
+
+A gate whose reading is costly (it asks GitHub or git as it judges) keeps the readings its first
+reading made and is not made to judge a second time where the reader gives a caller that asks
+the very same readings:
+
+    keeping(*readers)        -> a block in which each reader's readings are kept
+    again(kept, first, read) -> (first, None) where nothing differs and no line is named, else
+                                as second(), with every kept reader asked at once
 """
+import contextlib
+import copy
 import importlib.util
 import os
 import sys
@@ -240,6 +250,101 @@ def second(sw, read):
     except Exception as e:  # noqa: BLE001  a reading that fails is a fault, never a pass
         return None, ("lib/shell-words.py could not read the command as it reads one for a caller that asks "
                       "which lines it is unsure of (%s)" % type(e).__name__)
+
+
+def _keeper(plain, readings):
+    """plain, with each reading it makes added to readings: what it was asked (its arguments as
+    they stood before the call), what it gave, what it left in the lists handed to it, and what it
+    raised. A reading that cannot be kept is kept as None. Keeping never changes what plain gives
+    or raises."""
+    def commands(*args, **more):
+        try:
+            before = copy.deepcopy((args, more))
+        except Exception:  # noqa: BLE001  what cannot be copied is not kept, and the reading goes on
+            before = None
+        raised = None
+        try:
+            got = plain(*args, **more)
+        except Exception as e:
+            got, raised = None, (type(e).__name__, str(e))
+            raise
+        finally:
+            try:
+                readings.append(None if before is None else (before, copy.deepcopy(got), copy.deepcopy((args, more)), raised))
+            except Exception:  # noqa: BLE001
+                readings.append(None)
+        return got
+
+    return commands
+
+
+@contextlib.contextmanager
+def keeping(*readers):
+    """Inside the block, every reading each reader's commands() makes is kept, for again(). The
+    block is given [(reader, its readings), ...]. Nothing is asked of a reader that the gate did
+    not ask, each reads as it always did, and each reads as it did once the block ends."""
+    plains, kept = [], []
+    try:
+        for sw in readers:
+            readings = []
+            plains.append((sw, sw.commands))
+            sw.commands = _keeper(sw.commands, readings)
+            kept.append((sw, readings))
+        yield kept
+    finally:
+        for sw, plain in plains:
+            sw.commands = plain
+
+
+def _same(sw, reading):
+    """Whether a kept reading, made again by sw as it reads now, gives what it gave: the same
+    commands, the same lists filled, or the same failure. One that was not kept is answered no."""
+    if reading is None:
+        return False
+    before, got, after, raised = reading
+    args, more = copy.deepcopy(before)
+    try:
+        now = sw.commands(*args, **more)
+    except Exception as e:  # noqa: BLE001  a line named here is the caller's asked_reading()'s to report
+        return raised == (type(e).__name__, str(e)) and (args, more) == after
+    return raised is None and now == got and (args, more) == after
+
+
+def _each(readers, read):
+    """second() with every reader in readers asked at once: (what read() gave, None), or (None, the
+    first fault)."""
+    if not readers:
+        return read(), None
+    got, fault = second(readers[0], lambda: _each(readers[1:], read))
+    return (None, fault) if fault is not None else got
+
+
+def again(kept, first, read):
+    """second() for a gate whose read() is costly (it asks GitHub or git as it judges) and that
+    kept the readings its first reading made (keeping()), first being what read() gave then.
+
+    Every kept reading is made again as its reader gives it to a caller that asks. A line named in
+    any of them is (None, the fault), as second() answers it. Where none is named and every reading
+    comes back as it was, read() would be told nothing new, so it is not run: (first, None). Where
+    a reading comes back different (a # every shell reads inside a word, read on past), or one
+    could not be kept, read() is run again by the asked reading, and the answer is second()'s.
+
+    The gate's own reading can differ between the two only where commands() does: that is the one
+    function a caller that asks is given differently (lib/db-write-calls.py asking()), and every
+    other function of the reader reaches it by that name. Never raises."""
+    readers = [sw for sw, _ in kept]
+    if not readers:
+        return first, None
+
+    def same():
+        return all(_same(sw, reading) for sw, readings in kept for reading in readings)
+
+    alike, fault = _each(readers, same)
+    if fault is not None:
+        return None, fault
+    if alike:
+        return first, None
+    return _each(readers, read)
 
 
 def named(fault):

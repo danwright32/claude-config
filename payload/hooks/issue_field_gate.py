@@ -538,6 +538,18 @@ def build_reason(offenders, failing, others=()):
     return "\n".join(lines)
 
 
+def _refused(command, cwd):
+    """evaluate()'s answer where it holds anything to refuse, else None. Raises scan.Unreadable."""
+    offenders, failing, others = evaluate(command, cwd)
+    return (offenders, failing, others) if offenders or others else None
+
+
+# What is said of a command holding a line the shared reader names (claude-config#3472). The %s is
+# the reader's own sentence for that line, with how to write the command so that it can be read.
+UNCHECKED = ("The issue field gate could not check this command: %s. So whether it files an issue, or posts a "
+             "body from a file, could not be told, and it is refused. Write the command as that says, then re-run.")
+
+
 def _has_override(command, override):
     """Whether the text of a command it could not read sets an override anywhere as a word of its own."""
     return re.search(r"(?:^|[\s;&|(])%s(?=\s)" % re.escape(override), command) is not None
@@ -572,6 +584,9 @@ def unreadable_reason(command, error):
     if isinstance(error, scan.ReaderMissing):
         # Nothing in the command is wrong, so the remedy is the reader, not a quote (claude-config#2059).
         remedy = ("Put lib/shell-words.py back beside the gate (claude-sync pull restores it), then re-run")
+    elif isinstance(error, scan.Unasked):
+        # Nor here: the reading the reader gives a gate that asks could not be made (claude-config#3472).
+        remedy = "Restore the hooks with claude-sync pull, then re-run"
     else:
         remedy = "Close that quote, or reword so the line holds no lone quote, then re-run"
     return ("The issue field gate could not read this command, so it cannot judge the %s in it: %s. %s; if the "
@@ -594,18 +609,29 @@ def main():
     except Exception:
         return 0
 
+    # The command is read twice (scan.asked_too, claude-config#3472): as it always was, and what
+    # that finds is refused as it always was, then as the reader gives it to a caller that asks
+    # which lines it is unsure of. A # every shell reads inside a word no longer hides a create on
+    # the rest of its line.
     try:
-        offenders, failing, others = evaluate(command, cwd)
-    except scan.Unreadable as e:
+        found = scan.asked_too(lambda: _refused(command, cwd))
+    except scan.UnsureLine as e:
+        # A line the reader names is one nobody can read, so a command naming gh that holds one is
+        # refused whatever stands on that line. No override waives it: which command one prefixes
+        # could not be read either, and the command can be written so that it is read.
+        if re.search(r"\bgh\b", command):
+            json.dump(scan.deny_payload(UNCHECKED % e), sys.stdout)
+        return 0
+    except (scan.Unreadable, scan.Unasked) as e:
         reason = unreadable_reason(command, e)
         if reason:
             json.dump(scan.deny_payload(reason), sys.stdout)
         return 0
 
-    if not offenders and not others:
+    if not found:
         return 0
 
-    json.dump(scan.deny_payload(build_reason(offenders, failing, others)), sys.stdout)
+    json.dump(scan.deny_payload(build_reason(*found)), sys.stdout)
     return 0
 
 
