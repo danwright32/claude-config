@@ -240,11 +240,18 @@ export const MAX_QUESTION_ROWS = 20
 export const MAX_SPARE_ROWS = 2
 const spareRows = (spare: unknown): number => (typeof spare === 'number' && Number.isInteger(spare) && spare > 0 ? Math.min(spare, MAX_SPARE_ROWS) : 0)
 
+const BOX_DRAWING_FIRST = 0x2500
+const BOX_DRAWING_LAST = 0x257f
+const columnsOf = (code: number): number => (code <= 0x7e || (code >= BOX_DRAWING_FIRST && code <= BOX_DRAWING_LAST) ? 1 : 2)
+
 /**
  * The rows `s` takes in a window `columns` wide: one for each line, and one more each time a line
  * runs past the width, words kept whole where they fit. Counted toward more rows wherever a
  * terminal could differ (L648): a character outside ASCII takes two columns, as the widest do; a
  * tab takes eight; spaces are never dropped at a wrap; and a word that does not fit starts a row.
+ * Box drawing (U+2500 to U+257F) is the one block past ASCII counted at one column: a terminal
+ * draws it one cell wide, and a rule across the window counted at two would be counted as two rows
+ * where one is drawn (#4364).
  */
 export const rowsAt = (s: string, columns: number = QUESTION_COLUMNS): number => {
   let rows = 0
@@ -253,7 +260,7 @@ export const rowsAt = (s: string, columns: number = QUESTION_COLUMNS): number =>
     let col = 0
     for (const piece of line.split(/( +)/)) {
       let width = 0
-      for (const c of piece) width += c === '\t' ? 8 : (c.codePointAt(0) ?? 0) > 0x7e ? 2 : 1
+      for (const c of piece) width += c === '\t' ? 8 : columnsOf(c.codePointAt(0) ?? 0)
       // A word that does not fit beside what the row holds starts the next; spaces fill on.
       if (col > 0 && col + width > columns && !piece.startsWith(' ')) {
         rows++
