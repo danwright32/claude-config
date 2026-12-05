@@ -500,7 +500,7 @@ describe('the morning holds back what was skipped at bedtime, and carries the ch
     expect(morningPrompt({ worker: true, issues: [], lessons: [], offers: false, skipped: old.skipped })).toContain('10.1 o/r #7: Keep the flag? (skipped at the bedtime that began at 11:50 PM ET on Thu Dec 3)')
   })
   test('the session is told sleep mode posts each answer on its issue, so it never posts or relays one itself', () => {
-    expect(m).toMatch(/Sleep mode posts each answer on its issue and checks it off there itself: never post it again, and never pass it to another session\./)
+    expect(m).toMatch(/Sleep mode posts each answer to a question naming its issue on that issue and checks it off there itself: never post it again, and never pass it to another session; one naming no issue is recorded, so no later morning asks it\./)
   })
   test('none of it uses a dash as punctuation', () => {
     expect(m).not.toMatch(DASHES)

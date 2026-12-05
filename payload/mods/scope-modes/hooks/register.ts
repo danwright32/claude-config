@@ -2565,11 +2565,17 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
     return [s]
   }
   const linked = await linkInto($, claims, name, by)
+  // A claim proves only that a post began; the answered record, written once the post landed, is
+  // what says it is on the issue.
   if (linked === 'taken') {
     const holder = await $.fs.read(`${claims}/${name}`).catch((err: unknown) => ({ unread: msg(err) }))
-    if (typeof holder !== 'string')
-      return [`Dan's answer to ${n} is claimed for posting on ${where} already, so it is not posted again here; which session claimed it could not be read (${holder.unread}).`]
-    return [holder === by ? `Dan's answer to ${n} was posted on ${where} already, so it is not posted again.` : `Dan's answer to ${n} is posted on ${where} by another session, which claimed it first, so it is not posted again here.`]
+    const who = typeof holder !== 'string' ? `a session that could not be read (${holder.unread})` : holder === by ? 'this session' : 'another session'
+    const landed = await $.fs.exists(answeredQuestionPath(dir, repo, q)).catch(() => false)
+    return [
+      landed
+        ? `Dan's answer to ${n} is posted on ${where} already, by ${who}, so it is not posted again here.`
+        : `Dan's answer to ${n} was claimed for posting on ${where} by ${who}, and no record says the post landed (it may still be under way, or have stopped), so it is not posted again here. Check ${where} for the decision.`,
+    ]
   }
   if (linked !== 'linked') return failed(`the claim that keeps two sessions from posting it could not be written: ${linked.error}`)
   const p = await postAnswer($, dir, repo, issue, q.text, answer, { by })

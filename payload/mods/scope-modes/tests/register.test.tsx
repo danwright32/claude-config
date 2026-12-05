@@ -6421,7 +6421,12 @@ test('a morning answer another session already claimed is posted by that session
   expect(w.comments).toEqual([])
   expect(w.edits).toEqual([])
   expect(w.files[FLAG_CLAIM]).toBe('s9')
-  expect(String(r)).toContain("Dan's answer to 3.1 is posted on o/r#7 by another session, which claimed it first, so it is not posted again here.")
+  // A claim proves only that a post began, so with no record of it landing that is what is said.
+  expect(String(r)).toContain("Dan's answer to 3.1 was claimed for posting on o/r#7 by another session, and no record says the post landed (it may still be under way, or have stopped), so it is not posted again here. Check o/r#7 for the decision.")
+  // Once the other session's post has landed, it is said as posted, and still not posted here.
+  w.files[answeredAt('o/r', 7, 'Keep the old flag?')] = '{"answer":"Drop it"}\n'
+  expect(await flagPicker($)).toContain("Dan's answer to 3.1 is posted on o/r#7 already, by another session, so it is not posted again here.")
+  expect(w.comments).toEqual([])
 })
 
 test('a morning answer that could not be posted is said, is not recorded answered, and posts when answered again (#4377)', withDeps, async ($, on) => {

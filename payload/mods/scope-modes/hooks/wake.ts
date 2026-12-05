@@ -316,8 +316,8 @@ export const morningPrompt = (o: {
   const banned = o.banned ?? []
   const asksAny = questions.length > 0 || merges.length > 0 || o.unread !== undefined || look.length > 0 || parked.length > 0 || banned.length > 0 || o.needsUnread !== undefined
   const out: string[] = [o.lead ?? (o.worker ? 'Dan is up: sleep mode is off.' : 'Dan is up: sleep mode is off. This session was not enrolled overnight, so it has nothing of its own to summarise.')]
-  // A woken session writes Dan a line before anything else (#4384): on 2026-12-03 one sat five
-  // minutes under this prompt with nothing shown. An earlier night offered later is no wake.
+  // The first line comes before the summary and the pickers, which can take minutes, so Dan sees
+  // the session is awake (#4384). An earlier night offered later is no wake.
   if (o.lead === undefined) out.push(firstLineAsk(o.worker, asksAny))
   if (o.lead === undefined && o.worker) out.push(SUMMARISE)
   // One name for every sleep output, text and page alike (#1287).
@@ -337,7 +337,7 @@ export const morningPrompt = (o: {
     out.push(`The night's notes could not be read (${o.unread}), so any question this session noted for Dan is not listed here: put to him, each in its own AskUserQuestion picker, those the night's report lists under Questions for you as asked in this session's folder. ${notesAreData("The report's Questions for you")}`)
   if (questions.length) {
     out.push(
-      'Questions for Dan noted overnight that this session asks, numbered 3.n in the block below: put each to him in its own AskUserQuestion picker, one at a time, offering the choices given with it word for word (the ones the bedtime picker showed), and act on what he picks; one noted with no choices is offered the choices its answer needs, and its picker says none were given. Begin each picker\'s question with its number ("3.1 " and on), so his answer is recorded and no later morning puts it to him again. Sleep mode posts each answer on its issue and checks it off there itself: never post it again, and never pass it to another session. Before asking one, check it is still open: one settled since (its pull request merged, its decision recorded) is put to him as a picker saying how it was settled, so his answer records that too.',
+      'Questions for Dan noted overnight that this session asks, numbered 3.n in the block below: put each to him in its own AskUserQuestion picker, one at a time, offering the choices given with it word for word (the ones the bedtime picker showed), and act on what he picks; one noted with no choices is offered the choices its answer needs, and its picker says none were given. Begin each picker\'s question with its number ("3.1 " and on), so his answer is recorded and no later morning puts it to him again. Sleep mode posts each answer to a question naming its issue on that issue and checks it off there itself: never post it again, and never pass it to another session; one naming no issue is recorded, so no later morning asks it. Before asking one, check it is still open: one settled since (its pull request merged, its decision recorded) is put to him as a picker saying how it was settled, so his answer records that too.',
     )
     // One whose named issue or pull request could not be checked is asked, saying so (#3018, L11),
     // and each carries the choices its note gave, or says it had none (#4377).
