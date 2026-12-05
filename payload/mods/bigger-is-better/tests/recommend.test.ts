@@ -116,6 +116,8 @@ test('R6: words Dan types at a question built from parts are kept with it in the
   expect(said(r)).toContain(`${RECOMMEND_TOOL}") with "question": "r4"`)
   expect(said(r)).toContain('His words are kept with the question, on this Mac only, and open it when it is asked again.')
   expect(said(r)).toContain('"reply" (one line that answers what Dan typed')
+  // The line Dan is shown says his words are kept, never that they were not recorded.
+  expect(w.typed).toEqual([{ guard: 'The bigger is better guard', typed: TYPED, still: 'the question on r4 is still owed', again: 'ask him again once you have replied', kept: true }])
   expect(files(w)).not.toContain(TYPED)
   expect(w.decisions().find(l => l.kind === 'owed-typed')).toMatchObject({ owed: 'r4', owedKind: 'worded', step: 'judge', subject: '/w/app@12-faster-report', offer: 'o1' })
   expect(w.events().filter(e => e.kind === 'owed-unanswered').map(e => e.why)).toEqual(['typed'])

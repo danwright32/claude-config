@@ -1585,7 +1585,7 @@ async function typedKept($: EngineInterface, ready: Ready, typed: string): Promi
   )
   let told = ''
   try {
-    await $.modkit.typedAnswer({ guard: GUARD_SAID, typed: clip(flat, 80), still, again: 'ask him again once you have replied' })
+    await $.modkit.typedAnswer({ guard: GUARD_SAID, typed: clip(flat, 80), still, again: 'ask him again once you have replied', kept: true })
   } catch (err) {
     told = ` Mod-kit could not tell him so (${msg(err)}), so tell him in one line.`
   }

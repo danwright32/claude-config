@@ -24,6 +24,27 @@ test("what Dan and Claude are told: his words quoted, what stays as it was, and 
   expect(typedMissing(undefined)).toBe('$.modkit.typedAnswer needs guard, typed, still, again as words')
 })
 
+const KEPT = { guard: 'The bigger is better guard', typed: 'which copy was that measured on', still: 'the question on t1 is still owed', again: 'ask him again once you have replied', kept: true }
+
+test('a guard that keeps what Dan typed says so: neither he nor Claude is told his words were not recorded, and a guard that keeps nothing is told as before', () => {
+  expect(typedToast('The bigger is better guard', true)).toBe(
+    'The bigger is better guard: what you typed is kept with the question and counts as no choice, because only choosing one of the answers counts. Choose one when Claude asks again.',
+  )
+  expect(typedAnswerText(KEPT)).toBe(
+    'Dan typed "which copy was that measured on" instead of choosing an answer, so no answer was recorded, and the question on t1 is still owed. His words are kept with the question. ' +
+      'Tell him in one line that what he typed is kept and counts as no choice, because only choosing one of the answers counts; answer what he said if it asks something; then ask him again once you have replied.',
+  )
+  for (const t of [typedToast('x', true), typedAnswerText(KEPT)]) {
+    expect(t).not.toContain('not recorded')
+    expect(DASHES.test(t)).toBe(false)
+  }
+  // Left out or false, the wording is the one every other guard already uses.
+  expect(typedToast('x', false)).toBe(typedToast('x'))
+  expect(typedAnswerText({ ...SAID, kept: false })).toBe(typedAnswerText(SAID))
+  expect(typedMissing(KEPT)).toBeUndefined()
+  expect(typedMissing({ ...SAID, kept: 'yes' as never })).toBe('$.modkit.typedAnswer needs kept as true or false when it is given')
+})
+
 // The noun the guards call, asked from another plugin as a mod asks it.
 const asker: { name: string; register: Register } = {
   name: 'asker',
@@ -58,4 +79,7 @@ test('$.modkit.typedAnswer shows Dan the toast and hands back what Claude is tol
   toastFails = false
   expect(await ask({ ...SAID, again: '' })).toBe('threw: $.modkit.typedAnswer needs again as words')
   expect(toasts.length).toBe(1)
+  // A guard that keeps his words is shown and told the kept wording.
+  expect(await ask(KEPT)).toBe(typedAnswerText(KEPT))
+  expect(toasts).toEqual([typedToast('Ask before saving'), typedToast('The bigger is better guard', true)])
 })

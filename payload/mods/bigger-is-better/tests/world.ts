@@ -277,7 +277,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       if (argv[1] === 'typedAnswer') {
         if (ctl.typedFails) return answer({ exitCode: 1, stdout: '', stderr: 'the toast could not be shown' })
         typed.push(input)
-        return answer(ok(JSON.stringify(`Dan typed "${String(input.typed)}" instead of choosing an answer, so it was not recorded, and ${String(input.still)}. Then ${String(input.again)}.`)))
+        const recorded = input.kept === true ? 'no answer was recorded' : 'it was not recorded'
+        return answer(ok(JSON.stringify(`Dan typed "${String(input.typed)}" instead of choosing an answer, so ${recorded}, and ${String(input.still)}. Then ${String(input.again)}.`)))
       }
     }
     ran.push(argv)

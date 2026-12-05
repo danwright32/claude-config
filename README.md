@@ -11654,7 +11654,9 @@ from his phone through Remote Control, never a handoff's opening prompt or any o
 by every mod that needs it), of what Dan and Claude are told when he types an answer to a mod's
 question instead of choosing one (`$.modkit.typedAnswer({ guard, typed, still, again })`, #1145: a
 toast saying it was not recorded, and Claude told to say so, answer what he said and ask the same
-question again, used by the design round guard and ask before saving), of git commands
+question again, used by the design round guard and ask before saving; with `kept: true`, which the
+bigger is better guard passes for a question it keeps his typed words with, both say his words are
+kept and count as no choice, #4375), of git commands
 (`$.modkit.git({ words, env })`: the subcommand, its arguments, the folder `-C` names and, since
 #3337, the repository and the working folder the command names apart from that folder, by
 `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`, each as written, the two variables read

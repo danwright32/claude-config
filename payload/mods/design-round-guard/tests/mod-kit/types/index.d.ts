@@ -344,10 +344,12 @@ export type ModKit = {
    * Dan typed an answer to a mod's question instead of choosing one (#1145): shows him a toast
    * saying it was not recorded, and returns what Claude is told, his words quoted, `still` (what
    * stays as it was, "nothing was saved") and `again` (how to ask once more, "ask him the same
-   * question again, with the same metadata"). The one wording every guard asking Dan uses, so none
-   * says it itself (tools/check-mod-shared-parts.sh). A part missing throws, naming it.
+   * question again, with the same metadata"). With `kept` true, for a guard that keeps his words
+   * with its question, both say they are kept and count as no choice. The one wording every guard
+   * asking Dan uses, so none says it itself (tools/check-mod-shared-parts.sh). A part missing
+   * throws, naming it.
    */
-  typedAnswer: (input: { guard: string; typed: string; still: string; again: string }) => Promise<string>
+  typedAnswer: (input: { guard: string; typed: string; still: string; again: string; kept?: boolean }) => Promise<string>
   /**
    * Holds back mod-kit's reload of this mod while it waits on work a reload would drop (#2100): a
    * Compact it started, a prompt it sent, a question it asked. mod-kit makes a mod load again when a

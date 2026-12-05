@@ -5175,7 +5175,8 @@ we have the question presented in plain terms so I actually know what is going t
   before saving both use it, and `tools/check-mod-shared-parts.sh` fails a mod saying it itself.
   Ask before saving now keeps a save waiting after a typed answer, so the same question can be asked
   again, and says so for the lesson's picker too; before, Claude was told to act on what Dan said
-  and he was told nothing.
+  and he was told nothing. A guard that keeps his words with its question passes `kept: true`
+  (#4375), and both the toast and what Claude is told then say they are kept.
 
 ### What #1151 changed, 2026-10-13
 
@@ -10225,7 +10226,10 @@ and `tests/asked.test.ts` draw each sample from its parts and compare it to the 
   which question and which step, the answered line counts the entries, the night note and the
   decisions line take the record text, and picker manners writes nothing for the owed source.
   The store is this Mac's own. Nothing shows the copy kept beside a result yet: the weekly
-  review reads record files and never the store, so it counts the times he typed.
+  review reads record files and never the store, so it counts the times he typed. The line he
+  is shown when he types comes from mod-kit's `typedAnswer` with `kept` set, the one option
+  added there: it says what he typed is kept with the question and counts as no choice. Every
+  other guard leaves the option out and still says a typed answer was not recorded.
 - **Two steps where the guard cannot judge** (R5). First only whether it met what it promised:
   "Yes, it met it" (with ", let it ship" before the job ships) or "Partly or no, ask me what
   next". Yes settles the result. Partly or no records his judgment and owes the second step at
