@@ -108,6 +108,9 @@ Each version states, in this order:
 - **What it removes**: a list, or "nothing" said outright. Removing something people use is its own
   entry in that list, never folded into another entry or into the rest. The picker shows a
   version's entries together on its one Removes line, with a semicolon between them.
+- **The files it deletes**: the path of every file the version deletes, each written from the root
+  of the repository. They are a list of their own, beside what it removes: an entry of what it
+  removes is a sentence about what people lose, and covers no file.
 - **New recurring cost**: money, minutes, calls to a paid service, or "none".
 - **Safety controls**: each security, permission, compliance or data safety control it touches, or
   "none touched".
@@ -158,9 +161,11 @@ so what you recommend is written after what it rests on.
 2. **`asked`**, the version Dan asked for, as he asked for it and never made weaker so the bigger
    one looks better: `what` (one sentence), `size` (`files` and `lines`, whole numbers),
    `risk`, `removes` (a list, one entry for each thing people use that it takes away, empty when it
-   takes nothing), `recurringCost` ("none" when there is none) and `safetyControls` ("none touched"
-   when it touches none).
-3. **`bigger`**, the best this job could realistically be: the same six fields, then
+   takes nothing), `removesPaths` (a list, the path of each file it deletes, written from the root
+   of the repository exactly as git names it, one file to an entry and never a folder or a pattern;
+   empty or left out when it deletes no file), `recurringCost` ("none" when there is none) and
+   `safetyControls` ("none touched" when it touches none).
+3. **`bigger`**, the best this job could realistically be: the same seven fields, then
    `ceilingBasis` (what you measured, read or counted to know this is the ceiling), then
    `ceilingLabel` (`measured` or `estimated`), then `promises` (`text`, and where the promise is a
    number, `number`, `unit` and `direction`, which is `higher` or `lower`).
@@ -175,7 +180,9 @@ measured, read or counted) in place of `bigger`, and leave out `reason` and `rec
 Each fact is one line of the picker, and a line is 76 columns wide with its label on it. Put no
 line break in any field. A line longer than that wraps onto a second row, and rows are what the
 guard counts. Two versions are 16 lines and every picker is held to 20 rows, so four of the lines
-may wrap once. This picker may take at most 2 rows more, one each for the two facts Dan weighs
+may wrap once. A version that lists files it deletes has one line more, Deletes files, with a
+semicolon between the paths, and that line's rows count like any other's.
+This picker may take at most 2 rows more, one each for the two facts Dan weighs
 most (his answer of 2026-12-02): the second row of `ceilingBasis`, or of `basis` where there is
 no bigger version, and the second row of `reason` are not counted against the 20. Neither row can
 go to any other line. So write the basis and the reason in full, up to two rows each, which is
@@ -187,8 +194,9 @@ names the fields that run past their rows.
 
 The guard refuses an offer and stores nothing when a field is missing, a label is outside its list,
 a size is not whole numbers, a field the tool has no place for is sent, a field holds something Dan
-could not read as written, or a basis or reason holds no word, is one word or only repeats its
-label ("estimated", "the bigger one"). The refusal names
+could not read as written, a file it deletes is listed as anything but that one file's path (a
+folder, a pattern, a path from outside the repository, the same path twice), or a basis or reason
+holds no word, is one word or only repeats its label ("estimated", "the bigger one"). The refusal names
 every problem at once. Put each right and send the whole offer again.
 
 ### Asking
@@ -232,6 +240,7 @@ seconds. The offer it makes:
     "size": { "files": 1, "lines": 30 },
     "risk": "A stale figure for up to a minute",
     "removes": [],
+    "removesPaths": [],
     "recurringCost": "none",
     "safetyControls": "none touched"
   },
@@ -240,6 +249,7 @@ seconds. The offer it makes:
     "size": { "files": 4, "lines": 200 },
     "risk": "New query: totals are checked against the old page first",
     "removes": ["The per query loader"],
+    "removesPaths": ["src/report/loader.ts"],
     "recurringCost": "none",
     "safetyControls": "none touched",
     "ceilingBasis": "Timed 5 times: the one query 0.2 s, the render 0.4 s",
@@ -420,10 +430,13 @@ record beside that promise before it merges, and the guard holds the merge until
    promise and recording a new result with the same tool.
 4. The guard holds a merge this session runs for the job while no result is recorded, while a short
    or uncompared result waits on his answer, and after he chose to keep going. It also holds a
-   merge whose pull request deletes a file the picked version did not name under `removes`, and
-   hands you that question: allow the deletion, or keep the files. So when you make an offer, name
-   every file its bigger version deletes, by path, under `removes`. A held merge is no failure: do
-   what the refusal says, then send the same merge again.
+   merge whose pull request deletes a file whose exact path the picked version did not list under
+   `removesPaths`, and hands you that question: allow the deletion, or keep the files. A file of
+   the same name in another folder is another file, and a sentence of what the version removes
+   lists none. So when you make an offer, list every file its bigger version deletes, by its path
+   from the root of the repository, under `removesPaths`. An offer Dan answered before offers
+   carried that list has none, so every file its pull request deletes is asked about. A held merge
+   is no failure: do what the refusal says, then send the same merge again.
 5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
    its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it
    then and record it with the same tool. A shortfall found after shipping is his to answer too:

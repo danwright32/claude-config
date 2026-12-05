@@ -11888,7 +11888,13 @@ Enterprise organization as both Macs are, sends every classic hook event past th
 installs, so no mod here ever sees one (#751); a write queued before the session ended stays on the
 old record. An end that keeps its id stops being asked about once that command's look or the beat
 has looked, and a write made while the id cannot be read is held for the record the next look names,
-never failed and never put on the closed record, said once in the debug log (#739). Read through
+never failed and never put on the closed record, said once in the debug log (#739). A list always
+names the session its caller belongs to, a subagent's call its parent's. A copy of the mod that
+holds no record of the session (freshly loaded, its start not finished or failed) asks Claude Code
+whose call it is and goes on with that session's own open record, beat included; a write there
+makes the record where there is none. Where the id cannot be read the list refuses and a write is
+held, never dropped (#4476; `tools/check-mod-registry-caller.sh` fails a contract, a registry line
+or a reader that would let a list name no session). Read through
 `$.sessions` by the collision guard, the job watcher and the goal tracker, and from the shell hooks
 through `hooks/lib/session_registry.py` by the sleep queue and the merge quiz's cleanup of held
 quizzes (#1787). Records are written whole and moved into place; one that cannot be read is named,
@@ -11898,7 +11904,7 @@ looked for again on the next read (#1636).
 
 </td><td>
 
-#605, #611, #612, #700, #911, #1636
+#605, #611, #612, #700, #911, #1636, #4476
 
 </td></tr>
 <tr><td>
@@ -14073,9 +14079,13 @@ Claude Code cut it for time or it threw, is refused once, in words saying the wa
 check and that this is no finding the agent holds anything. The agent's next stop is judged as any
 stop is where the hook can judge it; where it cannot judge that one either, the stop goes ahead and
 this conversation is told it went unchecked, so a check that keeps failing never holds an agent for
-good. That notice wakes this conversation where it is idle, as a quiet background agent's does,
-rather than waiting for a next tool call that may never come. Claude Code does not stop a hook it
-cuts, so the hook's own lines run on after that refusal:
+good. That notice reaches this conversation with its next tool result. **A session that makes no
+further tool call after that stop may never see it**: in the live runs behind #3655, 2 of 3
+sessions ended with the notice still queued and unread (#4043). It carries the same wake mark as a
+quiet background agent's notice, so the watcher also submits it as a prompt once this conversation
+is idle, at a turn's end or at the watcher's next look, but a session that ends first never reads
+it, and whether that wake reached any of those runs was not measured. Claude Code does not stop a
+hook it cuts, so the hook's own lines run on after that refusal:
 they find the stop already answered, and refuse nothing, count nothing against the agent and leave
 the record of the refusal alone. Where the stop had gone ahead unchecked, they tell this
 conversation what the agent held when the late check finished, or that it held nothing. The
@@ -14828,13 +14838,15 @@ Takes an offer of two versions of a job before it starts, through its own tool
 realistically be. The fields are written evidence first: the kind of work (number goal, new
 feature, bug fix, visual design, upkeep) and what it is for (customer screen, internal tool screen,
 alert or automated message, background job, config and tooling, integration or data), each from
-its fixed list; each version's size as files and lines, its risk, what it removes, any new
-recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
-whether that was measured or estimated, and what it promises; then the reason, and last which
-version is recommended. A third shape, no bigger version, carries why the version asked for is
+its fixed list; each version's size as files and lines, its risk, what it removes, the path of
+each file it deletes (`removesPaths`, a list of its own, empty or left out when it deletes none),
+any new recurring cost and the safety controls it touches; for the bigger one, what its ceiling
+rests on, whether that was measured or estimated, and what it promises; then the reason, and last
+which version is recommended. A third shape, no bigger version, carries why the version asked for is
 already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
 missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that
-is one word, holds no word or only repeats its label, a field the offer has no place
+is one word, holds no word or only repeats its label, a file it deletes listed as anything but
+that one file's path from the root of the repository, a field the offer has no place
 for, a field holding a line break or anything Dan could not see, and an offer whose picker would
 be taller than it may be (mod-kit's `askFault`). This one picker may be 22 question rows where
 every other is held to 20: the second row of the line saying what the ceiling rests on, and of
@@ -14843,7 +14855,8 @@ Nothing of a refused offer is stored.
 An accepted offer is stored pending in the mod's store under its own call's id, and the answer
 hands the session the exact AskUserQuestion call to make, under `metadata.source`
 `bigger-is-better:<id>`. The mod words that picker itself from the stored offer, one fact to a line
-with what a version removes and its new recurring cost each on a line of their own, and under its
+with what a version removes and its new recurring cost each on a line of their own and the files
+it deletes on one more where it lists any, and under its
 source refuses any other wording, a description on an answer, a second question, a field sent
 beside the questions, answers already filled in, a subagent's picker, and an offer already
 answered; each refusal hands back the call to make. Only Dan choosing an answer in the dialog
@@ -14967,8 +14980,12 @@ an offer for it and ask him before its first change, and his answer writes no pa
 Bash holds a merge before it runs, only for a command read as merging a pull request and only
 where the store holds a live pass under a bigger pick in the repository the command runs in.
 It holds with no result on record, with a short or uncompared result Dan has not answered,
-after he chose Keep going, and where the pull request deletes a file the picked version did
-not name under what it removes (asked as allow the deletion or keep the files). A held merge
+after he chose Keep going, and where the pull request deletes a file whose exact path the picked
+version did not list among the files it deletes (asked as allow the deletion or keep the files).
+A file of the same name in another folder is another file, and a sentence of what the version
+removes lists none. An offer is stored under format 2, which carries that list; one stored under
+format 1 holds none and still reads, so every file deleted under it is asked about (Dan, by picker
+on 2026-12-04, recorded on #4334: "Ask about each deleted file"). A held merge
 draws mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, and a
 lookup that fails, a command that cannot be read and the mod's own failure pass the merge with
 a line to Dan. Once a merge has returned, the pull request's size is written to `events.jsonl`
@@ -15406,18 +15423,21 @@ is not mod-kit's, or `watchesOnly` on a hook whose own lines refuse), and whatev
 a failure, never a pass. `tests/test-mod-guard-catch.sh` runs it in every full suite run on a
 fixture for each of those, on `payload/mods`, on the real style check with its catch taken off, and
 against Claude Code's own list of each mod's tool hooks where Claude Code is installed. Hooks at
-other events can refuse too, and none of them lets a tool call run unjudged. The job watcher's two
+other events can refuse too, and apart from one at `classic.PreToolUse`, the classic check before a
+tool call, none of them lets a tool call run unjudged. The job watcher's two
 have a catch of their own: cut at a subagent's end, it refuses the stop once and lets the next go
 ahead; cut at a permission prompt, it denies a subagent's prompt for a command it judges and leaves
 every other prompt alone. Is it live's hook at a turn's end passes when it is cut, by decision: a
 hold it could not read would cost a model turn on a guess. Its catch says so, the declared pass
 `cutPasses('why')` from mod-kit's `hooks/cutpass.ts`, which answers nothing and so changes nothing
-the hook did before. `tools/check-mod-guard-catch.sh` now holds these events too: a hook at a
-turn's end, a subagent's end, a permission prompt or a refused permission whose own lines can
-refuse fails unless it ends in a catch of the mod's own through `neverThrows` or in the declared
-pass. Some hooks are still owed one, because open pull requests were rewriting their files when the
-rule was written. They are listed inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`), an
-exemption Dan signs off: every run prints the ones it excused, and
+the hook did before. `tools/check-mod-guard-catch.sh` now holds these events too: a hook before a
+tool call (`classic.PreToolUse`, where a deny or an ask refuses), at a submitted message
+(`classic.UserPromptSubmit`), a turn's end, a subagent's end, a permission prompt or a refused
+permission whose own lines can refuse fails unless it ends in a catch of the mod's own through
+`neverThrows` or in the declared pass. Some hooks are still owed one, because open pull requests
+were rewriting their files when the rule was written. They are listed inside the check
+(`CATCH_OWED` in `tools/lib/ts_source.py`), an exemption Dan signs off: every run prints the ones
+it excused, and
 `python3 -I tools/lib/ts_source.py owed-list` prints them all. An entry whose hook gets a catch
 fails the check until it is taken off, and the check's suite holds the list to the entries it was
 written with, so the list can only shrink (#3655). The whole
