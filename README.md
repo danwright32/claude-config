@@ -3039,7 +3039,7 @@ that is cut short, altered, a link, or filed under another key is no record. Eac
 under another name and moved into place, and each write takes away what is older than ten minutes
 and all but the newest 256. A payload that names no tool call shares nothing.
 `lib/merge-reading-share.py` keeps the records and `test-merge-reading-share.sh` holds the cases.
-Measured on one command that runs `test-scanners-before-push.sh` (3,084 lines) through the eight
+Measured on 2026-12-05, on one command that runs `test-scanners-before-push.sh` (3,084 lines) through the eight
 gates started together, five samples each on a loaded Mac: a median of 75.2 processor seconds
 before and 15.7 after. The push gates read their scripts apart from this and are not changed.
 

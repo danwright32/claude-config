@@ -213,7 +213,9 @@ else fail "no folder for the records named and no home folder: two readings were
 echo "merge-reading-share: a reading another gate is still making (#4337)"
 
 # A record made ahead, then taken away, stands for the one a gate still reading will write.
-( : ) & wait "$!"; DEAD="$!"
+# A process that has ended, for a claim to name. Nothing is printed between its start and its wait.
+( : ) & DEAD="$!"
+wait "$DEAD"
 sleep 300 & LIVE="$!"
 again
 mv "$SHARE/$name" "$WORK/held.rec"
