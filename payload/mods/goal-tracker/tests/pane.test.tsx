@@ -85,7 +85,7 @@ const depsWithoutGoal: { name: string; register: Register } = {
 const MIN = 60_000
 
 type Listing = { open: unknown[]; closed: unknown[]; unreadable: string[]; selfId: string } | 'throws'
-/** Each transcript's goal records, as the shell would find them, by path; a string is a read that fails with it. */
+/** Each transcript's goal records, as the reader would find them, by path; a string is a read that fails with it. */
 type Transcripts = Record<string, string[] | string>
 const KIT_FAILS = 'the kit itself fails'
 const world = (on: On, listing: { now: Listing }, openReason?: string, closeThrows?: boolean, transcripts: Transcripts = {}) => {
@@ -99,7 +99,7 @@ const world = (on: On, listing: { now: Listing }, openReason?: string, closeThro
       const { origin } = JSON.parse(String(e.argv[2])) as { origin: never }
       return { value: { exitCode: 0, stdout: JSON.stringify(isDans(origin)), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    // mod-kit's goal reader (#1252), its own copy, its shell answered from the test's transcripts.
+    // mod-kit's goal reader (#1252), its own copy, its perl read answered from the test's transcripts.
     if (e.argv[0] === '__modkit' && e.argv[1] === 'goal') {
       const { transcript } = JSON.parse(String(e.argv[2])) as { transcript: string }
       // A mod-kit that cannot answer at all (one loaded before it had the reader).

@@ -14,7 +14,7 @@
 // command's own "Goal set:" line is not that record: it stays the last word on a goal that ended
 // without /goal clear (31 of 70 transcripts measured), as do the /goal command's own arguments.
 
-/** What the shell finds a transcript's goal records by: every one carries it, written this way. */
+/** What the reader finds a transcript's goal records by: every one carries it, written this way. */
 export const GOAL_MARK = '"type":"goal_status"'
 
 /**

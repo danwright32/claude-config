@@ -4,10 +4,9 @@ import type {} from '../types/index.d.ts'
 import { goalQuestion, NO_GOAL } from '../hooks/bedtime.ts'
 import { closingChecks, command, CURRENT, start, withDeps, world } from './engine-harness.tsx'
 
-// #4381: on 2026-12-03 at about 10:50 PM ET a session's /goal could not be read as sleep mode
-// started, because the read of its 144 MB transcript was still running at its limit while the Mac
-// was at a load of 100. A read that fails is tried once more before Dan is asked, so one slow moment
-// does not cost a night's work. The goal's record and its reads are the world's (engine-harness.tsx).
+// #4381: a goal read the reader answers as failed (most often one still running at its limit while
+// the Mac is busy) is tried once more before Dan is asked, so one slow moment does not cost a night's
+// work. The goal's record and its reads are the world's (engine-harness.tsx).
 const T1 = `${'/Users'}/x/.claude/projects/-repo/s1.jsonl`
 const TIMED_OUT = 'mod-kit: $.process.run(perl) aborted: still running after 20000ms'
 const recordOf = (w: { files: Record<string, string> }) => JSON.parse(w.files[CURRENT] as string) as Record<string, unknown>
