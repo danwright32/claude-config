@@ -10439,6 +10439,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Close a PR as contained in main only if its CURRENT head is inside a merged PR; one that says it carried the branch names an older head.
 - **L852. A call the caller stops waiting for is not canceled and may still land, so whenever it takes a lock, lease, claim or reservation, the give up path must release what the late answer shows was taken, or the thing taken must expire before the work it guards does. Otherwise the abandoned call holds the very thing every retry needs, and each retry is refused for as long as it lives.** (bidspoke#3630, 2026-11-12)
   SHORT: A call you stop waiting for may still land, so release the lock, lease or claim its late answer took, or have it expire before the work it guards.
+- **L887. A compare and swap must be conditioned on every value its decision read, not only the values it writes, or a concurrent change to an input it does not write slips through and the write lands on a judgment that no longer holds.** (slate#5686, 2026-12-05)
+  NO CHECK: which values a write decision depended on is semantic, so no scan can list them in general; Slate#5686 adds a test for its own case
+  SHORT: A compare and swap must check every value its decision read, not only those it writes, or a change to an unwritten input lands unseen.
 ## Test speed
 
 Distilled from the 2026-08-29 test speed audit of nine repos (Bidspoke, PET, Slate, NurseDex,
