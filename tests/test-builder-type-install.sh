@@ -8,8 +8,9 @@
 # copy (which holds whatever that Mac's rules import as a top line and every section the renderer's
 # table does not name, so text only that Mac holds can be in it), and an apply
 # would delete the copy from a Mac because the payload does not hold it. claude-sync's WRITTEN_HERE
-# names the one file, and this suite proves, on two fixture Macs and a fixture shared repository:
-#   1. the list holds exactly that one path;
+# names the file, and the reader agent type (claude-config#4412) is written and kept out the same
+# way beside it. This suite proves, on two fixture Macs and a fixture shared repository:
+#   1. the list holds exactly those two paths;
 #   2. the exclusion alone, with no renderer installed anywhere: a copy already written on each Mac
 #      is never sent and never deleted, across two sends and two pulls (the second pull is the one
 #      that exposes a protection derived from the payload), while an ordinary agent beside it does
@@ -78,10 +79,11 @@ trap 'rm -rf "$WORK"' EXIT
 WRITTEN_HERE=()
 eval "$(grep -E '^WRITTEN_HERE=\(' "$SCRIPT")"
 check "the script's WRITTEN_HERE could be read" [ "${#WRITTEN_HERE[@]}" -gt 0 ]
-check "it holds exactly one path (${WRITTEN_HERE[*]:-none})" [ "${#WRITTEN_HERE[@]}" -eq 1 ]
-check "and that path is agents/builder.md" [ "${WRITTEN_HERE[0]:-}" = "agents/builder.md" ]
-check "no rendered copy is tracked in this repository, or waiting untracked to be" [ -z "$(git -C "$ROOT" ls-files --cached --others --exclude-standard -- payload/agents/builder.md)" ]
+check "it holds exactly two paths (${WRITTEN_HERE[*]:-none})" [ "${#WRITTEN_HERE[@]}" -eq 2 ]
+check "and they are agents/builder.md and agents/reader.md" [ "${WRITTEN_HERE[*]:-}" = "agents/builder.md agents/reader.md" ]
+check "no rendered copy is tracked in this repository, or waiting untracked to be" [ -z "$(git -C "$ROOT" ls-files --cached --others --exclude-standard -- payload/agents/builder.md payload/agents/reader.md)" ]
 check "nor sitting in this checkout's payload" absent "$ROOT/payload/agents/builder.md"
+check "nor a reader copy" absent "$ROOT/payload/agents/reader.md"
 
 # ---------------------------------------------------------------- the fixture
 BARE="$WORK/shared.git"; git init -q --bare -b main "$BARE"
@@ -106,6 +108,9 @@ printf -- '---\nname: fixture-agent\ndescription: an ordinary agent the sync car
 printf 'the type as Mac A wrote it\n' > "$CA/agents/builder.md"
 printf 'the type as Mac B wrote it\n' > "$CB/agents/builder.md"
 cp "$CA/agents/builder.md" "$WORK/a-before"; cp "$CB/agents/builder.md" "$WORK/b-before"
+printf 'the reader as Mac A wrote it\n' > "$CA/agents/reader.md"
+printf 'the reader as Mac B wrote it\n' > "$CB/agents/reader.md"
+cp "$CA/agents/reader.md" "$WORK/a-reader-before"; cp "$CB/agents/reader.md" "$WORK/b-reader-before"
 SENV=(SYNC_NO_NOTIFY=1 SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 SYNC_CLAUDE_BIN="$WORK/no-claude")
 syncA(){ env "${SENV[@]}" HOME="$WORK/sync-home-A" CLAUDE_HOME="$CA" SYNC_REPO="$RA" SYNC_HOSTNAME=fixtureMacA bash "$SCRIPT" "$@" 2>&1; }
 # Mac B keeps a sync log, in a file of this fixture's own: a fixture home writes none unless one is named.
@@ -121,8 +126,11 @@ check "(control) an ordinary agent beside it reached the shared repository: $out
 check "a send does not publish the written type" not_in_repo payload/agents/builder.md
 check "nor leave it in the sending clone's payload" absent "$RA/payload/agents/builder.md"
 check "and the sending Mac keeps its own copy" cmp -s "$CA/agents/builder.md" "$WORK/a-before"
+check "a send does not publish the written reader type" not_in_repo payload/agents/reader.md
+check "and the sending Mac keeps its own reader copy" cmp -s "$CA/agents/reader.md" "$WORK/a-reader-before"
 out="$(syncB pull)"
 said_early="$said_early$out"
+check "an apply leaves an already written reader type in place, byte for byte" cmp -s "$CB/agents/reader.md" "$WORK/b-reader-before"
 check "(control) the pull brought the ordinary agent to Mac B: $out" [ -f "$CB/agents/fixture-agent.md" ]
 check "an apply leaves an already written type in place, byte for byte" cmp -s "$CB/agents/builder.md" "$WORK/b-before"
 # The second round: the payload has now been applied here once without the file, which is the run
@@ -132,8 +140,10 @@ out="$(syncA send)"
 out="$(syncB pull)"
 check "(control) the second pull brought the agent's edit to Mac B: $out" grep -q '^second$' "$CB/agents/fixture-agent.md"
 check "the second apply leaves the written type in place too" cmp -s "$CB/agents/builder.md" "$WORK/b-before"
+check "and the written reader type too" cmp -s "$CB/agents/reader.md" "$WORK/b-reader-before"
 out="$(syncB send)"
 check "a send from the receiving Mac does not publish its copy either: $out" not_in_repo payload/agents/builder.md
+check "nor its reader copy" not_in_repo payload/agents/reader.md
 # The mirror still deletes what it should: the ordinary agent, deleted on A, goes from B.
 rm -f "$CA/agents/fixture-agent.md"
 printf -- '---\nname: other-agent\ndescription: a second ordinary agent\n---\nbody\n' > "$CA/agents/other-agent.md"
@@ -148,9 +158,11 @@ out="$(syncA status)"
 check "(control) status lists an agent waiting to be sent, as agents: <change> <file>: $out" status_lists "$out" unsent-agent.md
 check "status on the sending Mac does not list the written type as an edit to send" status_omits "$out" builder.md
 check "nor name it by its path anywhere in what it says" lacks "$out" "agents/builder.md"
+check "nor list the written reader type" status_omits "$out" reader.md
 rm -f "$CA/agents/unsent-agent.md"
 # A Mac with no renderer installed is left alone, without a word: there is nothing to write from.
 check "with no renderer installed, the send and the pull said nothing about writing the type" lacks "$said_early" "agents/builder.md"
+check "nor about writing the reader type" lacks "$said_early" "agents/reader.md"
 
 # ---------------------------------------------------------------- 3. a fresh Mac holding only the type
 RC="$WORK/cloneC"; git clone -q "$BARE" "$RC" 2>/dev/null
@@ -165,7 +177,8 @@ check "nor publish its copy" not_in_repo payload/agents/builder.md
 # The renderer arrives the way it does on a real Mac: installed in one home and carried by the sync.
 mkdir -p "$CA/skills/orchestrate"
 cp "$ROOT/payload/skills/orchestrate/render-builder-type.py" "$ROOT/payload/skills/orchestrate/builder-type-head.md" \
-   "$ROOT/payload/skills/orchestrate/builder-type-rules.tsv" "$ROOT/payload/skills/orchestrate/agent-rules.md" "$CA/skills/orchestrate/"
+   "$ROOT/payload/skills/orchestrate/builder-type-rules.tsv" "$ROOT/payload/skills/orchestrate/agent-rules.md" \
+   "$ROOT/payload/skills/orchestrate/reader-type-head.md" "$ROOT/payload/skills/orchestrate/reader-type-rules.tsv" "$CA/skills/orchestrate/"
 printf -- '---\nname: orchestrate\ndescription: a fixture copy holding the renderer\n---\nbody\n' > "$CA/skills/orchestrate/SKILL.md"
 out="$(syncA pull)"
 out="$(syncA send)"
@@ -176,12 +189,19 @@ check "carrying the section of the installed agent rules the type takes (claude-
 check "replacing the copy that was there" lacks "$(cat "$CA/agents/builder.md")" "the type as Mac A wrote it"
 check "and the send that wrote it did not publish it" not_in_repo payload/agents/builder.md
 check "nor leave it in the sending clone's payload" absent "$RA/payload/agents/builder.md"
-check "nor leave a temporary file in the agents folder" [ "$(ls -A "$CA/agents" | sort | tr '\n' ' ')" = "builder.md other-agent.md " ]
+check "the same send writes the reader type on the sending Mac (claude-config#4412)" grep -q '^name: reader$' "$CA/agents/reader.md"
+check "from that Mac's own installed rules too" grep -q 'Fixture rule as first written\.' "$CA/agents/reader.md"
+check "replacing the reader copy that was there" lacks "$(cat "$CA/agents/reader.md")" "the reader as Mac A wrote it"
+check "and the send did not publish the reader type" not_in_repo payload/agents/reader.md
+check "nor leave a temporary file in the agents folder" [ "$(ls -A "$CA/agents" | sort | tr '\n' ' ')" = "builder.md other-agent.md reader.md " ]
 out="$(syncB pull)"
 check "(setup) the pull installed the renderer on Mac B: $out" [ -f "$CB/skills/orchestrate/render-builder-type.py" ]
 check "an apply writes the type on the receiving Mac" grep -q '^name: builder$' "$CB/agents/builder.md"
 check "and the pull says it wrote it" has "$out" "agents/builder.md"
 check "and the sync log records the write, naming the file" grep -qF "wrote the builder agent type at $CB/agents/builder.md" "$LOGB"
+check "an apply writes the reader type on the receiving Mac" grep -q '^name: reader$' "$CB/agents/reader.md"
+check "and the pull says it wrote the reader type" has "$out" "agents/reader.md"
+check "and the sync log records the reader write, naming the file" grep -qF "wrote the reader agent type at $CB/agents/reader.md" "$LOGB"
 # Each Mac's copy is a function of ITS rules: B changes a rule and has not sent it yet when it
 # writes, so its type holds the new sentence while A's still holds the old one.
 rules "$CB" "Fixture rule as Mac B changed it."
@@ -189,12 +209,15 @@ ino_a="$(inode "$CA/agents/builder.md")"
 out="$(syncB send)"
 check "after Mac B changes a rule, its send writes its type with the changed rule: $out" grep -q 'Fixture rule as Mac B changed it\.' "$CB/agents/builder.md"
 check "while Mac A's type still holds the rule Mac A has installed" grep -q 'Fixture rule as first written\.' "$CA/agents/builder.md"
+check "and Mac B's reader type holds the changed rule too" grep -q 'Fixture rule as Mac B changed it\.' "$CB/agents/reader.md"
 check "and nothing published either copy" not_in_repo payload/agents/builder.md
 # A run that changes nothing does not rewrite the file: the watcher sends on every change under
 # agents/, so a rewrite on every send would never settle.
 ino_b="$(inode "$CB/agents/builder.md")"
+ino_br="$(inode "$CB/agents/reader.md")"
 out="$(syncB send)"
 check "a send that changes nothing leaves the written file untouched, same inode" same_inode "$CB/agents/builder.md" "$ino_b"
+check "and the written reader file too" same_inode "$CB/agents/reader.md" "$ino_br"
 check "and Mac A's file was not rewritten by Mac B's sends" same_inode "$CA/agents/builder.md" "$ino_a"
 out="$(syncA pull)"
 check "once Mac A pulls the changed rule, its type holds it: $out" grep -q 'Fixture rule as Mac B changed it\.' "$CA/agents/builder.md"
@@ -206,6 +229,7 @@ check "nor name it by its path anywhere in what it says" lacks "$out" "agents/bu
 rm -f "$CA/agents/unsent-agent.md"
 # A render that fails: said, nothing else fails, and the earlier copy stays whole.
 cp "$CB/agents/builder.md" "$WORK/b-whole"
+cp "$CB/agents/reader.md" "$WORK/b-reader-whole"
 check "(control) the sync log holds no failed render before one happens" log_lacks "was NOT written"
 # The head is this Mac's own unsent deletion, which a pull holds back rather than restoring, so
 # the renderer runs with a source missing.
@@ -215,12 +239,15 @@ check "(setup) the head is still missing when the write runs" absent "$CB/skills
 check "a render that fails is said, naming the file not written: $out" has "$out" "agents/builder.md was NOT written"
 check "and the pull itself still succeeds" has "$out" "exit=0"
 check "and the earlier copy is left exactly as it was" cmp -s "$CB/agents/builder.md" "$WORK/b-whole"
+# Each type renders from its own head, so the builder's missing head stops only the builder.
+check "a failed builder render does not stop the reader type, which is left whole" cmp -s "$CB/agents/reader.md" "$WORK/b-reader-whole"
+check "and nothing says the reader type was not written" lacks "$out" "agents/reader.md was NOT written"
 # The watcher keeps a send's stderr to itself, so the sync log is where a failed render is found
 # afterwards: the line names the file and gives the reason.
 check "the sync log records the failed render, naming the file and the reason: $(cat "$LOGB" 2>/dev/null)" \
   grep -qF "the builder agent type at $CB/agents/builder.md was NOT written, because the renderer exited" "$LOGB"
 check "and no temporary file of the failed render is left in the agents folder or beside it" \
-  [ -z "$(ls -A "$CB/agents" "$CB" | grep -F '.claude-sync-builder-type.')" ]
+  [ -z "$(ls -A "$CB/agents" "$CB" | grep -e '\.claude-sync-[a-z]*-type\.')" ]
 
 # ---------------------------------------------------------------- 6. where the temporary file is during a render
 # The watcher sends on any change under agents/, and a send stages whatever is there, so the file a
@@ -240,9 +267,9 @@ PY
 out="$(syncA send)"
 check "(control) the send wrote the type from the stand in renderer: $out" grep -q '^a stand in prompt$' "$CA/agents/builder.md"
 check "(control) while it ran, the render's temporary file was at the top of the config folder: $(cat "$SEEN" 2>/dev/null | tr '\n' ' ')" \
-  grep -q '^\.claude-sync-builder-type\.' "$SEEN"
+  grep -q '^\.claude-sync-[a-z]*-type\.' "$SEEN"
 check "and the agents folder held no temporary file while the renderer ran" \
-  [ "$(grep '^agents/' "$SEEN" 2>/dev/null | tr '\n' ' ')" = "agents/builder.md agents/other-agent.md " ]
+  [ "$(grep '^agents/' "$SEEN" 2>/dev/null | tr '\n' ' ')" = "agents/builder.md agents/other-agent.md agents/reader.md " ]
 
 # ---------------------------------------------------------------- 7. an agents folder that is a symbolic link
 # A tree whose folder on the Mac is a symbolic link is mirrored on its own, by a second rsync call
@@ -258,6 +285,7 @@ printf '{"hooks":{}}\n' > "$LA/settings.json"; printf '{"hooks":{}}\n' > "$LB/se
 rules "$LA" "Fixture rule as first written."; rules "$LB" "Fixture rule as first written."
 printf -- '---\nname: fixture-agent\ndescription: an ordinary agent the sync carries\n---\nfirst\n' > "$LA/agents/fixture-agent.md"
 cp "$WORK/a-before" "$LA/agents/builder.md"; cp "$WORK/b-before" "$LB/agents/builder.md"
+cp "$WORK/a-reader-before" "$LA/agents/reader.md"; cp "$WORK/b-reader-before" "$LB/agents/reader.md"
 syncLA(){ env "${SENV[@]}" HOME="$L/sync-home-A" CLAUDE_HOME="$LA" SYNC_REPO="$L/cloneA" SYNC_HOSTNAME=fixtureLinkedA bash "$SCRIPT" "$@" 2>&1; }
 syncLB(){ env "${SENV[@]}" HOME="$L/sync-home-B" CLAUDE_HOME="$LB" SYNC_REPO="$L/cloneB" SYNC_HOSTNAME=fixtureLinkedB bash "$SCRIPT" "$@" 2>&1; }
 in_linked_repo(){ git -C "$LBARE" cat-file -e "main:$1" 2>/dev/null; }
@@ -269,6 +297,8 @@ check "and the sending Mac keeps its own copy" cmp -s "$L/agents-A/builder.md" "
 out="$(syncLB pull)"
 check "(control) the pull brought the ordinary agent into the linked agents folder: $out" [ -f "$L/agents-B/fixture-agent.md" ]
 check "an apply into a linked agents folder leaves the written type in place, byte for byte" cmp -s "$L/agents-B/builder.md" "$WORK/b-before"
+check "a send from a linked agents folder does not publish the reader type" not_in_linked_repo payload/agents/reader.md
+check "and an apply into one leaves the reader type in place" cmp -s "$L/agents-B/reader.md" "$WORK/b-reader-before"
 check "(control) and the folder is still the link it was" [ -L "$LB/agents" ]
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

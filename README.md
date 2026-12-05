@@ -10863,7 +10863,7 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   ("Each Mac writes its own (Recommended)"). So at every apply and every send, `claude-sync` runs
   the renderer installed on that Mac against the rules installed on that Mac and writes
   `~/.claude/agents/builder.md`, only when the result differs from the copy there
-  (`write_builder_type`). A pull lists the file among what it changed. A Mac with no renderer
+  (`write_agent_types`). A pull lists the file among what it changed. A Mac with no renderer
   installed is left alone. A render that fails is said on stderr and in the sync log, fails
   nothing else, and leaves the earlier copy as it was.
 - **That one file is kept out of the sync, both ways.** `agents/` is mirrored with `--delete` in
@@ -10885,6 +10885,18 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   row that matches nothing carries its whole section, so a doubt always sends the rule to the
   builder. The suite renders the payload with `--strict`, which turns each of those into a failure
   that names it, so a new section gets its row in a pull request.
+- **A second type, the reader, for read and review work (claude-config#4412).** The same renderer
+  writes it with `--type reader`, from `reader-type-head.md` and `reader-type-rules.tsv`, and the
+  sync writes it to `~/.claude/agents/reader.md` beside the builder, the second `WRITTEN_HERE`
+  entry, each type on its own so one failing render leaves the other as it is. A reader has no
+  editing tool and no connected server, changes nothing in any repository, and carries every
+  section of `agent-rules.md` but Building, so a review brief need not send it there. Its table
+  can also leave out a file `CLAUDE.md` imports (`leave-import`, a name ending in `*` being a
+  prefix that is silent when it matches nothing, since which lessons files are imported depends
+  on the Mac); it leaves out the lessons core, and its head sends it to the section files on disk
+  instead. That choice is the open question on #4412. The payload rendered it to 39,094 bytes
+  against the builder's 91,993 on 2026-12-04. No skill sends work to it yet: that waits on the
+  comparison of the same review run on both types.
 - **What the type does not load, beyond the rule files.** The project's own `CLAUDE.md` or
   `AGENTS.md` and its memory index go with the rule files, because Claude Code leaves them out
   together. The head tells a builder to read the project's file first, and the orchestrate skill
