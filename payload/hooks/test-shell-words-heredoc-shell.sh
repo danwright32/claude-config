@@ -3,8 +3,8 @@
 # shell reads its commands from (claude-config#4497).
 #
 # `bash <<'EOF'`, a line holding a command, `EOF` runs that command in bash and zsh, and so does
-# `cat <<'EOF' | bash`. The reader gave the shell's record and nothing of the body, so a gate
-# reading commands through it judged the line as holding no such command.
+# `cat <<'EOF' | bash`. A gate that judges each command reads them through this reader, so the
+# body's commands must be among the commands it hands back.
 #
 # What this suite holds:
 #   R1  the body of a heredoc a shell reads its commands from is handed back as commands of their
@@ -40,11 +40,13 @@ trap 'rm -rf "$T"' EXIT
 
 echo "the reader: a heredoc a shell reads its commands from is handed back as commands (claude-config#4497)"
 
-# One line for each check: "ok<TAB>description" or "FAIL<TAB>description<TAB>why", and
-# "unmeasured<TAB>what" for a part this machine cannot measure.
+# One line for each check: "ok<TAB>description" or "FAIL<TAB>description<TAB>why",
+# "unmeasured<TAB>what" for a part this machine cannot measure, and last "rows<TAB>how many
+# checks were written", so a comparison cut short is told from one that ran to its end.
 python3 -B - "$SW" "$T" > "$T/rows.tsv" <<'PY'
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 
@@ -68,9 +70,11 @@ for s in ("/bin/bash", "/bin/zsh"):
         print("unmeasured\t%s is not on this machine, so no row was run under it" % s)
 
 W = "git worktree add /tmp/x -b y"
+ROWS = [0]
 
 
 def row(what, why=""):
+    ROWS[0] += 1
     what = what.replace("\t", " ").replace("\n", "\\n")
     why = why.replace("\t", " ").replace("\n", "\\n")
     sys.stdout.write(("FAIL\t%s\t%s\n" % (what, why)) if why else ("ok\t%s\n" % what))
@@ -92,7 +96,8 @@ def ran(command):
 
 def named(command):
     """Whether every shell the command names is on this machine."""
-    return all(os.path.exists("/bin/" + n) for n in ("sh", "dash", "ksh", "zsh") if (n + " ") in command)
+    return all(os.path.exists("/bin/" + n) for n in ("sh", "dash", "ksh", "zsh")
+               if re.search(r"(?<![\w./-])%s(?![\w.-])" % n, command))
 
 
 def shown(records):
@@ -266,21 +271,28 @@ WRAPPED = [
 for text, want in WRAPPED:
     got = sw.wrapped(text)
     row("wrapped() answers %r as it did" % text, "" if got == want else "it gave %r" % (got,))
+print("rows\t%d" % ROWS[0])
 PY
 py_rc=$?
 check "the python comparison ran to its end" "$([ "$py_rc" -eq 0 ] && echo ok || echo "it exited $py_rc")"
 
+wrote="" read_rows=0
 while IFS=$'\t' read -r verdict what why; do
   case "$verdict" in
-    ok) check "$what" ok ;;
-    FAIL) check "$what" "$why" ;;
+    ok) read_rows=$((read_rows + 1)); check "$what" ok ;;
+    FAIL) read_rows=$((read_rows + 1)); check "$what" "$why" ;;
+    rows) wrote="$what" ;;
     unmeasured) echo "SUITE-PART-UNMEASURED $what" ;;
     *) check "a row of the comparison is one this suite reads" "got: $verdict" ;;
   esac
 done < "$T/rows.tsv"
 
-# A run that compared nothing must not read as a pass.
-[ "$pass" -ge 120 ] || check "the comparison checked its rows" "only $pass checks passed, of the 150 or so the table makes"
+# A run that compared nothing, or was cut short, must not read as a pass.
+if [ -n "$wrote" ] && [ "$wrote" -gt 0 ] && [ "$read_rows" -eq "$wrote" ]; then
+  check "every check the comparison wrote was read, and it wrote some" ok
+else
+  check "every check the comparison wrote was read, and it wrote some" "it said it wrote '${wrote:-nothing}' and $read_rows were read"
+fi
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

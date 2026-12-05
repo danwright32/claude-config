@@ -3229,11 +3229,8 @@ def _fed_bodies(s, part, spans, bodies, line_break):
 def _fed_scripts(s, parts, at, spans, bodies, rest):
     """Each text to read as the commands a shell is fed by heredoc, [] when it is fed none. The
     shell is the command at parts[at], rest its text from its own name on, which wrapped() gave
-    WHY_INPUT for."""
-    try:
-        use = _shell_use(shell_split(join_continuations(rest)))
-    except ValueError:
-        return []
+    WHY_INPUT for, so its words split here as they did there."""
+    use = _shell_use(shell_split(join_continuations(rest)))
     if use is None or use[0] or (use[2] and not use[3]):
         return []
     part = parts[at]
