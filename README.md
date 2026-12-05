@@ -8939,6 +8939,21 @@ loop is judged by the loop rules instead, a holder put in the background or made
 `exec` waits for nothing, and a sleep in the body of a stand in the suite writes through a heredoc
 is how long the fake takes, so none of those is reported.
 
+### Whether this Mac is held for a long run
+
+Before a long run (a whole suite, a load window), an agent or a session in any project runs
+`bash ~/.claude/hooks/lib/mac-hold.sh` (claude-config#3927). Its first line is `HOLD <what, until
+when in ET>` or `FREE`. Two things hold the Mac: `merge-when-ready.sh` running the suites its checks
+left untested here, and a deliberate load window. While those suites run, the helper writes a
+`suites` record in `~/.claude/state/merge-phases/` for the runner's own process (pid and start
+time), good until the suites' bound plus a minute, and removes it when they end and in its exit
+trap; a helper killed outright leaves a record that holds only while its orphaned suites still run,
+or until that time. A helper waiting on GitHub, or running its gates or lessons review, does not
+hold. A run holding the full suite slot is named on a line of its own and does not hold either,
+since whole runs already take turns in that slot. A record that cannot be read gives `HOLD`, saying
+what, with exit 2; otherwise the exit is 0. Nothing waits on it by itself: `run-all-tests.sh` and the
+push scanners do not read it.
+
 ### Measuring the section time budget's margin
 
 The sync suite fails a run whose sections add up past a fraction of the ceiling (#492). The margin
