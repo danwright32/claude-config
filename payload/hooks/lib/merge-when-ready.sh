@@ -411,8 +411,8 @@ top="$(git rev-parse --show-toplevel 2>/dev/null)" || usage "run it from a check
 caller_dir="$(pwd -P)"
 cd "$top" || usage "could not enter $top."
 
-# shellcheck source=merge-target.sh
-. "$MWR_LIB/merge-target.sh" 2>/dev/null || early "$MWR_LIB/merge-target.sh is missing, so the pull request cannot be read. Nothing was merged."
+# shellcheck source=merge-read.sh
+. "$MWR_LIB/merge-read.sh" 2>/dev/null || early "$MWR_LIB/merge-read.sh is missing, so the pull request cannot be read. Nothing was merged."
 # shellcheck source=gh-poll.sh
 . "$MWR_LIB/gh-poll.sh" 2>/dev/null || early "$MWR_LIB/gh-poll.sh, the polling policy every look follows, is missing. Nothing was merged."
 POLL_MAX="$(num_or "${MWR_POLL_MAX_SECONDS:-}" "$GHP_MAX_DEFAULT")"; [ "$POLL_MAX" -ge "$POLL" ] || POLL_MAX="$POLL"

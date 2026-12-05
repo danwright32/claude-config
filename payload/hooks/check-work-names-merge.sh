@@ -47,17 +47,30 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload=$(cat)
 
-# Before every Bash command, so the commonest case leaves here before anything is loaded, by the
-# words every merge route names (mt__might_merge in lib/merge-target.sh).
-case "$payload" in *merge*|*Merge*|*enqueuePullRequest*) ;; *) exit 0 ;; esac
-
+# Before every Bash command, so the commonest case leaves here before anything is loaded: a payload
+# in which the first filter finds no route to a merge (lib/merge-first-words.sh says which
+# payloads it sends on).
 WHAT="Cannot tell whether this merge publishes a work organisation or repository name"
+# shellcheck source=lib/merge-first-words.sh
+{ . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {
+  # Without the filter nothing says which commands the reader is worth loading for. A payload
+  # naming a merge is refused, naming the file; every other payload goes on to the reader, and
+  # leaves here only where the filter itself would have had it leave, with python3 or jq missing.
+  case "$payload" in
+    *merge*|*Merge*|*enqueuePullRequest*)
+      echo "$WHAT: check-work-names-merge.sh could not load $HOOK_DIR/lib/merge-first-words.sh, or lib/script-run-words.sh beneath it, which says whether a command could merge a pull request at all, so this gate is not whole and the merge's title, description and commit messages were not checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull." >&2
+      exit 2 ;;
+  esac
+  mfw_may_merge() { command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; }
+}
+mfw_may_merge "$payload" || exit 0
 
 # shellcheck source=lib/merge-target.sh
 { . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_runs_merge >/dev/null; } || {
   # A library this gate cannot load is not a merge with nothing to check (claude-config#1900,
-  # L10). Past the words above this may be a merge, so it is refused, naming the file.
-  echo "$WHAT: check-work-names-merge.sh could not load $HOOK_DIR/lib/merge-target.sh, or lib/push-scope.sh beneath it, which reads whether this command merges a pull request and which one, so its title, description and commit messages could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull." >&2
+  # L10). The first filter sent this payload on, so it may be a merge by any route (a merge's
+  # words, a push, graphql, a script file it may run), and it is refused, naming the file.
+  echo "$WHAT: check-work-names-merge.sh could not load $HOOK_DIR/lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether this command merges a pull request and which one, so its title, description and commit messages could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull." >&2
   exit 2
 }
 
@@ -86,11 +99,11 @@ fi
 # A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed=$(ps_parse_payload "$payload" raw) \
-  || ps_unparsed_refuse "$payload" check-work-names-merge.sh - "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
+  || mt_unparsed_refuse "$payload" check-work-names-merge.sh - "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 
-mt_runs_merge "$command" || exit 0
+mt_runs_merge "$command" "$cwd" || exit 0
 
 deny() {
   jq -nc --arg reason "$1" '{
