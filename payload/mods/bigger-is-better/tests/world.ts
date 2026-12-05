@@ -2,7 +2,7 @@ import { mock } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { APPEND_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
 import { ASKS, PATH_HANDED } from '../hooks/unseen.ts'
@@ -103,6 +103,8 @@ export const OLD_RELEASE = '2.1.328'
 export const HANDED = 'exactly this input: '
 
 export type Run = { exitCode: number; stdout: string; stderr: string }
+/** The bytes the engine keeps of what one process prints; a longer print comes back cut and marked. */
+export const ENGINE_KEEPS = 4_194_304
 /** `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. */
 export type Init = { dir?: string; home?: string }
 type Sent = { questions?: { question: string; header: string; options: { label: string; description: string }[] }[]; metadata?: unknown }
@@ -127,6 +129,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const logs: string[] = []
   const debug: string[] = []
   const appended: Record<string, string> = {}
+  // Every page the mod wrote, by its path.
+  const pages: Record<string, string> = {}
   const ran: string[][] = []
   const asked: Sent[] = []
   const tools: { name: string; description: string; inputSchema: unknown; isDeferred: unknown }[] = []
@@ -175,6 +179,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     stopBlock?: string
     // The record files failing every read.
     recordsUnread?: boolean
+    // The write of a page that explains an offer failing.
+    pageFails?: boolean
     // The Claude Code this world says it is: left unset, one whose store answers with versions;
     // null, one that cannot say which it is.
     release?: string | null
@@ -292,8 +298,35 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       }
       return answer(ok(''))
     }
+    // A page that explains an offer, kept whole under its path: a second write replaces the first.
+    if (argv[0] === '/bin/sh' && argv[2] === PAGE_SCRIPT) {
+      const file = argv[5] as string
+      if (!file.startsWith('/') || file !== `${argv[4]}/${file.slice(file.lastIndexOf('/') + 1)}`) throw new Error(`a page written outside the folder the script makes: ${file}`)
+      if (ctl.pageFails) return answer({ exitCode: 1, stdout: '', stderr: 'No space left on device' })
+      pages[file] = e.init?.stdin ?? ''
+      return answer(ok(''))
+    }
+    // A read of one page, answered as the script answers: with the exit the call names where no
+    // page is at that path, with the exit it names for a file of as many bytes as the most it
+    // reads, and otherwise with the page as it stands. A print longer than the engine keeps comes
+    // back cut and marked, as the engine hands it over.
+    if (argv[0] === '/bin/sh' && argv[2] === PAGE_READ_SCRIPT) {
+      if (argv[5] !== String(PAGE_ABSENT)) throw new Error(`a page read that names no exit for a page not there: ${argv.join(' ')}`)
+      const reads = Number(argv[6])
+      if (!/^[1-9][0-9]*$/.test(argv[6] ?? '') || argv[7] !== String(PAGE_OVER)) throw new Error(`a page read that names no most to read, or no exit for a file over it: ${argv.join(' ')}`)
+      if (ctl.recordsUnread) return answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' })
+      const page = pages[argv[4] as string]
+      if (page === undefined) return answer({ exitCode: PAGE_ABSENT, stdout: '', stderr: '' })
+      const bytes = utf8.encode(page).length
+      if (bytes >= reads) return answer({ exitCode: PAGE_OVER, stdout: '', stderr: '' })
+      if (bytes > ENGINE_KEEPS) return { value: { ...ok(page.slice(0, ENGINE_KEEPS)), isStdoutTruncated: true, isStderrTruncated: false } } as never
+      return answer(ok(page))
+    }
     // A read of one record file, answered with what the world has appended to it.
-    if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) return ctl.recordsUnread ? answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' }) : answer(ok(appended[argv[4] as string] ?? ''))
+    if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) {
+      const file = argv[4] as string
+      return ctl.recordsUnread ? answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' }) : answer(ok(appended[file] ?? ''))
+    }
     throw new Error(`unexpected run: ${argv.join(' ')}`)
   })
   const dir = init.dir ?? DIR
@@ -307,7 +340,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, logs, debug, appended, ran, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
+  return { clock, ctl, store, logs, debug, appended, pages, ran, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
