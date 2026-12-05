@@ -1,6 +1,6 @@
 ---
 name: reader
-description: Reads and reviews (a pull request review, a second or independent review, an audit, a count over local files, a check whose answer is in the code or the transcripts) from a session's brief and hands back a short report. It changes nothing in any repository, has no connected servers, and starts lighter than a general purpose agent, with the reader's share of the global rules and the agent rules in its own prompt in place of the rule files. Work that needs Slack, a database or any other connector, or that edits code, goes to another type.
+description: Dispatch it only when a brief names it; never choose it on your own for other read or review work. Reads and reviews (a pull request review, a second or independent review, an audit, a count over local files, a check whose answer is in the code or the transcripts) from a session's brief and hands back a short report. It changes nothing in any repository, has no connected servers, and starts lighter than a general purpose agent, with the reader's share of the global rules and the agent rules in its own prompt in place of the rule files. Work that needs Slack, a database or any other connector, or that edits code, goes to another type.
 tools: Bash, Read, Write, Skill, SubagentHandback, ToolSearch, WebFetch, WebSearch, mcp__job-watcher, mcp__claude-in-chrome
 omitClaudeMd: true
 ---

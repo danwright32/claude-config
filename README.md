@@ -10888,7 +10888,10 @@ files: its own prompt carries the lessons core and the builder's share of the gl
 - **A second type, the reader, for read and review work (claude-config#4412).** The same renderer
   writes it with `--type reader`, from `reader-type-head.md` and `reader-type-rules.tsv`, and the
   sync writes it to `~/.claude/agents/reader.md` beside the builder, the second `WRITTEN_HERE`
-  entry, each type on its own so one failing render leaves the other as it is. A reader has no
+  entry, each type on its own so one failing render leaves the other as it is. Its description
+  says to dispatch it only when a brief names it, so a session reading the list of types does not
+  pick it for a review on its own before the comparison on #4412 shows it finds as much as a
+  general purpose agent; the suite checks the description says so. A reader has no
   connected server and no tool that edits a file in place (no Edit or NotebookEdit). It keeps
   `Write`, for its own notes, and `Bash`, either of which could change a repository, so "changes
   nothing in any repository" is an instruction in its head that nothing enforces yet. It carries
@@ -10896,7 +10899,7 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   can also leave out a file `CLAUDE.md` imports (`leave-import`, a name ending in `*` being a
   prefix that is silent when it matches nothing, since which lessons files are imported depends
   on the Mac); it leaves out the lessons core, and its head sends it to the section files on disk
-  instead. That choice is the open question on #4412. The payload rendered it to 39,094 bytes
+  instead. That choice is the open question on #4412. The payload rendered it to 39,210 bytes
   against the builder's 91,993 on 2026-12-04. No skill sends work to it yet: that waits on the
   comparison of the same review run on both types.
 - **What the type does not load, beyond the rule files.** The project's own `CLAUDE.md` or

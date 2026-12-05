@@ -55,7 +55,7 @@ PAYLOAD=""
 # for this text (three runs). The payload rendered to 91,934 bytes on 2026-12-02 (one reading).
 BUDGET="${BUILDER_TYPE_BUDGET:-92000}"
 # The same for the reader type, which leaves the lessons core out (claude-config#4412). The payload
-# rendered it to 39,094 bytes on 2026-12-04 (one reading).
+# rendered it to 39,210 bytes on 2026-12-04 (one reading).
 READER_BUDGET="${READER_TYPE_BUDGET:-41000}"
 
 pass=0
@@ -466,6 +466,8 @@ TOOLS
   check "the reader type is named reader" "$(grep -qx 'name: reader' "$WORK/reader-front.txt" && echo ok || echo "its frontmatter opens: $(sed -n 1,3p "$WORK/reader-front.txt" | tr '\n' '|')")"
   check "the reader type does not load the rule files" "$(grep -qx 'omitClaudeMd: true' "$WORK/reader-front.txt" && echo ok || echo "omitClaudeMd: true is not in its frontmatter")"
   check "the reader type sets no model of its own" "$([ -s "$WORK/reader-front.txt" ] && ! sets_model "$RREAL" && echo ok || echo "its frontmatter sets one, or there is none")"
+  check "the reader's description keeps it to briefs that name it, so no session picks it by itself before its comparison" \
+    "$(grep '^description:' "$WORK/reader-front.txt" | grep -q 'only when a brief names it' && echo ok || echo "its description does not say it is used only when a brief names it")"
   tools_of "$RREAL" > "$WORK/reader-tools.txt"
   check "the reader type has a tool list" "$([ -s "$WORK/reader-tools.txt" ] && echo ok || echo "its frontmatter has no tools line")"
   for want in Bash Read Write SubagentHandback ToolSearch; do
