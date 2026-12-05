@@ -2232,7 +2232,7 @@ export type ScriptReading = {
   changes: readonly { word: string; path?: string; does: string }[]
   unnamed: readonly { targets?: readonly string[]; onlyLoads?: true }[]
   byGit?: readonly { word: string; path?: string }[]
-  runs?: readonly { unknown?: true }[]
+  runs?: readonly { what?: string; unknown?: true; args?: readonly unknown[] }[]
 }
 
 const placed = (p: string | undefined): boolean => p !== undefined && p !== UNPLACED && !p.startsWith(`${UNPLACED}/`)
@@ -2243,7 +2243,8 @@ const placed = (p: string | undefined): boolean => p !== undefined && p !== UNPL
  * same, each reading a trap's text as the commands it runs (#3021). It cannot where every file its commands write, empty, stamp
  * or take away, and every file git changes, is one its own text names by a path the reader places, or
  * a temporary file or folder it made (`temp`, madeTemp); every program in it names every file it
- * writes, or only loads a module; it runs no other script and hands none its words; and nothing in
+ * writes, or only loads a module; it runs no other script and hands none its words, and no inline
+ * code its own text holds (`deno eval`); and nothing in
  * it runs text or a command a value decides (a command named by an expansion, eval, exec, alias,
  * the runners RUNS_LATER names, and any command mod-kit marks unread), and each file it sources is one the guard read and found the same
  * (`sourced`). An argument reaches a command only through `$1`, `$@` or a variable holding it, which
@@ -2275,7 +2276,13 @@ export const argumentUnreached = (reading: ScriptReading, commands: readonly Run
   for (const f of [...reading.files, ...reading.changes.filter(c => c.does !== 'folder' && c.does !== 'mode'), ...(reading.byGit ?? [])])
     if (!placed(f.path) && !temp(f.word)) return `it writes ${f.word}`
   for (const u of reading.unnamed) if (!u.onlyLoads && !(u.targets && u.targets.every(placed))) return 'it runs a program whose writes are not all named'
-  if (reading.runs?.some(r => !r.unknown)) return 'it hands another script its words'
+  // Inline code is a word of the script's own text, so the shell writes what the script was handed
+  // into the code itself, with no word after it (#4332).
+  if (reading.runs?.some(r => !r.unknown && r.what?.startsWith('inline code'))) return 'it runs inline code, which may hold what it was handed'
+  // A run handed no word (#4332: a sourced file, already judged above by `sourced`, or a module or
+  // tool with nothing after it) hands the script none of its words. One whose words are not given is
+  // read as handing them on.
+  if (reading.runs?.some(r => !r.unknown && (r.args === undefined || r.args.length > 0))) return 'it hands another script its words'
   return undefined
 }
 

@@ -14828,13 +14828,15 @@ Takes an offer of two versions of a job before it starts, through its own tool
 realistically be. The fields are written evidence first: the kind of work (number goal, new
 feature, bug fix, visual design, upkeep) and what it is for (customer screen, internal tool screen,
 alert or automated message, background job, config and tooling, integration or data), each from
-its fixed list; each version's size as files and lines, its risk, what it removes, any new
-recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
-whether that was measured or estimated, and what it promises; then the reason, and last which
-version is recommended. A third shape, no bigger version, carries why the version asked for is
+its fixed list; each version's size as files and lines, its risk, what it removes, the path of
+each file it deletes (`removesPaths`, a list of its own, empty or left out when it deletes none),
+any new recurring cost and the safety controls it touches; for the bigger one, what its ceiling
+rests on, whether that was measured or estimated, and what it promises; then the reason, and last
+which version is recommended. A third shape, no bigger version, carries why the version asked for is
 already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
 missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that
-is one word, holds no word or only repeats its label, a field the offer has no place
+is one word, holds no word or only repeats its label, a file it deletes listed as anything but
+that one file's path from the root of the repository, a field the offer has no place
 for, a field holding a line break or anything Dan could not see, and an offer whose picker would
 be taller than it may be (mod-kit's `askFault`). This one picker may be 22 question rows where
 every other is held to 20: the second row of the line saying what the ceiling rests on, and of
@@ -14843,7 +14845,8 @@ Nothing of a refused offer is stored.
 An accepted offer is stored pending in the mod's store under its own call's id, and the answer
 hands the session the exact AskUserQuestion call to make, under `metadata.source`
 `bigger-is-better:<id>`. The mod words that picker itself from the stored offer, one fact to a line
-with what a version removes and its new recurring cost each on a line of their own, and under its
+with what a version removes and its new recurring cost each on a line of their own and the files
+it deletes on one more where it lists any, and under its
 source refuses any other wording, a description on an answer, a second question, a field sent
 beside the questions, answers already filled in, a subagent's picker, and an offer already
 answered; each refusal hands back the call to make. Only Dan choosing an answer in the dialog
@@ -14967,8 +14970,12 @@ an offer for it and ask him before its first change, and his answer writes no pa
 Bash holds a merge before it runs, only for a command read as merging a pull request and only
 where the store holds a live pass under a bigger pick in the repository the command runs in.
 It holds with no result on record, with a short or uncompared result Dan has not answered,
-after he chose Keep going, and where the pull request deletes a file the picked version did
-not name under what it removes (asked as allow the deletion or keep the files). A held merge
+after he chose Keep going, and where the pull request deletes a file whose exact path the picked
+version did not list among the files it deletes (asked as allow the deletion or keep the files).
+A file of the same name in another folder is another file, and a sentence of what the version
+removes lists none. An offer is stored under format 2, which carries that list; one stored under
+format 1 holds none and still reads, so every file deleted under it is asked about (Dan, by picker
+on 2026-12-04, recorded on #4334: "Ask about each deleted file"). A held merge
 draws mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, and a
 lookup that fails, a command that cannot be read and the mod's own failure pass the merge with
 a line to Dan. Once a merge has returned, the pull request's size is written to `events.jsonl`
