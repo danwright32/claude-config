@@ -5,7 +5,9 @@ handback-claims-gate.sh, so the gate that refuses a skip and the check that comp
 the commands cannot come to disagree about what a skip is (L263, L370).
 
     agent-overrides.py skips                 stdin: one command line
-        one line per git hook skip it runs, exit 0 when there is one, 10 when there is none.
+        one line per git hook skip it runs, exit 0 when there is one, 10 when there is none, and 3
+        saying why on standard error when it found none in a command only the crude cut can read,
+        which may leave one out (claude-config#4507). rewrite-refusal answers the same way.
 
     agent-overrides.py hooks-location-advice    stdin: one command line
         exit 0 printing the advice for a persistent change of where git reads the hooks from (a git
@@ -114,6 +116,23 @@ def _assignment(word):
     if not m:
         return None
     return word[:m.end() - 1], word[m.end():]
+
+
+UNTOLD = ("only a crude cut can read the command, which may leave out a command it hands a shell: one "
+          "made as the line runs, one deeper than the reader follows, or one behind a quote that never "
+          "closes")
+# What a reading that found nothing exits with when it is one of those, so neither 0 nor 10: both
+# callers judge any other code by the words the command holds.
+UNTOLD_EXIT = 3
+
+
+def untold(s):
+    """Whether the reading of s may leave out a command s runs, because only the crude cut could
+    read it (claude-config#4507). A reading that fails is not one that read every command (L11)."""
+    try:
+        return bool(sw.read_crudely(s))
+    except Exception:
+        return True
 
 
 def _commands(s):
@@ -1144,6 +1163,9 @@ def main(argv):
         found = skips(data)
         for f in found:
             print(f)
+        if not found and untold(data):
+            sys.stderr.write(UNTOLD + "\n")
+            return UNTOLD_EXIT
         # Not 1: Python exits 1 on an uncaught exception, and a crash must never read as clean (#1869).
         return 0 if found else 10
     if mode == "hooks-location-advice":
@@ -1185,6 +1207,9 @@ def main(argv):
         return 0
     if mode == "rewrite-refusal" and len(argv) > 2 and argv[2]:
         found = rewrites(data)
+        if not found and untold(data):
+            sys.stderr.write(UNTOLD + "\n")
+            return UNTOLD_EXIT
         if not found:
             # Not 1: Python exits 1 on an uncaught exception, and a crash must never read as clean.
             return 10

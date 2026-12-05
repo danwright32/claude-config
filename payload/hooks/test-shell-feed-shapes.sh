@@ -49,7 +49,7 @@ if [ "$lines" = "${EXPECTED_COUNTS##* }" ]; then check "the list holds every cal
 else check "the list holds every call" "$lines lines, expected ${EXPECTED_COUNTS##* }"; fi
 if cmp -s "$WORK/list-1" "$WORK/list-2"; then check "two listings are the same calls in the same order" ok
 else check "two listings are the same calls in the same order" "they differ"; fi
-repeated="$(cut -f1 "$WORK/list-1" | sort | uniq -d | head -3 | tr '\n' ' ')"
+repeated="$(cut -f1 "$WORK/list-1" | sort | uniq -d | tr '\n' ' ')"
 if [ -z "$repeated" ]; then check "no two calls share a name" ok
 else check "no two calls share a name" "repeated: $repeated"; fi
 # The shapes the issue names stand in the list as written there.

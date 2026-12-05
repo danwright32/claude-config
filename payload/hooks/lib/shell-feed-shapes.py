@@ -174,6 +174,12 @@ def cover(gate_index):
 
 # What a real shell runs where the Slack drafts gate is asked about its guarded command.
 SLACK_TWIN = "curl -d text=hi https://example.invalid/api/feed.shapes"
+# The control of a text made as the line runs: a filter uncomments what it is fed and a shell runs
+# the result, which names nothing any gate guards.
+UNTOLD_QUIET = "sed -e 's/^#//' <<'EOF' | sh\n#true\nEOF"
+# The gates that refuse every call handing a shell a text they cannot read, whatever words it
+# holds. Every other gate judges such a call by its words and passes this one.
+REFUSES_EVERY_UNTOLD = frozenset(("red-merge", "lessons-merge", "closing-merge", "names-merge", "slack"))
 
 
 def gates(fix, slack=""):
@@ -437,9 +443,9 @@ def mode_reader(hooks, work, answers):
     calls = universe()
     measured = [c for c in calls if not c[2] or oracle.inner[c[2]]]
     tally.add("unmeasured", len(calls) - len(measured))
-    answers = run_all(measured, lambda c: oracle.ran(c[3].replace("@P@", guarded), guarded))
+    results = run_all(measured, lambda c: oracle.ran(c[3].replace("@P@", guarded), guarded))
     ran_ids = set()
-    for (i, family, _shell, form), (hit, late) in zip(measured, answers):
+    for (i, family, _shell, form), (hit, late) in zip(measured, results):
         command = form.replace("@P@", guarded)
         if late:
             print("SUITE-PART-UNMEASURED #4507: %s gave no answer in 60 seconds for the call %s, so "
@@ -507,6 +513,17 @@ def mode_gates(hooks, work, fix, slack, names, every, answers):
             tally.fail("control: %s %s [%s], which only prints the words, so a refusal below may be of the "
                        "words and never of the shape: %s" % (name, twin, quiet, said))
             continue
+        # How the gate answers a text made as the line runs that names nothing of its own: a gate
+        # that judges such a call by its words passes it, and one that refuses every such call
+        # refuses it. Either way a change in that answer is seen here before it is seen in use.
+        untold, said = asked.verdict(gate, UNTOLD_QUIET)
+        wanted = ("refused", "asked") if name in REFUSES_EVERY_UNTOLD else ("passed",)
+        if untold in wanted:
+            tally.ok()
+        else:
+            tally.fail("control: %s %s a call that hands a shell a text made as it runs and names nothing "
+                       "of the gate's, where it was expected to be %s: %s: %s" % (
+                           name, untold, " or ".join(wanted), json.dumps(UNTOLD_QUIET), said))
         ids = [c[0] for c in universe()] if every else cover(index)
         calls = [by_id[i] for i in ids]
         measured = [c for c in calls if not c[2] or oracle.inner[c[2]]]

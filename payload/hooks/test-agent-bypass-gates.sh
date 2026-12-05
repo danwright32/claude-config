@@ -74,6 +74,12 @@ skips_says "a message mentioning --no-verify is not a skip" 'git commit -m "refu
 skips_says "a heredoc message mentioning it is not a skip" "$(printf 'git commit -F - <<EOF\nno --no-verify here\nEOF')" 10
 skips_says "--verify after --no-verify turns hooks back on" 'git commit --no-verify --verify -m x' 10
 skips_says "push --no-verify skips the pre-push hook" 'git push --no-verify origin x' 0
+# A reading that may leave a command out and finds no skip is 3, which the gate judges by the words
+# the command holds, never 10 (claude-config#4507).
+skips_says "#4507 a skip a filter makes as the line runs is in no reading, which says so" "$(printf "sed -e 's/^#//' <<'EOF' | bash\n#git commit --no-verify -m x\nEOF")" 3
+skips_says "#4507 a quote that never closes, with no skip found, says so too" 'git status "x' 3
+skips_says "#4507 control: a skip a pipe hands a shell in words the line states is read" "echo 'git commit --no-verify -m x' | bash" 0
+skips_says "#4507 control: a plain commit a pipe hands a shell is no skip" "echo 'git commit -m x' | bash" 10
 skips_says "merge --no-verify" 'git merge --no-verify feature' 0
 skips_says "push -n is a dry run, not a skip" 'git push -n origin x' 10
 skips_says "core.hooksPath on the git command" 'git -c core.hooksPath=/dev/null commit -m x' 0

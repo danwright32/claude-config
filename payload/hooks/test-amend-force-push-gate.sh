@@ -238,6 +238,27 @@ agent_refused "#3252 commit --amend in a function body written as a subshell" 'f
 agent_allowed "#3252 control: a plain commit with a redirection glued to git" 'git>/dev/null commit -m x'
 agent_allowed "#3252 control: a plain push with a redirection glued to push" 'git push>/dev/null origin feature'
 
+echo "a command only a crude cut can read is judged by the words it holds (#4507)"
+# A filter uncomments its heredoc and a shell runs the result: the push is in no record, so the
+# library says the reading may leave a command out, and the gate refuses on the words.
+made="$(printf "sed -e 's/^#//' <<'EOF' | bash\n#git push --force origin feature\nEOF")"
+printf '%s' "$made" | python3 "$LIB" rewrite-refusal a1b2c3d4 >/dev/null 2>"$WORK/untold.err"; lrc=$?
+if [ "$lrc" -eq 3 ] && grep -q "only a crude cut can read the command" "$WORK/untold.err"; then check "#4507 the library exits 3, saying why, for a rewrite a filter makes as the line runs" ok
+else check "#4507 the library exits 3, saying why, for a rewrite a filter makes as the line runs" "exit $lrc: $(cat "$WORK/untold.err")"; fi
+run_hook "$(bash_payload "$made" a1b2c3d4)"
+case "$RC:$ERR" in
+  "2:REFUSED (amend-force-push-gate.sh): this agent's command names an amend or a force push, and lib/agent-overrides.py could not read it (exit 3: only a crude cut can read the command"*) check "#4507 a force push a filter makes as the line runs is refused on its words" ok ;;
+  *) check "#4507 a force push a filter makes as the line runs is refused on its words" "exit $RC, stderr: ${ERR:0:300}" ;;
+esac
+agent_allowed "#4507 control: a plain push a filter makes as the line runs" "$(printf "sed -e 's/^#//' <<'EOF' | bash\n#git push origin feature\nEOF")"
+printf '%s' 'git status "x' | python3 "$LIB" rewrite-refusal a1b2c3d4 >/dev/null 2>&1; lrc=$?
+if [ "$lrc" -eq 3 ]; then check "#4507 the library exits 3 for a command holding a quote that never closes" ok
+else check "#4507 the library exits 3 for a command holding a quote that never closes" "exit $lrc"; fi
+agent_allowed "#4507 control: a quote that never closes in a command that names no rewrite" 'git status "x'
+printf '%s' 'git push origin feature' | python3 "$LIB" rewrite-refusal a1b2c3d4 >/dev/null 2>&1; lrc=$?
+if [ "$lrc" -eq 10 ]; then check "#4507 control: the library still exits 10 for a plain push it reads whole" ok
+else check "#4507 control: the library still exits 10 for a plain push it reads whole" "exit $lrc"; fi
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -54,7 +54,8 @@ sfs_fixture() {
 }
 
 sfs_number() {   # sfs_number <name>: that count from the engine's last line, or nothing
-  printf '%s\n' "$SFS_LAST" | tr ' ' '\n' | sed -n "s/^$1=\\([0-9][0-9]*\\)\$/\\1/p" | head -1
+  # The engine writes each count once, so one line comes back.
+  printf '%s\n' "$SFS_LAST" | tr ' ' '\n' | sed -n "s/^$1=\\([0-9][0-9]*\\)\$/\\1/p"
 }
 
 sfs_run() {   # sfs_run <label> <the engine's arguments...>
@@ -96,9 +97,9 @@ sfs_ask_gates() {   # sfs_ask_gates <gate>...
     # shellcheck disable=SC2086
     if sfs_run "$gate" gates --hooks "$DIR" --work "$WORK/$gate" --fix "$WORK/fixture" ${slack[@]+"${slack[@]}"} --gates "$gate" $every; then
       ran="$(sfs_number ran)"; unread="$(sfs_number unread)"; hooks="$(sfs_number hook_runs)"
-      # A run that started the hook for no call asked the gate nothing (L98): two controls and
+      # A run that started the hook for no call asked the gate nothing (L98): three controls and
       # each call a shell ran start it.
-      if [ "${ran:-0}" -gt 0 ] && [ "${hooks:-0}" -ge "$(( ${ran:-0} + 2 ))" ]; then check "$gate: the hook was started for every call a shell ran" ok
+      if [ "${ran:-0}" -gt 0 ] && [ "${hooks:-0}" -ge "$(( ${ran:-0} + 3 ))" ]; then check "$gate: the hook was started for every call a shell ran" ok
       else check "$gate: the hook was started for every call a shell ran" "a shell ran ${ran:-0} call(s) and the hook was started ${hooks:-0} time(s)"; fi
       if [ "${unread:-x}" = 0 ]; then check "$gate: no call ran its guarded command past the gate" ok
       else check "$gate: no call ran its guarded command past the gate" "unread: ${unread:-not counted}"; fi
