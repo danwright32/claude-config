@@ -1345,7 +1345,7 @@ no_checks_wait(){
 # while GitHub reads the pull request as blocked or has not worked out whether it is, a report of
 # each check the base's rules require (in any other state none is outstanding, and the rules stay
 # unread). There is no fixed wait, since a first run can come 43 minutes after the pull request
-# opens: one still missing is waited for by name until the run's deadline, whose stop names it. With
+# opens (the longest of 240 claude-config pull requests, measured 2026-12-05): one still missing is waited for by name until the run's deadline, whose stop names it. With
 # nothing expected the gates decide, and that is said. Workflows, changed files and rules are read
 # once per head. A read that fails, or an answer that is not the list asked for, stops, since not
 # knowing what the head should get is not knowing it is green. Returns 5 to look again; sets

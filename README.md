@@ -3788,7 +3788,8 @@ its branches, paths and types filters judged against the pull request and its ch
 (`hooks/lib/mwr-expected-workflows.py`) and any workflow GitHub lists as disabled left out; and, while
 GitHub reads the pull request as blocked, each check the base branch's rules require. One still
 missing is waited for by name ("no run yet of tests (.github/workflows/tests.yml)") until the run's
-deadline, whose stop names it, since a first run has come as late as 43 minutes. A workflow left out
+deadline, whose stop names it, since a first run has come as late as 43 minutes (the longest of 240 pull requests here, measured
+2026-12-05). A workflow left out
 is said with why ("none of the 3 file(s) this pull request changes match its paths filter"), and with
 nothing expected at all the helper says so and the gates decide. A read it cannot make stops the run
 rather than merging. CI outside GitHub Actions is waited for only where the base's rules require it.
