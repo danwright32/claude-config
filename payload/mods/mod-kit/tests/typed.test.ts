@@ -3,10 +3,11 @@ import { test } from './hang-ceiling.ts'
 import type { Register } from 'claude-code'
 import { typedAnswerText, typedMissing, typedToast } from '../hooks/typed.ts'
 
-// A typed answer to a mod's question (#1138, #1145): when Dan types instead of choosing, nothing is
-// recorded, and both the design round guard and ask before saving say so the same way: Dan in a
-// toast, and Claude told to say so in one line, answer what he said, and ask again. One wording, in
-// mod-kit, so the two cannot drift.
+// A typed answer to a mod's question (#1138, #1145): when Dan types instead of choosing, no answer
+// is recorded, and a guard says so through mod-kit: Dan in a toast, and Claude told to say so in one
+// line, answer what he said, and ask again. A guard that records nothing of his words says it in
+// one wording. A guard passing `kept` keeps his words with its question, and says that in the
+// wording for kept words. Both wordings are here, so guards cannot drift.
 const DASHES = new RegExp(`[${String.fromCharCode(0x2014)}${String.fromCharCode(0x2013)}]`)
 const SAID = { guard: 'Ask before saving', typed: 'only for the web app', still: 'nothing was saved', again: 'ask him the same question again, with the same metadata' }
 
