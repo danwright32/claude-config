@@ -1045,7 +1045,7 @@ async function mergeHeld($: EngineInterface, callId: unknown, gh: MergeCommand, 
     await failed(
       $,
       `read every file of pull request ${pull.number} before its merge`,
-      'a deletion among the rest was not checked against what the picked version removes',
+      'a deletion among the rest was not checked against the files the picked version lists as deleted',
       new Error(`gh listed ${pull.files.length} of its ${pull.changedFiles} files`),
     )
   const holds: Hold[] = []

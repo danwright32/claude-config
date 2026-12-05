@@ -643,7 +643,7 @@ test('a pull request of more files than gh lists is said to be read short, and i
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr({ changedFiles: 140 })
   expect(await merge($, w)).toEqual(RAN)
-  expect(w.logs.at(-1)).toBe(`${FAILED}read every file of pull request 34 before its merge (gh listed 1 of its 140 files), so a deletion among the rest was not checked against what the picked version removes; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`)
+  expect(w.logs.at(-1)).toBe(`${FAILED}read every file of pull request 34 before its merge (gh listed 1 of its 140 files), so a deletion among the rest was not checked against the files the picked version lists as deleted; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`)
 })
 
 test('R13: a lookup that fails, a merge command that cannot be read and a store that cannot be read each pass the merge with a visible line', KIT, async ($, on) => {
@@ -667,7 +667,7 @@ test('R13: a lookup that fails, a merge command that cannot be read and a store 
   expect((await merge($, w)).deny).toContain('No result is recorded for it.')
 })
 
-test('R13: where the stored offer no longer reads, a deletion is not checked against what it removes, and the merge passes with a visible line', KIT, async ($, on) => {
+test('R13: where the stored offer no longer reads, a deletion is not checked against the files it lists as deleted, and the merge passes with a visible line', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   await result($, ONE_TEN)

@@ -9296,15 +9296,16 @@ for such a job is held until it has. What ran in real sessions is under
   holds the name of any `a.ts`. An offer stored under format 1 holds no list of paths, and under
   one every deleted file is asked about, in words that say the version was offered before an
   offer listed files by path (Dan, by picker on 2026-12-04, recorded on #4334: "Ask about each
-  deleted file"). The `removed` line of `decisions.jsonl` carries the paths listed and the
-  offer's format. Not covered: a removal that deletes no file (a setting, a column, a route),
-  which nothing checks. Every other deleted file is
+  deleted file"). Every deleted file that is not listed is
   asked about in one question (allow the deletion, or keep the files), kept on the result with
   the pull request and the files it asked about. Allowed files are kept on the result and not
   asked about again; a different set of files is a new question. The check runs once a result
-  is on record, since the question is kept on the result. gh lists at most the first 100 files
-  of a pull request, so one with more is said to be read short and nothing is held for the
-  rest. Where the stored offer cannot be read, the deletions are not checked and Dan is told.
+  is on record, since the question is kept on the result. The `removed` line of
+  `decisions.jsonl` carries the paths listed and the offer's format. gh lists at most the first
+  100 files of a pull request, so one with more is said to be read short and nothing is held
+  for the rest. Where the stored offer cannot be read, the deletions are not checked and Dan is
+  told. Not covered: a removal that deletes no file (a setting, a column, a route), which
+  nothing checks.
 - **Size is logged and never held.** Once a merge has returned unrefused, the pull request's
   files and its added plus deleted lines are written to `events.jsonl` (`merge-size`) beside the
   size the picked version stated: the bigger version's for a bigger pick, and the version asked
