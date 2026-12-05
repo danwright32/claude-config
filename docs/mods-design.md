@@ -222,8 +222,8 @@ and settles its own surfaces in rounds of its own before it is built.
      flight on the lost worker fails with it (mod-kit's `session.start` was skipped in 3 of the 3
      style check runs).
    - **The same cut reaches hooks this rule does not cover.** A `classic.Stop` hook that blocks,
-     cut at 10 s with no catch, let the turn end unblocked 3 of 3. None of these lets a tool call
-     run unjudged, a refusing catch at a stop can turn one slow hook into a loop of blocked stops,
+     cut at 10 s with no catch, let the turn end unblocked 3 of 3. Apart from one at `classic.PreToolUse`, the classic check
+     before a tool call, none of these lets a tool call run unjudged, a refusing catch at a stop can turn one slow hook into a loop of blocked stops,
      and one at a permission prompt would refuse a prompt Dan would have answered, so each is a
      decision of its own (#3655). `tools/check-mod-guard-catch.sh` holds them: a hook at
      `classic.PreToolUse`, `classic.UserPromptSubmit`, `classic.Stop`, `classic.SubagentStop`,
