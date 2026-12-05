@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# merge-gates.sh: the merge gates, listed and asked from outside a hook (claude-config#4485).
+# Source it; it loads lib/merge-first-words.sh from its own folder and returns 1, defining
+# nothing, when that file does not load.
+#
+# A merge gate is a hook the hooks block registers on Bash, before the call, whose file asks the
+# reader whether a command merges (mt_runs_merge or mt_is_pr_merge). The gates read a merge out of
+# a Bash command, so a gh that a program starts (make, python, npm, a Monitor's shell) is a merge
+# none of them is handed. bin/gh, the guard first on a session's PATH, asks them here with the
+# call written as the command a session would have typed, so each rule is judged by the gate that
+# owns it and by nothing else.
+#
+#   mg_gate_files SETTINGS HOOKS   prints every merge gate's file name, sorted, one a line, listed
+#                                  from the hooks block in SETTINGS and the files in HOOKS.
+#   mg_gh_text ARG...              sets MG_TEXT to the gh call as a command: the words a gate reads
+#                                  in front of a typed merge that this call's environment holds
+#                                  (see mg_gh_text), then gh, then each argument as one word.
+#   mg_ask_once GATE COMMAND DIR   hands the gate file GATE a hook payload for COMMAND run in DIR.
+#                                  Returns 0 when it allows the call, with what it wanted read in
+#                                  MG_CONTEXT, and 1 when it refuses or asks, with its message in
+#                                  MG_REASON.
+#   mg_gh_judge ARG...             the guard's question about one gh call. Returns 0 when the call
+#                                  is no merge, or every merge gate allows it, and 1, with the
+#                                  refusal on stderr, when a gate refuses it or when the gates
+#                                  could not be asked. It reads nothing from standard input. The
+#                                  gates asked are the ones in the hooks folder this file's own
+#                                  folder sits in, listed from the settings file beside that.
+#
+# The reader is loaded only for a call that both filters send on: the first filter every merge gate
+# asks (mfw_may_merge), and mg__gh_could_merge, which is about gh's own arguments. Every other gh
+# call costs those two filters and nothing more, which is what keeps it fast.
+
+_MG_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MG_LIB" != "${BASH_SOURCE[0]}" ] || _MG_LIB=.
+# shellcheck source=merge-first-words.sh
+{ . "$_MG_LIB/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || return 1
+
+mg_gate_files() {  # $1 = the settings file holding the hooks block, $2 = the hooks folder
+  jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]? | .command' "$1" 2>/dev/null \
+    | sed 's#.*/##' | sort -u | while IFS= read -r h; do
+        [ -f "$2/$h" ] && grep -Eq 'mt_runs_merge|mt_is_pr_merge' "$2/$h" && printf '%s\n' "$h"
+      done
+  return 0
+}
+
+mg__word() {  # $1 = one word ; sets MG_WORD to it as a shell writes one word
+  local sq="'" esc="'\\''"
+  case "$1" in
+    ''|*[!A-Za-z0-9_@%+=:,./-]*) MG_WORD="$sq${1//$sq/$esc}$sq" ;;
+    *) MG_WORD="$1" ;;
+  esac
+}
+
+# A gate reads its override (ALLOW_RED_MERGE=1 and the like), the lessons review's read key and
+# the folders git is pointed at from the words of the command, where a typed merge carries them
+# as assignments in front. A gh a program starts has them only in its environment, so each one
+# this call's environment holds is written in front of gh, as typing it would have. Without that
+# an override a gate's own refusal names could never be given to a merge that reaches the guard,
+# which every typed merge does. GH_REPO and GH_HOST are written the same way because they change
+# which pull request gh acts on.
+mg_gh_text() {  # gh's arguments ; sets MG_TEXT
+  local name a
+  MG_TEXT=""
+  for name in $(compgen -e); do
+    case "$name" in
+      ALLOW_*|SKIP_*|PR_REVIEW_READ|GIT_DIR|GIT_WORK_TREE|GH_REPO|GH_HOST)
+        mg__word "${!name}"; MG_TEXT="$MG_TEXT$name=$MG_WORD " ;;
+    esac
+  done
+  MG_TEXT="${MG_TEXT}gh"
+  for a in "$@"; do mg__word "$a"; MG_TEXT="$MG_TEXT $MG_WORD"; done
+}
+
+mg__json() {  # $1 = a text ; prints it as a JSON string
+  if command -v jq >/dev/null 2>&1; then jq -n --arg s "$1" '$s'
+  else printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.buffer.read().decode("utf-8", "replace")))'
+  fi
+}
+
+# Asked here a gate runs under no hook timeout, so it is handed the longer read budget a gate
+# keeps for that case (mt_gate_read_budget in lib/merge-read.sh). 90 is a setting, not a
+# measurement, and a caller's own MT_GATE_READ_BUDGET_SECONDS wins.
+MG_READ_BUDGET_SECONDS=90
+
+mg_ask_once() {  # $1 = the gate's file, $2 = command text, $3 = the directory it runs in
+  local c d out rc decision
+  MG_REASON=""; MG_CONTEXT=""
+  c="$(mg__json "$2")" && d="$(mg__json "$3")" && [ -n "$c" ] && [ -n "$d" ] || {
+    MG_REASON="neither jq nor python3 could write the hook payload ${1##*/} reads, so it was not asked."
+    return 1
+  }
+  out="$(printf '{"session_id":"gh-on-path","cwd":%s,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":%s}}' "$d" "$c" \
+    | MG_ASKING=1 MT_GATE_READ_BUDGET_SECONDS="${MT_GATE_READ_BUDGET_SECONDS:-$MG_READ_BUDGET_SECONDS}" bash "$1" 2>&1)"; rc=$?
+  # A decision is read off the gate's words as well as through jq: what a gate wrote to stderr
+  # stands beside its JSON here, and jq reads none of a text that is not all JSON.
+  decision='"permissionDecision"[[:space:]]*:[[:space:]]*"(deny|ask)"'
+  if [ "$rc" -ne 0 ] || [[ "$out" =~ $decision ]]; then
+    MG_REASON="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)"
+    [ -n "$MG_REASON" ] || MG_REASON="$out"
+    [ -n "$MG_REASON" ] || MG_REASON="${1##*/} exited $rc and said nothing."
+    return 1
+  fi
+  MG_CONTEXT="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null)"
+  return 0
+}
+
+# gh runs a command only when the command's name is a whole argument of its own, and one gh call
+# merges a pull request only as `gh pr merge` or through `gh api`. So a call with neither word
+# among its arguments merges nothing, whatever else they name (a field called mergeable, a search
+# for the word), and the reader is not loaded for it. This reads the arguments gh is handed, never
+# a command's text, so it holds wherever gh's flags stand. A name gh does not know (an alias, an
+# extension) is not read here, as the reader does not read one either.
+mg__gh_could_merge() {  # gh's arguments
+  local a
+  for a in "$@"; do
+    case "$a" in merge|api) return 0 ;; esac
+  done
+  return 1
+}
+
+mg__refuse() {  # $1 = the sentence
+  printf '%s\n' "gh: this merge was not sent to GitHub. $1" >&2
+  return 1
+}
+
+mg_gh_judge() {  # gh's arguments
+  local hooks settings gates gate why
+  mg_gh_text "$@"
+  mfw_may_merge "$MG_TEXT" || return 0
+  mg__gh_could_merge "$@" || return 0
+
+  # shellcheck source=merge-target.sh
+  { . "$_MG_LIB/merge-target.sh" 2>/dev/null && declare -F mt_runs_merge >/dev/null; } || {
+    mg__refuse "The guard on gh could not load $_MG_LIB/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether a command merges a pull request, so whether this call merges one was not read and no merge gate was asked. A library that cannot load is not a call with nothing to check. Reinstall the hooks with claude-sync pull."
+    return 1
+  }
+  mt_runs_merge "$MG_TEXT" "$PWD" || return 0
+
+  # A gate's own gh calls come back through the guard. One that merges would ask the gates again
+  # from inside a gate, without end.
+  if [ -n "${MG_ASKING:-}" ]; then
+    mg__refuse "A merge gate ran this merge itself while it was being asked about another, and a gate only reads."
+    return 1
+  fi
+
+  hooks="$(cd "$_MG_LIB/.." 2>/dev/null && pwd)" || hooks=""
+  # shellcheck source=settings-file.sh
+  [ -n "$hooks" ] && . "$_MG_LIB/settings-file.sh" 2>/dev/null && settings="$(hook_settings_file "${hooks%/*}")" || settings=""
+  gates=""
+  [ -z "$settings" ] || gates="$(mg_gate_files "$settings" "$hooks")"
+  if [ -z "$gates" ]; then
+    why="there is no settings file beside $hooks"
+    [ -z "$settings" ] || why="the hooks block in $settings lists none whose file is in $hooks, or jq could not read it"
+    mg__refuse "The guard on gh found no merge gate to ask: $why. A merge nothing judged is not a merge every gate allowed. Reinstall the hooks with claude-sync pull."
+    return 1
+  fi
+  while IFS= read -r gate; do
+    [ -n "$gate" ] || continue
+    if ! mg_ask_once "$hooks/$gate" "$MG_TEXT" "$PWD"; then
+      mg__refuse "$gate, one of the merge gates the guard on gh asks before a merge a program runs, refused it (claude-config#4485). It read the call as: $MG_TEXT
+$MG_REASON"
+      return 1
+    fi
+    [ -z "$MG_CONTEXT" ] || printf '%s\n' "gh: $gate allows the merge and says: $MG_CONTEXT" >&2
+  done <<MG_GATES
+$gates
+MG_GATES
+  return 0
+}

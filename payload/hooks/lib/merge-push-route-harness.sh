@@ -459,13 +459,13 @@ refused() { local re='"permissionDecision": *"deny"'; [[ "$1" =~ $re ]] || holds
 as_merge() { refused "$1" && { holds "$1" "the default branch" || holds "$1" "dev update registry"; }; }
 
 # Listed from the hooks block, never by hand (L96): every hook on Bash that asks the reader whether
-# the command merges.
+# the command merges. The list is lib/merge-gates.sh's, the one the guard on gh asks the gates
+# from, so a suite here and that guard cannot come to hold different gates.
 . "$MPR_LIB/settings-file.sh"
+# shellcheck source=lib/merge-gates.sh
+. "$MPR_LIB/merge-gates.sh"
 SETTINGS_FILE="$(hook_settings_file "$HOOK_DIR/..")"
-merge_gates="$(jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]? | .command' "$SETTINGS_FILE" 2>/dev/null \
-  | sed 's#.*/##' | sort -u | while IFS= read -r h; do
-      [ -f "$HOOK_DIR/$h" ] && grep -Eq 'mt_runs_merge|mt_is_pr_merge' "$HOOK_DIR/$h" && printf '%s\n' "$h"
-    done)"
+merge_gates="$(mg_gate_files "$SETTINGS_FILE" "$HOOK_DIR")"
 }
 
 # What the suites of a word only zsh reads in front of a command ask with, moved unchanged from
