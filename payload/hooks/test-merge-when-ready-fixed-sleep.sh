@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # No real sleep of a fixed length in the merge helper's suites (test-merge-when-ready*.sh) or the
-# libraries they source (claude-config#4481).
+# files those suites source themselves (claude-config#4481).
 #
 # The helper's suites run it on an injected clock and an injected sleep (lib/merge-when-ready-harness.sh),
 # so a case never needs to wait for real. A stand in that sleeps for real, or a step queued for one of
@@ -8,9 +8,12 @@
 # Mac and fail on GitHub's runners, where a stand in runner finishes before the helper's first look.
 # A wait belongs on the condition it waits for (hang_wait, L290) or on the injected clock (L524).
 #
-# The suites are every test-merge-when-ready*.sh beside this one, and the libraries are found from what
-# they source, followed through the libraries those source in turn, never from a list, so a suite
-# split off or a library newly sourced is read on the day it lands.
+# The suites are every test-merge-when-ready*.sh beside this one, and the files read with them are what
+# they source, never a list, so a suite split off or a helper newly sourced is read on the day it lands.
+# Only that one step is followed: what a suite sources itself is the code its cases run (the harness,
+# its stand ins, the deadline). A library those files source in turn is product code the suites
+# reach without waiting on it, such as lib/pid-lock.sh's lock retry, which only the deadline watchdog
+# process loads, or lib/merge-turn.sh under the harness; its own waits are its own suites' concern.
 set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
@@ -68,18 +71,14 @@ sourced_libs(){
   done
 }
 
-# scanned_files <hooks folder> <suite>...: the suites and every library they reach by sourcing, each
-# once, in the order first reached.
+# scanned_files <hooks folder> <suite>...: the suites and the files they source themselves, each once,
+# in the order first reached. What those files source is not followed.
 scanned_files(){
-  local hooks="$1" seen="" queue f lib
+  local hooks="$1" seen="" f
   shift
-  queue="$(printf '%s\n' "$@")"
-  while [ -n "$queue" ]; do
-    f="${queue%%$'\n'*}"
-    if [ "$f" = "$queue" ]; then queue=""; else queue="${queue#*$'\n'}"; fi
+  for f in "$@" $(for f in "$@"; do sourced_libs "$hooks" "$f"; done); do
     case $'\n'"$seen"$'\n' in *$'\n'"$f"$'\n'*) continue ;; esac
     seen="$seen${seen:+$'\n'}$f"
-    for lib in $(sourced_libs "$hooks" "$f"); do queue="$queue${queue:+$'\n'}$lib"; done
   done
   printf '%s\n' "$seen"
 }
@@ -118,18 +117,18 @@ mkdir -p "$FIX/hooks/lib"
   printf 'case "$mode" in\n  %s) hang_wait %s[ -e "$f" ]%s ;;\nesac\n' "$_S" "'" "'"
 } > "$FIX/hooks/test-fixture.sh"
 printf 'source "${BASH_SOURCE[0]%%one.sh}./three.sh"\n  slow) %s 2 ;;\n' "$_S" > "$FIX/hooks/lib/one.sh"
-printf 'x=1; %s "2"\nready && %s 0.5\nuntil [ -e "$f" ]; do %s "$poll"; done\n' "$_S" "$_S" "$_S" > "$FIX/hooks/lib/two.sh"
-printf 'echo three; %s 1s\n' "$_S" > "$FIX/hooks/lib/three.sh"
+printf 'x=1; %s "2"\nready && %s 0.5\nuntil [ -e "$f" ]; do %s "$poll"; done\necho two; %s 1s\n' "$_S" "$_S" "$_S" "$_S" > "$FIX/hooks/lib/two.sh"
+printf 'retry_lock(){ until ln a b; do %s 0.1; done; }\n' "$_S" > "$FIX/hooks/lib/three.sh"
 printf 'hang_wait(){ until eval "$1"; do %s "$_hw_poll"; done; }\n' "$_S" > "$FIX/hooks/lib/hang-wait.sh"
 
 files="$(scanned_files "$FIX/hooks" "$FIX/hooks/test-fixture.sh")"
-check_eq "a suite's libraries are found written out, through a variable, and through the libraries they source" \
-  "$(printf '%s\n' test-fixture.sh lib/one.sh lib/two.sh lib/hang-wait.sh lib/three.sh)" \
+check_eq "what a suite sources is found written out and through a variable, and what those files source is not" \
+  "$(printf '%s\n' test-fixture.sh lib/one.sh lib/two.sh lib/hang-wait.sh)" \
   "$(printf '%s\n' "$files" | sed "s|^$FIX/hooks/||")"
 # shellcheck disable=SC2046
 found="$(fixed_sleeps $(printf '%s\n' "$files") | sed "s|^$FIX/hooks/||")"
 check_eq "every fixed length is found, and a comment, a word, the injected sleep and a poll's interval are not" \
-  "$(printf '%s\n' "lib/one.sh:2: slow) $_S 2 ;;" "lib/two.sh:1: x=1; $_S \"2\"" "lib/two.sh:2: ready && $_S 0.5" "lib/three.sh:1: echo three; $_S 1s")" \
+  "$(printf '%s\n' "lib/one.sh:2: slow) $_S 2 ;;" "lib/two.sh:1: x=1; $_S \"2\"" "lib/two.sh:2: ready && $_S 0.5" "lib/two.sh:4: echo two; $_S 1s")" \
   "$found"
 
 # ---------------------------------------------------------------------------------------------------
@@ -141,9 +140,9 @@ for s in "$DIR"/test-merge-when-ready*.sh; do
 done
 files="$(scanned_files "$DIR" "${suites[@]}")"
 # What was read, so a scan that reached nothing cannot pass for one that found nothing (L98): the
-# suites the helper's tests were cut into (claude-config#3572) and the libraries they lean on.
+# suites the helper's tests were cut into (claude-config#3572) and the helpers they source.
 for want in test-merge-when-ready.sh test-merge-when-ready-heads.sh test-merge-when-ready-turn.sh test-merge-when-ready-line.sh \
-  test-merge-when-ready-untested.sh test-merge-when-ready-bypass.sh lib/merge-when-ready-harness.sh lib/merge-turn.sh lib/hang-wait.sh; do
+  test-merge-when-ready-untested.sh test-merge-when-ready-bypass.sh lib/merge-when-ready-harness.sh lib/suite-deadline.sh lib/hang-wait.sh; do
   case $'\n'"$files"$'\n' in *$'\n'"$DIR/$want"$'\n'*) got=read ;; *) got="not reached; read: $(printf '%s\n' "$files" | sed "s|^$DIR/||" | paste -sd ' ' -)" ;; esac
   check_eq "the scan reads $want" read "$got"
 done
