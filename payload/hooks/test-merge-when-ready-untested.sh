@@ -331,7 +331,8 @@ mode="$(cat "$ST/runner-mode" 2>/dev/null)"
 case "$mode" in
   # Runs until it is stopped: nothing writes runner-release, so only the hang ceiling ends it.
   sleep) printf '%s\n' "$$" > "$ST/runner-pid"; hang_wait '[ -e "$ST/runner-release" ]' 1; echo woke > "$ST/runner-woke"; exit 0 ;;
-  # Still running after the helper's clock has moved 20 seconds, so its looks see it running.
+  # Still running until the helper's injected clock has moved on 20 seconds (a setting, not
+  # measured: four of its looks at the heartbeat of 10 these cases set), so those looks see it run.
   slow) printf '%s\n' "$$" > "$ST/runner-pid"; c0="$(cat "$ST/clock")"; hang_wait '[ "$(cat "$ST/clock")" -ge $(( c0 + 20 )) ]' ;;
   # A failing suite whose own output runs long, so the verdict is far down the runner's lines.
   longfail) for i in $(seq 1 250); do echo "    noise line $i"; done; mode=fail ;;
