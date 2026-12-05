@@ -656,14 +656,14 @@ printf '#!/usr/bin/env bash\necho building\ngh pr view 7 --json me''rgeable\n' >
   . "$HOOK_DIR/lib/me""rge-target.sh" || exit 0
   mt_is_pr_me""rge 'bash ./plain.sh' "$WORK/reader-repo" "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bash ./plain.sh\"},\"cwd\":$(json "$WORK/reader-repo"),\"tool_use_id\":\"toolu_guarded\"}"
 ) >/dev/null 2>&1
-left_record=""; left_key=""; left_all=""
+left_record=""; left_key=""
+left_all="$(find "$WORK/reader-home" -type f)"
 record_name='^[0-9a-f]{64}$'
 while IFS= read -r left; do
-  left_all="$left_all $left"
   if [[ "${left##*/}" =~ $record_name ]]; then left_record="$left"; fi
   case "$left" in *.key) left_key="$left" ;; esac
-done < <(find "$WORK/reader-home" -type f)
-if [ -n "$left_record" ] && [ -n "$left_key" ]; then pass; else fail "#4337 control: a reading made outside a test run left no record and key under its home folder, so the two rows below measure nothing:$left_all"; fi
+done <<< "$left_all"
+if [ -n "$left_record" ] && [ -n "$left_key" ]; then pass; else fail "#4337 control: a reading made outside a test run left no record and key under its home folder, so the two rows below measure nothing: ${left_all//$'\n'/ }"; fi
 write_to "${left_record:-$WORK/none}" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/reader-home"
 expect_deny "#4337 the record a real reading left is in the folder the guard refuses" "$READINGS_ARE"
 write_to "${left_key:-$WORK/none}" HOOK_TESTS_RUNNING= CLAUDE_HOME= HOME="$WORK/reader-home"
