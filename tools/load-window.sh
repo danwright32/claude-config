@@ -93,6 +93,8 @@ lib_missing(){ echo "load-window: $LIB/$1 is missing, so no window was started."
 . "$LIB/suite-pile.sh" 2>/dev/null || lib_missing suite-pile.sh
 # shellcheck source=../payload/hooks/lib/load-average.sh
 . "$LIB/load-average.sh" 2>/dev/null || lib_missing load-average.sh
+# shellcheck source=../payload/hooks/lib/pid-lock.sh
+. "$LIB/pid-lock.sh" 2>/dev/null || lib_missing pid-lock.sh
 KILL_TREE="$LIB/kill-tree.sh"
 
 MAX_SECONDS=180
@@ -409,7 +411,11 @@ set +m
 
 looks=0; max_looks=$(( seconds / (POLL > 0 ? POLL : 1) + 10 )); rc=0
 while :; do
-  if [ -n "$cpid" ] && ! kill -0 "$cpid" 2>/dev/null; then
+  # Finished only once the command has gone (pid_running answers 1). A command this shell could not
+  # test, under a sandbox that refuses signals, is treated as running, so the window goes on to its
+  # ceiling or a yield rather than waiting on it with no deadline.
+  _cst=0; [ -z "$cpid" ] || { pid_running "$cpid" || _cst=$?; }
+  if [ -n "$cpid" ] && [ "$_cst" -eq 1 ]; then
     wait "$cpid"; rc=$?
     how="the command finished (exit $rc)"
     exit "$rc"
