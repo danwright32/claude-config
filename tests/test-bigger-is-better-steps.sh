@@ -8,8 +8,7 @@
 #     nothing cannot pass for one that found nothing (L1, L100).
 #   - What the scan cannot see: a catch that says nothing at all. It holds the route a failure is
 #     said by, not that every failure is said.
-#   - Files still to convert: each is named below with the reason, and each must still hold a
-#     direct call, so the list fails once its file is converted and cannot outlive its reason.
+#   - No file is exempt: every .ts file directly under the mod's hooks/ is scanned.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -27,9 +26,6 @@ check(){   # $1 = name  $2 = "ok" or the evidence of failure
 HOOKS="$ROOT/payload/mods/bigger-is-better/hooks"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-steps.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-
-# Files whose steps are still said the old way, one per line as "file<TAB>reason".
-TO_CONVERT="agents.ts	#4331 rewrites this file and merges first; it is converted to step.ts once that is in main"
 
 # Each line outside a comment, as file:line, in every .ts file directly in the folder given,
 # step.ts and records.ts apart, that calls `failed(` or imports `failed` from records.ts, or that
@@ -66,27 +62,13 @@ direct(){   # $1 = the hooks folder
   done
 }
 
-listed(){ printf '%s\n' "$TO_CONVERT" | cut -f1; }
-
 found="$(direct "$HOOKS")"
-outside="$(printf '%s\n' "$found" | grep -v -E "^($(listed | paste -s -d'|' - | sed 's/\./\\./g')):" | grep -v '^$')"
-[ -z "$outside" ] && check "no hook file says a failure outside step.ts, the files still to convert apart" ok || check "no hook file says a failure outside step.ts, the files still to convert apart" "said directly at: $(printf '%s' "$outside" | tr '\n' ' ')"
-
-# Each file on the list still to convert exists and still says a failure directly.
-while IFS=$'\t' read -r file reason; do
-  [ -z "$file" ] && continue
-  if [ ! -f "$HOOKS/$file" ]; then
-    check "$file, listed as still to convert ($reason), exists" "there is no $file under the mod's hooks"
-  elif printf '%s\n' "$found" | grep -q "^$file:"; then
-    check "$file, listed as still to convert ($reason), still says a failure directly" ok
-  else
-    check "$file, listed as still to convert ($reason), still says a failure directly" "it no longer does: take it off the list in this suite"
-  fi
-done <<<"$TO_CONVERT"
+scanned="$(find "$HOOKS" -maxdepth 1 -name '*.ts' -type f ! -name step.ts ! -name records.ts | wc -l | tr -d ' ')"
+[ "$scanned" -gt 0 ] && check "the scan has hook files to read" ok || check "the scan has hook files to read" "no .ts file found under $HOOKS"
+[ -z "$found" ] && check "no hook file says a failure outside step.ts" ok || check "no hook file says a failure outside step.ts" "said directly at: $(printf '%s' "$found" | tr '\n' ' ')"
 
 # The positive control: the same scan over a copy finds a call, an import, and two failures handed
-# on from inside a catch, planted in files that are not on the list, and neither the undo step in
-# the catch nor the step after it.
+# on from inside a catch, and neither the undo step in the catch nor the step after it.
 mkdir -p "$TMP/hooks"
 cp "$HOOKS"/*.ts "$TMP/hooks/"
 printf '%s\n' "async function planted(\$: EngineInterface) { await failed(\$, 'read a planted thing', 'nothing', new Error('planted')) }" >>"$TMP/hooks/watcher.ts"

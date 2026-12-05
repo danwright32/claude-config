@@ -9078,9 +9078,9 @@ due, and records only his own choice.
   own pass ended as merged or its own pull request merged ("Every route a builder starts under"
   above). gh is asked at a session start in that repository and, off the
   turn end's own path, no more than once in ten minutes for a question and three questions at a
-  time; a start that asked counts toward the ten minutes. A patch on no branch, or one whose
-  branch never gets a pull request, never comes due by itself: it is listed as waiting at every
-  start, and the session can still ask its question so Dan can settle it.
+  time; a start that asked counts toward the ten minutes. A patch the main session made on no
+  branch never comes due by itself: it is listed as waiting at every start, and the session can
+  still ask its question so Dan can settle it.
 - **A checkout with no GitHub remote is said once.** A failure to ask gh is placed before it is
   said. It is permanent where gh's own first words say the checkout has no remote it can ask
   about ("no git remotes found", or "none of the git remotes configured for this repository
@@ -9815,10 +9815,9 @@ in the session's folder.
   runs. `fault` says a failure found without a throw (a reading that came back with a part it
   could not read, a hook cut short). `so` may be a function, read once the step has failed, for a
   step whose work undoes part of itself before it throws (a cover, a release, a result): the undo
-  runs first and the line names what it left. Every hook converts to it but `hooks/agents.ts`,
-  which #4331 rewrites and which is converted once that is in main;
-  `tests/test-bigger-is-better-steps.sh` lists it as the one file still to convert, and fails once
-  it no longer needs listing.
+  runs first and the line names what it left. Every hook runs its steps through it, and
+  `tests/test-bigger-is-better-steps.sh` scans every file under the mod's `hooks/` with none
+  exempt.
 - **What the step scan holds, and what it cannot.** It fails on a call or import of `failed`
   outside step.ts and records.ts, and on a catch that hands its error to `fault`, or to `step` on
   the same line. It cannot see a catch that says nothing at all: the route a failure is said by is
