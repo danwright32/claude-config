@@ -151,6 +151,8 @@ case "$*" in
     if [ -e "$ST/merged" ]; then fail_read readback; else fail_read view; fi
     state=OPEN; [ -e "$ST/merged" ] && state=MERGED
     ms=CLEAN; [ "$(rd behind)" != 0 ] && ms=BEHIND
+    # merge-state holds another mergeStateStatus, as GitHub shows one its rules block (#4317).
+    [ -s "$ST/merge-state" ] && ms="$(rd merge-state)"
     # labels holds the pull request's labels as JSON, for the changelog record gate (#1178).
     lb="$(rd labels)"
     # cross holds true when the pull request's branch lives in a fork (claude-config#1337).
@@ -245,6 +247,18 @@ case "$*" in
       printf '%s %s\n' "$n" "$b" >> "$ST/retargeted"
     fi
     printf '{"number":%s,"base":{"ref":"%s"}}\n' "$n" "$b"
+    ;;
+  # The files the pull request changes (claude-config#4317): changed-files holds their names, one
+  # per line, none when unset, as one page of GitHub's answer.
+  "api repos/acme/widget/pulls/7/files"*)
+    fail_read pr-files
+    jq -Rnc '[inputs | select(. != "") | {filename: .}]' "$ST/changed-files" 2>/dev/null || echo '[]'
+    ;;
+  # The repository's workflows as GitHub lists them, with each one's state (claude-config#4317):
+  # wf-states holds GitHub's answer, none when unset.
+  "api repos/acme/widget/actions/workflows"*)
+    fail_read wf-states
+    if [ -s "$ST/wf-states" ]; then cat "$ST/wf-states"; else echo '{"total_count":0,"workflows":[]}'; fi
     ;;
   # One stacked pull request read on its own (claude-config#2431): based on feat/x while stacked
   # lists it, and on main once it has been moved.
@@ -345,6 +359,20 @@ case "$*" in
     fail_read annotations
     id="$(printf '%s\n' "$*" | sed -nE 's#.*check-runs/([0-9]+)/annotations.*#\1#p')"
     if [ -s "$ST/annotations-$id" ]; then cat "$ST/annotations-$id"; else echo '[]'; fi
+    ;;
+  # The head's workflows folder and its files (claude-config#4317): wf is a folder holding each
+  # workflow file by name, and with none the folder is not there, a 404 as GitHub answers. A file is
+  # answered raw, as the raw media type asks. wf-list and wf-file name the reads to make fail.
+  "api repos/acme/widget/contents/.github/workflows?"*)
+    fail_read wf-list
+    [ -d "$ST/wf" ] || { printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    ls "$ST/wf" | jq -Rnc '[inputs | {name: ., path: (".github/workflows/" + .), type: "file"}]'
+    ;;
+  "api repos/acme/widget/contents/.github/workflows/"*)
+    fail_read wf-file
+    f="$(printf '%s\n' "$*" | sed -nE 's#.*contents/\.github/workflows/([^? ]+).*#\1#p')"
+    [ -f "$ST/wf/$f" ] && { cat "$ST/wf/$f"; exit 0; }
+    printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1
     ;;
   # Whether the head's tree holds the tool that says what the checks did not test (claude-config#3312):
   # has-untested-tool makes it there, and otherwise GitHub answers 404, as it does for any repository

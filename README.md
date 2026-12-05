@@ -3779,7 +3779,23 @@ from its first look at the head) before asking the gates, which decide on the em
 in a repository that runs pull request workflows they refuse it and name why. With no checks listed and a run for the head finished other than as a failure, it says GitHub
 has not listed its checks yet and waits up to `MWR_CHECKS_LIST_SECONDS` (300, a setting, not a
 measurement), then says so, naming the run, and the gates decide on the empty list exactly as before.
-Only how long it waits changed, never what the gates allow. A job that waited for a runner is said (claude-config#2714): GitHub
+Only how long it waits changed, never what the gates allow. A head whose checks are all finished but
+none of them its own CI is waited on too (claude-config#4317): on 2026-12-02 the helper merged a pull
+request 29 seconds after it was opened, its only check Dependabot's, before GitHub had created any
+run for it. So with checks listed, none open and no run unfinished, the helper works out what the head
+should get, once per head: a run of each workflow at the head that triggers on `pull_request`, with
+its branches, paths and types filters judged against the pull request and its changed files
+(`hooks/lib/mwr-expected-workflows.py`) and any workflow GitHub lists as disabled left out; and, while
+GitHub reads the pull request as blocked or has not yet worked out whether it is, each check the
+base branch's rules require. One still
+missing is waited for by name ("no run yet of tests (.github/workflows/tests.yml)") until the run's
+deadline, whose stop names it, since a first run has come as late as 43 minutes (the longest of 240 pull requests here, measured
+2026-12-05). A workflow left out
+is said with why ("none of the 3 file(s) this pull request changes match its paths filter"), and with
+nothing expected at all the helper says so and the gates decide. A read it cannot make stops the run
+rather than merging. CI outside GitHub Actions is waited for only where the base's rules require it.
+`block-red-merge.sh` is unchanged and does not wait for these, so a merge typed by hand is not covered.
+A job that waited for a runner is said (claude-config#2714): GitHub
 runs at most 20 jobs at once on the Free plan's hosted runners (docs.github.com/en/actions/reference/limits),
 and on 2026-11-10 that pool was full twice and 15 jobs waited over a minute, up to 6.6 minutes, which
 read in the merge logs as slow tests. Once every run of the head has finished, each run the helper
@@ -13727,7 +13743,15 @@ choice is hidden (#1792; anything typed is the answer). Each answer is posted on
 decision, dated in ET with the question quoted, and recorded so it is not asked again; every issue a
 question was left on is written to `state/sleep/unanswered/<generation>` before the record, so the
 night's queue leaves it out (a list that cannot be written stops sleep starting), and the question
-is noted again for the morning report. A question in the design round guard's words is never asked
+is noted again for the morning report. One Dan skipped is noted with when he skipped it
+(`skippedAt`), and stays quiet until his next `/sleep`, which asks it again: neither that night's
+morning nor a session started later asks it, and the morning names it in one line (10.n) with that
+time (#4377). A morning question carries the choices its note gave, or says it was noted with none,
+and a morning answer to a question naming its issue is posted there as a dated decision and checked
+off by the mod, whichever session asked, under a claim linked into `state/sleep/morning-posts/` so
+it is posted once; a post that fails takes its claim away, is said, and is asked again. A woken
+session is told to write Dan a first line before it reads or does anything else (#4384). A
+question in the design round guard's words is never asked
 or checked off, an answer on record included, since only the guard's own picker settles it, and
 `/sleep` names them once (#2261, mod-kit's shared `hooks/designquestions.ts`), leaving out one
 whose issue is closed and marking it in `state/sleep/closed-holds/` so its issue is not read again,
@@ -14871,8 +14895,9 @@ records `KEEP_DAYS` days old go at a session start, and so do the records beside
 pass that old, once the pass is gone or has ended.
 Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
 session that this Claude Code is too old for it to judge changes and which release it needs.
-After that line a claim, cover or exempt call is refused in a few words that point back to it,
-and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
+After that line a call of any of its tools that meets the same failure is refused in a few words
+that point back to it, never with advice to send the call again, and `events.jsonl` gets one
+`unjudged` line for each write, shown to nobody.
 The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
 that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
 session. A record beside an agent's pass that does not read stays in the store and is said two
@@ -15410,7 +15435,10 @@ question leaves skip off when it has answers, since nothing follows it. The ques
 minute wait (a chosen
 limit, not a measurement); anything you leave unanswered gets the strictest choice for the night (no
 goal and so no work, no merge, no deploy, and an issue whose question is unanswered is not worked)
-and is listed again in the morning report.
+and is listed again in the morning report. A question you skip is not asked again when you wake,
+only named with when you skipped it; your next `/sleep` asks it again (claude-config#4377). An
+answer you give in a morning picker is posted on its issue and checked off there, as a bedtime
+answer is.
 `/sleep` refuses when the Mac is on battery, so plug it in first; the refusal also comes up as a
 notification, so you see it even when the session it answered in is not in front. If the charger is
 pulled during the night you get one notification saying so, and one more when it is plugged back in. It keeps the Mac awake until the

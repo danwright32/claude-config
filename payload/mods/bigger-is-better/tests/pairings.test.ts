@@ -6,7 +6,7 @@ import { pairingStands, pairingsPath } from '../hooks/pairings-file.ts'
 import { PAIRINGS_FILE, PAIRINGS_FORMAT, readPairings } from '../hooks/pairings-format-1.ts'
 import { ASKS, ASK_FORMAT, PAIRINGS_IN_REPO, PAIRING_SCHEMA, askKey, askedIn, pairingInput } from '../hooks/pairings.ts'
 import { PAIRING_TOOL } from '../hooks/review.ts'
-import { APP, KIT, T0, answered, ask, handed, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, OLD_RELEASE, T0, answered, ask, handed, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 // Invented pairings and an invented app checked out at /w/app. The issue numbers and days are made up.
 
@@ -425,8 +425,46 @@ for (const [name, breakIt, words] of [
     expect(r.deny).toContain(`${FAILED}keep its question about this pairing (`)
     expect(r.deny).toContain(words)
     expect(r.deny).toContain('so Dan was not asked, and no pairing changed')
+    expect(r.deny).toMatch(/\. Send it again, and if it fails again tell Dan\.$/)
     expect(w.logs).toHaveLength(1)
     expect(w.errors()).toHaveLength(1)
+    expect(w.kept('owed:')).toEqual([])
+    expect(w.store[askKey('exempt', FEATURE)]).toBe(undefined)
+  })
+
+test('on a Claude Code new enough, a job of an exempt pairing whose pass the store will not keep is still refused with the advice to send it again', KIT, async ($, on) => {
+  const w = await app($, on, ENTRY)
+  w.tctl.writesLeft = 0
+  const r = await tool($, { ...UPKEEP, path: FILE })
+  expect(r.deny).toBe(`${FAILED}keep the pass for this exempt pairing (the store could not be written), so nothing was recorded; the error is kept in ~/.claude-bigger-is-better/errors.jsonl. Send it again, and if it fails again tell Dan.`)
+  expect(passesKept(w)).toEqual([])
+})
+
+// ---- A Claude Code older than the store's versions ----
+
+const TOO_OLD =
+  'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.'
+
+// The release is read once a load of the mod, so each world is put on the old release before the
+// guard first reads the store through its versioned read.
+
+for (const [what, input] of [
+  ['job of an exempt pairing', { ...UPKEEP, path: FILE }],
+  ['ask about a pairing', { ...FEATURE, asking: 'exempt' }],
+] as const)
+  test(`R28: on a Claude Code too old for the guard, a first ${what} is refused in the one line Dan is shown, with no advice to send it again, and the one after it in a few words`, KIT, async ($, on) => {
+    const w = await app($, on, ENTRY)
+    w.logs.length = 0
+    w.ctl.release = OLD_RELEASE
+    expect((await tool($, input)).deny).toBe(TOO_OLD)
+    const after = await tool($, input)
+    expect(after.deny).toBe(TOLD_BEFORE)
+    expect(after.result).toBeUndefined()
+    expect(w.logs).toEqual([TOO_OLD])
+    expect(w.errors()).toHaveLength(1)
+    expect(lines(w, 'too-old')).toHaveLength(1)
+    expect(passesKept(w)).toEqual([])
     expect(w.kept('owed:')).toEqual([])
     expect(w.store[askKey('exempt', FEATURE)]).toBe(undefined)
   })
