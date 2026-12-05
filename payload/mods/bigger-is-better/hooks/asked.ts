@@ -10,16 +10,16 @@
 // a mark or said as words that could not be shown, never refusing the question; and the record
 // text holding no typed words, no reply and no reason for a recommendation.
 
-import { isFields } from './offer-format-1.ts'
+import { isFields } from './offer-format-3.ts'
 import { WINDOW_ROWS, pickerRows, type Picker } from './offer.ts'
 import { MAX_QUESTION, MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
+import { RECOMMENDED_MARK, recommendLine, recommendedFirst, shownLabel } from './table.ts'
 
 /** The most rows each fixed part of the dialog text takes. Each answer line takes one. The facts take what is left under MAX_QUESTION_ROWS. */
 export const ASKED_ROWS = { about: 2, typed: 2, reply: 2, question: 1, recommendation: 3 } as const
 /** Where text was cut to its rows. */
 export const CUT_MARK = ' (cut)'
-/** What the stored label of the recommended answer ends with, so a pick of it is recognized by its label. */
-export const RECOMMENDED_MARK = ' (Recommended)'
+export { RECOMMENDED_MARK }
 /** What stands in a line for text the dialog would not show as written. */
 export const NOT_SHOWN = 'words that could not be shown'
 
@@ -244,7 +244,6 @@ const partsIn = (p: unknown): Asked | Fault => {
 
 // ---- The lines ----
 
-const recommendLine = (label: string, why: string) => `Recommended: ${label}. ${why}`
 const replyLine = (text: string) => `Reply: ${text}`
 
 // The about line, whole (for a record) or cut to its rows (for the dialog).
@@ -272,7 +271,7 @@ const fixedOf = (a: Asked) => {
   const about = aboutLine(a.about, ASKED_ROWS.about)
   const typed = newest === undefined ? [] : [typedLine(newest)]
   const reply = newest?.reply === undefined ? [] : [replyLine(newest.reply.text)]
-  const order = a.recommend === undefined ? a.answers : [...a.answers.filter(x => x.chose === a.recommend?.chose), ...a.answers.filter(x => x.chose !== a.recommend?.chose)]
+  const order = recommendedFirst(a.answers, a.recommend?.chose)
   const answers = order.map(x => `${x.label}: ${x.does}`)
   const recommended = a.recommend === undefined ? undefined : a.answers.find(x => x.chose === a.recommend?.chose)
   const recommendation = recommended === undefined || a.recommend === undefined ? [] : [recommendLine(recommended.label, a.recommend.why)]
@@ -349,7 +348,7 @@ const laid = (a: Asked): Laid => {
 const pickerFrom = (header: string, question: string, order: readonly Answer[], recommended?: string): Picker => ({
   question,
   header,
-  options: order.map(x => ({ label: x.chose === recommended ? `${x.label}${RECOMMENDED_MARK}` : x.label, description: '' })),
+  options: order.map(x => ({ label: shownLabel(x, recommended), description: '' })),
   multiSelect: false,
 })
 
@@ -394,7 +393,7 @@ export const askedPicker = (a: Asked): Picker => {
 /** The label the dialog shows for a choice, the recommended one's with its mark, or undefined for a choice the question does not offer. */
 export const labelShown = (a: Asked, chose: string): string | undefined => {
   const x = a.answers.find(y => y.chose === chose)
-  return x === undefined ? undefined : x.chose === a.recommend?.chose ? `${x.label}${RECOMMENDED_MARK}` : x.label
+  return x === undefined ? undefined : shownLabel(x, a.recommend?.chose)
 }
 
 /** An about line a record keeps, read by the rules the constructor reads one by, or undefined. */

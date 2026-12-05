@@ -35,10 +35,11 @@ import { cutCall, cutOwn, cutWhy, type Caught } from './mod-kit/hold.ts'
 import { askFault, shownFault } from './mod-kit/shown.ts'
 import { errorText, missingOf } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
+import { OFFER_ID, isFields, type Fields } from './offer-format-3.ts'
 import { OFFER_TOOL, samePicker, storedOffer, type Picker, type Stored } from './offer.ts'
 import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
-import { DECISIONS, event, failed, headlessOf, logged, readRecords } from './records.ts'
+import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
+import { fault, ran, step } from './step.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const BROKEN_MAX = 160
@@ -790,7 +791,7 @@ async function untold($: EngineInterface, unread: { key: string; why: string }[]
 // the agent's claim kept beside its record. Never throws.
 async function passDue($: EngineInterface, o: Owed): Promise<Owed> {
   if (o.kind !== 'urgent' || o.due !== undefined || o.answer !== undefined) return o
-  try {
+  const s = await step($, `read whether the urgent patch for ${clip(o.shown)} merged`, 'the deeper fix after it is still waiting to be offered', async () => {
     const mergedSince = (p: Pass | undefined) => p?.ended?.why === 'merged' && Date.parse(p.ended.at) >= Date.parse(o.at)
     const pass = await passOf($, o.subject, o.lasting, o.session)
     if (mergedSince(pass)) return await markDue($, o, 'merged', pass?.ended?.pr)
@@ -799,7 +800,7 @@ async function passDue($: EngineInterface, o: Owed): Promise<Owed> {
     // every start and turn end, so each one is said once a session, by whichever patch meets it
     // first; where gh is asked about the same records after this, it is passed over unsaid.
     for (const r of await untold($, records.unread))
-      await failed(
+      await fault(
         $,
         `read a record of what an agent branch is built under, while looking for one built under the urgent patch for ${clip(o.shown)}`,
         `if it is one of that patch's, that branch's merge does not make the deeper fix after it due, and this is said once a session for this record`,
@@ -810,10 +811,8 @@ async function passDue($: EngineInterface, o: Owed): Promise<Owed> {
       if (urgentPassOf(built, h) && mergedSince(built)) return await markDue($, o, 'merged', built?.ended?.pr)
     }
     return o
-  } catch (err) {
-    await failed($, `read whether the urgent patch for ${clip(o.shown)} merged`, 'the deeper fix after it is still waiting to be offered', err)
-    return o
-  }
+  })
+  return 'said' in s ? o : s.value
 }
 
 // What is it live's newest card in this session says of a pull request; false where it is not loaded.
@@ -843,7 +842,7 @@ const remotelessOf = (ghSaid: string, remotes: { exitCode: number; stdout: strin
 
 // What git lists as a checkout's remotes.
 async function remotesAt($: EngineInterface, main: string): Promise<{ exitCode: number; stdout: string }> {
-  return $.process.run(['git', '--no-optional-locks', '-C', main, 'remote'], { timeoutMs: GIT_MS })
+  return ran($, ['git', '--no-optional-locks', '-C', main, 'remote'], { timeoutMs: GIT_MS })
 }
 
 /**
@@ -853,15 +852,13 @@ async function remotesAt($: EngineInterface, main: string): Promise<{ exitCode: 
  */
 export async function remotelessSaid($: EngineInterface, o: Owed, why: Remoteless): Promise<Owed> {
   if (o.remoteless !== undefined) return o
-  try {
+  const shown = await step($, `say that the checkout of an urgent patch has no GitHub remote (${clip(o.shown)})`, 'it is said the next time GitHub is asked', async () => {
     await $.ui.log(
       `${GUARD_SAID} cannot ask GitHub whether the urgent patch for ${o.shown} merged: ${REMOTELESS_WHY[why](base(o.main))}. The deeper fix after it comes due only from a merge the guard sees itself, and this is said once. To settle it, tell the session to ask you about it.`,
     )
-  } catch (err) {
-    await failed($, `say that the checkout of an urgent patch has no GitHub remote (${clip(o.shown)})`, 'it is said the next time GitHub is asked', err)
-    return o
-  }
-  try {
+  })
+  if ('said' in shown) return o
+  const s = await step($, `keep on question ${o.id} that it said its checkout has no GitHub remote`, 'the same line is said again the next time GitHub is asked', async () => {
     const at = iso(await $.clock.now())
     const next = await changedOwed($, o.id, was => {
       if (was.kind !== 'urgent' || was.remoteless !== undefined || was.due !== undefined || was.answer !== undefined) return undefined
@@ -874,17 +871,15 @@ export async function remotelessSaid($: EngineInterface, o: Owed, why: Remoteles
     if (back?.remoteless?.at !== at) throw new Error('the store did not keep it')
     await event($, 'owed-remoteless', { owed: o.id, why, subject: o.subject })
     return back
-  } catch (err) {
-    await failed($, `keep on question ${o.id} that it said its checkout has no GitHub remote`, 'the same line is said again the next time GitHub is asked', err)
-    return o
-  }
+  })
+  return 'said' in s ? o : s.value
 }
 
 // GitHub answered for a question kept as having no remote: it waits on a merge like any other
 // again. It answers the question as the store now holds it. Never throws.
 async function remoteFound($: EngineInterface, o: Owed): Promise<Owed> {
   if (o.remoteless === undefined) return o
-  try {
+  const s = await step($, `keep on question ${o.id} that GitHub answers for its checkout again`, 'it is still listed as one GitHub cannot be asked about', async () => {
     const next = await changedOwed($, o.id, was => {
       if (was.remoteless === undefined) return undefined
       const { remoteless: _said, ...rest } = was
@@ -894,10 +889,8 @@ async function remoteFound($: EngineInterface, o: Owed): Promise<Owed> {
     if (next === undefined) return (await owedAt($, o.id)).owed ?? o
     await event($, 'owed-remote-found', { owed: o.id, subject: o.subject })
     return next
-  } catch (err) {
-    await failed($, `keep on question ${o.id} that GitHub answers for its checkout again`, 'it is still listed as one GitHub cannot be asked about', err)
-    return o
-  }
+  })
+  return 'said' in s ? o : s.value
 }
 
 // A waiting urgent question, asked of GitHub: due where its branch has a pull request merged since
@@ -907,11 +900,12 @@ async function remoteFound($: EngineInterface, o: Owed): Promise<Owed> {
 async function sought($: EngineInterface, asked: Owed): Promise<Owed> {
   if (asked.kind !== 'urgent' || asked.due !== undefined || asked.answer !== undefined || asked.branch === null) return asked
   let o = asked
-  try {
+  const branch = asked.branch
+  const s = await step($, `ask GitHub whether an urgent patch merged (${clip(asked.shown)})`, 'the deeper fix after it is still waiting to be offered', async () => {
     // Another account cannot give a checkout a remote, so gh's own word for that is not asked about again.
     const r = await askAnyAccount(
-      (argv, env) => $.process.run(argv, { cwd: o.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),
-      ['pr', 'list', '--head', asked.branch, '--state', 'all', '--json', 'number,state,mergedAt,url', '--limit', '20'],
+      (argv, env) => ran($, argv, { cwd: o.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),
+      ['pr', 'list', '--head', branch, '--state', 'all', '--json', 'number,state,mergedAt,url', '--limit', '20'],
       f => remotelessOf(f.stderr, null) === null,
     )
     if ('failures' in r) {
@@ -934,7 +928,7 @@ async function sought($: EngineInterface, asked: Owed): Promise<Owed> {
     for (const h of (await handedUrgent($, o.id)).handed) {
       if (h.branch === null || !urgentPassOf(await passOf($, h.subject, h.lasting, h.session), h)) continue
       const b = await askAnyAccount(
-        (argv, env) => $.process.run(argv, { cwd: h.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),
+        (argv, env) => ran($, argv, { cwd: h.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),
         ['pr', 'list', '--head', h.branch, '--state', 'all', '--json', 'number,state,mergedAt', '--limit', '20'],
       )
       if ('failures' in b) throw new Error(clip(b.failures[0]?.stderr.trim().split('\n')[0] || 'gh gave no reason'))
@@ -944,10 +938,8 @@ async function sought($: EngineInterface, asked: Owed): Promise<Owed> {
       if (landed !== undefined) return await markDue($, o, 'merged', landed.number)
     }
     return o
-  } catch (err) {
-    await failed($, `ask GitHub whether an urgent patch merged (${clip(o.shown)})`, 'the deeper fix after it is still waiting to be offered', err)
-    return o
-  }
+  })
+  return 'said' in s ? o : s.value
 }
 
 // ---- A question noted, listed and held for ----
@@ -973,16 +965,14 @@ const stateIn = (kept: unknown): BiggerIsBetterOwed => {
 // One due question handed to the morning report, once. Never throws.
 async function noted($: EngineInterface, o: Owed): Promise<void> {
   if (o.noted !== undefined) return
-  try {
+  await step($, `note the question on ${o.id} for the morning report`, 'it is asked at a later turn end or session start instead', async () => {
     const { text, options } = recordedText(o)
     const r = await ($ as unknown as { scopeModes: Scope }).scopeModes.sleepNote({ kind: 'question', cwd: o.main, text, options })
     if (r?.isNoted !== true) return
     const at = iso(await $.clock.now())
     await changedOwed($, o.id, was => (was.noted !== undefined ? undefined : { ...was, noted: at }))
     await event($, 'owed-noted', { owed: o.id })
-  } catch (err) {
-    await failed($, `note the question on ${o.id} for the morning report`, 'it is asked at a later turn end or session start instead', err)
-  }
+  })
 }
 
 // The repository the session stands in, by its main working tree; null outside any checkout.
@@ -1002,9 +992,9 @@ export type Waiting = { lines: string[]; counts: Record<string, number> }
  * Never throws.
  */
 export async function listed($: EngineInterface, cwd: string, more: Waiting = { lines: [], counts: {} }): Promise<void> {
-  try {
+  await step($, 'list the questions it owes Dan at this start', 'they are not listed here, and a turn end is still held for one that is due', async () => {
     const all = await allOwed($)
-    if (all.unread) await failed($, `read ${all.unread} of the questions it owes Dan`, 'what could not be read is not listed, held for or asked', new Error(all.why))
+    if (all.unread) await fault($, `read ${all.unread} of the questions it owes Dan`, 'what could not be read is not listed, held for or asked', new Error(all.why))
     const now = await $.clock.now()
     for (const o of all.owed) {
       if (o.answer === undefined || now - Date.parse(o.answer.at) <= KEEP_DAYS * DAY_MS) continue
@@ -1054,9 +1044,7 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
       said = true
     }
     await event($, 'owed-listed', { repo: here, due: due.length, waiting: waiting.length, remoteless: remoteless.length, ...more.counts, said })
-  } catch (err) {
-    await failed($, 'list the questions it owes Dan at this start', 'they are not listed here, and a turn end is still held for one that is due', err)
-  }
+  })
 }
 
 // What a turn's end is held with, or nothing. A question is this session's where the session made
@@ -1128,17 +1116,17 @@ const AGAIN = 'Send it again, and if it fails again tell Dan.'
 
 // The subject a tool's path stands in with no pass from Dan's own answer on it, or the answer that refuses the call.
 async function placed($: EngineInterface, path: string, tool: 'urgent' | 'release', called: string): Promise<{ subject: Subject } | Answer> {
-  let subject: Subject | null
-  let standing: Pass | undefined
-  try {
-    subject = await subjectAt($, path)
+  const read = await step($, `read which branch this ${called} is for`, 'nothing was recorded', async () => {
+    const subject = await subjectAt($, path)
+    let standing: Pass | undefined
     if (subject !== null) {
       const found = await passFor($, subject)
       if ('pass' in found && found.pass.from === 'dan') standing = found.pass
     }
-  } catch (err) {
-    return unkept($, `read which branch this ${called} is for`, 'nothing was recorded', err, AGAIN)
-  }
+    return { subject, standing }
+  })
+  if ('said' in read) return unkept(read, AGAIN)
+  const { subject, standing } = read.value
   if (subject === null) return refused($, tool, 'no-checkout', `${clip(path)} is in no git checkout. The guard judges only changes inside one, so there is nothing to record ${tool === 'urgent' ? 'an urgent patch' : 'a release'} for.`)
   if (standing !== undefined) return refused($, tool, 'claimed', under(subject, standing, tool), { subject: subject.key })
   return { subject }
@@ -1150,11 +1138,9 @@ const idFor = (callId: unknown, nowMs: number): string => (typeof callId === 'st
 
 // Takes back a question written for a pass that was then not kept. Never throws.
 async function unkeepOwed($: EngineInterface, id: string, version: number, what: string): Promise<void> {
-  try {
+  await step($, `take back the question it wrote for ${what}`, `question ${id} may be asked of Dan with no pass behind it`, async () => {
     if (!(await storeRemove($, keyOf(id), version))) throw new Error('it had changed since it was written')
-  } catch (err) {
-    await failed($, `take back the question it wrote for ${what}`, `question ${id} may be asked of Dan with no pass behind it`, err)
-  }
+  })
 }
 
 async function takeUrgent($: EngineInterface, input: Record<string, unknown>, callId: unknown, agent: string | null): Promise<Answer> {
@@ -1172,40 +1158,40 @@ async function takeUrgent($: EngineInterface, input: Record<string, unknown>, ca
   // newer words. One a dispatch has tied to an issue stays that patch's, so a new question is kept;
   // so is one whose format cannot take a tie, which no dispatch could be made under. The tie is
   // read again inside the versioned write, so a dispatch tying it meanwhile keeps its words.
-  let id: string
-  let written: number | undefined
-  try {
+  const owing = await step($, 'keep the record that a deeper fix is owed', 'no urgent pass was given', async (): Promise<{ id: string; written?: number }> => {
     const waits = (o: Owed): boolean => o.kind === 'urgent' && o.due === undefined && o.answer === undefined && o.dispatched === undefined
     const again = (await allOwed($)).owed.find(o => waits(o) && o.subject === subject.key && o.session === session && takesTie(o))
     const reused = again === undefined ? undefined : await changedOwed($, again.id, was => (waits(was) ? { ...was, broken } : undefined))
-    if (reused !== undefined) id = reused.id
-    else {
-      id = idFor(callId, now)
-      written = await keepOwed($, { v: OWED_FORMAT, id, kind: 'urgent', subject: subject.key, main: subject.main, branch: subject.branch, lasting: subject.lasting, shown: subject.shown, at: iso(now), session, headless, broken })
+    if (reused !== undefined) return { id: reused.id }
+    const id = idFor(callId, now)
+    return { id, written: await keepOwed($, { v: OWED_FORMAT, id, kind: 'urgent', subject: subject.key, main: subject.main, branch: subject.branch, lasting: subject.lasting, shown: subject.shown, at: iso(now), session, headless, broken }) }
+  })
+  if ('said' in owing) return unkept(owing, AGAIN)
+  const { id, written } = owing.value
+  // A pass that is not kept takes back the question written for it first, and only then is the failure said.
+  const keeping = await step($, 'keep the pass for this urgent patch', 'no urgent pass was given', async () => {
+    try {
+      return await passKept($, subject, {
+        v: PASS_FORMAT,
+        subject: subject.key,
+        kind: 'exempt',
+        from: 'tool',
+        at: iso(now),
+        session,
+        headless,
+        agent: null,
+        lasting: subject.lasting,
+        used: iso(now),
+        kindOfWork: 'bug fix',
+        exempt: { reason: URGENT_REASON, why: broken, files: [], lines: 0 },
+      })
+    } catch (err) {
+      if (written !== undefined) await unkeepOwed($, id, written, 'this urgent patch')
+      throw err
     }
-  } catch (err) {
-    return unkept($, 'keep the record that a deeper fix is owed', 'no urgent pass was given', err, AGAIN)
-  }
-  let kept: Awaited<ReturnType<typeof passKept>>
-  try {
-    kept = await passKept($, subject, {
-      v: PASS_FORMAT,
-      subject: subject.key,
-      kind: 'exempt',
-      from: 'tool',
-      at: iso(now),
-      session,
-      headless,
-      agent: null,
-      lasting: subject.lasting,
-      used: iso(now),
-      kindOfWork: 'bug fix',
-      exempt: { reason: URGENT_REASON, why: broken, files: [], lines: 0 },
-    })
-  } catch (err) {
-    if (written !== undefined) await unkeepOwed($, id, written, 'this urgent patch')
-    return unkept($, 'keep the pass for this urgent patch', 'no urgent pass was given', err, AGAIN)
-  }
+  })
+  if ('said' in keeping) return unkept(keeping, AGAIN)
+  const kept = keeping.value
   if ('standing' in kept) {
     if (written !== undefined) await unkeepOwed($, id, written, 'this urgent patch')
     return refused($, 'urgent', 'claimed', under(subject, kept.standing, 'urgent'), { subject: subject.key })
@@ -1237,12 +1223,9 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
   const problem = releaseProblem(input)
   if (problem !== undefined) return refused($, 'release', 'input', problem)
   const offer = input.offer as string
-  let s: Stored | undefined
-  try {
-    s = await storedOffer($, offer)
-  } catch (err) {
-    return unkept($, `read offer ${offer}`, 'nothing was released', err, AGAIN)
-  }
+  const read = await step($, `read offer ${offer}`, 'nothing was released', () => storedOffer($, offer))
+  if ('said' in read) return unkept(read, AGAIN)
+  const s: Stored | undefined = read.value
   const session = await $.session.id()
   if (s === undefined) return refused($, 'release', 'unknown-offer', `No offer is stored under ${offer}. A job is released only once its offer is stored: make the offer with ${OFFER_TOOL} first.`, { offer })
   if (s.state === 'picked') return refused($, 'release', 'answered', `Offer ${offer} was already answered by Dan, so there is nothing to release: claim it with ${CLAIM_TOOL} and build what he chose.`, { offer })
@@ -1259,55 +1242,56 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
   const now = await $.clock.now()
   const asked = s.offer.asked.what
   // The question first, due from the start: a job released again keeps the one it has.
-  let id: string
-  let written: number | undefined
-  try {
+  const owing = await step($, 'keep the question this release owes Dan', 'nothing was released', async (): Promise<{ id: string; written?: number }> => {
     const again = (await allOwed($)).owed.find(o => o.kind === 'released' && o.offer === offer && o.subject === subject.key && o.answer === undefined)
-    if (again !== undefined) id = again.id
-    else {
-      id = idFor(callId, now)
-      written = await keepOwed($, {
-        v: OWED_FORMAT,
-        id,
-        kind: 'released',
-        subject: subject.key,
-        main: subject.main,
-        branch: subject.branch,
-        lasting: subject.lasting,
-        shown: subject.shown,
-        at: iso(now),
-        session,
-        headless: who.headless,
-        offer,
-        absent,
-        asked,
-        ...('bigger' in s.offer ? { bigger: s.offer.bigger.what, promises: s.offer.bigger.promises.text } : { basis: s.offer.noBigger.basis }),
-        due: { at: iso(now), by: 'released' },
-      })
-    }
-  } catch (err) {
-    return unkept($, 'keep the question this release owes Dan', 'nothing was released', err, AGAIN)
-  }
-  let kept: Awaited<ReturnType<typeof passKept>>
-  try {
-    kept = await passKept($, subject, {
-      v: PASS_FORMAT,
-      subject: subject.key,
+    if (again !== undefined) return { id: again.id }
+    const id = idFor(callId, now)
+    const written = await keepOwed($, {
+      v: OWED_FORMAT,
+      id,
       kind: 'released',
-      from: 'tool',
+      subject: subject.key,
+      main: subject.main,
+      branch: subject.branch,
+      lasting: subject.lasting,
+      shown: subject.shown,
       at: iso(now),
       session,
       headless: who.headless,
-      agent: null,
-      lasting: subject.lasting,
-      used: iso(now),
-      kindOfWork: s.offer.kindOfWork,
-      whatItIsFor: s.offer.whatItIsFor,
+      offer,
+      absent,
+      asked,
+      ...('bigger' in s.offer ? { bigger: s.offer.bigger.what, promises: s.offer.bigger.promises.text } : { basis: s.offer.noBigger.basis }),
+      due: { at: iso(now), by: 'released' },
     })
-  } catch (err) {
-    if (written !== undefined) await unkeepOwed($, id, written, 'this release')
-    return unkept($, 'keep the pass for this release', 'nothing was released', err, AGAIN)
-  }
+    return { id, written }
+  })
+  if ('said' in owing) return unkept(owing, AGAIN)
+  const { id, written } = owing.value
+  // A pass that is not kept takes back the question written for it first, and only then is the failure said.
+  const keeping = await step($, 'keep the pass for this release', 'nothing was released', async () => {
+    try {
+      return await passKept($, subject, {
+        v: PASS_FORMAT,
+        subject: subject.key,
+        kind: 'released',
+        from: 'tool',
+        at: iso(now),
+        session,
+        headless: who.headless,
+        agent: null,
+        lasting: subject.lasting,
+        used: iso(now),
+        kindOfWork: s.offer.kindOfWork,
+        whatItIsFor: s.offer.whatItIsFor,
+      })
+    } catch (err) {
+      if (written !== undefined) await unkeepOwed($, id, written, 'this release')
+      throw err
+    }
+  })
+  if ('said' in keeping) return unkept(keeping, AGAIN)
+  const kept = keeping.value
   if ('standing' in kept) {
     if (written !== undefined) await unkeepOwed($, id, written, 'this release')
     return refused($, 'release', 'claimed', under(subject, kept.standing, 'release'), { subject: subject.key })
@@ -1411,8 +1395,7 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
       return say(`Dan typed "${clip(chosen, 80)}" instead of choosing, so nothing is recorded, and ${parts.still}; mod-kit could not tell him so (${msg(err)}). Tell him that in one line, answer what he said, then ${parts.again}.`)
     }
   }
-  let kept: Owed
-  try {
+  const recorded = await step($, `record Dan's answer on ${id}`, `his choice of ${chosen} is not recorded`, async () => {
     // The dialog answers with the question it drew. Other words there mean he read something the
     // guard did not word, and that choice is not one of this question.
     if (typeof shown === 'string' && shown !== own.question) throw new Error('the dialog answered for other words than the guard sent')
@@ -1431,11 +1414,10 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
     if (next === undefined) throw new Error('the question is no longer in the store')
     const back = (await owedAt($, id)).owed
     if (back?.answer?.chose !== chose) throw new Error(`the store did not keep it: read back, the question ${back === undefined ? 'is gone' : 'holds no such answer'}`)
-    kept = back
-  } catch (err) {
-    const said = await failed($, `record Dan's answer on ${id}`, `his choice of ${chosen} is not recorded`, err)
-    return say(`${said} Dan chose ${chosen}, and it is not recorded. Tell him so in one line; then, where the question is still owed, ask him again with the same call: AskUserQuestion with ${call}`)
-  }
+    return back
+  })
+  if ('said' in recorded) return say(`${recorded.said} Dan chose ${chosen}, and it is not recorded. Tell him so in one line; then, where the question is still owed, ask him again with the same call: AskUserQuestion with ${call}`)
+  const kept: Owed = recorded.value
   await answerLine($, kept, chose)
   return say(`${tells(kept, chose)} Recorded on ${id}.`)
 }
@@ -1456,21 +1438,20 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
   const say = (said: string): R => ({ ...r, context: [...(r.context ?? []), said] })
   const cut = new Error(cutWhy(next.error))
   const nothing = 'Start nothing on the strength of this answer. Tell Dan so in one line'
-  let o: Owed | undefined
-  try {
+  // A read that fails is said as the cut it follows, which is what left his answer unrecorded.
+  const reading = async (): Promise<Owed | undefined> => {
     const kept: unknown = await $.store.get(keyOf(id))
-    if (kept !== undefined && kept !== null) {
-      const read = readOwed(id, kept)
-      if ('unread' in read) throw new Error(read.unread)
-      o = read.owed
-    }
-  } catch {
-    const said = await failed($, `record Dan's answer on ${id}`, 'whether his answer is recorded is not known', cut)
-    return say(`${said} ${nothing}, then send the same call again: a question still owed is asked again, and one already answered is refused naming his answer.`)
+    if (kept === undefined || kept === null) return undefined
+    const read = readOwed(id, kept)
+    if ('unread' in read) throw new Error(read.unread)
+    return read.owed
   }
+  const stored = await step($, `record Dan's answer on ${id}`, 'whether his answer is recorded is not known', () => reading().catch(() => Promise.reject(cut)))
+  if ('said' in stored) return say(`${stored.said} ${nothing}, then send the same call again: a question still owed is asked again, and one already answered is refused naming his answer.`)
+  const o = stored.value
   if (o === undefined || o.answer === undefined) {
     await event($, 'owed-unanswered', { owed: id, why: 'hook-cut' })
-    const said = await failed($, `record Dan's answer on ${id}`, 'his answer is not recorded', cut)
+    const said = await fault($, `record Dan's answer on ${id}`, 'his answer is not recorded', cut)
     return say(`${said} ${nothing}, then ask him again with the same call.`)
   }
   const out = (r.result ?? {}) as AskResult
@@ -1479,7 +1460,7 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
   const gave = out.answers?.[typeof shown === 'string' ? shown : own] ?? out.answers?.[own]
   const holds = labelOf(o, o.answer.chose)
   if (gave !== holds) {
-    const said = await failed($, `record Dan's answer on ${id}`, 'his answer in this dialog is not recorded', cut)
+    const said = await fault($, `record Dan's answer on ${id}`, 'his answer in this dialog is not recorded', cut)
     return say(`${said} For the store holds ${holds} for ${id}, and this dialog answered ${typeof gave === 'string' && gave.trim() ? clip(gave, 80) : 'nothing the guard can read'}. ${nothing}, with both answers, and do what he then says.`)
   }
   let line: string
@@ -1489,7 +1470,7 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
   } catch {
     line = `his answer stands in the guard's store, and whether ${DECISIONS} holds its line could not be read`
   }
-  const said = await failed($, `finish answering after Dan's answer on ${id}`, line, cut)
+  const said = await fault($, `finish answering after Dan's answer on ${id}`, line, cut)
   return say(`${said} ${tells(o, o.answer.chose)}`)
 }
 
@@ -1524,13 +1505,10 @@ export const owed = (on: On, tool: OffersTool) => {
       await event($, 'owed-ask-refused', { owed: clip(id, 80), why: 'subagent' })
       return { deny: `Only the main session asks Dan a question the guard owes him. ${SUBAGENT}` }
     }
-    let ready: Ready | Unready
-    try {
-      ready = await readied($, e as unknown as Record<string, unknown>, id)
-    } catch (err) {
-      // Under this source only the guard's own words are asked, so a question it cannot read is not asked at all.
-      return unkept($, `read the question on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', err, AGAIN)
-    }
+    const checked = await step($, `read the question on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', () => readied($, e as unknown as Record<string, unknown>, id))
+    // Under this source only the guard's own words are asked, so a question it cannot read is not asked at all.
+    if ('said' in checked) return unkept(checked, AGAIN)
+    const ready: Ready | Unready = checked.value
     if ('deny' in ready) {
       await event($, 'owed-ask-refused', { owed: clip(id, 80), why: ready.why })
       return { deny: ready.deny }
@@ -1552,7 +1530,11 @@ export const owed = (on: On, tool: OffersTool) => {
   on('classic.Stop', async ($, e, next) => {
     const r = await next(e)
     const asleep = async () => (await scopeSays($, 'isAsleep')) === true
-    const block = await turnEnd($, (e as { stop_hook_active?: unknown }).stop_hook_active === true, asleep)
+    // A turn end is never held on a reading that failed, and the failure is still said.
+    const s = await step($, 'read what it owes Dan at this turn end', 'the turn end was not held, and a question that is due is asked at a later turn end', () =>
+      turnEnd($, (e as { stop_hook_active?: unknown }).stop_hook_active === true, asleep),
+    )
+    const block = 'value' in s ? s.value : undefined
     if (block === undefined) return r
     return { ...r, block: typeof r.block === 'string' && r.block ? `${r.block}\n\n${block}` : block }
   }).catch(() => cutPasses('a turn end is held only for a question this hook read as due, and a hold it could not read would cost a turn on a guess'))

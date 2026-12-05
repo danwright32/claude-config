@@ -593,6 +593,45 @@ holds "$(bash "$DIR/lib/issue-spool.sh" archive "$SQ_PROJ" "$TRANSCRIPT" 2>/dev/
   && check "#1020 a folder with a plain apostrophe still gets a line that runs" ok \
   || check "#1020 a folder with a plain apostrophe still gets a line that runs" "line=$sq_line said=${sq_said:0:300}"
 
+# ---------------------------------------------------------------------------
+# The clear line files only the findings the review showed (#4323).
+# ---------------------------------------------------------------------------
+# A review that can carry only part of the spool used to hand the reader a clear line that filed the
+# rest too, unread. Driven through the hook and its own line, run as it stands, with 150 findings and
+# a budget that shows some of them; one more arrives between the review and the clear.
+CAP_PROJ="$(mktemp -d "$WORK/capped.XXXXXX")"
+CAP_PAD="$(printf 'q%.0s' $(seq 1 120))"
+bash "$DIR/lib/issue-spool.sh" note "$CAP_PROJ" "r4323 capped finding 0, $CAP_PAD" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
+python3 - "$(bash "$DIR/lib/issue-spool.sh" path "$CAP_PROJ" "$TRANSCRIPT" 2>/dev/null)" "r4323 capped finding %d, $CAP_PAD" <<'PY_CAP'
+import json, sys
+path, tmpl = sys.argv[1], sys.argv[2]
+lines = [ln for ln in open(path) if ln.strip()]
+template = json.loads(lines[-1])
+with open(path, "a") as fh:
+    for i in range(1, 150):
+        rec = dict(template)
+        rec["findings"] = [tmpl % i]
+        fh.write(json.dumps(rec) + "\n")
+PY_CAP
+cap_file="$(named_in "$(reason_of "$(CLAUDE_ISSUE_SPOOL_FINDING_BUDGET=20000 run_review "$CAP_PROJ")")")"
+if named_file_ok "#4323 a capped review writes a findings file" "$cap_file"; then
+  cap_shown="$(grep -c '^FINDING' "$cap_file" || true)"
+  [ "$cap_shown" -gt 0 ] && [ "$cap_shown" -lt 150 ] \
+    && check "#4323 the capped review shows some of the 150 and not all" ok \
+    || check "#4323 the capped review shows some of the 150 and not all" "shown=$cap_shown"
+  bash "$DIR/lib/issue-spool.sh" note "$CAP_PROJ" "r4323 arrived while the picker was open" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
+  cap_line="$(clear_line_of "$cap_file")"
+  cap_said="$(eval "$cap_line" 2>&1)"
+  cap_raw="$(bash "$DIR/lib/issue-spool.sh" raw "$CAP_PROJ" "$TRANSCRIPT" 2>/dev/null)"
+  cap_left="$(grep -c 'r4323 capped finding' <<< "$cap_raw" || true)"
+  [ "$cap_left" = "$(( 150 - cap_shown ))" ] \
+    && check "#4323 the review's clear line leaves pending the $(( 150 - cap_shown )) it did not show" ok \
+    || check "#4323 the review's clear line leaves pending the $(( 150 - cap_shown )) it did not show" "pending=$cap_left said=${cap_said:0:500}"
+  holds "$cap_raw" "arrived while the picker was open" \
+    && check "#4323 and a finding that arrived while the picker was open survives it" ok \
+    || check "#4323 and a finding that arrived while the picker was open survives it" "said=${cap_said:0:400}"
+fi
+
 # A record written before records carried their project key is attributed by its `cwd`, which the
 # writer stores as JSON, so the curly apostrophe is on disk as a six character JSON escape (backslash,
 # u, then its code point in hex), never as the character itself. Pulled out

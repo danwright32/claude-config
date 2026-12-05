@@ -16,10 +16,12 @@
 #   on('tool.call', { tool: OWN }, ...).catch(($, e, next) => cutOwn(MOD, next))   its own tool
 #   on('tool.call', ...).catch(watchesOnly)                               it only watches the call
 #
-# A hook at a turn's end, a subagent's end, a permission prompt or a refused permission
-# (classic.Stop, classic.SubagentStop, classic.PermissionRequest, classic.PermissionDenied) can
-# refuse too, and cut with no catch it is skipped: the turn ends, the subagent stops, the prompt
-# waits. One whose own lines can refuse (a block, a decision, a retry, as a key) ends in one of:
+# A hook before a tool call, at a submitted message, a turn's end, a subagent's end, a permission
+# prompt or a refused permission (classic.PreToolUse, classic.UserPromptSubmit, classic.Stop,
+# classic.SubagentStop, classic.PermissionRequest, classic.PermissionDenied) can refuse too, and cut
+# with no catch it is skipped: the call runs, the message goes in, the turn ends, the subagent
+# stops, the prompt waits. One whose own lines can refuse (a block, a decision, a retry, as a key,
+# and before a tool call a deny or an ask) ends in one of:
 #   on('classic.SubagentStop', ...).catch(($, e, next) => next.called ? next(e) : neverThrows(...))
 #                                          a catch of the mod's own, through hold.ts's neverThrows
 #   on('classic.Stop', ...).catch(() => cutPasses('why'))   the declared pass, hooks/cutpass.ts
@@ -138,7 +140,7 @@ for d in "$dir"/*/; do
     failed=1
     case "$line" in
       *$'\t'"the classic."*)
-        echo "check-mod-guard-catch: $name's hook at /${line%%$'\t'*}: ${line#*$'\t'}. The catches for a hook at a turn's end, a subagent's end, a permission prompt or a refused permission are in the header of mod-kit's hooks/cutpass.ts." ;;
+        echo "check-mod-guard-catch: $name's hook at /${line%%$'\t'*}: ${line#*$'\t'}. The catches for a hook before a tool call, at a submitted message, a turn's end, a subagent's end, a permission prompt or a refused permission are in the header of mod-kit's hooks/cutpass.ts." ;;
       *)
         echo "check-mod-guard-catch: $name's hook at /${line%%$'\t'*}: ${line#*$'\t'}. The four catches are in the header of mod-kit's hooks/hold.ts, kept in each mod at hooks/mod-kit/hold.ts." ;;
     esac
@@ -162,6 +164,6 @@ owed_said="$o_owed owed a catch"
 if [ "$o_owed" -gt 0 ]; then
   owed_said="$owed_said ($(printf '%s' "$owed_issues" | sed 's/ /, /g'): $(printf '%s' "$owed_names" | sort | paste -sd, - | sed 's/,/, /g'))"
 fi
-echo "check-mod-guard-catch: $((o_own + o_pass + o_owed + o_none)) hooks that can refuse at a turn's end, a subagent's end, a permission prompt or a refused permission read: $o_own ending in a catch of the mod's own, $o_pass declared to pass when cut, $owed_said, $o_none with none of those."
+echo "check-mod-guard-catch: $((o_own + o_pass + o_owed + o_none)) hooks that can refuse before a tool call, at a submitted message, a turn's end, a subagent's end, a permission prompt or a refused permission read: $o_own ending in a catch of the mod's own, $o_pass declared to pass when cut, $owed_said, $o_none with none of those."
 echo "check-mod-guard-catch: $n mods checked in $dir, $hooks tool.call and tool.check hooks read, $bare not ending in a shared catch. Hooks per mod:${tally:- none}"
 exit "$failed"

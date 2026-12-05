@@ -436,6 +436,8 @@ case "$*" in
     printf '%s' "$nh" > "$ST/head"; printf '0' > "$ST/behind"; cat "$ST/rollup-after-update" > "$ST/rollup"
     ;;
   "pr merge"*)
+    # on-merge: a step run once when the merge is asked for, to read this Mac's state at that moment.
+    if [ -s "$ST/on-merge" ]; then s="$(cat "$ST/on-merge")"; : > "$ST/on-merge"; eval "$s"; fi
     # gh refuses a merge naming no method when nothing can ask which (claude-config#1476).
     case " $* " in *" --squash "*|*" -s "*|*" --merge "*|*" -m "*|*" --rebase "*|*" -r "*) ;;
       *) echo "--merge, --rebase, or --squash required when not running interactively" >&2; exit 1 ;;
