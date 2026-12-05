@@ -67,5 +67,5 @@ touched_suites_pick(){
           }
         } }' "$d/keys" >> "$d/chosen" || return 4
   fi
-  LC_ALL=C sort -o "$d/chosen" "$d/chosen"
+  LC_ALL=C sort -o "$d/chosen" "$d/chosen" || return 4
 }

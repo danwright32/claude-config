@@ -86,9 +86,16 @@ touched_suites_pick "$P" "$P/root" "this pull"
 check "a suite naming a deleted file is chosen, saying the caller's change deletes it" \
   "grep -qxF \"\$(printf 'hooks/test-three.sh\tnames hooks/lib/gone.sh, which this pull deletes')\" '$P/chosen'" "$(cat "$P/chosen" 2>&1)"
 
-# 6. the merge helper reads its picking from this library, never a copy of its own
+# 6. a tree that cannot be read is refused as changed files no suite can be named for
+rm -f "$P/tree"; printf '%s\n' hooks/lib/a.sh > "$P/changed"; : > "$P/deleted"
+touched_suites_pick "$P" "$P/root" "this pull" 2>/dev/null; rc=$?
+check "a tree that cannot be read returns 2, the changed files could not be named" "[ $rc -eq 2 ]" "rc=$rc"
+
+# 7. the merge helper reads its picking from this library, never a copy of its own
 check "lib/merge-when-ready.sh sources this library" \
   "grep -q 'touched-suites.sh' '$DIR/lib/merge-when-ready.sh'"
+check "and calls its picking" \
+  "grep -q 'touched_suites_pick \"' '$DIR/lib/merge-when-ready.sh'"
 check "and holds no copy of the key reading (ut_keys)" \
   "! grep -q '^ut_keys()' '$DIR/lib/merge-when-ready.sh'"
 

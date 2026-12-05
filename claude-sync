@@ -12226,11 +12226,10 @@ hook_suite_landed(){
   grep -q "$(printf '\t')hooks/" "$APPLIED_LOG" 2>/dev/null
 }
 
-# WHICH SUITES A RECEIVE RUNS (claude-config#4432). On the personal MacBook the whole suite outran the
-# receive's 1800 second limit on every run from 2026-11-09 to 2026-12-04 but one: the 288 installed
-# suites summed to 4,037 to 9,234 seconds a run over four lanes. So a receive runs the installed suites
-# the files it wrote touch, by the merge helper's own rule (lib/touched-suites.sh, L370), and the
-# nightly full run (do_nightly_suite) checks every suite. Dan picked this on #4432.
+# WHICH SUITES A RECEIVE RUNS. A whole run of the installed suites can outlast the receive's limit on
+# a busy Mac (DESIGN.md, #4432), so a receive runs the installed suites the files it wrote touch, by
+# the rule the merge helper shares (lib/touched-suites.sh), and the nightly full run
+# (do_nightly_suite) checks every suite.
 #
 # What it wrote is the apply's own log, the files that landed in this config whatever git says, named
 # as they are installed, which is their path under payload/. The two kinds of entry that carry a
@@ -17754,7 +17753,7 @@ do_nightly_suite(){
       outcome=failed; reason="it wrote no record of its own in $HOOK_TESTS_FILE"
     fi
     case "$outcome" in
-      failed) [ "$reason" != "-" ] || { told=1; reason="the suites that did not pass: $(awk -F'\t' '$1 == "suite" && $3 != "ok" { printf "%s%s", s, $2; s = ", " }' "$HOOK_TESTS_FILE" 2>/dev/null | grep . || echo 'not named, see .hook-tests')"; } ;;
+      failed) [ "$reason" != "-" ] || { told=1; reason="the suites that did not pass: $(awk -F'\t' '$1 == "suite" && ($3 == "FAIL" || $3 == "NOT RUN" || $3 ~ /^exited [1-9]/) { printf "%s%s", s, $2; s = ", " }' "$HOOK_TESTS_FILE" 2>/dev/null | grep . || echo 'not named, see .hook-tests')"; } ;;
       incomplete) reason="it was still running after $(duration_in_words "$limit") and was stopped; the next receive runs what it did not finish" ;;
       slotwait) reason="it waited for this Mac's full suite slot, which another full run held, and ran nothing" ;;
       passed) ;;
