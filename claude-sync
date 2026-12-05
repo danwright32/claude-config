@@ -489,16 +489,16 @@ unset _mv
 # engine only writes one where none exists and leaves an existing one alone, so it is source.
 
 # A FILE EACH MAC WRITES FOR ITSELF INSIDE A MIRRORED TREE (claude-config#3389). "<tree>/<path>",
-# relative to ~/.claude. The builder agent type is rendered on each Mac from that Mac's own
-# installed rules (write_builder_type), by Dan's decision of 2026-11-25 ("Each Mac writes its own
+# relative to ~/.claude. The builder and reader agent types are rendered on each Mac from that Mac's own
+# installed rules (write_agent_types), by Dan's decision of 2026-11-25 ("Each Mac writes its own
 # (Recommended)"), and Claude Code reads agent types only from the agents folder, which is mirrored
-# with --delete in both directions. So the one written file is left out of every reading of that
+# with --delete in both directions. So each written file is left out of every reading of that
 # tree, on BOTH sides (L390, L625):
 #   a send never copies it into the payload, so the copy in a Mac's config folder is never
 #   published. The render carries every file that Mac's rules import as a top line of their own
 #   and every section the renderer's table does not name, so it can hold text only that Mac has,
 #   and the repository is public. This list does nothing for a copy already lying at
-#   payload/agents/builder.md in a clone: a send stages the whole payload, that copy included;
+#   payload/agents/builder.md or payload/agents/reader.md in a clone: a send stages the whole payload, that copy included;
 #   an apply never deletes it, though the payload does not hold it. The protection is this list,
 #   read on the receiving Mac, never something derived from what the payload carries;
 #   and it is not content a tree holds (tree_holds_files), so an agents folder holding only this
@@ -506,8 +506,9 @@ unset _mv
 # Unlike an anchored entry of COMMON_EXCLUDES, which is written once per mirrored tree, an entry
 # here names its tree, so it reaches that one path and nothing else: no file of the same name in
 # hooks, commands or any other tree, and nothing else under agents.
+# The reader agent type (claude-config#4412) is written and kept out the same way.
 # tests/test-builder-type-install.sh reads this line and proves both directions, twice over.
-WRITTEN_HERE=('agents/builder.md')
+WRITTEN_HERE=('agents/builder.md' 'agents/reader.md')
 written_here_excludes(){   # $1 = a mirrored tree name -> one anchored --exclude per line, for that tree's top
   local w
   for w in "${WRITTEN_HERE[@]}"; do
@@ -5888,9 +5889,9 @@ PROT
   fi
   # After every tree has been judged, so this send's own decisions read the record the last run left.
   record_trees_seen
-  # The builder agent type, from the rules this Mac holds at this send (claude-config#3389). After
+  # The builder and reader agent types, from the rules this Mac holds at this send (claude-config#3389, #4412). After
   # the mirror, which leaves the file out either way (WRITTEN_HERE), and never staged.
-  write_builder_type
+  write_agent_types
   # hooks block of settings.json, with this Mac's home path tokenized, MERGED against what the
   # payload already holds rather than replacing it (claude-config#300). See merge_hook_blocks.
   if [ -f "$CLAUDE_HOME/settings.json" ]; then
@@ -7888,7 +7889,7 @@ rtk_exclusions_sentence(){
 # skills/orchestrate/render-builder-type.py. Dan chose on 2026-11-25 that each Mac writes its own
 # copy and the sync never carries it ("3.35.1 Each Mac writes its own (Recommended)"). So this runs
 # at every apply and every send, reads THIS Mac's installed rules and installed renderer (never the
-# payload's), and writes agents/builder.md, the file WRITTEN_HERE keeps out of the mirror both ways.
+# payload's), and writes agents/builder.md and agents/reader.md, the files WRITTEN_HERE keeps out of the mirror both ways.
 #
 # A copy installed once goes on being believed after its source moved (L423), which is why it is
 # every apply and every send rather than an install step somebody runs: the watcher sends on each
@@ -7904,15 +7905,28 @@ rtk_exclusions_sentence(){
 # stderr and in the sync log, and fails nothing: the earlier copy, if any, stays exactly as it was
 # (the renderer never writes a prompt it could not render whole), and the next apply or send tries
 # again. $1 = applied on an apply, which lists the file among what the pull changed.
-write_builder_type(){
-  local dir="$CLAUDE_HOME/skills/orchestrate" target="$CLAUDE_HOME/agents/builder.md" tmp err rc=0 why=""
+#
+# The reader type (claude-config#4412), for read and review work, is rendered by the same script
+# with --type reader and written the same way to agents/reader.md, the second WRITTEN_HERE entry.
+# Each type is written on its own, so a render that fails for one leaves the other as it is.
+write_agent_types(){
+  write_agent_type builder "${1:-}"
+  write_agent_type reader "${1:-}"
+}
+write_agent_type(){   # $1 = builder or reader  $2 = applied on an apply
+  local kind="$1" dir="$CLAUDE_HOME/skills/orchestrate" target="$CLAUDE_HOME/agents/$1.md" tmp err rc=0 why="" fallback
   [ -f "$dir/render-builder-type.py" ] || return 0
+  # A renderer from before the reader existed refuses --type, so the builder is rendered without
+  # it, and the reader only once its head, which arrived with --type, is installed beside it.
+  local typed=()
+  [ "$kind" = builder ] || { [ -f "$dir/$kind-type-head.md" ] || return 0; typed=(--type "$kind"); }
+  if [ "$kind" = builder ]; then fallback="sessions here dispatch builders as general purpose agents, as before"; else fallback="sessions here dispatch read and review work as general purpose agents, as before"; fi
   if ! command -v python3 >/dev/null 2>&1; then
     why="python3 is not on PATH"
-  elif ! tmp="$(mktemp "$CLAUDE_HOME/.claude-sync-builder-type.XXXXXX" 2>/dev/null)"; then
+  elif ! tmp="$(mktemp "$CLAUDE_HOME/.claude-sync-$kind-type.XXXXXX" 2>/dev/null)"; then
     why="a temporary file could not be made in $CLAUDE_HOME"
   else
-    err="$(python3 -I "$dir/render-builder-type.py" --rules "$CLAUDE_HOME" 2>&1 >"$tmp")" || rc=$?
+    err="$(python3 -I "$dir/render-builder-type.py" ${typed[@]+"${typed[@]}"} --rules "$CLAUDE_HOME" 2>&1 >"$tmp")" || rc=$?
     if [ "$rc" -ne 0 ]; then
       why="the renderer exited $rc: $(printf '%s\n' "$err" | tail -n 1)"
     elif [ ! -s "$tmp" ]; then
@@ -7923,14 +7937,14 @@ write_builder_type(){
     elif ! mkdir -p "$CLAUDE_HOME/agents" 2>/dev/null || ! mv -f "$tmp" "$target" 2>/dev/null; then
       why="$target could not be written"
     else
-      [ "${1:-}" = applied ] && record_applied updated "agents/builder.md (the builder agent type, written here from this Mac's rules and never sent)"
-      sync_log_line "wrote the builder agent type at $target from this Mac's rules"
+      [ "${2:-}" = applied ] && record_applied updated "agents/$kind.md (the $kind agent type, written here from this Mac's rules and never sent)"
+      sync_log_line "wrote the $kind agent type at $target from this Mac's rules"
       return 0
     fi
     rm -f "$tmp" 2>/dev/null || true
   fi
-  echo "claude-sync: the builder agent type at $CLAUDE_HOME/agents/builder.md was NOT written from this Mac's rules, because $why. $(if [ -f "$target" ]; then printf 'The copy already there was left exactly as it was, so builders of that type run on the rules as they stood when it was last written.'; else printf 'There is no copy on this Mac, so sessions here dispatch builders as general purpose agents, as before.'; fi) Nothing else was affected, and the next pull or send tries again. To see why by hand: python3 -I $dir/render-builder-type.py --rules $CLAUDE_HOME --check $target" >&2
-  sync_log_line "the builder agent type at $target was NOT written, because $why"
+  echo "claude-sync: the $kind agent type at $target was NOT written from this Mac's rules, because $why. $(if [ -f "$target" ]; then printf 'The copy already there was left exactly as it was, so agents of that type run on the rules as they stood when it was last written.'; else printf 'There is no copy on this Mac, so %s.' "$fallback"; fi) Nothing else was affected, and the next pull or send tries again. To see why by hand: python3 -I $dir/render-builder-type.py ${typed[*]+"${typed[*]} "}--rules $CLAUDE_HOME --check $target" >&2
+  sync_log_line "the $kind agent type at $target was NOT written, because $why"
   return 0
 }
 
@@ -8459,7 +8473,7 @@ $f
   write_lesson_index "$CLAUDE_HOME"
   # The builder agent type, from the rules as they now stand on this Mac: after the rule files and
   # the renderer have landed and the index they import has been written (claude-config#3389).
-  write_builder_type applied
+  write_agent_types applied
   # Derived from the hook that just landed, for the same reason and at the same moment
   # (claude-config#296).
   ensure_rtk_baseline

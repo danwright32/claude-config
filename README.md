@@ -10863,15 +10863,15 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   ("Each Mac writes its own (Recommended)"). So at every apply and every send, `claude-sync` runs
   the renderer installed on that Mac against the rules installed on that Mac and writes
   `~/.claude/agents/builder.md`, only when the result differs from the copy there
-  (`write_builder_type`). A pull lists the file among what it changed. A Mac with no renderer
+  (`write_agent_types`). A pull lists the file among what it changed. A Mac with no renderer
   installed is left alone. A render that fails is said on stderr and in the sync log, fails
   nothing else, and leaves the earlier copy as it was.
-- **That one file is kept out of the sync, both ways.** `agents/` is mirrored with `--delete` in
+- **These two files are kept out of the sync, both ways.** `agents/` is mirrored with `--delete` in
   both directions, so without an exclusion a send would publish one Mac's copy and an apply would
   delete the copy from a Mac because the payload does not hold it. That copy carries every file
   the Mac's rules import as a top line of their own and every section the table below does not
   name, so it can hold text only that Mac has. `WRITTEN_HERE` in `claude-sync`
-  holds the one path, `agents/builder.md`, and every reading of the mirrored trees leaves it out:
+  holds `agents/builder.md` (and `agents/reader.md`, below), and every reading of the mirrored trees leaves them out:
   the send, the apply, the comparisons either makes first, `status`, and the test for whether a
   tree holds anything to carry, so an agents folder holding only this file still reads as a fresh
   Mac's empty one. The entry names its tree, so it reaches no other file. It protects the copy in
@@ -10885,6 +10885,23 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   row that matches nothing carries its whole section, so a doubt always sends the rule to the
   builder. The suite renders the payload with `--strict`, which turns each of those into a failure
   that names it, so a new section gets its row in a pull request.
+- **A second type, the reader, for read and review work (claude-config#4412).** The same renderer
+  writes it with `--type reader`, from `reader-type-head.md` and `reader-type-rules.tsv`, and the
+  sync writes it to `~/.claude/agents/reader.md` beside the builder, the second `WRITTEN_HERE`
+  entry, each type on its own so one failing render leaves the other as it is. Its description
+  says to dispatch it only when a brief names it, so a session reading the list of types does not
+  pick it for a review on its own before the comparison on #4412 shows it finds as much as a
+  general purpose agent; the suite checks the description says so. A reader has no
+  connected server and no tool that edits a file in place (no Edit or NotebookEdit). It keeps
+  `Write`, for its own notes, and `Bash`, either of which could change a repository, so "changes
+  nothing in any repository" is an instruction in its head that nothing enforces yet. It carries
+  every section of `agent-rules.md` but Building, so a review brief need not send it there. Its table
+  can also leave out a file `CLAUDE.md` imports (`leave-import`, a name ending in `*` being a
+  prefix that is silent when it matches nothing, since which lessons files are imported depends
+  on the Mac); it leaves out the lessons core, and its head sends it to the section files on disk
+  instead. That choice is the open question on #4412. The payload rendered it to 39,210 bytes
+  against the builder's 91,993 on 2026-12-04. No skill sends work to it yet: that waits on the
+  comparison of the same review run on both types.
 - **What the type does not load, beyond the rule files.** The project's own `CLAUDE.md` or
   `AGENTS.md` and its memory index go with the rule files, because Claude Code leaves them out
   together. The head tells a builder to read the project's file first, and the orchestrate skill
