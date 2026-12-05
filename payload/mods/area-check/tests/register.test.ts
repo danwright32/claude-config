@@ -592,9 +592,8 @@ test("a later edit sharing an issue read that ran out of the first edit's time r
   expect(y).toMatchObject({ path: 'src/lib/slack.ts', decision: 'held', issues: { state: 'read' } })
 })
 
-// #4469: an edit the check could not judge is held, never let through. In a month of the personal
-// MacBook's error file, 80 of 89 errors were mod-kit's branch or shell reader left unanswered on a
-// busy Mac, each an edit that went ahead with nothing judged. Claude Code's words for that silence:
+// An edit the check could not judge is held, never let through (#4469). One such failure is
+// a mod-kit reader left unanswered on a busy session, in Claude Code's words for that silence:
 const SILENT = '$.modkit.branch: mod-kit did not answer within 10000ms'
 const unjudgedIn = (w: ReturnType<typeof world>) => w.records(LOG).filter(r => r.kind === 'unjudged')
 
@@ -748,8 +747,8 @@ test('a failure the mod cannot count is held as a first one every time, so a sto
   expect(w.passed).toEqual([])
 })
 
-// The count behind "no edit passes unjudged" (#4469): every way these tests can make the check fail
-// while it judges, each sent as the call it fails. Before the change every one of them ran.
+// The count behind "no edit passes unjudged" (#4469): the ways this world can make the check fail
+// while it judges, each sent as the call it fails. A way added to the world is added here.
 const SRC_SCRIPT = 'python3 rewrite.py src/'
 const FAULTS: [string, (w: ReturnType<typeof world>) => void, 'edit' | string][] = [
   ['mod-kit\'s branch reader left unanswered, for an edit', w => { w.ctl.branchThrows = true; w.ctl.branchError = SILENT }, 'edit'],
