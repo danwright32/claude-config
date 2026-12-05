@@ -2015,11 +2015,13 @@ the ban list knowing that an action it does not name is approved.
   (`postRefusal` in `hooks/mergedeploy.ts`: `policyOf` answers deploy or merge only). `pr create`,
   `pr edit`, `pr ready` and `pr merge` stay tied to a checkout, since they act on a branch and
   their judges read one. The choices recorded on #4382's pull request: the tie to the night is the
-  lists, never the goal's words, and only those two kinds of post. A repository open on the lists is one a worker
-  may already merge in, so nothing outside tonight's lists becomes writable; what widens is that a
-  worker in no checkout reaches every open repository, with or without a checkout of it on the
-  Mac. `/sleep` says so in one line when a worker with a goal stands in no checkout, naming the
-  repositories open tonight or saying there are none (`noCheckoutSaid`). A runner the reader
+  lists, never the goal's words, and only those two kinds of post. A repository open on the lists
+  is one a worker in a checkout of it may already post to, whatever a merge there does (a
+  `mergeOnly` entry whose merge deploys, or does not say, is open for a post while its merges stay
+  refused), so nothing outside tonight's lists becomes writable; what widens is that a worker in
+  no checkout reaches every open repository, with or without a checkout of it on the Mac. `/sleep`
+  says so in one line when a worker with a goal stands in no checkout, naming the repositories
+  open tonight or saying there are none (`noCheckoutSaid`). A runner the reader
   reads past (`env`, `nohup`, `sudo`, `timeout`, a shell's `-c`) changes nothing about where gh
   goes, so the gh it runs meets the same lists. Every command is read by mod-kit's reader, never a
   quote reader of the mod's own. The lessons file by any write route; every
