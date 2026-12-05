@@ -108,3 +108,33 @@ export const withPath = (offer: unknown, path: string, value: unknown): Record<s
 export const HOW_FAR_AMBITIOUS = '{"chose": "ambitious", "offer": "o1"}\n'
 export const HOW_FAR_EXPECTED = '{"chose": "expected", "offer": "o1"}\n'
 export const HOW_FAR_NONE = '{"none": "One confirmation line, with no further direction to take it in"}\n'
+
+// ---- Format 2 of an offer ----
+
+/** What format 2 adds to the version asked for, in an offer of two versions. */
+export const ASKED_2 = {
+  ...ASKED,
+  gets: { text: 'the page loads in 3.1 seconds', number: 3.1 },
+  change: '9% faster',
+  plan: 'The page asks the database for the whole report every time it opens. This keeps the answer for ten minutes, so most opens skip the wait.',
+  breaks: 'A figure up to ten minutes old',
+  noticedBy: 'someone who just changed that record',
+}
+
+/** What format 2 adds to the bigger version. What it gets is its promise. */
+export const BIGGER_2 = {
+  ...BIGGER,
+  change: '88% faster',
+  plan: 'This works the report out once a night and keeps the result in a table, so the page reads a finished answer.',
+  breaks: "Yesterday's figures, on a night the job fails",
+  noticedBy: 'whoever reads the report that morning',
+}
+
+/** Two versions under format 2, the bigger one recommended. */
+export const TWO_2 = {
+  ...TWO,
+  subject: 'making the report page faster',
+  now: { text: '3.4 seconds', number: 3.4 },
+  asked: ASKED_2,
+  bigger: BIGGER_2,
+}
