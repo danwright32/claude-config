@@ -13363,8 +13363,11 @@ guard's words asked any other way is never written as settled (#2253, #2261). Th
 guard's picker (a `bigger-is-better:<id>` source) is written only onto an issue in the session's own
 repository, named as `owner/name#N` or as `issue #N`; an issue in any other repository is left
 off, and so is every issue when the session's repository cannot be told. Dan is told in a line
-which were left off and the session in the dialog's result (Dan, 2026-12-02, #4178). Every other
-picker is written as before. That picker also gets up to two more question rows from the check
+which were left off and the session in the dialog's result (Dan, 2026-12-02, #4178). A question
+that guard owes Dan (a `bigger-is-better-owed:<id>` source) is written onto no issue, answered,
+typed at or left open, since the guard records it alone; where it names an issue, Dan is told in
+a line and the session in the dialog's result that it was left off (#4375). Every other picker is
+written as before. That picker also gets up to two more question rows from the check
 of whether Dan could read it, the same two its own mod gives it. Picker manners also
 gives `$.designRound` a do nothing default, since a hook on a noun no loaded mod gives stops the mod
 loading.
@@ -13565,7 +13568,12 @@ that loop's last request went, every request under way was sent after the mod la
 change (a `/login` in the session, or one made elsewhere and seen at the next prompt or re-read of
 the context, #1202, #1235), and the login file still names the same account; otherwise nothing is
 filed (`hooks/replies.ts`). A figure is dated by when its request went. A loop silent for 15 minutes
-is taken as over. Each Mac
+is taken as over. A limit of any other kind that carries a kind name and a share used is never
+dropped without a word: the first time a session is handed each such kind, the mod says once in the
+transcript the kind as given, its percent used and its reset in the Mac's time ("Account room:
+Claude Code handed this session a limit it does not show yet: ..."), and files nothing of it
+(#4404). A limit missing its kind name or a numeric share is skipped without a word, as the 5 hour
+and week readings skip one. Each Mac
 writes only its own file, `readings/<LocalHostName>.json` in a private GitHub repository (the
 `readingsRepo` setting, default `danwright32/account-room-readings`, through `gh api` over the
 file's sha so a stale write is refused, never forced), and only when a figure the card shows moved
@@ -14235,7 +14243,10 @@ When Claude Code cuts the picker's hook after he answered, the
 mod reads its store and says, to him and to the session, whether his answer is recorded: one
 that is not is asked again, and nothing is built on it. Picker manners writes this picker onto
 an issue it names only when the issue is in the repository the session is working in, and says
-which issues it left off; every other picker is written as before.
+which issues it left off. A question the guard owes Dan is written onto no issue at all, and Dan
+and the session are told when it named one (#4375). Every other picker is written as before.
+This version reads a question built from parts (format 4 of the store) and the record kept
+beside a result, and writes neither: the guard still asks every question as before (#4375).
 Since #4179 a change is made under a pass, one a subject: a branch of a repository, one issue of
 it, or a checkout on no branch, read from git once for a checkout and its HEAD. More tools
 write one, for the main session only. `mcp__bigger-is-better__claim` binds an offer Dan picked a

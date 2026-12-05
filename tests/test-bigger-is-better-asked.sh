@@ -1,0 +1,168 @@
+#!/bin/bash
+# Every question the bigger is better guard asks Dan is built one way (claude-config#4375): from
+# parts, by hooks/asked.ts. Most of its pickers are never one object a scan could match, so this
+# reads the code that writes a question, in the mod's hooks/*.ts:
+#   - every caller of owe(, which keeps a question in the words a feature hands it;
+#   - every write of an owed question under an older format number, and every literal format number
+#     in hooks/owed.ts;
+#   - every `header:`, which is where a picker is worded by hand.
+# Each line found must be on the named list below, once: the two version offer, owned by #4364; a
+# picker NOT YET MOVED onto the constructor, each with the issue that moves it; or a line that only
+# reads (a type, a reader, the constructor's own parts). A line found that is not listed fails, and
+# a listed one that is gone fails, so the list shrinks as each change lands and cannot go stale.
+#
+# Nothing in the mod writes a format 4 question or the record beside a result yet: the writers come
+# in the second part of #4375, which deletes the rule saying so (NOT_YET_WRITTEN below).
+#
+# Each rule is seen to fail in every run, on a copy of the hooks changed the way it guards against.
+set -u
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$DIR/.." && pwd)"
+. "$ROOT/payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+pass=0; fail=0
+check(){   # $1 = name  $2 = "ok" or the evidence of failure
+  if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: $2"; fi
+}
+
+HOOKS="$ROOT/payload/mods/bigger-is-better/hooks"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-asked.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+# What is looked for, each an extended regular expression a line of hooks/*.ts is matched against.
+OWE='(^|[^A-Za-z0-9_.])owe\('
+WRITER='v: (OWED_FORMAT|WORDED_FORMAT|REMOTELESS_FORMAT)([^A-Za-z0-9_]|$)'
+LITERAL='(^|[^A-Za-z0-9_])v: [0-9]+([^0-9]|$)'
+HEADER='(^|[^A-Za-z0-9_])header:'
+# A write of format 4 or of the record beside a result, which nothing makes yet (#4375).
+NOT_YET_WRITTEN='v: (ASKED_FORMAT|RESULT_ASKED_FORMAT)([^A-Za-z0-9_]|$)|resultAskedKey\('
+
+# The named list. One line an entry: kind | file | a regular expression the line's text, its
+# leading spaces taken off, matches | how many lines it covers | the issue | the reason.
+# A kind is OFFER, NOT YET MOVED or READS. No expression holds a "|".
+read -r -d '' LIST <<'EOF' || true
+OFFER|offer.ts|^return \{ question, header: 'One version'|1|#4364|the two version offer is its own issue, with its own open questions
+OFFER|offer.ts|^return \{ question, header: 'Two versions'|1|#4364|the two version offer is its own issue, with its own open questions
+NOT YET MOVED|results.ts|header: 'Result'|4|#4375|the four result pickers, moved by the second part of #4375
+NOT YET MOVED|results.ts|^if \(asks\) asked = await owe\(|1|#4375|a result picker owed when a result is recorded
+NOT YET MOVED|results.ts|offer: job\.offer, worded: resultQuestion\(|1|#4375|a result picker owed again by the merge hold
+NOT YET MOVED|results.ts|^header: 'Removal',$|1|#4402|the deleted file question
+NOT YET MOVED|results.ts|worded: removalQuestion\(|1|#4402|the deleted file question owed by the merge hold
+NOT YET MOVED|pairings.ts|^header: 'Pairing',$|2|#4402|the two pairing questions
+NOT YET MOVED|pairings.ts|^const asked = await owe\(|1|#4402|the two pairing questions
+NOT YET MOVED|owed.ts|^v: WORDED_FORMAT,$|1|#4403|owe keeps every question above in format 2, and goes once the last of them moves
+NOT YET MOVED|owed.ts|^header: 'Deeper fix',$|1|#4403|the deeper fix question
+NOT YET MOVED|owed.ts|^header: 'On return',$|2|#4403|the two on return questions
+NOT YET MOVED|owed.ts|v: REMOTELESS_FORMAT, remoteless:|1|#4403|the deeper fix question, once GitHub cannot be asked
+NOT YET MOVED|owed.ts|^return \{ \.\.\.rest, v: OWED_FORMAT \}$|1|#4403|the deeper fix question, once GitHub can be asked again
+NOT YET MOVED|owed.ts|^written = await keepOwed\(\$, \{ v: OWED_FORMAT, id, kind: 'urgent'|1|#4403|the deeper fix question, kept by the urgent tool
+NOT YET MOVED|owed.ts|^v: OWED_FORMAT,$|1|#4403|the on return questions, kept by the release tool
+READS|owed.ts|^const owed: Owed = \{ v: 1, id, kind: x\.kind|1|-|readOwed1
+READS|owed.ts|^v: 2,$|1|-|readOwed2
+READS|owed.ts|^return \{ owed: \{ \.\.\.read\.owed, v: 3, remoteless:|1|-|readOwed3
+READS|owed.ts|^const owed: Owed = \{ v: 4, id, kind: x\.kind|1|-|readOwed4
+READS|owed.ts|^worded: \{ about: said\.about, lines: lines\.filter\(words\), header: said\.header|1|-|readOwed2
+READS|owed.ts|^export type Worded = |1|-|the type of a question in format 2
+READS|owed.ts|^if \(o\.worded !== undefined\) return \{ question: o\.worded\.lines\.join|1|-|pickerOf asks a format 2 question as it is stored
+READS|offer.ts|^export type Picker = |1|-|the type of a picker
+READS|owed.ts|^v: 1 . 2 . 3 . 4$|1|-|the type of a stored question, whose format numbers are joined by bars
+READS|asked.ts|^header: string$|1|-|the constructor's parts
+READS|asked.ts|^const pickerFrom = \(header: string|1|-|the constructor's picker
+EOF
+
+# Each line found in a folder of hooks: file, line number and its text without its leading spaces.
+found(){   # $1 = the hooks folder
+  local f base
+  for f in "$1"/*.ts; do
+    [ -f "$f" ] || continue
+    base="$(basename "$f")"
+    grep -n -E "$OWE|$WRITER|$HEADER" "$f" | grep -v -E 'function owe\(' | sed "s/^/$base	/"
+    [ "$base" = owed.ts ] && grep -n -E "$LITERAL" "$f" | grep -v -E "$WRITER" | sed "s/^/$base	/"
+  done | awk -F'\t' '{ sub(/:/, "\t", $2); print }' OFS='\t' | sed -E 's/\t([0-9]+)\t[[:space:]]+/\t\1\t/' | sort -u
+}
+
+# "ok" where every line found is listed once and every entry covers its count, or what is not.
+judged(){   # $1 = the hooks folder
+  local hits out='' file line text n kind lfile re count issue reason got
+  hits="$(found "$1")"
+  [ -n "$hits" ] || { echo "no question writer and no header was found under $1, so nothing was judged"; return; }
+  while IFS=$'\t' read -r file line text; do
+    [ -n "$file" ] || continue
+    n=0
+    while IFS='|' read -r kind lfile re count issue reason; do
+      [ "$lfile" = "$file" ] && printf '%s\n' "$text" | grep -q -E -- "$re" && n=$((n + 1))
+    done <<<"$LIST"
+    if [ "$n" -eq 0 ]; then
+      out="$out hooks/$file:$line is not on the list ($(printf '%s' "$text" | cut -c1-100)). A question the guard asks is built from parts by hooks/asked.ts; a picker not moved yet goes on the list with the issue that moves it."
+    elif [ "$n" -gt 1 ]; then
+      out="$out hooks/$file:$line matches $n entries of the list, and each line is listed once."
+    fi
+  done <<<"$hits"
+  while IFS='|' read -r kind lfile re count issue reason; do
+    [ -n "$kind" ] || continue
+    got="$(printf '%s\n' "$hits" | awk -F'\t' -v f="$lfile" '$1 == f { print $3 }' | grep -c -E -- "$re")"
+    [ "$got" -eq "$count" ] || out="$out The entry \"$kind $issue: $reason\" covers $count line(s) of hooks/$lfile and $got were found: take a moved or deleted one off the list."
+  done <<<"$LIST"
+  if [ -z "$out" ]; then echo ok; else echo "${out# }"; fi
+}
+
+# "ok" where nothing writes format 4 or the record beside a result, or the lines that do.
+unwritten(){   # $1 = the hooks folder
+  local lines
+  lines="$(grep -n -E "$NOT_YET_WRITTEN" "$1"/*.ts 2>/dev/null | sed "s|^$1/||" | cut -c1-140)"
+  if [ -z "$lines" ]; then echo ok; return; fi
+  echo "this version of the guard reads format 4 and the record beside a result and writes neither, so a session on the version before it can read what the next one writes (#4375): $(printf '%s' "$lines" | tr '\n' ' ')"
+}
+
+expected=3
+check "every question writer and every header in the guard's hooks is on the named list, once" "$(judged "$HOOKS")"
+check "nothing writes a format 4 question or the record beside a result yet" "$(unwritten "$HOOKS")"
+entries="$(printf '%s\n' "$LIST" | grep -c .)"
+moved="$(printf '%s\n' "$LIST" | grep -c '^NOT YET MOVED|.*|#4[0-9]\{3\}|')"
+not_moved="$(printf '%s\n' "$LIST" | grep -c '^NOT YET MOVED|')"
+if [ "$moved" -eq "$not_moved" ] && [ "$entries" -gt 0 ]; then
+  check "each picker not moved yet names its issue" ok
+else
+  check "each picker not moved yet names its issue" "$((not_moved - moved)) of $not_moved NOT YET MOVED entries name no issue"
+fi
+
+# ---- Each rule seen to fail, on a copy of the hooks changed the way it guards against ----
+copy(){ rm -rf "$TMP/$1"; mkdir -p "$TMP/$1"; cp "$HOOKS"/*.ts "$TMP/$1/"; }
+copy added
+printf '\nexport const extra = async ($: never) => owe($, { header: %s })\n' "'Hand made'" >>"$TMP/added/pairings.ts"
+said="$(judged "$TMP/added")"
+case "$said" in
+  *"hooks/pairings.ts:"*"is not on the list"*) check "a question built another way fails" ok ;;
+  *) check "a question built another way fails" "a copy with a hand worded question owed in pairings.ts was answered with: ${said:0:200}" ;;
+esac
+copy gone
+sed "s/header: 'Removal',/heading: 'Removal',/" "$HOOKS/results.ts" >"$TMP/gone/results.ts"
+if cmp -s "$TMP/gone/results.ts" "$HOOKS/results.ts"; then
+  check "a listed picker that is gone fails" "the edit this check makes matched nothing in hooks/results.ts, so nothing was proved"
+else
+  said="$(judged "$TMP/gone")"
+  case "$said" in
+    *"#4402: the deleted file question\" covers 1 line(s) of hooks/results.ts and 0 were found"*) check "a listed picker that is gone fails" ok ;;
+    *) check "a listed picker that is gone fails" "a copy with the deleted file question's header taken out was answered with: ${said:0:200}" ;;
+  esac
+fi
+copy writes
+printf '\nexport const early = { v: ASKED_FORMAT }\n' >>"$TMP/writes/owed.ts"
+said="$(unwritten "$TMP/writes")"
+case "$said" in
+  *"writes neither"*"owed.ts:"*) check "a write of format 4 fails" ok ;;
+  *) check "a write of format 4 fails" "a copy of owed.ts writing format 4 was answered with: ${said:0:200}" ;;
+esac
+expected=$((expected + 3))
+
+# Judged by the count run against the count expected, so a check that never ran is a failure.
+ran=$((pass + fail))
+[ "$ran" -eq "$expected" ] && check "all $expected checks ran" ok || check "all the checks ran" "$ran ran of $expected expected"
+
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
