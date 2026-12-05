@@ -3275,12 +3275,15 @@ class _Fed:
     """What one reading of a command line says of the text each of its commands is handed. s is
     the line, cut what commands() gave for it, and parts, spans and bodies what the same reading
     gave for parts, spans and heredocs. doubt turns True where a text a shell is handed could not
-    be told."""
+    be told, and stays True. made turns True where such a text is in a file the line itself writes
+    before a command of it reads the file, so no reading of the file on disk holds it either; its
+    caller sets it False before asking about each command."""
 
     def __init__(self, s, cut, parts, spans, bodies):
         self.s, self.cut, self.parts, self.spans, self.bodies = s, cut, parts, spans, bodies
         self.line_break = "\n" if "\n" in s else FLAT_BREAK
         self.doubt = False
+        self.made = False
         self._stages = {}
         self._busy = set()
 
@@ -3542,6 +3545,8 @@ class _Fed:
                 writers += 1
         if writers > 1:
             self.doubt = True
+        if found is None or writers > 1:
+            self.made = True
         return found
 
     def scripts(self, k, wrapper, why):
@@ -3907,10 +3912,10 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
     one read (claude-config#2301). fields=False leaves each field "" for a caller that reads none: it
     is a reading of each command's words, and every_command, which drops it, asked for all 14,000 of
     claude-sync's on every claude-sync line the Slack drafts gate judged (claude-config#2918).
-    unheld, a list, is given the command, past its assignments, each time s hands a shell or a
-    script file a text that is in no record: one made as the line runs, one deeper than the reading
-    follows, or one only the crude cut can read. A quote that never closes in s itself adds none
-    (handed_unread())."""
+    unheld, a list, is given (the command, past its assignments; whether the text is in a file the
+    line writes before it) each time s hands a shell or a script file a text that is in no record:
+    one made as the line runs, one deeper than the reading follows, or one only the crude cut can
+    read. A quote that never closes in s itself adds none (handed_unread())."""
     # Where each command is and which heredoc bodies the reading skipped, asked for only of a text
     # that opens a heredoc, for the body a shell reads its commands from (claude-config#4497).
     parts, spans, bodies = ([], [], []) if "<<" in s else (None, None, None)
@@ -3983,7 +3988,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
                     parts, spans, bodies = [], [], []
                     commands(s, cwd, heredocs=bodies, parts=parts, spans=spans)
                 fed = _Fed(s, cut, parts, spans, bodies)
-            left_out = False
+            left_out, fed.made = False, False
             for script in fed.scripts(nth, wrapper, why):
                 if depth >= MAX_DEPTH:
                     left_out = True
@@ -3994,7 +3999,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
             left_out = left_out or fed.doubt
             crude = crude or left_out
             if left_out and unheld is not None:
-                unheld.append(rest)
+                unheld.append((rest, fed.made))
         if string is not None:
             if depth >= MAX_DEPTH:
                 why = why or WHY_DEEP
@@ -4040,12 +4045,15 @@ def read_crudely(s, cwd=""):
 
 
 def handed_unread(s, cwd=""):
-    """Each command of s, past its assignments, that hands a shell, or a script file it runs, a
-    text that is in no record: one made as the line runs (a filter's output), one deeper than the
-    reader follows, or one only the crude cut can read. [] where s hands none. Narrower than
-    read_crudely(), which is also true of a quote that never closes in s itself, where the crude
-    cut still gives every command. For a gate that reads a shell's input its own way and asks
-    only about the shells it does not see (claude-config#4507)."""
+    """(command, made) for each command of s, past its assignments, that hands a shell, or a script
+    file it runs, a text that is in no record: one made as the line runs (a filter's output), one
+    deeper than the reader follows, or one only the crude cut can read. made says the line has by
+    then written a file with a text that cannot be told and read it back (`sed ... > f.sh; bash
+    f.sh`), so the file as it is on disk before the line runs is not what the shell is handed. []
+    where s hands none. Narrower than read_crudely(), which is also true of a quote that never
+    closes in s itself, where the crude cut still gives every command. For a gate that reads a
+    shell's input or its script file its own way and asks only about what that reading cannot
+    see (claude-config#4507)."""
     unheld = []
     _records(s, cwd, 0, None, False, unheld)
     return unheld

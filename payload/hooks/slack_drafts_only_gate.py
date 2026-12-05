@@ -1930,7 +1930,7 @@ def handed_unread(sw, cmd, cwd):
     does (`builtin command sh`). A reading that fails, or a first word that cannot be told, is not
     one that found none (L11)."""
     try:
-        for rest in sw.handed_unread(cmd, cwd):
+        for rest, _made in sw.handed_unread(cmd, cwd):
             name = sw.first_word(rest)[0]
             if name is None or name.split("/")[-1] == "builtin":
                 return True

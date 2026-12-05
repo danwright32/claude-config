@@ -83,7 +83,7 @@ if sfs_run "the reader, every call" reader --hooks "$DIR" --work "$WORK/reader";
 fi
 
 echo "the reader says which readings may leave a command out, and which commands hand a shell a text unread"
-says() {   # says <label> <command> <wanted: read_crudely() as a digit, then each command handed_unread() gives, in [ ]>
+says() {   # says <label> <command> <wanted: read_crudely() as a digit, then each command handed_unread() gives, in [ ], a + after one whose text the line wrote to a file first>
   local got
   got="$(printf '%s' "$2" | python3 -B -c '
 import importlib.util, sys
@@ -91,14 +91,19 @@ spec = importlib.util.spec_from_file_location("sw", sys.argv[1])
 sw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sw)
 s = sys.stdin.read()
-print("%d%s" % (sw.read_crudely(s), "".join("[%s]" % c for c in sw.handed_unread(s))))
+print("%d%s" % (sw.read_crudely(s), "".join("[%s]%s" % (c, "+" if made else "") for c, made in sw.handed_unread(s))))
 ' "$DIR/lib/shell-words.py" 2>&1)"
   if [ "$got" = "$3" ]; then check "$1" ok; else check "$1" "got $got, wanted $3"; fi
 }
 says "a filter's output run by a shell is crude, and the shell is handed it unread" "$(printf "sed -e 's/^#//' <<'EOF' | sh\n#true\nEOF")" "1[sh]"
 says "the same behind builtin command gives the command from builtin on" "$(printf "sed -e 's/^#//' <<'EOF' | builtin command sh\n#true\nEOF")" "1[builtin command sh]"
-says "a script a filter writes and a shell then runs is handed unread" "sed 's/a/b/' x.sh > f.sh; bash f.sh" "1[bash f.sh]"
-says "an assignment in front is not part of the command given" "sed 's/a/b/' x.sh > f.sh; A=1 bash f.sh" "1[bash f.sh]"
+says "a script a filter writes and a shell then runs is handed unread, from a file the line wrote" "sed 's/a/b/' x.sh > f.sh; bash f.sh" "1[bash f.sh]+"
+says "an assignment in front is not part of the command given" "sed 's/a/b/' x.sh > f.sh; A=1 bash f.sh" "1[bash f.sh]+"
+says "a file a filter writes, read back as a shell's input, is from a file the line wrote" "sed 's/a/b/' x.sh > f.sh; bash < f.sh" "1[bash < f.sh]+"
+says "a file a filter writes and the line then sources is from a file the line wrote" "sed 's/a/b/' x.sh > f.sh; source f.sh" "1[source f.sh]+"
+says "a file written twice and then run is from a file the line wrote" "echo a > f.sh; sed 's/a/b/' x.sh >> f.sh; bash f.sh" "1[bash f.sh]+"
+says "a file on disk read as a shell's input, which the line does not write, is not" "sed 's/a/b/' x.sh > g.sh; bash < f.sh" "1[bash < f.sh]"
+says "a script on disk the line does not write hands nothing unread" "sed 's/a/b/' x.sh > g.sh; bash f.sh" "0"
 says "a quote that never closes is crude, with nothing handed unread" 'git status "x' "1"
 says "words the line states, piped to a shell, are neither" "echo 'git status' | bash" "0"
 says "a filter whose output no shell runs is neither" "echo 'git status' | sed -e 's/a/b/'" "0"

@@ -3016,9 +3016,16 @@ claude-config project's own sessions. A pipe into a shell that is handed a strin
 '...'`), a find or an xargs that hands a shell a string, and eval of a program's output (`eval
 "$(ssh-agent -s)"`) are read as they were and are not refused. Left allowed and not read, each
 held by a row: a script run by `make` or by `npm run` and its kin (328 and 332 recorded calls), a
-script on PATH named with no folder, a script file the same command writes before it runs it (494
-recorded calls, 72 of them with a here document), and each of the refused forms inside a script
-file, where only the typed command is refused. rtk in front of a script or a push is read
+script on PATH named with no folder, a script file the same command copies into place with `cp`,
+`mv` or a download before it runs it, and each of the refused forms inside a script file, where
+only the typed command is refused. A script file the same command writes before it runs it (494
+recorded calls, 72 of them with a here document) was left unread too until #4507: it is now read
+where its text is written in the command (`echo`, `printf`, a here document, `cat` or `tee` of
+those), and refused unread, with the instruction to write the file in a command of its own and
+run it in the next, where the text is made as the command runs (the output of `sed` or another
+program, a copy of other files, a `printf` format the reader does not fill in); a file that is
+only checked (`bash -n`) is not refused. Over the Bash commands of the week before 2026-12-05, 60,033 distinct, 11
+write a script that way and then run it, 4 of them only to check it. rtk in front of a script or a push is read
 through: `rtk`, `rtk proxy`, and `rtk err`, `rtk test` and `rtk summary`, which hand their words to
 sh (rtk 0.31.0). An option of rtk's own the reading does not know (it knows `-v`, `-u`,
 `--verbose`, `--ultra-compact` and `--skip-env`) could take the next word as its value, so a
@@ -4895,11 +4902,15 @@ A text made as the line runs cannot be read: the output of `sed` or any other fi
 shell or written to the file it then runs, and an `echo` holding a backslash. The reading then
 says it may leave a command out (`read` exits 3, and `read_crudely()` answers for a caller of
 `every_command()`), as it already did for a quote that never closes, and every gate judges such a
-call by the words it holds. The merge gates refuse every such call. The Slack drafts gate judges
-what each shell is handed by its own walk, which reads more than the reader does (a file `cat`
-copies, a script on disk) and refuses a shell fed a text it cannot read. That walk sees no shell
-behind `builtin`, so there the gate asks the reader (`handed_unread()` gives each command that
-hands a shell such a text) and refuses.
+call by the words it holds. The merge gates refuse every shell fed such a text on its input, as
+they did, and since #4507 every command that runs, sources or feeds a shell a file the same
+command wrote with such a text, which they used to read as the file on disk before the command
+ran (`handed_unread()` in the reader gives each command that hands a shell such a text, and says
+which read a file the line wrote). The Slack drafts gate judges what each shell is handed by its
+own walk, which reads more than the reader does (a file `cat` copies, a script on disk) and
+refuses a shell fed a text it cannot read. That walk sees no shell behind `builtin`, so there the
+gate asks the reader and refuses, and it judges a command behind `builtin` a second time with no
+wrapper named, as it did before the reader named one.
 `temp-worktree-gate.sh` already judged it by its words, and since #4507 so do `no-verify-gate.sh`
 and `amend-force-push-gate.sh` (`lib/agent-overrides.py` exits 3 where it found nothing in such a
 reading), `db-write-ask.sh` (asks, and `read-only-query-allow.sh` approves none),
