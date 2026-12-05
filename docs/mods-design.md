@@ -9952,8 +9952,15 @@ it is 21 rows at most.
   the offer, so the same call then publishes the right page. One that is not there is refused
   the same way and written from the offer, in words of its own and with a `why` of its own
   (`missing`, beside `changed`): the read tells a file that is not there from an empty one by
-  its exit, so a file nobody changed is never said to have been. One named for no offer on record,
-  or for an offer with no plan to explain, is refused and left as it is. A read, a list, an open
+  its exit, so a file nobody changed is never said to have been. One of more bytes than the page
+  can be is refused the same way too and written again, said by its size and never as changed
+  (`too-large`). The read is handed that most, three bytes for each character of the page the
+  guard draws, which is what UTF-8 can take; it reads no further into the file than one byte
+  past it, and exits by a code of its own where the file reaches that far. So what the read
+  prints is bounded by the guard's own page, whatever stands in the page's place, a file of any
+  size or one with no end; before, such a file came back cut at the 4,194,304 bytes the engine
+  keeps, the read threw, and the publish went ahead as the guard's own failure. One named for no
+  offer on record, or for an offer with no plan to explain, is refused and left as it is. A read, a list, an open
   and a publish naming no file of that folder are passed on with nothing read. Where the check
   cannot be made, that is the guard's own failure, said, and the publish goes ahead with the
   session told it was not checked. Not held: a copy of the page kept anywhere else, a page the

@@ -37,11 +37,11 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=18
+EXPECTED=19
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, chmodSync } from 'node:fs'
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, chmodSync, rmSync, symlinkSync, lstatSync } from 'node:fs'
 const [recordsPath, base] = process.argv.slice(2)
 const R = await import(recordsPath)
 const { DECISIONS, EVENTS, ERRORS, ROTATE_BYTES, ROTATE_SCRIPT, appendArgv, lineOf, linesIn, readArgv, recordFolder, rotateArgv } = R
@@ -262,7 +262,7 @@ const seeded = () => {
 {
   n++
   const d = `${home()}/records`
-  const read = R.pageReadArgv(d, 'o1')
+  const read = R.pageReadArgv(d, 'o1', 1000)
   const none = run(read)
   const made = tree(d)
   run(R.pageArgv(d, 'o1'), '<main>the page</main>\n')
@@ -276,8 +276,38 @@ const seeded = () => {
     chmodSync(`${d}/pages/o1.html`, 0o000)
     const refused = run(read)
     chmodSync(`${d}/pages/o1.html`, 0o644)
-    say("the read of a page prints it whole, tells a page that is not there by its own exit and makes no folder, reads an empty page as there, and fails another way on one it cannot read", told && refused.status !== 0 && refused.status !== R.PAGE_ABSENT && refused.stderr.trim() !== '', `${evidence} refused=${refused.status} "${refused.stderr.trim()}"`)
+    say("the read of a page prints it whole, tells a page that is not there by its own exit and makes no folder, reads an empty page as there, and fails another way on one it cannot read", told && refused.status !== 0 && refused.status !== R.PAGE_ABSENT && refused.status !== R.PAGE_OVER && refused.stderr.trim() !== '', `${evidence} refused=${refused.status} "${refused.stderr.trim()}"`)
   }
+}
+{
+  // The most a page read is handed, held on real files: the page as the guard writes it, with a
+  // letter of two bytes in it, is under its own most, and no file over that most is printed, however
+  // large. The file with no end is read under a clock, so a read that never stopped fails here by
+  // name and does not hang the suite.
+  n++
+  const d = `${home()}/records`
+  const file = `${d}/pages/o1.html`
+  const page = '<main>café</main>\n'
+  const most = R.pageMost(page)
+  const read = R.pageReadArgv(d, 'o1', most)
+  const size = (r) => `${r.status} ${Buffer.byteLength(r.stdout ?? '')}b`
+  run(R.pageArgv(d, 'o1'), page)
+  const own = run(read)
+  writeFileSync(file, 'x'.repeat(most))
+  const at = run(read)
+  writeFileSync(file, 'x'.repeat(most + 1))
+  const over = run(read)
+  writeFileSync(file, 'x'.repeat(5_000_000))
+  const far = run(read)
+  rmSync(file)
+  symlinkSync('/dev/zero', file)
+  const endless = spawnSync(read[0], read.slice(1), { encoding: 'utf8', timeout: 10_000 })
+  const again = run(R.pageArgv(d, 'o1'), page)
+  const put = again.status === 0 && !lstatSync(file).isSymbolicLink() && text(file) === page
+  const isOver = (r) => r.status === R.PAGE_OVER && r.stdout === ''
+  say('the read of a page reads no more of a file than the most it is handed: the page as written and a file of exactly that many bytes are printed whole, a file one byte over, one of five million bytes and one with no end each print nothing and exit as over, and the page is then written over the file with no end',
+    R.PAGE_OVER > 1 && R.PAGE_OVER !== R.PAGE_ABSENT && Buffer.byteLength(page) <= most && own.status === 0 && own.stdout === page && at.status === 0 && at.stdout === 'x'.repeat(most) && isOver(over) && isOver(far) && isOver(endless) && put,
+    `over=${R.PAGE_OVER} most=${most} page=${Buffer.byteLength(page)}b own=${size(own)} at=${size(at)} over=${size(over)} far=${size(far)} endless=${size(endless)} signal=${endless.signal} put=${put}`)
 }
 console.log(`DONE\t${n}`)
 JS

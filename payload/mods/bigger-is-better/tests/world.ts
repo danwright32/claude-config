@@ -2,7 +2,7 @@ import { mock } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
 import { ASKS, PATH_HANDED } from '../hooks/unseen.ts'
@@ -103,6 +103,8 @@ export const OLD_RELEASE = '2.1.328'
 export const HANDED = 'exactly this input: '
 
 export type Run = { exitCode: number; stdout: string; stderr: string }
+/** The bytes the engine keeps of what one process prints; a longer print comes back cut and marked. */
+export const ENGINE_KEEPS = 4_194_304
 /** `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. */
 export type Init = { dir?: string; home?: string }
 type Sent = { questions?: { question: string; header: string; options: { label: string; description: string }[] }[]; metadata?: unknown }
@@ -304,13 +306,21 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       pages[file] = e.init?.stdin ?? ''
       return answer(ok(''))
     }
-    // A read of one page, answered with the page as it stands, or with the exit the call names
-    // where no page is at that path.
+    // A read of one page, answered as the script answers: with the exit the call names where no
+    // page is at that path, with the exit it names for a file of as many bytes as the most it
+    // reads, and otherwise with the page as it stands. A print longer than the engine keeps comes
+    // back cut and marked, as the engine hands it over.
     if (argv[0] === '/bin/sh' && argv[2] === PAGE_READ_SCRIPT) {
       if (argv[5] !== String(PAGE_ABSENT)) throw new Error(`a page read that names no exit for a page not there: ${argv.join(' ')}`)
+      const reads = Number(argv[6])
+      if (!/^[1-9][0-9]*$/.test(argv[6] ?? '') || argv[7] !== String(PAGE_OVER)) throw new Error(`a page read that names no most to read, or no exit for a file over it: ${argv.join(' ')}`)
       if (ctl.recordsUnread) return answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' })
       const page = pages[argv[4] as string]
-      return page === undefined ? answer({ exitCode: PAGE_ABSENT, stdout: '', stderr: '' }) : answer(ok(page))
+      if (page === undefined) return answer({ exitCode: PAGE_ABSENT, stdout: '', stderr: '' })
+      const bytes = utf8.encode(page).length
+      if (bytes >= reads) return answer({ exitCode: PAGE_OVER, stdout: '', stderr: '' })
+      if (bytes > ENGINE_KEEPS) return { value: { ...ok(page.slice(0, ENGINE_KEEPS)), isStdoutTruncated: true, isStderrTruncated: false } } as never
+      return answer(ok(page))
     }
     // A read of one record file, answered with what the world has appended to it.
     if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) {

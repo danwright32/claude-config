@@ -6,10 +6,11 @@
 // what Dan then reads is not the offer he chooses on. So each Artifact call that publishes is read
 // for the files it names (the page, a list of files, the files beside the page). One in the pages
 // folder is held to the page pageFor draws from the stored offer it is named for: the same text is
-// passed on; a changed one, or one that is not there, is refused, said in a `publish-refused`
-// events line as the one or the other, and written from the offer, so the same call then publishes
-// the right page; one named for no offer on record, or for an offer with no plan to explain, is
-// refused and left as it is.
+// passed on; a changed one, one of more bytes than that page can be, or one that is not there, is
+// refused, said in a `publish-refused` events line as which of the three, and written from the
+// offer, so the same call then publishes the right page; one named for no offer on record, or for
+// an offer with no plan to explain, is refused and left as it is. The file is read no further than
+// the page can be long, so no file put in a page's place is too large for the check to be made.
 //
 // What it does not see, and so does not hold: a copy of the page kept anywhere else, a page the
 // session words itself, and a file changed after this check and before the Artifact tool reads it.
@@ -57,7 +58,7 @@ export const plain = (path: string): string => {
   return `/${parts.join('/')}`
 }
 
-type Refusal = { deny: string; offer: string | null; why: 'changed' | 'missing' | 'no-offer' | 'no-page' }
+type Refusal = { deny: string; offer: string | null; why: 'changed' | 'too-large' | 'missing' | 'no-offer' | 'no-page' }
 
 const NOTHING = 'Nothing was published.'
 const ONLY = 'Publish no file from that folder but a page the guard hands you, as it is.'
@@ -71,7 +72,7 @@ async function refusalOf($: EngineInterface, at: string, name: string): Promise<
   if (stored === undefined) return { offer: id, why: 'no-offer', deny: `${at} ${KEPT}, and there is no offer on record under ${id}. ${NOTHING} ${ONLY}` }
   const page = pageFor(stored)
   if (page === undefined) return { offer: id, why: 'no-page', deny: `${at} ${KEPT}, and offer ${id} holds no plan to explain, so the guard wrote no page for it. ${NOTHING} ${ONLY}` }
-  const there = await readPage($, id)
+  const there = await readPage($, id, page)
   if (there === page) return undefined
   const instead = 'so publish nothing for this offer: tell Dan in one line, and explain the two versions to him in your own words.'
   const asItIs = 'from the offer on record. Publish that file as it is and change nothing in it: what Dan reads there is the offer he chooses on.'
@@ -83,9 +84,16 @@ async function refusalOf($: EngineInterface, at: string, name: string): Promise<
     const made = await step($, `write the page that explains offer ${id}`, 'there is still no file where the page goes', () => writePage($, id, page))
     return { offer: id, why: 'missing', deny: 'said' in made ? `${missing} The guard could not write the page, ${instead}` : `${missing} The guard has written the page ${asItIs}` }
   }
-  const changed = `${at} is not the page the guard wrote for offer ${id}: it was changed after the guard wrote it. ${NOTHING}`
-  const again = await step($, `write the page that explains offer ${id} again`, 'the changed file is still where the page was', () => writePage($, id, page))
-  return { offer: id, why: 'changed', deny: 'said' in again ? `${changed} The guard could not write the page again, ${instead}` : `${changed} The guard has written the page again ${asItIs}` }
+  // A file larger than the page can be was read no further than that, so it is said by its size,
+  // which is what was found, and never as changed, which was not compared. It is written over as a
+  // changed one is: no file of that size is the page.
+  const found =
+    typeof there === 'string'
+      ? ({ why: 'changed', is: 'it was changed after the guard wrote it', left: 'the changed file is still where the page was' } as const)
+      : ({ why: 'too-large', is: `it holds more than ${there.over.toLocaleString('en-US')} bytes, and the guard's page for that offer can be no larger than that`, left: 'the file too large to be the page is still where the page was' } as const)
+  const not = `${at} is not the page the guard wrote for offer ${id}: ${found.is}. ${NOTHING}`
+  const again = await step($, `write the page that explains offer ${id} again`, found.left, () => writePage($, id, page))
+  return { offer: id, why: found.why, deny: 'said' in again ? `${not} The guard could not write the page again, ${instead}` : `${not} The guard has written the page again ${asItIs}` }
 }
 
 // The first refusal among the files a publish names, or undefined where it names none of the pages

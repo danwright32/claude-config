@@ -5,7 +5,7 @@ import { pageOf } from '../hooks/page.ts'
 import offerSample from './bigger-is-better-offer.fixture.ts'
 import { settledOffer } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
-import { DIR, KIT, ask, handed, offer, said, start, world, type R, type T$, type W } from './world.ts'
+import { DIR, ENGINE_KEEPS, KIT, ask, handed, offer, said, start, world, type R, type T$, type W } from './world.ts'
 
 // The page check: a publish from the folder the guard keeps its pages in sends the page the guard
 // wrote from the offer on record, or nothing.
@@ -91,6 +91,60 @@ test('a page that is there and empty is refused as a changed one, not as one tha
   expect(r.deny).toContain('it was changed after the guard wrote it')
   expect(r.deny).not.toContain('is not there')
   expect(refusals(w)).toMatchObject([{ kind: REFUSED, offer: 'o1', why: 'changed' }])
+})
+
+// The most bytes a file in the place of the page `wrote` is read for, written as the refusal writes it.
+const most = (wrote: string) => wrote.length * 3
+const bytes = (n: number) => `${n.toLocaleString('en-US')} bytes`
+
+test('a file in the place of a page that holds more than one read hands back whole is refused as too large to be the page the guard wrote, never published unchecked: the page is written again from the offer on record, and that page then publishes', KIT, async ($, on) => {
+  const { w, beneath } = artifactWorld($, on)
+  const wrote = await explained($, w)
+  w.pages[PAGE] = 'x'.repeat(ENGINE_KEEPS + 1)
+  const r = await artifact($, { action: 'publish', file_path: PAGE })
+  expect(beneath).toEqual([])
+  expect(r.deny).toContain(`${PAGE} is not the page the guard wrote for offer o1`)
+  expect(r.deny).toContain(`it holds more than ${bytes(most(wrote))}`)
+  expect(r.deny).not.toContain('it was changed')
+  expect(r.deny).not.toContain('is not there')
+  expect(r.deny).toContain('Nothing was published')
+  expect(r.deny).toContain('written the page again')
+  // Compared to a yes or no, so a failure never prints the file.
+  expect(w.pages[PAGE] === wrote).toBe(true)
+  expect(refusals(w)).toMatchObject([{ kind: REFUSED, offer: 'o1', why: 'too-large' }])
+  const again = await artifact($, { action: 'publish', file_path: PAGE })
+  expect(again.deny).toBeUndefined()
+  expect(beneath).toHaveLength(1)
+})
+
+test('a file is held to three bytes for each character of the page the guard draws: one byte over is refused as too large with that size named, and one of exactly that size is read and refused as a changed one', KIT, async ($, on) => {
+  const { w, beneath } = artifactWorld($, on)
+  const wrote = await explained($, w)
+  w.pages[PAGE] = 'x'.repeat(most(wrote) + 1)
+  const over = await artifact($, { file_path: PAGE })
+  expect(over.deny).toContain(`it holds more than ${bytes(most(wrote))}`)
+  expect(over.deny).not.toContain('it was changed')
+  expect(w.pages[PAGE] === wrote).toBe(true)
+  w.pages[PAGE] = 'x'.repeat(most(wrote))
+  const within = await artifact($, { file_path: PAGE })
+  expect(within.deny).toContain('it was changed after the guard wrote it')
+  expect(within.deny).not.toContain('it holds more than')
+  expect(beneath).toEqual([])
+  expect(refusals(w).map(l => l.why)).toEqual(['too-large', 'changed'])
+})
+
+test('when the page cannot be written again over a file too large to be it, the publish is still refused and the refusal claims no page', KIT, async ($, on) => {
+  const { w, beneath } = artifactWorld($, on)
+  const wrote = await explained($, w)
+  w.pages[PAGE] = 'x'.repeat(most(wrote) + 1)
+  w.ctl.pageFails = true
+  const r = await artifact($, { file_path: PAGE })
+  expect(beneath).toEqual([])
+  expect(r.deny).toContain(`it holds more than ${bytes(most(wrote))}`)
+  expect(r.deny).not.toContain('has written the page')
+  expect(r.deny).toContain('could not write the page again')
+  expect(w.pages[PAGE]?.length).toBe(most(wrote) + 1)
+  expect(refusals(w)).toMatchObject([{ kind: REFUSED, offer: 'o1', why: 'too-large' }])
 })
 
 test('when a page that is not there cannot be written, the publish is still refused and the refusal claims no page', KIT, async ($, on) => {

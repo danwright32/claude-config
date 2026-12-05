@@ -223,21 +223,37 @@ export async function pagesFolder($: EngineInterface): Promise<string> {
 }
 /** What the read of a page exits with where no file is at the page's place. */
 export const PAGE_ABSENT = 66
+/** What the read of a page exits with where the file holds more bytes than the read was handed as the most. */
+export const PAGE_OVER = 67
 /**
  * Prints a page whole. Where no file is at its place it prints nothing and exits with its second
- * word, so a page that is not there is told from one that is there and empty.
+ * word, so a page that is not there is told from one that is there and empty. Its third word is one
+ * more than the most bytes the file may hold: it reads no further into the file than that, and
+ * where the file reaches it, it prints nothing and exits with its fourth word. So what it prints is
+ * bounded by the call, whatever stands at the page's place.
  */
-export const PAGE_READ_SCRIPT = 'if [ -e "$1" ]; then cat "$1"; else exit "$2"; fi'
-/** The call that prints the page explaining offer `id` in `dir`. */
-export const pageReadArgv = (dir: string, id: string): string[] => ['/bin/sh', '-c', PAGE_READ_SCRIPT, MOD, `${dir}/${PAGES}/${id}.html`, String(PAGE_ABSENT)]
+export const PAGE_READ_SCRIPT = 'if [ -e "$1" ]; then [ "$(($(head -c "$3" "$1" | wc -c)))" -lt "$3" ] || exit "$4"; head -c "$3" "$1"; else exit "$2"; fi'
+/** The call that prints the page explaining offer `id` in `dir`, where the file holds no more than `most` bytes. */
+export const pageReadArgv = (dir: string, id: string, most: number): string[] => ['/bin/sh', '-c', PAGE_READ_SCRIPT, MOD, `${dir}/${PAGES}/${id}.html`, String(PAGE_ABSENT), String(most + 1), String(PAGE_OVER)]
 /**
- * The page that explains offer `id` as the file stands now, or undefined where no file is there. It
- * throws when the file cannot be read, or holds more than one call can hand back.
+ * The most bytes a file holding `page` can be. A page is written as UTF-8, which takes no more than
+ * three bytes for each unit of a string's length, so no file over this is that page.
  */
-export async function readPage($: EngineInterface, id: string): Promise<string | undefined> {
+export const pageMost = (page: string): number => page.length * 3
+/** What readPage answers for a file of more bytes than the page it was read for can be: that most, in bytes. */
+export type PageOver = { over: number }
+/**
+ * The file at the place of the page that explains offer `id`, read for `page`, the page the guard
+ * draws for that offer: its text as it stands now, undefined where no file is there, or how many
+ * bytes it holds more than where it is larger than `page` can be. It throws when the file cannot be
+ * read, or when a file no larger than `page` can be is still more than one call hands back.
+ */
+export async function readPage($: EngineInterface, id: string, page: string): Promise<string | undefined | PageOver> {
   const { dir } = await folderOf($)
-  const { r } = await started($, pageReadArgv(dir, id), { timeoutMs: READ_MS })
+  const most = pageMost(page)
+  const { r } = await started($, pageReadArgv(dir, id, most), { timeoutMs: READ_MS })
   if (r.exitCode === PAGE_ABSENT) return undefined
+  if (r.exitCode === PAGE_OVER) return { over: most }
   if (r.exitCode !== 0) throw new Error(`the page could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
   if (r.isStdoutTruncated) throw new Error('the page holds more than could be read whole')
   return r.stdout

@@ -14877,7 +14877,8 @@ page nor the line for an answer a pick would not be recorded from: a dialog that
 other words than the guard sent, or an offer no longer waiting as it was asked. A publish of a file from
 that folder that is not the page as the guard wrote it is refused and the page is written again
 (`hooks/published.ts`), and one naming a page that is not there is refused as that, a file not
-there, with the page written from the offer; a copy kept elsewhere is not seen. An offer of no bigger version keeps
+there, with the page written from the offer; a file there of more bytes than the guard's page can
+be is refused as that, with the size it was held to, and the page written again; a copy kept elsewhere is not seen. An offer of no bigger version keeps
 its one fact to a line wording, with what the version removes and its new recurring cost each on
 a line of their own and the files it deletes on one more where it lists any. Under its
 source the mod refuses any other wording, a description on an answer, a second question, a
