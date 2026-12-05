@@ -78,7 +78,7 @@ eq "#4163 control: a process that has gone still never counts when kill -0 refus
 # A copy with no pid-lock.sh beside it keeps the young process rule, reading kill -0 as it did before
 # pid_running: installed with what it sources, then pid-lock.sh removed on purpose.
 NOLOCK="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-work.recorded-nolock.XXXXXXXX")" || NOLOCK=""
-case "${NOLOCK%/}" in ''|/) echo "FAIL: no throwaway folder for the copy without pid-lock.sh ('$NOLOCK')"; exit 1 ;; esac
+case "${NOLOCK%/}" in ''|/) bad "#4163 no throwaway folder for the copy without pid-lock.sh ('$NOLOCK')"; printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"; exit 1 ;; esac
 python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOLOCK" recorded-pid.sh >/dev/null || bad "#4163 recorded-pid.sh could not be installed into $NOLOCK"
 rm -f "$NOLOCK/pid-lock.sh"
 # Asked through a driver that names the copy by its path written out, which the Slack drafts gate
