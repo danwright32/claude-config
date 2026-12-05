@@ -49,7 +49,7 @@ EXPECTED=21
 cat >"$TMP/read.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
 const [writesPath, docPath] = process.argv.slice(2)
-const { READ_ONLY, commandWrites } = await import(writesPath)
+const { READ_ONLY, RUNNERS, commandWrites } = await import(writesPath)
 const source = readFileSync(writesPath, 'utf8')
 const doc = readFileSync(docPath, 'utf8')
 let n = 0
@@ -154,7 +154,10 @@ for (const id of asked) {
 say('the scan of writes.ts finds the names it compares against', names.size >= 87 && unparsed.length === 0 && ['tee', 'dd', 'cp', 'gzip', 'rm', 'vim', 'grep', 'printf', 'export'].every(x => names.has(x)), `${names.size} names found; tables it could not read: ${unparsed.join(', ') || 'none'}`)
 // The three that unpack are known in the form that unpacks, and by design not in any other.
 const UNPACKS = { tar: 'tar -xf src/a.tgz', bsdtar: 'bsdtar -xf src/a.tgz', gtar: 'gtar -xf src/a.tgz', cpio: 'cpio -i -F src/a.cpio', unzip: 'unzip src/a.zip' }
-const unread = [...names].filter(x => unknownIn(UNPACKS[x] ?? handed(x)).length)
+// A runner on the reader's one list of runners (#4332) is asked in the form its entry gives: a
+// wrapper's own words (timeout's duration, flock's lock file) come before the command it runs.
+const asRun = x => (Object.prototype.hasOwnProperty.call(RUNNERS, x) ? `${RUNNERS[x].example} src/a.txt` : undefined)
+const unread = [...names].filter(x => unknownIn(UNPACKS[x] ?? asRun(x) ?? handed(x)).length)
 say('every name writes.ts compares a command against is read as known', unread.length === 0, `read as a program the reader does not know: ${unread.join(', ')}`)
 const listing = ['tar -tf src/a.tgz', 'cpio -o -F src/a.cpio', 'unzip -l src/a.zip'].filter(c => unknownIn(c).length !== 1)
 say('a form of tar, cpio or unzip that unpacks nothing is read as a program the reader does not know', listing.length === 0, `not marked: ${listing.join(' | ')}`)

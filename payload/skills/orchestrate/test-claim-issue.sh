@@ -29,6 +29,9 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="${CLAIM_ISSUE_SCRIPT:-$DIR/claim-issue.sh}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+# A session registry nobody writes, for every run of the script that names none of its own, so no
+# run reads this Mac's real registry. run points each case at a folder of that case's own.
+export CLAUDE_SESSION_REGISTRY_DIR="$TMP/no-registry"
 
 pass=0
 fail=0
@@ -92,9 +95,54 @@ case "$1 $2" in
     exit 0 ;;
 esac
 if [ "$1" = api ]; then
-  [ -e "$FAKE/fail_branches" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
-  cat "$FAKE/branches" 2>/dev/null
-  exit 0
+  path=""; method=GET; input=""; jqf=""
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -X) method="$2"; shift ;;
+      --input) input="$2"; shift ;;
+      --jq) jqf="$2"; shift ;;
+      repos/*) path="$1" ;;
+    esac
+    shift
+  done
+  case "$path" in
+    repos/*/branches\?*)
+      [ -e "$FAKE/fail_branches" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
+      cat "$FAKE/branches" 2>/dev/null
+      exit 0 ;;
+    repos/*/branches/*)
+      # One branch: its last commit's time, in epoch seconds, from "<branch> <epoch>" lines.
+      b="${path#repos/*/*/branches/}"
+      awk -v b="$b" '$1 == b { print $2; f = 1 } END { exit !f }' "$FAKE/commits" 2>/dev/null ||
+        { echo "gh: Branch not found (HTTP 404)" >&2; exit 1; }
+      exit 0 ;;
+    repos/*/issues/comments/*)
+      # One comment, by id: the bodies are the posted.<n> files this stand in wrote and any
+      # comment.<id> file a case wrote. A PATCH rewrites that file and passes the edited body's
+      # marker lines on to the issue view, as GitHub's read of the comment would.
+      id="${path##*/}"
+      f="$FAKE/comment.$id"; [ -e "$f" ] || f="$FAKE/posted.$id"
+      [ -e "$f" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+      if [ "$method" = PATCH ]; then
+        [ -e "$FAKE/fail_edit" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
+        jq -j .body "$input" >"$f" || exit 1
+        cp "$f" "$FAKE/edited.$id"
+        while IFS= read -r line; do
+          case "$line" in "<!-- orchestrate-renewed "*) echo "$CLAIM_NOW $line" >>"$FAKE/markers" ;; esac
+        done <"$f"
+      fi
+      cat "$f"
+      exit 0 ;;
+    repos/*/issues/*/comments*)
+      # The ids of the comments whose body holds the string the script's filter looks for.
+      [ -e "$FAKE/fail_list" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
+      m="${jqf#*contains(\"}"; m="${m%%\")*}"
+      for f in "$FAKE"/posted.* "$FAKE"/comment.*; do
+        [ -e "$f" ] && grep -q -F -- "$m" "$f" && echo "${f##*.}"
+      done | sort -n
+      exit 0 ;;
+  esac
 fi
 echo "stand in gh: unexpected call: $*" >&2
 exit 1
@@ -128,7 +176,8 @@ new_case() { # a fresh fixture folder for each case
   : >"$FAKE/calls"
 }
 run() { # run <args...>   sets out and code
-  out="$(PATH="$TMP/bin:$PATH" FAKE="$FAKE" CLAIM_NOW="$NOW" CLAIM_READBACK_WAIT=0 CLAIM_HOST="${HOST_OVERRIDE:-$THIS_MAC}" CLAUDE_CODE_SESSION_ID="${SESSION_OVERRIDE:-$SESSION}" bash "$SCRIPT" "$@" 2>&1)"
+  # The session registry is the case's own folder, absent unless the case writes one.
+  out="$(PATH="$TMP/bin:$PATH" FAKE="$FAKE" CLAIM_NOW="${NOW_OVERRIDE:-$NOW}" CLAIM_READBACK_WAIT=0 CLAIM_HOST="${HOST_OVERRIDE:-$THIS_MAC}" CLAUDE_CODE_SESSION_ID="${SESSION_OVERRIDE:-$SESSION}" CLAUDE_SESSION_REGISTRY_DIR="$FAKE/registry" bash "$SCRIPT" "$@" 2>&1)"
   code=$?
 }
 posted_count() { local n=0 f; for f in "$FAKE"/posted.*; do [ -e "$f" ] && n=$((n + 1)); done; echo "$n"; }
@@ -1322,6 +1371,234 @@ while [ "$i" -lt "${#odd_words[@]}" ]; do
   is "$what, as a release beside a claim with no session recorded: exit 1" 1 "$code"
   has "$what, as a release beside a claim with no session recorded: that claim still holds" "with no session recorded" "$out"
 done
+
+# ---- 14. a claim renewed by its own session counts from the renewal (claude-config#4040) ----
+# renewed <seconds ago the claim was posted> <seconds ago it was renewed> <host word> [branch]: the
+# marker line a renewal adds to the claim comment, as the stand in gh returns it.
+renewed() { echo "$((NOW - $1)) <!-- orchestrate-renewed branch=${4:-$MINE} host=$3 at=$((NOW - $2)) -->"; }
+OTHER_MAC_WORD="Dans-MacBook-Pro,session=$OSID"
+
+# 14a. Read: posted 30 hours ago and renewed 2 hours ago, it holds for another session. The times
+# in section 14 are fixture times this suite sets, not measured.
+new_case
+{ marker 108000 claim "$MINE" "$OTHER_MAC_WORD"; renewed 108000 7200 "$OTHER_MAC_WORD"; } >"$FAKE/markers"
+run check "$REPO" 3317 fix/3317-second-try
+is "#4040 a claim posted 30 hours ago and renewed 2 hours ago: exit 1" 1 "$code"
+has "#4040 a claim posted 30 hours ago and renewed 2 hours ago: held" "HELD" "$out"
+has "#4040 a renewed claim says when it was renewed" "renewed at 9:25 AM ET on 2026-11-19" "$out"
+lacks "#4040 a renewed claim is not printed stale" "stale claim" "$out"
+# The same claim, never renewed, is stale and does not hold: the control for 14a.
+new_case
+marker 108000 claim "$MINE" "$OTHER_MAC_WORD" >"$FAKE/markers"
+run check "$REPO" 3317 fix/3317-second-try
+is "#4040 the same claim never renewed: exit 0" 0 "$code"
+has "#4040 the same claim never renewed: stale" "stale claim" "$out"
+# A renewal older than the window is stale too.
+new_case
+{ marker 108000 claim "$MINE" "$OTHER_MAC_WORD"; renewed 108000 90000 "$OTHER_MAC_WORD"; } >"$FAKE/markers"
+run check "$REPO" 3317 fix/3317-second-try
+is "#4040 a claim renewed 25 hours ago: exit 0" 0 "$code"
+has "#4040 a claim renewed 25 hours ago: stale" "stale claim" "$out"
+# A renewal names its claim: one naming another session, or another branch, renews nothing.
+new_case
+{ marker 108000 claim "$MINE" "$OTHER_MAC_WORD"; renewed 108000 7200 "Dans-MacBook-Pro,session=$SID"; renewed 108000 7200 "$OTHER_MAC_WORD" fix/3317-elsewhere; } >"$FAKE/markers"
+run check "$REPO" 3317 fix/3317-second-try
+is "#4040 a renewal naming another claim renews nothing: exit 0" 0 "$code"
+has "#4040 a renewal naming another claim renews nothing: stale" "stale claim" "$out"
+# A released claim stays released, whatever renewal it carried.
+new_case
+{ marker 108000 claim "$MINE" "$OTHER_MAC_WORD"; renewed 108000 7200 "$OTHER_MAC_WORD"; marker 3600 release "$MINE" "$OTHER_MAC_WORD"; } >"$FAKE/markers"
+run check "$REPO" 3317 fix/3317-second-try
+is "#4040 a renewed claim then released: exit 0" 0 "$code"
+has "#4040 a renewed claim then released: free" "FREE" "$out"
+
+# 14b. Write then read: the session posts its claim 30 hours ago, runs claim again 10 hours ago
+# while that claim is live, and another session checking now is held by it (fixture times, not
+# measured).
+new_case
+NOW_OVERRIDE=$((NOW - 108000)) run claim "$REPO" 3317 "$MINE"
+has "#4040 claim posted 30 hours ago" "CLAIMED:" "$out"
+first_line="$(sed -n 1p "$FAKE/posted.1")"
+NOW_OVERRIDE=$((NOW - 36000)) run claim "$REPO" 3317 "$MINE"
+is "#4040 claim run again on its own live claim: exit 0" 0 "$code"
+has "#4040 claim run again on its own live claim: renewed" "RENEWED" "$out"
+has "#4040 the renewal says when the claim now counts from" "counts from 1:25 AM ET on 2026-11-19" "$out"
+is "#4040 a renewal posts no new comment" 1 "$(posted_count)"
+is "#4040 a renewal edits the claim comment" 1 "$(ls "$FAKE"/edited.* 2>/dev/null | wc -l | tr -d ' ')"
+edited="$(cat "$FAKE/edited.1" 2>/dev/null)"
+has "#4040 the edited comment keeps the claim marker" "<!-- orchestrate-claim branch=$MINE host=$THIS_MAC,session=$SID -->" "$edited"
+has "#4040 the edited comment carries the renewal marker" "<!-- orchestrate-renewed branch=$MINE host=$THIS_MAC,session=$SID at=$((NOW - 36000)) -->" "$edited"
+is "#4040 the edited comment keeps the sentence the claim was posted with" "$first_line" "$(sed -n 1p "$FAKE/edited.1")"
+has "#4040 the edited comment says in words when it was renewed" "Renewed by the same session" "$edited"
+# Every earlier version of this script reads a marker only when it is six words with the timestamp
+# GitHub adds; the renewal line is not, so those versions pass over it and keep the claim's own time.
+is "#4040 the renewal marker is never the six words an earlier version reads as a claim" 0 \
+  "$(awk 'NF == 5 && $1 == "<!--" && $3 ~ /^branch=/ && $4 ~ /^host=/ && $5 == "-->" && $2 == "orchestrate-renewed"' "$FAKE/edited.1" | wc -l | tr -d ' ')"
+SESSION_OVERRIDE="$OTHER_SESSION" run check "$REPO" 3317 fix/3317-second-try
+is "#4040 another session, now, under the claim renewed 10 hours ago: exit 1" 1 "$code"
+has "#4040 another session, now, under the claim renewed 10 hours ago: held" "HELD" "$out"
+# Renewed again, the comment still carries one renewal and one sentence about it.
+NOW_OVERRIDE=$((NOW - 3600)) run claim "$REPO" 3317 "$MINE"
+has "#4040 renewed a second time" "RENEWED" "$out"
+is "#4040 a second renewal leaves one renewal marker" 1 "$(grep -c 'orchestrate-renewed' "$FAKE/edited.1")"
+is "#4040 a second renewal leaves one sentence about it" 1 "$(grep -c 'Renewed by the same session' "$FAKE/edited.1")"
+has "#4040 a second renewal carries its own time" "at=$((NOW - 3600)) -->" "$(cat "$FAKE/edited.1")"
+# The control for 14b: with no renewal, the claim posted 30 hours ago no longer holds (fixture
+# times, not measured).
+new_case
+NOW_OVERRIDE=$((NOW - 108000)) run claim "$REPO" 3317 "$MINE"
+SESSION_OVERRIDE="$OTHER_SESSION" run check "$REPO" 3317 fix/3317-second-try
+is "#4040 the claim posted 30 hours ago, never renewed: another session is free" 0 "$code"
+
+# 14c. A renewal that fails leaves the claim as it was, counted from its own time, and says so.
+new_case
+mine 3600 claim >"$FAKE/markers"
+printf 'Claimed for building.\n\n%s\n' "<!-- orchestrate-claim branch=$MINE host=$THIS_MAC,session=$SID -->" >"$FAKE/comment.9001"
+touch "$FAKE/fail_edit"
+run claim "$REPO" 3317 "$MINE"
+is "#4040 a renewal whose edit fails: exit 0, the claim still stands" 0 "$code"
+has "#4040 a renewal whose edit fails: says not renewed" "NOT RENEWED" "$out"
+has "#4040 a renewal whose edit fails: says the claim counts from its own time" "counts from 10:25 AM ET on 2026-11-19" "$out"
+has "#4040 a renewal whose edit fails: gives gh's reason" "HTTP 502 simulated" "$out"
+lacks "#4040 a renewal whose edit fails: never says renewed" ": RENEWED" "$out"
+# No comment found carrying this session's claim: nothing edited, and it says so.
+new_case
+mine 3600 claim >"$FAKE/markers"
+run claim "$REPO" 3317 "$MINE"
+is "#4040 a renewal finding no claim comment: exit 0" 0 "$code"
+has "#4040 a renewal finding no claim comment: says not renewed" "NOT RENEWED" "$out"
+# The listing failing is a renewal that did not happen, never one that did.
+new_case
+mine 3600 claim >"$FAKE/markers"
+printf 'Claimed.\n\n%s\n' "<!-- orchestrate-claim branch=$MINE host=$THIS_MAC,session=$SID -->" >"$FAKE/comment.9001"
+touch "$FAKE/fail_list"
+run claim "$REPO" 3317 "$MINE"
+has "#4040 a renewal whose comment listing fails: says not renewed" "NOT RENEWED" "$out"
+is "#4040 a renewal whose comment listing fails: nothing edited" 0 "$(ls "$FAKE"/edited.* 2>/dev/null | wc -l | tr -d ' ')"
+
+# 14d. check never renews.
+new_case
+mine 3600 claim >"$FAKE/markers"
+printf 'Claimed.\n\n%s\n' "<!-- orchestrate-claim branch=$MINE host=$THIS_MAC,session=$SID -->" >"$FAKE/comment.9001"
+run check "$REPO" 3317 "$MINE"
+has "#4040 check on its own claim: already claimed" "ALREADY CLAIMED" "$out"
+lacks "#4040 check on its own claim: never renews" "RENEWED" "$out"
+is "#4040 check on its own claim: nothing edited" 0 "$(ls "$FAKE"/edited.* 2>/dev/null | wc -l | tr -d ' ')"
+
+# ---- 15. a claim whose session has closed on this Mac does not hold (claude-config#4040) ----
+# reg <session id> <ms before NOW it was last seen> [closed]: one session registry record.
+reg() {
+  mkdir -p "$FAKE/registry"
+  local closed=null
+  [ "${3:-}" = closed ] && closed=$((NOW * 1000 - $2))
+  printf '{"sessionId":"%s","lastSeen":%s,"closedAt":%s}\n' "$1" "$((NOW * 1000 - $2))" "$closed" >"$FAKE/registry/$1.json"
+}
+new_case
+reg "$SESSION" 10000
+reg "$OTHER_SESSION" 60000 closed
+theirs 600 claim fix/3317-their-try >"$FAKE/markers"
+run check "$REPO" 3317 "$MINE"
+is "#4040 another session's claim on this Mac, that session closed: exit 0" 0 "$code"
+has "#4040 another session's claim on this Mac, that session closed: free" "FREE" "$out"
+has "#4040 another session's claim on this Mac, that session closed: printed stale with the reason" "its session has closed on this Mac" "$out"
+has "#4040 another session's claim on this Mac, that session closed: names the claim" "fix/3317-their-try" "$out"
+run claim "$REPO" 3317 "$MINE"
+is "#4040 claim under a claim whose session closed: exit 0" 0 "$code"
+has "#4040 claim under a claim whose session closed: claimed" "CLAIMED:" "$out"
+# Gone by the registry's other two signs: silent past five minutes, and no longer in the registry.
+new_case
+reg "$SESSION" 10000
+reg "$OTHER_SESSION" 600000
+theirs 600 claim fix/3317-their-try >"$FAKE/markers"
+run check "$REPO" 3317 "$MINE"
+is "#4040 the session behind the claim silent for ten minutes: exit 0" 0 "$code"
+has "#4040 the session behind the claim silent for ten minutes: says so" "silent for 10 minutes" "$out"
+# Its record moved to the archive, which the registry does an hour after a session ends.
+new_case
+reg "$SESSION" 10000
+mkdir -p "$FAKE/sessions-archive/2026-11-19"
+printf '{"sessionId":"%s","lastSeen":1,"closedAt":1}\n' "$OTHER_SESSION" >"$FAKE/sessions-archive/2026-11-19/$OTHER_SESSION.json"
+theirs 600 claim fix/3317-their-try >"$FAKE/markers"
+run check "$REPO" 3317 "$MINE"
+is "#4040 the session behind the claim archived: exit 0" 0 "$code"
+has "#4040 the session behind the claim archived: says so" "its record was archived" "$out"
+lacks "#4040 the reason never prints a session id" "$OTHER_SESSION" "$out"
+# In neither the registry nor its archive: nothing says it ended (a session that never registered
+# is still running), so it holds.
+new_case
+reg "$SESSION" 10000
+theirs 600 claim fix/3317-their-try >"$FAKE/markers"
+run check "$REPO" 3317 "$MINE"
+is "#4040 the session behind the claim found nowhere: exit 1" 1 "$code"
+has "#4040 the session behind the claim found nowhere: says why it counts" "not in the session registry or its archive" "$out"
+# Open: it holds.
+new_case
+reg "$SESSION" 10000
+reg "$OTHER_SESSION" 10000
+theirs 600 claim fix/3317-their-try >"$FAKE/markers"
+run check "$REPO" 3317 "$MINE"
+is "#4040 the session behind the claim open: exit 1" 1 "$code"
+lacks "#4040 the session behind the claim open: not stale" "stale claim" "$out"
+# The registry cannot be read: the claim holds as it always did, and it says so.
+new_case
+theirs 600 claim fix/3317-their-try >"$FAKE/markers"
+run check "$REPO" 3317 "$MINE"
+is "#4040 no session registry to read: exit 1" 1 "$code"
+has "#4040 no session registry to read: says the registry could not be read" "could not be read" "$out"
+lacks "#4040 no session registry to read: never stale" "stale claim" "$out"
+# A registry that does not show the calling session open is not believed about any other.
+new_case
+reg "$OTHER_SESSION" 60000 closed
+theirs 600 claim fix/3317-their-try >"$FAKE/markers"
+run check "$REPO" 3317 "$MINE"
+is "#4040 a registry that does not show this session open: exit 1" 1 "$code"
+has "#4040 a registry that does not show this session open: says so" "does not show this session open" "$out"
+# A record that cannot be read is unknown, and the claim holds.
+new_case
+reg "$SESSION" 10000
+mkdir -p "$FAKE/registry"; echo "{not json" >"$FAKE/registry/$OTHER_SESSION.json"
+theirs 600 claim fix/3317-their-try >"$FAKE/markers"
+run check "$REPO" 3317 "$MINE"
+is "#4040 the record behind the claim unreadable: exit 1" 1 "$code"
+# The registry is this Mac's own: a claim from the other Mac keeps today's behavior.
+new_case
+reg "$SESSION" 10000
+reg "$OTHER_SESSION" 60000 closed
+marker 600 claim fix/3317-their-try "$OTHER_MAC_WORD" >"$FAKE/markers"
+run check "$REPO" 3317 "$MINE"
+is "#4040 the other Mac's claim, whatever this Mac's registry says: exit 1" 1 "$code"
+# A claim from this Mac that records no session cannot be looked up, and holds.
+new_case
+reg "$SESSION" 10000
+unnamed 600 claim fix/3317-their-try >"$FAKE/markers"
+run check "$REPO" 3317 "$MINE"
+is "#4040 a claim with no session recorded, registry readable: exit 1" 1 "$code"
+
+# ---- 16. a held pull request or branch says how long ago its last commit was (claude-config#4040) ----
+new_case
+printf '4100\tfix/steps-pane\tFix the pane\tCloses #3317\n' >"$FAKE/prs"
+echo "fix/steps-pane $((NOW - 3 * 86400))" >"$FAKE/commits"
+run check "$REPO" 3317 "$MINE"
+is "#4040 a held pull request: exit 1" 1 "$code"
+has "#4040 a held pull request names its last commit's age" "pull request: #4100 (fix/steps-pane) Fix the pane, last commit 3 days ago" "$out"
+new_case
+echo "fix/3317-left-behind" >"$FAKE/branches"
+echo "fix/3317-left-behind $((NOW - 5 * 3600))" >"$FAKE/commits"
+run check "$REPO" 3317 "$MINE"
+is "#4040 a held remote branch: exit 1" 1 "$code"
+has "#4040 a held remote branch names its last commit's age" "remote branch: fix/3317-left-behind, last commit 5 hours ago" "$out"
+# The branch under the very name being claimed, which no claim of this session's accounts for.
+new_case
+echo "$MINE" >"$FAKE/branches"
+echo "$MINE $((NOW - 1800))" >"$FAKE/commits"
+run check "$REPO" 3317 "$MINE"
+has "#4040 a held branch under the claimed name names its last commit's age" "last commit 30 minutes ago" "$out"
+# The time cannot be read: still held, and it says the time is unknown.
+new_case
+echo "fix/3317-left-behind" >"$FAKE/branches"
+run check "$REPO" 3317 "$MINE"
+is "#4040 a held branch whose last commit cannot be read: still exit 1" 1 "$code"
+has "#4040 a held branch whose last commit cannot be read: says so" "last commit time could not be read" "$out"
 
 echo ""
 echo "passed: $pass, failed: $fail"

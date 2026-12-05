@@ -11,14 +11,15 @@ import type { EngineInterface, On } from 'claude-code'
 import { GUARD, MOD, type OffersTool } from './feature.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { KINDS_OF_WORK, WHAT_IT_IS_FOR, isFields } from './offer-format-1.ts'
+import { KINDS_OF_WORK, WHAT_IT_IS_FOR, isFields } from './offer-format-2.ts'
 import { OFFER_TOOL } from './offer.ts'
 import { callFor, owe, questionAt, withdrawn, type Owed, type Worded } from './owed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
 import { PASS_FORMAT, SUBAGENT, among, iso, keepPass, oneOf, passKey, pathFault, placed, refusal, refused, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
-import { DECISIONS, event, failed, headlessOf, logged, readRecords } from './records.ts'
+import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { MIN_PICKS_TEST_BAR, PAIRING_TOOL, tally } from './review.ts'
+import { step } from './step.ts'
 
 /** What Dan can be asked about a pairing. */
 export const ASKS = ['exempt', 'switch back'] as const
@@ -156,7 +157,7 @@ async function takeAsk($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIs
   if (ask === 'exempt' && entry !== undefined)
     return refused($, 'pairing', 'already-exempt', `${name} jobs are already exempt (Dan decided on ${entry.decided}, issue #${entry.issue}). To have him asked whether to switch it back, send "asking": "switch back".`, p)
   if (ask === 'switch back' && entry === undefined) return refused($, 'pairing', 'not-exempt', `${name} jobs are not exempt, so there is nothing to switch back: ${PAIRINGS_FILE} holds no entry for the pairing.`, p)
-  try {
+  const s = await step($, 'keep its question about this pairing', 'Dan was not asked, and no pairing changed', async (): Promise<Answer> => {
     const key = askKey(ask, p)
     const held = await storeRead($, key)
     const open = await openQuestion($, held.value)
@@ -194,9 +195,8 @@ async function takeAsk($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIs
     }
     await event($, 'pairing-asked', { asking: ask, ...p, owed: asked.id, picks: picks.asked + picks.bigger + picks.noneBigger, jobs })
     return { result: `Kept as a question for Dan: ${asked.worded?.about ?? name}. The list changes only by a pull request after his answer. ${HAND} ${callFor(asked)}` }
-  } catch (err) {
-    return unkept($, 'keep its question about this pairing', 'Dan was not asked, and no pairing changed', err, AGAIN)
-  }
+  })
+  return 'said' in s ? unkept(s, AGAIN) : s.value
 }
 
 /** That a pairing is not in the committed list, the first words of a refusal under such a pairing. */
@@ -219,9 +219,8 @@ async function takeBuild($: EngineInterface, p: { kindOfWork: KindOfWork; whatIt
   const now = await $.clock.now()
   const session = await $.session.id()
   const headless = await headlessOf($)
-  let kept: Awaited<ReturnType<typeof keepPass>>
-  try {
-    kept = await keepPass($, await passKey(subject.key, subject.lasting, session), () => ({
+  const keptStep = await step($, 'keep the pass for this exempt pairing', 'nothing was recorded', async () =>
+    keepPass($, await passKey(subject.key, subject.lasting, session), () => ({
       v: PASS_FORMAT,
       subject: subject.key,
       kind: 'pairing',
@@ -234,10 +233,10 @@ async function takeBuild($: EngineInterface, p: { kindOfWork: KindOfWork; whatIt
       used: iso(now),
       kindOfWork: p.kindOfWork,
       whatItIsFor: p.whatItIsFor,
-    }))
-  } catch (err) {
-    return unkept($, 'keep the pass for this exempt pairing', 'nothing was recorded', err, AGAIN)
-  }
+    })),
+  )
+  if ('said' in keptStep) return unkept(keptStep, AGAIN)
+  const kept = keptStep.value
   if ('standing' in kept) return refused($, 'pairing', 'claimed', underPickSaid(subject.shown, kept.standing), { subject: subject.key })
   await $.ui.log(pairingLine(entry, subject.shown, subject.lasting))
   await logged(
@@ -257,12 +256,9 @@ async function takePairing($: EngineInterface, input: Record<string, unknown>, c
   if (agent !== null) return refused($, 'pairing', 'subagent', `Only the main session builds under an exempt pairing or has Dan asked about one. ${SUBAGENT}`, { agent })
   const read = pairingInput(input)
   if ('problem' in read) return refused($, 'pairing', 'input', read.problem)
-  let list: Pairing[]
-  try {
-    list = await exemptPairings($)
-  } catch (err) {
-    return { deny: `${await failed($, LIST_UNREAD.what, LIST_UNREAD.then, err)} Make the offer with ${OFFER_TOOL} for this job, and tell Dan.` }
-  }
+  const listStep = await step($, LIST_UNREAD.what, LIST_UNREAD.then, () => exemptPairings($))
+  if ('said' in listStep) return { deny: `${listStep.said} Make the offer with ${OFFER_TOOL} for this job, and tell Dan.` }
+  const list: Pairing[] = listStep.value
   const p = { kindOfWork: read.kindOfWork, whatItIsFor: read.whatItIsFor }
   return 'path' in read ? takeBuild($, p, read.path, list) : takeAsk($, p, read.asking, list, callId)
 }
