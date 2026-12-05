@@ -2932,7 +2932,7 @@ test('/wake opens the report in BBEdit on the front window, says focus moved, an
   await clock.settle()
   expect(morningOf(w).length).toBe(1)
   const m = morningOf(w)[0] as string
-  expect(m).toMatch(/^Dan is up: sleep mode is off\. Summarise for him in a few plain lines what this session did overnight/)
+  expect(m).toMatch(/^Dan is up: sleep mode is off\.\nBefore you read anything, [^\n]+\nSummarise for him in a few plain lines what this session did overnight/)
   expect(m).toContain('1.1 o/r: Date parse drops the zone. Seen in parse.ts. [p1, bug, Ungrouped]')
   expect(m).toContain('2.1 Parse a date with its zone. Metadata: {"source":"durable-lesson","rule":"Parse a date with its zone."}')
   // Nothing filed and nothing added: no gh issue create, no write to LESSONS.md.
@@ -3122,7 +3122,7 @@ test('a session that did not wake sleep delivers what it held at its next minute
   await clock.advance(MIN)
   await clock.settle()
   expect(heldAtWakeOf(w).length).toBe(1)
-  expect(heldAtWakeOf(w)[0]).toMatch(/^Dan is up: sleep mode is off\. This session was not enrolled overnight, so it has nothing of its own to summarise\.\nWhile Dan slept, this session held one thing it would have handed him: Publish status\.html\. Deliver each now, where he is now/)
+  expect(heldAtWakeOf(w)[0]).toMatch(/^Dan is up: sleep mode is off\. This session was not enrolled overnight, so it has nothing of its own to summarise\.\nBefore you read anything, [^\n]+\nWhile Dan slept, this session held one thing it would have handed him: Publish status\.html\. Deliver each now, where he is now/)
   await clock.advance(3 * MIN)
   expect(heldAtWakeOf(w).length).toBe(1)
 })
@@ -3218,7 +3218,7 @@ test('a worker that did not wake sleep puts its own morning to Dan at its next m
   await clock.settle()
   expect(morningOf(w).length).toBe(1)
   const m = morningOf(w)[0] as string
-  expect(m).toMatch(/^Dan is up: sleep mode is off\. Summarise for him in a few plain lines what this session did overnight/)
+  expect(m).toMatch(/^Dan is up: sleep mode is off\.\nBefore you read anything, [^\n]+\nSummarise for him in a few plain lines what this session did overnight/)
   expect(m).toContain('3.1 /repo: Keep the old export flag?')
   expect(m).not.toContain('Rename the parser?')
   // Another session holds the claim on o/r's proposals (the seeded offered/g0/o_r), so none is offered twice (#1286).
@@ -6327,6 +6327,118 @@ test("the open questions in a goal issue's section are asked before the night, a
   expect(w.edits).toEqual([{ repo: 'o/r', issue: 7, body: SECTIONED.replace('- [ ] Keep the old flag?', '- [x] Keep the old flag? (answered 1969-12-31 ET: Drop it)') }])
   expect(w.files[UNANSWERED]).toBe('')
   expect(r.text).toMatch(asRegExp(' Before bed: 1 question answered and posted on o/r#7.'))
+})
+
+// #4377, Dan 2026-12-03: "that's a lot of questions that came up after only 9 minutes in sleep mode.
+// shouldn't they have been asked at the start of sleep mode since it seems those sessions already
+// knew about them?" They had been: he skipped them at bedtime, and the morning asked them again.
+const TWO_OPEN = ['The bug.', '', '## Open questions', '', '- [ ] Keep the old flag?', '- [ ] Which copy? (choices: Short / Long)', ''].join('\n')
+// The night's notes as the report script keeps them: every line /sleep appended, in its night's file.
+const keepNotes = (w: { files: Record<string, string>; appended: { line: string }[] }) => {
+  const gen = String((JSON.parse(w.files[CURRENT] as string) as { generation: string }).generation)
+  w.files[`${SLEEP}/notes/${gen.replace(/[^\w.-]/g, '_')}.jsonl`] = `${w.appended.map(a => a.line).join('\n')}\n`
+}
+test('a question skipped at bedtime is not asked when sleep ends minutes later, and is named with when it was skipped (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED() },
+    githubRepos: { default: ['o/r'] },
+    issueBodies: { 7: TWO_OPEN },
+    issueAnswers: { 'o/r#7: Keep the old flag?': SKIP_QUESTION, 'o/r#7: Which copy?': 'Short' },
+  })
+  await start($ as never, clock)
+  await command($ as never, 'sleep')
+  expect(morningQuestions(w).map(n => [n.issue, n.text, n.why])).toEqual([[7, 'Keep the old flag?', 'you skipped it']])
+  keepNotes(w)
+  await clock.advance(9 * MIN)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).not.toContain('3.1 ')
+  expect(m).toMatch(/\n10\.1 o\/r #7: Keep the old flag\? \(skipped at \d+:\d\d [AP]M ET on \w+ \w+ \d+\)\n/)
+  // The quiet ends at his next /sleep, which asks it again.
+  w.asked.length = 0
+  await command($ as never, 'sleep')
+  expect(w.asked).toContain('o/r#7: Keep the old flag?')
+})
+
+test("an earlier night's question skipped at the latest bedtime stays quiet in a session started later; one skipped before a later /sleep is offered (#4377)", withDeps, async ($, on) => {
+  const OLDER = `${SLEEP}/notes/${T0 - 10 * MIN}-s8.jsonl`
+  const skip = (n: Record<string, unknown>) => asked3018({ why: 'you skipped it', skippedAt: T0 - 2 * MIN, ...n })
+  const { w, clock } = world(on, {
+    ...IN_LEDGER,
+    files: {
+      [EARLIER]: `${skip({ repo: 'exampleco/ledger', issue: 41, text: 'Keep the flag?', options: ['Keep it', 'Drop it'] })}\n`,
+      [OLDER]: `${skip({ repo: 'exampleco/ledger', issue: 42, text: 'Rename it?', options: ['Yes', 'No'] })}\n${skip({ repo: 'exampleco/ledger', issue: 41, text: 'Keep the flag?' })}\n`,
+    },
+  })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  const offered = offeredLedger(w)
+  expect(offered.length).toBe(1)
+  expect(offered[0]).toContain('3.1 exampleco/ledger #42: Rename it? (choices: Yes / No)')
+  expect(offered[0]).not.toContain('3.2 ')
+  // Never asked, from either night: named only, as skipped at the latest bedtime.
+  expect(offered[0]).not.toMatch(/3\.\d+ exampleco\/ledger #41/)
+  expect(offered[0]).toContain('10.1 exampleco/ledger #41: Keep the flag? (skipped at ')
+})
+
+// A morning answer is Dan's decision as much as a bedtime one, so the mod posts it and checks it off,
+// whichever session asked, under a claim, so two sessions answering one question post it once.
+const flagNote = proposal({ kind: 'question', by: 's1', repo: 'o/r', issue: 7, text: 'Keep the old flag?', options: ['Keep it', 'Drop it'] })
+// What the session is told with the picker's result.
+const flagPicker = async ($: unknown) =>
+  ctxOf(
+    (await ($ as $T).tool.call({ tool: 'AskUserQuestion', tool_use_id: 'p1', questions: [{ question: '3.1 Keep the old flag?', header: 'Flag', multiSelect: false, options: [{ label: 'Keep it', description: 'x' }, { label: 'Drop it', description: 'y' }] }] } as never)) as {
+      context?: string[]
+    },
+  )
+const FLAG_CLAIM = `${SLEEP}/morning-posts/${settledKey('o/r', { issue: 7, text: 'Keep the old flag?' })}`
+const MORNING_DECISION = '**Decision from Dan, 1969-12-31 (ET)**, answered in a morning picker after sleep mode ended.\n\n> Keep the old flag?\n\nAnswer: Drop it'
+
+test('a morning answer is posted on its issue and checked off in its Open questions by sleep mode, once however often it is answered (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ask: 'Drop it', issueBodies: { 7: SECTIONED }, files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  expect(morningOf(w)[0]).toContain('3.1 o/r #7: Keep the old flag? (choices: Keep it / Drop it)')
+  const r = await flagPicker($)
+  expect(w.comments).toEqual([{ repo: 'o/r', issue: '7', body: MORNING_DECISION }])
+  expect(w.edits).toEqual([{ repo: 'o/r', issue: 7, body: SECTIONED.replace('- [ ] Keep the old flag?', '- [x] Keep the old flag? (answered 1969-12-31 ET: Drop it)') }])
+  expect(JSON.parse(w.files[answeredAt('o/r', 7, 'Keep the old flag?')] as string)).toMatchObject({ repo: 'o/r', issue: 7, answer: 'Drop it', by: 's1' })
+  expect(String(r)).toContain('Dan\'s answer to 3.1 ("Drop it") is posted on o/r#7 as his dated decision and checked off in its Open questions by sleep mode: never post it again, and never pass it to another session.')
+  // Put to him and answered again, nothing more is posted.
+  await flagPicker($)
+  expect(w.comments.length).toBe(1)
+})
+
+test('a morning answer another session already claimed is posted by that session alone, never twice (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ask: 'Drop it', issueBodies: { 7: SECTIONED }, files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n`, [FLAG_CLAIM]: 's9' } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const r = await flagPicker($)
+  expect(w.comments).toEqual([])
+  expect(w.edits).toEqual([])
+  expect(w.files[FLAG_CLAIM]).toBe('s9')
+  expect(String(r)).toContain("Dan's answer to 3.1 is posted on o/r#7 by another session, which claimed it first, so it is not posted again here.")
+})
+
+test('a morning answer that could not be posted is said, is not recorded answered, and posts when answered again (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ask: 'Drop it', issueBodies: { 7: SECTIONED }, commentFails: { 7: 'HTTP 502: Bad Gateway' }, files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const r = await flagPicker($)
+  const said = 'Your answer on o/r#7, "Keep the old flag?" ("Drop it"), could not be posted (HTTP 502: Bad Gateway), so it is not recorded as answered and is asked again.'
+  expect(w.toasts).toContain(said)
+  expect(String(r)).toContain(said)
+  expect(w.comments).toEqual([])
+  expect(w.files[answeredAt('o/r', 7, 'Keep the old flag?')]).toBeUndefined()
+  expect(w.files[FLAG_CLAIM]).toBeUndefined()
+  w.o.commentFails = {}
+  await flagPicker($)
+  expect(w.comments).toEqual([{ repo: 'o/r', issue: '7', body: MORNING_DECISION }])
 })
 
 // #1771, Dan 2026-10-19: "when entering sleep mode the questions don't actually provide answer

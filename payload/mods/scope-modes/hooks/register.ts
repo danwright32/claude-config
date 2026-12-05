@@ -107,7 +107,10 @@ import {
   othersSaid,
   proposalsIn,
   repoKey,
+  SKIPPED_AT_BEDTIME,
   UNATTRIBUTED,
+  unskipped,
+  withoutQuiet,
   type FiledProposal,
   type NightNeeds,
   type NightQuestion,
@@ -907,7 +910,7 @@ const settleGoals = async ($: EngineInterface, seats: Seat[], repos: Map<string,
 // Which questions, in what order, and what is posted are bedtime.ts's; here they are read, asked,
 // posted and written down.
 
-type Left = { repo: string; issue: number; text: string; options: string[]; why: string }
+type Left = { repo: string; issue: number; text: string; options: string[]; why: string; skippedAt?: number }
 type IssueRound = {
   /** Every issue whose question went unanswered tonight, for sleep-queue.sh to leave out. */
   left: Left[]
@@ -947,11 +950,19 @@ const writeWhole = async ($: EngineInterface, path: string, text: string): Promi
 // The answer posted on one issue as Dan's dated decision, then recorded as answered. Null when it
 // is on the issue; else why not. A record that cannot be kept after the post is said apart, since
 // the decision is on the issue and only a second asking follows.
-const postAnswer = async ($: EngineInterface, dir: string, repo: string, issue: number, text: string, answer: string): Promise<{ posted: true; unkept?: string } | { failed: string }> => {
-  const body = decisionComment(text, answer, etDate(await $.clock.now()))
+const postAnswer = async (
+  $: EngineInterface,
+  dir: string,
+  repo: string,
+  issue: number,
+  text: string,
+  answer: string,
+  morning?: { by: string },
+): Promise<{ posted: true; unkept?: string } | { failed: string }> => {
+  const body = decisionComment(text, answer, etDate(await $.clock.now()), morning ? 'morning' : 'bedtime')
   const r = await ghAnyAccount($, ['issue', 'comment', String(issue), '--repo', repo, '--body', body], notFoundOnGitHub)
   if (!('stdout' in r)) return { failed: ghSaid(r.failures.find(f => !notFoundOnGitHub(f)) ?? (r.failures[0] as GhRun)) }
-  const kept = await writeWhole($, answeredPath(dir, repo, issue, text), `${JSON.stringify({ repo, issue, text, answer, at: await $.clock.now(), comment: r.stdout.trim() })}\n`)
+  const kept = await writeWhole($, answeredPath(dir, repo, issue, text), `${JSON.stringify({ repo, issue, text, answer, at: await $.clock.now(), comment: r.stdout.trim(), ...(morning ? { by: morning.by } : {}) })}\n`)
   return kept ? { posted: true, unkept: kept } : { posted: true }
 }
 
@@ -1120,8 +1131,8 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   // were left as "2 questions left for the morning" with no reason, and nothing could tell which
   // way they went.
   const leftSaid: string[] = []
-  const leave = (q: OpenQuestion, why: string, issues = q.issues) => {
-    left.push(...issues.map(issue => ({ repo: q.repo, issue, text: q.text, options: q.options, why })))
+  const leave = (q: OpenQuestion, why: string, issues = q.issues, skippedAt?: number) => {
+    left.push(...issues.map(issue => ({ repo: q.repo, issue, text: q.text, options: q.options, why, ...(skippedAt !== undefined ? { skippedAt } : {}) })))
     leftSaid.push(`${issues.map(issue => `${q.repo}#${issue}`).join(' and ')}, "${q.text}" (${why})`)
   }
   for (const [i, q] of ordered.entries()) {
@@ -1154,8 +1165,9 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
       leave(q, `the question was dismissed or could not be shown: ${asked.failed}`)
       continue
     }
+    // When he skipped it is kept, so the morning that holds it back can say when (#4377).
     if (asked.answer === SKIP_QUESTION) {
-      leave(q, 'you skipped it')
+      leave(q, SKIPPED_AT_BEDTIME, q.issues, await $.clock.now())
       continue
     }
     if (asked.answer === GO_TO_SLEEP) {
@@ -1187,7 +1199,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   }
   // The questions left are noted for the morning report as the same words, with the same answers to
   // pick (#1771), so they are asked again as they were tonight.
-  for (const l of left) notes.push({ kind: 'question', repo: l.repo, issue: l.issue, text: l.text, options: l.options, why: l.why })
+  for (const l of left) notes.push({ kind: 'question', repo: l.repo, issue: l.issue, text: l.text, options: l.options, why: l.why, ...(l.skippedAt !== undefined ? { skippedAt: l.skippedAt } : {}) })
   let said = ''
   if (answered) said += ` Before bed: ${plural(answered, 'question')} answered and posted on ${andList([...new Set(posted)])}.`
   if (leftSaid.length) said += ` Left for the morning, so tonight the queue skips them: ${leftSaid.join('; ')}.`
@@ -2088,11 +2100,11 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   const banned = held.filter(h => h.banned).map(h => ({ label: h.label, call: h.call }))
   let read: ReturnType<typeof proposalsIn> | { unread: string }
   if (night.unread !== undefined) read = { unread: night.unread }
-  else if (night.generation === null) read = { issues: [], lessons: [], questions: [], bad: 0 }
+  else if (night.generation === null) read = { issues: [], lessons: [], questions: [], skipped: [], bad: 0 }
   else {
     try {
       const path = notesOf((await sleepPaths($)).home, night.generation)
-      read = (await $.fs.exists(path)) ? proposalsIn(await $.fs.read(path)) : { issues: [], lessons: [], questions: [], bad: 0 }
+      read = (await $.fs.exists(path)) ? proposalsIn(await $.fs.read(path)) : { issues: [], lessons: [], questions: [], skipped: [], bad: 0 }
     } catch (err) {
       read = { unread: msg(err) }
     }
@@ -2171,6 +2183,9 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   const asked = await stillOpen($, [...read.questions.filter(q => q.by === self), ...orphans.filter(o => claimed.has(o.key)).map(o => o.q)])
   rememberAsked(asked)
   const questions = asked.map(a => a.q)
+  // What Dan skipped at this night's bedtime is named, never asked, by the session asking the rest
+  // of its questions (#4377): his next /sleep asks it again.
+  const skipped = read.skipped.filter(q => q.by === self || (orphaned(q.by) && claimed.has(repoKey(q.repo))))
   // "Nothing proposed" is said only where nothing was: proposals another session claimed are its to
   // offer, and this session says nothing of them (lessons review).
   const offers = issues.length > 0 || lessons.length > 0 || sorted.filed.length > 0 || sorted.declined.length > 0 || sorted.elsewhere > 0 || (night.offers && ![...keys].some(has))
@@ -2185,6 +2200,7 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
       held: deliveries,
       merges,
       questions,
+      skipped,
       issues,
       lessons,
       bad: read.bad,
@@ -2197,7 +2213,7 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
     }),
     // A needs file that cannot be read starts a turn only where Needs a look would have been handed
     // over; elsewhere it is said in a morning the session has anyway (a worker always has one).
-    anything: night.worker || offers || held.length > 0 || questions.length > 0 || parked.length > 0 || (said.look?.length ?? 0) > 0 || (night.offers && said.needsUnread !== undefined),
+    anything: night.worker || offers || held.length > 0 || questions.length > 0 || skipped.length > 0 || parked.length > 0 || (said.look?.length ?? 0) > 0 || (night.offers && said.needsUnread !== undefined),
   }
 }
 
@@ -2511,20 +2527,63 @@ const rememberAsked = (asked: readonly { q: NightQuestion; repo: string | null }
 }
 
 // Each question Dan answered in a morning picker, kept in the answered folder, so no later morning
-// offers it. One that cannot be kept is logged: it is offered again, never lost.
-const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, result: { result?: unknown }) => {
-  if (!askedByNumber.size) return
+// offers it. One that cannot be kept is logged: it is offered again, never lost. One naming its issue
+// is posted there as his dated decision and checked off, as a bedtime answer is (#4377). What each
+// came to is handed back, for the session's result.
+const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, result: { result?: unknown }): Promise<string[]> => {
+  if (!askedByNumber.size) return []
   const answers = (result.result as { answers?: unknown } | undefined)?.answers
   const found = answeredIn(input.questions, answers, new Set(askedByNumber.keys()))
-  if (!found.length) return
+  if (!found.length) return []
   const dir = (await sleepPaths($)).dir
+  const said: string[] = []
   for (const { n, answer } of found) {
     const a = askedByNumber.get(n)
     if (!a) continue
-    const record = { repo: a.repo, issue: a.q.issue, text: a.q.text, answer, at: await $.clock.now(), by: await $.session.id() }
+    const by = await $.session.id()
+    if (a.repo !== null && a.q.issue !== null) {
+      said.push(...(await postMorningAnswer($, dir, n, a.repo, a.q.issue, a.q, answer, by)))
+      continue
+    }
+    const record = { repo: a.repo, issue: a.q.issue, text: a.q.text, answer, at: await $.clock.now(), by }
     const failed = await writeWhole($, answeredQuestionPath(dir, a.repo, a.q), `${JSON.stringify(record)}\n`)
     if (failed) $.ui.log(`scope-modes: Dan's answer to "${a.q.text}" could not be recorded (${failed}), so a later morning may offer it again`, { to: 'debug' })
   }
+  return said
+}
+
+// A morning answer on its issue (#4377), posted under a claim linked into place first, so of every
+// session that asks the question and is answered exactly one posts it, and never twice: the claim
+// stays once posted, and is taken away only when the post failed, so it can be posted when asked again.
+const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, repo: string, issue: number, q: NightQuestion, answer: string, by: string): Promise<string[]> => {
+  const where = `${repo}#${issue}`
+  const claims = `${dir}/morning-posts`
+  const name = settledKey(repo, q)
+  const failed = (why: string) => {
+    const s = `Your answer on ${where}, "${q.text}" ("${answer}"), could not be posted (${why}), so it is not recorded as answered and is asked again.`
+    $.ui.toast(s)
+    return [s]
+  }
+  const linked = await linkInto($, claims, name, by)
+  if (linked === 'taken') {
+    const holder = await $.fs.read(`${claims}/${name}`).catch(() => '')
+    return [holder === by ? `Dan's answer to ${n} was posted on ${where} already, so it is not posted again.` : `Dan's answer to ${n} is posted on ${where} by another session, which claimed it first, so it is not posted again here.`]
+  }
+  if (linked !== 'linked') return failed(`the claim that keeps two sessions from posting it could not be written: ${linked.error}`)
+  const p = await postAnswer($, dir, repo, issue, q.text, answer, { by })
+  if ('failed' in p) {
+    const rm = await run($, ['rm', '-f', `${claims}/${name}`])
+    return failed(rm.exitCode === 0 ? p.failed : `${p.failed}; its claim could not be taken away either (${rm.stderr.trim() || `rm exited ${rm.exitCode}`}), so it is not posted when asked again until ${claims}/${name} is removed`)
+  }
+  const off = await checkOff($, repo, issue, q.text, answer)
+  const out = [`Dan's answer to ${n} ("${answer}") is posted on ${where} as his dated decision${off ? '' : ' and checked off in its Open questions'} by sleep mode: never post it again, and never pass it to another session.`]
+  if (off) {
+    const s = `Your answer on ${where} is posted, but it could not be checked off in its Open questions (${off}), so the issue still shows it open.`
+    $.ui.toast(s)
+    out.push(s)
+  }
+  if (p.unkept) out.push(`Your answer on ${where} is posted, but the record that it was could not be kept (${p.unkept}), so a later morning may offer it again; it is not posted a second time.`)
+  return out
 }
 
 // When the night a generation names began (its leading time), or null for one named by no time.
@@ -2606,9 +2665,16 @@ const offerBacklog = async ($: EngineInterface, reading: SleepReading) => {
   } catch (err) {
     $.ui.log(`scope-modes: which sessions are open could not be read (${msg(err)}), so earlier nights' questions are left to them`, { to: 'debug' })
   }
-  for (const name of ls.stdout.split('\n').map(s => s.trim()).filter(s => s.endsWith('.jsonl'))) {
+  const nights = ls.stdout.split('\n').map(s => s.trim()).filter(s => s.endsWith('.jsonl'))
+  const startOf = (name: string) => Number(/^(\d+)-/.exec(name.slice(0, -'.jsonl'.length))?.[1])
+  // The latest /sleep's night (#4377): a question Dan skipped at its bedtime waits for his next
+  // /sleep, so it is offered from no night; one skipped at an earlier bedtime has had its /sleep since.
+  const latest = Math.max(-Infinity, ...nights.map(startOf).filter(Number.isFinite))
+  const quiet: NightQuestion[] = []
+  const quietMine: NightQuestion[] = []
+  for (const name of nights) {
     const generation = name.slice(0, -'.jsonl'.length)
-    const at = Number(/^(\d+)-/.exec(generation)?.[1])
+    const at = startOf(name)
     if (!Number.isFinite(at) || now - at > BACKLOG_MS) continue
     let notes: string
     try {
@@ -2626,10 +2692,12 @@ const offerBacklog = async ($: EngineInterface, reading: SleepReading) => {
     }
     const mineHere = read.issues.filter(i => repoKey(i.repo) === mine)
     const asksHere: NightQuestion[] = []
-    for (const q of read.questions) {
+    if (at === latest) quiet.push(...read.skipped)
+    for (const q of [...read.questions, ...(at === latest ? [] : read.skipped.map(unskipped))]) {
       if (!(q.by === null || (open !== null && !open.has(q.by)))) continue
       if (repoKey(q.repo ?? (q.cwd ? await folderRepo($, q.cwd) : null)) === mine) asksHere.push(q)
     }
+    if (at === latest) for (const q of read.skipped) if ((q.by === null || (open !== null && !open.has(q.by))) && repoKey(q.repo) === mine) quietMine.push(q)
     if ((mineHere.length || asksHere.length) && (await claimOffer($, generation, mine, true))) {
       claimedIssues.push(...mineHere)
       questions.push(...asksHere)
@@ -2642,7 +2710,7 @@ const offerBacklog = async ($: EngineInterface, reading: SleepReading) => {
   const issues = sorted.offer
   // The questions still open, each once across the nights (#3018: on 2026-11-15 four were offered
   // here, two a note that asked nothing written twice, two answered the morning after).
-  const asked = await stillOpen($, questions)
+  const asked = await stillOpen($, withoutQuiet(questions, quiet))
   rememberAsked(asked)
   const stillAsked = asked.map(a => a.q)
   if (!issues.length && !stillAsked.length && !sorted.filed.length && !sorted.declined.length) return
@@ -2658,6 +2726,7 @@ const offerBacklog = async ($: EngineInterface, reading: SleepReading) => {
         issues,
         lessons: [],
         questions: stillAsked,
+        ...(quietMine.length ? { skipped: quietMine } : {}),
         lead,
         forRepo: mine,
         ...(sorted.filed.length ? { filed: sorted.filed } : {}),
@@ -6262,12 +6331,13 @@ export const register: Register = on => {
       let picked: string[] = []
       if (tool === 'AskUserQuestion' && !r.deny && pickerAnswered(r) === true) {
         await noteDeclined($, input, r)
-        // And each overnight question he answered (3.n) is recorded answered (#3018).
-        await noteAnswered($, input, r)
+        // And each overnight question he answered (3.n) is recorded answered (#3018), and posted on
+        // its issue (#4377), which the session is told with this result, below.
+        const answeredSaid = await noteAnswered($, input, r)
         // And his pick to close a PR unmerged, in a picker naming it, is his decision that it stays
         // closed (#3779). What his answer recorded, withdrew or could not record is said at once: to
         // him in the transcript, and to the session with this result, below.
-        picked = notedSaid(await notePicked(pickedIo($), input, r))
+        picked = [...answeredSaid, ...notedSaid(await notePicked(pickedIo($), input, r))]
         for (const line of picked) $.ui.log(line)
       }
       if (mayBranch && !r.deny) await noteBranches($, raw, input.agentId)
