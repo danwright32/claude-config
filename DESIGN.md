@@ -4429,6 +4429,57 @@ for the review by picker, 2026-11-25: "Yes, attack it first"). The choices are t
 `hooks/test-announce-answer-note.sh`, the #3666, #3669 and #3846 sections of `hooks/test-changelog-tag.sh`
 and `skills/milestone/test-create-milestone.sh` hold it.
 
+## Credit to Claude on a commit is refused in CI, the one place every pull request passes (#4173)
+
+Measured on 2026-12-02 for the issue: the `attribution` setting in a Mac's `settings.json` is the
+only thing that keeps credit to Claude off commits and pull requests, no hook checks it, and a
+cloud thread loads nothing from a Mac. Four pull requests from cloud sessions had already merged
+in two work repositories with a co-author line naming Claude on main. The README says what the
+check does. These are the choices behind it. None of them is Dan's: the two open questions on the
+issue were answered by the orchestrating session on the night of 2026-12-02 while he slept, and
+the rest by the builder, and all of them are his to change.
+
+- **A check in CI as well as a written rule.** A written rule holds only where a session reads it,
+  and a hook only where it is installed. CI is the one place a pull request passes through
+  whatever made its commits.
+- **A step of the `deal` job, not a job of its own.** A new job is a runner slot and a billed
+  minute on every run (L310), and the `deal` job already runs in full on every pull request run.
+  The parts and the fan in could not hold it: they skip their work when the tree already passed
+  (#2690), and two pull requests with one tree can carry different commits. It is the job's last
+  step, so the history it fetches is in no other step's way.
+- **The commits are read with git, from the merge commit's own two parents.** GitHub's merge of
+  the pull request has the base as its first parent and the head as its second, so what lies
+  between them is exactly what the pull request adds, whatever the event's payload says the base
+  was. The checkout is one commit deep, so the step fetches the two parents' commits without
+  files. Measured on 2026-12-03 against GitHub from a one commit deep folder: the fetch brought
+  4.2 MB, the base's history counted the same 3,621 commits as a full clone, and the range held
+  the 9 commits GitHub lists for pull request #3699. The pull request API was not used: it lists
+  at most 250 commits of a pull request.
+- **The author and the committer are read as well as the message.** A squash writes the author of
+  each commit onto main as a co-author, so a commit made under Claude's name puts the line on main
+  with no such line in any message.
+- **What "names Claude" means.** The maker's name anywhere, or Claude's name anywhere except at
+  the start of this repository's own name. The sync commits as `claude-config-sync`, which begins
+  with the same letters: 1,620 of the 3,621 commits on main carry it as their author and one
+  carries it in a co-author line GitHub wrote. Run over the 3,620 commits on main on 2026-12-03, the check named
+  none. That exclusion is part of the definition and is the builder's, so it is the first thing to
+  look at if a credit ever gets through.
+- **Prose passes.** A co-author line counts only as a line of its own, and the harness's sentence
+  only at the start of a line, so a commit that describes this rule does not fail it.
+- **Fixing it means new commits.** The credit is in a commit, so the commit has to leave the pull
+  request, and a session here never rewrites a pushed commit. The failure says to start a new
+  branch and a new pull request.
+
+What it leaves out, each on purpose and each open: a pull request's description, which nothing
+here reads (the run's own copy of it is the one made when the run was triggered, so an edit that
+took the credit out could not turn a rerun green); a push straight to main, which the sync makes from a Mac where the setting applies; a merge made without
+waiting for checks, since main has no ruleset and no protection (read on 2026-12-03), so the red
+check stops `merge-when-ready.sh` and a person who looks, and not a cloud thread that merges its
+own pull request; and every other repository. Whether a cloud thread honors an `attribution`
+setting committed in a repository's own `.claude/settings.json` is not measured.
+
+`tools/test-ci-commit-credit.sh` and the #4173 section of `tests/test-ci-workflow.sh` hold it.
+
 ## Things known to be wrong and left that way
 
 Markers are keyed on hostname, which is a mutable string. Renaming or reinstalling a Mac abandons
