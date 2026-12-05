@@ -703,6 +703,11 @@
           },
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/bigger-is-better-nudge.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/design-score-reopen.sh",
             "timeout": 5
           },

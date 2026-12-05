@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { RESET_TOLERANCE_MS, accountKey, combine, isWorthWriting, macFiles, merge, mergeNicknames, moved, nicknameRefusal, parseMacFile, parseNicknames, serialize, serializeNicknames, withAccount, withName, withSighting } from '../hooks/store.ts'
+import { RESET_TOLERANCE_MS, accountKey, combine, hiddenPath, isWorthWriting, macFiles, merge, mergeNicknames, moved, nicknameRefusal, nicknamesPath, parseHidden, parseMacFile, parseNicknames, serialize, serializeNicknames, withAccount, withName, withSighting } from '../hooks/store.ts'
 import type { Account, Reading } from '../hooks/room.ts'
 import type { MacFile } from '../hooks/store.ts'
 
@@ -420,4 +420,28 @@ test('adding an account to a set of accounts copies it, so a set read and kept e
   expect([...kept.keys()]).toEqual(['a'])
   // One already there is kept as it is, reading and all.
   expect(withAccount(kept, { ...a, email: 'other@x.com' }).get('a')).toBe(a)
+})
+
+// Accounts hidden on this Mac (#4052)
+
+test("the hidden accounts file is this Mac's own: in its state folder, never in the mods tree the sync carries (R63)", () => {
+  expect(hiddenPath('HOME')).toBe('HOME/.claude/state/account-room/hidden-accounts.json')
+  const mods = nicknamesPath('HOME').slice(0, nicknamesPath('HOME').lastIndexOf('/') + 1)
+  expect(mods).toBe('HOME/.claude/mods/')
+  expect(hiddenPath('HOME').startsWith(mods)).toBe(false)
+})
+
+test('the hidden accounts file reads as the set of keys it lists, and an empty list hides nothing', () => {
+  expect(parseHidden('{"v":1,"hidden":["0a1b2c3d4e5f6071","f16e53befe6fbe12"]}\n')).toEqual(new Set(['0a1b2c3d4e5f6071', 'f16e53befe6fbe12']))
+  expect(parseHidden('{"v":1,"hidden":[]}')).toEqual(new Set())
+})
+
+test('a hidden accounts file that cannot be read is refused with why, never read as nothing hidden (L215)', () => {
+  expect(parseHidden('{"v":1,"hidden":["0a1b')).toMatch(/^not readable JSON/)
+  expect(parseHidden('[]')).toBe('not a hidden accounts file')
+  expect(parseHidden('{"hidden":[]}')).toBe('not a hidden accounts file')
+  expect(parseHidden('{"v":1}')).toBe('not a hidden accounts file')
+  expect(parseHidden('{"v":1,"hidden":{"0a1b2c3d4e5f6071":true}}')).toBe('not a hidden accounts file')
+  expect(parseHidden('{"v":1,"hidden":["0a1b2c3d4e5f6071",7]}')).toBe('its list holds something that is not an account')
+  expect(parseHidden('{"v":2,"hidden":[]}')).toBe('written by version 2 of the app, which this mod cannot read')
 })

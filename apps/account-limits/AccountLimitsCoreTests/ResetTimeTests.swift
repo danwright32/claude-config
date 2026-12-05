@@ -132,7 +132,7 @@ private func resets(_ model: ListModel) -> [String: RowReset] {
     let file = BoardFile(
       v: 1, builtAt: At.now, lastGoodReadAt: At.now, inUse: rows.first(where: \.inUse)?.key, problems: [],
       entries: [Board(at: At.now, notUpdating: false, rows: rows, resetOrder: order)])
-    return listModel(reduce(AppState(), .boardRead(.board(file))), now: now, zone: At.zone)
+    return listModel(reduce(AppState(), .boardRead(.board(file))), now: now, zone: At.zone, hidden: [])
   }
 
   @Test func theRowTheBoardNamesCarriesTheTimeUnderTheGaugeOfTheLimitItNames() {
@@ -232,7 +232,7 @@ private func resets(_ model: ListModel) -> [String: RowReset] {
   let utc = TimeZone(identifier: "UTC")!
 
   func list(_ file: BoardFile, at now: Int64) -> ListModel {
-    listModel(reduce(AppState(), .boardRead(.board(file))), now: now, zone: utc)
+    listModel(reduce(AppState(), .boardRead(.board(file))), now: now, zone: utc, hidden: [])
   }
 
   // Three accounts at a limit, the one in use among them: one time, for the account back soonest,

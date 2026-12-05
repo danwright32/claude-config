@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { asksQuiet, issuesNamedIn, refusal, unreadRefusal, writtenOnIssue } from '../hooks/pickers.ts'
+import { asksQuiet, heldToReadable, issuesNamedIn, owedLeftOff, ownRepoIssues, refusal, unreadRefusal, writtenOnIssue } from '../hooks/pickers.ts'
 
 const RETENTION = {
   question: "How long should the registry keep a closed session's record?",
@@ -63,6 +63,44 @@ describe('unreadRefusal', () => {
   })
 })
 
+// #4375: a question the bigger is better guard owes Dan is recorded by the guard alone, so it is
+// written onto no issue, and is still held to words he could read whole where it names one.
+describe('a question the bigger is better guard owes', () => {
+  const OWED = 'bigger-is-better-owed:q1'
+  test('is written onto no issue, whatever it names', () => {
+    expect(writtenOnIssue('Switch it back for issue #12?', OWED)).toBe(false)
+    expect(writtenOnIssue('Switch it back for o/r#7?', OWED)).toBe(false)
+    // The same words under a source that only looks like it are any other picker.
+    expect(writtenOnIssue('Switch it back for issue #12?', 'bigger-is-better-owed')).toBe(true)
+    expect(writtenOnIssue('Switch it back for issue #12?', 'xbigger-is-better-owed:q1')).toBe(true)
+  })
+  test('is held to words Dan could read whole where it names an issue, as every picker written onto one is', () => {
+    expect(heldToReadable('Switch it back for issue #12?', OWED)).toBe(true)
+    expect(heldToReadable('Switch it back?', OWED)).toBe(false)
+    expect(heldToReadable('', OWED)).toBe(false)
+    expect(heldToReadable('Keep the old flag for issue #12?', undefined)).toBe(true)
+    expect(heldToReadable('Keep the old flag?', undefined)).toBe(false)
+    expect(heldToReadable('Settled for issue #12?', 'design-round-guard:abc')).toBe(false)
+    expect(heldToReadable('Skip design rounds for issue #12?', undefined)).toBe(false)
+  })
+  test('is said to be left off each issue it names, in one line for Dan and the session', () => {
+    expect(owedLeftOff(['o/r#7', 'issue #12'])).toBe(
+      "Picker manners did not add this question to o/r#7's, issue #12's Open questions: a question the bigger is better guard asks is recorded by the guard alone, and nothing of it is written onto an issue.",
+    )
+  })
+  test('is refused, where he could not read it whole, in words that claim no write onto an issue', () => {
+    const tall = 'it takes 30 rows in a window 76 columns wide, and text is asked only up to 20 rows'
+    const said = unreadRefusal({ what: 'The question', fault: tall }, 'Switch it back for issue #12?', OWED)
+    expect(said.startsWith(`The question would not reach Dan as written: ${tall}.`)).toBe(true)
+    expect(said).not.toContain('is written onto')
+    expect(said).toContain('so nothing was asked and nothing is recorded')
+    expect(said).toContain("only the guard's own wording is asked")
+    // Any other picker is told what was told before.
+    expect(unreadRefusal({ what: 'The question', fault: tall }, 'Keep the flag for issue #12?', 'next-issue')).toBe(unreadRefusal({ what: 'The question', fault: tall }, 'Keep the flag for issue #12?'))
+    expect(unreadRefusal({ what: 'The question', fault: tall }, 'Keep the flag for issue #12?')).toContain("is written onto issue #12's Open questions as settled by him")
+  })
+})
+
 describe('asksQuiet', () => {
   test('"no next issue" and "just give me the list" turn next issue pickers off', () => {
     expect(asksQuiet('No next issue please')).toBe(true)
@@ -72,5 +110,24 @@ describe('asksQuiet', () => {
   test('ordinary messages do not', () => {
     expect(asksQuiet('give me the next issue')).toBe(false)
     expect(asksQuiet('list the files')).toBe(false)
+  })
+})
+
+// #4178: the bigger is better guard's picker goes onto an issue only in the session's own repository.
+describe('ownRepoIssues', () => {
+  test("an issue named in the session's own repository is written, by owner/name#N in any case and by issue #N", () => {
+    expect(ownRepoIssues('For o/r#7 and issue #8, which version?', 'o/r')).toEqual({ write: [{ repo: 'o/r', issue: 7 }, { repo: 'o/r', issue: 8 }], left: [] })
+    expect(ownRepoIssues('For O/R#7, which version?', 'o/r')).toEqual({ write: [{ repo: 'O/R', issue: 7 }], left: [] })
+  })
+  test('an issue named in any other repository is left, and said as it was written', () => {
+    expect(ownRepoIssues('For x/y#9 and o/r#7, which version?', 'o/r')).toEqual({ write: [{ repo: 'o/r', issue: 7 }], left: ['x/y#9'] })
+    expect(ownRepoIssues('For o/rr#7 and oo/r#7, which version?', 'o/r')).toEqual({ write: [], left: ['o/rr#7', 'oo/r#7'] })
+  })
+  test("with the session's repository not known every issue named is left, the session's own way of naming one included", () => {
+    expect(ownRepoIssues('For o/r#7 and issue #8, which version?', null)).toEqual({ write: [], left: ['o/r#7', 'issue #8'] })
+  })
+  test('a question naming no issue writes and leaves nothing', () => {
+    expect(ownRepoIssues('Which version of this job?', 'o/r')).toEqual({ write: [], left: [] })
+    expect(ownRepoIssues('Merge PR #31?', null)).toEqual({ write: [], left: [] })
   })
 })

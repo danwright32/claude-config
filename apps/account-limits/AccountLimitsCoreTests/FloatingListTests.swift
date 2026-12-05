@@ -1,46 +1,59 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import AccountLimitsCore
 
-// The list as a window that stays open: what the app asks of macOS for it, where it opens, what it
-// remembers, and what the menu bar item is asked to show meanwhile. A test here can prove what the
-// app asks for and never what macOS then draws, so no window is ever shown: the real panel is only
-// read, and everything that would show one goes through the two stand ins below.
+// The list as a window that stays open: what the app asks of macOS for it, where it opens, how a
+// press and a move drag it, and what it remembers. A test here can prove what the app asks for and
+// never what macOS then draws, so no window is ever shown: the real panel is only read and handed
+// mouse events directly, and everything that would show one goes through the two stand ins below.
+// The menu bar item's own picture, which the app draws itself, is read in MenuBarItemTests.
 
 /// Stands in for the list's window and keeps what the driver asked of it.
 @MainActor
 final class FakeList: ListWindowSurface {
   var isShown = false
+  /// What another window or another desktop hides of the list while it is shown. Showing the list
+  /// puts it in front, wholly in view.
+  var outOfSight: ListSight?
+  var sight: ListSight { isShown ? outOfSight ?? .whollyInView : .notShowing }
   var topLeft = CGPoint(x: -1, y: -1)
   var size = CGSize(width: 470, height: 300)
   private(set) var look: ListWindowLook?
   private(set) var asked: [String] = []
+  var onDragged: (() -> Void)?
+  var onDragEnded: (() -> Void)?
+  var onInteracted: (() -> Void)?
+
+  /// The person's drag moved the list to here, as the list's window reports it.
+  func drag(to topLeft: CGPoint) {
+    self.topLeft = topLeft
+    onDragged?()
+  }
+
+  /// The drag was let go.
+  func letGo() { onDragEnded?() }
 
   func apply(_ look: ListWindowLook) { self.look = look }
   func fit() { asked.append("fit") }
   func move(topLeft: CGPoint) { self.topLeft = topLeft; asked.append("move") }
-  func show() { isShown = true; asked.append("show") }
+  func show() { isShown = true; outOfSight = nil; asked.append("show") }
   func hide() { isShown = false; asked.append("hide") }
   func forget() { asked = [] }
 }
 
-/// Stands in for the menu bar item as macOS 27.2 was measured to treat it: a press shows the
-/// pressed look by itself and clears it once the press's action returns, whatever the action asked.
+/// Stands in for the menu bar item's button and keeps the picture the app's painter gave it. No
+/// menu bar item is ever made.
 @MainActor
-final class FakeItem: MenuBarItemSurface {
-  private(set) var looksPressed = false
+final class FakeButton: MenuBarButtonSurface {
+  var image: NSImage? { didSet { handed += 1 } }
+  /// How many times it was handed a picture.
+  private(set) var handed = 0
+  /// What a screen reader would say of it.
+  private(set) var spoken: String?
 
-  func setPressed(_ pressed: Bool) { looksPressed = pressed }
-
-  func press(_ action: () -> Void) {
-    looksPressed = true
-    action()
-    looksPressed = false
-  }
-
-  /// macOS dropping the look for a reason of its own.
-  func drop() { looksPressed = false }
+  func setAccessibilityLabel(_ accessibilityLabel: String?) { spoken = accessibilityLabel }
 }
 
 @MainActor
@@ -49,14 +62,22 @@ final class Rig {
   static let path = paths.listWindow
   static let laptop = ScreenArrangement([.init(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 0, width: 1440, height: 875))])
   static let withMonitor = ScreenArrangement(laptop.screens + [.init(frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visible: CGRect(x: 1440, y: 0, width: 1920, height: 1055))])
+  /// The gauges of the design's ordinary day: the first is full, so its tone can be read.
+  static let fractions = [1, 0.17, 0.3]
 
   let list = FakeList()
-  let item = FakeItem()
+  let button = FakeButton()
+  /// The app's own painter, drawing on the stand in button.
+  let item: MenuBarItemPainter
   let files = FakeFiles()
   var screens = Rig.laptop
   var mouseDown = false
   var said: [String] = []
-  private var turns: [@MainActor () -> Void] = []
+
+  init() {
+    item = MenuBarItemPainter(button: button)
+    item.show(fractions: Self.fractions)
+  }
 
   /// The driver as the app makes it at launch, from what this Mac's file holds.
   func launch() -> ListWindowDriver {
@@ -67,7 +88,6 @@ final class Rig {
       world: .init(
         screens: { self.screens },
         mouseIsDown: { self.mouseDown },
-        nextTurn: { self.turns.append($0) },
         save: { try loaded.save($0) },
         report: { self.said.append($0) }))
     driver.sync()
@@ -82,17 +102,54 @@ final class Rig {
     return (next, next.launch())
   }
 
-  /// Runs what was put off to the next turn of the main loop.
-  func nextTurn() {
-    let due = turns
-    turns = []
-    due.forEach { $0() }
+  /// A press on the menu bar item.
+  func pressItem(_ driver: ListWindowDriver) {
+    driver.itemPressed()
   }
 
-  /// A press on the menu bar item, as macOS delivers it.
-  func pressItem(_ driver: ListWindowDriver) {
-    item.press { driver.itemPressed() }
-    nextTurn()
+  /// A whole drag of the list: the mouse goes down, the list is moved, and the mouse is let go.
+  func drag(to topLeft: CGPoint) {
+    mouseDown = true
+    list.drag(to: topLeft)
+    mouseDown = false
+    list.letGo()
+  }
+}
+
+/// A mouse held down on the list's window, as macOS reports it: where it is on the screen, and each
+/// event's place measured in the window from where the window then is. Every event is handed
+/// straight to the window, which is never shown: nothing is posted to the system.
+@MainActor
+final class Hand {
+  let panel: FloatingListPanel
+  private(set) var onScreen = CGPoint.zero
+
+  init(on panel: FloatingListPanel) {
+    self.panel = panel
+    panel.mouseOnScreen = { [unowned self] in self.onScreen }
+  }
+
+  /// Presses at a point measured from the window's top left corner.
+  func press(at point: CGPoint) throws {
+    onScreen = CGPoint(x: panel.frame.minX + point.x, y: panel.frame.maxY - point.y)
+    try send(.leftMouseDown)
+  }
+
+  /// Moves the held mouse across the screen, where y grows upward.
+  func move(by step: CGVector) throws {
+    onScreen = CGPoint(x: onScreen.x + step.dx, y: onScreen.y + step.dy)
+    try send(.leftMouseDragged)
+  }
+
+  func letGo() throws {
+    try send(.leftMouseUp)
+  }
+
+  private func send(_ type: NSEvent.EventType) throws {
+    let inWindow = CGPoint(x: onScreen.x - panel.frame.minX, y: onScreen.y - panel.frame.minY)
+    panel.sendEvent(try #require(NSEvent.mouseEvent(
+      with: type, location: inWindow, modifierFlags: [], timestamp: 0,
+      windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
   }
 }
 
@@ -224,8 +281,8 @@ final class Rig {
       for pinned in [true, false] {
         let state = ListWindowState(open: open, pinned: pinned, places: [:])
         for event in others { #expect(reduce(state, event).open == open, "\(event) with the list \(open ? "open" : "closed")") }
-        #expect(reduce(state, .itemPressed).open == !open)
-        #expect(reduce(state, .itemPressed).pinned == pinned)
+        #expect(reduce(state, .itemPressed(open ? .whollyInView : .notShowing)).open == !open)
+        for sight in ListSight.allCases { #expect(reduce(state, .itemPressed(sight)).pinned == pinned, "\(sight)") }
       }
     }
   }
@@ -251,7 +308,6 @@ final class Rig {
     #expect(!panel.canBecomeMain)
     #expect(panel.styleMask.contains(.nonactivatingPanel))
     #expect(!panel.ignoresMouseEvents)
-    #expect(panel.isMovableByWindowBackground)
     #expect(!ListWindowLook.takesKeyboard)
     let wiring = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("AccountLimits/AccountLimitsApp.swift")
     let source = try String(contentsOf: wiring, encoding: .utf8)
@@ -361,6 +417,296 @@ final class Rig {
     #expect(PinLook.name == "Keep on top")
   }
 
+  // MARK: R44, D31: a press and a move on the list drag it
+
+  /// The list's real window over the real list, made as the app makes it and never shown.
+  private func listWindow() throws -> FloatingListPanel {
+    let model = try DesignFixture.load().listModel(windowFramesScenario)
+    let panel = FloatingListPanel()
+    let host = NSHostingController(rootView: ThemedFullListView(model: model, pinned: true, onPin: {}, onSettings: {}))
+    host.sizingOptions = [.preferredContentSize]
+    panel.contentViewController = host
+    panel.hasSettingsButton = true
+    panel.fit()
+    panel.move(topLeft: CGPoint(x: 300, y: 700))
+    return panel
+  }
+
+  /// A part of the list a drag can start on, as a point from the list's top left corner.
+  enum Grip: String, CaseIterable, Sendable {
+    case headingLine, aRowsName, aRowsGauge
+
+    var point: CGPoint {
+      let firstRow = ListMetrics.firstLine(columnLabels: true) + ListMetrics.rowHeight(carriesReset: false) / 2
+      switch self {
+      case .headingLine: return CGPoint(x: 100, y: ListMetrics.topInset + ListMetrics.headingLine / 2)
+      case .aRowsName: return CGPoint(x: 60, y: firstRow)
+      case .aRowsGauge: return CGPoint(x: 300, y: firstRow)
+      }
+    }
+  }
+
+  @Test(arguments: Grip.allCases)
+  func aPressAndAMoveOnTheHeadingLineOrOnARowMoveTheList(grip: Grip) throws {
+    let panel = try listWindow()
+    let hand = Hand(on: panel)
+    var moves = 0, ends = 0
+    panel.onDragged = { moves += 1 }
+    panel.onDragEnded = { ends += 1 }
+    let start = panel.topLeft
+    #expect(panel.size.width == ListMetrics.width && panel.size.height > 200, "the list was not laid out: \(panel.size)")
+    #expect(panel.control(at: CGPoint(x: grip.point.x, y: panel.size.height - grip.point.y)) == nil)
+
+    try hand.press(at: grip.point)
+    #expect(panel.topLeft == start, "a press alone moved the list")
+    try hand.move(by: CGVector(dx: 40, dy: -30))
+    #expect(panel.topLeft == CGPoint(x: start.x + 40, y: start.y - 30), "a press and a move on \(grip.rawValue) left the list at \(panel.topLeft)")
+    try hand.move(by: CGVector(dx: -55, dy: 12))
+    #expect(panel.topLeft == CGPoint(x: start.x - 15, y: start.y - 18))
+    #expect(moves == 2, "the list reported \(moves) moves of its drag")
+    try hand.letGo()
+    #expect(panel.topLeft == CGPoint(x: start.x - 15, y: start.y - 18), "letting go moved the list")
+    #expect(ends == 1, "the list reported the end of its drag \(ends) times")
+    #expect(!panel.isVisible)
+  }
+
+  // The app moves the list itself, so macOS is not also asked to move it by its background.
+  @Test func onlyTheAppMovesTheListAndAPressLetGoWithNoMoveLeavesItWhereItIs() throws {
+    let panel = try listWindow()
+    let hand = Hand(on: panel)
+    var moves = 0
+    panel.onDragged = { moves += 1 }
+    let start = panel.topLeft
+    #expect(!panel.isMovableByWindowBackground)
+
+    try hand.press(at: Grip.headingLine.point)
+    try hand.letGo()
+    #expect(panel.topLeft == start)
+    #expect(moves == 0)
+    // With no press held, a move of the mouse is nobody dragging.
+    try hand.move(by: CGVector(dx: 25, dy: 25))
+    #expect(panel.topLeft == start, "the list followed a mouse that was not pressed on it")
+    #expect(moves == 0)
+  }
+
+  // The list grows and shrinks from its lower edge as rows come and go, and its place is its top
+  // left corner, so that corner is what follows the mouse.
+  @Test func aListThatGrowsWhileItIsDraggedKeepsItsTopLeftCornerWithTheMouse() throws {
+    let panel = try listWindow()
+    let hand = Hand(on: panel)
+    let start = panel.topLeft
+    try hand.press(at: Grip.headingLine.point)
+    try hand.move(by: CGVector(dx: 10, dy: -10))
+    var taller = panel.frame
+    taller.size.height += 36
+    panel.setFrame(taller, display: false)
+    #expect(panel.topLeft == CGPoint(x: start.x + 10, y: start.y - 10 + 36), "the list did not grow from its lower edge")
+    try hand.move(by: CGVector(dx: 5, dy: -5))
+    #expect(panel.topLeft == CGPoint(x: start.x + 15, y: start.y - 15))
+    try hand.letGo()
+  }
+
+  @Test(arguments: [FloatingListPanel.Control.pin, .settings])
+  func aPressOnThePinOrTheSettingsButtonNeverDragsTheListAndStillWorksIt(control: FloatingListPanel.Control) throws {
+    let panel = try listWindow()
+    let hand = Hand(on: panel)
+    var worked: [FloatingListPanel.Control] = [], moves = 0
+    panel.onPin = { worked.append(.pin) }
+    panel.onSettings = { worked.append(.settings) }
+    panel.onDragged = { moves += 1 }
+    let start = panel.topLeft
+    let box = control == .pin ? PinLook.frame(listWidth: panel.size.width) : SettingsButtonLook.frame(list: panel.size)
+    let on = CGPoint(x: box.midX, y: box.midY)
+    #expect(panel.control(at: CGPoint(x: on.x, y: panel.size.height - on.y)) == control)
+
+    try hand.press(at: on)
+    try hand.move(by: CGVector(dx: -120, dy: -60))
+    try hand.letGo()
+    #expect(panel.topLeft == start, "a press on the \(control) dragged the list")
+    #expect(moves == 0)
+    #expect(worked.isEmpty, "a press let go off the \(control) worked it")
+
+    try hand.press(at: on)
+    try hand.letGo()
+    #expect(worked == [control])
+    #expect(panel.topLeft == start)
+    #expect(!panel.isVisible)
+  }
+
+  // MARK: R71: a press closes the list only when all of it can be seen
+
+  @Test func aPressWhileTheOpenListIsCoveredByAnotherAppsWindowBringsItForwardInsteadOfClosingIt() {
+    let rig = Rig()
+    let driver = rig.launch()
+    #expect(rig.list.isShown && driver.state.open)
+    driver.pinPressed()
+    #expect(!driver.state.pinned)
+    // The list is open and ordered in, and another app's window now covers it.
+    rig.list.outOfSight = .whollyCovered
+    rig.list.forget()
+    rig.pressItem(driver)
+    #expect(rig.list.isShown, "a press on the item closed a list the person could not see")
+    #expect(driver.state.open, "a press on the item recorded a covered list as closed")
+    #expect(rig.list.asked.last == "show", "the covered list was not put in front: \(rig.list.asked)")
+    #expect(rig.list.sight == .whollyInView)
+    #expect(rig.item.looksPressed, "the list is open, so the item looks pressed")
+  }
+
+  @Test func aPressClosesTheListOnlyWhenAllOfItCanBeSeenAndOtherwisePutsItInFront() {
+    for pinned in [true, false] {
+      for sight in ListSight.allCases {
+        let rig = Rig()
+        let driver = rig.launch()
+        if !pinned { driver.pinPressed() }
+        if sight == .notShowing { rig.pressItem(driver) } else if sight != .whollyInView { rig.list.outOfSight = sight }
+        #expect(rig.list.sight == sight, "the stand in was not put in \(sight)")
+        rig.list.forget()
+        rig.pressItem(driver)
+        let what = "\(sight), pin \(pinned ? "on" : "off")"
+        #expect(driver.state.pinned == pinned, "\(what)")
+        if sight == .whollyInView {
+          #expect(!driver.state.open, "\(what): a list wholly in view was not closed")
+          #expect(rig.list.asked == ["hide"], "\(what): \(rig.list.asked)")
+          #expect(!rig.item.looksPressed, "\(what)")
+        } else {
+          #expect(driver.state.open, "\(what): the press left the list closed")
+          #expect(rig.list.sight == .whollyInView, "\(what): the list was not put in front")
+          #expect(rig.list.asked.last == "show", "\(what): \(rig.list.asked)")
+          #expect(rig.item.looksPressed, "\(what): the list is open, so the item looks pressed")
+          // Now all of it can be seen, so the next press closes it and the one after opens it.
+          rig.pressItem(driver)
+          #expect(!driver.state.open && !rig.list.isShown, "\(what): the next press did not close it")
+          rig.pressItem(driver)
+          #expect(driver.state.open && rig.list.sight == .whollyInView, "\(what): the press after did not open it")
+        }
+      }
+    }
+  }
+
+  @Test func aPressLeavesTheListOpenUnlessItWasOpenAndWhollyInView() {
+    for open in [true, false] {
+      for pinned in [true, false] {
+        for sight in ListSight.allCases {
+          let after = reduce(ListWindowState(open: open, pinned: pinned, places: [:]), .itemPressed(sight))
+          #expect(after.open == !(open && sight == .whollyInView), "\(open ? "open" : "closed"), pin \(pinned ? "on" : "off"), \(sight)")
+        }
+      }
+    }
+  }
+
+  @Test func aPressOnAListOnAnotherDesktopOrdersItInAgainAndACoveredOneOnlyComesToTheFront() {
+    let asked: [ListSight: [String]] = [
+      .onAnotherDesktop: ["hide", "show"], .partlyCovered: ["show"], .whollyCovered: ["show"],
+    ]
+    for (sight, expected) in asked {
+      let rig = Rig()
+      let driver = rig.launch()
+      driver.pinPressed()
+      rig.list.outOfSight = sight
+      rig.list.forget()
+      rig.pressItem(driver)
+      #expect(rig.list.asked == expected, "\(sight): \(rig.list.asked)")
+      #expect(driver.state.open && rig.list.sight == .whollyInView, "\(sight)")
+      #expect(rig.item.looksPressed, "\(sight)")
+    }
+  }
+
+  @Test func whatAPressAsksOfTheWindowIsAFunctionOfWhatCouldBeSeen() {
+    for open in [true, false] {
+      for sight in ListSight.allCases {
+        let expected: ListWindowMove =
+          switch sight {
+          case .notShowing: .none
+          case .whollyInView: open ? .none : .toFront
+          case .partlyCovered, .whollyCovered: .toFront
+          case .onAnotherDesktop: .ontoThisDesktop
+          }
+        #expect(itemPressMove(listOpen: open, sight: sight) == expected, "\(open ? "open" : "closed"), \(sight)")
+      }
+    }
+  }
+
+  @Test func aPressOnAListThatMacOSHidWhileItWasOpenShowsIt() {
+    let rig = Rig()
+    let driver = rig.launch()
+    rig.list.isShown = false
+    rig.pressItem(driver)
+    #expect(driver.state.open)
+    #expect(rig.list.sight == .whollyInView)
+  }
+
+  static let listFrame = CGRect(x: 954, y: 35, width: 470, height: 316)
+
+  @Test func aWindowAboveCoversTheListOnlyWhenItOverlapsItIsNotSeeThroughAndIsBelowTheDock() {
+    let frame = Self.listFrame
+    let cases: [(String, WindowAbove, listLayer: Int, covers: Bool)] = [
+      ("an ordinary window over part of it", .init(frame: CGRect(x: 1200, y: 200, width: 800, height: 600), layer: 0, alpha: 1), 0, true),
+      ("an ordinary window over all of it", .init(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 1), 0, true),
+      ("a floating window over an unpinned list", .init(frame: frame, layer: 3, alpha: 1), 0, true),
+      ("a half see-through window", .init(frame: frame, layer: 0, alpha: 0.5), 0, true),
+      ("a window above that does not overlap it", .init(frame: CGRect(x: 0, y: 35, width: 400, height: 300), layer: 0, alpha: 1), 0, false),
+      ("a window that only touches its edge", .init(frame: CGRect(x: 554, y: 35, width: 400, height: 300), layer: 0, alpha: 1), 0, false),
+      ("the Dock's window, the whole screen", .init(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), layer: 20, alpha: 1), 0, false),
+      ("the menu bar", .init(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), layer: 24, alpha: 1), 0, false),
+      ("a wholly see-through window", .init(frame: frame, layer: 0, alpha: 0), 0, false),
+      ("a window below the list's level", .init(frame: frame, layer: -1, alpha: 1), 0, false),
+      ("an ordinary window under a pinned list", .init(frame: frame, layer: 0, alpha: 1), 3, false),
+      ("a floating window over a pinned list", .init(frame: frame, layer: 3, alpha: 1), 3, true),
+    ]
+    for (what, window, listLayer, covers) in cases {
+      #expect(ListSightReading.covers(window, list: frame, listLayer: listLayer) == covers, "\(what)")
+    }
+  }
+
+  @Test func theListsSightIsReadFromMacOSsAnswersAndTheWindowsAboveOnlyWhenNeeded() {
+    let frame = Self.listFrame
+    let over = WindowAbove(frame: CGRect(x: 1200, y: 200, width: 800, height: 600), layer: 0, alpha: 1)
+    let harmless = [
+      WindowAbove(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), layer: 20, alpha: 1),
+      WindowAbove(frame: frame, layer: 0, alpha: 0),
+      WindowAbove(frame: CGRect(x: 0, y: 35, width: 400, height: 300), layer: 0, alpha: 1),
+    ]
+    var read = 0
+    func sight(shown: Bool = true, space: Bool = true, visible: Bool = true, layer: Int = 0, _ above: [WindowAbove] = []) -> ListSight {
+      ListSightReading.sight(shown: shown, onActiveSpace: space, anyPartVisible: visible, listFrame: frame, listLayer: layer) {
+        read += 1
+        return above
+      }
+    }
+    #expect(sight(shown: false, space: false, visible: false, [over]) == .notShowing)
+    #expect(sight(space: false, visible: false, [over]) == .onAnotherDesktop)
+    #expect(sight(visible: false, [over]) == .whollyCovered)
+    #expect(read == 0, "the windows above were read when macOS's own answer settled it")
+    #expect(sight(harmless + [over]) == .partlyCovered)
+    #expect(sight(harmless) == .whollyInView)
+    #expect(sight() == .whollyInView)
+    #expect(read == 3)
+  }
+
+  @Test func aPressOnAPinnedListInViewStillClosesIt() {
+    // With the pin on the list floats above other apps' windows, which therefore never cover it.
+    let underIt = WindowAbove(frame: Self.listFrame, layer: 0, alpha: 1)
+    let sight = ListSightReading.sight(shown: true, onActiveSpace: true, anyPartVisible: true, listFrame: Self.listFrame, listLayer: 3) { [underIt] }
+    #expect(sight == .whollyInView)
+    #expect(!reduce(.firstStart, .itemPressed(sight)).open)
+  }
+
+  @Test func aListThatWasNeverShownReadsAsNotShowing() {
+    #expect(FloatingListPanel().sight == .notShowing)
+  }
+
+  @Test func readingWhatCoversTheListNeverReadsAWindowsNameOrPictureOrAsksForPermission() throws {
+    let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("AccountLimitsCore/FloatingList.swift")
+    let source = try String(contentsOf: file, encoding: .utf8)
+    #expect(source.contains("CGWindowListCopyWindowInfo"), "the list's window does not read the windows above it")
+    for forbidden in [
+      "kCGWindowName", "kCGWindowOwnerName", "CGWindowListCreateImage", "ScreenCaptureKit", "SCShareableContent",
+      "CGPreflightScreenCaptureAccess", "CGRequestScreenCaptureAccess", "AXIsProcessTrusted",
+    ] {
+      #expect(!source.contains(forbidden), "the list's window uses \(forbidden)")
+    }
+  }
+
   // MARK: R45, D34: closed stays closed
 
   @Test func aListThatWasClosedStaysClosedAcrossRestartsUntilTheItemIsPressed() {
@@ -382,56 +728,6 @@ final class Rig {
     #expect(again.rig.relaunched().rig.list.isShown)
   }
 
-  // MARK: R48, D35: the menu bar item's pressed look
-
-  @Test func theItemIsAskedToLookPressedExactlyWhileTheListIsOpen() {
-    let rig = Rig()
-    let driver = rig.launch()
-    #expect(rig.item.looksPressed, "at the first start, with the list open")
-    #expect(menuBarItemLooksPressed(listOpen: true) && !menuBarItemLooksPressed(listOpen: false))
-
-    driver.pinPressed()
-    #expect(rig.item.looksPressed, "with the pin off")
-    driver.pinPressed()
-    #expect(rig.item.looksPressed, "with the pin back on")
-
-    rig.pressItem(driver)
-    #expect(!rig.item.looksPressed, "with the list closed")
-    let closed = rig.relaunched()
-    #expect(!closed.rig.item.looksPressed, "after a restart with the list closed")
-
-    closed.rig.pressItem(closed.driver)
-    #expect(closed.rig.item.looksPressed, "with the list open again")
-    #expect(closed.rig.relaunched().rig.item.looksPressed, "after a restart with the list open")
-  }
-
-  // macOS clears the pressed look when a press's action returns, so asking inside the action is lost.
-  @Test func afterAPressThePressedLookIsAskedForAgainOnTheNextTurnOfTheMainLoop() {
-    let rig = Rig()
-    let driver = rig.launch()
-    rig.pressItem(driver)
-    #expect(!driver.state.open)
-
-    rig.item.press { driver.itemPressed() }
-    #expect(driver.state.open)
-    #expect(!rig.item.looksPressed, "the stand in did not clear the look as macOS does")
-    rig.nextTurn()
-    #expect(rig.item.looksPressed)
-  }
-
-  @Test func aPressedLookThatWasDroppedIsAskedForAgainAtTheNextRedraw() {
-    let rig = Rig()
-    let driver = rig.launch()
-    rig.item.drop()
-    driver.sync()
-    #expect(rig.item.looksPressed)
-
-    rig.pressItem(driver)
-    rig.item.setPressed(true)
-    driver.sync()
-    #expect(!rig.item.looksPressed, "a closed list's item is put back at rest")
-  }
-
   // MARK: R44, D31: where the list opens
 
   @Test func theListsFirstPlaceIsTheTopRightTenUnderTheMenuBarAndSixteenFromTheEdge() {
@@ -448,16 +744,15 @@ final class Rig {
     let put = CGPoint(x: 120, y: 640)
 
     rig.mouseDown = true
-    rig.list.topLeft = CGPoint(x: 400, y: 700)
-    driver.listMoved()
+    rig.list.drag(to: CGPoint(x: 400, y: 700))
     rig.list.forget()
     driver.sync()
     #expect(rig.list.asked.isEmpty, "the list was asked to \(rig.list.asked) during a drag")
-    rig.list.topLeft = put
-    driver.listMoved()
+    rig.list.drag(to: put)
     rig.mouseDown = false
-    driver.sync()
+    rig.list.letGo()
     #expect(rig.list.topLeft == put)
+    #expect(driver.state.places[Rig.laptop.key]?.point == put)
 
     let again = rig.relaunched()
     #expect(again.rig.list.topLeft == put)
@@ -474,41 +769,49 @@ final class Rig {
     let place = rig.list.topLeft
     // The list grew, which moves its top left corner with no press of the mouse.
     rig.list.topLeft = CGPoint(x: place.x, y: place.y + 36)
-    driver.listMoved()
     driver.sync()
     #expect(rig.list.topLeft == place)
+    #expect(driver.state.places[Rig.laptop.key]?.point == place, "a move that was no drag was remembered as where the list was put")
   }
 
   @Test func aListDraggedPartlyOffAScreenIsBroughtWhollyBackOnWhenTheDragEnds() {
     let rig = Rig()
     let driver = rig.launch()
     rig.mouseDown = true
-    rig.list.topLeft = CGPoint(x: 1300, y: 120)
-    driver.listMoved()
+    rig.list.drag(to: CGPoint(x: 1300, y: 120))
+    #expect(rig.list.topLeft == CGPoint(x: 1300, y: 120), "the list was pulled back while it was being dragged")
     rig.mouseDown = false
-    driver.sync()
+    rig.list.letGo()
     #expect(rig.list.topLeft == CGPoint(x: 1440 - 470, y: 300))
+    #expect(driver.state.places[Rig.laptop.key]?.point == CGPoint(x: 1440 - 470, y: 300))
     #expect(rig.relaunched().rig.list.topLeft == CGPoint(x: 1440 - 470, y: 300))
+  }
+
+  // The mouse can be up before the window is handed the last move of a drag.
+  @Test func aDragsLastMoveIsKeptWhenTheMouseIsAlreadyUp() {
+    let rig = Rig()
+    let driver = rig.launch()
+    let put = CGPoint(x: 200, y: 600)
+    rig.mouseDown = false
+    rig.list.drag(to: put)
+    rig.list.letGo()
+    #expect(rig.list.topLeft == put)
+    driver.sync()
+    #expect(rig.list.topLeft == put)
+    #expect(rig.relaunched().rig.list.topLeft == put)
   }
 
   @Test func aPlaceIsRememberedForEachArrangementOfScreens() {
     let rig = Rig()
     let driver = rig.launch()
-    func drag(to point: CGPoint) {
-      rig.mouseDown = true
-      rig.list.topLeft = point
-      driver.listMoved()
-      rig.mouseDown = false
-      driver.sync()
-    }
     let onLaptop = CGPoint(x: 200, y: 500)
-    drag(to: onLaptop)
+    rig.drag(to: onLaptop)
 
     rig.screens = Rig.withMonitor
     driver.sync()
     #expect(rig.list.topLeft == ListPlacement.firstPlace(list: rig.list.size, visible: Rig.laptop.screens[0].visible), "an arrangement never seen starts at the first place on the main screen")
     let onMonitor = CGPoint(x: 2000, y: 900)
-    drag(to: onMonitor)
+    rig.drag(to: onMonitor)
 
     rig.screens = Rig.laptop
     driver.sync()

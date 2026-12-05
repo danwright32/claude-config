@@ -49,25 +49,35 @@ struct Seeded: RandomNumberGenerator {
 actor FakeSender: NoticeSending {
   private var allows = true
   private var showFails: String?
+  private var askFails: String?
   private(set) var asked = 0
   private(set) var shown: [Notice] = []
+  /// The notices it was asked to take back, in order.
+  private(set) var withdrawn: [NoticeProblem] = []
 
   private var gate: Gate?
 
   func answer(allows: Bool) { self.allows = allows }
   func failToShow(_ why: String?) { showFails = why }
+  /// The question cannot be asked: `mayNotify` throws with these words.
+  func failToAsk(_ why: String?) { askFails = why }
   /// The question stays unanswered until the test opens the gate.
   func hold(_ gate: Gate) { self.gate = gate }
 
   func mayNotify() async throws -> Bool {
     asked += 1
     if let gate { await gate.wait() }
+    if let askFails { throw NSError(domain: "fake", code: 2, userInfo: [NSLocalizedDescriptionKey: askFails]) }
     return allows
   }
 
   func show(_ notice: Notice) async throws {
     if let showFails { throw NSError(domain: "fake", code: 1, userInfo: [NSLocalizedDescriptionKey: showFails]) }
     shown.append(notice)
+  }
+
+  func withdraw(_ problem: NoticeProblem) async {
+    withdrawn.append(problem)
   }
 }
 

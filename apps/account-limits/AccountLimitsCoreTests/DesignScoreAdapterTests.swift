@@ -7,7 +7,7 @@ import Testing
 private func changed(_ model: ListModel, heading: String? = nil, box: ProblemBox?? = nil, body: ListBody? = nil, footNote: String?? = nil) -> ListModel {
   ListModel(
     heading: heading ?? model.heading, columns: model.columns, box: box ?? model.box, body: body ?? model.body,
-    footNote: footNote ?? model.footNote, menuBar: model.menuBar)
+    footNote: footNote ?? model.footNote, settingsButton: model.settingsButton, menuBar: model.menuBar)
 }
 
 private func rows(of model: ListModel) -> [RowModel] {
@@ -153,11 +153,52 @@ struct Broken: CustomTestStringConvertible, Sendable {
     Broken(decision: "D34", frame: "f23", how: "the list has a close control", says: "whether the list has a close control is true, and the design says false") { facts in
       facts.window?.closeControl = true
     },
-    Broken(decision: "D35", frame: "f5", how: "the item is left at rest while the list is open", says: "whether the app asks for the item's pressed look while the list is open is false, and the design says true") { facts in
-      facts.window?.itemPressedWhileOpen = false
+    Broken(decision: "D35", frame: "f5", how: "the item's picture has no box while the list is open", says: "the color of the item's box on a dark menu bar with the list open is none, and the design says ffffff") { facts in
+      facts.item = facts.item.map { var read = $0; read.box = nil; return read }
     },
-    Broken(decision: "D35", frame: "f23", how: "the item still looks pressed once the list is closed", says: "whether the app asks for it while the list is closed is true, and the design says false") { facts in
-      facts.window?.itemPressedWhileClosed = true
+    Broken(decision: "D35", frame: "f23", how: "the item still wears its box once the list is closed", says: "the item's box on a dark menu bar with the list closed is ffffff at 28 percent, and the design says none") { facts in
+      facts.item = facts.item.map { var read = $0; read.box = ItemRead.Box(color: "ffffff", percent: 28, size: [34, 20], corner: 5); return read }
+    },
+    Broken(decision: "D35", frame: "f27", how: "the box on a light menu bar is drawn in the gauges' dark tone", says: "the color of the item's box on a light menu bar with the list open is 1c1c1e, and the design says ffffff") { facts in
+      facts.item = facts.item.map { var read = $0; if read.bar == "light" { read.box?.color = "1c1c1e" }; return read }
+    },
+    Broken(decision: "D35", frame: "f27", how: "the box is fainter on a light menu bar", says: "the strength of the item's box on a light menu bar with the list open, in percent is 12, and the design says 28") { facts in
+      facts.item = facts.item.map { var read = $0; if read.bar == "light" { read.box?.percent = 12 }; return read }
+    },
+    Broken(decision: "D35", frame: "f27", how: "the item is narrower at rest than in its box", says: "the item's picture on a light menu bar with the list closed, in points is [22.0, 13.0], and the design says [34.0, 20.0]") { facts in
+      facts.item = facts.item.map { var read = $0; if !read.listOpen { read.size = [22, 13] }; return read }
+    },
+    Broken(decision: "D35", frame: "f27", how: "the gauges on a light menu bar are drawn light", says: "the tone of the item's gauges on a light menu bar with the list open is light, and the design says dark") { facts in
+      facts.item = facts.item.map { var read = $0; if read.bar == "light" { read.gauges = "f2f2f2" }; return read }
+    },
+    Broken(decision: "D35", frame: "f27", how: "the box's corners are square", says: "the corners of the item's box on a dark menu bar with the list open, in points is 0.0, and the design says 5.0") { facts in
+      facts.item = facts.item.map { var read = $0; read.box?.corner = 0; return read }
+    },
+    .list("D37", "f5", "the list's foot has no Settings button", says: "whether the list's foot carries the button is false, and the design says true") { model in
+      ListModel(heading: model.heading, columns: model.columns, box: model.box, body: model.body, footNote: model.footNote, settingsButton: false, menuBar: model.menuBar)
+    },
+    Broken(decision: "D37", frame: "f5", how: "the button ends short of the Fable gauge's right edge", says: "how far the button's right edge is from the Fable gauge's is 6.0, and the design says 0.0") { facts in
+      facts.settingsButton = facts.settingsButton?.offsetBy(dx: -6, dy: 0)
+    },
+    Broken(decision: "D38", frame: "f19", how: "the window leaves the hidden account out", says: "the accounts the window lists is [\"Work\", \"Side\", \"user4@example.com\", \"Studio\", \"Client\", \"Archive\"], and the design says") { facts in
+      facts.settings = facts.settings.map { SettingsModel(rows: $0.rows.filter(\.on)) }
+    },
+    Broken(decision: "D38", frame: "f25", how: "the hidden account's switch is on", says: "the accounts whose switch is off is [], and the design says [\"Personal\"]") { facts in
+      facts.settings = facts.settings.map { SettingsModel(rows: $0.rows.map { SettingsRow(id: $0.id, name: $0.name, on: true) }) }
+    },
+    Broken(decision: "D39", frame: "f25", how: "the hidden account still has a row", says: "and the design says [\"Work\", \"Side\", \"user4@example.com\", \"Studio\", \"Client\", \"Archive\"]") { facts in
+      facts.model = facts.model.map { model in
+        changed(model, body: .rows(rows(of: model) + [RowModel(id: "x", name: "Personal", inUse: false, stale: false, words: .nothing, gauges: [])]))
+      }
+    },
+    Broken(decision: "D39", frame: "f25", how: "the list says an account is hidden", says: "the list says an account is hidden: 1 hidden") { facts in
+      facts.model = facts.model.map { changed($0, footNote: "1 hidden") }
+    },
+    Broken(decision: "D40", frame: "f26", how: "the hidden account in use has no row", says: "whether Personal's row is on the list marked current is false, and the design says true") { facts in
+      facts.model = facts.model.map { model in changed(model, body: .rows(rows(of: model).filter { $0.name != "Personal" })) }
+    },
+    Broken(decision: "D40", frame: "f26", how: "the hidden account's switch comes on while it is in use", says: "whether Personal's switch is on is true, and the design says false") { facts in
+      facts.settings = facts.settings.map { SettingsModel(rows: $0.rows.map { SettingsRow(id: $0.id, name: $0.name, on: true) }) }
     },
   ]
 }
@@ -220,7 +261,7 @@ struct Broken: CustomTestStringConvertible, Sendable {
       #expect(!frame.keys.contains("builtImage"), "\(id) names a picture of the build")
       #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(id)-built.png").path), "\(id) has a picture of the build")
     }
-    #expect(notBuilt == ["f1", "f2", "f3", "f4", "f14", "f18", "f19"])
+    #expect(notBuilt == ["f1", "f2", "f3", "f4", "f14", "f18", "f24"])
   }
 
   @Test func aFrameAnExceptionSkipsWholeGetsNoPictureIsNotCalledNotBuiltAndKeepsItsChecks() throws {
@@ -282,9 +323,120 @@ struct Broken: CustomTestStringConvertible, Sendable {
       #expect(picture.pixelsWide == 860, "\(id)")
       #expect(picture.pixelsHigh == 900, "\(id)")
       #expect(picture.colorAt(x: 430, y: 0)?.alphaComponent == 1, "\(id) is not drawn from the top")
-      #expect(picture.colorAt(x: 430, y: 899)?.alphaComponent == 0, "\(id) draws something under the frame")
+      // The two frames that end in the Settings window stand it on the picture's foot.
+      if ["f25", "f26"].contains(id) {
+        #expect(picture.colorAt(x: 430, y: 899)?.alphaComponent == 1, "\(id) does not reach the picture's foot")
+      } else {
+        #expect(picture.colorAt(x: 430, y: 899)?.alphaComponent == 0, "\(id) draws something under the frame")
+      }
     }
-    #expect(built == listFrames.map(\.id))
+    // Every list frame, the Settings window's two frames, the frame of the menu bar alone and the
+    // frame of the marked item, in the design's order.
+    #expect(built == design.frameIDs.filter { id in ["f19", "f27", "f28", "f29"].contains(id) || listFrames.contains { $0.id == id } })
+    #expect(built.count == listFrames.count + 4)
+  }
+
+  // The frame of the Settings window just after a press that could not be saved, as the score draws
+  // the app's side of it, one pixel a point: it holds the red sentence once in each of its two
+  // windows, and the design's own frame is taller than the plain window's frame by exactly what
+  // the words take in the app, twice.
+  @Test func theAppsPictureOfTheFrameAfterAPressThatCouldNotBeSavedHoldsTheWordsInBothItsWindows() throws {
+    let plain = try #require(design.frameSizes["f19"]), after = try #require(design.frameSizes["f28"])
+    #expect(after.height - plain.height == 2 * SettingsMetrics.notSavedHeight(lines: 2), "the design's frame gives the words \(after.height - plain.height) points over its two windows")
+    #expect(HiddenAccountsTests.redStretches(try appPicture("f19")).isEmpty, "the plain window's frame holds red")
+    let words = HiddenAccountsTests.redStretches(try appPicture("f28"))
+    #expect(words.count == 2, "the red sentence is drawn \(words.count) times: \(words)")
+    #expect(try fixture.facts(for: "f28").settings?.rows.filter(\.notSaved).map(\.name) == ["Personal"])
+    #expect(try fixture.facts(for: "f28").settings?.rows.filter { !$0.on }.map(\.name) == ["Personal"], "the switch that could not be saved is not where it was")
+  }
+
+  // The frame of the menu bar alone, as the score draws the app's side of it, one pixel a point: on
+  // each menu bar the bar with the list open differs from the bar with it closed by the item's box
+  // and by nothing beside it.
+  @Test func theAppsPictureOfTheMenuBarFrameHoldsTheBoxOnBothOpenBarsAndNothingBesideItMoves() throws {
+    let picture = try appPicture("f27")
+    #expect(picture.height == Int(DesignBarsFrameView.height))
+    let tops = DesignBarsFrameView.tops.map { Int($0) }
+    let box = (wide: Int(MenuBarItemLook.size.width), tall: Int(MenuBarItemLook.size.height))
+    for (closed, open, bar) in [(0, 1, "light"), (2, 3, "dark")] {
+      var differing = 0, left = picture.width, right = -1, top = Int.max, bottom = -1
+      for y in 0..<Int(DesignMenuBar.height) {
+        for x in 0..<picture.width where Picture.drawnDifferently(picture.color(x, tops[closed] + y), picture.color(x, tops[open] + y)) {
+          differing += 1
+          (left, right, top, bottom) = (min(left, x), max(right, x), min(top, y), max(bottom, y))
+        }
+      }
+      #expect(differing > box.wide * box.tall / 2, "on the \(bar) menu bar only \(differing) pixels differ between the list closed and open")
+      // The item can stand part of a pixel off the grid, where its edge is too faint to count.
+      #expect((box.wide - 1...box.wide + 1).contains(right - left + 1) && bottom - top + 1 == box.tall, "on the \(bar) menu bar the pixels that differ span \(right - left + 1) by \(bottom - top + 1)")
+    }
+  }
+
+  /// A length one rule of the design's own stylesheet sets, as `.winwrap { padding-left: 162px; }`
+  /// sets 162. The rule is the one that starts a line of the stylesheet with exactly this selector.
+  func designLength(_ selector: String, _ property: String) throws -> CGFloat {
+    let html = try String(contentsOf: SettledDesign.url, encoding: .utf8)
+    let rule = try #require(html.range(of: "\\n\(selector) {"), "the design's stylesheet has no \(selector) rule")
+    let close = try #require(html.range(of: "}", range: rule.upperBound..<html.endIndex))
+    let body = html[rule.upperBound..<close.lowerBound]
+    let pattern = try Regex("(?:^|[;\\s])\(property):\\s*([0-9.]+)px")
+    let value = body.firstMatch(of: pattern)?.output[1].substring.flatMap { Double(String($0)) }
+    return CGFloat(try #require(value, "\(selector) sets no length for \(property)"))
+  }
+
+  /// The app's picture of a frame, drawn by the score's own helper at the design picture's size.
+  func appPicture(_ id: String) throws -> Picture {
+    let size = try #require(design.frameSizes[id], "the design states no size for \(id)")
+    let view = try #require(DesignScoreAdapter.picture(of: designFrameBuilds[id], facts: fixture.facts(for: id)), "\(id) has no picture of the build")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("design-score-adapter-\(UUID().uuidString)-\(id).png")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try DesignScoreCapture.render(view, width: Int(size.width), height: Int(size.height), to: file)
+    return try Picture.read(file)
+  }
+
+  /// Where the dark Settings window's body is in a picture drawn one pixel a point: the columns with
+  /// at least 100 pixels of the window's own color, and down the fullest of them, the longest unbroken
+  /// run of that color. The bottom rows of the body sit a level darker, so a color within 2 counts.
+  func windowBody(in picture: Picture) -> (minX: Int, maxX: Int, minY: Int, maxY: Int)? {
+    let color = Palette.of(.dark).window
+    let want = [color.red, color.green, color.blue].map { Int(($0 * 255).rounded()) }
+    func isWindow(_ x: Int, _ y: Int) -> Bool {
+      let at = (y * picture.width + x) * 4
+      return (0..<3).allSatisfy { abs(Int(picture.pixels[at + $0]) - want[$0]) <= 2 } && picture.pixels[at + 3] == 255
+    }
+    let counts = (0..<picture.width).map { x in (0..<picture.height).filter { isWindow(x, $0) }.count }
+    guard let fullest = counts.indices.max(by: { counts[$0] < counts[$1] }), counts[fullest] >= 100 else { return nil }
+    var minX = fullest, maxX = fullest
+    while minX > 0, counts[minX - 1] >= 100 { minX -= 1 }
+    while maxX < picture.width - 1, counts[maxX + 1] >= 100 { maxX += 1 }
+    var best = (start: 0, end: -1), start: Int?
+    for y in 0...picture.height {
+      if y < picture.height, isWindow(fullest, y) {
+        if start == nil { start = y }
+      } else if let began = start {
+        if y - 1 - began > best.end - best.start { best = (began, y - 1) }
+        start = nil
+      }
+    }
+    return (minX, maxX, best.start, best.end)
+  }
+
+  // The design's frames about a hidden account draw the Settings window as their last block: at the
+  // window wrap's left padding, its foot the frame's own bottom padding above the frame's foot. The
+  // app's pictures of them hold the app's real window there, as wide as the design's window and as
+  // tall as the app's own window in the Settings frame.
+  @Test(arguments: ["f25", "f26"])
+  func theHiddenAccountFramesHoldTheSettingsWindowWhereTheDesignsFramePutsIt(id: String) throws {
+    let height = try #require(design.frameSizes[id]?.height)
+    let border = try designLength(".win", "border")
+    let place = (left: try designLength(".winwrap", "padding-left"), foot: height - (try designLength(".desk9", "padding-bottom")))
+    let alone = try #require(windowBody(in: try appPicture("f19")), "the app's Settings frame holds no dark window")
+
+    let body = try #require(windowBody(in: try appPicture(id)), "\(id): the app's picture holds no Settings window")
+    #expect(CGFloat(body.minX) == place.left + border, "\(id): the window's body starts at \(body.minX)")
+    #expect(CGFloat(body.maxX - body.minX + 1) == (try designLength(".win", "width")), "\(id): the window's body is \(body.maxX - body.minX + 1) wide")
+    #expect(CGFloat(body.maxY + 1) + border == place.foot, "\(id): the window's foot is at \(CGFloat(body.maxY + 1) + border), and the design's at \(place.foot)")
+    #expect(body.maxY - body.minY == alone.maxY - alone.minY, "\(id): the window's body is \(body.maxY - body.minY + 1) tall, and in the Settings frame \(alone.maxY - alone.minY + 1)")
   }
 
   @Test func aFrameTheTableDoesNotKnowStopsTheCaptureAndLeavesItAsItWas() throws {
@@ -310,13 +462,13 @@ struct Broken: CustomTestStringConvertible, Sendable {
   }
 
   @Test func everyFrameOfTheDesignIsInTheTable() {
-    #expect(design.frameIDs.count == 23)
+    #expect(design.frameIDs.count == 29)
     #expect(Set(design.frameIDs) == Set(designFrameBuilds.keys))
   }
 
   @Test func everyDecisionVerifiedByACheckHasOneOrIsListedWithTheIssueThatBuildsIt() {
     let checked = design.decisions.filter(\.isChecked).map(\.id)
-    #expect(checked.count == 26)
+    #expect(checked.count == 30)
     #expect(Set(decisionChecks.map(\.id)).union(uncheckedDecisions.map(\.id)) == Set(checked))
     #expect(Set(decisionChecks.map(\.id)).isDisjoint(with: uncheckedDecisions.map(\.id)))
     #expect(decisionChecks.count + uncheckedDecisions.count == checked.count)
@@ -332,7 +484,8 @@ struct Broken: CustomTestStringConvertible, Sendable {
       "D3": ["f5"], "D5": ["f5", "f7"], "D9": ["f8"], "D10": ["f9"], "D11": ["f10", "f11"], "D12": ["f12"], "D13": ["f13"],
       "D15": ["f15", "f16"], "D16": ["f17"], "D18": ["f7"], "D22": ["f20"], "D23": ["f5", "f12", "f21"], "D24": ["f5", "f21"],
       "D25": ["f22", "f23"], "D26": ["f5", "f6", "f22", "f23"], "D27": ["f5", "f8", "f9", "f10"], "D28": ["f22"], "D29": ["f23"],
-      "D34": ["f22", "f23"], "D35": ["f5", "f22", "f23"],
+      "D34": ["f22", "f23"], "D35": ["f5", "f22", "f23", "f27"],
+      "D37": ["f5", "f19"], "D38": ["f19", "f25"], "D39": ["f25"], "D40": ["f26"],
     ])
     // The frames the map names that no check ran on are the ones that show only a tile.
     for decision in design.decisions where ran[decision.id] != nil {
@@ -356,6 +509,8 @@ struct Broken: CustomTestStringConvertible, Sendable {
       "D18": true, "D22": true, "D23": false, "D24": false,
       // D27's sentence also covers the button column, which is not built.
       "D25": true, "D26": true, "D27": false, "D28": true, "D29": true, "D34": true, "D35": true,
+      // D39's and D40's sentences also cover the tiles, which are not built.
+      "D37": true, "D38": true, "D39": false, "D40": false,
     ])
   }
 

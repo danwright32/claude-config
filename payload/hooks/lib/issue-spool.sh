@@ -638,6 +638,11 @@ PY
 
 issue_spool_read_keys() { # read-keys <dir> [session-transcript]
   local primary legacy
+  # KEYS ALREADY WORKED OUT for this same project and transcript (#4357): the review hook reads the
+  # spool several times a run and works the keys out once, since resolving every record's folder is
+  # the cost that grows with the spool. Taken only when every line is a key, so the variable can name
+  # no other file; anything else is ignored and the keys are worked out here.
+  issue_spool_given_keys && return 0
   primary="$(issue_spool_key "${1:-$PWD}" "${2:-}")" || return
   printf '%s\n' "$primary"
   if [ -n "${2:-}" ]; then
@@ -659,6 +664,22 @@ issue_spool_read_keys() { # read-keys <dir> [session-transcript]
   # keys it. That is also what keeps this from being "file everything": another project's pending
   # findings resolve to a different key and are left alone, which has its own test.
   issue_spool_keys_written_from "${1:-$PWD}" "$primary" "${legacy:-}"
+}
+
+# CLAUDE_ISSUE_SPOOL_READ_KEYS, printed one key a line, when it is set and every line of it is a key
+# as issue_spool_sha12 makes one (twelve lowercase hex digits). Returns 1, printing nothing, otherwise.
+issue_spool_given_keys() {
+  local k given="${CLAUDE_ISSUE_SPOOL_READ_KEYS:-}"
+  [ -n "$given" ] || return 1
+  while IFS= read -r k; do
+    case "$k" in
+      [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+      *) return 1 ;;
+    esac
+  done <<GIVEN_KEYS
+$given
+GIVEN_KEYS
+  printf '%s\n' "$given"
 }
 
 # Echo the pending keys, other than the ones already named, whose first record names a cwd belonging to

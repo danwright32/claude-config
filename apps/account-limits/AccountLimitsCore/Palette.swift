@@ -23,6 +23,8 @@ public enum Theme: Equatable, Sendable, CaseIterable {
 
 public struct Palette: Equatable, Sendable {
   public let background: RGBA
+  /// What the Settings window holds stands on this.
+  public let window: RGBA
   public let text: RGBA
   public let muted: RGBA
   public let faint: RGBA
@@ -52,7 +54,7 @@ public struct Palette: Equatable, Sendable {
     switch theme {
     case .dark:
       return Palette(
-        background: RGBA(hex: 0x1c1c1e), text: RGBA(hex: 0xf2f2f2), muted: RGBA(hex: 0x9a9aa0), faint: RGBA(hex: 0x6e6e73),
+        background: RGBA(hex: 0x1c1c1e), window: RGBA(hex: 0x232325), text: RGBA(hex: 0xf2f2f2), muted: RGBA(hex: 0x9a9aa0), faint: RGBA(hex: 0x6e6e73),
         staleName: RGBA(hex: 0x8e8e93), track: RGBA(hex: 0xffffff, alpha: 0.12), bone: RGBA(hex: 0xffffff, alpha: 0.07),
         line: RGBA(hex: 0xffffff, alpha: 0.08), dash: RGBA(hex: 0xffffff, alpha: 0.2), edge: RGBA(hex: 0xffffff, alpha: 0.1),
         quiet: RGBA(hex: 0xb4b4ba), buttonEdge: RGBA(hex: 0xffffff, alpha: 0.22), buttonFill: RGBA(hex: 0xffffff, alpha: 0.16), note: RGBA(hex: 0xdedee2),
@@ -60,7 +62,7 @@ public struct Palette: Equatable, Sendable {
         onFill: RGBA(hex: 0x1c1c1e), onYellow: RGBA(hex: 0x1c1c1e))
     case .light:
       return Palette(
-        background: RGBA(hex: 0xffffff), text: RGBA(hex: 0x1c1c1e), muted: RGBA(hex: 0x6e6e73), faint: RGBA(hex: 0xa0a0a6),
+        background: RGBA(hex: 0xffffff), window: RGBA(hex: 0xf4f4f6), text: RGBA(hex: 0x1c1c1e), muted: RGBA(hex: 0x6e6e73), faint: RGBA(hex: 0xa0a0a6),
         staleName: RGBA(hex: 0x8e8e93), track: RGBA(hex: 0x000000, alpha: 0.08), bone: RGBA(hex: 0x000000, alpha: 0.05),
         line: RGBA(hex: 0x000000, alpha: 0.09), dash: RGBA(hex: 0x000000, alpha: 0.22), edge: RGBA(hex: 0x000000, alpha: 0.08),
         quiet: RGBA(hex: 0x5c5c62), buttonEdge: RGBA(hex: 0x000000, alpha: 0.2), buttonFill: RGBA(hex: 0x000000, alpha: 0.07), note: RGBA(hex: 0x3a3a3e),

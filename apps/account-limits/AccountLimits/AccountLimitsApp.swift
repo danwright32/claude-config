@@ -9,17 +9,39 @@ import AccountLimitsCore
 // keeps AppState by sending every event through `reduce`, and shows what `listModel` makes of it:
 // three gauges in the menu bar, and the full list in a window that stays open. It hands that window,
 // the menu bar item and the screens to ListWindowDriver, which decides when the list shows, where,
-// whether it stays above other apps and when the item looks pressed. After every event it offers
-// what it knows to the notifier, which decides whether a notification is due. At launch it hands the
-// system's login item to `settleLoginItem`, which decides whether to add it. No rule lives here.
+// whether it stays above other apps and when the item looks pressed. The list's Settings button
+// opens the Settings window, whose switches it hands to HiddenAccountsKeeper, which keeps this Mac's
+// hidden accounts; the list, the menu bar item and the notifier are all given that one set. After
+// every event it offers what it knows to the notifier, which decides whether a notification is due
+// and whether the alert that another account can be used is up; the app puts that alert's dot on the
+// menu bar item, and tells the notifier of everything the person does to the item, the list or the
+// alert's notification. At launch it hands the system's login item to `settleLoginItem`, which decides whether to add it.
+// No rule lives here.
 
-/// Shows a notice through macOS. The notification center is first touched when a notice is due, so
-/// the person is asked whether the app may notify then and never at launch.
+/// Shows a notice through macOS. The notifier asks whether the app may notify when it starts, and
+/// again before showing a notice. A click on a notice is handed on by its identifier.
 final class SystemNoticeSender: NSObject, NoticeSending, UNUserNotificationCenterDelegate {
+  private let clicked: AsyncStream<String>.Continuation
+
+  init(clicked: AsyncStream<String>.Continuation) {
+    self.clicked = clicked
+  }
+
+  /// Starts hearing clicks on notices, those of an earlier run of the app included. macOS wants
+  /// this before the app has finished launching. It asks the person nothing.
+  func listen() {
+    UNUserNotificationCenter.current().delegate = self
+  }
+
   func mayNotify() async throws -> Bool {
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     return try await center.requestAuthorization(options: [.alert])
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+    clicked.yield(response.notification.request.identifier)
   }
 
   func show(_ notice: Notice) async throws {
@@ -27,6 +49,10 @@ final class SystemNoticeSender: NSObject, NoticeSending, UNUserNotificationCente
     content.title = notice.title
     content.body = notice.body
     try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notice.problem.id, content: content, trigger: nil))
+  }
+
+  func withdraw(_ problem: NoticeProblem) async {
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [problem.id])
   }
 
   // Without this a notice that arrives while the app is the active one is put in Notification Center
@@ -69,25 +95,29 @@ final class ListStore {
 struct ListWindowRoot: View {
   let store: ListStore
   let onPin: () -> Void
+  let onSettings: () -> Void
 
   var body: some View {
-    ThemedFullListView(model: store.model, pinned: store.pinned, onPin: onPin)
+    ThemedFullListView(model: store.model, pinned: store.pinned, onPin: onPin, onSettings: onSettings)
   }
 }
 
-/// The menu bar item's button, as the driver uses it: macOS's own pressed look.
+/// The Settings window's rows, the row the keyboard is on, and the account whose switch could not
+/// be saved.
 @MainActor
-final class MenuBarButton: MenuBarItemSurface {
-  private let button: NSStatusBarButton
+@Observable
+final class SettingsStore {
+  var model = SettingsModel(rows: [])
+  var focus = SettingsFocus()
+  var unsaved = SettingsUnsaved()
+}
 
-  init(_ button: NSStatusBarButton) {
-    self.button = button
-  }
+struct SettingsWindowRoot: View {
+  let store: SettingsStore
+  let onSwitch: (String, Bool) -> Void
 
-  var looksPressed: Bool { button.isHighlighted }
-
-  func setPressed(_ pressed: Bool) {
-    button.highlight(pressed)
+  var body: some View {
+    ThemedSettingsView(model: store.model, focus: store.focus, onSwitch: onSwitch)
   }
 }
 
@@ -100,15 +130,25 @@ final class AppModel: NSObject, NSWindowDelegate {
   private let runner = PosixProcessRunner()
   private let clock = SystemWallClock()
   private let awake = SystemAwakeClock()
+  private let sender: SystemNoticeSender
   private let notifier: Notifier
+  /// The alert that another account can be used, as the notifier last decided it, and the
+  /// notices the person clicked, by identifier.
+  private let alerts: AsyncStream<UsableAlert?>
+  private let clicks: AsyncStream<String>
   private let store: ListStore
   private var tasks: [Task<Void, Never>] = []
   private var redrawing: Task<Void, Never>?
   private var statusItem: NSStatusItem?
-  private var itemShown = MenuBarItemShown.notYet
+  private var painter: MenuBarItemPainter?
   private var panel: FloatingListPanel?
   private var driver: ListWindowDriver?
   private var screensChanged: NSObjectProtocol?
+  private var keeper: HiddenAccountsKeeper?
+  private let settings = SettingsStore()
+  private var settingsWindow: SettingsWindow?
+
+  private var hidden: Set<String> { keeper?.hidden ?? [] }
 
   /// How often the code on disk is compared with the commit this app carries.
   static let codeCheckEvery: Duration = .seconds(600)
@@ -117,32 +157,39 @@ final class AppModel: NSObject, NSWindowDelegate {
     self.info = info
     let paths = AppPaths(home: home, bundleID: info.bundleID ?? "local.accountlimits.AccountLimits.unknown")
     self.paths = paths
-    notifier = Notifier(sender: SystemNoticeSender(), files: DiskFileStore(), path: paths.notices, zone: .autoupdatingCurrent)
-    store = ListStore(listModel(AppState(), now: SystemWallClock().nowMs(), zone: .autoupdatingCurrent))
+    let (alerts, alertFeed) = AsyncStream.makeStream(of: UsableAlert?.self)
+    let (clicks, clickFeed) = AsyncStream.makeStream(of: String.self)
+    self.alerts = alerts
+    self.clicks = clicks
+    sender = SystemNoticeSender(clicked: clickFeed)
+    notifier = Notifier(
+      sender: sender, files: DiskFileStore(), path: paths.notices, zone: .autoupdatingCurrent, onAlert: { alertFeed.yield($0) })
+    // The list of an app that has read nothing yet: it knows no account, so there is none to hide.
+    store = ListStore(listModel(AppState(), now: SystemWallClock().nowMs(), zone: .autoupdatingCurrent, hidden: []))
     super.init()
   }
 
   func apply(_ event: AppEvent) {
     state = reduce(state, event)
     redraw()
-    notifier.offer(noticeFacts(state, now: clock.nowMs(), awakeMs: awake.awakeMs()))
+    notifier.offer(noticeFacts(state, now: clock.nowMs(), awakeMs: awake.awakeMs(), hidden: hidden))
   }
 
   /// Draws the menu bar item and the list from the state as it is now.
   private func redraw() {
-    let model = listModel(state, now: clock.nowMs(), zone: .autoupdatingCurrent)
+    let now = clock.nowMs()
+    let model = listModel(state, now: now, zone: .autoupdatingCurrent, hidden: hidden)
     if model != store.model { store.model = model }
-    guard let button = statusItem?.button, itemShown.needsDrawing(for: model.menuBar) else { return }
-    let image = menuBarImage(fractions: model.menuBar)
-    itemShown = menuBarItemShown(fractions: model.menuBar, pictureDrawn: image != nil)
-    button.image = image
-    button.title = itemShown.title
+    panel?.hasSettingsButton = model.settingsButton
+    let rows = settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved)
+    if rows != settings.model { settings.model = rows }
+    painter?.show(fractions: model.menuBar)
   }
 
   private var showingList: Bool { driver?.state.open == true }
 
   /// Started again whenever the list opens or closes, so the pace changes at once. Each turn also
-  /// has the driver ask again for whatever macOS let go of: the item's pressed look, the list's place.
+  /// has the driver put the list back wherever macOS moved it.
   private func keepRedrawing() {
     redrawing?.cancel()
     let every = RedrawPace.interval(listOpen: showingList)
@@ -159,35 +206,90 @@ final class AppModel: NSObject, NSWindowDelegate {
     keepRedrawing()
   }
 
+  /// The person did something to the menu bar item, the list or the alert's notification, which
+  /// ends the alert that another account can be used. The dot goes at once, and the notifier, which
+  /// keeps the alert, is told.
+  private func interacted() {
+    painter?.setAlert(nil)
+    notifier.interacted()
+  }
+
   private func pinPressed() {
     guard let driver else { return }
     driver.pinPressed()
     store.pinned = driver.state.pinned
   }
 
+  /// Opens the Settings window, which is made the first time it is asked for.
+  private func settingsPressed() {
+    interacted()
+    let window = settingsWindow ?? makeSettingsWindow()
+    if !window.isShown { settings.focus = SettingsFocus() }
+    openSettings(window, visible: NSScreen.screens.first?.visibleFrame)
+  }
+
+  private func makeSettingsWindow() -> SettingsWindow {
+    let window = SettingsWindow()
+    let host = NSHostingController(rootView: SettingsWindowRoot(store: settings, onSwitch: { [weak self] key, shown in self?.switchPressed(key, shown: shown) }))
+    host.sizingOptions = [.preferredContentSize]
+    window.contentViewController = host
+    window.onKey = { [weak self] key in self?.settingsKey(key) }
+    window.onClose = { [weak self] in self?.settingsClosed() }
+    settingsWindow = window
+    return window
+  }
+
+  /// The words about a switch that could not be saved were about one press, so a window opened
+  /// again shows none.
+  private func settingsClosed() {
+    settings.unsaved = settings.unsaved.after(.windowClosed)
+    redraw()
+  }
+
+  private func settingsKey(_ key: SettingsKey) {
+    let (focus, pressed) = settings.focus.after(key, rows: settings.model.rows.count)
+    settings.focus = focus
+    if let pressed, settings.model.rows.indices.contains(pressed) {
+      let row = settings.model.rows[pressed]
+      switchPressed(row.id, shown: !row.on)
+    }
+  }
+
+  /// A press on a switch, by the mouse or the keyboard. The keeper is there from the start, before
+  /// any window can be opened.
+  private func switchPressed(_ key: String, shown: Bool) {
+    guard let keeper else { return say("a Show in list switch was pressed before the hidden accounts were read") }
+    let announce: (String) -> Void = { words in AccessibilityNotification.Announcement(words).post() }
+    settings.unsaved = pressSwitch(key, shown: shown, keeper: keeper, unsaved: settings.unsaved, say: announce)
+    redraw()
+  }
+
   /// Makes the list's window and the driver that keeps it and the menu bar item as this Mac's file says.
-  private func makeList(for button: NSStatusBarButton) {
+  private func makeList(item: MenuBarItemPainter) {
     let loaded = ListWindowStore.atLaunch(files: files, paths: paths)
     for problem in loaded.problems { say(problem) }
     store.pinned = loaded.state.pinned
 
     let panel = FloatingListPanel()
-    let host = NSHostingController(rootView: ListWindowRoot(store: store, onPin: { [weak self] in self?.pinPressed() }))
+    let host = NSHostingController(rootView: ListWindowRoot(
+      store: store, onPin: { [weak self] in self?.pinPressed() }, onSettings: { [weak self] in self?.settingsPressed() }))
     host.sizingOptions = [.preferredContentSize]
     panel.contentViewController = host
     panel.delegate = self
     panel.onPin = { [weak self] in self?.pinPressed() }
+    panel.onSettings = { [weak self] in self?.settingsPressed() }
+    panel.hasSettingsButton = store.model.settingsButton
     self.panel = panel
 
     let driver = ListWindowDriver(
-      state: loaded.state, list: panel, item: MenuBarButton(button),
+      state: loaded.state, list: panel, item: item,
       world: .init(
         // The first screen is the one with the menu bar.
         screens: { ScreenArrangement(NSScreen.screens.map { .init(frame: $0.frame, visible: $0.visibleFrame) }) },
         mouseIsDown: { NSEvent.pressedMouseButtons != 0 },
-        nextTurn: { work in DispatchQueue.main.async { MainActor.assumeIsolated { work() } } },
         save: { try loaded.save($0) },
         report: { [weak self] in self?.say($0) }))
+    driver.onInteracted = { [weak self] in self?.interacted() }
     self.driver = driver
     screensChanged = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.driver?.sync() }
@@ -205,19 +307,18 @@ final class AppModel: NSObject, NSWindowDelegate {
     panel?.invalidateShadow()
   }
 
-  func windowDidMove(_ notification: Notification) {
-    driver?.listMoved()
-  }
-
   func start() {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.button?.target = self
     item.button?.action = #selector(itemPressed)
-    item.button?.setAccessibilityLabel("Claude limits")
     statusItem = item
+    painter = item.button.map { MenuBarItemPainter(button: $0) }
+    let kept = HiddenAccountsStore.atLaunch(files: files, paths: paths)
+    for problem in kept.problems { say(problem) }
+    keeper = HiddenAccountsKeeper(hidden: kept.hidden, save: kept.save, report: { [weak self] in self?.say($0) })
     apply(.started(at: clock.nowMs()))
-    if let button = item.button {
-      makeList(for: button)
+    if let painter {
+      makeList(item: painter)
     } else {
       say("the menu bar item has no button, so the list cannot be shown")
     }
@@ -242,7 +343,14 @@ final class AppModel: NSObject, NSWindowDelegate {
       await self?.apply(event)
     }
     tasks.append(Task { await reader.loop(clock: ContinuousClock()) })
+    sender.listen()
     tasks.append(Task { [notifier] in await notifier.run() })
+    tasks.append(Task { [weak self, alerts] in
+      for await alert in alerts { self?.painter?.setAlert(alert?.title) }
+    })
+    tasks.append(Task { [weak self, clicks] in
+      for await identifier in clicks where noticeClickEndsAlert(identifier: identifier) { self?.interacted() }
+    })
 
     let files = self.files, runner = self.runner, paths = self.paths, commit = info.commit
     tasks.append(Task { [weak self] in

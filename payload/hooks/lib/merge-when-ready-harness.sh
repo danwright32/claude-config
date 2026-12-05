@@ -310,8 +310,14 @@ case "$*" in
   "api repos/acme/widget/actions/runs/"*"/jobs"*)
     fail_read jobs
     id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/runs/([0-9]+)/jobs.*#\1#p')"
-    # jobsjson-<id> holds GitHub's whole answer, a recorded one, for the runner queue (#2714).
-    if [ -s "$ST/jobsjson-$id" ]; then cat "$ST/jobsjson-$id"; exit 0; fi
+    # jobsjson-<id> holds GitHub's whole answer, a recorded one, for the runner queue (#2714). Cut to
+    # the page asked for (per_page), as GitHub answers, so a run with more jobs than one page holds is
+    # read as the helper really reads it (#4355).
+    if [ -s "$ST/jobsjson-$id" ]; then
+      pp="$(printf '%s\n' "$*" | sed -nE 's/.*[?&]per_page=([0-9]+).*/\1/p')"
+      [ -n "$pp" ] && jq -c --argjson n "$pp" '.jobs |= .[0:$n]' "$ST/jobsjson-$id" 2>/dev/null || cat "$ST/jobsjson-$id"
+      exit 0
+    fi
     n="$(rd "jobs-$id")"
     printf '{"total_count":%s,"jobs":[]}\n' "${n:-1}"
     ;;
@@ -327,7 +333,11 @@ case "$*" in
   "api repos/acme/widget/actions/runs/"*"/artifacts"*)
     fail_read runartifacts
     id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/runs/([0-9]+)/artifacts.*#\1#p')"
-    if [ -s "$ST/artifactsjson-$id" ]; then cat "$ST/artifactsjson-$id"; else printf '%s\n' '{"total_count":0,"artifacts":[]}'; fi
+    # Cut to the page asked for (per_page), as GitHub answers (#4355).
+    pp="$(printf '%s\n' "$*" | sed -nE 's/.*[?&]per_page=([0-9]+).*/\1/p')"
+    if [ ! -s "$ST/artifactsjson-$id" ]; then printf '%s\n' '{"total_count":0,"artifacts":[]}'
+    elif [ -n "$pp" ] && jq -c --argjson n "$pp" '.artifacts |= .[0:$n]' "$ST/artifactsjson-$id" 2>/dev/null; then :
+    else cat "$ST/artifactsjson-$id"; fi
     ;;
   # The annotations of one check run (claude-config#3312): annotations-<id> holds GitHub's answer,
   # none when unset, and annotations-fails makes a read fail.

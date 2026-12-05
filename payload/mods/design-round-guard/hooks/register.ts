@@ -78,6 +78,47 @@ import {
   pacer,
   leavesGitAlone,
   gitMove,
+  runsBehind,
+  RUNS_BEHIND_MAX,
+  evalMoveUnread,
+  heldInText,
+  deepUnread,
+  handedUnread,
+  type HeldInText,
+  EVAL_MOVE_REMEDY,
+  EVAL_PROGRAM_REMEDY,
+  EVAL_ADDRESS_REMEDY,
+  workedOutWord,
+  namesGit,
+  wordsNameGit,
+  redirectFirst,
+  textUnread,
+  TEXT_UNREAD_REMEDY,
+  mayBeAlias,
+  splitAlias,
+  givesGitSettings,
+  givesGitProgram,
+  type ProgramGiven,
+  PROGRAM_SETTING_REMEDY,
+  ADDRESS_SETTING_REMEDY,
+  aliasWord,
+  unknownWordAfter,
+  writesThroughRedirect,
+  redirectWrites,
+  namesOneFile,
+  readerWrites,
+  settingApart,
+  SETTING_APART_REMEDY,
+  redirectApart,
+  redirectApartSaid,
+  cutAtDescriptor,
+  redirectCutSaid,
+  REDIRECT_CUT_REMEDY,
+  wordsAsText,
+  REDIRECTS_APART_MAX,
+  REDIRECT_APART_REMEDY,
+  ALIAS_REMEDY,
+  ALIAS_NAMES_MAX,
   type MoveAsk,
   type MovedFile,
   movedFiles,
@@ -99,6 +140,7 @@ import {
   indexSource,
   wholeRestoreSource,
   plainLine,
+  listedAsRun,
   runsAfter,
   holdsAsFile,
   restoredSaid,
@@ -163,6 +205,7 @@ import {
   unsureCard,
   unsure,
 } from './rules.ts'
+import { type LineWrite, STORED_GIT, givesMergeProgram, stillAsked, stillAskedSaid } from './shipped.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCall, cutCheck, cutWhy } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
@@ -535,7 +578,7 @@ const guessAt = async ($: EngineInterface, found: string, folder: string | undef
 // it also carries what to do instead where there is something.
 // `unknown`, on a file handed to a program mod-kit's write reader does not know (#3323), is the
 // reader's own words for why it was read as a writer and what to do, which the refusal says.
-type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string; merge?: true }; unknown?: { why: string; remedy: string } }
+type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string; merge?: true; kept?: string }; unknown?: { why: string; remedy: string } }
 
 // A path without its `.` segments or a trailing slash (`lib/.` and `lib/` are lib), as git lists it.
 const plainPath = (path: string) => path.replace(/\/\.(?=\/|$)/g, '').replace(/(.)\/+$/, '$1')
@@ -607,16 +650,18 @@ const namedApart = async ($: EngineInterface, g: { gitDir?: string; workTree?: s
 
 // #3279 (Dan, 2026-11-19, "Ask only if a look file arrives"): one read only question to git about a
 // move, in the checkout it runs in. Never a command that changes anything: rev-parse, diff
-// --name-status, log --no-walk, rev-list --no-walk, for-each-ref, ls-tree and merge-base only. Why
+// --name-status, log --no-walk, rev-list --no-walk, for-each-ref, ls-tree, merge-base, config read
+// with --get or --get-regexp, and check-attr only. Why
 // not, in words, where git cannot say: it fails, cannot run, runs past its time, or prints more than
 // can be read whole. `at` is where the question is put (GitAt, #3337). Where git fails, `asked` and
 // `stderr` carry the question and git's whole message, for a caller that must tell one failure from
-// another (#3333, picksUnread).
+// another (#3333, picksUnread). `git` is how git is run where that is not by its name alone (#3990,
+// shipped.ts STORED_GIT, which reads only stored history).
 type GitFailed = { why: string; code?: number; asked?: string; stderr?: string }
-const askGit = async ($: EngineInterface, at: GitAt, args: string[]): Promise<{ out: string } | GitFailed> => {
+const askGit = async ($: EngineInterface, at: GitAt, args: string[], git: readonly string[] = ['git']): Promise<{ out: string } | GitFailed> => {
   const said = `git ${args.join(' ')}`
   try {
-    const r = await $.process.run(['git', ...(typeof at === 'string' ? ['-C', at] : at), ...args], { timeoutMs: 5000 })
+    const r = await $.process.run([...git, ...(typeof at === 'string' ? ['-C', at] : at), ...args], { timeoutMs: 5000 })
     if (r.exitCode !== 0) return { why: `${said} exited ${r.exitCode}: ${r.stderr.trim().split('\n')[0] || 'with no message'}`, code: r.exitCode, asked: said, stderr: r.stderr }
     if (r.isStdoutTruncated) return { why: `${said} printed more than could be read whole` }
     return { out: r.stdout }
@@ -639,14 +684,21 @@ const commitOf = async ($: EngineInterface, at: GitAt, name: string): Promise<{ 
 // the commit holds exactly as the default branch does (rules.ts beyondDefault), which has shipped.
 // The default branch is the one mod-kit reads from the checkout's own record of its remote, at the
 // commit last fetched; it is never taken from the command, and nothing here reaches the network.
-// Three more questions that change nothing, asked only when a look changing file arrives: the
-// default branch's commit (rev-parse), the newest commit the two share (merge-base), and, where
-// that is not the commit itself, what the commit holds beyond it (diff --name-status). Each skip
+// Its questions change nothing and are asked only when a look changing file arrives: the default
+// branch's commit (rev-parse), the newest commit the two share (merge-base), and, where that is
+// not the commit itself, what the commit holds beyond it (diff --name-status); then, only where a
+// file is about to be left out, the ones shipped.ts stillAsked puts. Each skip
 // is written to the guard's log before the files are left out. Every file is returned, so asked
 // about as before, where the checkout's branch cannot be read (a detached head too), it records no
 // default branch, that branch was never fetched, or git fails, shares no commit or prints what
 // cannot be read. A reader or a log that throws stops the whole check, which holds the call.
-const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string): Promise<MovedFile[]> => {
+// #3990: a file about to be left out is still asked about where shipped.ts says so: the checkout
+// reads its history through a graft, a merge program is named for the file, or the command gives
+// merge settings of its own (`given`, shipped.ts givesMergeProgram), or the command line may write
+// a file git reads its settings or attributes from (`writes`, lineWrites, read with the home
+// folder `home`). `kept` takes each such file
+// with what a refusal says of it, and the guard's log says why it stayed asked about.
+const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string, given: string | undefined, writes: readonly LineWrite[], home: string, kept: Map<string, string>): Promise<MovedFile[]> => {
   const looks = files.filter(f => look(`${tree}/${f.rel}`))
   if (!looks.length) return files
   const b = await kitBranch($, asks, { path: tree })
@@ -666,8 +718,12 @@ const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: st
   }
   const { shipped } = beyondDefault(looks, beyond)
   if (!shipped.length) return files
-  await $.ui.log(onDefaultSaid(said, shipped.map(f => f.rel), ref, tip.sha), { to: 'debug' })
-  const skip = new Set(shipped.map(f => f.rel))
+  const asked = await stillAsked((args, stored) => askGit($, tree, [...args], stored ? STORED_GIT : undefined), { commit, tip: tip.sha, shared, files: shipped.map(f => f.rel), said, given, writes, tree, home })
+  for (const why of new Set(asked.values())) await $.ui.log(stillAskedSaid([...asked].flatMap(([rel, w]) => (w === why ? [rel] : [])), why), { to: 'debug' })
+  for (const [rel, why] of asked) kept.set(rel, why)
+  const skip = new Set(shipped.flatMap(f => (asked.has(f.rel) ? [] : [f.rel])))
+  if (!skip.size) return files
+  await $.ui.log(onDefaultSaid(said, [...skip], ref, tip.sha), { to: 'debug' })
   return files.filter(f => !skip.has(f.rel))
 }
 
@@ -786,6 +842,268 @@ const toldElsewhere = (g: { gitDir?: string; workTree?: string }, elsewhere: rea
   return name === undefined ? undefined : `the command names ${name} somewhere other than as a setting on a git command itself, so the guard cannot tell which working folder git writes in`
 }
 
+// #3990: the commands of a call as the guard looks for a git move in them. A command that only runs
+// other text (rules.ts runsBehind) gives way to the commands that text holds, read by mod-kit's
+// pipeline in the folder the command runs in and with the settings written in front of it, and each
+// of those is read the same way in turn. Text that names git nowhere is not read again, so the
+// command stays as mod-kit gave it. One wrapped more than RUNS_BEHIND_MAX deep is kept and marked
+// `deep`, which holds it. mod-kit's own reading is not changed: this is the guard's reading of a
+// move alone, and no other mod's verdict moves with it. An eval stays in its place, as the command
+// that may change what a later move brings in, and carries what its text holds (`evals`): the shell
+// reads that text again after filling in its values, so a move in it is held, never judged. Text
+// eval or rtk hands to a shell that names git behind a first word the shell works out as it runs
+// (rules.ts workedOutWord), or in a command that begins with a redirect (rules.ts redirectFirst),
+// is kept and marked `unreadText`, which holds it. That shell works out every word of the text, so
+// the same holds for a first word found behind a further command that runs its words
+// (`eval "noglob $(...)"`): `inText` is who handed over the text the commands being read came
+// from, at whatever depth. The eval or rtk command whose text
+// holds such a command takes the mark itself, so the refusal quotes the command as it was written
+// and says the text was not read, never that it holds a move. The marks are named apart from every
+// field mod-kit gives a command, which the spread carries along.
+type Reread = RunCommand & { deep?: true; evals?: readonly Reread[]; unreadText?: { runner: string; word: string; redirect?: true }; cut?: CutHeld }
+// #3990: which commands of a list are the first half of one the reader cut in two at an input
+// descriptor copied or closed (rules.ts cutAtDescriptor), by their place, where the command put
+// back together and read again as text is one the guard judges: a move, a word that may be an
+// alias for one, a setting it holds, or a command it could not read. Each is given with the
+// command as written and the redirect. The list itself stays as the reader gave it, and a cut
+// command that is none of those is not marked, so every other command is judged as it was.
+type CutHeld = { said: string; redirect: string }
+const cutCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], depth: number): Promise<Map<number, CutHeld>> => {
+  const held = new Map<number, CutHeld>()
+  for (let i = 0; i < commands.length; i++) {
+    const cut = cutAtDescriptor(commands, i)
+    if (cut === undefined) continue
+    const c = commands[i] as RunCommand
+    if (wordsNameGit(cut.words.join(' '))) {
+      const mark = { said: wordsSaid([cut.said]), redirect: cut.redirect }
+      if (depth >= RUNS_BEHIND_MAX) held.set(i, mark)
+      else {
+        const read = (await kitPipeline($, at.asks, { command: wordsAsText(cut.words), cwd: c.folder ?? at.cwd, home: at.home })) as readonly RunCommand[]
+        const again = await rereadCommands($, at, c.env?.length ? read.map(r => ({ ...r, env: [...(c.env as string[]), ...(r.env ?? [])] })) : read, depth + 1)
+        if ((await moveIn($, at, again)) !== undefined) held.set(i, mark)
+      }
+    }
+    i = cut.last
+  }
+  return held
+}
+const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], depth = 0, inText?: string): Promise<Reread[]> => {
+  const out: Reread[] = []
+  const cuts = await cutCommands($, at, commands, depth)
+  for (const [k, c] of commands.entries()) {
+    const cut = cuts.get(k)
+    if (cut !== undefined) {
+      out.push({ ...c, cut })
+      continue
+    }
+    const behind = runsBehind(c)
+    // The words behind noglob and its kin in text eval or rtk handed over are part of that text,
+    // which names git, and are read again whatever they name alone, so a first word the shell
+    // works out is held behind them as it is where it begins the text. An eval or rtk in that text
+    // hands on text of its own, read again only where that names git (rules.ts wordsNameGit).
+    const sameText = inText !== undefined && behind !== undefined && !behind.evaled && !behind.joined
+    if (behind === undefined || (!sameText && !wordsNameGit(behind.text))) {
+      out.push(c)
+      continue
+    }
+    if (depth >= RUNS_BEHIND_MAX) {
+      out.push({ ...c, deep: true })
+      continue
+    }
+    const inner = (await kitPipeline($, at.asks, { command: behind.text, cwd: c.folder ?? at.cwd, home: at.home })) as readonly RunCommand[]
+    const runner = behind.evaled ? 'eval' : behind.joined ? `rtk ${c.words[0]}` : inText
+    if (runner !== undefined) {
+      const word = inner.map(r => workedOutWord(r.words)).find(w => w !== undefined)
+      if (word !== undefined) {
+        out.push({ ...c, unreadText: { runner, word } })
+        continue
+      }
+      const redirect = inner.map(r => redirectFirst(r.words)).find(w => w !== undefined)
+      if (redirect !== undefined) {
+        out.push({ ...c, unreadText: { runner, word: redirect, redirect: true } })
+        continue
+      }
+    }
+    const placed = inner.map(r => ({ ...r, ...(c.folder === null ? { folder: null } : {}), ...(c.env?.length ? { env: [...c.env, ...(r.env ?? [])] } : {}) }))
+    const read = await rereadCommands($, at, placed, depth + 1, runner)
+    const unread = runner === undefined ? undefined : read.find(r => r.unreadText)?.unreadText
+    if (unread) out.push({ ...c, unreadText: unread })
+    else if (behind.evaled) out.push({ ...c, evals: read })
+    else out.push(...read)
+  }
+  return out
+}
+// Why a git command is held for a program its own settings name (rules.ts givesGitProgram), from
+// its words before the subcommand mod-kit read, or all of them where it read none.
+const programGiven = (c: RunCommand, g: Pick<KitGit, 'sub' | 'args'>): ProgramGiven | undefined => givesGitProgram(c.words, leadOf(c, g), c.env ?? [])
+// How many of a git command's words come before the word mod-kit read as the git command, or all
+// of them where it read none.
+const leadOf = (c: RunCommand, g: Pick<KitGit, 'sub' | 'args'>): number => (g.sub === undefined ? c.words.length : c.words.length - g.args.length - 1)
+
+// #3990: every file the commands of a line write that a merge on that line may then read as one of
+// git's own (shipped.ts LineWrite), each with the place on the line of the command that writes it
+// (`at`): each redirect's file, and for a command that otherwise only reads, each file its own
+// words have it write (rules.ts readerWrites). Taken from the whole line and not only what stands
+// before the merge: a line can write the file while a merge it put in the background waits, and
+// the caller leaves out the writes that cannot reach a merge. The text an eval hands on is read
+// into only where rereadCommands read it, which is where that text names git as a word; any other
+// eval is a command that does more than read, which holds a merge after it and is not read after
+// one. `gits` is mod-kit's git reading of each command, where the caller has it.
+type PlacedWrite = LineWrite & { at: number }
+const lineWrites = async ($: EngineInterface, at: Where, commands: readonly Reread[], gits?: readonly (KitGit | null | undefined)[]): Promise<PlacedWrite[]> => {
+  const writes: PlacedWrite[] = []
+  for (const [j, c] of commands.entries()) {
+    if (c.evals) {
+      for (const w of await lineWrites($, at, c.evals)) writes.push({ ...w, at: j })
+      continue
+    }
+    const said = wordsSaid(c.words)
+    // The file a word names, where it names one the guard can place: by a whole path, or, with
+    // `relative`, from the folder the command runs in where that could be followed.
+    const placed = (word: string | undefined, relative: boolean): { path: string } | Record<string, never> => {
+      if (word === undefined || !namesOneFile(word)) return {}
+      const whole = /^(?:\/|~|\$HOME|\$\{HOME\})/.test(word)
+      return whole || (relative && c.folder !== null) ? { path: resolvePath(word, c.folder ?? at.cwd, at.home) } : {}
+    }
+    for (const word of redirectWrites(c.words)) writes.push({ said, at: j, ...placed(word, true) })
+    const isGit = (c.words[0] ?? '').split('/').pop() === 'git'
+    const g = gits ? gits[j] : isGit ? await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) }) : undefined
+    // git reads a file it writes by its own words from the folder it was told to run in, which
+    // the guard does not work out here, so only a whole path places one.
+    for (const word of readerWrites(c.words, g ?? undefined)) writes.push({ said, at: j, own: true, ...placed(word, !isGit) })
+  }
+  return writes
+}
+// The first of the commands a text holds that may move committed work, as its words: a git move,
+// read or not, a git command that gives a program setting the guard holds, a git word that may be
+// an alias for a move, one wrapped too deep to read, and one inside a further eval.
+const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[], redirects = 0): Promise<HeldInText | undefined> => {
+  for (const c of commands) {
+    if (c.deep) return { said: wholeSaid(c), unread: deepUnread() }
+    if (c.unreadText) return { said: wholeSaid(c), unread: handedUnread(c.unreadText.runner, c.unreadText.word, c.unreadText.redirect) }
+    if (c.cut) return { said: c.cut.said, unread: `which ${redirectCutSaid(c.cut.redirect)}` }
+    if (c.evals) {
+      const inner = await moveIn($, at, c.evals, redirects)
+      if (inner !== undefined) return inner
+    } else if ((c.words[0] ?? '').split('/').pop() === 'git') {
+      const g = await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) })
+      const redirected = await behindRedirect($, at, c, g ?? undefined, redirects)
+      if (redirected !== undefined) return { said: wordsSaid(c.words), unread: `which ${redirectApartSaid(redirected)}` }
+      const program = g ? programGiven(c, g) : undefined
+      if (program !== undefined) return { said: wordsSaid(c.words), program: program.why, ...(program.address ? { address: true as const } : {}) }
+      const apart = g ? settingApart(c.words, leadOf(c, g)) : undefined
+      if (apart !== undefined) return { said: wordsSaid(c.words), unread: `which ${apart}` }
+      if (gitMove(g ?? undefined)) return { said: wordsSaid(c.words) }
+      if (mayBeAlias(g?.sub)) return { said: wordsSaid(c.words), unknown: g.sub }
+    } else {
+      const redirected = await behindRedirect($, at, c, undefined, redirects)
+      if (redirected !== undefined) return { said: wordsSaid(c.words), unread: `which ${redirectApartSaid(redirected)}` }
+    }
+  }
+  return undefined
+}
+// #3990: the redirect a command is held for, where one stands before git's own command word
+// (rules.ts redirectApart) and the command read without it is one the guard judges: a move, a
+// word that may be an alias for one, a setting it holds, or a command it could not read. A git
+// command is read again without the redirect; one that begins with a redirect is read again as
+// text wherever the words after it name git (rules.ts wordsNameGit), past whatever runs the git
+// command it goes on to name and into the text it hands a shell or an eval. Undefined where no
+// redirect stands there, and where the command behind it is none of those (`git 2>&1 status`).
+// `g` is mod-kit's git reading of the command, where its first word is git.
+const behindRedirect = async ($: EngineInterface, at: Where, c: Reread, g: KitGit | undefined, redirects = 0): Promise<string | undefined> => {
+  const isGit = (c.words[0] ?? '').split('/').pop() === 'git'
+  const began = isGit ? undefined : redirectApart(c.words)
+  const apart = isGit ? (g ? redirectApart(c.words, leadOf(c, g)) : undefined) : began !== undefined && wordsNameGit(began.rest.join(' ')) ? began : undefined
+  if (apart === undefined) return undefined
+  if (redirects >= REDIRECTS_APART_MAX) return apart.redirect
+  let behind: readonly Reread[]
+  if (isGit) {
+    // A word left where the git command stands that is no plain word, and no further redirect
+    // to read past, is one the guard could not read.
+    const again = await kitGit($, at.asks, { words: apart.rest, ...(c.env ? { env: [...c.env] } : {}) })
+    if (again?.sub !== undefined && !/^[A-Za-z][A-Za-z0-9-]*$/.test(again.sub) && redirectApart(apart.rest, leadOf({ words: apart.rest }, again)) === undefined) return apart.redirect
+    behind = [{ ...c, words: apart.rest }]
+  } else {
+    const read = (await kitPipeline($, at.asks, { command: wordsAsText(apart.rest), cwd: c.folder ?? at.cwd, home: at.home })) as readonly RunCommand[]
+    behind = await rereadCommands($, at, c.env?.length ? read.map(r => ({ ...r, env: [...(c.env as string[]), ...(r.env ?? [])] })) : read)
+  }
+  return (await moveIn($, at, behind, redirects + 1)) === undefined ? undefined : apart.redirect
+}
+
+// #3990: what git's settings make of a git command whose first word the guard does not know as a
+// command of git's own (rules.ts mayBeAlias), asked of git at the top of the checkout it runs in with
+// `git config --get alias.<word>`, which changes nothing: exit 0 with the value, exit 1 and no
+// message where there is no such alias (measured with git 2.51.1). An alias for a git command is
+// read as that command, its words in the word's place, through mod-kit's git reader again, and one
+// alias on to the next ALIAS_NAMES_MAX times at most. Undefined where the word is no alias, the
+// command runs in no checkout, or a shell alias (`!`) holds no git move. Why not, so the command is
+// held, wherever the guard cannot tell what git would take the word to mean: settings given on the
+// command or beside it, a repository named apart, a folder that cannot be followed, a command
+// before it on the line that may change git's settings (the rule a move has), git unable to
+// answer, a value git cannot split, and a shell alias whose text holds a move, which the shell
+// reads for itself.
+type KitGit = NonNullable<Awaited<ReturnType<EngineInterface['modkit']['git']>>>
+const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit, before: { command: RunCommand; writes: boolean } | undefined, elsewhere: readonly ('GIT_DIR' | 'GIT_WORK_TREE')[]): Promise<{ git: KitGit } | { why: string; remedy: string } | undefined> => {
+  const sub = g.sub as string
+  const held = (why: string, remedy = ALIAS_REMEDY) => ({ why: `${aliasWord(sub)}, and ${why}`, remedy })
+  if (c.folder === null) return held('the folder it runs in could not be followed', 'Run it after a cd the guard can follow, or with git -C and the folder written out.')
+  let lead = c.words.slice(0, c.words.length - g.args.length - 1)
+  // git reads each -C from the one before it, and the folder read here is the last one alone.
+  if (lead.filter(w => w === '-C').length > 1) return held('the command names more than one folder with -C, which the guard does not follow from one to the next', 'Run it with one -C and the folder written out, or after a cd the guard can follow, and the guard reads it then.')
+  const folder = c.folder ?? at.cwd
+  const dir = g.dir === undefined ? folder : resolvePath(g.dir, folder, at.home)
+  let tree: string | null
+  try {
+    tree = await kitTree($, at.asks, { path: dir })
+  } catch (err) {
+    return held(`the disk could not say which checkout ${dir} is in: ${message(err)}`)
+  }
+  if (tree === null) return undefined
+  const given = givesGitSettings(lead, c.env ?? [])
+  if (given !== undefined) return held(`the command ${given}`)
+  if (g.gitDir !== undefined || g.workTree !== undefined || toldElsewhere(g, elsewhere) !== undefined)
+    return held(
+      'the command names its repository or working folder apart from the folder it runs in, whose settings the guard does not read',
+      "Run it from inside the repository it means, with no --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE, under git's own name for the command, and the guard reads it then.",
+    )
+  if (before !== undefined) return { why: unknownWordAfter(sub, before.command.words.slice(0, 6).join(' '), before.writes), remedy: MOVE_ALONE_REMEDY }
+  let name = sub
+  let args: readonly string[] = g.args
+  for (let n = 0; n < ALIAS_NAMES_MAX; n++) {
+    // Asked at the top of the checkout, where the move is judged: the folder as written may hold a
+    // value the shell fills in and name no folder on disk.
+    const r = await askGit($, tree, ['config', '--get', `alias.${name}`])
+    if ('why' in r) return r.code === 1 && (r.stderr ?? '').trim() === '' ? undefined : held(`git could not say what its settings make of it: ${r.why}`)
+    const value = r.out.replace(/\n$/, '')
+    if (value.startsWith('!')) {
+      if (!namesGit(value)) return undefined
+      const inner = await moveIn($, at, await rereadCommands($, at, (await kitPipeline($, at.asks, { command: value.slice(1), cwd: tree, home: at.home })) as readonly RunCommand[]))
+      return inner === undefined ? undefined : { why: `git's settings make ${name} a shell command that holds ${heldInText(inner)}`, remedy: ALIAS_REMEDY }
+    }
+    const words = splitAlias(value)
+    if (words === undefined || !words.length) return { why: `git's settings give ${name} a value the guard cannot split into words`, remedy: ALIAS_REMEDY }
+    const whole = [...lead, ...words, ...args]
+    const stands = await kitGit($, at.asks, { words: whole, ...(c.env ? { env: [...c.env] } : {}) })
+    if (!stands || stands.sub === undefined) return { why: `git's settings make ${name} stand for \`${wordsSaid(words)}\`, which names no git command the guard can read`, remedy: ALIAS_REMEDY }
+    lead = whole.slice(0, whole.length - stands.args.length - 1)
+    const set = givesGitSettings(lead, [])
+    if (set !== undefined) return { why: `git's settings make ${name} stand for \`${wordsSaid(words)}\`, which ${set}`, remedy: ALIAS_REMEDY }
+    if (!mayBeAlias(stands.sub)) return { git: stands }
+    name = stands.sub
+    args = stands.args
+  }
+  return { why: `git's settings make ${sub} another name through more names than the guard follows (${ALIAS_NAMES_MAX})`, remedy: ALIAS_REMEDY }
+}
+const RUNS_BEHIND_REMEDY = 'Run the git command itself as its own command, with nothing in front of it, and the guard reads it then.'
+// A command's words as a refusal quotes them, cut short where they run long.
+const wordsSaid = (words: readonly string[]): string => {
+  const said = words.join(' ')
+  return said.length > 120 ? `${said.slice(0, 117)}...` : said
+}
+// A command the guard did not read into, quoted with the programs mod-kit read past to name it
+// (`rtk` before `err`), so the refusal shows the command as it was written.
+const wholeSaid = (c: RunCommand): string => wordsSaid([...(c.behind ?? []), ...c.words])
+
 // `misplaced` (#3337) is why what git itself writes on the line (a checkout or restore of paths, git
 // rm, git mv, which mod-kit's reader places from the command's words alone, asking git nothing) may
 // land somewhere other than where the reader placed it: the command names its repository or working
@@ -801,15 +1119,42 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
   const targets: Target[] = []
   const restores: { word: string; path: string }[] = []
   let misplaced: string | undefined
-  if (!/\bgit\b/.test(command)) return { targets, restores }
-  const commands = (await kitPipeline($, at.asks, { command, cwd: at.cwd, home: at.home })) as readonly RunCommand[]
+  if (!namesGit(command)) return { targets, restores }
+  const typed = await kitPipeline($, at.asks, { command, cwd: at.cwd, home: at.home })
+  const commands = await rereadCommands($, at, typed as readonly RunCommand[])
   const gits: (Awaited<ReturnType<typeof $.modkit.git>> | undefined)[] = []
   // With the settings each command runs with (#3337), which may name its repository (GIT_DIR, GIT_WORK_TREE).
   for (const c of commands) gits.push((c.words[0] ?? '').split('/').pop() === 'git' ? await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) }) : undefined)
   const look = (p: string) => shapeKind(p) !== null || isModHookTs(p)
   const elsewhere = namedElsewhere(command, commands)
+  // The first command before the i-th on the line that may change what a move brings in, or what
+  // git's settings hold: anything but cd, a command that only reads and a restore of named paths.
+  const blocks = (b: RunCommand, j: number): boolean => b.words[0] !== 'cd' && !leavesGitAlone(b.words, gits[j] ?? undefined) && !pathRestore(gits[j] ?? undefined)
+  const blocksBefore = (i: number): number => commands.slice(0, i).findIndex(blocks)
+  // The first command before the i-th after which git cannot be asked what its settings make of
+  // a word: one of those, or one that writes a file through a redirect, which may be a file git
+  // reads its settings from. A move is not held by such a write, which changes nothing it brings
+  // in; where the file may be one of git's, a merge of the default branch has every file asked
+  // about (`written`, below).
+  const settingsBefore = (i: number): { command: RunCommand; writes: boolean } | undefined => {
+    const j = commands.slice(0, i).findIndex((b, k) => blocks(b, k) || writesThroughRedirect(b.words))
+    const command = commands[j]
+    return command === undefined ? undefined : { command, writes: !blocks(command, j) }
+  }
+  const written = await lineWrites($, at, commands, gits)
+  // The writes that can reach the move at `i`: every one before it, and of those after it all but
+  // the ones a plain line (rules.ts plainLine) with nothing in the background runs only once that
+  // move has finished (rules.ts runsAfter). A line is read as plain only where each command is
+  // one mod-kit read from the call's own text, with a `${NAME}` taken for the plain value it is,
+  // and only where each stands where the reader lists it (rules.ts listedAsRun): a shell handed
+  // the move as text is listed after it, and its own redirect is opened before the move starts.
+  const sequence = typed.length === commands.length && commands.every((c, k) => c === typed[k]) && listedAsRun(typed) && plainLine(command.replace(/\$\{\w+\}/g, '$'), typed) && !BACKGROUND.test(command)
+  const reaching = (i: number): readonly LineWrite[] => {
+    const later = sequence ? runsAfter(commands, i) : undefined
+    return later ? written.filter(w => !later.has(w.at)) : written
+  }
   for (const [i, c] of commands.entries()) {
-    const g = gits[i]
+    let g = gits[i]
     if (g && misplaced === undefined && ['checkout', 'restore', 'rm', 'mv'].includes(g.sub ?? '') && c.folder !== null) {
       // Told its repository or working folder from elsewhere in the call, the reader's path is the
       // folder the command runs in, a guess it keeps for the guards that judge by it.
@@ -824,7 +1169,70 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
         else if (named !== undefined && named.tree !== worded) misplaced = `git says its files land in ${named.tree}, the working folder the repository it names keeps, not in ${worded}`
       }
     }
-    const move = gitMove(g ?? undefined)
+    if (c.deep) {
+      const said = wholeSaid(c)
+      targets.push({ word: said, unread: `it names git inside more commands that each run the next than the guard reads (${RUNS_BEHIND_MAX})`, move: { said, remedy: RUNS_BEHIND_REMEDY } })
+      continue
+    }
+    if (c.unreadText) {
+      const said = wholeSaid(c)
+      targets.push({ word: said, unread: textUnread(c.unreadText.runner, c.unreadText.word, c.unreadText.redirect), move: { said, remedy: TEXT_UNREAD_REMEDY } })
+      continue
+    }
+    // A command the reader cut in two at an input descriptor copied or closed, which read as the
+    // one command it is holds something the guard judges (#3990): neither half is what git runs.
+    if (c.cut) {
+      targets.push({ word: c.cut.said, unread: `the command ${redirectCutSaid(c.cut.redirect)}`, move: { said: c.cut.said, remedy: REDIRECT_CUT_REMEDY } })
+      continue
+    }
+    if (c.evals) {
+      const inner = await moveIn($, at, c.evals)
+      if (inner !== undefined) {
+        const said = wordsSaid(c.words)
+        targets.push({ word: said, unread: evalMoveUnread(inner), move: { said, remedy: inner.program === undefined ? EVAL_MOVE_REMEDY : inner.address ? EVAL_ADDRESS_REMEDY : EVAL_PROGRAM_REMEDY } })
+      }
+      continue
+    }
+    // A redirect before the word mod-kit's reader took for the git command, or before git itself,
+    // holds a command the guard would judge without it (#3990): what `g` says of such a command is
+    // not what git runs.
+    const redirected = await behindRedirect($, at, c, g ?? undefined)
+    if (redirected !== undefined) {
+      const said = wordsSaid(c.words)
+      targets.push({ word: said, unread: `the command ${redirectApartSaid(redirected)}`, move: { said, remedy: REDIRECT_APART_REMEDY } })
+      continue
+    }
+    // A setting that names a program for git to run holds the command whatever its word (#3990):
+    // git starts that program from commands that are no move.
+    const program = g ? programGiven(c, g) : undefined
+    if (program !== undefined) {
+      const said = wordsSaid(c.words)
+      targets.push({ word: said, unread: `the command ${program.why}`, move: { said, remedy: program.address ? ADDRESS_SETTING_REMEDY : PROGRAM_SETTING_REMEDY } })
+      continue
+    }
+    // So does `--config-env` with its setting as a word of its own, which mod-kit's reader takes
+    // for the git command: whatever `g` says of such a command is not what git runs.
+    const settingRead = g ? settingApart(c.words, leadOf(c, g)) : undefined
+    if (settingRead !== undefined) {
+      const said = wordsSaid(c.words)
+      targets.push({ word: said, unread: `the command ${settingRead}`, move: { said, remedy: SETTING_APART_REMEDY } })
+      continue
+    }
+    let move = gitMove(g ?? undefined)
+    if (g && !move && mayBeAlias(g.sub)) {
+      // A word git's settings may make another name for a move (#3990) is read as the command it
+      // stands for and judged below as that command, quoted as the session wrote it.
+      const said = wordsSaid(['git', g.sub, ...g.args])
+      const alias = await aliasRead($, at, c, g, settingsBefore(i), elsewhere)
+      if (alias === undefined) continue
+      if ('why' in alias) {
+        targets.push({ word: said, unread: alias.why, move: { said, remedy: alias.remedy } })
+        continue
+      }
+      g = alias.git
+      const stands = gitMove(g)
+      move = stands === undefined ? undefined : { ...stands, said }
+    }
     if (!g || !move) continue
     const held = (unread: string, remedy?: string) => targets.push({ word: move.said, unread, move: { said: move.said, ...(remedy === undefined ? {} : { remedy }) } })
     if ('unread' in move) {
@@ -854,7 +1262,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
         continue
       }
     if (tree === null) continue
-    const first = commands.slice(0, i).findIndex((b, j) => b.words[0] !== 'cd' && !leavesGitAlone(b.words, gits[j] ?? undefined) && !pathRestore(gits[j] ?? undefined))
+    const first = blocksBefore(i)
     if (first >= 0) {
       const before = commands[first] as RunCommand
       const fetches = ['fetch', 'pull', 'remote'].includes(gits[first]?.sub ?? '')
@@ -864,7 +1272,11 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     // What is on the default branch is skipped only for a move read in the checkout it runs in
     // (#3337): the default branch is mod-kit's reading of the checkout on disk, which is not asked
     // of a repository named apart, so every file such a move brings in is asked about.
-    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said))
+    // #3990: the merge settings the command gives git itself. A word that is an alias stands for
+    // other words, so every word of the command is read for them.
+    const given = givesMergeProgram(c.words, g === gits[i] ? c.words.length - g.args.length - 1 : c.words.length, c.env ?? [])
+    const kept = new Map<string, string>()
+    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said, given, reaching(i), at.home, kept))
     if ('why' in got) {
       held(got.why, got.remedy)
       continue
@@ -881,7 +1293,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
       held(`it brings in ${files.length} files that may change the look, more than the ${MOVE_FILES_MAX} the guard reads one by one`)
       continue
     }
-    for (const f of files) targets.push({ word: f.rel, path: `${tree}/${f.rel}`, move: { said: move.said, ...(g.sub === 'merge' ? { merge: true as const } : {}) }, ...('removes' in f ? { removes: true as const } : { from: f.from, moved: true as const }) })
+    for (const f of files) targets.push({ word: f.rel, path: `${tree}/${f.rel}`, move: { said: move.said, ...(g.sub === 'merge' ? { merge: true as const } : {}), ...(kept.has(f.rel) ? { kept: kept.get(f.rel) as string } : {}) }, ...('removes' in f ? { removes: true as const } : { from: f.from, moved: true as const }) })
   }
   return { targets, restores, ...(misplaced === undefined ? {} : { misplaced }) }
 }
@@ -2561,7 +2973,8 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
   // Files changed only in a message's words never wait (#2845), and join the record of a pass.
   if (missing.length && !unread.length && missingPaths.every(p => logicOnly.has(p))) return passing(await withWords({ files: missingFiles, subjects: missing, trees: missingTrees, worded: [] }))
   // A file held because a git move brings it in (#3279) says so: the command itself names no file.
-  const moved = [...new Set(targets.flatMap(t => (t.move && t.path !== undefined && missingPaths.includes(t.path) ? [movedSaid(t.move.said)] : [])))]
+  // One the default branch holds as the merged commit does says why it was asked about all the same (#3990).
+  const moved = [...new Set(targets.flatMap(t => (t.move && t.path !== undefined && missingPaths.includes(t.path) ? [movedSaid(t.move.said), ...(t.move.kept === undefined ? [] : [t.move.kept])] : [])))]
   // A restore held only for what runs before it says how to put the file back in its own call (#3280).
   const how = [...sayHow].flatMap(([p, rel]) => (missingPaths.includes(p) ? [exactRestoreWay(rel)] : []))
   if (missing.length) return { missing: { files: missingFiles, subjects: missing, trees: missingTrees, unread: [...unread, ...moved, ...how] } }

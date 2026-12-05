@@ -399,6 +399,19 @@ diffs="$(diff -r "$FIXTURES" "$WORK/fixtures" 2>&1)"
 same "every committed fixture is what the helper writes now (regenerate with: node tools/account-limits-board.ts fixtures tests/fixtures/account-limits-board)" "" "$diffs"
 same "every state the design rounds list has a fixture or a reason" "18" "$(jq 'length' "$FIXTURES/states.json" 2>&1)"
 
+# 12a. Which accounts a Mac shows is judged in two places, the helper's shownOn and the app's own in
+#      Swift, and one committed file of cases holds them to each other: the mod's tests and the
+#      app's tests both read it. It is exactly what shownOn answers now, so a change to the helper's
+#      answer fails here until the file is written again, and then fails the app's tests.
+SHOWN_CASES="$ROOT/payload/mods/account-room/tests/shown-cases.ts"
+out="$(node "$TOOL" shown-cases "$WORK/shown-cases.ts" 2>&1)"; rc=$?
+exits "the shown cases are generated" 0 "$rc" "$out"
+diff "$SHOWN_CASES" "$WORK/shown-cases.ts" > "$WORK/shown-cases.diff" 2>&1
+diffs="$(head -20 "$WORK/shown-cases.diff")"
+same "the committed shown cases are what the helper answers now (regenerate with: node tools/account-limits-board.ts shown-cases payload/mods/account-room/tests/shown-cases.ts)" "" "$diffs"
+cases="$(sed '1,/^export default/d' "$SHOWN_CASES" | sed '1s/^/{/' | jq '.cases | length' 2>&1)"
+if [ "${cases:-0}" -ge 100 ] 2>/dev/null; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: the shown cases file holds ${cases:-no} cases, fewer than the 100 it is written with"; fi
+
 # 12b. The board a figures run writes carries the accounts at a limit in the order they are back, so
 #      the list and every tile read one answer, the first: of three accounts at a limit, the one
 #      whose 5 hr limit resets soonest, and once that has passed the one whose full week holds

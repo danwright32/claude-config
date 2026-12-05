@@ -65,19 +65,86 @@ public struct ListWindowState: Equatable, Sendable, Codable {
   public static let firstStart = ListWindowState(open: true, pinned: true, places: [:])
 }
 
+/// How much of the list the person can see, as its window reports it at the moment of a press.
+public enum ListSight: Equatable, Sendable, CaseIterable {
+  case notShowing
+  case whollyInView
+  case partlyCovered
+  case whollyCovered
+  case onAnotherDesktop
+}
+
+/// A window macOS lists above the list's own, as the window server describes it: where it is, its
+/// layer and how see-through it is. Never its name, its owner's name or what it shows.
+public struct WindowAbove: Equatable, Sendable {
+  /// In the window server's screen space, where y grows downward from the top of the main screen.
+  public let frame: CGRect
+  public let layer: Int
+  /// 0 is wholly see-through.
+  public let alpha: Double
+
+  public init(frame: CGRect, layer: Int, alpha: Double) {
+    self.frame = frame
+    self.layer = layer
+    self.alpha = alpha
+  }
+}
+
+public enum ListSightReading {
+  /// The Dock's layer. The Dock's window spans the screen and is mostly see-through, and the menu
+  /// bar sits above it, so nothing at this layer or higher counts as covering the list.
+  public static let dockLayer = 20
+
+  /// Whether a window above the list hides some of it.
+  public static func covers(_ window: WindowAbove, list: CGRect, listLayer: Int) -> Bool {
+    window.layer >= listLayer && window.layer < dockLayer && window.alpha > 0 && !window.frame.intersection(list).isEmpty
+  }
+
+  /// The list's sight from macOS's answers. `anyPartVisible` is the window server's own answer, false
+  /// when the list is wholly covered; `listFrame` is in the same space as the windows above, which
+  /// are read only when nothing earlier settles the answer.
+  public static func sight(
+    shown: Bool, onActiveSpace: Bool, anyPartVisible: Bool, listFrame: CGRect, listLayer: Int, above: () -> [WindowAbove]
+  ) -> ListSight {
+    guard shown else { return .notShowing }
+    guard onActiveSpace else { return .onAnotherDesktop }
+    guard anyPartVisible else { return .whollyCovered }
+    return above().contains { covers($0, list: listFrame, listLayer: listLayer) } ? .partlyCovered : .whollyInView
+  }
+}
+
 public enum ListWindowEvent: Equatable, Sendable {
-  /// A press on the menu bar item.
-  case itemPressed
+  /// A press on the menu bar item, with what the person could then see of the list.
+  case itemPressed(ListSight)
   case pinPressed
   /// The list was put somewhere while these screens were connected.
   case moved(topLeft: CGPoint, arrangement: String)
+}
+
+/// Whether a press on the menu bar item leaves the list open: it closes only a list the person can
+/// see all of, and every other press ends with the list open and in front.
+public func itemPressLeavesOpen(listOpen: Bool, sight: ListSight) -> Bool {
+  !(listOpen && sight == .whollyInView)
+}
+
+/// What a press asks of the list's window beyond what `sync` does for the open state.
+public enum ListWindowMove: Equatable, Sendable {
+  case none
+  case toFront
+  /// Off the screen and in again: macOS orders a window in on the desktop in use.
+  case ontoThisDesktop
+}
+
+public func itemPressMove(listOpen: Bool, sight: ListSight) -> ListWindowMove {
+  guard itemPressLeavesOpen(listOpen: listOpen, sight: sight), sight != .notShowing else { return .none }
+  return sight == .onAnotherDesktop ? .ontoThisDesktop : .toFront
 }
 
 /// A press on the menu bar item is the one thing that opens or closes the list.
 public func reduce(_ state: ListWindowState, _ event: ListWindowEvent) -> ListWindowState {
   var next = state
   switch event {
-  case .itemPressed: next.open.toggle()
+  case .itemPressed(let sight): next.open = itemPressLeavesOpen(listOpen: state.open, sight: sight)
   case .pinPressed: next.pinned.toggle()
   case .moved(let topLeft, let arrangement): next.places[arrangement] = .init(topLeft)
   }
@@ -100,7 +167,7 @@ public struct ListWindowLook: Equatable, Sendable {
   }
 }
 
-/// Whether the menu bar item is asked to look pressed.
+/// Whether the menu bar item looks pressed, in its box.
 public func menuBarItemLooksPressed(listOpen: Bool) -> Bool {
   listOpen
 }
@@ -274,6 +341,8 @@ public enum ListWindowStore {
 @MainActor
 public protocol ListWindowSurface: AnyObject {
   var isShown: Bool { get }
+  /// What the person can see of the list now.
+  var sight: ListSight { get }
   var topLeft: CGPoint { get }
   var size: CGSize { get }
   func apply(_ look: ListWindowLook)
@@ -283,6 +352,12 @@ public protocol ListWindowSurface: AnyObject {
   /// Shows the list without making it the window that takes the keyboard.
   func show()
   func hide()
+  /// Called each time the person's drag has moved the list.
+  var onDragged: (() -> Void)? { get set }
+  /// Called when the press that could drag the list is let go.
+  var onDragEnded: (() -> Void)? { get set }
+  /// Called for everything the person does to the list: a press, a drag, a scroll or a key.
+  var onInteracted: (() -> Void)? { get set }
 }
 
 /// The menu bar item, as the driver uses it.
@@ -299,19 +374,15 @@ public final class ListWindowDriver {
   public struct World {
     public var screens: @MainActor () -> ScreenArrangement
     public var mouseIsDown: @MainActor () -> Bool
-    /// Runs its argument on the next turn of the main loop.
-    public var nextTurn: @MainActor (@escaping @MainActor () -> Void) -> Void
     public var save: @MainActor (ListWindowState) throws -> Void
     public var report: @MainActor (String) -> Void
 
     public init(
       screens: @escaping @MainActor () -> ScreenArrangement, mouseIsDown: @escaping @MainActor () -> Bool,
-      nextTurn: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void,
       save: @escaping @MainActor (ListWindowState) throws -> Void, report: @escaping @MainActor (String) -> Void
     ) {
       self.screens = screens
       self.mouseIsDown = mouseIsDown
-      self.nextTurn = nextTurn
       self.save = save
       self.report = report
     }
@@ -325,6 +396,9 @@ public final class ListWindowDriver {
   private var saved: ListWindowState
   private var refused: ListWindowState?
   private var syncing = false
+  /// Called for everything the person does to the menu bar item or the list: a press on the item,
+  /// the pin, and whatever the list's window reports.
+  public var onInteracted: (() -> Void)?
 
   public init(state: ListWindowState, list: any ListWindowSurface, item: any MenuBarItemSurface, world: World) {
     self.state = state
@@ -332,25 +406,36 @@ public final class ListWindowDriver {
     self.item = item
     self.world = world
     saved = state
+    list.onDragged = { [weak self] in self?.listDragged() }
+    list.onDragEnded = { [weak self] in self?.sync() }
+    list.onInteracted = { [weak self] in self?.onInteracted?() }
   }
 
   public func itemPressed() {
-    state = reduce(state, .itemPressed)
+    onInteracted?()
+    let sight = list.sight
+    let move = itemPressMove(listOpen: state.open, sight: sight)
+    state = reduce(state, .itemPressed(sight))
     sync()
-    // macOS puts the item back at rest when a press's action returns, so what is asked for inside
-    // the action is lost. It is asked for again once the press is over.
-    world.nextTurn { [weak self] in self?.sync() }
+    switch move {
+    case .none: break
+    case .toFront: list.show()
+    case .ontoThisDesktop:
+      list.hide()
+      list.show()
+    }
   }
 
   public func pinPressed() {
+    onInteracted?()
     state = reduce(state, .pinPressed)
     sync()
   }
 
-  /// The list's window moved. Only a drag is the person putting the list somewhere; any other move
-  /// is put back by `sync`.
-  public func listMoved() {
-    guard state.open, world.mouseIsDown() else { return }
+  /// The list's window reported a move of its own drag, which is the person putting the list
+  /// somewhere; any other move is put back by `sync`. The mouse can already be up when the last
+  /// move of a drag is handed over, so this does not ask whether it is down.
+  private func listDragged() {
     state = reduce(state, .moved(topLeft: list.topLeft, arrangement: world.screens().key))
   }
 
@@ -397,7 +482,8 @@ public final class ListWindowDriver {
 }
 
 /// The list's window: no title bar and no close control, never the window that takes the keyboard,
-/// dragged by any part of it, and still there when another app is the active one.
+/// dragged by any part of it that is not a control, and still there when another app is the active
+/// one. It moves itself under a drag and reports each move, so macOS is not asked to move it.
 public final class FloatingListPanel: NSPanel, ListWindowSurface {
   public init() {
     var style: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
@@ -408,39 +494,133 @@ public final class FloatingListPanel: NSPanel, ListWindowSurface {
     hasShadow = true
     isReleasedWhenClosed = false
     hidesOnDeactivate = false
-    isMovableByWindowBackground = true
   }
 
   public override var canBecomeKey: Bool { ListWindowLook.takesKeyboard }
   public override var canBecomeMain: Bool { ListWindowLook.takesKeyboard }
 
+  /// A control on the list that a press of the mouse works.
+  public enum Control: Equatable, Sendable {
+    case pin
+    case settings
+  }
+
   /// Called when the pin is pressed and let go.
   public var onPin: (() -> Void)?
-  private var pressOnPin = false
+  /// Called when the Settings button is pressed and let go.
+  public var onSettings: (() -> Void)?
+  /// Whether the list being shown carries the Settings button at its foot.
+  public var hasSettingsButton = false
+  private var pressed: Control?
+
+  public var onDragged: (() -> Void)?
+  public var onDragEnded: (() -> Void)?
+  public var onInteracted: (() -> Void)?
+  /// Where the mouse is on the screen. A drag follows this and not an event's place in the window,
+  /// which is measured from where the window was when the event was made and lags a moving window.
+  public var mouseOnScreen: () -> CGPoint = { NSEvent.mouseLocation }
+  /// Where the mouse and the window's top left corner were when the press that may drag the list
+  /// began. The top left corner is the list's place, and the list grows from its lower edge.
+  private var grip: (mouse: CGPoint, topLeft: CGPoint)?
+
+  /// Whether an event of this kind is the person doing something to the list: a press, a drag, a
+  /// scroll or a key. The mouse passing over the list is not.
+  public static func isInteraction(_ type: NSEvent.EventType) -> Bool {
+    switch type {
+    case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+         .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel, .keyDown, .keyUp:
+      true
+    default:
+      false
+    }
+  }
 
   /// Whether a mouse event is over the pin's box.
   public func isOnPin(_ locationInWindow: CGPoint) -> Bool {
-    PinLook.frame(listWidth: frame.width).contains(CGPoint(x: locationInWindow.x, y: frame.height - locationInWindow.y))
+    control(at: locationInWindow) == .pin
   }
 
-  // The pin is answered here, before the window hands the press to its views: a window that is
-  // never the key window gives its views a first click only if they ask for it, and a press that
-  // reached the views would also start dragging the list.
+  /// The control a mouse event is over, if any.
+  public func control(at locationInWindow: CGPoint) -> Control? {
+    let point = CGPoint(x: locationInWindow.x, y: frame.height - locationInWindow.y)
+    if PinLook.frame(listWidth: frame.width).contains(point) { return .pin }
+    if hasSettingsButton, SettingsButtonLook.frame(list: frame.size).contains(point) { return .settings }
+    return nil
+  }
+
+  // The pin and the Settings button are answered here, before the window hands the press to its
+  // views: a window that is never the key window gives its views a first click only if they ask
+  // for it. A press that began on one of them never drags the list.
   public override func sendEvent(_ event: NSEvent) {
+    if Self.isInteraction(event.type) { onInteracted?() }
     switch event.type {
-    case .leftMouseDown where isOnPin(event.locationInWindow):
-      pressOnPin = true
-    case .leftMouseDragged where pressOnPin:
+    case .leftMouseDown where control(at: event.locationInWindow) != nil:
+      pressed = control(at: event.locationInWindow)
+    case .leftMouseDragged where pressed != nil:
       break
-    case .leftMouseUp where pressOnPin:
-      pressOnPin = false
-      if isOnPin(event.locationInWindow) { onPin?() }
+    case .leftMouseUp where pressed != nil:
+      let began = pressed
+      pressed = nil
+      guard control(at: event.locationInWindow) == began else { break }
+      switch began {
+      case .pin?: onPin?()
+      case .settings?: onSettings?()
+      case nil: break
+      }
     default:
+      drag(with: event)
       super.sendEvent(event)
     }
   }
 
+  // The window moves itself because macOS moves a window by its background only where no view
+  // blocks it, and it counts the whole hosted list as blocking.
+  private func drag(with event: NSEvent) {
+    switch event.type {
+    case .leftMouseDown:
+      grip = (mouseOnScreen(), topLeft)
+    case .leftMouseDragged:
+      guard let grip else { return }
+      let mouse = mouseOnScreen()
+      move(topLeft: CGPoint(x: grip.topLeft.x + mouse.x - grip.mouse.x, y: grip.topLeft.y + mouse.y - grip.mouse.y))
+      onDragged?()
+    case .leftMouseUp:
+      guard grip != nil else { return }
+      grip = nil
+      onDragEnded?()
+    default:
+      break
+    }
+  }
+
   public var isShown: Bool { isVisible }
+
+  /// Read from macOS's own answers for this window. None of them asks for any permission. When the
+  /// windows above cannot be listed, none counts as covering the list, so a press closes it.
+  public var sight: ListSight {
+    // The window server's space has y growing downward from the top of the main screen.
+    let top = NSScreen.screens.first?.frame.maxY ?? frame.maxY
+    let listFrame = CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
+    return ListSightReading.sight(
+      shown: isVisible, onActiveSpace: isOnActiveSpace, anyPartVisible: occlusionState.contains(.visible),
+      listFrame: listFrame, listLayer: level.rawValue
+    ) { windowsAbove() }
+  }
+
+  /// Each window macOS has on screen above this one: its frame, layer and alpha, nothing else.
+  private func windowsAbove() -> [WindowAbove] {
+    guard windowNumber > 0,
+      let windows = CGWindowListCopyWindowInfo(.optionOnScreenAboveWindow, CGWindowID(windowNumber)) as? [[String: Any]]
+    else { return [] }
+    return windows.compactMap { window in
+      guard let layer = window[kCGWindowLayer as String] as? Int,
+        let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+        let frame = CGRect(dictionaryRepresentation: bounds)
+      else { return nil }
+      return WindowAbove(frame: frame, layer: layer, alpha: window[kCGWindowAlpha as String] as? Double ?? 1)
+    }
+  }
+
   public var topLeft: CGPoint { CGPoint(x: frame.minX, y: frame.maxY) }
   public var size: CGSize { frame.size }
 
