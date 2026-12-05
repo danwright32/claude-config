@@ -319,16 +319,35 @@ test('where a checkout stands is shared as $.modkit.branch: null in no checkout,
     const sub = e.argv.slice(3).join(' ')
     if (sub === 'branch --show-current') return out('41-header\n')
     if (sub === 'worktree list --porcelain') return out('worktree /tmp/repo\nHEAD a\n')
+    if (sub.startsWith('rev-parse --path-format=absolute')) return out('/tmp/repo/.git/HEAD\n/tmp/repo/.git/refs/remotes/origin/HEAD\n')
     return out('origin/main\n')
   })
+  // The files the answer stands on (#4469), as the engine's own $.fs reads them.
+  const texts: Record<string, string> = { '/tmp/repo/.git/HEAD': 'ref: refs/heads/41-header\n', '/tmp/repo/.git/refs/remotes/origin/HEAD': 'ref: refs/remotes/origin/main\n' }
+  on('fs.read', ($, e) => (texts[e.path] === undefined ? ({ deny: `ENOENT: ${e.path}` } as never) : ({ value: texts[e.path] } as never)))
+  on('fs.stat', ($, e) => (e.path === '/tmp/repo/.git' ? ({ value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false } } as never) : ({ deny: `ENOENT: ${e.path}` } as never)))
   const ask = async (path: string) => {
     const r = (await $.tool.call({ tool: 'Bash', command: path } as never)) as { deny?: string; text?: string }
     return r.deny ?? r.text
   }
-  expect(JSON.parse(String(await ask('/tmp/repo/app/page.tsx')))).toEqual({ root: '/tmp/repo', main: '/tmp/repo', branch: '41-header', defaultBranch: 'main', isDefault: false, issues: [41] })
-  expect(runs.map(r => r.argv).sort()).toEqual(['git -C /tmp/repo branch --show-current', 'git -C /tmp/repo symbolic-ref --short refs/remotes/origin/HEAD', 'git -C /tmp/repo worktree list --porcelain'])
+  const answer = { root: '/tmp/repo', main: '/tmp/repo', branch: '41-header', defaultBranch: 'main', isDefault: false, issues: [41] }
+  expect(JSON.parse(String(await ask('/tmp/repo/app/page.tsx')))).toEqual(answer)
+  expect(runs.map(r => r.argv).sort()).toEqual([
+    'git -C /tmp/repo branch --show-current',
+    'git -C /tmp/repo rev-parse --path-format=absolute --git-path HEAD --git-path refs/remotes/origin/HEAD',
+    'git -C /tmp/repo symbolic-ref --short refs/remotes/origin/HEAD',
+    'git -C /tmp/repo worktree list --porcelain',
+  ])
   // Each read is bounded well inside the 10 seconds a noun has (docs/mods-design.md, standing rule 4).
   for (const r of runs) expect(r.timeoutMs).toBe(3_000)
+  // Asked again, for another file of the checkout: the kept answer, and no process started (#4469).
+  runs.length = 0
+  expect(JSON.parse(String(await ask('/tmp/repo/lib/other.ts')))).toEqual(answer)
+  expect(runs).toEqual([])
+  // The branch switched since: git is asked again.
+  texts['/tmp/repo/.git/HEAD'] = 'ref: refs/heads/52-footer\n'
+  await ask('/tmp/repo/app/page.tsx')
+  expect(runs.length).toBe(4)
   runs.length = 0
   expect(await ask('/tmp/backup/page.tsx')).toBe('null')
   expect(runs).toEqual([])
