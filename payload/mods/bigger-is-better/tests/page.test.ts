@@ -60,6 +60,8 @@ test('an offer whose version deletes files has a part, Files deleted, after What
   expect(texts(both, 'f-path')).toEqual(['src/report/cache.ts', ...paths])
   expect(both.indexOf('src/report/cache.ts')).toBeLessThan(both.indexOf('>Bigger<'))
   expect(texts(both, 'f-none')).toEqual([])
+  // A path too long for its column wraps under an indent, so its second row is not read as another file.
+  expect(css(html)).toContain('.f-path { margin: 0; padding-left: 2ch; text-indent: -2ch;')
   // A path reaches the page as text, never as markup.
   expect(page(withFields(o => (o.bigger.removesPaths = ['src/a<b>&c.ts'])))).toContain('<p class="f-path">src/a&lt;b&gt;&amp;c.ts</p>')
 })

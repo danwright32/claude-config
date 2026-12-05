@@ -63,7 +63,8 @@ const STYLE = [
   '.r-breaks { font-weight: 600; }',
   '.r-sep { color: var(--ink-3); }',
   '.r-notices { color: var(--ink-2); }',
-  '.f-path { margin: 0; font: 14px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }',
+  // A path that wraps hangs under an indent, so its second row is not read as another file.
+  '.f-path { margin: 0; padding-left: 2ch; text-indent: -2ch; font: 14px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }',
   '.f-none { margin: 0; color: var(--ink-3); }',
   '@media (max-width: 640px) {',
   `  .p-page { padding-block: 28px 40px; ${gutter(16)} }`,
