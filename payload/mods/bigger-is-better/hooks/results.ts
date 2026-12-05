@@ -39,7 +39,7 @@ import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type Stored
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
 import { OFFER_FIRST, callFor, owe, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
-import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, type Answer, type Pass } from './passes.ts'
+import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, unkept, type Answer, type Pass } from './passes.ts'
 import { FolderGone } from './programs.ts'
 import { DECISIONS, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
@@ -614,6 +614,8 @@ async function synced($: EngineInterface, r: Result): Promise<Result> {
 
 // ---- The result tool ----
 
+// What follows the guard's own failure line in a refusal. `unkept` leaves it off on a Claude Code
+// too old, which no second send can mend.
 const AGAIN = 'Send it again, and if it fails again tell Dan.'
 const idOf = (callId: unknown): string => (typeof callId === 'string' ? callId : '')
 
@@ -643,7 +645,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
   const offer = input.offer as string
   const path = input.path as string
   const placing = await step($, 'read which repository this result is for', 'nothing was recorded', () => subjectAt($, path))
-  if ('said' in placing) return { deny: `${placing.said} ${AGAIN}` }
+  if ('said' in placing) return unkept(placing, AGAIN)
   if (placing.value === null) return refused($, 'result', 'no-checkout', `${clip(path)} is in no git checkout, so it does not say which repository the job is in. Nothing was recorded.`)
   const { main, key: placedKey } = placing.value
   const reading = await step($, `read what it keeps for offer ${offer}`, 'nothing was recorded', async () => {
@@ -652,7 +654,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     const stored = job === undefined ? undefined : await twoVersions($, offer)
     return { was, job, stored }
   })
-  if ('said' in reading) return { deny: `${reading.said} ${AGAIN}` }
+  if ('said' in reading) return unkept(reading, AGAIN)
   const { was, job, stored } = reading.value
   if (job === undefined)
     return refused(
@@ -710,7 +712,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
       throw err
     }
   })
-  if ('said' in keeping) return { deny: `${keeping.said} ${AGAIN}` }
+  if ('said' in keeping) return unkept(keeping, AGAIN)
   // The question of the result this one replaces asks about a result that no longer stands.
   const old = was.result
   const oldQuestion = old?.question
@@ -1307,7 +1309,7 @@ const mergeIn = (e: unknown): string | undefined => {
 
 /** The results feature: the result tool, and the hook that holds a merge for a job under a bigger pick and sizes its pull request once it has merged. */
 export const results = (on: On, tool: OffersTool) => {
-  tool({ name: 'result', description: RESULT_DESCRIPTION, inputSchema: RESULT_SCHEMA, isDeferred: false })
+  tool({ name: 'result', description: RESULT_DESCRIPTION, inputSchema: RESULT_SCHEMA })
 
   on('tool.call', { tool: RESULT_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

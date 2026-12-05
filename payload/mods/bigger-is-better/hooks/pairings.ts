@@ -16,7 +16,7 @@ import { OFFER_TOOL } from './offer.ts'
 import { callFor, owe, questionAt, withdrawn, type Owed, type Worded } from './owed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
-import { PASS_FORMAT, SUBAGENT, among, iso, keepPass, oneOf, passKey, pathFault, placed, refusal, refused, storeRead, storeWrite, strangers, subjectAt, type Answer } from './passes.ts'
+import { PASS_FORMAT, SUBAGENT, among, iso, keepPass, oneOf, passKey, pathFault, placed, refusal, refused, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { MIN_PICKS_TEST_BAR, PAIRING_TOOL, tally } from './review.ts'
 import { step } from './step.ts'
@@ -139,6 +139,10 @@ export const askedIn = (kept: unknown): string | undefined => {
 
 const HAND = 'Ask him now with AskUserQuestion and exactly this input:'
 
+// What follows the guard's own failure line in a refusal. `unkept` leaves it off on a Claude Code
+// too old, which no second send can mend.
+const AGAIN = 'Send it again, and if it fails again tell Dan.'
+
 // The question a pairing's pointer names, where Dan has not answered it yet.
 async function openQuestion($: EngineInterface, kept: unknown): Promise<Owed | undefined> {
   const id = askedIn(kept)
@@ -192,7 +196,7 @@ async function takeAsk($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIs
     await event($, 'pairing-asked', { asking: ask, ...p, owed: asked.id, picks: picks.asked + picks.bigger + picks.noneBigger, jobs })
     return { result: `Kept as a question for Dan: ${asked.worded?.about ?? name}. The list changes only by a pull request after his answer. ${HAND} ${callFor(asked)}` }
   })
-  return 'said' in s ? { deny: `${s.said} Send it again, and if it fails again tell Dan.` } : s.value
+  return 'said' in s ? unkept(s, AGAIN) : s.value
 }
 
 /** That a pairing is not in the committed list, the first words of a refusal under such a pairing. */
@@ -231,7 +235,7 @@ async function takeBuild($: EngineInterface, p: { kindOfWork: KindOfWork; whatIt
       whatItIsFor: p.whatItIsFor,
     })),
   )
-  if ('said' in keptStep) return { deny: `${keptStep.said} Send it again, and if it fails again tell Dan.` }
+  if ('said' in keptStep) return unkept(keptStep, AGAIN)
   const kept = keptStep.value
   if ('standing' in kept) return refused($, 'pairing', 'claimed', underPickSaid(subject.shown, kept.standing), { subject: subject.key })
   await $.ui.log(pairingLine(entry, subject.shown, subject.lasting))
@@ -263,7 +267,7 @@ const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId
 
 /** The exempt pairings feature: the pairing tool, and the hook that answers it. */
 export const pairings = (on: On, tool: OffersTool) => {
-  tool({ name: 'pairing', description: PAIRING_DESCRIPTION, inputSchema: PAIRING_SCHEMA, isDeferred: false })
+  tool({ name: 'pairing', description: PAIRING_DESCRIPTION, inputSchema: PAIRING_SCHEMA })
 
   on('tool.call', { tool: PAIRING_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

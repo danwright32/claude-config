@@ -4,7 +4,7 @@ import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, fieldsDropped, owed as owed
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, issueSubject, readPass } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
-import { APP, HANDED, KIT, KIT_SCOPE_LIVE, T0, answered, ask, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, HANDED, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const URGENT = 'mcp__bigger-is-better__urgent'
 const RELEASE = 'mcp__bigger-is-better__release'
@@ -75,11 +75,11 @@ const RETURN_OPTIONS = [
 
 // ---- The tools ----
 
-test('a start registers the urgent and release tools beside the others, each seen without a search', KIT, async ($, on) => {
+test('a start registers the urgent and release tools beside the others, each to load through tool search', KIT, async ($, on) => {
   const w = await app($, on)
   expect(w.tools.map(t => t.name)).toContain('urgent')
   expect(w.tools.map(t => t.name)).toContain('release')
-  expect(w.tools.filter(t => ['urgent', 'release'].includes(t.name)).map(t => t.isDeferred)).toEqual([false, false])
+  expect(w.tools.filter(t => ['urgent', 'release'].includes(t.name)).map(t => t.isDeferred)).toEqual([true, true])
   expect(Object.keys(URGENT_SCHEMA.properties)).toEqual(['broken', 'path'])
   expect(URGENT_SCHEMA.required).toEqual(['broken', 'path'])
   expect(Object.keys(RELEASE_SCHEMA.properties)).toEqual(['offer', 'path'])
@@ -111,6 +111,7 @@ test('an urgent pass with no owed record in the store is not given: the record i
   const r = await tool($, URGENT, PATCH)
   expect(r.deny).toContain(`${FAILED}keep the record that a deeper fix is owed`)
   expect(r.deny).toContain('no urgent pass was given')
+  expect(r.deny).toMatch(/\. Send it again, and if it fails again tell Dan\.$/)
   expect(passesKept(w)).toEqual([])
   expect(owedKept(w)).toEqual([])
   expect(kinds(w.decisions())).toEqual([])
@@ -123,6 +124,7 @@ test('an urgent pass that cannot be kept leaves no owed record behind', KIT, asy
   w.tctl.writeFailsAt = 2
   const r = await tool($, URGENT, PATCH)
   expect(r.deny).toContain(`${FAILED}keep the pass for this urgent patch`)
+  expect(r.deny).toMatch(/\. Send it again, and if it fails again tell Dan\.$/)
   expect(passesKept(w)).toEqual([])
   expect(owedKept(w)).toEqual([])
   expect(kinds(w.decisions())).toEqual([])
@@ -990,6 +992,7 @@ test('a release whose question cannot be kept passes nothing: the stored questio
   w.tctl.lost = 'owed:'
   const r = await tool($, RELEASE, { offer: 'o1', path: FILE })
   expect(r.deny).toContain(`${FAILED}keep the question this release owes Dan`)
+  expect(r.deny).toMatch(/\. Send it again, and if it fails again tell Dan\.$/)
   expect(passesKept(w)).toEqual([])
   expect(kinds(w.decisions())).toEqual(['offered'])
 })
@@ -1315,4 +1318,63 @@ test('a gone folder whose note loses to another call noting the same folder is l
   const w = await app($, on)
   w.ctl.stateRaced = { key: 'goneTold', value: { session: 's1', folders: [APP] } }
   expect(await goneAtTwoEnds($, w)).toEqual([])
+})
+
+// ---- A Claude Code older than the store's versions ----
+
+const TOO_OLD =
+  'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.'
+const tooOldLines = (w: TW) => w.events().filter(e => e.kind === 'too-old')
+
+// The release is read once a load of the mod, so each world is put on the old release before the
+// guard first reads the store through its versioned read.
+
+test('R28: on a Claude Code too old for the guard, a first urgent patch is refused in the one line Dan is shown, with no advice to send it again, and the one after it in a few words', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  expect((await tool($, URGENT, PATCH)).deny).toBe(TOO_OLD)
+  const after = await tool($, URGENT, PATCH)
+  expect(after.deny).toBe(TOLD_BEFORE)
+  expect(after.result).toBeUndefined()
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(tooOldLines(w)).toHaveLength(1)
+  expect(passesKept(w)).toEqual([])
+  expect(owedKept(w)).toEqual([])
+})
+
+test('R28: on a Claude Code too old for the guard, a first release with nobody at the prompt is refused in the one line Dan is shown, with no advice to send it again, and the one after it in a few words', KIT, async ($, on) => {
+  const w = await app($, on, '12-faster-report', [12], false)
+  expect((await offer($, TWO, 'o1')).deny).toBeUndefined()
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  expect((await tool($, RELEASE, { offer: 'o1', path: FILE })).deny).toBe(TOO_OLD)
+  const after = await tool($, RELEASE, { offer: 'o1', path: FILE })
+  expect(after.deny).toBe(TOLD_BEFORE)
+  expect(after.result).toBeUndefined()
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(tooOldLines(w)).toHaveLength(1)
+  expect(passesKept(w)).toEqual([])
+  expect(owedKept(w)).toEqual([])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+})
+
+test('R28: on a Claude Code too old for the guard, a question the store holds is not asked: the first ask is refused in the one line Dan is shown, with no advice to send it again, and the one after it in a few words', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.store['owed:t1'] = DUE
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  const call = { questions: OWN.questions, metadata: OWN.metadata }
+  expect((await ask($, call)).deny).toBe(TOO_OLD)
+  const after = await ask($, call)
+  expect(after.deny).toBe(TOLD_BEFORE)
+  expect(after.result).toBeUndefined()
+  expect(w.asked).toEqual([])
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(tooOldLines(w)).toHaveLength(1)
+  expect(w.store['owed:t1']).toEqual(DUE)
 })

@@ -22,7 +22,7 @@
 // list hold at the claim; and sweptDispatches never throwing.
 
 import type { EngineInterface, On } from 'claude-code'
-import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
+import { GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
@@ -69,6 +69,7 @@ import {
   setAt,
   sha256,
   strangers,
+  unkept,
   versionOf,
   whyFault,
   type Answer,
@@ -93,6 +94,11 @@ const REVIEWER_BRANCH = new RegExp(
 )
 /** Whether a branch is a reviewer's throwaway one, which the guard does not judge. */
 export const isReviewerBranch = (branch: string | null): boolean => branch !== null && REVIEWER_BRANCH.test(branch)
+
+// What follows the guard's own failure line in a refusal of each tool. `unkept` leaves it off on a
+// Claude Code too old, which no second send can mend.
+const DISPATCH_AGAIN = 'Send the dispatch again, and if it fails again tell Dan.'
+const CLAIM_AGAIN = 'Send the claim again, and if it fails again stop and say so in your report.'
 
 // ---- What an agent with no pick to build under is told ----
 
@@ -410,7 +416,7 @@ const urgentOtherIssue = ($: EngineInterface, id: string, tied: { issue: number;
     $,
     'dispatch',
     'urgent-other-issue',
-    `The urgent patch under question ${id} is for ${issueNamed(tied.subject, main)}: the first dispatch under it named that issue, and one urgent patch is one issue's. For another issue, declare its own patch with ${URGENT_TOOL}, which keeps a new question beside this one, and dispatch under the question it names; or make the offer with ${OFFER_TOOL}.`,
+    `The urgent patch under question ${id} is for ${issueNamed(tied.subject, main)}: the first dispatch under it named that issue, and one urgent patch is one issue's. For another issue, declare its own patch with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside this one, and dispatch under the question it names; or make the offer with ${OFFER_TOOL}.`,
     { owed: id, issue: tied.issue, tiedTo: tied.subject },
   )
 
@@ -453,7 +459,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     const held = await heldAt($, await passKey(name, true, session), name)
     return live(held.pass) ? held.pass : undefined
   })
-  if ('said' in coverStep) return { deny: `${coverStep.said} Send the dispatch again, and if it fails again tell Dan.` }
+  if ('said' in coverStep) return unkept(coverStep, DISPATCH_AGAIN)
   const covered = coverStep.value
   const route = ROUTE_FIELDS.find(f => input[f] !== undefined) ?? 'exempt'
   if (route !== 'offer' && covered?.from === 'dan') {
@@ -495,15 +501,15 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     if ('said' in questionStep) {
       if (questionStep.err instanceof QuestionUnread)
         return {
-          deny: `${questionStep.said} It will not read however often the dispatch is sent again. Declare the patch again with ${URGENT_TOOL}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${id} does not read.`,
+          deny: `${questionStep.said} It will not read however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${id} does not read.`,
         }
-      return { deny: `${questionStep.said} Send the dispatch again, and if it fails again tell Dan.` }
+      return unkept(questionStep, DISPATCH_AGAIN)
     }
     const o: Owed | undefined = questionStep.value
     if (o === undefined || o.kind !== 'urgent' || o.broken === undefined)
-      return refused($, 'dispatch', 'unknown-urgent', `No urgent patch is kept under question ${id}. Declare the patch with ${URGENT_TOOL} first, and dispatch under the question it names.`, { owed: id })
+      return refused($, 'dispatch', 'unknown-urgent', `No urgent patch is kept under question ${id}. Declare the patch with ${loadFirst(URGENT_TOOL)}, then dispatch under the question it names.`, { owed: id })
     if (o.session !== session)
-      return refused($, 'dispatch', 'another-session', `The urgent patch under question ${id} was declared in another session, and a dispatch is for a patch this session declared. Declare it here with ${URGENT_TOOL}.`, { owed: id })
+      return refused($, 'dispatch', 'another-session', `The urgent patch under question ${id} was declared in another session, and a dispatch is for a patch this session declared. Declare it here with ${loadFirst(URGENT_TOOL)}.`, { owed: id })
     if (o.due !== undefined || o.answer !== undefined) return urgentDone($, id)
     // The question itself holds which issue its patch is for. It is written once the dispatch is
     // kept, below, and read again for that write, so a dispatch refused before it ties nothing.
@@ -545,7 +551,7 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     }
   }
   const keptStep = await step($, `keep the dispatch for issue #${issue}`, 'nothing was dispatched', () => keepDispatch($, to.next))
-  if ('said' in keptStep) return { deny: `${keptStep.said} Send the dispatch again, and if it fails again tell Dan.` }
+  if ('said' in keptStep) return unkept(keptStep, DISPATCH_AGAIN)
   const kept = keptStep.value
   // keepDispatch answers `standing` only to a dispatch that names no offer.
   if ('standing' in kept)
@@ -573,9 +579,9 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
       }
     })
     if ('said' in tieStep) {
-      if (!before(tieStep.err)) return { deny: `${tieStep.said} Send the dispatch again, and if it fails again tell Dan.` }
+      if (!before(tieStep.err)) return unkept(tieStep, DISPATCH_AGAIN)
       const tell = tieStep.err instanceof QuestionUnread ? 'does not read' : 'cannot hold the issue its patch is dispatched for'
-      return { deny: `${tieStep.said} It will not change however often the dispatch is sent again. Declare the patch again with ${URGENT_TOOL}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${tieTo} ${tell}.` }
+      return { deny: `${tieStep.said} It will not change however often the dispatch is sent again. Declare the patch again with ${loadFirst(URGENT_TOOL)}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${tieTo} ${tell}.` }
     }
     const tie = tieStep.value
     if ('gone' in tie) {
@@ -600,9 +606,9 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
  */
 async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | 'claim' = 'dispatch', rest: Record<string, unknown> = {}): Promise<{ stored: Stored; absent: string; read: string } | Answer> {
   const nothing = tool === 'dispatch' ? 'nothing was dispatched' : 'nothing was claimed'
-  const again = tool === 'dispatch' ? 'Send the dispatch again, and if it fails again tell Dan.' : 'Send the claim again, and if it fails again stop and say so in your report.'
+  const again = tool === 'dispatch' ? DISPATCH_AGAIN : CLAIM_AGAIN
   const offerStep = await step($, `read offer ${id}`, nothing, () => storedOffer($, id))
-  if ('said' in offerStep) return { deny: `${offerStep.said} ${again}` }
+  if ('said' in offerStep) return unkept(offerStep, again)
   const s: Stored | undefined = offerStep.value
   if (tool === 'claim') {
     if (s === undefined || s.state === 'declined')
@@ -610,7 +616,7 @@ async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | '
     if (s.state === 'picked')
       return refused($, tool, 'answered', `Dan answered offer ${id} after this dispatch, so nothing is built under its release. Stop here and change no file: the main session dispatches again under his pick.`, { ...rest, offer: id })
   } else {
-    if (s === undefined) return refused($, tool, 'unknown-offer', `No offer is stored under ${id}. A job is dispatched under a release only once its offer is stored and released with ${RELEASE_TOOL}.`, { offer: id })
+    if (s === undefined) return refused($, tool, 'unknown-offer', `No offer is stored under ${id}. A job is dispatched under a release only once its offer is stored and released with ${loadFirst(RELEASE_TOOL)}.`, { offer: id })
     if (s.state === 'picked') return refused($, tool, 'answered', `Offer ${id} was already answered by Dan, so it is no longer released: dispatch under "offer": "${id}", and the agent builds what he chose.`, { offer: id })
     if (s.state === 'declined')
       return refused($, tool, 'declined', `Offer ${id} was closed with no pick: Dan does not accept that there is no bigger version. Work out a bigger version and make a new offer with ${OFFER_TOOL}.`, { offer: id })
@@ -619,11 +625,11 @@ async function releasedHere($: EngineInterface, id: string, tool: 'dispatch' | '
   }
   // Answering a release's question writes the question, never the offer, which stays pending.
   const releasesStep = await step($, `read whether offer ${id} was released`, nothing, () => releasesOf($, id))
-  if ('said' in releasesStep) return { deny: `${releasesStep.said} ${again}` }
+  if ('said' in releasesStep) return unkept(releasesStep, again)
   const releases: Owed[] = releasesStep.value
   if (!releases.length)
     return tool === 'dispatch'
-      ? refused($, tool, 'not-released', `Offer ${id} was not released, so no question for Dan's return stands behind it. Release it with ${RELEASE_TOOL} while he is away, or ask him.`, { offer: id })
+      ? refused($, tool, 'not-released', `Offer ${id} was not released, so no question for Dan's return stands behind it. Release it with ${loadFirst(RELEASE_TOOL)} while he is away, or ask him.`, { offer: id })
       : refused($, tool, 'not-released', `The dispatch names the release of offer ${id}, and the guard keeps no question for Dan's return behind it. ${HAND_BACK} ${ROUTES_TOLD}`, { ...rest, offer: id })
   // Any answered release refuses: releasing again after Dan answered writes a new, unanswered question.
   if (releases.some(o => o.answer !== undefined))
@@ -650,9 +656,8 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
   if (isReviewerBranch(subject.branch)) return { result: `${subject.shown} is a reviewer's throwaway branch, which the guard does not judge, so there is nothing to claim. Carry on with the review.` }
   const of = `issue #${issue} of ${base(subject.main)}`
   const session = await $.session.id()
-  const again = 'Send the claim again, and if it fails again stop and say so in your report.'
   const dispatchStep = await step($, `read the dispatch for issue #${issue}`, 'nothing was claimed', async () => (await dispatchAt($, issueSubject(subject.main, issue))).dispatch)
-  if ('said' in dispatchStep) return { deny: `${dispatchStep.said} ${again}` }
+  if ('said' in dispatchStep) return unkept(dispatchStep, CLAIM_AGAIN)
   const d: Dispatch | undefined = dispatchStep.value
   if (d === undefined) return refused($, 'claim', 'no-dispatch', `No dispatch is recorded for ${of}, so there is no pick of Dan's to build under. ${HAND_BACK} ${ROUTES_TOLD}`, { agent, issue })
   if (d.session !== session)
@@ -669,20 +674,20 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
     const s = await step($, `keep what ${subject.shown} is built under`, 'nothing was claimed', () =>
       keepHanded($, { v: HANDED_FORMAT, subject: subject.key, main: subject.main, branch: subject.branch, lasting: subject.lasting, session, at: start.at, ...route }),
     )
-    return 'said' in s ? { deny: `${s.said} ${again}` } : undefined
+    return 'said' in s ? unkept(s, CLAIM_AGAIN) : undefined
   }
   const passStep = (make: Parameters<typeof keepPass>[2]) => step($, 'keep the pass for this claim', 'nothing was claimed', () => keepPass($, key, make))
 
   if (d.offer !== undefined) {
     const id = d.offer
     const offerStep = await step($, `read offer ${id}`, 'nothing was claimed', () => storedOffer($, id))
-    if ('said' in offerStep) return { deny: `${offerStep.said} ${again}` }
+    if ('said' in offerStep) return unkept(offerStep, CLAIM_AGAIN)
     const stored: Stored | undefined = offerStep.value
     if (stored === undefined || stored.picked === undefined || stored.state === 'declined')
       return refused($, 'claim', 'offer-gone', `The dispatch for ${of} names offer ${id}, and the guard no longer holds an answer of Dan's for it. ${HAND_BACK} ${ROUTES_TOLD}`, { agent, issue, offer: id })
     const pass: Pass = { ...start, kind: 'claimed', from: 'dan', kindOfWork: stored.offer.kindOfWork, whatItIsFor: stored.offer.whatItIsFor, offer: id, picked: stored.picked.picked }
     const keptStep = await passStep(() => pass)
-    if ('said' in keptStep) return { deny: `${keptStep.said} ${again}` }
+    if ('said' in keptStep) return unkept(keptStep, CLAIM_AGAIN)
     const kept = keptStep.value
     if ('standing' in kept) return { deny: `${GUARD_SAID} could not replace the pass ${subject.shown} already has. Nothing was claimed.` }
     await $.ui.log(claimLine(stored, where, subject.lasting, now))
@@ -706,10 +711,10 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
     const r = await releasedHere($, id, 'claim', { agent, issue })
     if ('deny' in r || 'result' in r) return r
     const what = bare(r.stored.offer.asked.what)
-    const unkept = await handedFailed({ released: id })
-    if (unkept !== undefined) return unkept
+    const notHanded = await handedFailed({ released: id })
+    if (notHanded !== undefined) return notHanded
     const keptStep = await passStep(() => ({ ...start, kind: 'released', from: 'tool', kindOfWork: r.stored.offer.kindOfWork, whatItIsFor: r.stored.offer.whatItIsFor }))
-    if ('said' in keptStep) return { deny: `${keptStep.said} ${again}` }
+    if ('said' in keptStep) return unkept(keptStep, CLAIM_AGAIN)
     const kept = keptStep.value
     if ('standing' in kept) return refused($, 'claim', 'claimed', underHis(kept.standing, 'a release'), { subject: subject.key, agent })
     await $.ui.log(`Building as asked, with no pick of yours: ${what}. For ${where}, offer ${id}, which waits for your return.${lasts}`)
@@ -727,7 +732,7 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
   if (d.urgent !== undefined) {
     const { owed: id, broken } = d.urgent
     const questionStep = await step($, `read question ${id}`, 'nothing was claimed', () => questionAt($, id))
-    if ('said' in questionStep) return { deny: `${questionStep.said} ${again}` }
+    if ('said' in questionStep) return unkept(questionStep, CLAIM_AGAIN)
     const o: Owed | undefined = questionStep.value
     if (o === undefined || o.kind !== 'urgent' || o.due !== undefined || o.answer !== undefined)
       return refused($, 'claim', 'urgent-done', `The dispatch for ${of} names the urgent patch under question ${id}, and that patch has merged, been settled with Dan, or is no longer kept. ${HAND_BACK} ${ROUTES_TOLD}`, { agent, issue, owed: id })
@@ -735,8 +740,8 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
     // fails, so one a failed take back left standing passes no builder.
     if (o.dispatched?.subject !== d.subject)
       return refused($, 'claim', 'urgent-untied', `The dispatch for ${of} names the urgent patch under question ${id}, and that patch is not dispatched for this issue. ${HAND_BACK} ${ROUTES_TOLD}`, { agent, issue, owed: id })
-    const unkept = await handedFailed({ urgent: id })
-    if (unkept !== undefined) return unkept
+    const notHanded = await handedFailed({ urgent: id })
+    if (notHanded !== undefined) return notHanded
     const keptStep = await passStep(was => ({
       ...start,
       kind: 'exempt',
@@ -744,7 +749,7 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
       kindOfWork: 'bug fix',
       exempt: was?.exempt?.reason === URGENT_REASON ? { ...was.exempt, reason: URGENT_REASON, why: broken } : { reason: URGENT_REASON, why: broken, files: [], lines: 0 },
     }))
-    if ('said' in keptStep) return { deny: `${keptStep.said} ${again}` }
+    if ('said' in keptStep) return unkept(keptStep, CLAIM_AGAIN)
     const kept = keptStep.value
     if ('standing' in kept) return refused($, 'claim', 'claimed', underHis(kept.standing, 'an urgent patch'), { subject: subject.key, agent })
     await $.ui.log(`Urgent patch, with no bigger version offered first: ${bare(broken)}. For ${where}.${lasts}`)
@@ -763,12 +768,12 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
     // A dispatch under a pairing always says what it is for (readDispatch2).
     const p = { kindOfWork: d.kindOfWork, whatItIsFor: d.whatItIsFor ?? '' }
     const listStep = await step($, LIST_UNREAD.what, LIST_UNREAD.then, () => exemptPairings($))
-    if ('said' in listStep) return { deny: `${listStep.said} ${again}` }
+    if ('said' in listStep) return unkept(listStep, CLAIM_AGAIN)
     const list: Pairing[] = listStep.value
     const entry = list.find(e => samePairing(e, p))
     if (entry === undefined) return refused($, 'claim', 'not-exempt', `${notExemptFact(p)} ${HAND_BACK} ${ROUTES_TOLD}`, { agent, issue, ...p })
     const keptStep = await passStep(() => ({ ...start, kind: 'pairing', from: 'tool', kindOfWork: entry.kindOfWork, whatItIsFor: entry.whatItIsFor }))
-    if ('said' in keptStep) return { deny: `${keptStep.said} ${again}` }
+    if ('said' in keptStep) return unkept(keptStep, CLAIM_AGAIN)
     const kept = keptStep.value
     if ('standing' in kept) return refused($, 'claim', 'claimed', underPickSaid(subject.shown, kept.standing), { subject: subject.key, agent })
     await $.ui.log(pairingLine(entry, where, subject.lasting))
@@ -796,7 +801,7 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
     // What was already written under an exemption for the same reason stays counted, so a second claim starts no new count.
     exempt: was?.exempt?.reason === reason ? { ...was.exempt, reason, why } : { reason, why, files: [], lines: 0 },
   }))
-  if ('said' in keptStep) return { deny: `${keptStep.said} ${again}` }
+  if ('said' in keptStep) return unkept(keptStep, CLAIM_AGAIN)
   const kept = keptStep.value
   if ('standing' in kept) return refused($, 'claim', 'claimed', underHis(kept.standing, 'an exemption'), { subject: subject.key, agent })
   await $.ui.log(exemptLine(reason, why, where, subject.lasting))
@@ -819,7 +824,7 @@ const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId
 
 /** The agents feature: the dispatch tool, and the hook that answers a dispatched agent's claim. */
 export const agents = (on: On, tool: OffersTool) => {
-  tool({ name: 'dispatch', description: DISPATCH_DESCRIPTION, inputSchema: DISPATCH_SCHEMA, isDeferred: false })
+  tool({ name: 'dispatch', description: DISPATCH_DESCRIPTION, inputSchema: DISPATCH_SCHEMA })
 
   on('tool.call', { tool: DISPATCH_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

@@ -388,6 +388,7 @@ and settles its own surfaces in rounds of its own before it is built.
 | The note to the session that was working first | Claude Code's standard incoming message from that session (collision round 1, over a grey card), plus a toast: "Another session wanted app.ts; it was moved to a worktree." |
 | A record that cannot be read | Stop, naming the file and how to clear it (picker) |
 | A judgment that cannot be had | Stop, as specced (picker) |
+| A call the guard cannot place, where an open record holds the file or sits in the checkout (#4383, built 2026-12-04) | Stop, said as the guard's own failure, naming no session ("Whose call it is" below) |
 | The note cannot be delivered (2026-10-04, picker) | Tried once more; if that fails too, the card gets a dim line under the safe way, "The other session could not be told: <reason>.", which Claude also reads. The block stands either way. |
 
 A read left unanswered is asked once more (#3673, built 2026-11-26). Claude Code cuts a call to
@@ -414,6 +415,33 @@ Claude Code's folder for the session's starting directory, else by its session i
 file exists. The start hook that was meant to hand over its path never reaches a mod. The judge is
 told which of three things was missing: no transcript found, one that could not be read, or no
 request in it.
+
+Whose call it is (#4383, built 2026-12-04). The guard took "another session" to be every open
+record whose id differs from the registry's `selfId`. A registry module that has not finished
+starting (a fresh load, standing rule 6) answers `selfId` null while this session's own record
+still reads open for up to five minutes, and one whose start failed answers null for good. Every
+record then differed, this session's own included, so a builder's edit was refused as colliding
+with its own parent session, which was named as the other session and could not be told.
+Reproduced in the harness: with `selfId` null the judge was told "Other session me". So the guard
+now asks two sources for whose call it is: the registry's `selfId`, and Claude Code's own
+`$.session.id()`, which gives a subagent's call its parent's id (measured against the real engine
+by `tests/test-session-id-agreement.sh`, #1575). A record under either id is this session's own
+and is never judged, put to the judge or sent a message. A record under any other id is judged
+exactly as before, so no real collision is let through. Where neither source answers:
+
+- an open record holds the file, or sits in the checkout a command acts on: the call is stopped
+  in the guard's own words, "The collision guard could not tell which session this call belongs
+  to (...)", saying why and what the record holds, naming no session, asking no judge and telling
+  no session, since the record may be this session's own;
+- no open record does: the call runs, as there is nobody for it to collide with.
+
+That the first case stops rather than runs with a log line is the answer the build was given to
+the issue's open question ("Refuse and say it could not tell"), chosen by the session that
+dispatched it while Dan was away and not picked by him; the pull request records it for him to
+reverse. Not covered here: the registry still answers null in those two states, so its
+`noteEdit` drops the edit of a call the guard let through, and the other mods that read
+`selfId` are as they were. Making the registry itself never answer null is the bigger version
+of #4383, left as Dan's question.
 
 ### Files changed by shell command (#654), decided 2026-10-04
 
@@ -3738,6 +3766,89 @@ the work MacBook's records is still owed.
 in without Dan giving it, a new version of a listed program gaining an option that writes, another
 program installed under a listed name, and an option set in a config file rather than on the
 command (`RIPGREP_CONFIG_PATH`).
+
+### Every runner is a run whose writes are not known (#4332), built 2026-12-04
+
+The write reader read several ways of starting code as only reading: a script run with `.` or
+`source`, a python module run with `-m`, an awk or sed program file (`awk -f gen.awk`), deno running
+a file or a task, and a test runner handed its tests (#2823's reading). Nothing such code writes can
+be read before it runs, so each is now read as `./gen.sh` and `python3 gen.py` already were: a run
+handed every word after it that may name a file, and a command whose changes the reader cannot all
+give (so the bigger is better watcher reads the checkout after it, and a move beside it says nowhere
+it went). Dan's choices on #4332, 2026-12-04: "Bigger: every runner (Recommended)", "1.1 Every
+module (Recommended)" (no module is taken to change only what a flag tells it to, pytest and
+unittest included), "1.1 Keep #2823's exemption (Recommended)" and "1.1 Include them now
+(Recommended)" (npx vitest, npx jest, bun test and node --test read as every module is).
+
+**One list.** `RUNNERS` in `mods/mod-kit/hooks/writes.ts` names every program, shell word and wrapper
+the reader knows that starts code: what it starts (a script file, a sourced script file, a module, a
+program file, a tool, a test runner, text, the command after it), an example and a reason. A test
+runner's entry also holds its flags (`flags`): those that make it rewrite what it is handed
+(`vitest -u`) and the options whose value is a file it writes (`--junitxml`). No entry may say what
+a runner writes, since its code is never read; a program that only reads belongs on `READ_ONLY`,
+which only Dan adds to. `tests/test-runners-listed.sh` reads every place the reader names a runner
+(program.ts's shells and interpreters, commands.ts's wrappers and words that run text, writes.ts's
+words that run text, the runners of tools `toolRunOf` names and the names `testRunner` gives a run)
+and fails on one missing from the list, runs each entry's examples, handed a file and handed
+nothing, through the real reader and fails on one read as only reading, or as a program the reader
+does not know, or a test runner's run without `tests`, and holds commands that only read (`ls`,
+`cat | grep`, `git status`, `awk '{print}'`, `sed -n` among them) to reading only. Its controls each
+add a runner in one place and not to the list, and one of them runs a copy of the reader that no
+longer looks past nohup.
+
+**Test runs and the area check.** A test runner's run carries `tests` beside `args`: #2823's
+reading, the words its own flags say it changes (none without such a flag but an output option's
+value; every word with `-u` or a word that may become a flag). The area check judges `tests` in
+place of `args`, so `python3 -m pytest src/` and `npx vitest run src/` still pass it unheld, as they
+did since #2823, while `-u` or an output option naming a held file is still held. Every other guard
+judges `args`: the design round guard and ask before saving now hold or ask about a test runner
+handed a file they guard, the collision guard judges a test runner's operands, and winding down
+lists them among the files a call may have written. `args` holds every word `tests` holds, so those
+guards see each one: a file an output option names inside a word (`cov.xml` in
+`--cov-report=xml:cov.xml`, `out` in `-o cache_dir=out`) is handed on in `args` beside the word that
+held it. The pull request closing #4332 has the table,
+measured with each mod's own world. A module or tool that is no test runner (`python3 -m mytool`,
+`npx tsx gen.ts`) is judged by every word everywhere, the area check included. A script's own text is
+judged the same way (`scriptReach`): a script that runs its tests with no update flag does not reach
+the folder it is handed.
+
+**The other test runs and spellings** (Dan, #4332, 2026-12-04: "1.1 Add them (Recommended)", "1.1
+Keep: they hold or ask (Recommended)"). `deno test`, `pnpm vitest` (and `pnpm exec`, `pnpm dlx`),
+`bunx vitest` and a test runner typed as its own program (`pytest tests/`, `vitest run`) are the
+test runners they run, so the area check keeps the exemption for them; the design round guard and
+ask before saving still hold or ask when one is handed a file they guard. bunx and pnpm's exec and
+dlx run any other tool as npx does; pnpm running anything else is still read as a program the reader
+does not know. Each spelling of a test runner's flag that writes counts as the listed one does:
+jest's `--update-snapshot` and `--output-file`, vitest's `--output-file`, pytest's `--result-log`,
+`--cov-report=<kind>:<file>` and `-o cache_dir=<folder>`. deno's inline code (`deno eval '...'`) is
+a run whose writes are not known, since no judge reads deno's code.
+
+**A runner handed no word** (Dan, 2026-12-04: "1.2 Fix it in #4332"). `./gen.sh`, `. ./gen.sh`,
+`deno fmt`, `python3 -m pytest` and every other runner on the list, with nothing after it, is the same
+run it is when handed a file, with `args` empty: what it starts writes what it likes either way. A
+guard judging a run's words finds none to judge in it; the area check judges a script it runs or
+sources in turn as before. The design round guard reads a run handed no word as handing a script none
+of its words, so a script that sources a file the guard read whole is not held for that (its
+argumentUnreached), as before.
+
+prettier and eslint run as a tool are the one exception, since without an edit flag they only print
+(#1827). With one (`--write`, `-w`, `--fix`, `--init`) and nothing after it, `npx eslint --fix` is a
+run handed none like any other tool's (Dan, 2026-12-04: "1.1 Fix in #4332"), and the list of runners
+carries an example of each such flag, which tests/test-runners-listed.sh requires for every tool on
+that table.
+
+Inline code handed no word (`deno eval "Deno.writeTextFileSync('$1', ...)"`) hands a script's words
+on all the same (Dan, 2026-12-04: "1.1 Fix in #4332"): the code is a word of the script's own text,
+so the shell writes what the script was handed into the code itself. The design round guard reads a
+script holding such a run as one that may write what it is handed, and judges its arguments. The
+area check reads it as a script that reaches the whole folder it is handed.
+
+**What this cannot catch**, said so it is never claimed (L460): a runner the reader handles by a
+rule that names it in no table or comparison the check scans; a program the reader does not know at
+all (read as one it does not know, #3323, which already hands on the words that spell a path); a
+test run started another way the reader does not recognize as a test runner (`yarn vitest`, `npm
+exec vitest`, `pnpm --filter app vitest`, each read as a program the reader does not know); and
+what a test's own code writes, which `tests` leaves out by design.
 
 ### Which guard decides first (#707), built 2026-10-04
 
@@ -7468,6 +7579,18 @@ chosen afresh, and open to Dan changing:
   why in a toast. Use or Dismiss on a handoff another session already took, or one replaced since
   the band was drawn, acts on nothing and says so; a replacement is shown instead.
 - Kept per Mac: a handoff written on one Mac is offered on that Mac only.
+- Since #4330 and #4319: a handoff is filed under the GitHub repository of the session that saved
+  it (`~/.claude/state/handoff/github/<owner>/<name>/line-<session>.json`), and a session in no
+  GitHub repository must name one in the save's `repository` field, which GitHub must know; the
+  repository is never read from the prompt. Its names are checked against that repository by name,
+  never through gh's `{owner}/{repo}`. Each saving session is a line of work with its own file, so a
+  save replaces only that session's earlier handoff. Only a new start offers one: a session id this
+  Mac has not started before (kept 14 days in the mod's store), so a compaction, a resume or a reload
+  offers nothing, while /clear and a fork, which start a new id, do. A handoff that starts with a
+  slash command is run by Use as that command, and the save refuses one the session does not have.
+  The band still draws one handoff, the newest; listing each with its own buttons, and a Hide that
+  takes one off this session only, wait on a design round (#4441). One saved before, in the folder's
+  `current.json`, is still read and offered where it was saved.
 
 ## Account room (#659), settled 2026-10-04
 
@@ -8585,7 +8708,8 @@ measured and set by #4186.
   that format's reader, which takes it field by field and gives the reason where one does not
   read. A pass naming another format, or one stored under a subject it does not name, is the
   guard's own failure and no verdict.
-- **The tools, main session only**, each registered so a session sees it without a search:
+- **The tools, main session only**, `claim` shown up front and `cover` and `exempt` loaded with
+  ToolSearch ([which tools load up front](#which-tools-load-up-front-4411)):
   `claim` (an offer's id and a path) binds an offer Dan picked a version on, in this session, to
   the subject the path stands in. An offer still pending, one he closed with no pick, and one
   answered in another session bind nothing, each refused in words of its own with a
@@ -8623,13 +8747,21 @@ measured and set by #4186.
   own words. Refreshing the pinned files is a change for every mod and is left to one of its own.
   The guard needs Claude Code 2.1.333 or newer for its passes, the release `STORE_VERSIONS_SINCE`
   holds: on an older one the store gives no version and takes a write sent on a condition as a
-  plain write. So `versioned` asks `$.session.version()` ahead of every read of the store and
-  throws `TooOld` on an older release, before the store is asked. `failed` says that one failure
+  plain write. So `versioned` asks `$.session.version()` ahead of every read that asks the store
+  for a version, which is every read through `readAt`, and throws `TooOld` on an older release,
+  before the store is asked. A read that asks for no version, `storedOffer` in `hooks/offer.ts`
+  among them, goes to the store without it. `failed` says that one failure
   once a session: a line through `$.ui.log` saying this Claude Code is too old for the guard to
   judge changes, the release it is and the release the guard needs, with one `errors.jsonl` line
-  and one `too-old` event. A claim, cover or exempt call that meets it first is refused with
-  that whole line. Each such call after the telling is refused in a few words that point back to
-  it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
+  and one `too-old` event. A call of any tool of the guard that meets it first is refused with
+  that whole line, through `unkept`, which leaves off the advice to send the call again that the
+  guard's other failures carry (#4345): a claim, cover or exempt call, a dispatch, a builder
+  agent's claim, an urgent patch, a release, a result, a pairing call (to build under one or to
+  have Dan asked about one), and the picker of a question the guard owes, which is then not
+  asked. The design tool words no refusal of its own that an old release can cause: it reads the
+  settled file through the design rounds reader and the offer through `storedOffer`, so on an old
+  release it is the claim under it that refuses, in the same line. Each such call
+  after the telling is refused in a few words that point back to it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
   is kept by its id in `$.state` (`tooOldTold`), written at the version read, so a new session
   is told again; where that state cannot be read or written the line is said again. A release
   that cannot be read is let through to the store, and a store that then gives no version is
@@ -9765,6 +9897,31 @@ on it, at a load average of 7 to 11. The figures are in
 - **Loading.** In the mod's test engine, an exported function that takes `$` and reads state by
   a reference kept in a constant stopped the whole hooks module loading once no hook's code
   called it.
+
+### Which tools load up front (#4411)
+
+A tool shown in full at the session start costs its description and schema on every request of
+every session, subagents included. A tool registered deferred costs only its name in the deferred
+list, and a session loads it with ToolSearch before its first call. `UP_FRONT` in
+`hooks/feature.ts` is the one list of the tools shown in full; `register.ts` registers every
+other tool of the mod deferred, so a feature never sets this itself.
+
+- **Shown up front: `offer`, `claim` and `result`.** Each is named mid turn by the guard itself,
+  where a session has no reason to search first: `offer` by the refusals of claim, release and the
+  design tool and by its own picker refusals; `claim` by the dispatch tool's answer, which makes it
+  a dispatched agent's mandatory first call, and by the release refusal; `result` by the merge
+  hold. Outside this mod, goal-box's `goal_accomplished` (#1708) and area-check's `decide` (named
+  by the first edit hold) stay up front for the same reason.
+- **Loaded on demand: `cover`, `dispatch`, `design`, `urgent`, `release`, `pairing` and
+  `exempt`.** Dan approved each by name on 2026-12-04 (#4411). A refusal or hold that sends a
+  session to one of them says how to load it in the same sentence: the design tool's refusal of a
+  design with no how far round names `exempt`, the dispatch refusals name `urgent` and `release`
+  through `loadFirst` in `hooks/feature.ts`, and the review's call line names `pairing`. Every skill sentence that names one of them says to load it with ToolSearch, which
+  `tests/test-bigger-is-better-skill.sh` holds across every Markdown file under `payload/skills`
+  and `payload/CLAUDE.md`, reading the list from `UP_FRONT`. Together they were 7,826 of the
+  19,126 characters the twelve up front mod tools loaded at each start, as measured for #4411.
+
+A new tool of the mod is deferred unless it is added to `UP_FRONT` with its reason here.
 
 ### Questions built from parts, read first (#4375 part 1), built 2026-12-04
 

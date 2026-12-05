@@ -5,7 +5,7 @@ import { handedKey } from '../hooks/handed.ts'
 import { KEEP_DAYS, passKey } from '../hooks/passes.ts'
 import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, results as resultsFeature } from '../hooks/results.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, T0, answered, ask, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const RESULT = 'mcp__bigger-is-better__result'
 const CLAIM = 'mcp__bigger-is-better__claim'
@@ -1211,4 +1211,37 @@ test('R30: a second reading that answers for another pull request than the one r
       l.startsWith(`${FAILED}read the size of pull request ${BRANCH} after its merge (GitHub answered for pull request 77, and the one read before the merge was 34), so whether that job grew past the version picked is not logged`),
     ),
   ).toHaveLength(1)
+})
+
+// ---- A Claude Code older than the store's versions ----
+
+const TOO_OLD =
+  'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.'
+
+// The release is read once a load of the mod, so the world is put on the old release before the
+// guard first reads the store through its versioned read.
+
+test('R28: on a Claude Code too old for the guard, a first result is refused in the one line Dan is shown, with no advice to send it again, and the one after it in a few words', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', HUNDRED)
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  expect((await result($, ONE_TEN)).deny).toBe(TOO_OLD)
+  const after = await result($, ONE_TEN)
+  expect(after.deny).toBe(TOLD_BEFORE)
+  expect(after.result).toBeUndefined()
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(of(w.events(), 'too-old')).toHaveLength(1)
+  expect(kept(w)).toEqual([])
+})
+
+test('on a Claude Code new enough, a result the store cannot be read for is still refused with the advice to send it again', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.readsLeft = 0
+  const r = await result($, ONE_TEN)
+  expect(r.deny).toBe(`${FAILED}read what it keeps for offer o1 (the store could not be read), so nothing was recorded; the error is kept in ~/.claude-bigger-is-better/errors.jsonl. Send it again, and if it fails again tell Dan.`)
+  expect(kept(w)).toEqual([])
 })

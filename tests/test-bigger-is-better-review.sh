@@ -269,7 +269,7 @@ const tree = pairings => {
   n++; say('R12: a pairings file whose entry has no day, no issue, or a day that is none does not read at all', faults.every(f => 'unread' in f) && 'pairings' in readPairings(fileOf(entry)), JSON.stringify(faults))
   const d = folder()
   const good = review(d, [], {}, tree(fileOf(entry)))
-  const line = '  bug fix, background job, decided 2026-12-10 (issue #4999): 1 job let through. To have Dan asked whether to switch it back: mcp__bigger-is-better__pairing {"kindOfWork":"bug fix","whatItIsFor":"background job","asking":"switch back"}'
+  const line = '  bug fix, background job, decided 2026-12-10 (issue #4999): 1 job let through. To have Dan asked whether to switch it back: load mcp__bigger-is-better__pairing with ToolSearch, then call it with {"kindOfWork":"bug fix","whatItIsFor":"background job","asking":"switch back"}'
   n++; say('R12: the review prints each exempt pairing with its day, its issue, the jobs it let through and the call that asks Dan again', good.status === 0 && good.stdout.split('\n').includes(line) && !good.stdout.includes('None is exempt'), shown(good))
   const bad = review(d, [], {}, tree(fileOf(noDay)))
   n++; say('R12, R13: with an entry that has no day the review says the file does not read, prints no pairing as exempt, and exits 1', bad.status === 1 && bad.stdout.includes('  NOT READ: the pairings file does not read (') && !bad.stdout.includes('let through. To have Dan asked'), shown(bad))

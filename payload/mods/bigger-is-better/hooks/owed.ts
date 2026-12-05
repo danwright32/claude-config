@@ -37,7 +37,7 @@ import { errorText, missingOf } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
 import { OFFER_TOOL, samePicker, storedOffer, type Picker, type Stored } from './offer.ts'
-import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, type Pass, type Subject } from './passes.ts'
+import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { fault, ran, step } from './step.ts'
 
@@ -1110,6 +1110,8 @@ async function refused($: EngineInterface, tool: 'urgent' | 'release', why: stri
 }
 
 const SUBAGENT = 'Stop, and hand what you have back to the main session in your report.'
+// What follows the guard's own failure line in a refusal. `unkept` leaves it off on a Claude Code
+// too old, which no second send can mend.
 const AGAIN = 'Send it again, and if it fails again tell Dan.'
 
 // The subject a tool's path stands in with no pass from Dan's own answer on it, or the answer that refuses the call.
@@ -1123,7 +1125,7 @@ async function placed($: EngineInterface, path: string, tool: 'urgent' | 'releas
     }
     return { subject, standing }
   })
-  if ('said' in read) return { deny: `${read.said} ${AGAIN}` }
+  if ('said' in read) return unkept(read, AGAIN)
   const { subject, standing } = read.value
   if (subject === null) return refused($, tool, 'no-checkout', `${clip(path)} is in no git checkout. The guard judges only changes inside one, so there is nothing to record ${tool === 'urgent' ? 'an urgent patch' : 'a release'} for.`)
   if (standing !== undefined) return refused($, tool, 'claimed', under(subject, standing, tool), { subject: subject.key })
@@ -1164,7 +1166,7 @@ async function takeUrgent($: EngineInterface, input: Record<string, unknown>, ca
     const id = idFor(callId, now)
     return { id, written: await keepOwed($, { v: OWED_FORMAT, id, kind: 'urgent', subject: subject.key, main: subject.main, branch: subject.branch, lasting: subject.lasting, shown: subject.shown, at: iso(now), session, headless, broken }) }
   })
-  if ('said' in owing) return { deny: `${owing.said} ${AGAIN}` }
+  if ('said' in owing) return unkept(owing, AGAIN)
   const { id, written } = owing.value
   // A pass that is not kept takes back the question written for it first, and only then is the failure said.
   const keeping = await step($, 'keep the pass for this urgent patch', 'no urgent pass was given', async () => {
@@ -1188,7 +1190,7 @@ async function takeUrgent($: EngineInterface, input: Record<string, unknown>, ca
       throw err
     }
   })
-  if ('said' in keeping) return { deny: `${keeping.said} ${AGAIN}` }
+  if ('said' in keeping) return unkept(keeping, AGAIN)
   const kept = keeping.value
   if ('standing' in kept) {
     if (written !== undefined) await unkeepOwed($, id, written, 'this urgent patch')
@@ -1222,7 +1224,7 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
   if (problem !== undefined) return refused($, 'release', 'input', problem)
   const offer = input.offer as string
   const read = await step($, `read offer ${offer}`, 'nothing was released', () => storedOffer($, offer))
-  if ('said' in read) return { deny: `${read.said} ${AGAIN}` }
+  if ('said' in read) return unkept(read, AGAIN)
   const s: Stored | undefined = read.value
   const session = await $.session.id()
   if (s === undefined) return refused($, 'release', 'unknown-offer', `No offer is stored under ${offer}. A job is released only once its offer is stored: make the offer with ${OFFER_TOOL} first.`, { offer })
@@ -1264,7 +1266,7 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
     })
     return { id, written }
   })
-  if ('said' in owing) return { deny: `${owing.said} ${AGAIN}` }
+  if ('said' in owing) return unkept(owing, AGAIN)
   const { id, written } = owing.value
   // A pass that is not kept takes back the question written for it first, and only then is the failure said.
   const keeping = await step($, 'keep the pass for this release', 'nothing was released', async () => {
@@ -1288,7 +1290,7 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
       throw err
     }
   })
-  if ('said' in keeping) return { deny: `${keeping.said} ${AGAIN}` }
+  if ('said' in keeping) return unkept(keeping, AGAIN)
   const kept = keeping.value
   if ('standing' in kept) {
     if (written !== undefined) await unkeepOwed($, id, written, 'this release')
@@ -1476,9 +1478,9 @@ const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId
 
 /** The owed feature: the urgent and release tools, the hook that asks Dan a question the guard owes him, and the turn end held for one. */
 export const owed = (on: On, tool: OffersTool) => {
-  tool({ name: 'urgent', description: URGENT_DESCRIPTION, inputSchema: URGENT_SCHEMA, isDeferred: false })
+  tool({ name: 'urgent', description: URGENT_DESCRIPTION, inputSchema: URGENT_SCHEMA })
   // A headless session has it too: nobody at the prompt is one of the three reasons for a release.
-  tool({ name: 'release', description: RELEASE_DESCRIPTION, inputSchema: RELEASE_SCHEMA, isDeferred: false })
+  tool({ name: 'release', description: RELEASE_DESCRIPTION, inputSchema: RELEASE_SCHEMA })
 
   on('tool.call', { tool: URGENT_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)
@@ -1505,7 +1507,7 @@ export const owed = (on: On, tool: OffersTool) => {
     }
     const checked = await step($, `read the question on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', () => readied($, e as unknown as Record<string, unknown>, id))
     // Under this source only the guard's own words are asked, so a question it cannot read is not asked at all.
-    if ('said' in checked) return { deny: `${checked.said} ${AGAIN}` }
+    if ('said' in checked) return unkept(checked, AGAIN)
     const ready: Ready | Unready = checked.value
     if ('deny' in ready) {
       await event($, 'owed-ask-refused', { owed: clip(id, 80), why: ready.why })
