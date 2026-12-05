@@ -27,7 +27,7 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
-import { QuestionUnread, RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
+import { QuestionUnread, QuestionUnwritable, RELEASE_TOOL, URGENT_TOOL, absence, questionAt, releasesOf, urgentTied, type Owed } from './owed.ts'
 import { HANDED_FORMAT, HANDED_PREFIX, keepHanded, sweptHanded } from './handed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
@@ -418,10 +418,10 @@ const urgentOtherIssue = ($: EngineInterface, id: string, tied: { issue: number;
 /**
  * Takes back a dispatch kept under an urgent patch that could then not be tied to its issue: what
  * it replaced is written back, or the record removed, only while the store still holds this one.
- * Where that fails, the record may stand, and a claim under it is refused since its patch is not
- * tied to that issue. Never throws.
+ * Where that fails, the record may stand, and the failure says what a claim under it meets
+ * (`claim`, from what refused the dispatch) and that what it replaced was not written back. Never throws.
  */
-async function dispatchTakenBack($: EngineInterface, kept: Dispatch, replaced: Dispatch | undefined): Promise<void> {
+async function dispatchTakenBack($: EngineInterface, kept: Dispatch, replaced: Dispatch | undefined, claim: string): Promise<void> {
   try {
     const key = await dispatchKey(kept.subject)
     for (let i = 0; i < TRIES; i++) {
@@ -432,7 +432,9 @@ async function dispatchTakenBack($: EngineInterface, kept: Dispatch, replaced: D
     }
     throw new Error('the dispatch was changed by another write each time it was tried')
   } catch (err) {
-    await failed($, `take back the dispatch it kept for ${kept.subject}`, 'that record may still stand, and a claim under it is refused because its urgent patch is not tied to that issue', err)
+    const route = replaced === undefined ? undefined : routeOf(replaced)
+    const lost = replaced === undefined || route === undefined ? '' : `, and the dispatch it replaced, under ${route === 'offer' ? `Dan's pick (offer ${replaced.offer})` : NOT_HIS[route]}, was not written back`
+    await failed($, `take back the dispatch it kept for ${kept.subject}`, `that record may still stand, and a claim under it ${claim}${lost}`, err)
   }
 }
 
@@ -572,15 +574,21 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
     try {
       tie = await urgentTied($, tieTo, name, issue)
     } catch (err) {
-      await dispatchTakenBack($, kept.kept, kept.replaced)
-      return { deny: `${await failed($, `keep on question ${tieTo} which issue its urgent patch is dispatched for`, 'nothing was dispatched', err)} Send the dispatch again, and if it fails again tell Dan.` }
+      // Refused before it writes, the question is tied to no issue; any other failure may come
+      // after the tie landed, and a claim under a landed tie passes.
+      const before = err instanceof QuestionUnread || err instanceof QuestionUnwritable
+      await dispatchTakenBack($, kept.kept, kept.replaced, before ? `is refused, since question ${tieTo} is tied to no issue` : `passes if question ${tieTo} was tied to issue #${issue} before the failure, and is refused if it was not`)
+      const why = await failed($, `keep on question ${tieTo} which issue its urgent patch is dispatched for`, 'nothing was dispatched', err)
+      if (!before) return { deny: `${why} Send the dispatch again, and if it fails again tell Dan.` }
+      const tell = err instanceof QuestionUnread ? 'does not read' : 'cannot hold the issue its patch is dispatched for'
+      return { deny: `${why} It will not change however often the dispatch is sent again. Declare the patch again with ${URGENT_TOOL}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question ${tieTo} ${tell}.` }
     }
     if ('gone' in tie) {
-      await dispatchTakenBack($, kept.kept, kept.replaced)
+      await dispatchTakenBack($, kept.kept, kept.replaced, `is refused, since the urgent patch under question ${tieTo} has already merged or been settled`)
       return urgentDone($, tieTo)
     }
     if ('other' in tie) {
-      await dispatchTakenBack($, kept.kept, kept.replaced)
+      await dispatchTakenBack($, kept.kept, kept.replaced, `is refused, since the urgent patch under question ${tieTo} is dispatched for ${issueNamed(tie.other.subject, main)}`)
       return urgentOtherIssue($, tieTo, tie.other, main)
     }
   }

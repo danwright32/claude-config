@@ -367,8 +367,9 @@ Something live is harming people now, so the patch does not wait on a picker.
 4. Dan chooses between leaving it at the patch and building the deeper fix. The deeper fix is a new
    job: work out the fix, make the offer for it with `mcp__bigger-is-better__offer`, and ask him.
 
-A patch with no pull request never comes due by itself, and neither does one whose checkout has no
-GitHub remote, which the guard tells Dan once. The guard lists each to Dan at every session start
+A patch with no pull request never comes due by itself. One whose checkout has no GitHub remote,
+which the guard tells Dan once, comes due only from a merge the guard sees itself (the declaring
+checkout's, or the branch an agent built the patch on). The guard lists each to Dan at every session start
 in that repository. When he asks to settle one, call AskUserQuestion with
 `metadata` set to `{"source": "bigger-is-better-owed:"}`: the guard refuses that call and hands
 back each question that waits, with the call that asks it.

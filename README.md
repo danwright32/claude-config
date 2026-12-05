@@ -14319,8 +14319,9 @@ says asleep or away (scope modes not loaded reads as home and awake). A release 
 kind `released` and a `released` line in `decisions.jsonl`, never a pick, and the offer stays
 pending. What is owed is listed to Dan at every session start in that repository until he
 answers, and noted for the morning report while he is asleep. A patch whose checkout has no
-GitHub remote is told to him once, then listed as one that never comes due by itself; any
-other failure to ask gh is said each time. A question that has come due
+GitHub remote is told to him once, then listed as one whose deeper fix comes due only from a
+merge the guard sees itself (the declaring checkout's, or the branch an agent built the patch
+on); any other failure to ask gh is said each time. A question that has come due
 also holds the turn's end, once per question in a chain of turn ends, where the start said
 somebody is at the prompt and scope modes says neither asleep nor away. The hold hands the
 session the question to ask under a `bigger-is-better-owed:<id>` source, in the mod's own

@@ -8869,13 +8869,18 @@ only (Recommended)" the urgent one. It is `hooks/agents.ts`, `hooks/handed.ts` a
     (`dispatchTakenBack`: what it replaced is written back, only while the store still holds it)
     and the dispatch refused, so a refused dispatch never ties a question. A claim under an urgent
     dispatch whose question is not tied to that issue is refused, which covers a record a failed
-    take back left. The refusal for another issue names the tied issue and its repository, and
+    take back left; that failure's line says what a claim under the record meets in each case
+    (refused for a settled patch, another issue, or no tie; passing where the tie may have landed
+    before the failure) and names the dispatch it replaced, which was not written back. The
+    refusal for another issue names the tied issue and its repository, and
     the way out: a patch declared again from the same checkout keeps a new question beside one a
-    dispatch has tied (`takeUrgent` reuses only an untied one), and that question is dispatched
+    dispatch has tied (`takeUrgent` reuses only an untied one whose format can take a tie, and
+    reads the tie again inside its versioned write, so a dispatch tying it meanwhile keeps its
+    words), and that question is dispatched
     for the other issue. Other dispatch records, readable or not, play no part. A question whose
-    record does not read refuses the urgent dispatch as the guard's own failure, naming that
-    question, and says to declare the patch again, since sending the same dispatch reads it no
-    better (`QuestionUnread`). The dispatch's result says the
+    record does not read, or whose format cannot hold the tie, refuses the urgent dispatch as the
+    guard's own failure, naming that question, and says to declare the patch again, since sending
+    the same dispatch changes nothing (`QuestionUnread`, `QuestionUnwritable`). The dispatch's result says the
     deeper fix comes due once the guard sees the declaring checkout merge, or the agent's branch
     merge while the pass its claim kept there stands, and that a merge of that branch after it is
     claimed again makes nothing due, so the patch stays listed as waiting until Dan settles it.

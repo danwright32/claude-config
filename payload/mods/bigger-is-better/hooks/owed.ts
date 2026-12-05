@@ -561,6 +561,17 @@ export function fieldsDropped(id: string, o: Owed): string[] {
     .sort()
 }
 
+/** What a change a stored question's format cannot hold is thrown as: sending the same call again changes nothing. */
+export class QuestionUnwritable extends Error {}
+
+// Why `next` cannot be written as question `id`, or undefined where its format reads it back whole.
+function unwritable(id: string, next: Owed): string | undefined {
+  const read = readOwed(id, next)
+  if ('unread' in read) return `question ${id} as changed would not read under format ${next.v}: ${read.unread}`
+  const dropped = fieldsDropped(id, next)
+  return dropped.length ? `format ${next.v} would drop ${dropped.join(', ')} from question ${id}` : undefined
+}
+
 // One change to a stored question, written over the version it was read at. A change its format
 // cannot read back whole is refused, never written.
 async function changedOwed($: EngineInterface, id: string, change: (o: Owed) => Owed | undefined): Promise<Owed | undefined> {
@@ -569,14 +580,19 @@ async function changedOwed($: EngineInterface, id: string, change: (o: Owed) => 
     if (held.owed === undefined) return undefined
     const next = change(held.owed)
     if (next === undefined) return undefined
-    const read = readOwed(id, next)
-    if ('unread' in read) throw new Error(`question ${id} as changed would not read under format ${next.v}: ${read.unread}`)
-    const dropped = fieldsDropped(id, next)
-    if (dropped.length) throw new Error(`format ${next.v} would drop ${dropped.join(', ')} from question ${id}`)
+    const why = unwritable(id, next)
+    if (why !== undefined) throw new QuestionUnwritable(why)
     if (await storeWrite($, keyOf(id), next, held.version)) return next
   }
   throw new Error('the question was changed by another write each time it was tried')
 }
+
+// An urgent question tied to the issue a dispatch under it names. The one place the tie is built,
+// so whether a question can take it is asked of exactly what is written.
+const withTie = (was: Owed, tie: NonNullable<Owed['dispatched']>): Owed => ({ ...was, v: DISPATCHED_FORMAT, dispatched: tie })
+
+// Whether an urgent question's format can take a dispatch's tie to an issue.
+const takesTie = (o: Owed): boolean => unwritable(o.id, withTie(o, { issue: 1, subject: `issue:${o.main}#1`, at: o.at })) === undefined
 
 // ---- A question another feature of the guard owes ----
 
@@ -632,8 +648,9 @@ export async function questionAt($: EngineInterface, id: string): Promise<Owed |
  * The first dispatch writes its issue onto the question, under DISPATCHED_FORMAT; a later one must
  * name the same. Answers `tied` where the question is now tied to `subject`, `other` with the issue
  * and subject it is tied to where that is another, and `gone` where it is no longer an urgent
- * question still waiting. Throws when the store fails or does not keep the write, when what it
- * holds as the question does not read, and when the question's format cannot hold the tie.
+ * question still waiting. Throws when the store fails or does not keep the write, QuestionUnread
+ * when what it holds as the question does not read, and QuestionUnwritable when the question's
+ * format cannot hold the tie.
  */
 export async function urgentTied($: EngineInterface, id: string, subject: string, issue: number): Promise<{ tied: true } | { other: { issue: number; subject: string } } | { gone: true }> {
   const at = iso(await $.clock.now())
@@ -647,7 +664,7 @@ export async function urgentTied($: EngineInterface, id: string, subject: string
       found = was.dispatched.subject === subject ? { tied: true } : { other: { issue: was.dispatched.issue, subject: was.dispatched.subject } }
       return undefined
     }
-    return { ...was, v: DISPATCHED_FORMAT, dispatched: { issue, subject, at } }
+    return withTie(was, { issue, subject, at })
   })
   if (next === undefined) return found
   if ((await owedAt($, id)).owed?.dispatched?.subject !== subject) throw new Error('the store did not keep it')
@@ -1150,16 +1167,17 @@ async function takeUrgent($: EngineInterface, input: Record<string, unknown>, ca
   const session = await $.session.id()
   const headless = await headlessOf($)
   // The question first: a patch declared again for the same branch keeps the one it has, with the
-  // newer words. One a dispatch has tied to an issue stays that patch's, so a new question is kept.
+  // newer words. One a dispatch has tied to an issue stays that patch's, so a new question is kept;
+  // so is one whose format cannot take a tie, which no dispatch could be made under. The tie is
+  // read again inside the versioned write, so a dispatch tying it meanwhile keeps its words.
   let id: string
   let written: number | undefined
   try {
-    const again = (await allOwed($)).owed.find(o => o.kind === 'urgent' && o.subject === subject.key && o.session === session && o.due === undefined && o.answer === undefined && o.dispatched === undefined)
-    if (again !== undefined) {
-      id = again.id
-      const next = await changedOwed($, id, was => ({ ...was, broken }))
-      if (next?.broken !== broken) throw new Error('the store did not keep it')
-    } else {
+    const waits = (o: Owed): boolean => o.kind === 'urgent' && o.due === undefined && o.answer === undefined && o.dispatched === undefined
+    const again = (await allOwed($)).owed.find(o => waits(o) && o.subject === subject.key && o.session === session && takesTie(o))
+    const reused = again === undefined ? undefined : await changedOwed($, again.id, was => (waits(was) ? { ...was, broken } : undefined))
+    if (reused !== undefined) id = reused.id
+    else {
       id = idFor(callId, now)
       written = await keepOwed($, { v: OWED_FORMAT, id, kind: 'urgent', subject: subject.key, main: subject.main, branch: subject.branch, lasting: subject.lasting, shown: subject.shown, at: iso(now), session, headless, broken })
     }

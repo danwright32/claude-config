@@ -852,6 +852,108 @@ test('R8: an urgent question built from parts is not rewritten under format 5, w
   expect(w.decisions().filter(l => l.kind === 'dispatched')).toEqual([])
 })
 
+const FORMAT_4_URGENT = (w: TW) => ({ ...owedKept(w)[0], v: 4, called: 'the deeper fix for main in app', parts: FORMAT_4_JUDGE.parts })
+const TIED_AT = '2026-12-02T15:00:00.000Z'
+
+test('R8: an urgent question whose format cannot hold the issue refuses the dispatch with a way out that works, never a resend: the patch declared again keeps a new question, which is dispatched', KIT, async ($, on) => {
+  const w = await app($, on)
+  await declared($)
+  const built = FORMAT_4_URGENT(w)
+  w.store['owed:t1'] = built
+  const r = await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })
+  expect(r.deny).toContain('nothing was dispatched')
+  expect(r.deny).toContain(`It will not change however often the dispatch is sent again. Declare the patch again with ${URGENT}, which keeps a new question beside it, dispatch under the question it names, and tell Dan question t1 cannot hold the issue its patch is dispatched for.`)
+  expect(r.deny).not.toContain('Send the dispatch again')
+  const again = await tool($, URGENT, { broken: BROKEN, path: APP }, { tool_use_id: 't2' })
+  expect(again.deny).toBeUndefined()
+  expect(said(again)).toContain('question t2')
+  expect(owedKept(w).find(o => o.id === 't1')).toEqual(built)
+  expect((await tool($, DISPATCH, { issue: 18, urgent: 't2', path: APP })).deny).toBeUndefined()
+  expect(dispatchesKept(w).map(d => d.issue)).toEqual([18])
+})
+
+test('R8: the dispatch a refused urgent dispatch replaced is written back, not removed, so the agent sent under it is still passed', KIT, async ($, on) => {
+  const w = await app($, on)
+  expect((await tool($, DISPATCH, { issue: 18, exempt: SMALL, path: APP })).deny).toBeUndefined()
+  const before = dispatchesKept(w)
+  await declared($)
+  w.store['owed:t1'] = FORMAT_4_URGENT(w)
+  expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toContain('nothing was dispatched')
+  expect(dispatchesKept(w)).toEqual(before)
+  expect((await tool($, CLAIM, { issue: 18, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
+  expect(builderPasses(w)[0]).toMatchObject({ kind: 'exempt', exempt: { reason: 'small mechanical edit' } })
+})
+
+// Each way an urgent dispatch is refused once kept, with its take back failing: what is set up,
+// and what the failure line must say a claim under the record left standing meets.
+const TAKE_BACK_FAILS: [string, ($: T$, w: TW) => Promise<void>, string][] = [
+  [
+    'the patch settled meanwhile',
+    async ($, w) => {
+      w.tctl.race = { key: 'owed:t1', value: { ...owedKept(w)[0], due: { at: TIED_AT, by: 'merged' } } }
+      w.tctl.deleteFails = true
+    },
+    'that record may still stand, and a claim under it is refused, since the urgent patch under question t1 has already merged or been settled',
+  ],
+  [
+    'the question tied to another issue meanwhile',
+    async ($, w) => {
+      w.tctl.race = { key: 'owed:t1', value: { ...owedKept(w)[0], v: 5, dispatched: { issue: 19, subject: issueSubject(APP, 19), at: TIED_AT } } }
+      w.tctl.deleteFails = true
+    },
+    'that record may still stand, and a claim under it is refused, since the urgent patch under question t1 is dispatched for issue #19 of app',
+  ],
+  [
+    'a question whose format cannot hold the tie',
+    async ($, w) => {
+      w.store['owed:t1'] = FORMAT_4_URGENT(w)
+      w.tctl.deleteFails = true
+    },
+    'that record may still stand, and a claim under it is refused, since question t1 is tied to no issue',
+  ],
+  [
+    'a tie the store may or may not have kept',
+    async ($, w) => {
+      w.tctl.lost = 'owed:'
+      w.tctl.deleteFails = true
+    },
+    'that record may still stand, and a claim under it passes if question t1 was tied to issue #18 before the failure, and is refused if it was not',
+  ],
+  [
+    'a dispatch replaced, whose write back fails',
+    async ($, w) => {
+      expect((await tool($, DISPATCH, { issue: 18, exempt: SMALL, path: APP })).deny).toBeUndefined()
+      w.store['owed:t1'] = FORMAT_4_URGENT(w)
+      w.tctl.writeFailsAt = 2
+    },
+    'that record may still stand, and a claim under it is refused, since question t1 is tied to no issue, and the dispatch it replaced, under an exemption, was not written back;',
+  ],
+]
+
+for (const [name, setUp, says] of TAKE_BACK_FAILS)
+  test(`R8: a failed take back of a refused urgent dispatch says what a claim under the record it left meets: ${name}`, KIT, async ($, on) => {
+    const w = await app($, on)
+    await declared($)
+    await setUp($, w)
+    w.logs.length = 0
+    expect((await tool($, DISPATCH, { issue: 18, urgent: 't1', path: APP })).deny).toBeDefined()
+    const line = w.logs.find(l => l.includes('take back the dispatch'))
+    expect(line).toContain(says)
+  })
+
+test('R8: a patch declared again while a dispatch ties its question to an issue keeps a new question, and the tied question keeps its own words', KIT, async ($, on) => {
+  const w = await app($, on)
+  await declared($)
+  w.tctl.race = { key: 'owed:t1', value: { ...owedKept(w)[0], v: 5, dispatched: { issue: 18, subject: issueSubject(APP, 18), at: TIED_AT } } }
+  const again = await tool($, URGENT, { broken: OTHER_BROKEN, path: APP }, { tool_use_id: 't2' })
+  expect(again.deny).toBeUndefined()
+  expect(said(again)).toContain('question t2')
+  expect(owedKept(w).map(o => ({ id: o.id, broken: o.broken, issue: (o.dispatched as { issue?: number } | undefined)?.issue }))).toEqual([
+    { id: 't1', broken: BROKEN, issue: 18 },
+    { id: 't2', broken: OTHER_BROKEN, issue: undefined },
+  ])
+})
+
 test("R8: an urgent patch's tie to its issue is the question's own: it holds once every dispatch record is gone, and a dispatch record that does not read plays no part", KIT, async ($, on) => {
   const w = await app($, on)
   await declared($)
