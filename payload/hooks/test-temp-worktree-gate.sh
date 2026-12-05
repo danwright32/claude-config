@@ -280,10 +280,11 @@ run_older() { # run_older <command>
   OUT="$(bash_payload "$1" | PATH="$WORK/bin:$PATH" bash "$OLDER/temp-worktree-gate.sh" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
 }
-if python3 -c '
+if python3 -B -c '
 import importlib.util, sys
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
-sw = importlib.util.module_from_spec(spec); sys.dont_write_bytecode = True; spec.loader.exec_module(sw)
+sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
 sys.exit(0 if not hasattr(sw, "data_call_spans") and hasattr(sw, "data_blanked") else 1)
 ' "$OLDER/lib/shell-words.py" 2>/dev/null; then
   check "#3952: the stand in for an older reader lacks only the new function" ok
