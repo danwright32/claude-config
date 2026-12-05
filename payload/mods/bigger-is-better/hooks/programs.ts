@@ -1,7 +1,9 @@
 // The one way the bigger is better guard starts a program: every git, gh and shell the mod runs is
 // started by `started` here, and nowhere else calls the engine's process call
 // (tests/test-bigger-is-better-programs.sh fails on one that does). This module imports no record
-// file, so the record files' own writes start their shell here too.
+// file, so the record files' own writes start their shell here too, and it can write no line and
+// say nothing itself: a hook reaches it through step.ts's `ran`, which writes and says for it,
+// and only a module step.ts is built on, or one loaded outside a hook, calls it directly.
 //
 // What a caller can rely on:
 // - A folder that is gone is never started in. With a folder to fall back to (`instead`) that is
@@ -88,44 +90,62 @@ async function foundBefore($: EngineInterface, program: string): Promise<string 
   return (await foundThisSession($, await $.session.id()))[program] ?? null
 }
 
-// Where the Bash tool finds a program, kept for the session once found.
+async function keepFound($: EngineInterface, program: string, at: string): Promise<void> {
+  const session = await $.session.id()
+  await $.state.set(foundRef, { session, found: { ...(await foundThisSession($, session)), [program]: at } })
+}
+
+// Where the Bash tool finds a program.
 async function bashFinds($: EngineInterface, program: string): Promise<{ at: string } | { why: string }> {
   const home = (await $.env.get('HOME')) ?? ''
   if (!home.startsWith('/')) return { why: "HOME is not set, so the Bash tool's shell snapshot could not be found" }
-  const found = foundIn(await $.process.run(findArgv(home, program), { timeoutMs: FIND_MS }))
-  if ('at' in found) {
-    const session = await $.session.id()
-    await $.state.set(foundRef, { session, found: { ...(await foundThisSession($, session)), [program]: found.at } })
-  }
-  return found
+  return foundIn(await $.process.run(findArgv(home, program), { timeoutMs: FIND_MS }))
 }
 
 /**
  * One program started, and the folder asked for where it was gone and another was used (null where
  * it ran where it was asked to). Throws `FolderGone`, the engine's own failure, or, for a program
  * neither the engine nor the Bash tool's shell can find, a failure that says so.
+ *
+ * Where a program was found is kept only to save asking the shell again, so a state that cannot be
+ * read or written never stops the program being looked for and run: each such failure is handed
+ * back in `unkept` for the caller to say, since nothing here can say one.
  */
-export async function started($: EngineInterface, argv: readonly string[], init: StartInit): Promise<{ r: Started; gone: string | null }> {
+export async function started($: EngineInterface, argv: readonly string[], init: StartInit): Promise<{ r: Started; gone: string | null; unkept: unknown[] }> {
   const program = argv[0] ?? ''
   let cwd = init.cwd
   let gone: string | null = null
+  const unkept: unknown[] = []
   if (cwd !== undefined && !(await $.fs.exists(cwd))) {
     if (init.instead === undefined || !(await $.fs.exists(init.instead))) throw new FolderGone(program, cwd)
     gone = cwd
     cwd = init.instead
   }
   const opts = { timeoutMs: init.timeoutMs, ...(cwd !== undefined ? { cwd } : {}), ...(init.env ? { env: init.env } : {}), ...(init.stdin !== undefined ? { stdin: init.stdin } : {}) }
-  if (program.includes('/')) return { r: await $.process.run(argv, opts), gone }
+  if (program.includes('/')) return { r: await $.process.run(argv, opts), gone, unkept }
   let first: unknown
   try {
-    return { r: await $.process.run(argv, opts), gone }
+    return { r: await $.process.run(argv, opts), gone, unkept }
   } catch (err) {
     if (!notStarted(err)) throw err
     first = err
   }
   // Asked only once the engine could not start it, so a session whose own PATH finds it reads nothing more.
-  const before = await foundBefore($, program)
+  let before: string | null = null
+  try {
+    before = await foundBefore($, program)
+  } catch (err) {
+    unkept.push(err)
+  }
   const found = before !== null ? { at: before } : await bashFinds($, program)
   if ('why' in found) throw new Error(`${program} could not be started (${errorText(first, MOD)}), and the Bash tool's shell was asked where it is: ${found.why}`)
-  return { r: await $.process.run([found.at, ...argv.slice(1)], opts), gone }
+  // A state that could not be read is not written to either: the one failure is the one said.
+  if (before === null && unkept.length === 0) {
+    try {
+      await keepFound($, program, found.at)
+    } catch (err) {
+      unkept.push(err)
+    }
+  }
+  return { r: await $.process.run([found.at, ...argv.slice(1)], opts), gone, unkept }
 }

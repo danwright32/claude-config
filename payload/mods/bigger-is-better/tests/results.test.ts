@@ -810,9 +810,19 @@ test('R13: a start that cannot ask GitHub about a bigger pick says so, and still
   }
   w.store['result:o8'] = { v: 7, offer: 'o8' }
   await again($, w, 's2')
-  expect(w.logs.some(l => l.startsWith(`${FAILED}ask GitHub whether a bigger pick merged with no result (${SHOWN}: HTTP 502: bad gateway), so it is not listed at this start`))).toBe(true)
+  expect(w.logs.some(l => l.startsWith(`${FAILED}ask GitHub whether the bigger pick for ${SHOWN} merged with no result (HTTP 502: bad gateway), so it is not listed at this start`))).toBe(true)
   expect(w.logs.some(l => l.startsWith(`${FAILED}read 1 of the results it keeps (it was written under format 7, and this version of the guard reads only format 1), so what could not be read is not listed`))).toBe(true)
   expect(w.logs.at(-1)).toContain('has 1 result due after shipping in app: 7-old-report in app (offer o7, due after 2026-11-28, promised the report loads in 2 seconds)')
+})
+
+test('a start that cannot ask GitHub about a bigger pick because the folder gh runs in is gone says so as a gone folder is said, once a session for that folder', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.gone = [APP]
+  await again($, w, 's2')
+  const told = w.logs.filter(l => l.includes('ask GitHub whether the bigger pick'))
+  expect(told).toHaveLength(1)
+  expect(told[0]).toContain(`${FAILED}ask GitHub whether the bigger pick for ${SHOWN} merged with no result: the folder ${APP} it runs gh in is gone, so it is not listed at this start. This is said once a session for that folder`)
 })
 
 test('nothing is listed in another repository, with nobody at the prompt, while Dan is away or asleep', KIT_SCOPE_LIVE, async ($, on) => {

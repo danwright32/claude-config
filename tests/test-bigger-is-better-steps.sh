@@ -3,9 +3,11 @@
 # payload/mods/bigger-is-better/hooks/step.ts. `step` runs the step, keeps its failure in the
 # errors file, says it as the guard's own and never throws, so a step after it still runs.
 #   - The scan: no file under the mod's hooks/ but step.ts and records.ts calls records.ts's
-#     `failed` or imports it, outside a comment. A failure said any other way fails here. A call
-#     planted in a copy of a hook file is seen to fail it in this same run, so a scan that matched
-#     nothing cannot pass for one that found nothing (L1, L100).
+#     `failed` or imports it, outside a comment, and none hands a failure it caught itself on to
+#     the helper: `fault(` inside a catch block, or `step(` inside a catch on a line naming the
+#     caught error. A failure said any of those ways fails here. Each is planted in a copy of a
+#     hook file and seen to fail it in this same run, so a scan that matched nothing cannot pass
+#     for one that found nothing (L1, L100).
 #   - What the scan cannot see: a catch that says nothing at all. It holds the route a failure is
 #     said by, not that every failure is said.
 #   - No file is exempt: every .ts file directly under the mod's hooks/ is scanned.
@@ -78,7 +80,7 @@ lines_in_review="$(wc -l <"$TMP/hooks/review.ts" | tr -d ' ')"
 printf '%s\n' "async function planted(\$: EngineInterface) {" "  try {" "    await read()" "  } catch (err) {" "    if (err) {" "      await fault(\$, 'read a planted thing', 'nothing', err)" "    }" "    await step(\$, 'undo a planted thing', 'nothing', () => undo())" "    await step(\$, 'read a planted thing', 'nothing', () => Promise.reject(err))" "  }" "  await step(\$, 'read a planted thing', 'nothing', read)" "}" >>"$TMP/hooks/feature.ts"
 end_of_feature="$(wc -l <"$TMP/hooks/feature.ts" | tr -d ' ')"
 planted="$(comm -13 <(printf '%s\n' "$found" | sort) <(direct "$TMP/hooks" | sort) | tr '\n' ' ')"
-[ "$planted" = "feature.ts:$((end_of_feature - 6)) feature.ts:$((end_of_feature - 3)) review.ts:$lines_in_review watcher.ts:$lines_in_watcher " ] && check "a failure said directly in a copy of a hook file not on the list is found by the same scan" ok || check "a failure said directly in a copy of a hook file not on the list is found by the same scan" "found beyond the real tree's: $planted"
+[ "$planted" = "feature.ts:$((end_of_feature - 6)) feature.ts:$((end_of_feature - 3)) review.ts:$lines_in_review watcher.ts:$lines_in_watcher " ] && check "a failure said directly, an import of failed, and a failure handed on from inside a catch, each planted in a copy of a hook file, are found by the same scan, and an undo step in a catch and a step after it are not" ok || check "a failure said directly, an import of failed, and a failure handed on from inside a catch, each planted in a copy of a hook file, are found by the same scan, and an undo step in a catch and a step after it are not" "found beyond the real tree's: $planted"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

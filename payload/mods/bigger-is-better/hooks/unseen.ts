@@ -10,15 +10,18 @@
 // reader names (a copy, a redirect) calls for no reading, since the watcher judges that file by
 // its name.
 //
-// A caller can rely on: readsAfter naming each folder once; a reader that marks no program it
-// does not know clearing no command; statusFiles giving each name as it is on disk; and a subject
-// that was never listed reading as null, which is not the same as one that listed nothing.
+// A caller can rely on: readsAfter naming each folder once, and never the session's folder for a
+// command whose own folder mod-kit could not follow, which it counts instead; a reader that marks
+// no program it does not know clearing no command; statusFiles giving each name as it is on disk;
+// and a subject that was never listed reading as null, which is not the same as one that listed
+// nothing.
 //
-// This module imports nothing that runs, so a count of recorded commands can load it as it is.
+// This module imports only the runner (programs.ts), which registers nothing and runs nothing when
+// loaded, so a count of recorded commands can load it as it is.
 
 import type { EngineInterface } from 'claude-code'
 import type { BiggerIsBetterListed } from '../types/index.d.ts'
-import { started } from './programs.ts'
+import { started, type StartInit, type Started } from './programs.ts'
 
 /** A program no reader knows, run on the line ahead of the command asked about. */
 export const ASKS = 'bigger-is-better-asks'
@@ -59,19 +62,43 @@ export type Read = { unnamed: { into?: string; folder?: string }[] }
 export async function mayChange($: EngineInterface, c: Ran, cwd: string, home: string): Promise<boolean> {
   if (c.arithmetic === true || c.words.length === 0) return false
   if (c.unread !== undefined) return true
+  // Asked only whether the program writes, which no folder changes: the path it is handed is
+  // absolute, so the folder given here places nothing.
   const w = await $.modkit.writes({ command: asked(c.words), cwd: c.folder ?? cwd, home })
   const runs = w.runs ?? []
   if (!runs.some(r => r.script === ASKS && r.unknown === true)) return true
   return runs.some(r => r.script !== ASKS) || w.unnamed.length > 0 || (w.unread ?? []).length > 0
 }
 
+/** What a command ran in a folder mod-kit could not follow comes to: nowhere git can be asked about it. */
+const UNFOLLOWED = Symbol('unfollowed')
+
+// Where git is asked after one command: a folder, null where the command calls for no reading, or
+// UNFOLLOWED where it may have changed a file and the folder it ran in is not known. That folder
+// is never taken to be the session's.
+async function readAfter($: EngineInterface, c: Ran, cwd: string, home: string): Promise<string | null | typeof UNFOLLOWED> {
+  const git = await $.modkit.git({ words: c.words, ...(c.env !== undefined ? { env: c.env } : {}) })
+  if (git !== undefined) {
+    if (git.sub === undefined || GIT_READS.has(git.sub)) return null
+    if (git.dir?.startsWith('/')) return git.dir
+    if (c.folder === null) return UNFOLLOWED
+    const ran = c.folder ?? cwd
+    return git.dir === undefined ? ran : `${ran}/${git.dir}`
+  }
+  if (!(await mayChange($, c, cwd, home))) return null
+  return c.folder === null ? UNFOLLOWED : (c.folder ?? cwd)
+}
+
 /**
  * The folders git is asked about once a call has returned, each once: where a command that may
  * have changed a file no word names ran, where a git command that can change the working tree
- * ran or was pointed, and where a write the reader could not name lands.
+ * ran or was pointed, and where a write the reader could not name lands. `unfollowed` counts the
+ * commands that call for a reading in a folder mod-kit could not follow: no folder stands in for
+ * theirs, so what they changed is for the caller to say is not judged.
  */
-export async function readsAfter($: EngineInterface, w: Read, commands: readonly Ran[], cwd: string, home: string): Promise<string[]> {
+export async function readsAfter($: EngineInterface, w: Read, commands: readonly Ran[], cwd: string, home: string): Promise<{ dirs: string[]; unfollowed: number }> {
   const dirs = new Set<string>()
+  let unfollowed = 0
   // A run the whole call is read as making is its own command's, which the loop below reads where
   // that command ran. A write it cannot name is read where it lands.
   for (const u of w.unnamed) {
@@ -79,13 +106,11 @@ export async function readsAfter($: EngineInterface, w: Read, commands: readonly
     dirs.add(u.into === undefined ? at : u.into.startsWith('/') ? u.into : `${at}/${u.into}`)
   }
   for (const c of commands) {
-    const ran = c.folder ?? cwd
-    const git = await $.modkit.git({ words: c.words, ...(c.env !== undefined ? { env: c.env } : {}) })
-    if (git !== undefined) {
-      if (git.sub !== undefined && !GIT_READS.has(git.sub)) dirs.add(git.dir === undefined ? ran : git.dir.startsWith('/') ? git.dir : `${ran}/${git.dir}`)
-    } else if (await mayChange($, c, cwd, home)) dirs.add(ran)
+    const at = await readAfter($, c, cwd, home)
+    if (at === UNFOLLOWED) unfollowed += 1
+    else if (at !== null) dirs.add(at)
   }
-  return [...dirs]
+  return { dirs: [...dirs], unfollowed }
 }
 
 // ---- What git says changed ----
@@ -93,9 +118,17 @@ export async function readsAfter($: EngineInterface, w: Read, commands: readonly
 /** How git is asked what changed in a checkout: every new file by its own name, each name as it is on disk, no lock taken. */
 export const statusArgv = (root: string): string[] => ['git', '--no-optional-locks', '-C', root, 'status', '--porcelain', '-z', '--untracked-files=all']
 
-/** git's answer to one reading of `root`. A git still running after `timeoutMs` is ended by the engine, which rejects. */
-export async function statusRun($: EngineInterface, root: string, timeoutMs: number): Promise<Awaited<ReturnType<EngineInterface['process']['run']>>> {
-  return (await started($, statusArgv(root), { timeoutMs })).r
+/** How git is started for a reading. A hook hands in step.ts's `ran`, which says what the runner cannot. */
+export type Runner = (argv: readonly string[], init: StartInit) => Promise<Started>
+
+/**
+ * git's answer to one reading of `root`. A git still running after `timeoutMs` is ended by the
+ * engine, which rejects. With no `run` handed in the runner is called as it is, and a failure to
+ * keep where git was found is said by nobody.
+ */
+export async function statusRun($: EngineInterface, root: string, timeoutMs: number, run?: Runner): Promise<Started> {
+  const init = { timeoutMs }
+  return run !== undefined ? run(statusArgv(root), init) : (await started($, statusArgv(root), init)).r
 }
 
 /** A file git status lists. `isNew` marks one git does not track. */

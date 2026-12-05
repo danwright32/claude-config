@@ -1089,6 +1089,53 @@ test("where gh was found is kept for its session only: a later session asks the 
   expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
 })
 
+test("where what was found of gh cannot be read from the session's state, gh is still looked for and run, and the failure to keep it is said", KIT, async ($, on) => {
+  const w = await onIssue12($, on)
+  w.tctl.notOnPath = ['gh']
+  w.tctl.bashFinds = { gh: GH_AT }
+  w.ctl.stateUnread = ['programsFound']
+  w.tctl.prs['34'] = MERGED
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#12`])
+  expect([...new Set(w.counts.byPath)]).toEqual([GH_AT])
+  const said = w.logs.filter(l => l.startsWith(FAILED))
+  expect(said.length).toBeGreaterThan(0)
+  expect(said.filter(l => !l.startsWith(`${FAILED}keep where it found gh (the state could not be read), so the Bash tool's shell is asked where gh is again the next time`))).toEqual([])
+})
+
+test("where what was found of git cannot be read from the session's state, a checkout's status is still read, and the failure to keep it is said each time the shell is asked where git is, the status reading included", KIT, async ($, on) => {
+  const w = await onIssue12($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/a.ts\n' })
+  w.tctl.notOnPath = ['git']
+  w.tctl.bashFinds = { git: GIT_AT }
+  w.ctl.stateUnread = ['programsFound']
+  w.tctl.notKnown = ['make']
+  await w.call($, 'Bash', { command: 'make' })
+  expect(w.reads.status.map(a => a[3])).toEqual([APP])
+  const asked = w.counts.found.filter(p => p === 'git').length
+  expect(asked).toBeGreaterThan(0)
+  const said = w.logs.filter(l => l.startsWith(FAILED))
+  expect(said.filter(l => !l.startsWith(`${FAILED}keep where it found git (the state could not be read), so the Bash tool's shell is asked where git is again the next time`))).toEqual([])
+  expect(said).toHaveLength(asked)
+})
+
+test("a command run in a folder mod-kit cannot follow is never read as run in the session's folder: no checkout is read for it, and it is logged and said as not judged", KIT, async ($, on) => {
+  const w = await onIssue12($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/a.ts\n' })
+  w.tctl.notKnown = ['make']
+  const command = 'cd "$WHERE" && make'
+  w.tctl.pipeline[command] = [
+    { words: ['cd', '$WHERE'], folder: APP },
+    { words: ['make'], folder: null },
+  ]
+  await w.call($, 'Bash', { command })
+  expect(w.reads.status).toEqual([])
+  expect(lines(w, 'unjudged')).toMatchObject([{ tool: 'Bash', why: 'unfollowed-folder', commands: 1 }])
+  const said = w.logs.filter(l => l.startsWith(FAILED))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain(`${FAILED}judge 1 command of a Bash call it watched (mod-kit could not follow the folder it ran in), so what it changed is not known, and nothing was held`)
+})
+
 test('a merge whose folder mod-kit cannot follow is logged as unread and never read in the folder the session is in', KIT, async ($, on) => {
   const w = await onIssue12($, on)
   w.tctl.prs['34'] = MERGED

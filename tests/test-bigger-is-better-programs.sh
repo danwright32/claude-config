@@ -8,7 +8,8 @@
 #   - The finding: the runner's script for finding a program the way the Bash tool does is run by a
 #     REAL shell on a throwaway home, imported from programs.ts itself, never a copy. The newest shell
 #     snapshot is sourced, as the Bash tool sources it, and the program its PATH holds is the one
-#     found; no snapshot, or no such program on it, finds none. The mod's own tests stand in for this
+#     found; no snapshot, a snapshot of a shell the guard does not read, or no such program on it,
+#     finds none. The mod's own tests stand in for this
 #     script (tests/world.ts), so this holds the script to what that stand in assumes.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -86,10 +87,18 @@ const home = (snaps) => {
 let n = 0
 {
   n++
-  const h = home([['snapshot-bash-1-aaaa.sh', 'old', 600], ['snapshot-bash-2-bbbb.sh', 'bin', 10]])
+  // The older snapshot sorts last by name, so a script reading the last one listed finds the wrong gh.
+  const h = home([['snapshot-bash-1-aaaa.sh', 'bin', 10], ['snapshot-bash-9-zzzz.sh', 'old', 600]])
   const r = run(findArgv(h, 'gh'))
   const f = foundIn({ exitCode: r.status ?? -1, stdout: r.stdout, stderr: r.stderr })
   say('the gh on the PATH of the newest bash snapshot is found, by its absolute path', 'at' in f && f.at === `${h}/bin/gh`, `status=${r.status} out=${r.stdout} err=${r.stderr}`)
+}
+{
+  n++
+  const h = home([['snapshot-fish-5-eeee.sh', 'bin', 10]])
+  const r = run(findArgv(h, 'gh'))
+  const f = foundIn({ exitCode: r.status ?? -1, stdout: r.stdout, stderr: r.stderr })
+  say('a snapshot of a shell the guard does not read finds nothing, and says so', 'why' in f && r.status === 4 && f.why === "the Bash tool's shell snapshot is of a shell the guard does not read", `status=${r.status} out=${r.stdout}`)
 }
 {
   n++
@@ -117,7 +126,7 @@ let n = 0
 }
 console.log(`DONE\t${n}`)
 JS
-  EXPECTED=4
+  EXPECTED=5
   out="$(node --experimental-strip-types --no-warnings "$TMP/find.mjs" "$HOOKS/programs.ts" "$TMP" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     check "the finding script ran under node" "exit=$rc out=$out"

@@ -181,7 +181,7 @@ async function judgedPaths($: EngineInterface, call: Call, paths: readonly strin
 // accounted for. A listing that is not whole is never kept: taken as what the checkout holds, it
 // would let the files it left out read as new at the next reading, or as seen.
 async function judgedStatus($: EngineInterface, call: Call, subject: Subject): Promise<void> {
-  const r = await statusRun($, subject.root, GIT_MS)
+  const r = await statusRun($, subject.root, GIT_MS, (argv, init) => ran($, argv, init))
   if (r.exitCode !== 0) throw new Error(`git could not read the status of ${subject.root}: ${r.stderr.trim().split('\n')[0]?.slice(0, GIT_SAID_MAX) || `exit ${r.exitCode}`}`)
   if (r.isStdoutTruncated) throw new Error(`git's list of changed and new files in ${subject.root} was more than could be read whole, so none of them was taken as seen: have git ignore what is generated there`)
   const now = statusFiles(r.stdout).filter(f => !working(f.path))
@@ -351,7 +351,19 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
   // One reading a checkout, however many of the call's commands ran in it. Which checkout a folder
   // is in, and on which branch, is read as a step of its own too.
   const read = new Map<string, Subject>()
-  for (const dir of await readsAfter($, w, commands, cwd, home)) {
+  const after = await readsAfter($, w, commands, cwd, home)
+  // A command whose folder could not be followed is read nowhere, so it is counted and said, once
+  // a call, in place of a reading of a folder it may never have run in.
+  if (after.unfollowed > 0) {
+    await event($, 'unjudged', { tool: call.tool, agent: call.agent, why: 'unfollowed-folder', commands: after.unfollowed })
+    await fault(
+      $,
+      `judge ${after.unfollowed} ${after.unfollowed === 1 ? 'command' : 'commands'} of a Bash call it watched`,
+      'what it changed is not known, and nothing was held',
+      new Error('mod-kit could not follow the folder it ran in'),
+    )
+  }
+  for (const dir of after.dirs) {
     const s = await step($, `judge a Bash call it watched in ${dir}`, 'what changed there since its last reading is not known, and nothing was held', () => subjectAt($, dir))
     if ('said' in s) await event($, 'unjudged', { tool: call.tool, agent: call.agent, root: dir, error: readable(s.err) })
     else if (s.value !== null) read.set(s.value.root, s.value)

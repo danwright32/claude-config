@@ -1207,9 +1207,8 @@ async function unrecorded($: EngineInterface, p: Pass, main: string, pr: number 
 
 // The pull request of `branch` merged since `sinceMs`, as GitHub lists it, or undefined. Never throws.
 async function mergedSince($: EngineInterface, main: string, branch: string, sinceMs: number, shown: string): Promise<number | undefined> {
-  const s = await step($, 'ask GitHub whether a bigger pick merged with no result', 'it is not listed at this start', () =>
-    mergedAsked($, main, branch, sinceMs).catch((err: unknown) => Promise.reject(new Error(`${shown}: ${readable(err)}`))),
-  )
+  // The failure reaches the step as it was thrown, so a gone folder is still said as one.
+  const s = await step($, `ask GitHub whether the bigger pick for ${shown} merged with no result`, 'it is not listed at this start', () => mergedAsked($, main, branch, sinceMs))
   return 'said' in s ? undefined : s.value
 }
 

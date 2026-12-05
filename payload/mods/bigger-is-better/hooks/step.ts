@@ -1,5 +1,6 @@
-// The one way a hook of the bigger is better guard runs a step that can fail, and the one way it
-// starts a program.
+// The one way a hook of the bigger is better guard runs a step that can fail, and the way a hook
+// starts a program with what the runner cannot say itself said for it. The one place a program is
+// started is programs.ts's `started`; `ran` here is that runner for a hook.
 //
 // A step is one part of a hook's work whose failure must not stop the parts beside it: the reading
 // of one checkout, the read of one merge, the turn end's reading of what is owed. `step` runs it;
@@ -7,10 +8,13 @@
 // (records.ts `failed`), and the caller gets the line that was said in place of a value. Nothing it
 // throws reaches the hook, so a step after it still runs.
 //
-// `ran` is programs.ts's runner with the one thing it cannot write itself: a folder it fell back
-// from, kept as a `folder-gone` events line once a session for that folder. Its read went ahead in
-// the other folder, so nothing is said to Dan; a folder gone with nowhere to run instead throws
-// `FolderGone`, which `failed` says once a session.
+// `ran` is programs.ts's runner with the two things it cannot write itself, since programs.ts
+// imports no record file: a folder it fell back from, kept as a `folder-gone` events line once a
+// session for that folder, and a failure to keep where it found a program, said as the guard's
+// own. The read went ahead in both cases. A folder gone with nowhere to run instead throws
+// `FolderGone`, which `failed` says once a session. A module this one is built on (records.ts,
+// whose scripts are named by their path and so never looked for) or one loaded outside a hook
+// (unseen.ts, for a caller that hands it no runner) calls `started` directly.
 
 import type { EngineInterface } from 'claude-code'
 import { started, type StartInit, type Started } from './programs.ts'
@@ -66,7 +70,8 @@ async function firstFallback($: EngineInterface, folder: string): Promise<boolea
  * is written anyway.
  */
 export async function ran($: EngineInterface, argv: readonly string[], init: StartInit): Promise<Started> {
-  const { r, gone } = await started($, argv, init)
+  const { r, gone, unkept } = await started($, argv, init)
+  for (const err of unkept) await fault($, `keep where it found ${argv[0] ?? 'a program'}`, `the Bash tool's shell is asked where ${argv[0] ?? 'it'} is again the next time`, err)
   if (gone !== null) {
     const first = await step($, `keep that ${gone} is gone`, 'its folder-gone line is written again the next time a program falls back from it', () => firstFallback($, gone))
     if ('said' in first || first.value) await event($, 'folder-gone', { folder: gone, program: argv[0] ?? '', instead: init.instead ?? null })

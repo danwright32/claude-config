@@ -9837,7 +9837,10 @@ in the session's folder.
   Bash tool finds one, in the PATH of the newest shell snapshot under `~/.claude/shell-snapshots`,
   and started by that path for the rest of the session (`programsFound` in `$.state`, kept with
   the session's id, as the folders logged gone are, so a later session looks again). Where that
-  finds none either, the failure names both.
+  finds none either, the failure names both. Where the kept path cannot be read or written, the
+  program is still looked for and run, and `ran` says the failure to keep it as the guard's own:
+  the path is only a saved lookup, and a reading ended there would leave the guard holding
+  nothing it reads by.
 - **What each fallback gets wrong.** The program found from the snapshot is the real one, never
   the work names wrapper the Bash tool puts first on its PATH (`hooks/bin/gh`); the guard only
   reads (`gh pr view`, `gh pr list`, `gh auth token`), which the wrapper does not judge. The pull
@@ -9853,6 +9856,13 @@ in the session's folder.
   the command has returned, and a state other than `MERGED` is logged as `merge-unsized` and not
   sized. A merge whose folder mod-kit cannot follow is logged `merge-unread` with why
   `unfollowed-folder`, never read in the session's folder.
+- **A command in a folder mod-kit cannot follow is read in no checkout.** Where such a command
+  may have changed a file, or is a git command that can change the working tree and names no
+  absolute folder, no folder stands in for its own: the call is logged `unjudged` with why
+  `unfollowed-folder` and the count of such commands, and that is said once a call. A write of
+  the whole call that mod-kit names no folder for is still read in the session's folder, since
+  mod-kit leaves the folder out there both for a write that has none and for one behind a cd it
+  could not follow.
 
 ### What was measured of where gh is found
 
