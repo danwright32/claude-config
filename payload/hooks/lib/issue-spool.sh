@@ -717,8 +717,8 @@ issue_spool_keys_written_from() { # keys-written-from <dir> [already-named...]
   #
   # A record stamped with ANOTHER project's key is not resolved at all (#4357). Its stamp came from
   # issue_spool_key on this same folder when the record was written, so a lookup now can only agree
-  # with it or, once the folder has gone, be wrong where the stamp is right, and each lookup costs
-  # about 24 ms of git and shasum, which is what pushed the review past its 15 second limit.
+  # with it or, once the folder has gone, be wrong where the stamp is right, and each lookup costs a
+  # git call and a shasum, which is what pushed the review past its time limit.
   #
   # PARSED AS JSON, never pulled out with sed (#1020). The writers store a record with json.dumps, so
   # a path holding a character outside ASCII is on disk as an escape: the work MacBook's projects sit

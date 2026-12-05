@@ -642,9 +642,9 @@ rm -f "$CLAUDE_ISSUE_SPOOL_DIR/$KW_KEY.jsonl"
 # A record already stamped with a project costs no folder lookup (claude-config#4357).
 # ---------------------------------------------------------------------------
 # Working out which spool files a project reads resolved the folder of every record in every file
-# not stamped with this project, through git and shasum, about 24 ms a folder, records stamped with
-# ANOTHER project included. On the work MacBook that was 560 lookups and a 14 s median, past the
-# review's 15 second limit. The stamp is made from the same folder by the same key function when the
+# not stamped with this project, through git and shasum, records stamped with ANOTHER project
+# included, and on a large spool that alone ran the review past its time limit. The stamp is made
+# from the same folder by the same key function when the
 # record is written, so it already answers the question. A stand-in for git on PATH counts the
 # lookups; it calls no git and ends by itself.
 SK="$WORK/sk4357"
