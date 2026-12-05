@@ -160,6 +160,19 @@ $(cat "$ENVF")
   [ "$ran" = "echo \"it's ran as \$\$\"" ] && check "$sh: and the reader reads the command back from it, quotes and all" ok \
     || check "$sh: and the reader reads the command back from it, quotes and all" "it read: $ran"
 done
+# A session open when commands began to be recorded has the older line, which made an empty file,
+# and gets this one after it at its next SessionStart.
+ENVO="$WORK/envfile-older"
+printf "{ : >| '%s/'\$\$; } 2>/dev/null\n" "$ROOT/$SESSION" > "$ENVO"
+printf '{"session_id":"%s","hook_event_name":"SessionStart"}' "$SESSION" | env CLAUDE_ENV_FILE="$ENVO" AGENT_LEFTOVERS_ROOT="$ROOT" bash "$MARK" >/dev/null 2>&1
+[ "$(wc -l < "$ENVO" | tr -d ' ')" = 2 ] && check "an env file holding the older line gets this one after it" ok || check "an env file holding the older line gets this one after it" "$(cat "$ENVO")"
+for sh in /bin/bash /bin/zsh; do
+  [ -x "$sh" ] || continue
+  got="$("$sh" -c "$(cat "$ENVO")
+: && eval 'echo after-both \$\$' < /dev/null" 2>&1)"
+  ran="$(python3 "$READER" ran "$ROOT/$SESSION/${got##* }" 2>&1)"
+  [ "$ran" = 'echo after-both $$' ] && check "$sh: with both lines the marker still holds the command" ok || check "$sh: with both lines the marker still holds the command" "got: $got; read: $ran"
+done
 : > "$WORK/empty-marker"
 ran="$(python3 "$READER" ran "$WORK/empty-marker" 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && [ -z "$ran" ] && check "the reader reads no command from an empty marker, and says so by its exit" ok \

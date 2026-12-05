@@ -4360,11 +4360,13 @@ Three files close that, and none of them stops a process: stopping stays with wh
 by the process id traced to it (L1011).
 
 - `hooks/bash-shell-mark.sh` (SessionStart) writes one line into the session's env file, which
-  Claude Code sources before every Bash command. The line makes an empty file named for the shell's
+  Claude Code sources before every Bash command. The line makes a file named for the shell's
   process id in the session's own marker folder, under `TMPDIR` (which macOS empties of what nobody
-  has touched for about three and a half days, so nothing sweeps it). It is one builtin
+  has touched for about three and a half days, so nothing sweeps it), holding the string the shell
+  was started with, which ends in the command it was started to run. It is one builtin and one
   redirection: no process is started, nothing is printed, and with the folder gone it fails in
-  silence and the command still runs (measured in bash 3.2.57 and zsh 5.9 on 2026-11-25).
+  silence and the command still runs (the suite runs the line in bash and in zsh). The folder is
+  readable by this user alone.
 - `hooks/lib/agent-leftovers.py` reads the process table and that record.
 - `hooks/agent-leftovers-gate.sh` (PreToolUse on SubagentHandback, and SubagentStop) says what the
   reader finds.
@@ -4385,11 +4387,35 @@ How a process is tied to the agent that started it, measured on the personal Mac
   shells of 2026-11-24; a Homebrew python was readable). So was the working folder, which is the
   project's for every session in the repository, and the command's output file, which only a child
   that redirects nothing inherits.
-- Nothing in a Bash call's environment names the agent, so which agent's command it was comes from
-  the agent's own transcript: the marker was made while one of its Bash calls was running (2 of 2
-  calls checked began in the second their shell started), and the group's oldest process started
-  before that call ended. The second half is what stops a process id used again from being taken
-  for the shell that had it before.
+- Nothing in a Bash call's environment names the agent or the call (57 variables read in a
+  subagent's shell on 2026-12-05 under Claude Code 2.1.337, none holding either id), and the
+  agent's transcript records nothing of the shell that ran a call. What both hold is the command.
+  So a process is the agent's only when the shell's own record shows the agent's command started
+  it: the marker was made while one of the agent's Bash calls was running, the command in the
+  marker is that call's command, no more shells of the session were started with that command at
+  that time than the agent made calls of it, and the group's oldest process started before the call
+  ended. The last part is what stops a process id used again from being taken for the shell that
+  had it before.
+- The time a shell started is no tie by itself (claude-config#4004). Until 2026-12-05 it was the
+  whole tie, and on 2026-11-30 a builder was refused twice, then reported, over `bash bar.sh` runs
+  a review agent still running had started. Measured in one live session on 2026-12-05: of one
+  builder's 83 finished Bash calls, 48 had another shell of the session start inside them (161
+  markers inside the 83 calls, at most 5 in one).
+- The command is read from the marker as the one quoted word after the last `eval` of the start
+  string, which is how Claude Code 2.1.337 starts a Bash tool shell. Read back from eight live
+  shells (a plain command, one holding both kinds of quote, a several line one with a heredoc, a
+  piped one, a background one, one with spaces around it, one that changes folder first and one
+  given its own timeout), it was the transcript's command byte for byte in all eight. A
+  command a PreToolUse hook rewrote (`ls` to `rtk ls`) is started in its rewritten form; the
+  transcript records the hook's answer beside the call, and the reader matches either form (one
+  live shell caught running the rewritten form, whose call the reader then matched).
+- A marker made during one of the agent's calls that holds a command the agent did not ask for is
+  another agent's, or this conversation's own, and is passed over, as a marker made while no call
+  of the agent's was running always was. The agent that did start it is asked at its own hand
+  back. That reading is trusted only while some shell of the session recorded a command of the
+  agent's own (looked for in the agent's five latest calls): where none did, the match itself is
+  what failed, as it would if Claude Code changed how it starts a shell, and the process is said
+  as one that could not be placed rather than passed over.
 
 What a session now sees:
 
@@ -4397,11 +4423,18 @@ What a session now sees:
   name its process id, the hand back is refused, naming each process's id, start time (ET) and
   command, and the agent's command that started it. The agent stops it, or keeps it and names its
   process id in the report with why it stays; a report that names every one goes through in
-  silence, since the report is what tells the orchestrating session. When other commands of the
-  session began in the same span the refusal says so, and that a process another agent started is
-  not the agent's to stop.
+  silence, since the report is what tells the orchestrating session.
 - An agent that does neither is let through on the third attempt, and what it left is said to Dan
   and spooled for the orchestrating session's end of turn review.
+- A process tied to the session that nothing ties to the agent is said as one that could not be
+  placed, with why, and spooled; the hand back is never refused over it, and it is never called
+  the agent's. That is so when its shell recorded no command (a session whose shells began
+  recording before 2026-12-05 keeps the older line until its next start, resume, clear or
+  compaction; a time limit runner's group never holds one), when the same command was started in
+  more shells at that time than the agent made calls of it, when no command of the agent's could
+  be matched to any shell, and when every process left in the group started after the agent's
+  command ended. The notice says to stop one only once no agent still running turns out to have
+  started it.
 - At a stop the hook never refuses: a refusal there would let the findings harvest, which runs at
   the same event, read an agent that then carries on (#898). An agent that ends without the hand
   back tool is asked nothing; what it left is said to Dan and spooled, once.
@@ -4432,9 +4465,23 @@ What it does not cover:
   that file away again once the group holds nothing, so the file stays only for a group the runner
   could not end or did not live to end. A group is listed only once its leader has gone, so a
   command that runs on after its runner was killed outright is not listed until it ends and leaves
-  something behind.
+  something behind. The runner's file holds no command, so what such a group leaves is said as a
+  process that could not be placed, where before 2026-12-05 it was refused as the agent's; having
+  the runner copy its own shell's record into the file would restore the refusal, and is not built.
 - A group whose oldest process started after the agent's command ended (each generation started
-  the next and ended) is said as one that could not be told, never as the agent's.
+  the next and ended) is said as one that could not be placed, never as the agent's.
+- Two agents that ask for the very same command at once are told apart only by count: both
+  shells' processes are said as ones that could not be placed. If the finishing agent's own
+  marker has by then been made again by a later shell given the same number, the one marker left
+  with that command is the other agent's and is read as the finishing agent's.
+- A command changed between the transcript and the shell in a way the transcript does not record
+  no longer matches, and what it leaves is passed over as another agent's while other commands of
+  the same agent still match. None was found: on 2026-12-05 the command read back from the shell
+  was the transcript's in 8 of 8 shapes tried, and in the 4 calls where the shell's own command
+  could be seen beside a hook's answer or the lack of one, the shell ran what the transcript said
+  (1 rewritten, 3 not).
+- A process the main conversation's own command left is never asked about: the hook runs only for
+  an agent.
 - The hand back is where an agent can still act, so an agent that ends by plain text is not asked
   to stop anything. A refusal of the stop itself would belong in the job watcher, above the
   settings hooks, and is not built.
@@ -4442,7 +4489,9 @@ What it does not cover:
   running process with no parent, are the other parts of claude-config#3561.
 
 Tests: `hooks/test-agent-leftovers.sh`, with stand in process tables (a suite never leaves a real
-stray process); the marker line alone is run for real, in bash and in zsh.
+stray process); the marker line alone is run for real, in bash and in zsh, and the reader reads
+the command back from what each wrote. Its markers' start strings are in the shape of one a live
+shell recorded.
 
 ### A time limit that ends the whole process group (#3578)
 

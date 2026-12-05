@@ -231,11 +231,9 @@ def bash_calls(path):
 def shell_command(path):
     """The command the shell that made this marker was started to run, or None when the marker
     holds none that can be read. Claude Code starts a Bash tool shell with one string: the
-    snapshot, the env file's lines, some options, then `eval` and the command as ONE quoted word
-    (read off live shells for a plain command, one holding both kinds of quote, a several line one
-    with a heredoc, a piped one and a background one). So the command is the word after the last
-    top level `eval`: an eval inside the command sits within that one word, and an env file line
-    that uses eval comes before it."""
+    snapshot, the env file's lines, some options, then `eval` and the command as ONE quoted word.
+    So the command is the word after the last top level `eval`: an eval inside the command sits
+    within that one word, and an env file line that uses eval comes before it."""
     try:
         with open(path, encoding='utf-8', errors='replace') as f:
             text = f.read(MARK_BYTES + 1)
