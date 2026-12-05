@@ -298,9 +298,18 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 
 load_notice
 
-# Cleaned by the shared reader before python3 parses it (claude-config#1944). Without the library
-# the payload is read as it came, and python3 is looked for directly.
-if . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null; then
+# Cleaned by the shared reader before python3 parses it (claude-config#1944). The reader's cleaning
+# hands back, as it came, any payload not holding the escape below, and loading the reader is the
+# costliest step before python3, so it is loaded only for a payload it would change
+# (claude-config#4362; test-db-write-ask.sh holds this arm to the reader's own). Without the
+# library the payload is read as it came, and python3 is looked for directly.
+reader=unloaded
+case "$payload" in
+  *'\u'[dD][89abcdefABCDEF]*)
+    # shellcheck source=lib/push-scope.sh
+    . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && reader=loaded ;;
+esac
+if [ "$reader" = loaded ]; then
   payload="$(ps_clean_payload "$payload")"
 else
   ps_reader_missing() { ! command -v "$1" >/dev/null 2>&1; }
