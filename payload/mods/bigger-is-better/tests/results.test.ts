@@ -3,7 +3,9 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { OWED_SOURCE, callFor, readOwed } from '../hooks/owed.ts'
 import { handedKey } from '../hooks/handed.ts'
 import { KEEP_DAYS, passKey } from '../hooks/passes.ts'
-import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, results as resultsFeature } from '../hooks/results.ts'
+import { asked } from '../hooks/asked.ts'
+import { QUESTION_COLUMNS, columnsIn } from '../hooks/mod-kit/shown.ts'
+import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, resultParts, results as resultsFeature, type Result } from '../hooks/results.ts'
 import { tally } from '../hooks/review.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
@@ -322,6 +324,20 @@ test('R5, R10: Partly or no records his judgment, owes the decide step at once w
   expect(await merge($, w)).toEqual(RAN)
   // His judgment is his own answer in the dialog: each step's decisions line says which step it was.
   expect(of(w.decisions(), 'owed-answered').map(l => [l.step, l.chose, l.recommended])).toEqual([['judge', 'not-met', 'not-met'], ['decide', 'ship', 'ship']])
+})
+
+test('every answer of the four result pickers keeps its label and what it does in one row, which a session on the version before needs to read the question at all', KIT, async () => {
+  const base = { promised: { text: 'the report opens without a visible wait' }, measured: { text: 'it opened in under a second' }, basis: 'watched on the staging copy', label: 'measured' } as unknown as Result
+  const opening = { name: NAME, fact: 'You picked its bigger version on 2026-12-02.', day: '2026-12-02' }
+  const lines: string[] = []
+  for (const shipped of [false, true])
+    for (const step of ['judge', 'decide'] as const) {
+      const parts = resultParts({ ...base, shipped }, step, opening, undefined)
+      expect('fault' in asked(parts)).toBe(false)
+      lines.push(...parts.answers.map(a => `${a.label}: ${a.does}`))
+    }
+  expect(lines).toHaveLength(10)
+  expect(lines.filter(line => columnsIn(line) > QUESTION_COLUMNS)).toEqual([])
 })
 
 /** Words Dan types in the dialog in place of choosing, and what the session is told then. */
