@@ -4457,7 +4457,14 @@ one stat per process group whose leader has gone. On 2026-11-25 the table held 1
 such groups (3 of them app helpers from login), and the whole hook took 100 to 119 ms (median
 107 ms, 7 runs, load average 71) when nothing was left. Start times, commands and the transcript
 are read only once a group is tied to the session; with one process left and a 3.1 MB transcript
-it took 174 to 273 ms (3 runs).
+it took 174 to 273 ms (3 runs). Since #4004 a tied group whose marker was made during one of the
+agent's calls also has the session's marker folder listed once (one stat per marker) and the
+markers made during the calls in question read (one longer than 256 KB is taken as holding no
+command), at most 100 of them for the check that some command of the agent's matches a shell at
+all. Listing
+this session's own folder of 4,669 markers took 20 to 451 ms on 2026-12-05 (median 71 ms, 5
+runs, load average 546, the first run the slowest); reading the command out of one marker took
+0.5 to 0.8 ms.
 
 What it does not cover:
 
