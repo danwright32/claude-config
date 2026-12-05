@@ -1112,6 +1112,38 @@ test('where the list of gone folders cannot be read, a merge whose worktree is g
   expect(told.every(l => l.startsWith(`${FAILED}keep that ${WT} is gone (the state could not be read), so its folder-gone line is written again the next time a program falls back from it`))).toBe(true)
 })
 
+test('where the state refuses the note that a folder is gone, the folder is still logged each time a program falls back from it, and the failure to keep it is said', KIT, async ($, on) => {
+  const w = await withWorktree($, on)
+  w.ctl.stateRefused = ['foldersGone']
+  await mergedAway($, w, 'o1', 34)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+  const logged = of(w.events(), 'folder-gone')
+  expect(logged.length).toBeGreaterThan(0)
+  expect(logged.every(e => e.folder === WT && e.program === 'gh' && e.instead === APP)).toBe(true)
+  const told = w.logs.filter(l => l.startsWith(FAILED))
+  expect(told).toHaveLength(logged.length)
+  expect(told.every(l => l.startsWith(`${FAILED}keep that ${WT} is gone (the state did not take the note of it), so its folder-gone line is written again the next time a program falls back from it`))).toBe(true)
+})
+
+test('a folder a program fell back from, whose note loses to another call noting another folder, is logged as gone once and nothing is said', KIT, async ($, on) => {
+  const w = await withWorktree($, on)
+  w.ctl.stateRaced = { key: 'foldersGone', value: { session: 's1', folders: ['/w/billing'] } }
+  await mergedAway($, w, 'o1', 34)
+  await mergedAway($, w, 'o2', 35)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  expect(of(w.events(), 'folder-gone')).toMatchObject([{ folder: WT, program: 'gh', instead: APP }])
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34, 35])
+})
+
+test('a folder a program fell back from, whose note loses to another call noting the same folder, is left to that call to log', KIT, async ($, on) => {
+  const w = await withWorktree($, on)
+  w.ctl.stateRaced = { key: 'foldersGone', value: { session: 's1', folders: [WT] } }
+  await mergedAway($, w, 'o1', 34)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+  expect(of(w.events(), 'folder-gone')).toEqual([])
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+})
+
 test('R30: a merge command that only queues the merge is not sized', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)

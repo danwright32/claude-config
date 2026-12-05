@@ -281,25 +281,47 @@ async function tooOld($: EngineInterface, err: TooOld): Promise<string> {
 
 const goneToldRef = { plugin: 'bigger-is-better', key: 'goneTold' } as const
 
-export const GONE_MAX = 200
+const GONE_MAX = 200
 /**
  * The folders a kept list of gone folders holds for this session. A list is kept as the session's
  * id and its folders, like the release above, so one a past session left counts for nothing.
  */
-export const goneThisSession = (kept: unknown, session: string): string[] => {
+const goneThisSession =(kept: unknown, session: string): string[] => {
   const x = typeof kept === 'object' && kept !== null ? (kept as { session?: unknown; folders?: unknown }) : {}
   return x.session === session && Array.isArray(x.folders) ? x.folders.filter((f): f is string => typeof f === 'string') : []
+}
+
+/** A kept list of gone folders: read with its version, and written only at the version read. */
+export type GoneList = {
+  read: () => Promise<{ value: unknown; version: number }>
+  write: (kept: { session: string; folders: string[] }, version: number) => Promise<{ isSet: boolean }>
+}
+
+const GONE_TRIES = 3
+
+/**
+ * Whether `folder` is new this session to a kept list of gone folders, which then holds it. A
+ * write refused at its version says only that it did not land: another call wrote the list first,
+ * or the state would not take the write. So the list is read again, and the folder counts as
+ * already there only where the list holds it. Throws where no write lands in GONE_TRIES tries, so
+ * a folder nobody noted is never taken for one already told.
+ */
+export async function newlyGone(list: GoneList, session: string, folder: string): Promise<boolean> {
+  for (let tries = 0; tries < GONE_TRIES; tries++) {
+    const held = await list.read()
+    const folders = goneThisSession(held.value, session)
+    if (folders.includes(folder)) return false
+    if ((await list.write({ session, folders: [...folders, folder].slice(-GONE_MAX) }, held.version)).isSet) return true
+  }
+  throw new Error('the state did not take the note of it')
 }
 
 // Whether this is the first telling in this session that `folder` is gone. Told again where that
 // cannot be read or written.
 async function firstGone($: EngineInterface, folder: string): Promise<boolean> {
   try {
-    const session = await $.session.id()
-    const held = await $.state.get(goneToldRef)
-    const folders = goneThisSession(held.value, session)
-    if (folders.includes(folder)) return false
-    return (await $.state.set(goneToldRef, { session, folders: [...folders, folder].slice(-GONE_MAX) }, { ifVersion: held.version })).isSet
+    const told: GoneList = { read: () => $.state.get(goneToldRef), write: (kept, version) => $.state.set(goneToldRef, kept, { ifVersion: version }) }
+    return await newlyGone(told, await $.session.id(), folder)
   } catch {
     return true
   }
