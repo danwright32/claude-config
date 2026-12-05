@@ -16,7 +16,7 @@ import { OFFER_TOOL } from './offer.ts'
 import { callFor, owe, questionAt, withdrawn, type Owed, type Worded } from './owed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
-import { PASS_FORMAT, SUBAGENT, among, iso, keepPass, oneOf, passKey, pathFault, placed, refusal, refused, storeRead, storeWrite, strangers, subjectAt, type Answer } from './passes.ts'
+import { PASS_FORMAT, SUBAGENT, among, iso, keepPass, oneOf, passKey, pathFault, placed, refusal, refused, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
 import { DECISIONS, event, failed, headlessOf, logged, readRecords } from './records.ts'
 import { MIN_PICKS_TEST_BAR, PAIRING_TOOL, tally } from './review.ts'
 
@@ -138,6 +138,10 @@ export const askedIn = (kept: unknown): string | undefined => {
 
 const HAND = 'Ask him now with AskUserQuestion and exactly this input:'
 
+// What follows the guard's own failure line in a refusal. `unkept` leaves it off on a Claude Code
+// too old, which no second send can mend.
+const AGAIN = 'Send it again, and if it fails again tell Dan.'
+
 // The question a pairing's pointer names, where Dan has not answered it yet.
 async function openQuestion($: EngineInterface, kept: unknown): Promise<Owed | undefined> {
   const id = askedIn(kept)
@@ -191,14 +195,24 @@ async function takeAsk($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIs
     await event($, 'pairing-asked', { asking: ask, ...p, owed: asked.id, picks: picks.asked + picks.bigger + picks.noneBigger, jobs })
     return { result: `Kept as a question for Dan: ${asked.worded?.about ?? name}. The list changes only by a pull request after his answer. ${HAND} ${callFor(asked)}` }
   } catch (err) {
-    return { deny: `${await failed($, 'keep its question about this pairing', 'Dan was not asked, and no pairing changed', err)} Send it again, and if it fails again tell Dan.` }
+    return unkept($, 'keep its question about this pairing', 'Dan was not asked, and no pairing changed', err, AGAIN)
   }
 }
+
+/** That a pairing is not in the committed list, the first words of a refusal under such a pairing. */
+export const notExemptFact = (p: { kindOfWork: string; whatItIsFor: string }): string => `${pairingName(p)} jobs are not exempt: ${PAIRINGS_FILE} holds no entry for the pairing.`
+/** Why a job of a pairing the committed list does not hold is built under no pairing, and what the main session does instead. */
+export const notExemptSaid = (p: { kindOfWork: string; whatItIsFor: string }): string => `${notExemptFact(p)} Make the offer with ${OFFER_TOOL} and ask Dan.`
+/** Why a branch already built under Dan's pick is not moved onto a pairing. */
+export const underPickSaid = (shown: string, standing: { offer?: string }): string =>
+  `${shown} is already being built under ${standing.offer !== undefined ? `Dan's pick (offer ${standing.offer})` : "a pass from Dan's own answer"}, and an exempt pairing never replaces his answer. Carry on under that pass.`
+/** What the guard could not do, and what that leaves, when the list of exempt pairings does not read. */
+export const LIST_UNREAD = { what: 'read its list of exempt pairings', then: 'no pairing is exempt until the list reads, and nothing was recorded' } as const
 
 async function takeBuild($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIsFor: WhatItIsFor }, path: string, list: readonly Pairing[]): Promise<Answer> {
   const name = pairingName(p)
   const entry = list.find(e => samePairing(e, p))
-  if (entry === undefined) return refused($, 'pairing', 'not-exempt', `${name} jobs are not exempt: ${PAIRINGS_FILE} holds no entry for the pairing. Make the offer with ${OFFER_TOOL} and ask Dan.`, p)
+  if (entry === undefined) return refused($, 'pairing', 'not-exempt', notExemptSaid(p), p)
   const at = await placed($, path, 'pairing', 'exempt pairing')
   if (!('subject' in at)) return at
   const { subject } = at
@@ -222,12 +236,9 @@ async function takeBuild($: EngineInterface, p: { kindOfWork: KindOfWork; whatIt
       whatItIsFor: p.whatItIsFor,
     }))
   } catch (err) {
-    return { deny: `${await failed($, 'keep the pass for this exempt pairing', 'nothing was recorded', err)} Send it again, and if it fails again tell Dan.` }
+    return unkept($, 'keep the pass for this exempt pairing', 'nothing was recorded', err, AGAIN)
   }
-  if ('standing' in kept) {
-    const under = kept.standing.offer !== undefined ? `Dan's pick (offer ${kept.standing.offer})` : "a pass from Dan's own answer"
-    return refused($, 'pairing', 'claimed', `${subject.shown} is already being built under ${under}, and an exempt pairing never replaces his answer. Carry on under that pass.`, { subject: subject.key })
-  }
+  if ('standing' in kept) return refused($, 'pairing', 'claimed', underPickSaid(subject.shown, kept.standing), { subject: subject.key })
   await $.ui.log(pairingLine(entry, subject.shown, subject.lasting))
   await logged(
     $,
@@ -250,7 +261,7 @@ async function takePairing($: EngineInterface, input: Record<string, unknown>, c
   try {
     list = await exemptPairings($)
   } catch (err) {
-    return { deny: `${await failed($, 'read its list of exempt pairings', 'no pairing is exempt until the list reads, and nothing was recorded', err)} Make the offer with ${OFFER_TOOL} for this job, and tell Dan.` }
+    return { deny: `${await failed($, LIST_UNREAD.what, LIST_UNREAD.then, err)} Make the offer with ${OFFER_TOOL} for this job, and tell Dan.` }
   }
   const p = { kindOfWork: read.kindOfWork, whatItIsFor: read.whatItIsFor }
   return 'path' in read ? takeBuild($, p, read.path, list) : takeAsk($, p, read.asking, list, callId)
@@ -260,7 +271,7 @@ const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId
 
 /** The exempt pairings feature: the pairing tool, and the hook that answers it. */
 export const pairings = (on: On, tool: OffersTool) => {
-  tool({ name: 'pairing', description: PAIRING_DESCRIPTION, inputSchema: PAIRING_SCHEMA, isDeferred: false })
+  tool({ name: 'pairing', description: PAIRING_DESCRIPTION, inputSchema: PAIRING_SCHEMA })
 
   on('tool.call', { tool: PAIRING_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

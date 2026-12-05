@@ -28,6 +28,7 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterResults } from '../types/index.d.ts'
+import { readAbout, readTyped, type About, type Step, type Typed } from './asked.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
 import { cutCall, cutOwn } from './mod-kit/hold.ts'
@@ -36,8 +37,9 @@ import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick, type TwoVersions } from './offer-format-1.ts'
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
+import { handedOf } from './handed.ts'
 import { OFFER_FIRST, callFor, owe, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
-import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, type Answer, type Pass } from './passes.ts'
+import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, unkept, type Answer, type Pass } from './passes.ts'
 import { DECISIONS, event, failed, headlessOf, logged } from './records.ts'
 import { behind, mergeOf, originOf, type MergeCommand } from './watcher.ts'
 
@@ -240,6 +242,81 @@ export const readResult = (offer: string, kept: unknown): { result: Result } | {
   const reader = typeof format === 'number' ? RESULT_READERS.get(format) : undefined
   if (reader === undefined)
     return { unread: typeof format === 'number' && Number.isInteger(format) ? `it was written under format ${format}, and this version of the guard reads only format ${[...RESULT_READERS.keys()].join(', ')}` : 'it names no format it was written under' }
+  return reader(offer, x)
+}
+
+// ---- What a result's questions are asked with ----
+
+/**
+ * The format of the record kept beside a result, under its own key, so the result's own format and
+ * the hold that reads it stay as they are. A stored one names the format that wrote it (`v`) and is
+ * read by that format's reader and no other. This version of the guard reads it and writes none
+ * (#4375).
+ */
+export const RESULT_ASKED_FORMAT = 1
+/** The answers of the judge step: Dan judged it met, or partly or not met. */
+const JUDGED = ['met', 'not-met'] as const
+// Each step keeps its newest typed entries, so the record holds at most this many of both.
+const TYPED_KEPT = 6
+
+/**
+ * Beside a result: what its questions open with (`about`, kept once, so it reads after the offer
+ * is swept), the judge step's question and Dan's answer to it, at the wording he was shown and with
+ * the answer that was recommended, and the words he typed at either step, copied once each
+ * question was answered. Dan's words are kept here, in this Mac's store, and nowhere else.
+ */
+export type ResultAsked = {
+  v: 1
+  offer: string
+  about: About
+  judge?: { question: string; answer?: { at: string; session: string; chose: (typeof JUDGED)[number]; wording: number; recommended?: string } }
+  typed: (Typed & { step: Step })[]
+}
+
+/** The key the record beside the result of `offer` is kept under. */
+export const resultAskedKey = (offer: string) => `resultAsked:${offer}`
+
+type ResultAskedReader = (offer: string, kept: Fields) => { asked: ResultAsked } | { unread: string }
+
+const readResultAsked1: ResultAskedReader = (offer, x) => {
+  if (x.offer !== offer) return { unread: 'it is kept beside the result of another offer' }
+  const about = readAbout(x.about)
+  if (about === undefined) return { unread: 'it does not say what the questions are about' }
+  const out: ResultAsked = { v: 1, offer, about, typed: [] }
+  if (x.judge !== undefined) {
+    const j = isFields(x.judge) ? x.judge : {}
+    if (!isId(j.question)) return { unread: 'it names its judge step by no id a question has' }
+    out.judge = { question: j.question }
+    if (j.answer !== undefined) {
+      const a = isFields(j.answer) ? j.answer : {}
+      if (!isTime(a.at) || !words(a.session) || !isCount(a.wording) || !among(JUDGED, a.chose) || (a.recommended !== undefined && !among(JUDGED, a.recommended)))
+        return { unread: "its record of Dan's answer at the judge step does not read" }
+      out.judge.answer = { at: a.at, session: a.session, chose: a.chose, wording: a.wording, ...(a.recommended !== undefined ? { recommended: a.recommended } : {}) }
+    }
+  }
+  const typed: unknown[] = Array.isArray(x.typed) ? x.typed : []
+  if (!Array.isArray(x.typed) || typed.length > TYPED_KEPT) return { unread: `its typed entries are no list of at most ${TYPED_KEPT}` }
+  for (const t of typed) {
+    const step = isFields(t) ? t.step : undefined
+    const entry = readTyped(t)
+    if (entry === undefined || (step !== 'judge' && step !== 'decide')) return { unread: 'one of its typed entries does not read' }
+    out.typed.push({ ...entry, step })
+  }
+  return { asked: out }
+}
+
+const RESULT_ASKED_READERS: ReadonlyMap<number, ResultAskedReader> = new Map([[1, readResultAsked1]])
+
+/**
+ * A value the store holds beside the result of `offer`, read again, all of it, or the reason it is
+ * none. One naming a format with no reader here, or none, is judged by no reader.
+ */
+export const readResultAsked = (offer: string, kept: unknown): { asked: ResultAsked } | { unread: string } => {
+  const x: Fields = isFields(kept) ? kept : {}
+  const format: unknown = x.v
+  const reader = typeof format === 'number' ? RESULT_ASKED_READERS.get(format) : undefined
+  if (reader === undefined)
+    return { unread: typeof format === 'number' && Number.isInteger(format) ? `it was written under format ${format}, and this version of the guard reads only format ${[...RESULT_ASKED_READERS.keys()].join(', ')}` : 'it names no format it was written under' }
   return reader(offer, x)
 }
 
@@ -535,6 +612,8 @@ async function synced($: EngineInterface, r: Result): Promise<Result> {
 
 // ---- The result tool ----
 
+// What follows the guard's own failure line in a refusal. `unkept` leaves it off on a Claude Code
+// too old, which no second send can mend.
 const AGAIN = 'Send it again, and if it fails again tell Dan.'
 const idOf = (callId: unknown): string => (typeof callId === 'string' ? callId : '')
 
@@ -571,7 +650,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     main = at.main
     placedKey = at.key
   } catch (err) {
-    return { deny: `${await failed($, 'read which repository this result is for', 'nothing was recorded', err)} ${AGAIN}` }
+    return unkept($, 'read which repository this result is for', 'nothing was recorded', err, AGAIN)
   }
   let was: Held
   let job: Job | undefined
@@ -581,7 +660,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     job = await jobFor($, offer, main, placedKey, was.result?.main === main ? was.result : undefined)
     stored = job === undefined ? undefined : await twoVersions($, offer)
   } catch (err) {
-    return { deny: `${await failed($, `read what it keeps for offer ${offer}`, 'nothing was recorded', err)} ${AGAIN}` }
+    return unkept($, `read what it keeps for offer ${offer}`, 'nothing was recorded', err, AGAIN)
   }
   if (job === undefined)
     return refused(
@@ -639,7 +718,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
         await failed($, `take back question ${asked.id}, kept for a result that was not`, 'that question still stands, and its answer changes nothing', undone)
       }
     }
-    return { deny: `${await failed($, 'keep this result', 'nothing was recorded', err)} ${AGAIN}` }
+    return unkept($, 'keep this result', 'nothing was recorded', err, AGAIN)
   }
   // The question of the result this one replaces asks about a result that no longer stands.
   const old = was.result
@@ -698,21 +777,35 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
 /** A job the store holds a live pass for, with the offer it is built under. */
 type Standing = { offer: string; picked: StoredPick | 'released'; subject: string; lasting: boolean }
 
-// A released job's pass names no offer, so its offer is read from the question its release left.
-async function standing($: EngineInterface): Promise<{ jobs: Standing[]; unread: number }> {
+// A released job's pass names no offer, so its offer is read from the question its release left,
+// or, for an agent's branch, from the record its claim kept beside the pass (handed.ts). A record
+// that does not read leaves out only its own job, which is released and so never held, and is
+// counted in `handedUnread` with the first reason.
+async function standing($: EngineInterface): Promise<{ jobs: Standing[]; unread: number; handedUnread: { count: number; why: string } }> {
   const kept = await passesKept($, await $.store.keys())
   const jobs: Standing[] = []
+  const handedUnread = { count: 0, why: '' }
   let released: Map<string, string> | undefined
   for (const p of kept.passes) {
     if (!live(p)) continue
     if (p.kind === 'claimed' && p.offer !== undefined && p.picked !== undefined) jobs.push({ offer: p.offer, picked: p.picked, subject: p.subject, lasting: p.lasting })
     else if (p.kind === 'released') {
       released ??= await releasedFrom($)
-      const offer = released.get(p.subject)
+      let offer = released.get(p.subject)
+      if (offer === undefined && p.agent !== null) {
+        try {
+          const h = await handedOf($, p.subject)
+          if (h?.at === p.at) offer = h.released
+        } catch (err) {
+          handedUnread.count += 1
+          if (!handedUnread.why) handedUnread.why = readable(err)
+          continue
+        }
+      }
       if (offer !== undefined) jobs.push({ offer, picked: 'released', subject: p.subject, lasting: p.lasting })
     }
   }
-  return { jobs, unread: kept.unread }
+  return { jobs, unread: kept.unread, handedUnread }
 }
 
 type Pull = { number: number; state: string; head: string; closes: number[]; additions: number; deletions: number; changedFiles: number; files: { path: string; deleted: boolean }[] }
@@ -963,8 +1056,8 @@ const heldSaid = (holds: readonly Hold[]): string => {
 async function mergeJudged($: EngineInterface, callId: unknown, command: string): Promise<{ deny?: string; after: After[] }> {
   const after: After[] = []
   try {
-    const { jobs, unread } = await standing($)
-    if (!jobs.length && !unread) return { after }
+    const { jobs, unread, handedUnread } = await standing($)
+    if (!jobs.length && !unread && !handedUnread.count) return { after }
     const cwd = await $.session.cwd()
     const home = (await $.env.get('HOME')) ?? ''
     const holds: Hold[] = []
@@ -976,6 +1069,13 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string)
       if (jobs.length) holds.push(...(await mergeHeld($, callId, gh, c.folder === undefined ? cwd : c.folder, jobs, after)))
     }
     if (merges && unread) await failed($, `read ${unread} of the passes it keeps before a merge`, 'a merge for a job built under one of them was not held', new Error('a stored pass no longer reads as one'))
+    if (merges && handedUnread.count)
+      await failed(
+        $,
+        `read what ${many(handedUnread.count, 'agent branch', 'agent branches')} ${handedUnread.count === 1 ? 'is' : 'are'} built under before a merge`,
+        `a released job built on ${handedUnread.count === 1 ? 'it' : 'one of them'} is not sized at its merge, and this is said at each merge command until ${handedUnread.count === 1 ? 'the record reads' : 'the records read'}`,
+        new Error(handedUnread.why),
+      )
     const first = holds[0]
     if (first === undefined) return { after }
     if (typeof callId === 'string') {
@@ -1208,7 +1308,7 @@ const mergeIn = (e: unknown): string | undefined => {
 
 /** The results feature: the result tool, and the hook that holds a merge for a job under a bigger pick and sizes its pull request once it has merged. */
 export const results = (on: On, tool: OffersTool) => {
-  tool({ name: 'result', description: RESULT_DESCRIPTION, inputSchema: RESULT_SCHEMA, isDeferred: false })
+  tool({ name: 'result', description: RESULT_DESCRIPTION, inputSchema: RESULT_SCHEMA })
 
   on('tool.call', { tool: RESULT_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

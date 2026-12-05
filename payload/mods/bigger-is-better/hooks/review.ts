@@ -146,6 +146,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   const missing = new Map<string, number>()
   const times: number[] = []
   const seen = new Set<string>()
+  const releases = new Set<string>()
+  const patches = new Set<string>()
   let unlabeled = 0
   let released = 0
   let seeded = 0
@@ -197,7 +199,11 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       if (subject !== undefined && offer !== undefined) step(session, { t, n: n++, what: 'claimed', subject, offer })
     } else if (kind === 'exempt') {
       if (subject !== undefined) step(session, { t, n: n++, what: 'exempt', subject })
-      if (inWindow(t)) {
+      // Only an urgent patch's exemption names the question it owes. One handed to a dispatched agent
+      // writes a second line naming the same question, and is one patch.
+      const patch = text(l.owed)
+      if (inWindow(t) && (patch === undefined || !patches.has(patch))) {
+        if (patch !== undefined) patches.add(patch)
         const reason = typeof l.reason === 'string' && REASON.test(l.reason) ? l.reason : 'another reason'
         byReason.set(reason, (byReason.get(reason) ?? 0) + 1)
       }
@@ -205,8 +211,11 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       if (subject !== undefined) step(session, { t, n: n++, what: 'pass', subject })
       if (kind === 'paired') paired.push({ t, k: l.kindOfWork, f: l.whatItIsFor })
       else if (inWindow(t)) {
-        if (kind === 'released') released += 1
-        else seeded += 1
+        // A release and a dispatched agent's claim under it each write a line naming the offer, and are one release.
+        if (kind === 'released' && (offer === undefined || !releases.has(offer))) {
+          if (offer !== undefined) releases.add(offer)
+          released += 1
+        } else if (kind !== 'released') seeded += 1
       }
     } else if (kind === 'result') {
       if (offer !== undefined && (results.get(offer)?.t ?? -1) <= t) results.set(offer, { t, verdict: l.verdict })
@@ -413,7 +422,8 @@ export const dayStart = (written: string): number | undefined => {
 /** The file beside the records that holds when the weekly line last went out. The end of turn review writes it, never the mod. */
 export const WEEKLY_STAMP = 'weekly-line.stamp'
 const FILES = ['decisions', 'events', 'errors'] as const
-const callFor = (p: { kindOfWork: string; whatItIsFor: string }, asking: string) => `${PAIRING_TOOL} ${JSON.stringify({ kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, asking })}`
+// The pairing tool loads on demand, so the line says to load it before the call.
+const callFor = (p: { kindOfWork: string; whatItIsFor: string }, asking: string) => `load ${PAIRING_TOOL} with ToolSearch, then call it with ${JSON.stringify({ kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, asking })}`
 
 const holdLines = (h: Holds, said: string): string[] => [
   `  ${said}: ${h.episodes}.`,

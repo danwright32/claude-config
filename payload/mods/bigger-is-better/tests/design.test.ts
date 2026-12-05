@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { DESIGN_SCHEMA, HOW_FAR_SCRIPT, howFarArgv, readHowFar } from '../hooks/design.ts'
 import { HOW_FAR_AMBITIOUS, HOW_FAR_EXPECTED, HOW_FAR_NONE, NONE, TWO } from './fixtures.ts'
-import { APP, HOME, KIT, answered, offer, onBranch, said, start, treeWorld, type R, type Run, type T$, type TW } from './world.ts'
+import { APP, HOME, KIT, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type Run, type T$, type TW } from './world.ts'
 
 const DESIGN = 'mcp__bigger-is-better__design'
 const FAILED = 'The bigger is better guard could not '
@@ -29,10 +29,10 @@ const held = (w: TW) => w.events().filter(l => l.kind === 'would-have-held')
 const edit = (w: TW, $: T$) => w.call($, 'Write', { file_path: FILE, content: 'the settled design' })
 const BOUND = 'Building under your pick, the bigger version (chosen just now): Precompute the report nightly and serve it from a table. For 42-late-orders in app, offer o1.'
 
-test('a session start registers the design tool, which takes the settled design and a path and nothing else', KIT, async ($, on) => {
+test('a session start registers the design tool to load through tool search, taking the settled design and a path and nothing else', KIT, async ($, on) => {
   const w = await app($, on)
   expect(w.tools.map(t => t.name)).toContain('design')
-  expect(w.tools.find(t => t.name === 'design')?.isDeferred).toBe(false)
+  expect(w.tools.find(t => t.name === 'design')?.isDeferred).toBe(true)
   expect(Object.keys(DESIGN_SCHEMA.properties)).toEqual(['design', 'path'])
   expect(DESIGN_SCHEMA.required).toEqual(['design', 'path'])
 })
@@ -152,6 +152,7 @@ for (const [name, record, why, needle] of [
   ['changed since it was sealed', says('not sealed: it has changed since make-settled.py sealed it'), 'not-sealed', 'it has changed since make-settled.py sealed it'],
   ['recording no how far to go round', says('no how far record: it records no how far to go round'), 'no-record', 'it records no how far to go round'],
   ['recording a reason it had no such round', ok(HOW_FAR_NONE), 'no-round', 'One confirmation line, with no further direction to take it in'],
+  ['recording a reason it had no such round, which sends the session to the exempt tool through tool search', ok(HOW_FAR_NONE), 'no-round', 'or say why the job needs none with mcp__bigger-is-better__exempt (load it with ToolSearch first: query "select:mcp__bigger-is-better__exempt").'],
   ['whose record does not read', ok('{"chose": "further", "offer": "o1"}\n'), 'unread-record', 'which direction'],
 ] as const)
   test(`a settled design ${name} binds nothing and says why`, KIT, async ($, on) => {
@@ -212,6 +213,29 @@ test('when the store will not keep the pass, the claim says so and no line says 
   const r = await tool($, { design: SETTLED, path: FILE })
   expect(r.deny).toContain(FAILED)
   expect(kinds(w, 'design-settled')).toEqual([])
+})
+
+// The design tool words no refusal of its own that a Claude Code too old can cause: it reads the
+// settled file through the reader and the offer through a read that asks for no version, and the
+// one read that asks for one is the claim's.
+test("R28: on a Claude Code too old for the guard, a settled design that records Dan's pick is refused by the claim under it in the one line Dan is shown, with no advice to send it again, and the one after it in a few words", KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  // The release is read once a load of the mod, so the world is put on the old one before the first versioned read.
+  w.ctl.release = OLD_RELEASE
+  const tooOld =
+    'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+  expect((await tool($, { design: SETTLED, path: FILE })).deny).toBe(tooOld)
+  const after = await tool($, { design: SETTLED, path: FILE })
+  expect(after.deny).toBe('The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.')
+  expect(after.result).toBeUndefined()
+  expect(w.logs).toEqual([tooOld])
+  expect(w.errors()).toHaveLength(1)
+  expect(w.events().filter(l => l.kind === 'too-old')).toHaveLength(1)
+  expect(passesKept(w)).toEqual([])
+  expect(kinds(w, 'design-settled')).toEqual([])
+  expect(refusals(w)).toEqual([])
 })
 
 for (const [name, input, extra, needle] of [

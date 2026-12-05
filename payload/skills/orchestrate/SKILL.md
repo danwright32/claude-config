@@ -101,7 +101,7 @@ The builder type starts with less than a general purpose agent (Dan, 2026-11-25,
 A dispatched agent cannot show Dan a picker, so it cannot ask him which of two versions to build ("Agents propose, you pick" in the `bigger-is-better` skill, Dan, 2026-12-02). The bigger is better guard gives a builder a pass only under a dispatch this session recorded for the builder's issue (claude-config#4180). So an item that builds something goes out in two dispatches:
 
 1. To investigate. The first agent's brief asks it to hand back both versions of the job, the one asked for and the deeper one, each with its size, its risk and its ceiling, in the fields the `bigger-is-better` skill's "Write the two versions" lists. It builds nothing: its board row is `investigate`, its brief says "read only", and it needs no claim on the issue.
-2. To build, after Dan's pick. Make the offer from what came back and show him the picker, as the `bigger-is-better` skill says. Before sending the builder, record the dispatch with `mcp__bigger-is-better__dispatch`: `issue`, the number of the issue the builder will work on, `offer`, the id of the offer he answered, and `path`, the checkout of that issue's repository. Part 8 of the builder's brief names the version he picked, and the builder's first call is its claim under that record.
+2. To build, after Dan's pick. Make the offer from what came back and show him the picker, as the `bigger-is-better` skill says. Before sending the builder, record the dispatch with `mcp__bigger-is-better__dispatch`, loaded with ToolSearch first: `issue`, the number of the issue the builder will work on, `offer`, the id of the offer he answered, and `path`, the checkout of that issue's repository. Part 8 of the builder's brief names the version he picked, and the builder's first call is its claim under that record.
 
 One dispatch is enough in three cases:
 
@@ -126,7 +126,7 @@ Every brief has exactly these parts, in this order, and nothing else:
 7. For a `build` item only: the `Claude-Session:` line for commits and the session link line for the PR body, copied from this session's attribution note.
 8. For a `build` item only: the picked version, under the heading `PICKED VERSION`, in one of three forms ("An item that builds something is dispatched twice" above). Under an offer: the offer's id, which version Dan picked, and that version's own words from the offer, with "Before your first change, call `mcp__bigger-is-better__claim` with issue <number> and a path inside your worktree." Under an exemption: the reason and the few words given for it, with the same claim line. With no dispatch recorded: "No dispatch is recorded, so make no claim", the reason (nobody at the prompt, or the item has no issue), and the version asked for.
 
-The rules every agent shares live in `agent-rules.md`, so a brief names only what is particular to its item (the load limit, the suites to run, the files off limits) and never restates a shared rule (claude-config#3542). Send a whole wave in one message, one `Agent` call per agent, all in the background, each carrying the `model` its board row shows.
+The rules every agent shares live in `agent-rules.md`, so a brief names only what is particular to its item (the load limit, the suites to run, the files off limits) and never restates a shared rule (claude-config#3542). Every brief's agent reads `bash ~/.claude/hooks/lib/mac-hold.sh` before a long run (a whole suite, a load window) and waits in the foreground while it says `HOLD`, up to the time that line names (ten minutes when it names none), then hands back, as `agent-rules.md` says under Building. The merge helper writes that hold itself while its suites run on this Mac and clears it when they end or it stops; one killed outright leaves a hold that lasts only while its orphaned suites run, at most to the time it names. So this session sends no hold or all clear messages to agents when a merge runs (claude-config#3927). Send a whole wave in one message, one `Agent` call per agent, all in the background, each carrying the `model` its board row shows.
 
 ## 4. While agents run
 
@@ -179,7 +179,7 @@ When nothing is running or queued:
 
 ## 7. The context line
 
-`hooks/context-size-notice.sh` tells this session once it has dispatched an agent or set a /goal and its last request carries more than 330,000 tokens of work, meaning its context minus the floor it started with (claude-config#1960, #2283). Every request past that rereads the whole conversation, so stop and write down what has been decided before going on, whichever step you are at. Nothing decided may live only in the transcript:
+`hooks/context-size-notice.sh` tells this session (as it tells every main session at a terminal, claude-config#4414) once its last request carries more than 330,000 tokens of work, meaning its context minus the floor it started with (claude-config#1960, #2283). Every request past that rereads the whole conversation, so stop and write down what has been decided before going on, whichever step you are at. Nothing decided may live only in the transcript:
 
 1. The list or goal being worked, in Dan's words, and every constraint he has stated, quoted with its date.
 2. Every decision made in this conversation, with its reason and what was ruled out.
