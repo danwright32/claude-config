@@ -18,7 +18,7 @@
 
 import type { EngineInterface } from 'claude-code'
 import { started, type StartInit, type Started } from './programs.ts'
-import { GONE_MAX, event, failed, goneThisSession } from './records.ts'
+import { event, failed, newlyGone, type GoneList } from './records.ts'
 
 /** What a step came to: its value, or the line said for its failure and the failure itself. */
 export type Stepped<T> = { value: T } | { said: string; err: unknown }
@@ -54,13 +54,11 @@ export async function fault($: EngineInterface, doing: string, so: string, err: 
 
 const goneRef = { plugin: 'bigger-is-better', key: 'foldersGone' } as const
 
-// Whether `folder` is new this session to the folders a program fell back from, which then hold it.
+// Whether `folder` is new this session to the folders a program fell back from, which then hold
+// it. Throws where that cannot be read or kept, for the step that asks to say.
 async function firstFallback($: EngineInterface, folder: string): Promise<boolean> {
-  const session = await $.session.id()
-  const held = await $.state.get(goneRef)
-  const folders = goneThisSession(held.value, session)
-  if (folders.includes(folder)) return false
-  return (await $.state.set(goneRef, { session, folders: [...folders, folder].slice(-GONE_MAX) }, { ifVersion: held.version })).isSet
+  const fellBack: GoneList = { read: () => $.state.get(goneRef), write: (kept, version) => $.state.set(goneRef, kept, { ifVersion: version }) }
+  return newlyGone(fellBack, await $.session.id(), folder)
 }
 
 /**

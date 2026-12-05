@@ -165,6 +165,12 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     // The next write of the mod's state at `key` kept as `change` makes it, as a store written by an
     // earlier build of the mod would hold it.
     stateWritten?: { key: string; change: (value: unknown) => unknown }
+    // The keys of the mod's state whose writes made at a version are refused, as by a store that
+    // will not take the write: nothing is kept, and the write answers that it was not set.
+    stateRefused?: string[]
+    // The next write of the mod's state at `key` made at a version loses to another call: `value`
+    // is kept first, so the engine refuses the write as one made at a version since passed.
+    stateRaced?: { key: string; value: unknown }
     // What a hook beneath the mod answers a turn's end with, as another mod's hold would.
     stopBlock?: string
     // The record files failing every read.
@@ -208,8 +214,17 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     return { value: { tool: `mcp__bigger-is-better__${x.name}` } } as never
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
-  on('state.set', ($, e, next) => {
+  on('state.set', async ($, e, next) => {
     if (ctl.stateFails) return { deny: 'the state could not be kept' } as never
+    const versioned = (e as { ifVersion?: number }).ifVersion
+    if (versioned !== undefined && ctl.stateRefused?.includes(e.key)) return { value: { isSet: false, version: versioned } } as never
+    const raced = ctl.stateRaced
+    if (versioned !== undefined && raced !== undefined && raced.key === e.key) {
+      ctl.stateRaced = undefined
+      const { ifVersion: _atVersion, ...first } = e as typeof e & { ifVersion?: number }
+      await next({ ...first, value: raced.value } as never)
+      return next(e)
+    }
     const rewrite = ctl.stateWritten
     if (rewrite === undefined || rewrite.key !== e.key) return next(e)
     ctl.stateWritten = undefined

@@ -12,7 +12,9 @@
 #     as only reading may not. A word of a command is read as that word and nothing else, whatever
 #     it holds.
 #   - The folder read is the one the command runs in, and a git command that leaves the working
-#     tree as it was is followed by no reading.
+#     tree as it was is followed by no reading. A command behind a cd mod-kit cannot follow is
+#     counted and read in no folder, never the session's, unless git is pointed at an absolute
+#     folder or the command only reads.
 #   - A merge of a pull request, by gh or through the merge helper, is followed by a reading, and
 #     the real readers give a merge behind a cd the folder it runs in.
 set -u
