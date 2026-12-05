@@ -3779,7 +3779,23 @@ from its first look at the head) before asking the gates, which decide on the em
 in a repository that runs pull request workflows they refuse it and name why. With no checks listed and a run for the head finished other than as a failure, it says GitHub
 has not listed its checks yet and waits up to `MWR_CHECKS_LIST_SECONDS` (300, a setting, not a
 measurement), then says so, naming the run, and the gates decide on the empty list exactly as before.
-Only how long it waits changed, never what the gates allow. A job that waited for a runner is said (claude-config#2714): GitHub
+Only how long it waits changed, never what the gates allow. A head whose checks are all finished but
+none of them its own CI is waited on too (claude-config#4317): on 2026-12-02 the helper merged a pull
+request 29 seconds after it was opened, its only check Dependabot's, before GitHub had created any
+run for it. So with checks listed, none open and no run unfinished, the helper works out what the head
+should get, once per head: a run of each workflow at the head that triggers on `pull_request`, with
+its branches, paths and types filters judged against the pull request and its changed files
+(`hooks/lib/mwr-expected-workflows.py`) and any workflow GitHub lists as disabled left out; and, while
+GitHub reads the pull request as blocked or has not yet worked out whether it is, each check the
+base branch's rules require. One still
+missing is waited for by name ("no run yet of tests (.github/workflows/tests.yml)") until the run's
+deadline, whose stop names it, since a first run has come as late as 43 minutes (the longest of 240 pull requests here, measured
+2026-12-05). A workflow left out
+is said with why ("none of the 3 file(s) this pull request changes match its paths filter"), and with
+nothing expected at all the helper says so and the gates decide. A read it cannot make stops the run
+rather than merging. CI outside GitHub Actions is waited for only where the base's rules require it.
+`block-red-merge.sh` is unchanged and does not wait for these, so a merge typed by hand is not covered.
+A job that waited for a runner is said (claude-config#2714): GitHub
 runs at most 20 jobs at once on the Free plan's hosted runners (docs.github.com/en/actions/reference/limits),
 and on 2026-11-10 that pool was full twice and 15 jobs waited over a minute, up to 6.6 minutes, which
 read in the merge logs as slow tests. Once every run of the head has finished, each run the helper
@@ -6282,6 +6298,53 @@ does not.
 the rest of that file. Each Mac has different projects checked out, so exporting one Mac's survey
 would turn a fix here into a regression there. Set it on each Mac by hand, and read
 `claude-sync status`, which prints what this Mac has on and off so the two can be compared.
+
+### A plugin's tools can wait behind tool search (per Mac, #4410)
+
+The monitoring plugin stays on in every project on the work MacBook, but its server marks about 21
+of its tools to load in full: about 37,000 characters at the start of every session, and of every
+subagent that carries connectors. Its other tools already wait behind tool search. Setting
+`"alwaysLoad": false` on the server defers all of them, and each one can still be found with tool
+search and called.
+
+Where the setting goes was measured on Claude Code 2.1.337, by counting the plugin's full tool
+definitions in the first request of a `claude -p` run:
+
+- In the plugin's own `.mcp.json`: 21 without it, 0 with it, and every tool name still searchable.
+  But that file is in the plugin's cache folder, and each plugin update installs a fresh folder, so
+  the setting would be lost at the next update without a word.
+- In settings, under `pluginConfigs.<plugin>.mcpServers.<server>`: still 21. That key holds a
+  plugin's user configuration values, not server settings.
+- In a user scope server of the Mac's own, at the plugin's exact address: 0, because Claude Code
+  then suppresses the plugin's copy as a duplicate of a server configured by hand. This is the route
+  in use. With `?toolsets=` added to the address the two no longer match and the plugin's copy loads
+  again in full, so the address is kept exactly as the plugin's `.mcp.json` has it.
+
+The entry lives in `~/.claude.json`, which the sync never carries, so each Mac sets it up once, with
+the server name and address from the installed plugin's `.mcp.json`:
+
+    claude mcp add-json --scope user <server> '{"type":"http","url":"<address>","alwaysLoad":false}'
+
+`claude-sync status` prints that command with the real name and address filled in. The tools then go
+by the entry's name, `mcp__<server>__<tool>`, where the plugin's copy named them
+`mcp__plugin_<plugin>_<server>__<tool>`, so the allowed tool entries in that Mac's
+`~/.claude/settings.json` need the new names as well. The allow list is per Mac too: the sync
+carries only deny rules.
+
+Which plugins a Mac defers this way is its own list, `~/.claude/deferred-plugin-servers.local.txt`:
+one plugin name per line, as `installed_plugins.json` keys it before the `@`, with `#` starting a
+comment. It is a `*.local.txt`, so the sync never carries it and no plugin is named in this public
+repository. For each listed plugin that is enabled, `status` prints one line under "plugins whose
+tools wait behind tool search" when:
+
+- no user scope server at the plugin's address has `alwaysLoad` false, so its tools load in full
+  again; or
+- the address in the plugin's `.mcp.json`, read from the version `installed_plugins.json` names,
+  differs from the entry's, so both servers load and the plugin's loads in full.
+
+Each line ends with the command that puts it right. A file it cannot read is named as not known,
+never passed. A Mac with no list, or whose listed plugins are not installed or not enabled, gets no
+section.
 
 ## A skill provided twice
 
@@ -8875,6 +8938,21 @@ carries on as though what it waited for has happened (#1743). A poll tick inside
 loop is judged by the loop rules instead, a holder put in the background or made the process with
 `exec` waits for nothing, and a sleep in the body of a stand in the suite writes through a heredoc
 is how long the fake takes, so none of those is reported.
+
+### Whether this Mac is held for a long run
+
+Before a long run (a whole suite, a load window), an agent or a session in any project runs
+`bash ~/.claude/hooks/lib/mac-hold.sh` (claude-config#3927). Its first line is `HOLD <what, until
+when in ET>` or `FREE`. Two things hold the Mac: `merge-when-ready.sh` running the suites its checks
+left untested here, and a deliberate load window. While those suites run, the helper writes a
+`suites` record in `~/.claude/state/merge-phases/` for the runner's own process (pid and start
+time), good until the suites' bound plus a minute, and removes it when they end and in its exit
+trap; a helper killed outright leaves a record that holds only while its orphaned suites still run,
+or until that time. A helper waiting on GitHub, or running its gates or lessons review, does not
+hold. A run holding the full suite slot is named on a line of its own and does not hold either,
+since whole runs already take turns in that slot. A record that cannot be read gives `HOLD`, saying
+what, with exit 2; otherwise the exit is 0. Nothing waits on it by itself: `run-all-tests.sh` and the
+push scanners do not read it.
 
 ### Measuring the section time budget's margin
 
@@ -13684,7 +13762,15 @@ choice is hidden (#1792; anything typed is the answer). Each answer is posted on
 decision, dated in ET with the question quoted, and recorded so it is not asked again; every issue a
 question was left on is written to `state/sleep/unanswered/<generation>` before the record, so the
 night's queue leaves it out (a list that cannot be written stops sleep starting), and the question
-is noted again for the morning report. A question in the design round guard's words is never asked
+is noted again for the morning report. One Dan skipped is noted with when he skipped it
+(`skippedAt`), and stays quiet until his next `/sleep`, which asks it again: neither that night's
+morning nor a session started later asks it, and the morning names it in one line (10.n) with that
+time (#4377). A morning question carries the choices its note gave, or says it was noted with none,
+and a morning answer to a question naming its issue is posted there as a dated decision and checked
+off by the mod, whichever session asked, under a claim linked into `state/sleep/morning-posts/` so
+it is posted once; a post that fails takes its claim away, is said, and is asked again. A woken
+session is told to write Dan a first line before it reads or does anything else (#4384). A
+question in the design round guard's words is never asked
 or checked off, an answer on record included, since only the guard's own picker settles it, and
 `/sleep` names them once (#2261, mod-kit's shared `hooks/designquestions.ts`), leaving out one
 whose issue is closed and marking it in `state/sleep/closed-holds/` so its issue is not read again,
@@ -14065,19 +14151,22 @@ pin (#1245).
 </td><td>
 
 `/handoff`, run only by Dan, asks Claude to write the next session's opening prompt and save it with
-the mod's `save` tool, which refuses unless `/handoff` ran in that session. One per repository, kept
-in `~/.claude/state/handoff/<repository>/` on this Mac (never synced), keyed on the repository's
-main working tree so every worktree of it shares one; a new one archives the one it replaces. At the
-next interactive session start in that repository, the band shows `Handoff saved 3h ago: <title>`
-with Use and Dismiss, after re-reading from GitHub every issue, PR and milestone it names: each one
-closed, merged or changed since gets a grey line of its own (`changed since: #615 closed`), and one
-GitHub cannot be asked about says so. Use submits it as Dan's prompt; Use or Dismiss moves it into
-`archive/` in one step, so two sessions cannot both take it, and nothing is ever deleted. The save
-asks mod-kit's screen first, so a handoff carrying a secret is never written.
+the mod's `save` tool, which refuses unless `/handoff` ran in that session. Filed under the GitHub
+repository of the saving session, or the one the save names in `repository` when that session is in
+none, in `~/.claude/state/handoff/github/<owner>/<name>/` on this Mac (never synced), one file per
+saving session, so a save replaces only that session's earlier handoff and never another line of
+work's. At the next new interactive session start in that repository (never a compaction, a resume
+or a reload), the band shows the newest one, `Handoff saved 3h ago: <title>`, with Use and Dismiss,
+after re-reading from GitHub every issue, PR and milestone it names: each one closed, merged or
+changed since gets a grey line of its own (`changed since: #615 closed`), and one GitHub cannot be
+asked about says so. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
+or Dismiss moves it into `archive/` in one step, so two sessions cannot both take it, and nothing is
+ever deleted. The save asks mod-kit's screen first, so a handoff carrying a secret is never written.
+One saved before #4330, in `~/.claude/state/handoff/<folder>/current.json`, is still offered there.
 
 </td><td>
 
-#613, #707
+#613, #707, #4319, #4330
 
 </td></tr>
 <tr><td>
@@ -14825,8 +14914,9 @@ records `KEEP_DAYS` days old go at a session start, and so do the records beside
 pass that old, once the pass is gone or has ended.
 Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
 session that this Claude Code is too old for it to judge changes and which release it needs.
-After that line a claim, cover or exempt call is refused in a few words that point back to it,
-and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
+After that line a call of any of its tools that meets the same failure is refused in a few words
+that point back to it, never with advice to send the call again, and `events.jsonl` gets one
+`unjudged` line for each write, shown to nobody.
 The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
 that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
 session. A record beside an agent's pass that does not read stays in the store and is said two
@@ -15364,7 +15454,10 @@ question leaves skip off when it has answers, since nothing follows it. The ques
 minute wait (a chosen
 limit, not a measurement); anything you leave unanswered gets the strictest choice for the night (no
 goal and so no work, no merge, no deploy, and an issue whose question is unanswered is not worked)
-and is listed again in the morning report.
+and is listed again in the morning report. A question you skip is not asked again when you wake,
+only named with when you skipped it; your next `/sleep` asks it again (claude-config#4377). An
+answer you give in a morning picker is posted on its issue and checked off there, as a bedtime
+answer is.
 `/sleep` refuses when the Mac is on battery, so plug it in first; the refusal also comes up as a
 notification, so you see it even when the session it answered in is not in front. If the charger is
 pulled during the night you get one notification saying so, and one more when it is plugged back in. It keeps the Mac awake until the
