@@ -250,7 +250,7 @@ case "$command" in
     fi ;;
 esac
 
-mt_runs_merge "$command" "$cwd" || exit 0
+mt_runs_merge "$command" "$cwd" "$payload" || exit 0
 
 # Asleep, Dan is not asked: the refusal says the merge waits (lib/sleep.sh, the one reader of the
 # night's record). Loaded here, before anything is read from GitHub, and refused on stderr with exit

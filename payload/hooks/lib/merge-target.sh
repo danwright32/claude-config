@@ -501,11 +501,13 @@ mt__might_merge() {  # $1 = command or payload
   return 1
 }
 
-# Keeps the session's directory a caller handed. What a second argument asks for, and why an empty
-# one is the folder the gate runs in, is said above mt_is_pr_merge.
+# Keeps the session's directory a caller handed, and the hook payload where it handed one. What a
+# second argument asks for, and why an empty one is the folder the gate runs in, is said above
+# mt_is_pr_merge; what the payload is for is said above mt__share_take.
 mt__session_dir() {  # the arguments mt_is_pr_merge or mt_runs_merge was given
   [ "$#" -ge 2 ] || return 0
   MT_SESSION_DIR="${2:-$PWD}"
+  MT_CALL_PAYLOAD="${3:-}"
 }
 
 # True when a segment merges a pull request DIRECTLY: the gh merge command itself, or the GitHub API
@@ -546,7 +548,10 @@ mt__session_dir() {  # the arguments mt_is_pr_merge or mt_runs_merge was given
 # command as written. One that hands an empty one is a gate whose payload named no folder: it is
 # answered from the folder it runs in, which is where a hook is started, because with an empty name
 # no script or push is read, and a merge in one passes.
-mt_is_pr_merge() {  # $1 = command, $2 = the session's directory, or nothing
+#
+# $3, when given, is the hook payload the command came in. It names the tool call, and the gates of
+# one tool call share one reading of the script files the command runs (mt__share_take).
+mt_is_pr_merge() {  # $1 = command, $2 = the session's directory, or nothing, $3 = the hook payload, or nothing
   mt__session_dir "$@"
   if mt__might_merge "$1"; then
     mt__is_pr_merge_read "$1" && return 0
@@ -591,8 +596,8 @@ LOOP_INPUT
 # `merge` has to match EXACTLY there: `npm run merge-ready` only reports and
 # merges nothing, so a prefix match would fire on every look at a pull request.
 #
-# $2 is the session's directory, as mt_is_pr_merge takes it.
-mt_runs_merge() {  # $1 = command, $2 = the session's directory, or nothing
+# $2 is the session's directory and $3 the hook payload, as mt_is_pr_merge takes them.
+mt_runs_merge() {  # $1 = command, $2 = the session's directory, or nothing, $3 = the hook payload, or nothing
   mt__session_dir "$@"
   if mt__might_merge "$1"; then ps__read "$1" || :; fi
   mt_is_pr_merge "$1" && return 0
@@ -2263,8 +2268,125 @@ sys.stdout.write("".join("\x1dunread\x1f" + kind + "\x1f" + clean(what) + "\x1f\
     paths+=("$path"); texts+=("$text"); pdirs+=("$dirs"); ptexts+=("$ptext")
   done <<< "$out"
   # Each script is read only now, as mt__unread_route_walk reads its rebuilt commands last: a
-  # reading made inside the loop above would be of this function's own input.
-  k=0
+  # reading made inside the loop above would be of this function's own input. Where another gate of
+  # this tool call has made that reading already, its answer is taken and nothing is walked.
+  MT__SHARE_KEY=""
+  if [ "${#paths[@]}" -gt 0 ] && mt__share_take "$1"; then return "$MT__SHARE_RC"; fi
+  mt__script_walk "$1"; rc=$?
+  mt__share_give "$rc"
+  return "$rc"
+}
+
+# ONE WALK FOR THE GATES OF ONE TOOL CALL (claude-config#4337).
+#
+# Each merge gate is a process of its own and asks mt__script_route about the same command. Cutting
+# the script files into commands is cheap and every gate still does it for itself; the walk of
+# those commands (mt__script_walk) is what a long script costs. The first gate to reach the walk
+# keeps its answer in a record and a gate that finds the record takes the answer without walking.
+# lib/merge-reading-share.py keeps the records, and its header says what one is filed under and
+# when one is used: a record that is missing, cut short, altered, old, another reading's or in a
+# folder somebody else could write is no record, and the gate walks.
+#
+# A RECORD IS BOUND TO ONE TOOL CALL. A walk reads more than the script files: a push inside one is
+# judged by the checkout as it stands, and a record cannot be filed under what a checkout held. The
+# gates of one tool call all ask at the same moment, so the call's id (tool_use_id in the hook
+# payload) stands for that moment, and a record is never an answer for another call. A caller that
+# hands no payload, or one naming no call, shares nothing and reads as it always did.
+#
+# THE GATES OF ONE CALL START TOGETHER, so the first to ask claims the reading and the others wait
+# for its record: for as long as the claiming process lives, and no longer than
+# MT__SHARE_WAIT_TENTHS. A gate whose wait ends without a record walks for itself, so a claim left
+# by a gate that died costs the others one look.
+MT_CALL_PAYLOAD=""
+MT__SHARE_DIR=""; MT__SHARE_KEY=""; MT__SHARE_MINE=0; MT__SHARE_RC=1; MT__SHARE_SAID=""
+# In tenths of a second. No merge gate is given less time than this to answer in, so a gate that
+# waits it out had none left to walk in either way.
+MT__SHARE_WAIT_TENTHS=300
+# The process a claim names: the gates beside this one wait on it for as long as it lives.
+MT__SHARE_PID="$$"
+mt__share_pause() { sleep "0.$1"; }  # $1 = tenths of a second, 1 to 9
+
+# The record keeper's answer for this reading, into MT__SHARE_SAID: empty when it could not be asked.
+mt__share_ask() {  # $1 = command ; the cut's output is mt__script_route's $out
+  # The whole pipe is quiet, not the keeper alone: a keeper that is gone leaves printf a closed
+  # pipe to complain about.
+  MT__SHARE_SAID="$({ printf '%s\0' "$MT_CALL_PAYLOAD" "$MT_SESSION_DIR" "$1" "$out" \
+    | python3 -B "$_MT_LIB/merge-reading-share.py" take "$MT__SHARE_DIR" "$_MT_LIB" "$MT__SHARE_PID"; } 2>/dev/null)" || MT__SHARE_SAID=""
+}
+
+# True when MT__SHARE_SAID is a record: the route is then set as the walk that wrote it left it,
+# with that walk's answer in MT__SHARE_RC.
+mt__share_hit() {
+  local head="${MT__SHARE_SAID%%$'\n'*}" why
+  case "$MT__SHARE_SAID" in "hit "*$'\n'*x) ;; *) return 1 ;; esac
+  why="${MT__SHARE_SAID#*$'\n'}"; why="${why%x}"
+  case "${head##* }" in
+    0) [ -n "$why" ] || return 1
+       MT_ROUTE_KIND=script; MT_ROUTE_WHY="$why"; MT__SHARE_RC=0 ;;
+    1) [ -z "$why" ] || return 1
+       MT_ROUTE_KIND=""; MT_ROUTE_WHY=""; MT__SHARE_RC=1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# 0 when a record of this reading was taken. 1 when the caller must walk, with MT__SHARE_KEY the
+# name its answer is to be given under, or empty where nothing is shared.
+mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
+  local cmd="$1" head key pid waited=0 tick
+  # Held by name from here: bash 3.2 copies a function's arguments for every function it calls.
+  set --
+  MT__SHARE_KEY=""; MT__SHARE_MINE=0
+  [ -n "$MT_CALL_PAYLOAD" ] || return 1
+  # Under this Mac's own state, never synced. A folder not named from the root would be looked for
+  # in whatever folder the gate runs in, which is a repository's.
+  MT__SHARE_DIR="${MT_READING_DIR:-${HOME:+$HOME/.claude/state/merge-readings}}"
+  case "$MT__SHARE_DIR" in /*) ;; *) return 1 ;; esac
+  mt__share_ask "$cmd"
+  mt__share_hit && return 0
+  head="${MT__SHARE_SAID%%$'\n'*}"
+  key="${head#* }"; pid="${key#* }"; key="${key%% *}"
+  case "$key" in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#key}" -eq 64 ] || return 1
+  case "$head" in
+    "mine "*) MT__SHARE_KEY="$key"; MT__SHARE_MINE=1; return 1 ;;
+    "held "*) ;;
+    *) return 1 ;;
+  esac
+  # A claim that names no process, this process, or one that is gone is nobody reading.
+  pid="$(whole_above_zero "$pid")" || pid=""
+  while [ -n "$pid" ] && [ "$pid" != "$MT__SHARE_PID" ] && kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$MT__SHARE_WAIT_TENTHS" ]; do
+    # Looked for often at first, since most readings are done in under a second, then less often:
+    # each look is a process started, and a long reading is waited for by every other gate.
+    if [ "$waited" -lt 10 ]; then tick=1; elif [ "$waited" -lt 50 ]; then tick=3; else tick=9; fi
+    mt__share_pause "$tick"; waited=$((waited + tick))
+    [ ! -f "$MT__SHARE_DIR/$key" ] || break
+  done
+  # Looked for once more whatever ended the wait: a gate may write its record and be gone between
+  # two looks.
+  if [ -f "$MT__SHARE_DIR/$key" ]; then
+    mt__share_ask "$cmd"
+    mt__share_hit && return 0
+  fi
+  MT__SHARE_KEY="$key"
+  return 1
+}
+
+# Gives the walk's answer to the gates still to ask, where mt__share_take left a name to give it
+# under, and lets go of this gate's claim.
+mt__share_give() {  # $1 = the walk's answer
+  [ -n "$MT__SHARE_KEY" ] || return 0
+  { printf '%s' "$MT_ROUTE_WHY" \
+    | python3 -B "$_MT_LIB/merge-reading-share.py" give "$MT__SHARE_DIR" "$MT__SHARE_KEY" "$1" "$MT__SHARE_PID"; } >/dev/null 2>&1 && return 0
+  # The record keeper lets go of the claim itself; where it could not run, the gates waiting on
+  # this one would wait until it ends.
+  [ "$MT__SHARE_MINE" = 0 ] || rm -f "$MT__SHARE_DIR/$MT__SHARE_KEY.claim"
+  return 0
+}
+
+# The walk of the commands the cut handed back, for mt__script_route: 0 with the route set for the
+# first script that merges, or that pushes to the default branch, 1 with it empty when none does.
+mt__script_walk() {  # $1 = command ; the scripts are the caller's paths, texts, pdirs and ptexts, what nothing can read its ukind and uwhat
+  local k=0 text how
   while [ "$k" -lt "${#paths[@]}" ]; do
     text="${texts[$k]}"; how=""
     if mt__might_merge "$1" || mt__might_merge "$text" || mt__may_send_document "$text"; then
