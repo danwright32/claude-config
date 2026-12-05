@@ -467,7 +467,7 @@ TOOLS
   check "the reader type does not load the rule files" "$(grep -qx 'omitClaudeMd: true' "$WORK/reader-front.txt" && echo ok || echo "omitClaudeMd: true is not in its frontmatter")"
   check "the reader type sets no model of its own" "$([ -s "$WORK/reader-front.txt" ] && ! sets_model "$RREAL" && echo ok || echo "its frontmatter sets one, or there is none")"
   check "the reader's description keeps it to briefs that name it, so no session picks it by itself before its comparison" \
-    "$(grep '^description:' "$WORK/reader-front.txt" | grep -q 'only when a brief names it' && echo ok || echo "its description does not say it is used only when a brief names it")"
+    "$(grep -q '^description:.*only when a brief names it' "$WORK/reader-front.txt" && echo ok || echo "its description does not say it is used only when a brief names it")"
   tools_of "$RREAL" > "$WORK/reader-tools.txt"
   check "the reader type has a tool list" "$([ -s "$WORK/reader-tools.txt" ] && echo ok || echo "its frontmatter has no tools line")"
   for want in Bash Read Write SubagentHandback ToolSearch; do
