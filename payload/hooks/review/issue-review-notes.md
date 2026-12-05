@@ -60,7 +60,9 @@ truthfully, and 138 records sat unfiled while the same findings came back every 
 harvested while the picker was open are not filed unread (claude-config#381). A clear files only the
 calling session's records; other sessions' findings are marked seen and stay pending for them
 (claude-config#322), except one whose session has plainly gone, which is shown as yours to file
-(claude-config#326). A clear that prints nothing is itself a fault (claude-config#1011).
+(claude-config#326). A clear that prints nothing is itself a fault (claude-config#1011). A review
+shows its own session's findings first, and its clear files only the findings it showed; the
+rest stay pending for the next review, and the clear says how many (claude-config#4323).
 
 ## Folding in the reflection
 When both Stop hooks fire on one turn, two banners and two pickers crowded each other, so the
