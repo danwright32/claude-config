@@ -32,8 +32,8 @@ import sys
 import time
 
 FORMAT = b"mt-script-reading 1"
-# The longest any merge gate is given to answer in is 60 seconds, so the gates of one tool call are
-# done within this. A record older than it was read for a moment that has passed.
+# A chosen setting, past the time the gates of one tool call are given to answer in: a record older
+# than it was read for a moment that has passed.
 MAX_AGE = 120
 PRUNE_AGE = 600
 KEEP = 256
@@ -229,8 +229,9 @@ def give(argv):
                 os.unlink(path + ".claim")
         except OSError:
             pass
+        # A lower bound is a suite's own, read only under the hooks' test runner.
         try:
-            keep = int(os.environ.get("MT_READING_KEEP", ""))
+            keep = int(os.environ.get("MT_READING_KEEP", "")) if os.environ.get("HOOK_TESTS_RUNNING") == "1" else KEEP
         except ValueError:
             keep = KEEP
         prune(directory, keep if 0 < keep <= KEEP else KEEP)

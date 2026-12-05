@@ -2294,14 +2294,20 @@ sys.stdout.write("".join("\x1dunread\x1f" + kind + "\x1f" + clean(what) + "\x1f\
 # hands no payload, or one naming no call, shares nothing and reads as it always did.
 #
 # THE GATES OF ONE CALL START TOGETHER, so the first to ask claims the reading and the others wait
-# for its record: for as long as the claiming process lives, and no longer than
-# MT__SHARE_WAIT_TENTHS. A gate whose wait ends without a record walks for itself, so a claim left
-# by a gate that died costs the others one look.
+# for its record: for as long as the claiming process lives, and no longer than the two bounds
+# below. A gate whose wait ends without a record walks for itself, so a claim left by a gate that
+# died costs the others one look.
 MT_CALL_PAYLOAD=""
 MT__SHARE_DIR=""; MT__SHARE_KEY=""; MT__SHARE_MINE=0; MT__SHARE_RC=1; MT__SHARE_SAID=""
-# In tenths of a second. No merge gate is given less time than this to answer in, so a gate that
-# waits it out had none left to walk in either way.
-MT__SHARE_WAIT_TENTHS=300
+# A gate stops waiting once its pauses come to MT__SHARE_WAIT_TENTHS tenths of a second, or once
+# the gate itself has been running MT__SHARE_WAIT_SECONDS by bash's own clock, which counts what
+# each look costs as well: whichever comes first. test-merge-reading-share.sh holds the second
+# under the shortest time any merge gate is registered with, so a gate whose wait runs out still
+# has time to read an ordinary script for itself. It is no shorter because a long reading is the
+# one worth waiting for: a gate that gives up starts the same walk again from nothing, beside the
+# gate still making it.
+MT__SHARE_WAIT_TENTHS=200
+MT__SHARE_WAIT_SECONDS=20
 # The process a claim names: the gates beside this one wait on it for as long as it lives.
 MT__SHARE_PID="$$"
 mt__share_pause() { sleep "0.$1"; }  # $1 = tenths of a second, 1 to 9
@@ -2339,7 +2345,10 @@ mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
   [ -n "$MT_CALL_PAYLOAD" ] || return 1
   # Under this Mac's own state, never synced. A folder not named from the root would be looked for
   # in whatever folder the gate runs in, which is a repository's.
-  MT__SHARE_DIR="${MT_READING_DIR:-${HOME:+$HOME/.claude/state/merge-readings}}"
+  MT__SHARE_DIR="${HOME:+$HOME/.claude/state/merge-readings}"
+  # Another folder is a suite's own, named only under the hooks' test runner: the environment a
+  # session sets reaches every hook, and a folder it named would be one it had filled.
+  if [ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ -n "${MT_READING_DIR:-}" ]; then MT__SHARE_DIR="$MT_READING_DIR"; fi
   case "$MT__SHARE_DIR" in /*) ;; *) return 1 ;; esac
   mt__share_ask "$cmd"
   mt__share_hit && return 0
@@ -2354,7 +2363,7 @@ mt__share_take() {  # $1 = command ; the cut's output is mt__script_route's $out
   esac
   # A claim that names no process, this process, or one that is gone is nobody reading.
   pid="$(whole_above_zero "$pid")" || pid=""
-  while [ -n "$pid" ] && [ "$pid" != "$MT__SHARE_PID" ] && kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$MT__SHARE_WAIT_TENTHS" ]; do
+  while [ -n "$pid" ] && [ "$pid" != "$MT__SHARE_PID" ] && kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$MT__SHARE_WAIT_TENTHS" ] && [ "$SECONDS" -lt "$MT__SHARE_WAIT_SECONDS" ]; do
     # Looked for often at first, since most readings are done in under a second, then less often:
     # each look is a process started, and a long reading is waited for by every other gate.
     if [ "$waited" -lt 10 ]; then tick=1; elif [ "$waited" -lt 50 ]; then tick=3; else tick=9; fi

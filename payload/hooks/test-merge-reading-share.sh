@@ -36,6 +36,8 @@ trap '[ -z "$LIVE" ] || kill "$LIVE" 2>/dev/null; rm -rf "$WORK"' EXIT
 export MT_SIGNIN_LEDGER_DIR="$WORK/ledger"
 SHARE="$WORK/share"
 export MT_READING_DIR="$SHARE"
+# The reader takes a folder named in the environment only under the hooks' test runner.
+export HOOK_TESTS_RUNNING=1
 
 passed=0
 failed=0
@@ -68,6 +70,8 @@ asks() {  # $1 = command, $2 = folder, $3 = payload, or "-" to hand the reader n
     eval "$(declare -f mt__script_walk | sed '1s/.*/mt__script_walk_real ()/')"
     mt__script_walk() { echo walk >> "$WORK/walks"; mt__script_walk_real "$@"; }
     mt__share_pause() { echo pause >> "$WORK/pauses"; }
+    # A gate is a process of its own, so its clock starts with it and not with this suite.
+    SECONDS=0
     [ -z "${4:-}" ] || eval "$4"
     rc=0
     if [ "$3" = "-" ]; then mt_is_pr_merge "$1" "$2" || rc=$?
@@ -209,6 +213,16 @@ else fail "a folder for the records not named from the root: two readings were n
 a="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'unset MT_READING_DIR HOME')"; b="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'unset MT_READING_DIR HOME')"
 if [ "$(walks)" = 2 ] && holds "$a" "0|script|" && [ "$a" = "$b" ]; then pass
 else fail "no folder for the records named and no home folder: two readings were not each made alone: [$a] [$b], $(walks) walks"; fi
+# Outside the hooks' test runner a folder named in the environment is not used: the records go
+# under the home folder's own state, in a folder made for its owner alone.
+fresh; rm -rf "$WORK/userhome/.claude"
+a="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'unset HOOK_TESTS_RUNNING; HOME="$WORK/userhome"')"; b="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'unset HOOK_TESTS_RUNNING; HOME="$WORK/userhome"')"
+if [ "$(walks)" = 1 ] && holds "$a" "0|script|" && [ "$a" = "$b" ]; then pass
+else fail "outside the test runner two readings for one tool call did not share one walk under the home folder: [$a] [$b], $(walks) walks"; fi
+if [ -z "$(ls -A "$SHARE" 2>/dev/null)" ]; then pass; else fail "outside the test runner the folder the environment names was used: $(ls -A "$SHARE")"; fi
+if [ "$(ls "$WORK/userhome/.claude/state/merge-readings" 2>/dev/null | grep -Ec '^[0-9a-f]{64}$')" = 1 ] && [ "$(perms "$WORK/userhome/.claude/state/merge-readings")" = "drwx------" ]; then pass
+else fail "outside the test runner the record is not alone in a folder of its owner's under the home folder's state: $(ls -la "$WORK/userhome/.claude/state/merge-readings" 2>&1)"; fi
+rm -rf "$WORK/userhome/.claude"
 
 echo "merge-reading-share: a reading another gate is still making (#4337)"
 
@@ -231,6 +245,11 @@ rm -f "$SHARE/$name"; printf '%s' "$LIVE" > "$SHARE/$name.claim"; : > "$WORK/wal
 got="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'MT__SHARE_WAIT_TENTHS=12')"
 if [ "$(walks)" = 1 ] && [ "$(pauses)" -ge 4 ] && [ "$(pauses)" -le 12 ] && holds "$got" "0|script|"; then pass
 else fail "a reader that never finishes: the script was not read alone once the wait ran out: $got, $(walks) walks, $(pauses) waits"; fi
+# A gate that has itself run as long as a gate may wait reads alone at once.
+rm -f "$SHARE/$name"; printf '%s' "$LIVE" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
+got="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'SECONDS=$MT__SHARE_WAIT_SECONDS')"
+if [ "$(walks)" = 1 ] && [ "$(pauses)" = 0 ] && holds "$got" "0|script|"; then pass
+else fail "a gate that had run as long as a gate may wait still waited on a live reader: $got, $(walks) walks, $(pauses) waits"; fi
 # The reader alive, its record arriving on the third wait: taken, with no walk.
 rm -f "$SHARE/$name"; printf '%s' "$LIVE" > "$SHARE/$name.claim"; : > "$WORK/walks"; : > "$WORK/pauses"
 got="$(asks 'bash ./ship.sh' "$REPO" "$P1" 'mt__share_pause() { echo pause >> "$WORK/pauses"; [ "$(grep -c pause "$WORK/pauses")" -lt 3 ] || cp "$WORK/held.rec" "$SHARE/$name"; }')"
@@ -283,6 +302,16 @@ while [ "$n" -lt 12 ]; do
 done
 if [ "$(records | wc -l | tr -d ' ')" -le 5 ] && [ "$(records | wc -l | tr -d ' ')" -ge 1 ]; then pass
 else fail "twelve readings with five records kept left $(records | wc -l | tr -d ' ') records"; fi
+# Outside the hooks' test runner the environment lowers no bound.
+fresh; rm -rf "$WORK/userhome/.claude"
+n=0
+while [ "$n" -lt 3 ]; do
+  asks 'bash ./ship.sh' "$REPO" "$(payload 'bash ./ship.sh' "$REPO" "toolu_bound_$n")" 'unset HOOK_TESTS_RUNNING; HOME="$WORK/userhome"; export MT_READING_KEEP=1' >/dev/null
+  n=$((n + 1))
+done
+got="$(ls "$WORK/userhome/.claude/state/merge-readings" 2>/dev/null | grep -Ec '^[0-9a-f]{64}$')"
+if [ "$got" = 3 ]; then pass; else fail "outside the test runner three readings with one record kept in the environment left $got records, not three"; fi
+rm -rf "$WORK/userhome/.claude"
 
 echo "merge-reading-share: every merge gate the hooks block registers (#4337)"
 
@@ -316,6 +345,17 @@ merge_gates="$(jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|
       [ -f "$HOOK_DIR/$h" ] && grep -Eq 'mt_(runs_merge|is_pr_merge) "\$command" "\$cwd"' "$HOOK_DIR/$h" && printf '%s\n' "$h"
     done)"
 case "$merge_gates" in *block-red-merge.sh*) pass ;; *) fail "control: the hooks block lists no block-red-merge.sh as a merge gate that reads script files: [$merge_gates]" ;; esac
+# A gate whose wait runs out by its own clock has ten seconds left of the shortest time any of
+# these gates is registered with.
+wait_s="$( . "$HOOK_DIR/lib/merge-target.sh" && printf '%s' "$MT__SHARE_WAIT_SECONDS" )"
+least="$(while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    jq -r --arg h "/$h" '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]? | select((.command // "") | endswith($h)) | .timeout' "$SETTINGS_FILE" 2>/dev/null
+  done <<< "$merge_gates" | sort -n | head -1)"
+case "$wait_s" in ''|*[!0-9]*) wait_s="" ;; esac
+case "$least" in ''|*[!0-9]*) least="" ;; esac
+if [ -n "$wait_s" ] && [ -n "$least" ] && [ $((wait_s + 10)) -le "$least" ]; then pass
+else fail "a gate may wait until it has run [$wait_s] seconds, which does not leave ten of the shortest time a merge gate is registered with, [$least]"; fi
 gate_count=0
 rm -rf "$SHARE"
 while IFS= read -r h; do
