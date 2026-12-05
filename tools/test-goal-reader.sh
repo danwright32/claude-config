@@ -2,8 +2,8 @@
 # mod-kit's reader of a session's /goal (the perl payload/mods/mod-kit/hooks/goal.ts runs), run for
 # real on transcripts in the shape Claude Code writes, for what claude-config#4381 changed: the reader
 # walks back from the file's end and stops at the newest record that decides the goal, rather than
-# searching the whole file, which took over 5 seconds on a 144 MB transcript at a load of 100. The
-# mod's own tests hand goalIn the reader's output and never run it.
+# searching the whole file, which took over 5 seconds on a 144 MB transcript at a load of 100
+# (measured 2026-12-03). The mod's own tests hand goalIn the reader's output and never run it.
 #
 # Every record here is made up, in the goal_status shape goal.ts's header describes. Each case
 # prints what the reader read (how many bytes, where it stopped) beside what goalIn makes of the

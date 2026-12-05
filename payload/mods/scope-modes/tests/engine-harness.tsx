@@ -860,7 +860,7 @@ export const world = (on: On, o: Opts = {}) => {
         if (under) return ok(JSON.stringify(under[1]))
         return ok(JSON.stringify(o.noRepo && input.path === '/repo' ? null : (input.path ?? null)))
       }
-      // A transcript's /goal (#1252), read by mod-kit's own reader asking this world's shell.
+      // A transcript's /goal (#1252), read by mod-kit's own reader, whose perl read this world answers.
       if (a[0] === 'goal' && o.goalReaderFails) return fail(1, 'mod-kit is not loaded')
       if (a[0] === 'goal') {
         const sh = async (argv: string[]) => ((await answer($, { ...e, argv })) as { value: { exitCode: number; stdout: string; stderr: string } }).value

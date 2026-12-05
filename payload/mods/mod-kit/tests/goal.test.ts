@@ -92,7 +92,7 @@ describe('the goal a session has set, read from its transcript file', () => {
     expect(argv.slice(4)).toEqual(['--', GOAL_MARK, T])
     expect(argv[3]).toContain('sysseek')
   })
-  test('#4381 each read is bounded at 20 seconds, four times the 5 that cut it off on a busy Mac', async () => {
+  test('#4381 each read is bounded at 20 seconds', async () => {
     const { asked, run } = runs({ exitCode: 0, stdout: `${END}\n`, stderr: '' })
     await goalAt(T, run)
     expect(GOAL_TIMEOUT_MS).toBe(20_000)
