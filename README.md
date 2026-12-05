@@ -14116,19 +14116,22 @@ pin (#1245).
 </td><td>
 
 `/handoff`, run only by Dan, asks Claude to write the next session's opening prompt and save it with
-the mod's `save` tool, which refuses unless `/handoff` ran in that session. One per repository, kept
-in `~/.claude/state/handoff/<repository>/` on this Mac (never synced), keyed on the repository's
-main working tree so every worktree of it shares one; a new one archives the one it replaces. At the
-next interactive session start in that repository, the band shows `Handoff saved 3h ago: <title>`
-with Use and Dismiss, after re-reading from GitHub every issue, PR and milestone it names: each one
-closed, merged or changed since gets a grey line of its own (`changed since: #615 closed`), and one
-GitHub cannot be asked about says so. Use submits it as Dan's prompt; Use or Dismiss moves it into
-`archive/` in one step, so two sessions cannot both take it, and nothing is ever deleted. The save
-asks mod-kit's screen first, so a handoff carrying a secret is never written.
+the mod's `save` tool, which refuses unless `/handoff` ran in that session. Filed under the GitHub
+repository of the saving session, or the one the save names in `repository` when that session is in
+none, in `~/.claude/state/handoff/github/<owner>/<name>/` on this Mac (never synced), one file per
+saving session, so a save replaces only that session's earlier handoff and never another line of
+work's. At the next new interactive session start in that repository (never a compaction, a resume
+or a reload), the band shows the newest one, `Handoff saved 3h ago: <title>`, with Use and Dismiss,
+after re-reading from GitHub every issue, PR and milestone it names: each one closed, merged or
+changed since gets a grey line of its own (`changed since: #615 closed`), and one GitHub cannot be
+asked about says so. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
+or Dismiss moves it into `archive/` in one step, so two sessions cannot both take it, and nothing is
+ever deleted. The save asks mod-kit's screen first, so a handoff carrying a secret is never written.
+One saved before #4330, in `~/.claude/state/handoff/<folder>/current.json`, is still offered there.
 
 </td><td>
 
-#613, #707
+#613, #707, #4319, #4330
 
 </td></tr>
 <tr><td>

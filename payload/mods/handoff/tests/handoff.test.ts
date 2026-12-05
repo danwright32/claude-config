@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { ageOf, bandLines, changesOf, keyOf, namesIn, readingOf } from '../hooks/handoff.ts'
+import { ageOf, bandLines, changesOf, keyOf, namesIn, readingOf, slashOf } from '../hooks/handoff.ts'
 import type { Reading } from '../hooks/handoff.ts'
 
 const MIN = 60_000
@@ -87,5 +87,15 @@ describe('bandLines', () => {
       [{ text: 'changed since: #615 closed', dim: true, indent: 3 }],
       [{ button: 'use', label: 'Use' }, { text: '  ' }, { button: 'dismiss', label: 'Dismiss' }],
     ])
+  })
+})
+
+describe('slashOf', () => {
+  test('a prompt starting with a slash is that command and the rest, newlines kept', () => {
+    expect(slashOf('/orchestrate Continue milestone 30.\nRead #615.')).toEqual({ command: 'orchestrate', args: 'Continue milestone 30.\nRead #615.' })
+    expect(slashOf('  /compact  ')).toEqual({ command: 'compact', args: '' })
+  })
+  test('a prompt starting with words is none', () => {
+    expect(slashOf('Continue /orchestrate later')).toBeNull()
   })
 })
