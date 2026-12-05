@@ -2757,6 +2757,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A maintenance command lacking privilege (ANALYZE) warns and carries on, so prove its effect by reading it back under the role that runs it.
 - **L797. A test runner told to reuse a server already listening on a fixed port tests whatever build that server is serving, so wherever checkouts run in parallel give each its own port and refuse a server that is not serving this checkout's build, or a run passes or fails for code it never built.** (project-enrollment-tracker#1844, 2026-10-21)
   SHORT: A test runner reusing a server on a fixed port tests whatever build it serves; with parallel checkouts give each its own port.
+- **L888. A function that looks back over past days must be handed data loaded for that whole span, because a loader shared with callers that only look forward drops the past, and a missing past exception then reads as an ordinary day.** (slate#5691, 2026-12-05)
+  NO CHECK: whether data covers the span a caller reads is a property of each call, so no general scan can see it; Slate#5691 adds its own test
+  SHORT: A lookback must get data loaded for its whole span: a loader shared with forward-only callers drops the past, so a missing exception reads as normal.
 
 ## Data safety
 
