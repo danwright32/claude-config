@@ -282,7 +282,7 @@ for g in GATES:
         if g.key == "records" and in_word:
             refused(g, "(as before) its command behind %s is refused for the name inside a $( ) word" % shape, command, INSIDE)
         elif (g.key, mark) in ALREADY:
-            refused(g, "(as before) its command behind %s is refused in the words pinned for that gate and shape" % shape, command, ALREADY[(g.key, mark)])
+            refused(g, "its command behind %s is refused in the words pinned for that gate and shape" % shape, command, ALREADY[(g.key, mark)])
         else:
             refused(g, "its command behind %s is refused as a command it could not check, in the words for that mark" % shape,
                     command, unchecked(g, mark), tuple(SAYS[m] for m in SAYS if m != mark))
@@ -295,7 +295,7 @@ for g in GATES:
             refused(g, "(as before) a command it has nothing against behind %s is refused for the name inside a $( ) word" % shape,
                     command, INSIDE)
         elif (g.key, mark) in ALREADY:
-            refused(g, "(as before) a command it has nothing against behind %s is refused in the words pinned for that gate and shape" % shape,
+            refused(g, "a command it has nothing against behind %s is refused in the words pinned for that gate and shape" % shape,
                     command, ALREADY[(g.key, mark)])
         else:
             refused(g, "(the cost) a command it has nothing against behind %s is refused, since the heredoc could not be read" % shape,
