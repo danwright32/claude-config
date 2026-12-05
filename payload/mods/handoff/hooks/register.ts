@@ -338,12 +338,13 @@ const offer = async ($: EngineInterface) => {
   if (!saved.length) return
   const offered: HandoffOffered[] = saved.map((s, i) => ({ n: i + 1, file: s.slot.file, savedAt: s.rec.savedAt }))
   // This session hid some before only when its start has since been forgotten: each takes the
-  // number its handoff has now, and one whose handoff is no longer saved is forgotten.
+  // number its handoff has now, and one whose handoff is no longer saved is forgotten. One whose
+  // file could not be read just now is not in the list and stays hidden: it is not known to be gone.
   const session = await $.session.id()
   for (const h of await hiddenIn($)) {
     const now = offered.find(o => isSame(o, h))
-    if (!now) await $.store.delete(hiddenKey(session, h.file))
-    else if (now.n !== h.n) await $.store.set(hiddenKey(session, h.file), { ...h, n: now.n } satisfies Hidden)
+    if (now && now.n !== h.n) await $.store.set(hiddenKey(session, h.file), { ...h, n: now.n } satisfies Hidden)
+    else if (!now && !(await isSaved($, h))) await $.store.delete(hiddenKey(session, h.file))
   }
   await $.state.set(offeredRef, offered)
   await $.state.set(shownRef, null)

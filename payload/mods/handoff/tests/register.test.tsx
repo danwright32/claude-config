@@ -555,11 +555,50 @@ for (const [count, more] of [[1, 0], [3, 0], [4, 1], [12, 9]] as const) {
     ])
     expect(rows(band)).toBe(Math.min(count, 3) + (more ? 1 : 0))
     expect(rows(band)).toBeLessThanOrEqual(4)
-    // Reading only the handoffs it draws: one saved 12 deep costs GitHub nothing until it is drawn.
-    expect(w.ghCalls).toEqual([])
     await ui.unmount()
   })
 }
+
+test('GitHub is asked only about the handoffs the band draws, and about one waiting behind the three when it moves up', withKit, async ($, on) => {
+  // Five lines of work, each naming an issue of its own; the fourth's has closed since it was saved.
+  const files = Object.fromEntries(
+    Array.from({ length: 5 }, (_, i) => [
+      lineOf(`s${i + 1}`),
+      line(`s${i + 1}`, { savedAt: T0 - (i + 1) * HOUR, title: `Line of work ${i + 1}`, prompt: `Pick up #70${i + 1}.`, baseline: [{ kind: 'issue', number: 701 + i, state: 'open', updatedAt: 'a' }] }),
+    ]),
+  )
+  const gh = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`repos/x/repo/issues/70${i + 1}`, i === 3 ? issue('closed', 'b') : issue('open', 'a')]))
+  const w = world(on, { files, gh })
+  await start($, w.clock)
+  const ui = await mount($)
+  const asked = (numbers: number[]) => numbers.map(n => `repos/x/repo/issues/${n}`)
+  expect([...w.ghCalls].sort()).toEqual(asked([701, 702, 703]))
+  await ui.press({ key: 'handoff:hide:1' })
+  await w.clock.settle()
+  expect([...w.ghCalls].sort()).toEqual(asked([701, 702, 703, 704]))
+  expect((await lines(ui)).slice(-4)).toEqual(['Handoff saved 4h ago: Line of work 4', '   changed since: #704 closed', BUTTONS, '+1 more: type /handoff list to see all'])
+  await ui.unmount()
+})
+
+// A read fault at the moment handoffs are offered again leaves the file out of the list, which is
+// not the handoff being gone: what the session hid of it is kept.
+test('a hidden handoff whose file cannot be read when handoffs are offered again stays hidden once it reads', withKit, async ($, on) => {
+  const w = world(on, { files: many(2) })
+  await start($, w.clock)
+  const ui = await mount($)
+  await ui.press({ key: 'handoff:hide:2' })
+  await w.clock.settle()
+  const whole = w.files[lineOf('s2')] as string
+  w.files[lineOf('s2')] = '{"v":2,'
+  delete w.stored['started:sess-a']
+  await start($, w.clock)
+  expect(HIDDEN_S2 in w.stored).toBe(true)
+  w.files[lineOf('s2')] = whole
+  delete w.stored['started:sess-a']
+  await start($, w.clock)
+  expect(await lines(ui)).toEqual(['Handoff saved 1h ago: Line of work 1', BUTTONS])
+  await ui.unmount()
+})
 
 test('Hide takes a handoff off this session band only: it stays saved, a compaction keeps it hidden, and another session is still offered it', withKit, async ($, on) => {
   const w = world(on, { files: many(2) })
