@@ -11,10 +11,11 @@
 # count of each mod's tool hooks is held to the one `claude plugin validate` gives, since the engine
 # lists hooks by what it loads and this tool by what it can read (L96).
 #
-# The same for a hook at a turn's end, a subagent's end, a permission prompt or a refused permission
-# that can refuse (sections 2b, 2c and 7b): each way it can be without a catch of the mod's own or
-# the declared pass fails, the list of hooks owed one can only shrink, and the real job watcher and
-# is it live each fail with theirs taken off.
+# The same for a hook before a tool call, at a submitted message, a turn's end, a subagent's end, a
+# permission prompt or a refused permission that can refuse (sections 2b, 2c, 7b and 7c): each way
+# it can be without a catch of the mod's own or the declared pass fails, the list of hooks owed one
+# can only shrink, the real job watcher and is it live each fail with theirs taken off, and the real
+# auto session name fails with its message hook made to block.
 #
 # No case writes anywhere but its own scratch folder.
 set -u
@@ -224,12 +225,13 @@ has "22 mods checked in $BAD, 22 tool.call and tool.check hooks read, 22 not end
   && check "and the count says how many hooks do not end in a shared catch" ok || check "and the count says how many hooks do not end in a shared catch" "$(printf '%s\n' "$out" | tail -n 1)"
 named mod-kit | grep -q . && check "the mod-kit fixture, which registers no tool hook, is not named" "$(named mod-kit)" || check "the mod-kit fixture, which registers no tool hook, is not named" ok
 
-# 2b. Hooks on an event that is not a tool call (#3655): a turn's end, a subagent's end, a
-#     permission prompt, a refused permission. Cut with no catch, such a hook is skipped and what
+# 2b. Hooks on an event that is not a tool call (#3655, #4043): the classic check before a tool
+#     call, a submitted message, a turn's end, a subagent's end, a permission prompt, a refused
+#     permission. Cut with no catch, such a hook is skipped and what
 #     it would have refused goes on unsaid. One that can refuse ends in a catch of the mod's own
 #     through neverThrows, or in the declared pass; one that only watches is not asked.
 [ -f "$PASS" ] && check "mod-kit's hooks/cutpass.ts is where the fixtures copy it from" ok || check "mod-kit's hooks/cutpass.ts is where the fixtures copy it from" "no $PASS"
-other(){ printf '%s\n' "$out" | grep -F "hooks that can refuse at a turn's end, a subagent's end, a permission prompt or a refused permission"; }
+other(){ printf '%s\n' "$out" | grep -F "hooks that can refuse before a tool call, at a submitted message, a turn's end, a subagent's end, a permission prompt or a refused permission"; }
 ELSE="$TMP/else"; mkkit "$ELSE"
 mkmod "$ELSE" stop-no-catch <<'TS'
 export const register = on => {
@@ -254,6 +256,24 @@ export const register = on => {
   on('classic.PermissionDenied', async ($, e, next) => {
     const { retry: _retry, ...rest } = await next(e)
     return rest
+  })
+}
+TS
+mkmod "$ELSE" pretool-no-catch <<'TS'
+export const register = on => { on('classic.PreToolUse', async ($, e, next) => (e.input.bad ? { deny: 'no' } : next(e))) }
+TS
+mkmod "$ELSE" pretool-asks-no-catch <<'TS'
+export const register = on => { on('classic.PreToolUse', async ($, e, next) => (e.input.odd ? { ask: 'are you sure' } : next(e))) }
+TS
+mkmod "$ELSE" pretool-watcher-denies <<'TS'
+import { watchesOnly } from './mod-kit/hold.ts'
+export const register = on => { on('classic.PreToolUse', async ($, e, next) => ({ deny: 'no' })).catch(watchesOnly) }
+TS
+mkmod "$ELSE" submit-no-catch <<'TS'
+export const register = on => {
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    const r = await next(e)
+    return e.prompt.includes('secret') ? { ...r, block: 'that message holds a secret' } : r
   })
 }
 TS
@@ -291,6 +311,10 @@ fails_with stop-no-catch "/hooks/register.ts:3: the classic.SubagentStop hook ca
 fails_with turn-no-catch "/hooks/register.ts:2: the classic.Stop hook can refuse and has no catch" "a turn end hook that blocks and has no catch fails, with no entry on the owed list to excuse it"
 fails_with prompt-no-catch "the classic.PermissionRequest hook can refuse and has no catch" "a permission prompt hook that decides and has no catch fails"
 fails_with denied-no-catch "the classic.PermissionDenied hook can refuse and has no catch" "a refused permission hook that takes a retry off and has no catch fails"
+fails_with pretool-no-catch "/hooks/register.ts:1: the classic.PreToolUse hook can refuse and has no catch" "a classic PreToolUse hook that denies and has no catch fails, named with its file and line"
+fails_with pretool-asks-no-catch "the classic.PreToolUse hook can refuse and has no catch" "a classic PreToolUse hook that asks and has no catch fails"
+fails_with pretool-watcher-denies "is declared watchesOnly and its own lines can refuse" "a classic PreToolUse hook declared a watcher that denies fails"
+fails_with submit-no-catch "/hooks/register.ts:2: the classic.UserPromptSubmit hook can refuse and has no catch" "a classic UserPromptSubmit hook that blocks a message and has no catch fails"
 fails_with plain-catch "keeps a catch of its own that does not answer through neverThrows" "a hand written catch that is not through neverThrows fails"
 fails_with watcher-blocks "is declared watchesOnly and its own lines can refuse" "a blocking hook declared a watcher fails"
 fails_with pass-no-why "is declared to pass when cut and gives no reason" "a declared pass with no reason fails"
@@ -315,13 +339,17 @@ export const register = on => {
     .catch(async ($, e, next) => neverThrows(() => undefined, () => undefined, undefined))
   on('classic.PermissionDenied', async ($, e, next) => next(e))
   on('classic.Stop', async ($, e, next) => next(e)).catch(watchesOnly)
-  on('classic.StopFailure', async ($, e, next) => ({ block: 'not one of the four events' }))
+  on('classic.StopFailure', async ($, e, next) => ({ block: 'not one of the events read' }))
+  on('classic.PreToolUse', async ($, e, next) => (e.input.bad ? { deny: 'no' } : next(e))).catch(($, e, next) => next.called ? next(e) : neverThrows(() => ({ deny: 'could not check' }), () => undefined, undefined))
+  on('classic.PreToolUse', async ($, e, next) => ({ ...(await next(e)), additionalContext: ['seen'] }))
+  on('classic.UserPromptSubmit', async ($, e, next) => ({ ...(await next(e)), preventContinuation: true })).catch(() => cutPasses('a message is never held because this check failed'))
+  on('classic.UserPromptSubmit', async ($, e, next) => ({ ...(await next(e)), sessionTitle: 'named' }))
 }
 TS
 run "$ELSEOK"
 [ "$code" -eq 0 ] && check "hooks on the other events ending in a catch through neverThrows or the declared pass pass, and watchers are not asked" ok \
   || check "hooks on the other events ending in a catch through neverThrows or the declared pass pass, and watchers are not asked" "exit $code: $out"
-other | grep -qF "3 hooks that can refuse at a turn's end, a subagent's end, a permission prompt or a refused permission read: 2 ending in a catch of the mod's own, 1 declared to pass when cut, 0 owed a catch, 0 with none of those." \
+other | grep -qF "5 hooks that can refuse before a tool call, at a submitted message, a turn's end, a subagent's end, a permission prompt or a refused permission read: 3 ending in a catch of the mod's own, 2 declared to pass when cut, 0 owed a catch, 0 with none of those." \
   && check "and those hooks are counted by what each ends in" ok || check "and those hooks are counted by what each ends in" "$out"
 
 # 2c. The hooks owed a catch (#3655): four whose files open pull requests were rewriting when the
@@ -511,7 +539,7 @@ if [ -d "$ROOT/payload/mods" ]; then
   #     ends in neither catch, and no more are owed one than the four the list was written with. Then
   #     the job watcher's subagent end hook with its catch taken off, and is it live's turn end hook
   #     with its declared pass taken off, each fail.
-  line="$(printf '%s\n' "$real" | grep -F "hooks that can refuse at a turn's end, a subagent's end, a permission prompt or a refused permission read")"
+  line="$(printf '%s\n' "$real" | grep -F "hooks that can refuse before a tool call, at a submitted message, a turn's end, a subagent's end, a permission prompt or a refused permission read")"
   own="$(printf '%s\n' "$line" | sed -n "s/.* read: \([0-9][0-9]*\) ending in a catch of the mod's own, .*/\1/p")"
   declared="$(printf '%s\n' "$line" | sed -n "s/.*, \([0-9][0-9]*\) declared to pass when cut, .*/\1/p")"
   owed="$(printf '%s\n' "$line" | sed -n "s/.*, \([0-9][0-9]*\) owed a catch.*/\1/p")"
@@ -537,6 +565,22 @@ if [ -d "$ROOT/payload/mods" ]; then
   named is-it-live | grep -qF "the classic.Stop hook can refuse and has no catch" \
     && check "and the real is it live with its declared pass taken off fails it" ok \
     || check "and the real is it live with its declared pass taken off fails it" "exit $code: $out"
+
+  # 7c. The real mods' hooks before a tool call and at a submitted message (#4043). Auto session
+  #     name's message hook only names the session, so it needs no catch and the real run above
+  #     passes it; made to block a message in a copy, it must be read and fail, or the reader was
+  #     passing it unread.
+  SUBMIT="$TMP/submit"; mkdir -p "$SUBMIT"
+  cp -R "$ROOT/payload/mods/mod-kit" "$SUBMIT/mod-kit"
+  cp -R "$ROOT/payload/mods/auto-session-name" "$SUBMIT/auto-session-name"
+  sed "s/return { \.\.\.result, sessionTitle: apply }/return { ...result, block: 'held' }/" "$ROOT/payload/mods/auto-session-name/hooks/register.ts" > "$SUBMIT/auto-session-name/hooks/register.ts"
+  grep -qF "return { ...result, block: 'held' }" "$SUBMIT/auto-session-name/hooks/register.ts" \
+    && check "auto session name's message hook was made to block in a copy" ok \
+    || check "auto session name's message hook was made to block in a copy" "the line it names the session on was not found"
+  run "$SUBMIT"
+  [ "$code" -eq 1 ] && named auto-session-name | grep -qF "the classic.UserPromptSubmit hook can refuse and has no catch" \
+    && check "the real auto session name with its message hook made to block fails the run" ok \
+    || check "the real auto session name with its message hook made to block fails the run" "exit $code: $out"
 
   # 8. Where Claude Code is installed, its own list of each mod's tool hooks is held against this
   #    tool's count, and every one of them has a catch by the engine's reading too.

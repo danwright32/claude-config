@@ -44,8 +44,9 @@ As a command:
       `read<TAB>cutCall=N cutCheck=N cutOwn=N watchesOnly=N none-of-them=N`, the tool hooks it read by
       the catch each ends in. Given mod-kit's hold.ts, the copy a catch imports from must match it
       byte for byte. Exit 1 when any hook is named. tools/check-mod-guard-catch.sh is its caller.
-      A hook at a turn's end, a subagent's end, a permission prompt or a refused permission whose
-      own lines can refuse is named the same way when it ends in neither a catch through
+      A hook before a tool call (classic.PreToolUse), at a submitted message, a turn's end, a
+      subagent's end, a permission prompt or a refused permission whose own lines can refuse is
+      named the same way when it ends in neither a catch through
       neverThrows nor the declared pass of mod-kit's hooks/cutpass.ts. One the owed list
       (CATCH_OWED) excuses is printed as `owed<TAB><event><TAB><issue>`, a fault of that list as
       `list<TAB><why>`, and before the last line always
@@ -913,18 +914,22 @@ REFUSES = re.compile(r"\bdeny\s*:|\bdecision\s*:|\{\s*(?:deny|decision)\s*[,}]")
 # The name as the kit file exports it: `x as cutCall` brings something else in under the kit's name.
 KIT_NAME_IMPORT = r"import\s*\{(?:[^}]*,)?\s*%s\s*(?:,[^}]*)?\}\s*from\s*['\"]\./mod-kit/%s(?:\.ts)?['\"]"
 
-# A hook on an event that is not a tool call can refuse too (#3655): a turn's end and a subagent's
-# end (a block), a permission prompt (a decision), a refused permission (its retry). Cut or thrown
-# with no catch it is skipped, and what it would have refused goes on with nothing said. So one
-# whose own lines can refuse ends in a catch of the mod's own answered through neverThrows, or in
+# A hook on an event that is not a tool call can refuse too (#3655, #4043): the classic check before
+# a tool call (a deny or an ask), a submitted message (a block), a turn's end and a subagent's end
+# (a block), a permission prompt (a decision), a refused permission (its retry). Cut or thrown with
+# no catch it is skipped, and what it would have refused goes on with nothing said. So one whose
+# own lines can refuse ends in a catch of the mod's own answered through neverThrows, or in
 # cutPasses, the declared pass of mod-kit's hooks/cutpass.ts. One whose lines never refuse needs no
 # catch; a catch it keeps all the same must still be one of those two or watchesOnly.
 # What OTHER_REFUSES cannot see: a refusal made in a function the hook calls, one under a computed
 # key ({ ['block']: ... }), and one assigned to a property (r.block = ...). Each reads as a hook
 # that never refuses.
-OTHER_EVENTS = ("classic.Stop", "classic.SubagentStop", "classic.PermissionRequest", "classic.PermissionDenied")
+OTHER_EVENTS = ("classic.PreToolUse", "classic.UserPromptSubmit", "classic.Stop", "classic.SubagentStop", "classic.PermissionRequest", "classic.PermissionDenied")
 _REFUSING_KEY = r"(?:block|decision|retry|preventContinuation)"
 OTHER_REFUSES = re.compile(r"\b%s\s*:|[{,]\s*%s\s*[,}]" % (_REFUSING_KEY, _REFUSING_KEY))
+# classic.PreToolUse answers in the tool.call shape, so a deny or an ask refuses there too.
+_PRE_TOOL_KEY = r"(?:block|decision|retry|preventContinuation|deny|ask)"
+PRE_TOOL_REFUSES = re.compile(r"\b%s\s*:|[{,]\s*%s\s*[,}]" % (_PRE_TOOL_KEY, _PRE_TOOL_KEY))
 CATCH_OWN = re.compile(r"\s*(?:async\s+)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*(?:next\s*\.\s*called\s*\?\s*next\s*\(\s*e\s*\)\s*:\s*)?neverThrows\s*\(")
 CATCH_PASS = re.compile(r"\s*\(\s*\)\s*=>\s*cutPasses\s*(\()")
 # The hooks owed such a catch: (mod, event, issue). Each excuses ONE hook of that mod on that event
@@ -977,14 +982,14 @@ def _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold):
         span = function_code(code, handler.group(1), raw_kinds)
         if span is None:
             return None, f"the {event} hook's function could not be found to read, so whether it can refuse is not known"
-    refuses = bool(OTHER_REFUSES.search(span))
+    refuses = bool((PRE_TOOL_REFUSES if event == "classic.PreToolUse" else OTHER_REFUSES).search(span))
     caught = CATCH_OPEN.match(code, end)
     if not caught:
         return ("bare" if refuses else "watch"), None
     passed = CATCH_PASS.match(code, caught.end())
     if CATCH_WATCH.match(code, caught.end()):
         if refuses:
-            return None, f"the {event} hook is declared watchesOnly and its own lines can refuse (a block, a decision, a retry): end it in a catch of its own answered through neverThrows, or in .catch(() => cutPasses('why'))"
+            return None, f"the {event} hook is declared watchesOnly and its own lines can refuse (a block, a decision, a retry, a deny or an ask): end it in a catch of its own answered through neverThrows, or in .catch(() => cutPasses('why'))"
         name, kit_file, kind = "watchesOnly", "hold", "watch"
     elif CATCH_OWN.match(code, caught.end()):
         name, kit_file, kind = "neverThrows", "hold", "own"

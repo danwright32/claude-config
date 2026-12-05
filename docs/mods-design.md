@@ -226,9 +226,10 @@ and settles its own surfaces in rounds of its own before it is built.
      run unjudged, a refusing catch at a stop can turn one slow hook into a loop of blocked stops,
      and one at a permission prompt would refuse a prompt Dan would have answered, so each is a
      decision of its own (#3655). `tools/check-mod-guard-catch.sh` holds them: a hook at
-     `classic.Stop`, `classic.SubagentStop`, `classic.PermissionRequest` or
-     `classic.PermissionDenied` whose own lines can refuse (a block, a decision, a retry, as a
-     key) must end in a catch of the mod's own answered through `neverThrows`, or in the declared
+     `classic.PreToolUse`, `classic.UserPromptSubmit`, `classic.Stop`, `classic.SubagentStop`,
+     `classic.PermissionRequest` or `classic.PermissionDenied` whose own lines can refuse (a
+     block, a decision, a retry, as a key, and at `classic.PreToolUse` a deny or an ask, #4043)
+     must end in a catch of the mod's own answered through `neverThrows`, or in the declared
      pass, and fails with neither. A hook there that only watches needs no catch and passes with
      none; a catch it keeps all the same must still be one of those two or `watchesOnly`. Some
      hooks are still owed a catch, because pull requests open when the rule was written were
@@ -268,8 +269,12 @@ and settles its own surfaces in rounds of its own before it is built.
      hook failed is replayed, never refused. Each such block costs the subagent one more model
      turn. That notice carries the watcher's wake mark, as its notice of a background agent gone
      quiet does: the main conversation reads it with its next tool result, and where it is idle
-     the notice starts a turn of its own, since the agent is gone with nobody having checked what
-     it left and a next tool call may never come.
+     the watcher submits it as a prompt (`wakeIfIdle`, at a turn's end or the watcher's next
+     look), since the agent is gone with nobody having checked what it left and a next tool call
+     may never come. **A session that makes no further tool call may still never see it**: in the
+     live runs below, 2 of 3 sessions ended with the notice still queued and unread, and the 1 that
+     read it did so on a tool call made afterwards (#4043). A session that ends before it is idle
+     and woken never reads it, and whether the wake reached any of those runs was not measured.
      **A cut hook's own lines run on, and they must not undo its catch.** Claude Code does not
      stop a hook it cuts, so the lines of the hook at a subagent's end still reach their end,
      after the catch has answered. With a flag for a mark they took the catch's mark off again
