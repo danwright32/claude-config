@@ -2488,8 +2488,16 @@ test("a shell write, a folder removal, a branch switch and a command that cannot
   for (const [i, command] of ['echo x >> notes.txt', 'rm -r src', 'git checkout main', 'eval "$BUILD_STEP"'].entries()) expect(refusal(await $.tool.call(bash(command, `own${i}`)))).toBe('ran')
   expect(w.prompts.length).toBe(0)
   expect(w.sent).toEqual([])
-  // The reader table answered every request these commands made.
-  expect(w.edits.length).toBeGreaterThanOrEqual(0)
+  // What the two writes changed is noted as this session's own, as for any call that ran.
+  expect(w.edits).toEqual(['/repo/notes.txt', '/repo/src'])
+})
+
+test("what a call wrote is checked against this session's own root where only Claude Code names the session (#4383)", withDeps, async ($, on) => {
+  // The session's folder is /repo, which git gives as the root when no record is found; its own
+  // record says /elsewhere, and no .git on the disk makes a checkout of either.
+  const w = world($, on, { selfId: null, self: { cwd: '/elsewhere', repoRoot: '/elsewhere' }, gits: {} })
+  await $.tool.call(edit('/elsewhere/a.ts'))
+  expect(w.edits).toEqual(['/elsewhere/a.ts'])
 })
 
 test("a record under the id Claude Code gives is this session's own where the registry names this session by another id, and so is the one under the registry's (#4383)", withDeps, async ($, on) => {

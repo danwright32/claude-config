@@ -229,10 +229,13 @@ const writtenFiles = async ($: EngineInterface, read: Reading): Promise<ShellWri
 }
 
 // The session's own root (#674): its repository, or its own folder when it works outside one. This
-// session's record says; before the registry has written one, git is asked, then the folder.
-const recordRoot = async ($: EngineInterface, list: { open: Rec[]; selfId: string | null }): Promise<string> => {
-  const me = list.open.find(r => r.sessionId === list.selfId)
-  if (me) return me.repoRoot ?? me.cwd
+// session's record says, the one under the registry's id for it before one under Claude Code's
+// (sessionsNow orders `mine` so); before the registry has written one, git is asked, then the folder.
+const recordRoot = async ($: EngineInterface, list: { open: Rec[]; mine: readonly string[] }): Promise<string> => {
+  for (const id of list.mine) {
+    const me = list.open.find(r => r.sessionId === id)
+    if (me) return me.repoRoot ?? me.cwd
+  }
   const cwd = await $.session.cwd()
   return (await run($, ['git', '-C', cwd, 'rev-parse', '--show-toplevel']))?.trim() || cwd
 }
@@ -248,7 +251,7 @@ const recordRoot = async ($: EngineInterface, list: { open: Rec[]; selfId: strin
 // recorded: noting it costs at most a judgment that comes back Proceed, where leaving it out would
 // hide a real clash from the other session (mod-kit refuses rather than guessing, lessons review of
 // #731; this guard had taken a failed look for no checkout).
-const recorder = async ($: EngineInterface, list: { open: Rec[]; selfId: string | null }) => {
+const recorder = async ($: EngineInterface, list: { open: Rec[]; mine: readonly string[] }) => {
   const root = await recordRoot($, list)
   const tmpdir = await $.env.get('TMPDIR').catch(() => undefined)
   const inCheckout = (path: string): Promise<boolean> =>
@@ -267,7 +270,7 @@ const unreadableRefusal =($: EngineInterface, toolUseId: string, names: string[]
 // (an Edit that failed wrote nothing); a shell command that failed may have written first. `absent`
 // are the paths among them that are only a word a run was handed and were not on the disk when the
 // call was judged (#3606): each is noted only if it is there once the call has run.
-type ToNote = { list: { open: Rec[]; selfId: string | null }; paths: string[]; strict: boolean; absent: string[] }
+type ToNote = { list: { open: Rec[]; mine: readonly string[] }; paths: string[]; strict: boolean; absent: string[] }
 
 // #3606: whether nothing stands at the path, which only one answer of the disk says: Claude Code's
 // stat rejecting with ENOENT. A link that leads nowhere is answered as a link, and a path in a
