@@ -47,16 +47,31 @@ payload=$(cat)
 
 # It runs before EVERY Bash command (claude-config#1181): it used to be registered behind an `if` of
 # `Bash(gh pr merge*)`, so Claude Code never ran it for a merge through the GitHub API whatever the
-# recogniser said. So the commonest case leaves here, before anything is loaded, by the words every
-# merge route names (mt__might_merge in lib/merge-target.sh), as pr-review-gate.sh always has.
-case "$payload" in *merge*|*Merge*|*enqueuePullRequest*) ;; *) exit 0 ;; esac
+# recogniser said. So the commonest case leaves here, before anything is loaded: a payload in which
+# the first filter finds no route to a merge (lib/merge-first-words.sh, the one filter every merge
+# gate asks, says which payloads it sends on, claude-config#3772).
+# shellcheck source=lib/merge-first-words.sh
+{ . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {
+  # Without the filter nothing says which commands the reader is worth loading for. A payload
+  # naming a merge is refused, naming the file; every other payload goes on to the reader, and
+  # leaves here only where the filter itself would have had it leave, with python3 or jq missing.
+  case "$payload" in
+    *ALLOW_RED_MERGE=1*) ;;
+    *merge*|*Merge*|*enqueuePullRequest*)
+      echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-first-words.sh, or lib/script-run-words.sh beneath it, which says whether a command could merge a pull request at all, so this gate is not whole and whether this pull request's checks are green was not checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
+      exit 2 ;;
+  esac
+  mfw_may_merge() { command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; }
+}
+mfw_may_merge "$payload" || exit 0
 
 # shellcheck source=lib/merge-target.sh
 { . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_runs_merge >/dev/null; } || {
   # A library this gate cannot load is not a merge with nothing to check (claude-config#1900,
-  # L10). Past the words above this may be a merge, so it is refused, naming the file.
+  # L10). The first filter sent this payload on, so it may be a merge by any route (a merge's
+  # words, a push, graphql, a script file it may run), and it is refused, naming the file.
   case "$payload" in *ALLOW_RED_MERGE=1*) exit 0 ;; esac
-  echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-target.sh, or lib/push-scope.sh beneath it, which reads whether this command merges a pull request and which one, so whether this pull request's checks are green could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
+  echo "Refusing to merge: block-red-merge.sh could not load $HOOK_DIR/lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether this command merges a pull request and which one, so whether this pull request's checks are green could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_RED_MERGE=1 <the same command>." >&2
   exit 2
 }
 
@@ -98,12 +113,12 @@ fi
 # through (claude-config#1944). A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed=$(ps_parse_payload "$payload" raw) \
-  || ps_unparsed_refuse "$payload" block-red-merge.sh ALLOW_RED_MERGE "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
+  || mt_unparsed_refuse "$payload" block-red-merge.sh ALLOW_RED_MERGE "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 
 # Not a merge: stay out of the way.
-mt_is_pr_merge "$command" || exit 0
+mt_is_pr_merge "$command" "$cwd" || exit 0
 
 deny() {
   jq -nc --arg reason "$1" '{

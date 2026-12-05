@@ -34,8 +34,6 @@ HOOKS = os.path.dirname(os.path.abspath(__file__))
 
 # zsh builtins that shadow a program a command means to run, and that program's full path.
 SHADOWED = {"log": "/usr/bin/log"}
-# Precommand modifiers zsh still resolves the next word through as a builtin (measured).
-STILL_BUILTIN = {"builtin", "noglob", "nocorrect", "-", "exec", "time"}
 
 # Lowercase arrays zsh ties to an uppercase twin (claude-config#2347): assigning path replaces PATH,
 # so every later command in the call fails with "command not found". bash ties none of them.
@@ -65,6 +63,11 @@ try:
 except Exception:
     say(os.path.join(HOOKS, "lib", "shell-words.py") + ", the reader of the command, could not be loaded"
         " (reinstall the hooks with claude-sync pull)", 4)
+
+# The words zsh still resolves the next word through as a builtin (measured): its precommand
+# modifiers, from the reader's one list of them, less `command`, behind which the program runs,
+# and the reserved word time.
+STILL_BUILTIN = (set(sw.ZSH_MODIFIERS) - {"command"}) | {"time"}
 
 
 def _past_redirections(words):

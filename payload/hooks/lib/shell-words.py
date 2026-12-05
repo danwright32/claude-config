@@ -26,7 +26,18 @@ hook that slow is killed and the command goes unscreened.
       sourced, which hands no string (claude-config#1623); else empty>" 0x1e, the commands a wrapper runs being records of their own right
       after it (claude-config#1478). Exit 3 as commands; see read(), command_rest(), gh_path(),
       git_path(), rtk_field() and wrapped().
-  shell-words.py flatten    stdin: a hook payload, the JSON Claude Code sends
+  shell-words.py read-each <how many>   stdin: that many whole commands, each ended by 0x1e
+      each command's read reading, in one python start. Printed first, ended by 0x1e, is one word
+      for each command, a space between: x where its reading raised, else "<exit code>:<pieces>",
+      the code the read mode would exit with for it and how many 0x1e its reading holds; the
+      readings follow in order, each as read prints it. Exit 64 when how many is not a number,
+      and 65, printing nothing, when the commands are not as many as said (one holds a 0x1e).
+  shell-words.py bare-each <how many>   stdin: that many commands, each ended by 0x1e
+      each command as the bare mode gives it, in one python start. Printed first, ended by 0x1e,
+      is one word for each command, a space between: b, or x where baring it raised; the bared
+      commands follow in order, each ended by 0x1e, the line breaks at its end left off. Exits
+      64 and 65 as read-each.
+  shell-words.py flatten   stdin: a hook payload, the JSON Claude Code sends
       its command as lib/push-scope.sh's segmented mode hands it to a hook: each backslash and line
       break the shell removes taken out, then each line break left written as "; ", then 0x1f and
       the payload's cwd. Exit 4, printing nothing, when the command holds no backslash and line
@@ -282,6 +293,61 @@ def split(s, limit=None):
 # of a word; inside quotes each is text. One read where the shell runs none (an escaped <, a test's
 # comparison) only gives a command more than are there, the direction a gate needs.
 RESERVED = {"!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"}
+# coproc starts the command after it beside the shell, in a shell of its own. A caller that asks
+# has it passed over to reach that command's name, as the words above are: the merge gates' reader
+# (lib/merge-target.sh), to which `coproc gh pr merge 7` was a command named coproc
+# (claude-config#3772). Every other caller reads coproc as the command's name: the Slack drafts
+# gate refuses it as a program it does not know, and passing it over there would change what that
+# gate decides. A cd behind coproc moves no later command either way.
+# A caller asks in its own call, never through the environment: with --coproc=past as the first
+# argument when this file is run (--coproc=name says the other reading out loud; either is taken
+# off the arguments here), or by setting COPROC_PAST = True on the module before its code runs
+# when it is loaded. A variable would reach every program that loads this file from whatever a
+# session's environment held, and a cached judgement is keyed on none it does not know.
+# bash reads one word between coproc and a compound command as the coprocess's name
+# (`coproc P { git push; }`), so that word is passed over too: the text from the name up to what
+# opens the compound. Before a simple command the word is the command's own name.
+STAYS_IN_SHELL = frozenset(RESERVED)
+_COPROC_ASKED = ""
+if __name__ == "__main__" and sys.argv[1:2] in (["--coproc=past"], ["--coproc=name"]):
+    _COPROC_ASKED = sys.argv.pop(1)
+if _COPROC_ASKED == "--coproc=past" or globals().get("COPROC_PAST") is True:
+    RESERVED.add("coproc")
+# zsh's precommand modifiers (zshmisc, "Precommand Modifiers"). Each runs the command after it,
+# and a session's commands run in zsh, so a reading that stops at one of these words takes the
+# word for the command's name and never sees the command. Every such word belongs in this one
+# tuple: a reading that needs the modifiers takes them from here, so that a word added here is
+# read by all of them at once. A caller that asks for coproc to be passed over has each of them
+# passed over too, with zsh's short forms (ZSH_PAST, claude-config#3772).
+# ZSH_IN_SHELL names the modifiers that leave the command after them running in the shell itself,
+# so a cd behind one moves the commands after it, and a cd behind any other moves none. Its words
+# are written out because the tuple's order means nothing, and each must also be in
+# ZSH_MODIFIERS. A word belongs in it only when zsh, handed `true; WORD cd /usr; pwd`, prints
+# /usr.
+ZSH_MODIFIERS = ("-", "builtin", "nocorrect", "noglob", "command", "exec")
+ZSH_IN_SHELL = frozenset(("-", "builtin", "nocorrect", "noglob"))
+ZSH_PAST = "coproc" in RESERVED
+COPROC_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\s+(?=[{(]|\[\[|(?:if|while|until|for|case|select)(?:\s|$))")
+
+
+COPROC_OPENS = {"{", "[[", "if", "while", "until", "for", "case", "select"}
+
+
+def past_coproc_name(words, opener_next=False):
+    """words without the name bash reads between a coproc and a compound command. A word is that
+    name when it stands straight after coproc and before a word that opens a compound, or, with
+    opener_next, as the last of the words a caller holds from before a compound's parenthesis."""
+    if "coproc" not in RESERVED:
+        return words
+    kept = []
+    for k, w in enumerate(words):
+        named = k and words[k - 1] == "coproc" and w not in RESERVED and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", w)
+        opens = opener_next if k + 1 == len(words) else words[k + 1] in COPROC_OPENS
+        if not (named and opens):
+            kept.append(w)
+    return kept
+
+
 COMMAND_FRAMES = {"top", "sub", "subst", "tick", "proc"}
 # What may stand before the = of zsh's =( ), which is one only at the start of a word.
 PROC_WORD_START = " \t\n;&|("
@@ -314,7 +380,7 @@ def _stops(chars):
 _HOLDS_TEXT = "\\'\"$`"
 FRAME_STOPS = dict(QUOTED_STOPS, ansi=_stops("'\\"), param=_stops("}(" + _HOLDS_TEXT),
                    arith=_stops("()" + _HOLDS_TEXT), paren=_stops("#()" + _HOLDS_TEXT),
-                   **{k: _stops("#<|&;()\n" + _HOLDS_TEXT) for k in COMMAND_FRAMES})
+                   **{k: _stops("#<|&;()\n" + ("{}" if ZSH_PAST else "") + _HOLDS_TEXT) for k in COMMAND_FRAMES})
 # A heredoc's opener up to its end marker word: <<, or <<- which strips leading tabs, and blanks.
 HEREDOC_START = re.compile(r"<<(-?)[ \t]*")
 # What ends the end marker word, as the shell reads a word.
@@ -669,12 +735,14 @@ def cd_target(text):
     (spaced, claude-config#3252).
     """
     text = spaced(join_continuations(text))
+    if ZSH_PAST:
+        text = _zsh_in_shell(text)
     try:
         words = shell_split(text)
     except ValueError:
         words = text.split()
     i, n = 0, len(words)
-    while i < n and (words[i] in RESERVED or ASSIGNMENT.match(words[i])):
+    while i < n and (words[i] in STAYS_IN_SHELL or ASSIGNMENT.match(words[i])):
         i += 1
     if i >= n or words[i] != "cd":
         return None
@@ -1416,6 +1484,34 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                 i = end
                 f["start"] = i
                 continue
+        if ZSH_PAST and c in "{}" and (i == f["start"] or s[i - 1] in " \t\n"):
+            # zsh opens a group at a { behind a short form's head and ends one at the } that
+            # closes it, in the middle of a command (`if [[ -n x ]] { true } else { gh pr merge 7
+            # }`, `{ true } always { git push }`), so each of those braces starts a new command
+            # there. The brace stays that command's first word: a reader that pairs braces counts
+            # it. A { where a command starts or behind a function's header opens a group and is
+            # left alone. A brace that is an argument of a command (`echo { gh pr merge 7 }`)
+            # opens and closes nothing, and is read so only where that is known: with no group
+            # open in this frame and behind a command's own name (_zsh_argument). Inside a group
+            # every brace standing as a word starts a command, since a } glued to the word before
+            # it ends a group in zsh and is not seen here. A { with its command glued to it
+            # (`{ true } always {gh pr merge 7 }`) opens a group where zsh starts a command.
+            before = s[f["start"]:i]
+            alone = i + 1 == n or s[i + 1] in " \t\n;&|)"
+            if c == "{":
+                if FUNC_BODY_OPENS.fullmatch(before) or all(
+                        w in RESERVED for w in past_coproc_name(before.split(), True)):
+                    f["groups"] = f.get("groups", 0) + 1
+                elif (not _zsh_argument(before, f.get("groups", 0)) if alone
+                      else _zsh_starts_command(before)):
+                    f["groups"] = f.get("groups", 0) + 1
+                    cut(f, i, ";")
+                    f["start"] = i
+            elif alone and f.get("groups", 0):
+                f["groups"] -= 1
+                if before.strip():
+                    cut(f, i, ";")
+                    f["start"] = i
         if s.startswith("<<<", i):
             i += 3
             continue
@@ -1544,7 +1640,9 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             # `function f ()` is the header's own.
             body = (not header and FUNC_BODY_OPENS.fullmatch(before)
                     and not (before.rstrip()[-1:] != ")" and EMPTY_PARENS.match(s, i)))
-            if body or (all(w in RESERVED for w in before.split()) and (not header or before.split())):
+            if body or (all(w in RESERVED for w in past_coproc_name(before.split(), True))
+                        and (not header or before.split())) or (
+                            ZSH_PAST and not header and nx != "(" and _zsh_opens_subshell(before)):
                 if nx == "(":
                     frames.append({"k": "arith", "depth": 0, "command": True})
                     i += 2
@@ -1585,6 +1683,7 @@ def command_words(text):
         words = shell_split(text)
     except ValueError:
         words = text.split()
+    words = past_coproc_name(words)
     i = 0
     while i < len(words) and words[i] in RESERVED:
         i += 1
@@ -1826,29 +1925,181 @@ def _command_rest(text, passed, glue_read, headers=True):
     # one standing alone is passed over. The commands reading never leaves one.
     while s.startswith("(") and not s.startswith("(("):
         s = s[1:].lstrip()
-    while True:
-        m = re.match(r"(\S+)(\s+|$)", s)
-        if not m or m.group(1) not in RESERVED:
-            # A function's header stands before its body's first command as a reserved word stands
-            # before a command, and the { after it is one (claude-config#3252).
-            header = FUNC_HEAD.match(s) if headers else None
-            if header:
-                s = s[header.end():]
-                continue
-            break
-        s = s[m.end():]
-        # The shell's own time takes -p, and -- to end it, before the command it times
-        # (claude-config#1478); /usr/bin/time by its path is a runner (RUNNERS).
-        while m.group(1) == "time":
-            m2 = re.match(r"(-p|--)(\s+|$)", s)
-            if not m2:
-                break
-            s = s[m2.end():]
+
+    def past_reserved(s):
+        while True:
+            m = re.match(r"(\S+)(\s+|$)", s)
+            if not m or m.group(1) not in RESERVED:
+                # A function's header stands before its body's first command as a reserved word
+                # stands before a command, and the { after it is one (claude-config#3252).
+                header = FUNC_HEAD.match(s) if headers else None
+                if header:
+                    s = s[header.end():]
+                    continue
+                past = _zsh_head(s) if ZSH_PAST else None
+                if past is not None:
+                    s = past
+                    continue
+                return s
+            s = s[m.end():]
+            if m.group(1) == "coproc":
+                named = COPROC_NAME.match(s)
+                if named and named.group(0).split()[0] not in RESERVED:
+                    s = s[named.end():]
+                    while s.startswith("(") and not s.startswith("(("):
+                        s = s[1:].lstrip()
+            # The shell's own time takes -p, and -- to end it, before the command it times
+            # (claude-config#1478); /usr/bin/time by its path is a runner (RUNNERS).
+            while m.group(1) == "time":
+                m2 = re.match(r"(-p|--)(\s+|$)", s)
+                if not m2:
+                    break
+                s = s[m2.end():]
+
+    s = past_reserved(s)
     # A redirection glued to the name, to a runner or to a word after either is a word of its own
     # from here on (claude-config#3252).
     assigns, rest = past_head(spaced(s) if glue_read else s)
     rest, more = past_runners(rest, passed)
-    return rest, "\n".join(assigns + more)
+    assigns = assigns + more
+    if ZSH_PAST:
+        # Behind a modifier or a short form's head zsh reads a reserved word, another short form
+        # or another modifier (`repeat 1 { gh pr merge 7 }`, `noglob time gh pr merge 7`).
+        for _ in range(8):
+            again = past_reserved(rest)
+            if again == rest:
+                break
+            more, rest = past_head(again)
+            assigns.extend(more)
+            rest, more = past_runners(rest, passed)
+            assigns.extend(more)
+    return rest, "\n".join(assigns)
+
+
+ZSH_LOOP_HEAD = re.compile(r"(?:(?:for|foreach|select)\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)*?[A-Za-z_][A-Za-z0-9_]*\s*(?=\()"
+                           r"|for\s*(?=\(\())")
+ZSH_CASE_PATTERN = re.compile(r"\(?[^\s()]+\)\s+")
+# A function with no name, which zsh runs at once where it is written: `function { cmd }` and
+# `function () { cmd }`, up to the brace that opens its body.
+ZSH_ANONYMOUS = re.compile(r"function\s+(?:\(\s*\)\s*)?(?=\{)")
+
+
+def _zsh_head(s):
+    """s past one of zsh's short forms standing in front of a command, or None when s opens on
+    none or nothing stands behind it: the head of a short loop (`for x (1 2) cmd`, `for ((;;))
+    cmd`, `foreach x (1) cmd`, `select x (1) cmd`), a test in front of the command it guards
+    (`if [[ -n x ]] cmd`, `while (( 1 )) cmd`), a function with no name (ZSH_ANONYMOUS), and a
+    pattern of the case zsh writes with braces (`case x { x) cmd ;; }`, whose `x) cmd` is one
+    command's text). zsh runs the command behind each (measured with zsh 5.9), and read from its
+    first word that command was one named for, [[ or x)."""
+    m = ZSH_LOOP_HEAD.match(s)
+    if m or s.startswith("(("):
+        rest = s[_past(s, m.end() if m else 0):].lstrip()
+        return rest or None
+    if s.startswith("[[") and s[2:3].isspace():
+        rest = join_continuations(s[2:]).lstrip()
+        for _ in range(64):
+            word, after = first_word(rest)
+            if word is None:
+                return None
+            raw = rest[:len(rest) - len(after)].strip()
+            rest = after.lstrip()
+            if raw == "]]":
+                return rest or None
+        return None
+    m = ZSH_ANONYMOUS.match(s) or ZSH_CASE_PATTERN.match(s)
+    if m:
+        return s[m.end():] or None
+    return None
+
+
+# The words zsh reads words behind and then opens a group: the count of repeat, the word of case,
+# the names of a function, the list of a loop, and the } and always of a group just closed.
+ZSH_GROUP_HEADS = frozenset(("repeat", "case", "function", "for", "foreach", "select", "always", "}"))
+# A word no command is named, written where a brace stands to ask command_rest what stands there.
+ZSH_BRACE_STANDS = "zsh_brace_stands_here"
+FUNC_PARENS_LAST = re.compile(r"\(\s*\)\s*\Z")
+
+
+def _zsh_name_before(before):
+    """The name of the command a word written after `before`, a command's text so far, would be
+    handed to, as command_rest reads it with no function's header passed over: "" when the word
+    would itself stand where a command starts, None when the text cannot be read or the word is
+    taken as the value of an option of a runner in front (`xargs -I {} cmd`)."""
+    try:
+        rest = _command_rest(before + ZSH_BRACE_STANDS, None, True, False)[0]
+    except (Unreadable, ValueError):
+        return None
+    name = rest.split(None, 1)[:1]
+    if not name:
+        return None
+    return "" if name[0] == ZSH_BRACE_STANDS else name[0]
+
+
+def _zsh_argument(before, groups):
+    """True when a { standing as a word after `before`, a command's text so far, is known to be a
+    word that command is handed, so it opens no group: no group is open in the frame (`groups` is
+    0), the text opens on a command's own name that zsh reads no group behind (ZSH_GROUP_HEADS),
+    and no function's parentheses stand right before the brace (zsh reads `a b () { cmd }` as two
+    functions). Anything else is read as zsh opening a group there."""
+    if groups or FUNC_PARENS_LAST.search(before):
+        return False
+    words = before.split()
+    while words and (words[0] in RESERVED or words[0] in ZSH_MODIFIERS):
+        words = words[1:]
+    if not words or words[0] in ZSH_GROUP_HEADS:
+        return False
+    name = _zsh_name_before(before)
+    return bool(name) and name not in ZSH_GROUP_HEADS
+
+
+def _zsh_starts_command(before):
+    """True when a word written after `before`, a command's text so far, stands where zsh starts
+    a command: behind nothing but what command_rest passes over, once the } and `always` of a
+    group just closed are taken off the front."""
+    s = before.lstrip()
+    if s.startswith("}"):
+        s = s[1:].lstrip()
+        if s.split(None, 1)[:1] == ["always"]:
+            s = s[len("always"):]
+    return _zsh_name_before(s) == ""
+
+
+def _zsh_opens_subshell(before):
+    """True when a ( written after `before`, a command's text so far, opens a subshell in zsh
+    though words stand in front of it: behind `repeat` and its count and behind a short form's
+    head zsh starts a command, and a group in parentheses is one (`repeat 3 ( cd x && cmd )`,
+    `for x (1) ( cmd )`). Behind a modifier it opens none (`noglob ( cmd )` runs nothing), so no
+    modifier is passed over here, and a ( glued to a word or behind a command's name is that
+    command's."""
+    try:
+        return bool(before.strip()) and _zsh_in_shell(before + ZSH_BRACE_STANDS, ()) == ZSH_BRACE_STANDS
+    except (Unreadable, ValueError):
+        return False
+
+
+def _zsh_in_shell(text, modifiers=ZSH_IN_SHELL):
+    """text past the words and short forms of zsh's that leave the command behind them running in
+    the shell itself (`modifiers`, `repeat N`, a reserved word, a short form's head), so a caller
+    asking whether a command is a cd is asked about `noglob cd x` and `for d (x) cd $d` too."""
+    s = text.lstrip()
+    for _ in range(16):
+        word, after = first_word(s)
+        if word is None:
+            break
+        if word in modifiers or s.split(None, 1)[0] in STAYS_IN_SHELL:
+            s = after.lstrip()
+        elif word == "repeat":
+            past = past_word(after)
+            if past is None:
+                break
+            s = past.lstrip()
+        else:
+            past = _zsh_head(s)
+            if past is None:
+                break
+            s = past
+    return s
 
 
 # A redirection written in front of a command's name (claude-config#2235): its operator, with or
@@ -2152,8 +2403,83 @@ RUNNERS = {
 # runs the words after it as they stand (rtk 0.31.0 `rtk proxy --help`: its options -v, -u,
 # --skip-env and -h take no value), so past_runners reads through it.
 #
-# The words a runner takes after its options and before the command: timeout's duration.
+# The words a runner takes after its options and before the command: timeout's duration. Each is
+# one word as the shell cuts it (past_word), so a duration or a count written with blanks in it
+# (`timeout $(( 60 )) cmd`, `repeat $[ 1 ] cmd`) is passed over whole. Cut at its first blank,
+# the rest of such a word would be taken for the command's name, and the command behind it
+# judged by nothing (claude-config#3772).
 POSITIONALS = {"timeout": 1, "gtimeout": 1}
+# What a $[ ] may not hold for its end to be told by counting its brackets.
+BRACKET_UNTOLD = frozenset("'\"\\`(){}\n")
+if ZSH_PAST:
+    # zsh's modifiers run the word after them as exec and command do, and `repeat N` runs the
+    # command after its count, so each is passed over as a runner is, its name read with its
+    # quotes off as zsh reads it (`"noglob" gh pr merge 7` runs gh).
+    for _word in ZSH_MODIFIERS:
+        RUNNERS.setdefault(_word, ("", set()))
+    RUNNERS["repeat"] = ("", set())
+    POSITIONALS["repeat"] = 1
+# rtk's subcommands that hand their words, joined by blanks, to `sh -c` (rtk 0.31.0, run on echo:
+# `rtk err err x` answers "sh: err: command not found", and `rtk test 'echo a; echo b'` prints both).
+# Read as a runner's, their words were a program named err, test or summary, so `rtk err ./ship.sh`
+# and `rtk test git push` ran a script and a push no gate read (claude-config#3772). They are a
+# wrapper's string instead (wrapped(), _rtk). So is the one word rtk's proxy cuts into a command at
+# its blanks: `rtk proxy 'git push'` runs git push, where a runner's reading saw a program named
+# "git push".
+RTK_SHELL = {"err", "test", "summary"}
+
+
+def _rtk_one_word(after):
+    """Whether the command rtk proxy is handed, past its own options, begins with a word holding a
+    blank, which rtk cuts into the command's words."""
+    s = after
+    while True:
+        s = past_redirects(s)
+        opt, after_opt = first_word(s)
+        if opt is None:
+            return False
+        if not opt.startswith("-") or opt == "-":
+            return any(ch.isspace() for ch in opt)
+        s = after_opt
+        if opt == "--":
+            w, _ = first_word(past_redirects(s))
+            return w is not None and any(ch.isspace() for ch in w)
+
+
+def _rtk(rest):
+    """wrapped() for a command that is rtk's own (past_runners left it standing): the string rtk err,
+    test or summary hands sh, or the one word rtk proxy cuts into a command; None for any other."""
+    try:
+        words = shell_split(rest)
+    except ValueError:
+        raw = rest.split()
+        return ("rtk", None, WHY_QUOTE) if any(w in RTK_SHELL or w == "proxy" for w in raw[1:]) else None
+    kept, k = [], 0
+    while k < len(words):
+        m = REDIRECT_WORD.match(words[k]) if k else None
+        if m:
+            k += 1 if m.group(1) else 2
+            continue
+        kept.append(words[k])
+        k += 1
+    words, k = kept, 1
+    # rtk's own options, passed over as past_runners passes them.
+    while k < len(words) and words[k].startswith("-"):
+        k += 1
+        if words[k - 1] == "--":
+            break
+    if k >= len(words) or not (words[k] in RTK_SHELL or words[k] == "proxy"):
+        return None
+    sub = words[k]
+    k += 1
+    while k < len(words) and words[k].startswith("-") and words[k] != "-":
+        k += 1
+        if words[k - 1] == "--":
+            break
+    args = words[k:]
+    if not args or (sub == "proxy" and not any(ch.isspace() for ch in args[0])):
+        return None
+    return ("rtk " + sub, " ".join(args), "")
 
 
 def first_word(s):
@@ -2173,13 +2499,45 @@ def first_word(s):
     return w, s[lex.instream.tell():]
 
 
-def past_runners(rest, passed=None):
+def past_word(s):
+    """s from the end of its first word on, as the shell cuts that word: a quoted string, a
+    substitution in either spelling, an arithmetic expansion in either spelling ($(( )), $[ ]), a
+    ${ } and anything else in parentheses are each part of the word with the blanks they hold.
+    None when where the word ends cannot be told: it opens something that never closes, or its
+    $[ ] holds more than plain text and brackets of its own."""
+    s = join_continuations(s).lstrip()
+    # _past answers the length of its text both for a piece that closes on the last character
+    # and for one that never closes, so it reads a text one character longer.
+    probe, i, n = s + "\n", 0, len(s)
+    while i < n and not s[i].isspace():
+        c, nx = s[i], s[i + 1:i + 2]
+        if c == "\\":
+            i += 2
+        elif c == "$" and nx == "[":
+            depth, i = 1, i + 2
+            while depth:
+                if i >= n or s[i] in BRACKET_UNTOLD:
+                    return None
+                depth += (s[i] == "[") - (s[i] == "]")
+                i += 1
+        elif c in "'\"`(" or (c == "$" and nx in ("'", "{")):
+            i = _past(probe, i)
+            if i > n:
+                return None
+        else:
+            i += 1
+    return s[i:]
+
+
+def past_runners(rest, passed=None, unread=None):
     """The command past any runner in front of it (RUNNERS: rtk, env, sudo, nohup, xargs, timeout and
     the rest, rtk proxy included), each with its options, and the NAME=value
     settings env or sudo gives it, which are the command's own assignments as much as a leading one.
-    A runner whose command cannot be read from its words (env -S, which splits a string into one) is
-    left as it stands, the command then being that runner's. When passed is a list, each runner
-    passed over is appended to it as (its name, the text after its own options), for rtk_field."""
+    A runner whose command cannot be read from its words (env -S, which splits a string into one; a
+    runner whose count or duration cannot be read to its end, past_word) is left as it stands, the
+    command then being that runner's. When passed is a list, each runner passed over is appended to
+    it as (its name, the text after its own options), for rtk_field. When unread is a list, the text
+    from the count or duration a runner is left standing for is appended to it, for count_starts."""
     assigns = []
     for _ in range(8):
         w, after = first_word(rest)
@@ -2221,9 +2579,21 @@ def past_runners(rest, passed=None):
             break
         name = w.split("/")[-1]
         for _ in range(POSITIONALS.get(name, 0)):
-            _, s = first_word(past_redirects(s))
+            at = past_redirects(s)
+            s = past_word(at)
+            if s is None:
+                # Left standing as env -S is, and count_starts gives what may run behind it.
+                if unread is not None:
+                    unread.append(at)
+                return rest, assigns
         if name == "rtk":
             sub_word, after_sub = first_word(past_redirects(s))
+            if sub_word in RTK_SHELL or (sub_word == "proxy" and _rtk_one_word(after_sub)):
+                # Handed to sh, or cut into words by rtk itself: the command is rtk's own, a
+                # wrapper whose string wrapped() reads (_rtk).
+                if passed is not None:
+                    passed.append((name, past_redirects(s)))
+                return rest, assigns
             if sub_word == "proxy":
                 # rtk proxy runs the words after its own options as they stand. rtk is then not the
                 # command's last runner, so `rtk proxy init` is a program named init, not rtk's.
@@ -2692,18 +3062,40 @@ def _script_run(word, rest):
     return ("direct", None, WHY_FILE % word)
 
 
+def count_starts(rest):
+    """Each text the command may begin at behind a runner past_runners left standing because where
+    its count or duration ends cannot be told: the text from each blank behind the count's first
+    character on. None for any other command. Each is a text of its own to whoever reads it:
+    joined into one, a quote the count holds pairs with a quote of the command, and the words
+    between them are read as a string (claude-config#3772)."""
+    unread = []
+    past_runners(join_continuations(rest), None, unread)
+    if not unread:
+        return None
+    return [s for s in (unread[0][m.end():] for m in re.finditer(r"\s+", unread[0])) if s]
+
+
 def wrapped(rest):
     """(wrapper, string, why) for one command, from its own name on (command_rest), that runs a string
     as a command line, else None. wrapper names it (`bash -c`, `eval`, `env -S`, or the shell's name
-    when it reads its input, `direct` or `source` for a script file run by its path or sourced);
+    when it reads its input, `direct` or `source` for a script file run by its path or sourced, the
+    runner's name for one whose count or duration cannot be read to its end);
     string is the command line it runs, None when there is none to read; why is "" when the string
-    can be read, else the reason it cannot."""
+    can be read, else the reason it cannot. A runner whose count cannot be read to its end has no
+    string and the reason given for words that cannot be cut, with texts to read all the same:
+    count_starts gives them."""
     rest = join_continuations(rest)
     name, _ = first_word(rest)
     if name is None:
         raw = rest.split(None, 1)
         name = raw[0].strip("'\"") if raw else ""
     word, name = name, name.split("/")[-1]
+    if name == "rtk":
+        return _rtk(rest)
+    if name in POSITIONALS and count_starts(rest) is not None:
+        # No one string is what it runs: the command may begin at any word behind the count's
+        # first, and each such text is read apart from the others (count_starts).
+        return (name, None, WHY_QUOTE)
     if name not in SHELLS and name not in ("eval", "env") and name not in ARGUMENT_RUNNERS:
         return _script_run(word, rest)
     try:
@@ -3109,6 +3501,21 @@ def _records(s, cwd, depth, scripts=None, fields=True):
             continue
         wrapper, string, why = found
         inner = []
+        starts = count_starts(rest) if string is None and wrapper in POSITIONALS else None
+        if starts is not None:
+            # Each text the command may begin at is read as a command line of its own, by the
+            # crude cut where it does not read alone, and the runner's record holds them as a
+            # wrapper's holds its string's. A start inside a quoted word of the command never
+            # reads alone, so one that does not marks nothing on the runner, and the reason
+            # wrapped() gives its other callers is not the record's.
+            why = "" if depth < MAX_DEPTH else WHY_DEEP
+            for start in () if why else starts:
+                inner.extend(_records(start, d, depth + 1, scripts, fields)[0])
+            for _, _, _, rest2, _, _, _ in inner:
+                head, _ = first_word(rest2)
+                if head and head[0] in "$`":
+                    why = WHY_VARIABLE
+                    break
         if string is None and scripts is not None and depth < MAX_DEPTH and script_file(why):
             found_script = script_text(script_file(why), d, wrapper)
             if found_script is not None:
@@ -3805,6 +4212,30 @@ def main(argv):
         sys.stdout.write(program_field(data)[2])
     elif mode == "bare":
         sys.stdout.write(bare(data))
+    elif mode == "bare-each":
+        # Several commands in one start, each given what the bare mode gives it alone. stdin is
+        # the commands, each ended by 0x1e, and the argument after the mode is how many. Printed
+        # first, ended by 0x1e, is one word for each command, a space between: b for one that
+        # was bared, x for one whose baring raised. The bared commands follow in order, each
+        # ended by 0x1e, with the line breaks at its end left off, as a command substitution
+        # leaves them off what the bare mode prints. Exit 65, printing nothing, when the
+        # commands are not as many as said: one of them holds a 0x1e, and no answer here could
+        # be told from the next.
+        try:
+            said = int(argv[2])
+        except (IndexError, ValueError):
+            return 64
+        texts = data.split("\x1e")
+        if texts.pop() != "" or len(texts) != said:
+            return 65
+        bared = []
+        for one in texts:
+            try:
+                bared.append(bare(one).rstrip("\n"))
+            except Exception:
+                bared.append(None)
+        sys.stdout.write(" ".join("x" if b is None else "b" for b in bared) + "\x1e")
+        sys.stdout.write("".join(b + "\x1e" for b in bared if b is not None))
     elif mode == "data-set-aside":
         # stdin is the command; each argument after the mode is one declared "<path>" or "<path>
         # <subcommand>" entry. Exit 1, printing nothing, when no declared call stands in it in its
@@ -3822,6 +4253,31 @@ def main(argv):
         text, rc = read(data)
         sys.stdout.write(text)
         return rc
+    elif mode == "read-each":
+        # Several commands in one start, each given the reading the read mode gives it alone.
+        # stdin is the commands, each ended by 0x1e, and the argument after the mode is how many.
+        # Printed first, ended by 0x1e, is one word for each command, a space between: x for a
+        # command whose reading raised, or else <exit code>:<pieces>, the code the read mode would
+        # exit with and how many 0x1e its reading holds. The readings follow, one after another,
+        # as the read mode prints each. The pieces are counted, never the records, because a word
+        # of a reading can hold a 0x1e of its own, and the caller cuts at every one. Exit 65,
+        # printing nothing, when the commands are not as many as said: one of them holds a 0x1e,
+        # and no reading here could be told from the next.
+        try:
+            said = int(argv[2])
+        except (IndexError, ValueError):
+            return 64
+        texts = data.split("\x1e")
+        if texts.pop() != "" or len(texts) != said:
+            return 65
+        readings = []
+        for one in texts:
+            try:
+                readings.append(read(one))
+            except Exception:
+                readings.append(None)
+        sys.stdout.write(" ".join("x" if r is None else "%d:%d" % (r[1], r[0].count("\x1e")) for r in readings) + "\x1e")
+        sys.stdout.write("".join(r[0] for r in readings if r is not None))
     elif mode in ("flatten", "second"):
         # Exit 4, printing nothing, where there is no join to make, so ps_parse_payload goes on to
         # the readers it always had; and for the second reading, where there is none. Exit 5,
@@ -3870,7 +4326,7 @@ def main(argv):
         assigns, rest = split(data)
         sys.stdout.write("".join(a + "\n" for a in assigns) + "\x1f\n" + rest)
     else:
-        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|tool|heredoc-markers < text, flatten|second < payload, or data-set-aside '<path>[ <subcommand>]'... < text\n")
+        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|tool|heredoc-markers < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, or data-set-aside '<path>[ <subcommand>]'... < text\n")
         return 64
     return 0
 
