@@ -3,6 +3,7 @@
 
     python3 tools/gate-cost-rows.py rows <log file>...
     python3 tools/gate-cost-rows.py check <cost log>
+    python3 tools/gate-cost-rows.py verdicts <log file>...
 
 Since 2026-11-21 (Dan's decision that day, "Measure more first") every run of
 payload/hooks/test-slack-drafts-only-gate.sh prints, for each cost case, the gate's processor
@@ -41,6 +42,15 @@ reading. So a verdict taken from any figure printed beside it fails here, and a 
 two, naming one and dividing by the other, or holding a median of fewer samples than were taken
 (a provisional figure), fails too. Which cases may name
 the median is held by the drafts gate suite, from its cost_unit.
+
+verdicts counts, over the runs named, each case that was held to a reference gate (#4054): a
+record of one says "by the unit limit alone, <limit>, inside" or "past", what the limit in units the
+case had before would have said of the same reading. One line per case: its runs, how many were past
+the reference gate's limit (the least reading over the printed ceiling) and how many past the unit
+limit alone. A case no reference gate held is left out, and runs holding none exit 1. A file named
+that holds no cost record at all (a log cut short, or the wrong file) is named and exits 1, as its
+run is in no count; a record of a case held to a reference gate that prints no ceiling is named,
+left out of the counts and exits 1 too. The counts of the records it could judge still print.
 
 Reads only the files named; opens no connection.
 """
@@ -247,9 +257,48 @@ def check(path):
     return 1 if wrong else 0
 
 
+def verdicts(paths):
+    """For each case held to a reference gate: its runs, those past that limit, those past the unit limit alone."""
+    counts, status = {}, 0
+    for path in paths:
+        try:
+            with open(path, errors="replace") as f:
+                lines, notes = records(f.read())
+        except OSError as e:
+            print("%s could not be read: %s" % (path, e), file=sys.stderr)
+            status = 1
+            continue
+        name = os.path.basename(path)
+        if not (lines or notes):
+            print("%s holds no cost record, so its run is in no count" % name, file=sys.stderr)
+            status = 1
+            continue
+        for r in lines or notes:
+            m = re.search(r"; by the unit limit alone, " + NUM + r", (inside|past)", r["body"])
+            if not m:
+                continue
+            if r["ceiling"] is None:
+                print("%s: the %s record prints no ceiling, so it was skipped and is in no count" % (name, r["case"]), file=sys.stderr)
+                status = 1
+                continue
+            c = counts.setdefault(r["case"], [0, 0, 0])
+            c[0] += 1
+            c[1] += float(r["least"]) > float(r["ceiling"])
+            c[2] += m.group(1) == "past"
+    if not counts:
+        print("no run named holds a case held to a reference gate, so there is nothing to count", file=sys.stderr)
+        return 1
+    print("case\truns\tpast the reference gate's limit\tpast the unit limit alone")
+    for case in sorted(counts):
+        print("%s\t%d\t%d\t%d" % ((case,) + tuple(counts[case])))
+    return status
+
+
 def main(argv):
     if len(argv) >= 2 and argv[0] == "rows":
         return rows(argv[1:])
+    if len(argv) >= 2 and argv[0] == "verdicts":
+        return verdicts(argv[1:])
     if len(argv) == 2 and argv[0] == "check":
         return check(argv[1])
     print(__doc__.split("\n\n")[1], file=sys.stderr)
