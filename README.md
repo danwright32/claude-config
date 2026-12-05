@@ -4730,6 +4730,14 @@ One more gate holds a rule the briefs give every agent, for everyone:
   below), so a worktree placed on the rest of a line after a `#` the shell reads inside a word is
   judged, and a command naming a worktree add or move that holds a line the reader names is refused
   as one whose path could not be read.
+  The quoted arguments of an issue spool note (`bash ~/.claude/hooks/lib/issue-spool.sh note .
+  "<finding>" "<who>"`) are data, since the helper runs none of them, so a finding that quotes a
+  worktree command is no longer refused as one (#3952). The call is read by the shared reader's
+  `data_blanked`, the reading `check-wrapped-commands.sh` uses for the same call: only arguments
+  quoted whole are left out, only for that script and subcommand, and only as a command of the line
+  itself. A `$` or a backtick inside the note's double quotes, which the shell runs before the helper
+  starts, a real worktree command beside the note, and any other script handed the same words are
+  judged as before.
 
 And one holds the rule CLAUDE.md gives every worktree session about a stale base:
 

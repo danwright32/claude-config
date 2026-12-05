@@ -29,6 +29,13 @@ cannot find the end of, an operator a backslash and a line break split, claude-c
 only when the command names a worktree add or move (a variable or substitution in the path of one
 is always in a command that names it).
 
+WHAT IS DATA. The arguments of an issue spool note, `bash ~/.claude/hooks/lib/issue-spool.sh note
+<folder> "<finding>" "<who>"`, are handed to a script that runs none of them, so a finding that
+quotes a worktree command places no worktree (claude-config#3952). Arguments of that call that are
+quoted whole are left out before the call is asked whether it names a worktree add or move. Every
+other command on the line is read as usual, and so is a substitution inside the note's double
+quotes, which the shell runs before the script starts.
+
 A REPOSITORY ALREADY IN A TEMP FOLDER loses nothing more by its worktree being there, so a worktree
 of one passes. The repository is the folder git names for `rev-parse --git-common-dir` from where the
 command runs (the main checkout's, from a linked worktree), or that folder itself when git finds
@@ -57,6 +64,11 @@ ADD_SHORT_VALUED = set("bB")
 ADD_LONG_VALUED = ("--reason",)
 # What an unreadable command must name to be refused: a worktree add or move, the two that place one.
 PLACES = re.compile(r"worktree\s+(add|move)(?![A-Za-z0-9_-])")
+# The script calls whose quoted arguments are data, each "<path under ~/> <subcommand>": the script
+# runs none of them, so words inside one place no worktree. The reading of each script that makes
+# this true is recorded where check-wrapped-commands.sh declares it (DATA_ARGUMENT_SCRIPTS), and an
+# entry here must be one of those.
+DATA_CALLS = ("~/.claude/hooks/lib/issue-spool.sh note",)
 WHY_LITERAL = ("write the worktree's path literally, so where it goes can be read before it runs")
 
 
@@ -257,6 +269,22 @@ def bash(s, cwd):
     return got
 
 
+def names_a_place(text, depth):
+    """Whether the text of a command whose string cannot be read names a worktree add or move.
+
+    A declared data call (DATA_CALLS) is judged with every argument quoted whole left out, since
+    its script runs none of them. Only as a command of the line itself, never inside a string
+    handed to a shell, where the quotes it shows are not the ones the outer shell reads. And only
+    in the shape lib/shell-words.py data_blanked reads in full, plain words and closed quotes: a $
+    or a backtick inside double quotes is run by the shell before the script starts, so a call
+    holding one is judged on all its words."""
+    if depth == 0:
+        shown = sw.data_blanked(text, DATA_CALLS, os.path.expanduser("~"))
+        if shown is not None:
+            text = shown
+    return bool(PLACES.search(text))
+
+
 def _read(s, cwd):
     """bash()'s answer by one reading of the line, whichever the reader is giving."""
     try:
@@ -265,9 +293,9 @@ def _read(s, cwd):
         raise Unread("the shell reader could not read it (%s)" % e)
     if crude and PLACES.search(s):
         raise Unread("only a crude cut can read it (a quote that never closes, or the like)")
-    for d, text, wrap, rest, _assigns, _field, _depth in records:
+    for d, text, wrap, rest, _assigns, _field, depth in records:
         why = wrap.partition("\x1d")[2]
-        if why and PLACES.search(text):
+        if why and names_a_place(text, depth):
             raise Unread("it hands a string to a shell that cannot be read: %s" % why)
         # The words git gets: a redirection among them is no word, so the path is never one (#3322).
         words = sw.tool_words(rest)
