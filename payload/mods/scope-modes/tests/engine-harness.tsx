@@ -396,6 +396,8 @@ export type Opts = {
   stash?: string[] | { fails: string }
   /** Files that are there but cannot be read (#1123 lessons review). */
   unreadableFiles?: string[]
+  /** An rm naming a path containing `path` fails with these words, and removes nothing (#4377). */
+  rmFails?: { path: string; error: string }
   /**
    * Paths that are there and are no regular file (a fifo, a link to a device, #1765). A read of one,
    * or of any device, never answers, as the real one does, and resolves the world's readAttempted.
@@ -757,6 +759,8 @@ export const world = (on: On, o: Opts = {}) => {
       return ok()
     }
     if (cmd === 'rm') {
+      const rmFails = o.rmFails
+      if (rmFails && ops.some(f => f.includes(rmFails.path))) return fail(1, `rm: ${rmFails.error}`)
       for (const f of ops) for (const k of Object.keys(w.files)) if (k === f || (a.includes('-rf') && k.startsWith(`${f}/`))) delete w.files[k]
       return ok()
     }

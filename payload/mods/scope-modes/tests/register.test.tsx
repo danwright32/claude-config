@@ -6446,6 +6446,52 @@ test('a morning answer that could not be posted is said, is not recorded answere
   expect(w.comments).toEqual([{ repo: 'o/r', issue: '7', body: MORNING_DECISION }])
 })
 
+test('a morning answer claim whose holder cannot be read is said as held by a session that could not be read, and nothing is posted (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ask: 'Drop it', issueBodies: { 7: SECTIONED }, unreadableFiles: [FLAG_CLAIM], files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n`, [FLAG_CLAIM]: 's9' } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const said = await flagPicker($)
+  expect(said).toContain(`Dan's answer to 3.1 was claimed for posting on o/r#7 by a session that could not be read (the file could not be read: permission denied (${FLAG_CLAIM})), and no record says the post landed`)
+  expect(w.comments).toEqual([])
+  expect(w.files[answeredAt('o/r', 7, 'Keep the old flag?')]).toBeUndefined()
+})
+
+test('a morning answer whose claim cannot be written is not posted, is said, and is not recorded answered (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ask: 'Drop it', issueBodies: { 7: SECTIONED }, files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  w.o.markerFails = 'Operation not permitted'
+  const said = await flagPicker($)
+  const words = `Your answer on o/r#7, "Keep the old flag?" ("Drop it"), could not be posted (the claim that keeps two sessions from posting it could not be written: ln: ${FLAG_CLAIM}: Operation not permitted), so it is not recorded as answered and is asked again.`
+  expect(said).toContain(words)
+  expect(w.toasts).toContain(words)
+  expect(w.comments).toEqual([])
+  expect(w.files[answeredAt('o/r', 7, 'Keep the old flag?')]).toBeUndefined()
+  expect(w.files[FLAG_CLAIM]).toBeUndefined()
+})
+
+test('a failed morning post whose claim cannot be taken away says so and where, and is not recorded answered (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    ask: 'Drop it',
+    issueBodies: { 7: SECTIONED },
+    commentFails: { 7: 'HTTP 502: Bad Gateway' },
+    rmFails: { path: FLAG_CLAIM, error: 'Operation not permitted' },
+    files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n` },
+  })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const said = await flagPicker($)
+  const words = `Your answer on o/r#7, "Keep the old flag?" ("Drop it"), could not be posted (HTTP 502: Bad Gateway; its claim could not be taken away either (rm: Operation not permitted), so it is not posted when asked again until ${FLAG_CLAIM} is removed), so it is not recorded as answered and is asked again.`
+  expect(said).toContain(words)
+  expect(w.toasts).toContain(words)
+  expect(w.comments).toEqual([])
+  expect(w.files[answeredAt('o/r', 7, 'Keep the old flag?')]).toBeUndefined()
+  expect(w.files[FLAG_CLAIM]).toBe('s1')
+})
+
 // #1771, Dan 2026-10-19: "when entering sleep mode the questions don't actually provide answer
 // choices. just skip and go to sleep now". No real source filled a question's choices in: the
 // overnight rules never asked a worker for them, and Open questions items were read with none. Each
