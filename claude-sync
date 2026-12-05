@@ -17719,8 +17719,9 @@ reap_scratch_if_due(){
 # that dies without a word still leaves its outcome, and `stuck` reads that record and the agent's
 # install time to say a failed, unfinished or missed run in every session. A run is missed when no
 # run reached a verdict (passed or failed) in two days: a run the full suite slot kept from starting
-# verified nothing. A clean run says nothing anywhere (Dan, 2026-11-05); a failed or unfinished one
-# posts a notification, which is a desktop notification and never Slack.
+# verified nothing. A clean run says nothing anywhere, since an alert speaks only when there is
+# something to look into; a failed or unfinished one posts a notification, which is a desktop
+# notification and never Slack.
 NIGHTLY_SUITE_LABEL="com.claudesync.nightly-suite"
 NIGHTLY_SUITE_OVERDUE=172800
 nightly_suite_dir(){ printf '%s' "$CLAUDE_HOME/state/nightly-suite"; }
