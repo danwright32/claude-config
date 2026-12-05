@@ -59,7 +59,7 @@ NOT YET MOVED|owed.ts|^header: 'Deeper fix',$|1|#4403|the deeper fix question
 NOT YET MOVED|owed.ts|^header: 'On return',$|2|#4403|the two on return questions
 NOT YET MOVED|owed.ts|v: REMOTELESS_FORMAT, remoteless:|1|#4403|the deeper fix question, once GitHub cannot be asked
 NOT YET MOVED|owed.ts|^return \{ \.\.\.rest, v: OWED_FORMAT \}$|1|#4403|the deeper fix question, once GitHub can be asked again
-NOT YET MOVED|owed.ts|^written = await keepOwed\(\$, \{ v: OWED_FORMAT, id, kind: 'urgent'|1|#4403|the deeper fix question, kept by the urgent tool
+NOT YET MOVED|owed.ts|^return \{ id, written: await keepOwed\(\$, \{ v: OWED_FORMAT, id, kind: 'urgent'|1|#4403|the deeper fix question, kept by the urgent tool
 NOT YET MOVED|owed.ts|^v: OWED_FORMAT,$|1|#4403|the on return questions, kept by the release tool
 NOT YET MOVED|owed.ts|v: DISPATCHED_FORMAT, dispatched:|1|#4403|the deeper fix question, once a dispatch ties it to its issue
 READS|owed.ts|^const owed: Owed = \{ v: 1, id, kind: x\.kind|1|-|readOwed1

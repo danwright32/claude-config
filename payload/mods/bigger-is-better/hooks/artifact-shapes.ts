@@ -17,7 +17,8 @@ import type { EngineInterface, On } from 'claude-code'
 import { GUARD, type OffersTool } from './feature.ts'
 import { cutCall, cutCheck, cutWhy, type Cut } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { EVENTS, event, failed } from './records.ts'
+import { EVENTS, event } from './records.ts'
+import { fault } from './step.ts'
 
 const ARTIFACT = 'Artifact'
 export const SHAPE_KIND = 'artifact-shape'
@@ -123,7 +124,7 @@ function later($: EngineInterface, line: Record<string, unknown>): void {
  */
 function cutSaid($: EngineInterface, at: string, cut: Cut): false {
   try {
-    void failed($, `finish its hooks on an Artifact call at ${at}`, `that call's shape lines may be missing from ${EVENTS}, and the call went on unchanged`, cutWhy(cut)).catch(() => undefined)
+    void fault($, `finish its hooks on an Artifact call at ${at}`, `that call's shape lines may be missing from ${EVENTS}, and the call went on unchanged`, cutWhy(cut)).catch(() => undefined)
   } catch {
     // The call goes on all the same.
   }

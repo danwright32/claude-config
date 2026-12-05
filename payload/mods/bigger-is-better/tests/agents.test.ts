@@ -518,8 +518,8 @@ test('R13: a clearing out of dispatch records that cannot read the store says so
 
 // ---- Every route a builder starts under ----
 //
-// Invented: an app at /w/app, issues 15 to 18, a pairing Dan exempted on a made up day under a made
-// up issue, and a made up outage.
+// Invented: an app at /w/app, its issues, a pairing Dan exempted on a made up day under a made up
+// issue, and a made up outage.
 
 const RELEASE = 'mcp__bigger-is-better__release'
 const URGENT = 'mcp__bigger-is-better__urgent'
@@ -1096,6 +1096,7 @@ test('R9: a released job an agent built that grew past the version asked for is 
   expect((await tool($, DISPATCH, { issue: 15, released: 'o1', path: APP })).deny).toBeUndefined()
   expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
   w.tctl.prs['34'] = { number: 34, state: 'OPEN', headRefName: AGENT_BRANCH, closingIssuesReferences: [], additions: 900, deletions: 0, changedFiles: 3, files: [{ path: 'src/report.ts', additions: 900, deletions: 0, changeType: 'MODIFIED' }] }
+  w.tctl.mergesLand = true
   await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
   expect(w.decisions().filter(l => l.kind === 'grew')).toMatchObject([{ offer: 'o1', picked: 'released', pr: 34, stated: { files: 2, lines: 40 }, counted: { files: 3, lines: 900 }, subject: `${APP}@${AGENT_BRANCH}` }])
 })
