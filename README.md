@@ -14198,10 +14198,11 @@ or a reload), the band lists every one saved, newest first, each as `Handoff sav
 with Use, Hide and Dismiss, after re-reading from GitHub every issue, PR and milestone it names:
 each one closed, merged or changed since gets a grey line of its own (`changed since: #615 closed`),
 and one GitHub cannot be asked about says so. The band draws three handoffs at once and counts the
-rest in one line (`+9 more: type /handoff list to see all`); one saved after the start is never
-added. Use submits it as Dan's prompt, or runs the slash command it starts with; Use or Dismiss
-moves it into `archive/` in one step, so two sessions cannot both take it, and nothing is ever
-deleted. Hide takes it off this session's band only: it stays saved, other sessions are still
+rest in one line (`+9 more: type /handoff list to see all`), and two changed lines for each handoff
+with the rest counted (`+3 more changed`), so it is 16 terminal lines at most; one saved after the
+start is never added. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
+or Dismiss moves it into `archive/` in one step, so two sessions cannot both take it, and nothing is
+ever deleted. Hide takes it off this session's band only: it stays saved, other sessions are still
 offered it, and a resume or a compaction of the same session keeps it hidden (kept in the mod's
 store under the session's id). `/handoff list` names every saved handoff and where it stands in
 this session, and `/handoff unhide <number>` puts a hidden one back on the band (`/handoff unhide`

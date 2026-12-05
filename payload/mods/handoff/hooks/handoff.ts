@@ -84,7 +84,13 @@ export const slashOf = (prompt: string): { command: string; args: string } | nul
 export const keyOf = (root: string): string => root.replace(/^\/+/, '').replace(/[^A-Za-z0-9._-]+/g, '_')
 
 /** A band row's parts, as mod-kit's contract spells them. */
-export type Part = { text: string; color?: string; bold?: boolean; dim?: boolean; indent?: number; whole?: true } | { button: string; label: string }
+export type Part = { text: string; color?: string; bold?: boolean; dim?: boolean; indent?: number; whole?: true } | { button: string; label: string; instead: { text: string; dim?: boolean }[] }
+
+/** The name this mod publishes its band row and answers its presses under. */
+export const MOD = 'handoff'
+
+/** How many of one handoff's changed lines the band draws; the rest are counted in one line under them. */
+export const CHANGES_MAX = 2
 
 /** One handoff as the band draws it: `n` is its number among those offered at the session's start, 1 the newest. */
 export type Drawn = { n: number; age: string; title: string; changes: readonly string[] }
@@ -95,11 +101,24 @@ export type Drawn = { n: number; age: string; title: string; changes: readonly s
  * carries the handoff's number, which never changes while the session lasts, so a press reaches the
  * handoff it was drawn under whatever else has left the band since. The lead is drawn whole, so a
  * title too long for the band is the run that is cut, and several listed together keep their ages.
+ * Of its changes the first CHANGES_MAX are drawn and one more grey line counts the rest, so a
+ * handoff naming many things that changed still reads as changed without taking the screen.
+ * Where a click cannot land mod-kit draws each button's `instead` in its place, so the three say
+ * one line between them: the whole command to type for Use, then what goes in its place for Hide
+ * and for Dismiss. Left to mod-kit's own words each would spell the whole command, which together
+ * are wider than the band.
  */
 export const bandLines = (input: Drawn): Part[][] => [
   [{ text: `Handoff saved ${input.age}: `, color: 'warning', bold: true, whole: true }, { text: input.title }],
-  ...input.changes.map(c => [{ text: c, dim: true, indent: 3 }]),
-  [{ button: `use:${input.n}`, label: 'Use' }, { text: '  ' }, { button: `hide:${input.n}`, label: 'Hide' }, { text: '  ' }, { button: `dismiss:${input.n}`, label: 'Dismiss' }],
+  ...input.changes.slice(0, CHANGES_MAX).map(c => [{ text: c, dim: true, indent: 3 }]),
+  ...(input.changes.length > CHANGES_MAX ? [[{ text: `+${input.changes.length - CHANGES_MAX} more changed`, dim: true, indent: 3 }]] : []),
+  [
+    { button: `use:${input.n}`, label: 'Use', instead: [{ text: 'type: ', dim: true }, { text: `/press ${MOD} use:${input.n}` }] },
+    { text: '  ' },
+    { button: `hide:${input.n}`, label: 'Hide', instead: [{ text: 'or ', dim: true }, { text: `hide:${input.n}` }] },
+    { text: '  ' },
+    { button: `dismiss:${input.n}`, label: 'Dismiss', instead: [{ text: 'or ', dim: true }, { text: `dismiss:${input.n}` }] },
+  ],
 ]
 
 /** How many handoffs the band draws at once; the rest are counted in one line under them. */

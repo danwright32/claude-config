@@ -4,7 +4,7 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld, type Held } from './mod-kit/held.ts'
 import type { HandoffOffered } from '../types/index.d.ts'
-import { ageOf, BAND_MAX, bandOf, changesOf, keyOf, namesIn, onBand, readingOf, slashOf } from './handoff.ts'
+import { ageOf, BAND_MAX, bandOf, changesOf, keyOf, MOD, namesIn, onBand, readingOf, slashOf } from './handoff.ts'
 import type { Name, Reading } from './handoff.ts'
 
 // The handoff (#613), settled with Dan on 2026-10-03 and in the design rounds of 2026-10-04
@@ -34,7 +34,6 @@ import type { Name, Reading } from './handoff.ts'
 // saved before #4330 sits in ~/.claude/state/handoff/<folder>/current.json, keyed on the saving
 // session's folder, and is still read and offered there.
 
-const MOD = 'handoff'
 const offeredRef = { plugin: 'handoff', key: 'offered' } as const
 const shownRef = { plugin: 'handoff', key: 'shown' } as const
 const armedRef = { plugin: 'handoff', key: 'armed' } as const
@@ -228,19 +227,24 @@ const restore = async ($: EngineInterface, from: string, current: string): Promi
   return mv.exitCode === 0 && !(await $.fs.exists(from))
 }
 
-// One slot's handoff, or nothing when its file is not there; one that cannot be read is said in
-// one dim line and never taken for none.
-const readSlot = async ($: EngineInterface, slot: Slot, w: Where): Promise<Saved | undefined> => {
-  if (!(await $.fs.exists(slot.file))) return undefined
+// What one slot holds: its handoff, nothing (its file is not there), or a file that is there and
+// cannot be read or trusted, with why. The last is never taken for nothing.
+type InSlot = { rec: Saved } | { absent: true } | { unreadable: string }
+const look = async ($: EngineInterface, slot: Slot, w: Where): Promise<InSlot> => {
+  if (!(await $.fs.exists(slot.file))) return { absent: true }
   const read = await $.fs.read(slot.file).then(
     t => parse(t, slot, w),
     err => `unreadable (${message(err)})`,
   )
-  if (typeof read === 'string') {
-    $.ui.log(`The saved handoff could not be read (${slot.file}): ${read}.`)
-    return undefined
-  }
-  return read
+  return typeof read === 'string' ? { unreadable: read } : { rec: read }
+}
+
+// One slot's handoff for a list of what is saved, or nothing when its file is not there; one that
+// cannot be read is said in one dim line and left out of the list.
+const readSlot = async ($: EngineInterface, slot: Slot, w: Where): Promise<Saved | undefined> => {
+  const held = await look($, slot, w)
+  if ('unreadable' in held) $.ui.log(`The saved handoff could not be read (${slot.file}): ${held.unreadable}.`)
+  return 'rec' in held ? held.rec : undefined
 }
 
 // Every handoff saved for where this session stands: the one per folder file of before #4330, and
@@ -295,25 +299,37 @@ const drawnIn = async ($: EngineInterface): Promise<{ shown: HandoffOffered[]; m
 // Reads a handoff the band is about to draw for the first time: its title, and what changed since
 // it was saved, asked of GitHub only now, so one waiting behind the three costs nothing until it is
 // drawn. One no longer saved leaves the offer; one its line has saved again since takes its place,
-// as it does when a button finds it replaced.
+// as it does when a button finds it replaced. One whose file is there and cannot be read is not
+// gone: it keeps its place, marked with why, and is read again at the next draw.
 const fill = async ($: EngineInterface, w: Where, o: HandoffOffered) => {
-  const rec = await readSlot($, slotOf(o.file), w)
-  if (!rec) return drop($, o.n)
+  const held = await look($, slotOf(o.file), w)
+  if ('absent' in held) return drop($, o.n)
+  if ('unreadable' in held) return change($, list => list.map(x => (x.n === o.n && x.file === o.file ? unreadOf(x, held.unreadable) : x)))
+  const rec = held.rec
   const changes = changesOf(rec.baseline, await readAll($, githubOf(rec, w), namesIn(`${rec.title}\n${rec.prompt}`)))
   await change($, list => list.map(x => (x.n === o.n && x.file === o.file ? { n: x.n, file: x.file, savedAt: rec.savedAt, title: rec.title, changes } : x)))
 }
+// An offered handoff as one whose file could not be read: what was known of it, and why.
+const unreadOf = (o: HandoffOffered, why: string): HandoffOffered => ({ n: o.n, file: o.file, savedAt: o.savedAt, ...(o.title === undefined ? {} : { title: o.title }), unread: why })
 
 const drawNow = async ($: EngineInterface) => {
   const w = await where($)
+  // Each handoff with nothing read yet is read once in this draw: one that still cannot be read is
+  // drawn saying so, with its buttons, rather than read for ever or left off.
+  const tried = new Set<number>()
   for (;;) {
     const { shown, more } = await drawnIn($)
-    const unread = shown.find(o => o.changes === undefined)
+    const unread = shown.find(o => o.changes === undefined && !tried.has(o.n))
     if (unread) {
+      tried.add(unread.n)
       await fill($, w, unread)
       continue
     }
     const now = await $.clock.now()
-    const lines = bandOf(shown.map(o => ({ n: o.n, age: ageOf(now - o.savedAt), title: o.title ?? '', changes: o.changes ?? [] })), more)
+    const lines = bandOf(
+      shown.map(o => ({ n: o.n, age: ageOf(now - o.savedAt), title: o.title ?? 'its title could not be read', changes: o.changes ?? [`could not be read: ${o.unread ?? 'its file was not read'}`] })),
+      more,
+    )
     if (lines.length) await $.modkit.bandRow({ mod: MOD, id: 'handoff', slot: 'handoff', lines } as never)
     else await $.modkit.clearBandRow({ mod: MOD, id: 'handoff' })
     return
@@ -336,7 +352,7 @@ const offer = async ($: EngineInterface) => {
   const w = await where($)
   const saved = (await savedFor($, w)).sort((a, b) => b.rec.savedAt - a.rec.savedAt)
   if (!saved.length) return
-  const offered: HandoffOffered[] = saved.map((s, i) => ({ n: i + 1, file: s.slot.file, savedAt: s.rec.savedAt }))
+  const offered: HandoffOffered[] = saved.map((s, i) => ({ n: i + 1, file: s.slot.file, savedAt: s.rec.savedAt, title: s.rec.title }))
   // This session hid some before only when its start has since been forgotten: each takes the
   // number its handoff has now, and one whose handoff is no longer saved is forgotten. One whose
   // file could not be read just now is not in the list and stays hidden: it is not known to be gone.
@@ -383,12 +399,23 @@ const claim = async ($: EngineInterface, n: number, reason: 'used' | 'dismissed'
     t => parse(t, slot, w),
     err => `unreadable (${message(err)})`,
   )
-  if (typeof rec === 'string' || rec.savedAt !== entry.savedAt) {
-    await back()
-    const now = await readSlot($, slot, w)
-    await change($, list => list.flatMap(o => (o.n !== n ? [o] : now ? [{ n, file: o.file, savedAt: now.savedAt }] : [])))
+  if (typeof rec === 'string') {
+    // What was claimed cannot be read. Dismiss still takes it away: it is in the archive, like any
+    // other dismissed. Use sent nothing, so it goes back where it was and stays on the band, saying why.
+    if (reason === 'used') {
+      const isBack = await back()
+      await change($, list => list.map(o => (o.n === n ? unreadOf(o, rec) : o)))
+      $.ui.toast(`This handoff could not be read (${rec}), so it was not sent. ${isBack ? 'It is still saved.' : 'A newer one was saved meanwhile, so this one stays in the archive.'}`)
+    } else await drop($, n)
     await draw($)
-    if (typeof rec !== 'string') $.ui.toast('The handoff was replaced since this session started; the band now shows the new one.')
+    return undefined
+  }
+  if (rec.savedAt !== entry.savedAt) {
+    await back()
+    const now = await look($, slot, w)
+    await change($, list => list.flatMap(o => (o.n !== n ? [o] : 'rec' in now ? [{ n, file: o.file, savedAt: now.rec.savedAt, title: now.rec.title }] : 'unreadable' in now ? [unreadOf(o, now.unreadable)] : [])))
+    await draw($)
+    $.ui.toast('The handoff was replaced since this session started; the band now shows the new one.')
     return undefined
   }
   await drop($, n)
@@ -443,7 +470,7 @@ const unhide = async ($: EngineInterface, which: string): Promise<string> => {
   for (const h of chosen) {
     await $.store.delete(hiddenKey(session, h.file))
     if (await isSaved($, h)) {
-      await change($, list => (list.some(o => isSame(o, h)) ? list : [...list.filter(o => o.n !== h.n), { n: h.n, file: h.file, savedAt: h.savedAt }]))
+      await change($, list => (list.some(o => isSame(o, h)) ? list : [...list.filter(o => o.n !== h.n), { n: h.n, file: h.file, savedAt: h.savedAt, title: h.title }]))
       continue
     }
     await change($, list => list.filter(o => !isSame(o, h)))

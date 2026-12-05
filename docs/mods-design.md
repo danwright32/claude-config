@@ -7633,14 +7633,23 @@ chosen afresh, and open to Dan changing:
     before (its lead and title, a grey line for each thing changed, then its buttons), with a third
     button, Hide, between Use and Dismiss. It draws three at once and counts the rest in one grey
     line, "+9 more: type /handoff list to see all", so it never holds more than four rows of
-    handoffs: seven terminal lines when nothing named has changed, and one more for each named thing
-    that has, which has no cap. The lead is drawn whole, so a long title is the run that is cut.
+    handoffs. Of one handoff's changed lines it draws two and counts the rest in a grey line of
+    their own, "+3 more changed" (Dan, 2026-12-05, on seeing that they had no cap), so the band is
+    seven terminal lines when nothing named has changed and sixteen at most: three handoffs of a
+    title line, two changed lines, the line counting more and the buttons, then the line counting
+    handoffs. The lead is drawn whole, so a long title is the run that is cut.
     One waiting behind the three moves up when one of them leaves, and only then is GitHub asked
-    about what it names. A handoff saved after the start is never added.
+    about what it names. A handoff saved after the start is never added. One whose file is there
+    but cannot be read when the band draws it keeps its place with a grey "could not be read:
+    <why>" line and its buttons, and is read again at the next draw: Use on it sends nothing and
+    says why, Dismiss archives it as it is.
   - Each button's id ends in its handoff's number among those offered at the start (`use:2`,
     `hide:2`, `dismiss:2`), which never changes in the session, so a press reaches the handoff it
     was drawn under whatever has left the band since. A band the earlier version drew, with one
-    handoff and no numbers, is still answered as number 1.
+    handoff and no numbers, is still answered as number 1. Where a click cannot land, the three
+    are drawn as one line to type, "type: /press handoff use:2  or hide:2  or dismiss:2" (51
+    columns, 54 with a two digit number), through each button's `instead`. Left to mod-kit's own
+    words each button spells its whole command, which took 87 columns for the three.
   - Hide ("Hidden in this session only.") takes a handoff off this session's band and touches
     nothing saved. What a session hid is kept in the mod's `$.store` under the session's id, one
     key for each handoff (`hidden:<session>:<file>`), so a resume or a compaction, which keep the

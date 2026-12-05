@@ -7,10 +7,12 @@ export type HandoffShown = { key: string; savedAt: number; file?: string }
 
 /**
  * One handoff offered at this session's start: its number among them (1 the newest, never changed
- * while the session lasts), the file it is saved in and when it was saved. Its title, and the lines
- * for what changed since it was saved, are read the first time the band draws it.
+ * while the session lasts), the file it is saved in, when it was saved and its title. The lines for
+ * what changed since it was saved are read the first time the band draws it. `unread` is why its
+ * file, though there, could not be read at the last draw: it has no `changes` then, and is read
+ * again at the next.
  */
-export type HandoffOffered = { n: number; file: string; savedAt: number; title?: string; changes?: string[] }
+export type HandoffOffered = { n: number; file: string; savedAt: number; title?: string; changes?: string[]; unread?: string }
 
 declare module 'claude-code' {
   interface PluginState {

@@ -600,6 +600,55 @@ test('a hidden handoff whose file cannot be read when handoffs are offered again
   await ui.unmount()
 })
 
+// A handoff offered at the start whose file is there but cannot be read when the band comes to draw
+// it is not gone: it keeps its place, says so, and is read again the next time the band is drawn.
+test('a handoff whose file cannot be read when it moves up is drawn as unread, never dropped, and reads again once the file does', withKit, async ($, on) => {
+  const w = world(on, { files: many(5) })
+  await start($, w.clock)
+  const ui = await mount($)
+  const whole = w.files[lineOf('s4')] as string
+  w.files[lineOf('s4')] = '{"v":2,'
+  await ui.press({ key: 'handoff:hide:1' })
+  await w.clock.settle()
+  const band = await lines(ui)
+  expect(band.filter(l => l.startsWith('Handoff saved '))).toEqual(['Handoff saved 2h ago: Line of work 2', 'Handoff saved 3h ago: Line of work 3', 'Handoff saved 4h ago: Line of work 4'])
+  expect(band.slice(-3)).toEqual([expect.stringMatching(/^ {3}could not be read: not JSON \(\S.*\)$/), BUTTONS, '+1 more: type /handoff list to see all'])
+  // Use on it sends nothing, leaves it saved where it was, and says why.
+  await ui.press({ key: 'handoff:use:4' })
+  await w.clock.settle()
+  expect(w.submitted).toEqual([])
+  expect(w.files[lineOf('s4')]).toBe('{"v":2,')
+  expect(Object.keys(w.files).filter(f => f.includes('/archive/'))).toEqual([])
+  expect(w.toasts.slice(1)).toEqual([expect.stringMatching(/^This handoff could not be read \(not JSON \(\S.*\)\), so it was not sent\. It is still saved\.$/)])
+  expect((await lines(ui)).filter(l => l.startsWith('Handoff saved '))).toHaveLength(3)
+  // The file reads again: the next time the band is drawn, so does the handoff.
+  w.files[lineOf('s4')] = whole
+  await ui.press({ key: 'handoff:hide:2' })
+  await w.clock.settle()
+  expect(await lines(ui)).toEqual(['Handoff saved 3h ago: Line of work 3', BUTTONS, 'Handoff saved 4h ago: Line of work 4', BUTTONS, 'Handoff saved 5h ago: Line of work 5', BUTTONS])
+  await ui.press({ key: 'handoff:use:4' })
+  await w.clock.settle()
+  expect(w.submitted).toEqual([{ text: 'Pick up line 4.', asUser: true }])
+  await ui.unmount()
+})
+
+test('Dismiss on a handoff that cannot be read still takes it away, into the archive', withKit, async ($, on) => {
+  const w = world(on, { files: many(4) })
+  await start($, w.clock)
+  const ui = await mount($)
+  w.files[lineOf('s4')] = '{"v":2,'
+  await ui.press({ key: 'handoff:hide:1' })
+  await w.clock.settle()
+  expect((await lines(ui)).slice(-3)).toEqual(['Handoff saved 4h ago: Line of work 4', expect.stringMatching(/^ {3}could not be read: /), BUTTONS])
+  await ui.press({ key: 'handoff:dismiss:4' })
+  await w.clock.settle()
+  expect(lineOf('s4') in w.files).toBe(false)
+  expect(w.files[`${GDIR}/archive/${T0}-dismissed-s4.json`]).toBe('{"v":2,')
+  expect(await lines(ui)).toEqual(['Handoff saved 2h ago: Line of work 2', BUTTONS, 'Handoff saved 3h ago: Line of work 3', BUTTONS])
+  expect(w.toasts).toEqual(['Hidden in this session only.'])
+  await ui.unmount()
+})
+
 test('Hide takes a handoff off this session band only: it stays saved, a compaction keeps it hidden, and another session is still offered it', withKit, async ($, on) => {
   const w = world(on, { files: many(2) })
   await start($, w.clock)
