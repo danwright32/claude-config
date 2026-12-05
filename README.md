@@ -11642,7 +11642,11 @@ scope-modes in #961, asked once per command beside `pipeline`), of the /goal a s
 record in that transcript decides, so a goal met with no `/goal clear` is none; a none whose newest
 goal its own check cleared as met carries `met`, the condition, the check's reason and the record's
 id, #1563, for the Goal accomplished box; `unreadable` with why, never none, when the file cannot be
-read; sleep mode and the goal tracker both read it), of the merge helper
+read; since #4381 answered from what it kept of each transcript under
+`~/.claude/state/mod-kit/transcripts` plus what was added since, `hooks/transcript.ts`, its one
+process cut at 8 s, under the 10 s Claude Code gives a noun, and a read that runs out of its 5 s
+budget `unreadable` until a later read goes on from where it stopped; sleep mode and the goal
+tracker both read it), of the merge helper
 (`$.modkit.mergeHelper(command)`, given a command `pipeline` gave, #1251: the `gh pr merge` it runs
 through `merge-when-ready.sh`, read as `gh` reads it, the one finding of it scope-modes and is it
 live both ask; only a command that runs it counts, as the program or the script a shell, `source` or
