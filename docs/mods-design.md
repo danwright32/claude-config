@@ -10170,9 +10170,9 @@ every guard's picker, a scan, and renders of the phone.
   bigger version keeps its wording (his decision of 2026-12-05, on #4364): it pads nothing and
   draws no rule, and its facts begin with a two space indent.
 - **The settled designs were redrawn to match, on Dan's answer.** Dan chose "1.1 Update the design
-  pages" on 2026-12-05, in the main session's picker "Which of these should I act on?", under the
-  line "the settled design pages for the offer picker (docs/design/bigger-is-better-offer.html and
-  the explainer) get redrawn to the labeled lines #4501 ships, replacing the table". No design
+  pages" on 2026-12-05, in the main session's picker "Which of these should I act on?", under a
+  line saying the settled design pages for the offer picker (docs/design/bigger-is-better-offer.html
+  and the explainer) are redrawn as the labeled lines #4501 shipped, replacing the table. No design
   round was run. `docs/design/bigger-is-better-offer.html` now draws its one frame as labeled
   lines, and D4 to D11, D14 and D17 are reworded, each keeping what it said before in its reason;
   D17 is proved by mod-kit's tests and the scan. `docs/design/bigger-is-better-explainer.html`
