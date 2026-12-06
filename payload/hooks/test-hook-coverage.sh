@@ -86,7 +86,7 @@ uncovered_now() { # uncovered_now <hooks dir>  -> one basename per line, sorted
   # found that way, so it is asked by hook_name_pattern itself.
   local named
   named="$(LC_ALL=C grep -ahoE '[A-Za-z0-9_.-]+' "${suites[@]}" 2>/dev/null \
-    | awk 'FNR == NR { want[$0] = 1; next }
+    | awk 'FILENAME == ARGV[1] { want[$0] = 1; next }
       ($0 in seen) { next }
       { seen[$0] = 1; n = split($0, seg, ".")
         for (i = 1; i <= n; i++) {
