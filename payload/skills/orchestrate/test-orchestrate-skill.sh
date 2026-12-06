@@ -181,8 +181,8 @@ check "#3095 the tabs_context_mcp prohibition carries the one exception" "$(has 
 # item. Each check matches a phrase only that rule writes, so a later trim cannot drop one in silence.
 check "#3542 agent rules forbid the lessons review's read key" "$(has "$RULES" "Never use the lessons review's read key")"
 check "#3542 agent rules say a finding judged not real is handed back and the push waits" "$(has "$RULES" 'hand it back, and the push waits')"
-# The load is read by whoever pushes, which since claude-config#4358 is the session and not the
-# builder, so the rule lives in the skill's push step.
+# The load is read by whoever pushes. The session pushes and a builder does not, so the rule lives
+# in the skill's push step and not in the agent rules.
 check "#3542 the skill reads the load before a push against the run's limit" "$(has "$SKILL" 'run `uptime` before each push')"
 check "#4358 agent rules no longer tell a builder to read the load before a push it does not make" "$(grep -F -q -- 'run `uptime` before each push' "$RULES" && echo 'agent rules still read the load before a push' || echo ok)"
 check "#3542 agent rules run only the brief's suites, one at a time, on a quiet Mac" "$(has "$RULES" 'unless your brief says the Mac must stay quiet')"
@@ -351,9 +351,9 @@ review_step_n="$(grep -n -m 1 -F 'Review the full diff of the local branch' <<< 
 review_step_n="${review_step_n%%:*}"
 open_step_n="$(grep -n -m 1 -F 'Open the pull request yourself' <<< "$reports")"
 open_step_n="${open_step_n%%:*}"
-# claude-config#4358 put the review ahead of the first push, where #4011 had the checks read first:
-# a fix pushed after the opening starts every check again. What #4011 was for still holds, in the
-# two checks after this one: a failing check goes back as a must fix, and now its fix is reviewed.
+# The review comes before the first push because a fix pushed after the opening starts every check
+# again. The checks are still read once the pull request is open, and the two checks after this one
+# hold that a failing check goes back as a must fix and that its fix is reviewed.
 check "#4358 the diff is reviewed before the pull request opens, and the checks are read once it is open" "$([ -n "$check_step" ] && [ -n "$review_step_n" ] && [ -n "$open_step_n" ] && [ "$review_step_n" -lt "$open_step_n" ] && [ "$open_step_n" -lt "$check_step" ] && echo ok || echo "review step line '${review_step_n}', opening step line '${open_step_n}', checks step line '${check_step}'")"
 check "#4011 a failing check goes back to the agent as a must fix" "$(holds "$reports" 'A failing check goes back to the same agent as a must fix' 'section 5 does not send a failing check back')"
 check "#4358 the fix for a failing check is reviewed before it is pushed" "$(holds "$reports" 'its fix is reviewed as step 2 says before you push it' 'section 5 pushes the fix for a failing check unreviewed')"

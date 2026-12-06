@@ -2,24 +2,25 @@
 """How often the guard on opening a pull request would have held, counted over this Mac's own
 session records (claude-config#4358).
 
-    python3 -I tools/review-before-pr-count.py [--days 14] [--records DIR] [--hooks DIR]
+    python3 -I tools/review-before-pr-count.py [--days 14] [--records DIR] [--hooks DIR] [--ledger FILE]
     python3 -I tools/review-before-pr-count.py --planted-only
     python3 -I tools/review-before-pr-count.py --pr-figures --from YYYY-MM-DD --to YYYY-MM-DD [--records DIR]
 
---pr-figures prints the two figures the issue is judged by, for the pull requests gh pr create
-opened in this Mac's records (a subagent's included) whose opening falls in the window, read in US
-Eastern time with the second day not included: the share of the merged ones with a push after they
-opened, with its n, and the median minutes from opened to merged, with its n. Each pull request's
+--pr-figures prints three figures for the pull requests gh pr create opened in this Mac's records
+(a subagent's included) whose opening falls in the window, read in US Eastern time with the second
+day not included: the share of the merged ones with a push after they opened, with its n; the same
+share leaving out merges that bring the base branch in; and the median minutes from opened to
+merged, with its n. The first and the last are the two the issue is judged by. Each pull request's
 state, times and commit dates come from GitHub through gh pr view, read only, one call a pull
 request. A push after opening is a commit whose commit date is after the opening: a commit made or
 rebased after it has one, a commit made before it and pushed after it does not, so that case is
 not seen. A pull request gh cannot read (a lapsed login, an account without access) is counted
-apart and left out of both figures. Run it over the week before the change as well as the week
+apart and left out of every figure. Run it over the week before the change as well as the week
 after, so the two are measured the same way.
 
 READ ONLY. It prints counts under fixed labels and nothing else. No command, branch, description,
 path or other text from a record is printed, written to a file or copied anywhere: a command is
-handed to the guard's own parser through a pipe, and what comes back is one of three words, a
+handed to the guard's own parser through a pipe, and what comes back is one of four words, a
 number and a branch name that is compared and dropped.
 
 WHOSE READING. The counts come from the guard's own code, not from a query written beside it:
@@ -72,8 +73,10 @@ ledger is said to have none, which is not the same answer as a ledger with nothi
 --ledger   the guard's ledger of refusals (default: pr-opening-refusals.tsv in AI_REVIEW_STATE_DIR,
            or in ~/.claude/state/ai-review).
 --records the folder holding one folder a project, each with one .jsonl a main session
-           (default ~/.claude/projects). Records of subagents sit a level deeper and are not read,
-           as the guard reads only the session's own transcript.
+           (default ~/.claude/projects). In the guard's count, records of subagents sit a level
+           deeper and are not read, as the guard reads only the session's own transcript;
+           --pr-figures reads them too, since a subagent can open a pull request. A folder that
+           cannot be listed stops either with exit 2.
 --hooks    the hooks folder whose lib/ the reading comes from (default: payload/hooks beside this
            script's checkout).
 Exit 0 counted; 2 wrong arguments or a library missing; 3 the planted rows came out wrong.
@@ -661,6 +664,11 @@ def pr_openings(records, since, parser, ra):
     gh pr create that fails on a pull request already open prints that one's address too, as an
     error, so an error answer opens nothing."""
     found = set()
+    # os.walk passes over a folder it cannot list in silence, which would print a real looking zero.
+    try:
+        os.listdir(records)
+    except OSError:
+        fail(2, "the records folder could not be listed")
     for folder, _dirs, names in os.walk(records):
         for name in sorted(n for n in names if n.endswith(".jsonl")):
             path = os.path.join(folder, name)

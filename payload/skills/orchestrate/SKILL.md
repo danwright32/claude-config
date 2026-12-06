@@ -33,7 +33,7 @@ Build the board, one row per item:
 | # | Item | Source | Repo and area | Kind | Agent | Model | Wave | Waits on |
 |---|---|---|---|---|---|---|---|---|
 
-Source is what intake recorded: `Slack <channel id> <ts>`, `list <list id> <record id>`, `<repo>#<n>`, or `chat`. Kind is `check` (read only answer), `investigate` (cause and recommendation) or `build` (fix, pushed as a branch). Model comes from "Which model a builder runs on" below.
+Source is what intake recorded: `Slack <channel id> <ts>`, `list <list id> <record id>`, `<repo>#<n>`, or `chat`. Kind is `check` (read only answer), `investigate` (cause and recommendation) or `build` (a fix the builder commits on a branch and hands back; the session pushes it once the branch is reviewed). Model comes from "Which model a builder runs on" below.
 
 Matching items to agents:
 - Two items that edit the same files, component, workflow, job or table never run at the same time. If they are one fix, give both to ONE agent in one brief. Otherwise the later one waits until the earlier one's pull request has merged.

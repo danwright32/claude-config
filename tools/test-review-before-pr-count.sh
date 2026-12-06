@@ -82,7 +82,7 @@ PY
 python3 "$WORK/mk.py" "$REC/proj/sess1.jsonl" running
 python3 "$WORK/mk.py" "$REC/proj/sess1/subagents/agent-1.jsonl" plain   # a subagent's record, a level deeper
 python3 "$WORK/mk.py" "$REC/other/old.jsonl" plain
-touch -t 202601010000 "$REC/other/old.jsonl"                             # far outside any window asked for
+touch -t 202601010000 "$REC/other/old.jsonl"                             # older than the default window
 printf 'not a record\n' > "$REC/proj/notes.txt"
 sums(){ find "$REC" -type f -exec shasum {} + | sort -k2; find "$REC" | sort; }
 before="$(sums)"
@@ -284,6 +284,10 @@ PY
 out="$(python3 -I "$WORK/count-broken.py" --hooks "$HOOKS" --planted-only 2>&1)"; rc=$?
 check_eq "figures that come out wrong on the planted rows exit 3" "3" "$rc"
 check "naming the figure" "pushed: planted 2, counted" "$out"
+out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$WORK/no-such-records" 2>&1)"; rc=$?
+check_eq "a records folder that is not there is refused, never counted as no pull requests" "2" "$rc"
+check "saying the folder could not be read" "the records folder could not be listed" "$out"
+check_not "and printing no figure that would read as a real zero" "pull requests gh pr create opened, found in the records" "$out"
 NOPR="$WORK/records-none"; mkdir -p "$NOPR/proj"; printf '%s\n' '{"type":"user","message":{"role":"user","content":"go"}}' > "$NOPR/proj/s.jsonl"
 out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$NOPR" 2>&1)"; rc=$?
 check_eq "with no merged pull request it still exits 0" "0" "$rc"
