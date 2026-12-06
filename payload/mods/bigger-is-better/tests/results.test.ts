@@ -2100,6 +2100,42 @@ test('R7 reader: a settled result past its keep days stays, with the record besi
   expect(w.store['resultAsked:o5']).toBeUndefined()
 })
 
+test('R7 reader: where the record beside a result past its keep days cannot be read, that one result is kept and the failure is said, and the start still reads the results that wait', KIT, async ($, on) => {
+  const w = await app($, on)
+  const seed = () => {
+    w.store['result:o5'] = {
+      v: 1, offer: 'o5', subject: `${APP}@7-old-report`, main: APP, shown: '7-old-report in app', at: iso(T0), session: 's1', headless: false,
+      kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', promised: { text: 'the report loads in 2 seconds', number: 2, unit: 'seconds', direction: 'lower' },
+      label: 'measured', verdict: 'short', shipped: false, basis: 'timed over 20 loads', measured: { text: 'it loads in 2.6 seconds', number: 2.6 }, question: 'q5', answer: { at: iso(T0), chose: 'ship' },
+    }
+    w.store['resultAsked:o5'] = { v: 1, offer: 'o5', about: { kind: 'happened', what: 'The bigger version for 7-old-report in app', day: '2026-12-02' }, typed: [{ at: iso(T0), day: '2026-12-02', words: 'was the cache cold', step: 'decide' }] }
+    // Shown an hour ago, so the result is due to go and the reader itself reads no record at this start.
+    w.store.typedShown = { v: 1, at: iso(T0 + KEEP_DAYS * DAY), shown: [`o5:decide:${iso(T0)}`] }
+  }
+  await w.clock.advance(KEEP_DAYS * DAY + HOUR)
+  const SAID = `${FAILED}read what Dan typed at the questions of the result of offer o5 (the store could not be read), so that result is kept at this start`
+  // The store refuses one read a start, each in turn, until the refused one is the read of the record beside the result.
+  let hit = 0
+  for (let n = 1; n <= 40 && hit === 0; n++) {
+    seed()
+    w.logs.length = 0
+    w.tctl.readFailsAt = n
+    await again($, w, `s${n}`)
+    w.tctl.readFailsAt = undefined
+    if (!w.logs.some(l => l.startsWith(SAID))) continue
+    hit = n
+    expect(kept(w).map(r => r.offer)).toEqual(['o5'])
+    expect(w.store['resultAsked:o5']).toBeDefined()
+    expect(w.logs.filter(l => l.includes('read the results waiting at this start'))).toEqual([])
+    expect(w.logs.join('\n')).not.toContain('was the cache cold')
+  }
+  expect(hit).toBeGreaterThan(0)
+  // The control: with every read answered the same result is removed.
+  seed()
+  await again($, w, 'last')
+  expect(kept(w)).toEqual([])
+})
+
 // ---- Results beside an urgent patch whose checkout has no GitHub remote ----
 
 const PATCH_BRANCH = 'hotfix-signin'

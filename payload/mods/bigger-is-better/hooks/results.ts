@@ -1797,10 +1797,13 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
         return (await openQuestion($, undefined, s, placeOf(s), () => offerFor($, s.offer))).result
       })
       const r = 'said' in read ? held : read.value
-      // A pass that cannot be read may name the offer, so nothing is removed while one cannot. Nor
-      // is a result whose record beside it holds words Dan typed and has not been shown: the
-      // record goes with the result, and the reader shows them no more than once a week.
-      if (kept.unread === 0 && settled(r) && now - lastAt(r) > KEEP_DAYS * DAY_MS && !named.has(r.offer) && !(await typedUnshown($, r.offer, await shownIds()))) {
+      // A pass that cannot be read may name the offer, so nothing is removed while one cannot.
+      const due = kept.unread === 0 && settled(r) && now - lastAt(r) > KEEP_DAYS * DAY_MS && !named.has(r.offer)
+      // Nor is a result whose record beside it holds words Dan typed and has not been shown: the
+      // record goes with the result, and the reader shows them no more than once a week. A record
+      // that cannot be asked about keeps its result too.
+      const waits = due ? await step($, `read what Dan typed at the questions of the result of offer ${r.offer}`, 'that result is kept at this start', async () => typedUnshown($, r.offer, await shownIds())) : undefined
+      if (due && waits !== undefined && 'value' in waits && !waits.value) {
         const at = await resultAt($, r.offer)
         if (at.result !== undefined && (await storeRemove($, keyOf(r.offer), at.version))) {
           await event($, 'result-removed', { offer: r.offer, verdict: r.verdict, keepDays: KEEP_DAYS })

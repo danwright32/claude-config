@@ -109,9 +109,8 @@ judged(){   # $1 = the hooks folder
 }
 
 # "ok" where no entry of a named list is a picker NOT YET MOVED under an issue that has moved its
-# pickers, or the issue, file and expression of each that is. The four result pickers moved under
-# #4375, the deleted file question and the two pairing questions under #4402, and all seven stay
-# off the list.
+# pickers, or the issue, file and expression of each that is. An issue named here has built its
+# pickers from parts, so listing one of them as not moved again would let it be built another way.
 MOVED_UNDER='#4375 #4402'
 none_for_moved(){   # $1 = a named list
   local named
