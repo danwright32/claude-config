@@ -5,6 +5,7 @@
 // Pure. Kept here once and copied byte for byte into each mod that asks it
 // (hooks/mod-kit/biggerisbetter.ts, which tools/check-mod-shared-parts.sh holds to this one),
 // since a mod cannot import another mod's files.
+import { RECOMMEND_LINE } from './questionlayout.ts'
 import { rowsAt } from './shown.ts'
 
 /** `metadata.source` of the guard's picker, followed by `:<the offer's id>`. */
@@ -36,8 +37,8 @@ export const biggerOwed = (source: unknown): string | undefined =>
 export const CEILING_LINE = '  Ceiling, '
 /** The same line in an offer of no bigger version: this and the basis. */
 export const AT_CEILING_LINE = 'Already at its ceiling: '
-/** The line for the recommendation: this, the version recommended, a full stop and the reason. */
-export const REASON_LINE = 'Recommended: '
+/** The line for the recommendation, as the shared layout that draws it begins one. */
+export const REASON_LINE = RECOMMEND_LINE
 
 /**
  * The rows past the limit every picker is held to that this picker's question may take, to hand to

@@ -9955,42 +9955,43 @@ and `docs/design/bigger-is-better-explainer.html` (the page, P1 to P11). Where t
 bullet above it differ about the picker of two versions, this section is the newer. The picture of
 the two lists, its lines "Ceiling" and "Promises", and the 22 row allowance (a spare row each for
 the ceiling's basis and for the reason) were the picker of two versions, and describe no picker
-the guard asks now: that picker is the table below. The picker of no bigger version keeps its
+the guard asks now. That picker was a table of two columns until #4501, and is now labeled lines:
+the bullets below say what it shows today, and
+[the guard's questions as labeled lines](#the-guards-questions-as-labeled-lines-4501) says what
+changed and why. The picker of no bigger version keeps its
 wording, one list with "Size", "Risk", "Removes", "New recurring cost", "Safety controls" and
 "Already at its ceiling:", and keeps its one spare row, for the second row of that last line, so
 it is 21 rows at most.
 
-- **The table is drawn by one builder (`hooks/table.ts`).** `questionText` joins facts with a rule of
-  76 box drawing characters, then a rule, a blank line and "Recommended: <label>. <why>".
-  `versionsFact` draws one fact as a table: a row naming the two versions, then a row a fact, a
-  label in the first 16 columns and one cell for each version, wrapped inside its own column. A
-  fact the same in both versions is written once, across both. `answerLabels` puts the
-  recommended answer first and marks it. Widths are counted by mod-kit's `columnsIn`, the widths
-  `rowsAt` counts with, and `rowsAt` counts a box drawing character as one column.
-  `hooks/asked.ts` takes its recommendation line and its labels from the same module, and words
-  its own about line, facts and answers.
+- **The picker is laid out by mod-kit's shared layout (`hooks/mod-kit/questionlayout.ts`).**
+  `comparedFact` makes a fact two versions each say, `questionText` sets one blank line between
+  facts and ends on "Recommended: <label>. <why>", and `answerLabels` puts the recommended answer
+  first and marks it. The layout pads nothing and draws no rule. `hooks/asked.ts` takes its
+  recommendation line, its labels and (since #4501) the blank line between its parts from the
+  same module, and words its own about line, facts and answers.
 - **What the picker of two versions shows.** "Takes away", only when either version takes
-  something away, one entry a row, a version taking nothing reading "nothing"; "Deletes", only
+  something away, a version's entries on its one line with a semicolon between them and a version
+  taking nothing reading "nothing"; "Deletes", only
   when either version lists a file it deletes (below); "Risk"; "Recurring cost"; and "You get", labeled "You get (now <figure>)" where the offer has a figure
-  both versions start from, each cell holding what the version gets and, on its second row, the
-  change from that figure. It has no question sentence and no description on an answer. The
+  both versions start from, each version's line holding what it gets and, after it in parentheses,
+  the change from that figure. A fact that reads the same in both versions is one line, "Both:".
+  It has no question sentence and no description on an answer. The
   answers are "As asked", "Bigger" and "Explain in a page", read by their labels and never by
   their place, since the recommended one is first.
 - **It must fit the window.** `pickerFault` refuses an offer of two versions whose question is
   over 15 rows: 24 window rows, less the dialog's own 10 and the 3 answers, plus the 4 dialog rows
-  above the question that may be hidden while the row naming the versions stays in view. The
-  refusal names every cell that runs past one row, the reason included.
+  above the question that may be hidden while the question's first line stays in view. The
+  refusal names every field whose line runs past one row, the reason included.
 - **A version that deletes files shows them before Dan can pick it** (Dan, 2026-12-05, on how
-  the table shows them: "Row, full list on page"). The "Deletes" row stands under "Takes away".
-  Each cell counts the version's files and names the first two by path ("5 files: a, b and 3
-  more"), and reads "no file" for a version that lists none beside one that does, so a long list
-  makes the table no taller. The page lists every file. An offer with no page to list them (one
-  of two versions stored under format 2) has every path in the row. The row is a row like any
-  other: a table it runs past its rows is refused naming `removesPaths`. Ruled out: a row a
-  path (the table has 15 rows and the settled sample takes 14) and lines under the table (the
-  settled layout has none).
+  the table then showed them: "Row, full list on page"). The "Deletes" fact stands under "Takes
+  away". Each version's line counts its files and names the first two by path ("5 files: a, b and
+  3 more"), and reads "no file" for a version that lists none beside one that does, so a longer
+  list adds no path to the line. The page lists every file. An offer with no page to list them
+  (one of two versions stored under format 2) has every path on the line. The fact is a fact like
+  any other: a picker it runs past its rows is refused naming `removesPaths`. Ruled out: a row a
+  path (the picker has 15 rows) and lines under the facts.
 - **Format 3 (`hooks/offer-format-3.ts`)** is format 2, the list of the files each version
-  deletes included (`removesPaths`, #4334), with what the table and the page need, on
+  deletes included (`removesPaths`, #4334), with what the picker and the page need, on
   an offer of two versions only: `subject`; `now` (`text`, and `number` where there is one);
   `asked.gets` (the same two); `change` on each version, where there is a `now`; and `plan`,
   `breaks` and `noticedBy` on each version. What the bigger version gets is
@@ -10000,9 +10001,9 @@ it is 21 rows at most.
   change to format 2 because main shipped its own format 2 (#4334) while this was built, and a
   format a store was written under is never edited. An offer stored under format 1 or format 2
   is still read by its own reader and never written again under another. One of two versions
-  still waiting under either is asked as the table with two answers and no "Explain in a page",
-  since it holds no plan to draw a page from, and its "You get" cell for the version asked for is
-  empty (Dan, 2026-12-05: "Keep, table without Explain").
+  still waiting under either is asked as the same picker with two answers and no "Explain in a
+  page", since it holds no plan to draw a page from, and its "You get" fact has no line for the
+  version asked for (Dan, 2026-12-05: "Keep, table without Explain").
 - **"Explain in a page" is no pick.** The guard writes the page from the stored offer
   (`hooks/page.ts` `pageOf`, through `pageFor` in `hooks/offer.ts`) to `pages/<offer id>.html`
   in the records folder, whole each time, by `writePage` in `hooks/records.ts`. It writes a
@@ -10022,7 +10023,8 @@ it is 21 rows at most.
   right, keep it"), what could break with each version and who would notice, a part "Files
   deleted" with every file of each version under its name where either deletes one ("No file"
   under a version that deletes none), the recommendation,
-  and "The question is waiting in the terminal." It is drawn in grays, light and dark, and every
+  and "The question is waiting in the Claude session that asked it." (it named the terminal
+  until #4501: the page is read on the phone too). It is drawn in grays, light and dark, and every
   field is escaped. The design drew no dark scheme, no form for a published artifact and no
   "Files deleted" part; all three were added here.
 - **A changed page is not published (`hooks/published.ts`, #4195's R15).** A hook on each
@@ -10049,6 +10051,79 @@ it is 21 rows at most.
   holds a file between a hook and the tool), and whether a publish that was passed on succeeded.
   What the check rests on, and what of it nobody has yet seen, is in
   [what was measured of an Artifact publish](#what-was-measured-of-an-artifact-publish).
+
+### The guard's questions as labeled lines (#4501)
+
+The table of #4364 was built for the terminal: two columns placed by counting spaces, and a rule
+of 76 box drawing characters between facts. The Claude phone app shows the same question in a
+proportional font. Measured from a screenshot of that picker on the phone, 2026-12-05: a row held
+31 to 32 letters and exactly 15 box drawing characters, so each rule wrapped into six rows and no
+column lined up. Dan picked the bigger version of #4501 the same day: one layout in mod-kit for
+every guard's picker, a scan, and renders of the phone.
+
+- **One layout, `hooks/questionlayout.ts` in mod-kit**, copied into each mod that asks like every
+  shared file. A fact two versions each say is its label on a line of its own, then "As asked:
+  ..." and "Bigger: ...", or one line "Both: ..." where they read the same. A fact with one value
+  is "Label: value". One blank line stands between facts, and the recommendation is last. Every
+  line of a fact is flattened (a run of white space is one space, none at either end), so a caller
+  cannot place text by spaces through it. Each surface wraps a long line for itself.
+- **The widths it is designed to** are `NARROW_COLUMNS`, 30 letters a row, and `NARROW_RULE`, 12
+  characters of a rule, each a little under what was measured so a larger text size still fits.
+  The layout draws no rule at all; `NARROW_RULE` is what the scan holds any other code to.
+- **It still has to fit the terminal.** A label on its own line costs a row a fact, and the picker
+  of two versions has 15 (`TWO_VERSION_ROWS`, the number the table was held to, unchanged, as is
+  the test `pickerFault` makes). So `questionText` takes the rows it may use (`fit`) and draws the
+  first of three ways that fits: facts apart, as above; each label joined to its lines ("Risk, as
+  asked: ...", "Risk, bigger: ..."), which gives back the label's row; then the same with no blank
+  line between facts. The picker of two versions passes `fit`; a question that gives none is drawn
+  apart. With each value on one row, three facts fit apart, four are joined, and five are joined
+  and closed up.
+- **What that does to which offers are refused**, measured by drawing every offer of two versions
+  this Mac had on record (67, in `~/.claude-bigger-is-better/decisions.jsonl`, 2026-12-05) both
+  ways: the table took more than 15 rows for 2 of them and the layout for none, no offer that fit
+  the table fails the layout, the mean is 12.3 rows against the table's 12.8, and 61 are drawn
+  apart, 6 joined and none closed up. None of the 67 has five facts; the tests hold that shape.
+- **The scan, `tools/check-mod-question-layout.sh`** (`tools/lib/question_layout.py`,
+  `tests/test-mod-question-layout.sh`), reads every mod's hooks and fails on text padded into
+  columns (`padEnd`, `padStart`, a repeat of spaces) and on a rule wider than `NARROW_RULE`,
+  which it reads from the layout. Code that pads something that is no question (source text
+  blanked for a reader, the steps card, the band) is named in its list, with the reason, and an
+  entry that matches nothing fails. It was seen to fail on the table's own file as #4491 shipped
+  it, kept as a fixture.
+- **The questions built from parts** (`hooks/asked.ts`: a result to judge, what happens to it, a
+  returned pick, any question the guard owes) are drawn through the layout's `partsText`, since
+  their parts come in an order of their own: the about line, the facts, what Dan typed with its
+  reply, the question, the answers and the recommendation, with one blank line between each two.
+  The blank lines are drawn only while the question's first line stays in view in a window 24
+  rows tall, which is 16 question rows with two answers, 15 with three and 14 with four. A
+  question taller than that with every part apart keeps a blank line only above the question and
+  under its answers, and one too tall for those two is closed up as it was before. So the blank
+  lines never take a row from the facts and never refuse a question; the rows each part is
+  capped at, and the 20 the whole is held to, are unchanged. Drawn by the code before and after
+  over a grid of 2,916 invented questions on 2026-12-05 (three lengths of about line, none to
+  eight facts of three lengths, two to four answers, with and without a recommendation, typed
+  words and a reply), every one was decided the same and read the same but for blank lines:
+  1,406 were drawn with them and 1,510 closed up, and the tallest drawn with them took 16 rows.
+  None of the grid is refused either way, and this Mac held no stored question of this kind to
+  replay. What a record keeps of a question has no blank line.
+- **Not held.** The scan reads source, so text a mod is handed at run time and passes through
+  as lines is not seen, and `shownFault` refuses no column or rule at run time: that would change
+  what every guard's picker is refused for, and was left for Dan to decide. The picker of no
+  bigger version keeps its wording (his decision of 2026-12-05, on #4364): it pads nothing and
+  draws no rule, and its facts begin with a two space indent.
+- **The settled designs were redrawn to match, on Dan's answer.** Dan chose "1.1 Update the design
+  pages" on 2026-12-05, in the main session's picker "Which of these should I act on?", under the
+  line "the settled design pages for the offer picker (docs/design/bigger-is-better-offer.html and
+  the explainer) get redrawn to the labeled lines #4501 ships, replacing the table". No design
+  round was run. `docs/design/bigger-is-better-offer.html` now draws its one frame as labeled
+  lines, and D4 to D11, D14 and D17 are reworded, each keeping what it said before in its reason;
+  D17 is proved by mod-kit's tests and the scan. `docs/design/bigger-is-better-explainer.html`
+  changes its closing line and P8, and nothing else. Each page's spec was first rebuilt from the
+  sealed page and written again with `make-settled.py`, which gave the committed page back byte
+  for byte, so the redrawn pages differ from the old ones only where the spec was changed. Each
+  is sealed, and section 7 of `tests/test-mod-question-layout.sh` holds that, the quoted answer
+  and its day, the labeled frame and the closing line.
+  `tests/offer-picker.test.ts` holds the picker to what is built.
 
 ### What was measured of an Artifact publish
 

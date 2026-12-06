@@ -22,6 +22,9 @@ export const MOD = 'bigger-is-better'
 export const GUARD = 'the bigger is better guard'
 /** How a line said to Dan about this mod starts. */
 export const GUARD_SAID = 'The bigger is better guard'
+/** The names the two versions of an offer are shown under, in the picker and on the page. */
+export const ASKED_NAME = 'As asked'
+export const BIGGER_NAME = 'Bigger'
 
 export type Tool = Parameters<EngineInterface['tool']['register']>[0]
 

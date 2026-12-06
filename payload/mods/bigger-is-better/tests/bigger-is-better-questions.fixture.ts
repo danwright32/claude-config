@@ -1,5 +1,5 @@
 export default {
-  "about": "The seven invented sample questions the settled design of claude-config#4402 and #4403 is drawn from. The builder holds the same values as text; the build's preview renders each question from these fields. In \"facts\" each fact is a list of its rows as drawn, and a rule stands between facts; \"question\" is the whole text handed to the dialog, a rule being 76 box drawing characters.",
+  "about": "The seven invented sample questions the settled design of claude-config#4402 and #4403 is drawn from. The builder holds the same values as text; the build's preview renders each question from these fields. In \"facts\" each fact is a list of its lines as drawn, and a blank line stands between facts; \"question\" is the whole text handed to the dialog, laid out by mod-kit's hooks/questionlayout.ts with no column and no rule (claude-config#4501).",
   "questions": {
     "removal": {
       "name": "deleted file",
@@ -10,8 +10,8 @@ export default {
           "You picked its bigger version on 2026-12-04."
         ],
         [
-          "  src/report/query-loader.ts",
-          "  src/report/query-loader.test.ts"
+          "src/report/query-loader.ts",
+          "src/report/query-loader.test.ts"
         ]
       ],
       "recommended": "Delete them",
@@ -20,7 +20,7 @@ export default {
         "Delete them",
         "Put them back"
       ],
-      "question": "Let the faster report page delete 2 files it never said it would remove?\n────────────────────────────────────────────────────────────────────────────\nYou picked its bigger version on 2026-12-04.\n────────────────────────────────────────────────────────────────────────────\n  src/report/query-loader.ts\n  src/report/query-loader.test.ts\n────────────────────────────────────────────────────────────────────────────\n\nRecommended: Delete them. Nothing uses either file after this change."
+      "question": "Let the faster report page delete 2 files it never said it would remove?\n\nYou picked its bigger version on 2026-12-04.\n\nsrc/report/query-loader.ts\nsrc/report/query-loader.test.ts\n\nRecommended: Delete them. Nothing uses either file after this change."
     },
     "exempt": {
       "name": "pairing, stop asking",
@@ -37,7 +37,7 @@ export default {
         "Stop asking, build as asked",
         "Keep asking each time"
       ],
-      "question": "Stop asking you to pick a version for upkeep jobs on config and tooling?\n────────────────────────────────────────────────────────────────────────────\nYour picks for these jobs up to 2026-12-04: as asked 8 times, bigger once.\n────────────────────────────────────────────────────────────────────────────\n\nRecommended: Stop asking, build as asked. You rarely pick bigger for these."
+      "question": "Stop asking you to pick a version for upkeep jobs on config and tooling?\n\nYour picks for these jobs up to 2026-12-04: as asked 8 times, bigger once.\n\nRecommended: Stop asking, build as asked. You rarely pick bigger for these."
     },
     "switchBack": {
       "name": "pairing, ask again",
@@ -54,7 +54,7 @@ export default {
         "Keep building as asked",
         "Ask again each time"
       ],
-      "question": "Ask you to pick a version again for upkeep jobs on config and tooling?\n────────────────────────────────────────────────────────────────────────────\nSince you stopped it on 2026-11-20, 14 of these jobs were built as asked.\n────────────────────────────────────────────────────────────────────────────\n\nRecommended: Keep building as asked. None of the 14 needed redoing."
+      "question": "Ask you to pick a version again for upkeep jobs on config and tooling?\n\nSince you stopped it on 2026-11-20, 14 of these jobs were built as asked.\n\nRecommended: Keep building as asked. None of the 14 needed redoing."
     },
     "deeper": {
       "name": "deeper fix",
@@ -74,7 +74,7 @@ export default {
         "Start the deeper fix",
         "Keep the patch, skip the deeper fix"
       ],
-      "question": "Build the deeper fix for the export, now that its urgent patch is merged?\n────────────────────────────────────────────────────────────────────────────\nThe patch merged on 2026-12-04.\n────────────────────────────────────────────────────────────────────────────\nWhat broke: the export dropped every row past 1,000.\n────────────────────────────────────────────────────────────────────────────\n\nRecommended: Start the deeper fix. The patch only moved the limit to 5,000."
+      "question": "Build the deeper fix for the export, now that its urgent patch is merged?\n\nThe patch merged on 2026-12-04.\n\nWhat broke: the export dropped every row past 1,000.\n\nRecommended: Start the deeper fix. The patch only moved the limit to 5,000."
     },
     "returnBigger": {
       "name": "on return, bigger kept",
@@ -85,14 +85,13 @@ export default {
           "What you asked for was built on 2026-12-03, while you slept."
         ],
         [
-          "Risk            the new query may get a figure wrong (checked against the",
-          "                old page)"
+          "Risk: the new query may get a figure wrong (checked against the old page)"
         ],
         [
-          "Recurring cost  none"
+          "Recurring cost: none"
         ],
         [
-          "You get         Loads in 0.6 s, down from 3.7 s now"
+          "You get: Loads in 0.6 s, down from 3.7 s now"
         ]
       ],
       "recommended": "Build the bigger version too",
@@ -101,7 +100,7 @@ export default {
         "Build the bigger version too",
         "Stop at what was built"
       ],
-      "question": "Build the bigger version of the faster report page as well?\n────────────────────────────────────────────────────────────────────────────\nWhat you asked for was built on 2026-12-03, while you slept.\n────────────────────────────────────────────────────────────────────────────\nRisk            the new query may get a figure wrong (checked against the\n                old page)\n────────────────────────────────────────────────────────────────────────────\nRecurring cost  none\n────────────────────────────────────────────────────────────────────────────\nYou get         Loads in 0.6 s, down from 3.7 s now\n────────────────────────────────────────────────────────────────────────────\n\nRecommended: Build the bigger version too. Far faster, at no new cost."
+      "question": "Build the bigger version of the faster report page as well?\n\nWhat you asked for was built on 2026-12-03, while you slept.\n\nRisk: the new query may get a figure wrong (checked against the old page)\n\nRecurring cost: none\n\nYou get: Loads in 0.6 s, down from 3.7 s now\n\nRecommended: Build the bigger version too. Far faster, at no new cost."
     },
     "returnNone": {
       "name": "on return, none offered",
@@ -121,7 +120,7 @@ export default {
         "Look for a bigger version",
         "Leave it as built"
       ],
-      "question": "Look for a bigger version of the export button rename?\n────────────────────────────────────────────────────────────────────────────\nThe rename was built as you asked on 2026-12-03, while you were away.\n────────────────────────────────────────────────────────────────────────────\nNo bigger version was offered then: the label is set in one place.\n────────────────────────────────────────────────────────────────────────────\n\nRecommended: Look for a bigger version. It would check the 3 other buttons."
+      "question": "Look for a bigger version of the export button rename?\n\nThe rename was built as you asked on 2026-12-03, while you were away.\n\nNo bigger version was offered then: the label is set in one place.\n\nRecommended: Look for a bigger version. It would check the 3 other buttons."
     },
     "returnNothing": {
       "name": "on return, nothing built",
@@ -129,15 +128,18 @@ export default {
       "sentence": "No version of the faster report page was built on 2026-12-03: build which?",
       "facts": [
         [
-          "                As asked                    Bigger",
-          "Risk            a stale figure for up to a  the new query may get a figure",
-          "                minute                      wrong (checked against the old",
-          "                                            page)",
-          "────────────────────────────────────────────────────────────────────────────",
-          "Recurring cost  none for both",
-          "────────────────────────────────────────────────────────────────────────────",
-          "You get         Loads in 3.7 s              Loads in 0.6 s",
-          "(now 4.1 s)     10% faster                  85% faster"
+          "Risk",
+          "As asked: a stale figure for up to a minute",
+          "Bigger: the new query may get a figure wrong (checked against the old page)"
+        ],
+        [
+          "Recurring cost",
+          "Both: none"
+        ],
+        [
+          "You get (now 4.1 s)",
+          "As asked: Loads in 3.7 s (10% faster)",
+          "Bigger: Loads in 0.6 s (85% faster)"
         ]
       ],
       "recommended": "Build the bigger version",
@@ -146,7 +148,7 @@ export default {
         "Build the bigger version",
         "Build it as asked"
       ],
-      "question": "No version of the faster report page was built on 2026-12-03: build which?\n────────────────────────────────────────────────────────────────────────────\n                As asked                    Bigger\nRisk            a stale figure for up to a  the new query may get a figure\n                minute                      wrong (checked against the old\n                                            page)\n────────────────────────────────────────────────────────────────────────────\nRecurring cost  none for both\n────────────────────────────────────────────────────────────────────────────\nYou get         Loads in 3.7 s              Loads in 0.6 s\n(now 4.1 s)     10% faster                  85% faster\n────────────────────────────────────────────────────────────────────────────\n\nRecommended: Build the bigger version. As fast as it can go, at no new cost."
+      "question": "No version of the faster report page was built on 2026-12-03: build which?\n\nRisk\nAs asked: a stale figure for up to a minute\nBigger: the new query may get a figure wrong (checked against the old page)\n\nRecurring cost\nBoth: none\n\nYou get (now 4.1 s)\nAs asked: Loads in 3.7 s (10% faster)\nBigger: Loads in 0.6 s (85% faster)\n\nRecommended: Build the bigger version. As fast as it can go, at no new cost."
     }
   }
 }
