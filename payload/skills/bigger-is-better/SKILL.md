@@ -107,11 +107,12 @@ Each version states, in this order:
 - **Risk**: what could break and who would see it.
 - **What it removes**: a list, or "nothing" said outright. Removing something people use is its own
   entry in that list, never folded into another entry or into the rest. The picker shows them in
-  a Takes away row, one entry a row, and has no such row when neither version takes anything away.
+  a Takes away fact, each version's entries on its one line with a semicolon between them, and has
+  no such fact when neither version takes anything away.
 - **The files it deletes**: the path of every file the version deletes, each written from the root
   of the repository. They are a list of their own, beside what it removes: an entry of what it
   removes is a sentence about what people lose, and covers no file. The picker shows them in a
-  Deletes row, how many and the first two by path, and has no such row when neither version
+  Deletes fact, how many and the first two by path, and has no such fact when neither version
   deletes a file. The page that explains the two versions lists every one.
 - **New recurring cost**: money, minutes, calls to a paid service, or "none".
 - **Safety controls**: each security, permission, compliance or data safety control it touches, or
