@@ -89,6 +89,13 @@ skips_says "export HUSKY=0" 'export HUSKY=0; git commit -m x' 0
 skips_says "behind rtk" 'rtk git commit --no-verify -m x' 0
 skips_says "inside an if" 'if true; then git commit --no-verify -m x; fi' 0
 skips_says "inside bash -c" "bash -c 'git commit --no-verify -m x'" 0
+# A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
+skips_says "inside a quoted heredoc to bash" "bash <<'EOF'"$'\ngit commit --no-verify -m x\nEOF' 0
+skips_says "inside an unquoted heredoc to bash" 'bash <<EOF'$'\ngit commit --no-verify -m x\nEOF' 0
+skips_says "inside a quoted heredoc to sh" "sh <<'EOF'"$'\ngit commit --no-verify -m x\nEOF' 0
+skips_says "inside an unquoted heredoc to zsh" 'zsh <<EOF'$'\ngit commit --no-verify -m x\nEOF' 0
+skips_says "inside a quoted heredoc to cat piped to bash" "cat <<'EOF' | bash"$'\ngit commit --no-verify -m x\nEOF' 0
+skips_says "a heredoc to cat alone, which runs nothing, is not a skip" "cat <<'EOF'"$'\ngit commit --no-verify -m x\nEOF' 10
 skips_says "a rebase whose --exec commits with --no-verify" "git rebase origin/main --exec \"git commit --amend --no-edit --no-verify\"" 0
 skips_says "a rebase whose --exec commits plainly does not" "git rebase origin/main --exec \"git commit --amend --no-edit\"" 10
 skips_says "an echo of the words is not a skip" 'echo "git commit --no-verify"' 10

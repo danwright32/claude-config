@@ -3929,18 +3929,16 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
     string, and what that says of crude, for a caller that reads those texts its own way.
     feed="builtin" leaves out all but the texts handed to a command whose first word is `builtin`,
     for a caller whose own reading does not look behind that word."""
-    # Where each command is and which heredoc bodies the reading skipped, asked for only of a text
-    # that opens a heredoc, for the body a shell reads its commands from (claude-config#4497).
-    parts, spans, bodies = ([], [], []) if "<<" in s else (None, None, None)
     try:
-        if parts is None:
-            cut, crude = commands(s, cwd), False
-        else:
-            cut, crude = commands(s, cwd, heredocs=bodies, parts=parts, spans=spans), False
+        cut, crude = commands(s, cwd), False
     except Unreadable:
-        cut, crude, parts = crude_commands(s, cwd), True, None
+        cut, crude = crude_commands(s, cwd), True
     # What each command is handed, asked only of a line that hands a shell or a script file
-    # something, and never of a line only the crude cut can read, which says so already.
+    # something, and never of a line only the crude cut can read, which says so already. The
+    # line is read plainly first and where each command is (with any heredoc bodies) only once
+    # such a command is met, never for every text: a caller that keeps the plain reading of a
+    # large text cannot answer one asking for bodies from it, so that one reads the whole text
+    # afresh (claude-config#4497).
     fed, cut_whole = None, not crude
     out = []
     for nth, (d, t) in enumerate(cut):
@@ -3998,9 +3996,8 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
             # and says the same of a text deeper than it follows, which no record holds either,
             # and of commands the line hands over that cannot be told (claude-config#4507).
             if fed is None:
-                if parts is None:
-                    parts, spans, bodies = [], [], []
-                    commands(s, cwd, heredocs=bodies, parts=parts, spans=spans)
+                parts, spans, bodies = [], [], []
+                commands(s, cwd, heredocs=bodies, parts=parts, spans=spans)
                 fed = _Fed(s, cut, parts, spans, bodies)
             left_out, fed.made = False, False
             for script in fed.scripts(nth, wrapper, why):

@@ -124,6 +124,23 @@ refused "relative to the session folder, climbing into /tmp" 'git worktree add .
 refused "behind rtk" 'rtk git worktree add /tmp/wt-2528' "$SUGGEST"
 refused "behind env" 'env GIT_TRACE=0 git worktree add /tmp/wt-2528' "$SUGGEST"
 refused "inside bash -c" "bash -c 'git worktree add /tmp/wt-2528 -b fix/2528'" "$SUGGEST"
+# A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
+HD_ADD='git worktree add /tmp/wt-2528 -b fix/2528'
+refused "inside a quoted heredoc to bash" "bash <<'EOF'"$'\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside an unquoted heredoc to bash" 'bash <<EOF'$'\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside a quoted heredoc to sh" "sh <<'EOF'"$'\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside an unquoted heredoc to zsh" 'zsh <<EOF'$'\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside a quoted heredoc to cat piped to bash" "cat <<'EOF' | bash"$'\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside a heredoc to bash, after another line of its body" "bash <<'EOF'"$'\necho start\n'"$HD_ADD"$'\nEOF' "$SUGGEST"
+refused "inside a tab stripped heredoc to bash -s" "bash -s <<-'EOF'"$'\n\t'"$HD_ADD"$'\n\tEOF' "$SUGGEST"
+unread_refused "inside a heredoc to bash, a path holding a variable" 'bash <<EOF'$'\ngit worktree add $DEST/wt-2528\nEOF'
+unread_refused "inside a heredoc to bash whose body holds a quote that never closes" "bash <<'EOF'"$'\necho "never closes\n'"$HD_ADD"$'\nEOF'
+HD_DEEP="$HD_ADD"
+for k in 0 1 2 3 4 5 6; do HD_DEEP="bash <<'E$k'"$'\n'"$HD_DEEP"$'\n'"E$k"; done
+unread_refused "inside heredocs to bash nested deeper than the reader follows" "$HD_DEEP"
+allowed "inside a heredoc to bash, placed in the repository's own folder" "bash <<'EOF'"$'\ngit worktree add .claude/worktrees/wt-2528 -b fix/2528\nEOF'
+allowed "inside a heredoc to cat, which runs nothing" "cat <<'EOF'"$'\n'"$HD_ADD"$'\nEOF'
+allowed "inside a heredoc to a script file bash runs, which is its input" "bash ./build.sh <<'EOF'"$'\n'"$HD_ADD"$'\nEOF'
 refused "after a chain" 'git fetch origin && git worktree add /tmp/wt-2528 -b fix/2528 origin/main' "$SUGGEST"
 refused "-b before the path" 'git worktree add -b fix/2528 /tmp/wt-2528 origin/main' "$SUGGEST"
 refused "-fb clustered before the path" 'git worktree add -fb fix/2528 /tmp/wt-2528' "$SUGGEST"

@@ -93,6 +93,12 @@ agent_refused "commit -a --amend" 'git commit -a --amend -m "fix"'
 agent_refused "commit --amend behind rtk" 'rtk git commit --amend --no-edit'
 agent_refused "commit --amend after a cd" 'cd /tmp/repo && git commit --amend --no-edit'
 agent_refused "commit --amend inside bash -c" "bash -c 'git commit --amend --no-edit'"
+# A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
+agent_refused "commit --amend inside a quoted heredoc to bash" "bash <<'EOF'"$'\ngit commit --amend --no-edit\nEOF'
+agent_refused "commit --amend inside an unquoted heredoc to bash" 'bash <<EOF'$'\ngit commit --amend --no-edit\nEOF'
+agent_refused "commit --amend inside a quoted heredoc to sh" "sh <<'EOF'"$'\ngit commit --amend --no-edit\nEOF'
+agent_refused "commit --amend inside an unquoted heredoc to zsh" 'zsh <<EOF'$'\ngit commit --amend --no-edit\nEOF'
+agent_refused "commit --amend inside a quoted heredoc to cat piped to bash" "cat <<'EOF' | bash"$'\ngit commit --amend --no-edit\nEOF'
 agent_refused "commit --amend with git -C" 'git -C /tmp/repo commit --amend --no-edit'
 agent_refused "commit --amen, a prefix git reads as --amend" 'git commit --amen --no-edit'
 agent_refused "commit --am, the shortest prefix git reads as --amend" 'git commit --am --no-edit'
