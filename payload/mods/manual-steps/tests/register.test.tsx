@@ -661,12 +661,12 @@ test('Open says why when the link could not be opened, never that it was', withK
 // failed, since a process cannot be started from a folder that is gone. open is started from the
 // home folder, which always exists.
 test('Open still opens the link when the session\'s working folder has been removed', withKit, async ($, on) => {
-  const w = world(on, { rootGone: true }, {}, { HOME: '/Users/someone' })
+  const w = world(on, { rootGone: true }, {}, { HOME: '/fixture/home' })
   await start($)
   await hand($, [step({ url: 'https://dash.cloudflare.com/cache' })])
   await press($, 'open-link-1')
   expect(w.runs.map(r => r.argv)).toEqual([['/usr/bin/open', 'https://dash.cloudflare.com/cache']])
-  expect(w.runs[0]?.cwd).toBe('/Users/someone')
+  expect(w.runs[0]?.cwd).toBe('/fixture/home')
   expect(w.toasts).toEqual(['Opened the link for step 1 in your browser.'])
 })
 
