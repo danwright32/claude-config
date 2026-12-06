@@ -763,7 +763,7 @@ PY
 
 # A reader whose read_crudely() fails has not read every command, so the call is taken as one it
 # may have left a command out of (claude-config#4507), as lib/agent-overrides.py takes it.
-failed_read="$(python3 -I -B - "$DIR/lib/db-write-calls.py" <<'PY'
+IFS= read -r -d '' failed_read_prog <<'PY' || true
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("db_write_calls_shared", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
@@ -776,7 +776,7 @@ try:
 except Exception as e:
     print("raised " + type(e).__name__)
 PY
-)"
+failed_read="$(python3 -I -B -c "$failed_read_prog" "$DIR/lib/db-write-calls.py" </dev/null)"
 [ "$failed_read" = True ] && check "a reader whose read_crudely() fails counts as one that may leave a command out" ok || check "a reader whose read_crudely() fails counts as one that may leave a command out" "got $failed_read"
 
 # --- one Apply covers one migration (claude-config#2763) -----------------------------------------
