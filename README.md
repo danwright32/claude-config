@@ -10855,8 +10855,9 @@ after one merged), since a builder hands back a pushed branch and the PR is ofte
 (#2988); a branch whose PR was closed
 unmerged, or whose remote copy is gone, is judged as before. The `--just-merged`
 removal at a merge still judges only an agent worktree under `.claude/worktrees`, by its merged PR
-alone, and asks none of these questions. Anything it cannot read (the folder, git's
-status, a file's age, or an lsof that lists no process at all) keeps the worktree and says why.
+alone, and asks none of these questions but whether an open session is working in it (#4516).
+Anything it cannot read (the folder, git's status, a file's age, or an lsof that lists no process
+at all) keeps the worktree and says why.
 Its branch is never deleted. A locked worktree is kept, with one exception:
 a lock left by a Claude agent that is no longer running (#1282). Claude Code locks an agent's
 worktree with the reason `claude agent <name> (pid <pid> start <time>)` and lifts the lock when the
