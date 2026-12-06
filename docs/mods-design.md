@@ -10655,7 +10655,7 @@ whose frames and fixture disagree.
   Every caller runs it through `step`, so a question left standing is said with what that
   means (its answer changes nothing, or Dan may be asked it a second time).
 - **The check's list.** `tests/test-bigger-is-better-asked.sh` lists the parts of the three
-  as PARTS, fails on a list that names a picker not yet moved under #4375 or #4402, and in
+  as PARTS, fails on a list that relists a picker #4375 or #4402 has already moved, and in
   every run sees a copy fail that owes the deleted file question or a pairing question through
   `owe` again. `owe` itself has no caller left in the mod; its entry on the list names #4403,
   which takes it out.
