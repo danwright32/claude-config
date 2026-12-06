@@ -9561,9 +9561,11 @@ for such a job is held until it has. What ran in real sessions is under
   each bigger pick whose pull request merged with no result, until a result is recorded. A pick
   is written down as merged with no result (`unrecorded`, event `result-missing`) from a pass
   that ended as merged, or, for a branch whose pass still stands, from gh listing a pull request
-  of the branch as merged since the pass began. That asks gh about at most three branches a
-  start, the ones used last first, and ends no pass. A pass kept only for an issue has no
-  branch to ask about and is found once its pass ends.
+  of the branch as merged since the pick was claimed. That asks gh about at most three branches a
+  start, the ones used last first, and ends no pass. The three are counted in branches, not
+  picks: a branch claimed under several bigger picks is asked once, from its earliest claim, and
+  each of its picks takes the first merge listed since its own claim. A pass kept only for an
+  issue has no branch to ask about and is found once its pass ends.
 - **The results lines come before the list's line on patches with no GitHub remote.** That is
   Dan's decision: asked by picker on 2026-12-03 which comes first at a session start that has
   both, he chose "Results first, no remote last (Recommended)", because the results lines are

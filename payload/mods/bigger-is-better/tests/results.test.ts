@@ -462,6 +462,37 @@ test('each bigger pick a branch was claimed under is listed at a session start o
   ])
 })
 
+test('a session start asks GitHub about three branches, each once, when one of them was claimed under two bigger picks, and both picks of that branch are listed from its one answer', KIT, async ($, on) => {
+  const w = await app($, on)
+  const worktree = (branch: string, issue: number) => {
+    const root = `${APP}/.claude/worktrees/${branch}`
+    w.trees[root] = onBranch(branch, [issue], { gitdir: `${APP}/.git/worktrees/${branch}` })
+    return `${root}/src/export.ts`
+  }
+  // Claimed oldest first, so the branch claimed under two picks holds the two most recent.
+  await built($, w, HUNDRED, 'o3', 'Bigger (Recommended)', worktree('13-faster-import', 13))
+  await w.clock.advance(HOUR)
+  await built($, w, HUNDRED, 'o4', 'Bigger (Recommended)', worktree('14-faster-print', 14))
+  await w.clock.advance(HOUR)
+  await built($, w)
+  await w.clock.advance(HOUR)
+  await built($, w, HUNDRED, 'o2')
+  await w.clock.advance(HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + 3 * HOUR + 30 * 60 * 1000) }]
+  await w.clock.advance(HOUR)
+  await again($, w, 's2')
+  const heads = w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list').map(a => a[a.indexOf('--head') + 1])
+  expect(heads.sort()).toEqual([BRANCH, '13-faster-import', '14-faster-print'].sort())
+  expect(
+    of(w.events(), 'result-missing')
+      .map(e => [e.offer, e.by, e.pr])
+      .sort(),
+  ).toEqual([
+    ['o1', 'github', 34],
+    ['o2', 'github', 34],
+  ])
+})
+
 test('a bigger pick that shipped with its branch is listed with no result and never held again, though the branch is claimed anew for a later pull request', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)

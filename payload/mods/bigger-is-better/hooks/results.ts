@@ -1663,21 +1663,23 @@ async function unrecorded($: EngineInterface, p: Picked, main: string, pr: numbe
   return 'said' in s ? undefined : s.value
 }
 
-// The pull request of `branch` merged since `sinceMs`, as GitHub lists it, or undefined. Never throws.
-async function mergedSince($: EngineInterface, main: string, branch: string, sinceMs: number, shown: string): Promise<number | undefined> {
+type Merged = { number: number; at: number }
+
+// The pull requests of `branch` merged since `sinceMs`, earliest first, as GitHub lists them, or undefined where it could not be asked. Never throws.
+async function mergedSince($: EngineInterface, main: string, branch: string, sinceMs: number, shown: string): Promise<Merged[] | undefined> {
   // The failure reaches the step as it was thrown, so a gone folder is still said as one.
   const s = await step($, `ask GitHub whether the bigger pick for ${shown} merged with no result`, 'it is not listed at this start', () => mergedAsked($, main, branch, sinceMs))
   return 'said' in s ? undefined : s.value
 }
 
-async function mergedAsked($: EngineInterface, main: string, branch: string, sinceMs: number): Promise<number | undefined> {
+async function mergedAsked($: EngineInterface, main: string, branch: string, sinceMs: number): Promise<Merged[]> {
   const r = await askAnyAccount((argv, env) => ran($, argv, { cwd: main, timeoutMs: AFTER_MS, ...(env ? { env } : {}) }), ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt', '--limit', '20'])
   if ('failures' in r) throw new Error(clip(firstLine(r.failures[0]?.stderr ?? '') || 'gh gave no reason'))
   const listed: unknown = JSON.parse(r.stdout)
   if (!Array.isArray(listed)) throw new Error("gh's answer does not read as a list of pull requests")
   return listed
     .flatMap((p: unknown) => (isFields(p) && isCount(p.number) && isTime(p.mergedAt) && Date.parse(p.mergedAt) >= sinceMs ? [{ number: p.number, at: Date.parse(p.mergedAt) }] : []))
-    .sort((a, b) => a.at - b.at)[0]?.number
+    .sort((a, b) => a.at - b.at)
 }
 
 /**
@@ -1746,18 +1748,26 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
       if (r !== undefined) results.push(r)
     }
     // The branches worked on last are asked about first: one long idle is the least likely to have merged since.
-    const sought = bigger
-      .filter(p => p.ended === undefined && !have.has(p.offer) && placedIn(p.subject, here)?.branch !== null)
-      .sort((a, b) => Date.parse(b.used) - Date.parse(a.used))
-      .slice(0, SEEK_AT_ONCE)
-    for (const p of sought) {
+    // SEEK_AT_ONCE counts branches, so a branch claimed under several picks is asked once, from its earliest claim.
+    const sought = new Map<string, { shown: string; picks: Picked[] }>()
+    for (const p of bigger.filter(p => p.ended === undefined && !have.has(p.offer)).sort((a, b) => Date.parse(b.used) - Date.parse(a.used))) {
       const at = placedIn(p.subject, here)
-      if (at === undefined || at.branch === null || have.has(p.offer)) continue
-      const pr = await mergedSince($, here, at.branch, Date.parse(p.at), at.shown)
-      if (pr === undefined) continue
-      const r = await unrecorded($, p, here, pr, 'github')
-      have.add(p.offer)
-      if (r !== undefined) results.push(r)
+      if (at === undefined || at.branch === null) continue
+      const held = sought.get(at.branch)
+      if (held !== undefined) held.picks.push(p)
+      else sought.set(at.branch, { shown: at.shown, picks: [p] })
+    }
+    for (const [branch, { shown, picks }] of [...sought].slice(0, SEEK_AT_ONCE)) {
+      const merged = await mergedSince($, here, branch, Math.min(...picks.map(p => Date.parse(p.at))), shown)
+      if (merged === undefined) continue
+      for (const p of picks) {
+        // Each pick takes the first merge since its own claim, as it would asked alone.
+        const pr = merged.find(m => m.at >= Date.parse(p.at))?.number
+        if (pr === undefined || have.has(p.offer)) continue
+        const r = await unrecorded($, p, here, pr, 'github')
+        have.add(p.offer)
+        if (r !== undefined) results.push(r)
+      }
     }
     const mine = results.filter(r => r.main === here)
     const due = mine.filter(r => r.label === 'after-ship' && r.date !== undefined && now >= dueFrom(r.date))
