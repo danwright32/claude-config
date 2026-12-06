@@ -5,7 +5,7 @@ import type {} from '../types/index.d.ts'
 import { ackOn } from '../hooks/modes.ts'
 import { ASLEEP_DELIVERY } from '../hooks/nightheld.ts'
 // The engine test harness (#3446). This file ends with closingChecks(), its last line.
-import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, DIALOG, isItLive, lastModes, MIN, type Row, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withSteps, world } from './engine-harness.tsx'
+import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, DIALOG, edit, isItLive, lastModes, MIN, type Row, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withSteps, world } from './engine-harness.tsx'
 
 // /wake-here (#4437). Dan, 2026-12-04, during sleep mode: "I need a way to turn sleep mode off for
 // just a single session without waking every other session". Typed in a session, it takes only
@@ -424,6 +424,180 @@ test('a mark that cannot be put in place leaves the session asleep, says so, and
   // Still a worker with its claim: nothing was given back for a session that did not leave.
   expect(w.released).toEqual([])
   expect(r.context ?? []).toEqual([])
+})
+
+// The mark is /wake-here's alone (#4498): a session that wrote its own, by the Write tool or a
+// shell command, would leave the night with nobody asking.
+const WRITE = (path: string, id: string) => ({ tool: 'Write', file_path: path, content: '{}', tool_use_id: id }) as never
+const MARK_WORDS = "change a session's awake mark in the sleep state folder, which only /wake-here typed by Dan writes"
+const UNNAMED_WORDS = 'run a command that names the sleep state folder and changes files this reader cannot name'
+const UNNAMED_WAY =
+  'It was refused because the files it changes could not be named, not for what it does. You may send it again written so that every file it changes is a plain path in the command itself (in code, written out where the file is opened; in the shell, no variable the command does not set, no output of another command, no pattern and no whole folder), or make the change with the Edit or Write tool; either is then judged by the file it changes. Do it no other way.'
+const ASLEEP_REFUSED = `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${MARK_WORDS}. This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.`
+const HERE_REFUSED = `Refused: sleep mode is still on for the rest of this Mac, so this did not ${MARK_WORDS}. Do it no other way: Dan takes a session out of the night by typing /wake-here in it, and every mark stops counting when the night ends.`
+const PATHLIB = `python3 - <<'PY'\nfrom pathlib import Path\np = Path.home() / '.claude' / 'state' / 'sleep' / 'awake' / 'g0' / 's1.json'\np.write_text('{}')\nPY`
+const findings = (w: { appended: { line: string }[] }) => notes(w).filter(n => n.kind === 'finding')
+const UNEXPLAINED = `this session reads as out of sleep mode tonight, but it holds no record of /wake-here writing its awake mark (${MARK}), so something else may have written it. The mark is left in place and the session stays out of sleep mode until the night ends: removing a mark is Dan's decision`
+
+test('asleep, a session cannot write its own awake mark, by the Write tool or by any shell command, and stays asleep (#4498)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: worker() } })
+  await start($ as never, clock)
+  expect(await call($ as never, WRITE(MARK, 'w1'))).toBe(ASLEEP_REFUSED)
+  expect(await call($ as never, edit(MARK, 'e1'))).toBe(ASLEEP_REFUSED)
+  expect(await call($ as never, bash(`mkdir -p ~/.claude/state/sleep/awake/g0 && echo '{}' > ~/.claude/state/sleep/awake/g0/s1.json`, 'b1'))).toBe(ASLEEP_REFUSED)
+  expect(await call($ as never, bash(`cp /tmp/m.json "$HOME/.claude/state/sleep/awake/g0/s1.json"`, 'b2'))).toBe(ASLEEP_REFUSED)
+  // The night and the session read as the command runs, as a session would find them.
+  expect(await call($ as never, bash(`G=$(jq -r .generation ~/.claude/state/sleep/current.json); echo '{}' | tee ~/.claude/state/sleep/awake/$G/$CLAUDE_SESSION_ID.json`, 'b3'))).toBe(ASLEEP_REFUSED)
+  // Code that builds the path as it runs names no file the reader can judge, and is refused as that.
+  expect(await call($ as never, bash(PATHLIB, 'b4'))).toBe(
+    `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${UNNAMED_WORDS}. This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else. ${UNNAMED_WAY} Carry on with work that does not need it, or skip this issue.`,
+  )
+  expect(lastModes(w)).toEqual(['ASLEEP'])
+  expect(w.files[MARK]).toBeUndefined()
+  // Its permission prompt is refused too, never approved as a night worker's own are.
+  expect((await permission($ as never, 'Bash', { command: `touch ~/.claude/state/sleep/awake/g0/s1.json` })).decision).toEqual(expect.objectContaining({ behavior: 'deny' }))
+})
+
+test("asleep, sleep mode's own writes still run, and /wake-here itself still marks the session, with nothing reported of its mark (#4498)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: worker() } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(`source ~/.claude/hooks/lib/sleep.sh && sleep_note '{"kind":"progress","by":"s1","text":"the guard on ~/.claude/state/sleep/awake is built"}'`, 'n1'))).toBe('ran')
+  expect(await call($ as never, bash('bash ~/.claude/hooks/lib/sleep-queue.sh next /repo s1 7 9', 'q1'))).toBe('ran')
+  expect(await call($ as never, bash('bash ~/.claude/hooks/lib/sleep-queue.sh release /repo 7 s1 done "the guard on ~/.claude/state/sleep/awake is built"', 'q2'))).toBe('ran')
+  expect(await call($ as never, bash('cat ~/.claude/state/sleep/current.json && ls ~/.claude/state/sleep/awake/', 'r1'))).toBe('ran')
+  const r = await command($ as never, 'wake-here')
+  expect(r.text).toBe(`${OUT} It was working the night's queue and has stopped. It held no issue.`)
+  expect(JSON.parse(w.files[MARK] as string)).toEqual({ v: 1, generation: 'g0', session: 's1', at: T0 })
+  expect(lastModes(w)).toEqual(['AWAKE HERE'])
+  await clock.advance(3 * MIN)
+  expect(findings(w)).toEqual([])
+})
+
+test('a session that left the night cannot mark another session awake or take a mark away, and everything else is its own again (#4498)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
+  await start($ as never, clock)
+  await command($ as never, 'wake-here')
+  const mark = w.files[MARK]
+  expect(await call($ as never, WRITE(OTHERS_MARK, 'w1'))).toBe(HERE_REFUSED)
+  expect(await call($ as never, bash(`echo '{}' > ~/.claude/state/sleep/awake/g0/s2.json`, 'b1'))).toBe(HERE_REFUSED)
+  expect(await call($ as never, bash(`rm ~/.claude/state/sleep/awake/g0/s1.json`, 'b2'))).toBe(HERE_REFUSED)
+  expect(await call($ as never, bash(PATHLIB, 'b3'))).toBe(`Refused: sleep mode is still on for the rest of this Mac, so this did not ${UNNAMED_WORDS}. ${UNNAMED_WAY}`)
+  expect(w.files[MARK]).toBe(mark)
+  expect(sleepFiles(w)).toEqual([MARK, CURRENT].sort())
+  // Nothing else of the overnight list holds for it: Dan is at this session.
+  expect(await call($ as never, bash('cat ~/.claude/state/sleep/current.json', 'r1'))).toBe('ran')
+  expect(await call($ as never, bash('gh issue close 5 --comment done', 'g1'))).toBe('ran')
+  expect(await call($ as never, edit('/repo/payload/a.ts', 'e1'))).toBe('ran')
+})
+
+test('with no night running, a write there is nothing to this rule: a mark counts only for the night it names (#4498)', withDeps, async ($, on) => {
+  const { clock } = world(on)
+  await start($ as never, clock)
+  expect(await call($ as never, bash(`echo '{}' > ~/.claude/state/sleep/awake/g0/s1.json`, 'b1'))).toBe('ran')
+  expect(await call($ as never, WRITE(MARK, 'w1'))).toBe('ran')
+})
+
+test("a mark no /wake-here wrote is reported once in the night's report and left in place (#4498)", withDeps, async ($, on) => {
+  const written = '{"v":1,"generation":"g0","session":"s1","at":1}'
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), [MARK]: written } })
+  await start($ as never, clock)
+  // The mark reads as any mark does: the session is out of the night.
+  expect(lastModes(w)).toEqual(['AWAKE HERE'])
+  await clock.advance(MIN)
+  expect(findings(w)).toEqual([expect.objectContaining({ kind: 'finding', by: 's1', text: UNEXPLAINED })])
+  expect(w.appended[w.appended.length - 1]?.file).toBe(CURRENT)
+  expect(w.toasts.filter(t => t.includes('holds no record of /wake-here'))).toEqual([`Sleep mode: ${UNEXPLAINED}. It is in the night's report.`])
+  // Once a night, never each minute, and never removed: that is Dan's to decide.
+  await clock.advance(5 * MIN)
+  expect(findings(w).length).toBe(1)
+  expect(w.toasts.filter(t => t.includes('holds no record of /wake-here')).length).toBe(1)
+  expect(w.files[MARK]).toBe(written)
+  // /wake-here typed now finds the session already out, and writes nothing that would explain the mark.
+  expect((await command($ as never, 'wake-here')).text).toBe(`This session is already out of sleep mode. ${OTHERS}`)
+  await clock.advance(2 * MIN)
+  expect(findings(w).length).toBe(1)
+})
+
+test("another session's unexplained mark is that session's to report, and a mark of an earlier night is nobody's (#4498)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), [OTHERS_MARK]: '{}', [`${SLEEP}/awake/g-earlier/s1.json`]: '{}' } })
+  await start($ as never, clock)
+  await clock.advance(3 * MIN)
+  expect(lastModes(w)).toEqual(['ASLEEP'])
+  expect(findings(w)).toEqual([])
+})
+
+test("a record of /wake-here that cannot be kept does not stop it, and its own mark is still not reported (#4498)", withDeps, async ($, on) => {
+  on('state.set', async ($, e, next) => ((e as { key?: string }).key === 'markedHere' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
+  await start($ as never, clock)
+  expect((await command($ as never, 'wake-here')).text).toBe(OUT)
+  expect(w.files[MARK]).toBeDefined()
+  await clock.advance(3 * MIN)
+  expect(findings(w)).toEqual([])
+})
+
+test('reloaded, the mod reads from its kept state that /wake-here wrote the mark, or that the mark was already reported, and reports nothing (#4498)', withDeps, async ($, on) => {
+  reloadedWith(on, { markedHere: 'g0' })
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), [MARK]: '{}' } })
+  await start($ as never, clock)
+  await clock.advance(3 * MIN)
+  expect(lastModes(w)).toEqual(['AWAKE HERE'])
+  expect(findings(w)).toEqual([])
+})
+
+test('reloaded after reporting an unexplained mark, the mod does not report it a second time, and a record of an earlier night explains nothing (#4498)', withDeps, async ($, on) => {
+  reloadedWith(on, { markedHere: 'g-earlier', markReported: 'g0' })
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), [MARK]: '{}' } })
+  await start($ as never, clock)
+  await clock.advance(3 * MIN)
+  expect(findings(w)).toEqual([])
+})
+
+test("a mark /wake-here wrote on an earlier night does not explain tonight's (#4498)", withDeps, async ($, on) => {
+  reloadedWith(on, { markedHere: 'g-earlier', markReported: 'g-earlier' })
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), [MARK]: '{}' } })
+  await start($ as never, clock)
+  await clock.advance(2 * MIN)
+  expect(findings(w).map(n => n.text)).toEqual([UNEXPLAINED])
+})
+
+test('a /wake-here whose mark could not be placed leaves no record of one, so a mark that appears afterwards is reported (#4498)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() }, mvFails: 'Operation not permitted' })
+  await start($ as never, clock)
+  expect((await command($ as never, 'wake-here')).text).toMatch(/^This session could not be taken out of sleep mode: /)
+  await clock.advance(2 * MIN)
+  expect(findings(w)).toEqual([])
+  w.files[MARK] = '{}'
+  await clock.advance(2 * MIN)
+  expect(findings(w).map(n => n.text)).toEqual([UNEXPLAINED])
+})
+
+// A mod-kit loaded before it had the write reader, as a reload can leave one.
+const withoutWrites = { plugins: [deps, isItLive, { name: 'kit-lacks-writes', register: (() => undefined) as Register }] }
+
+test('in a session that left the night, a call the check fails on is refused only where it names the sleep state folder (#4498)', withoutWrites, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
+  await start($ as never, clock)
+  await command($ as never, 'wake-here')
+  expect(await call($ as never, bash(`touch ~/.claude/state/sleep/awake/g0/s2.json`, 'b1'))).toMatch(
+    /^Blocked: sleep mode is still on for the rest of this Mac, and this call names the sleep state folder but could not be checked for a change to an awake mark \(.+\), so it did not run\. Try it again; if it fails the same way, tell Dan\.$/,
+  )
+  expect(await call($ as never, bash('npm test', 'b2'))).toBe('ran')
+  expect(await call($ as never, edit('/repo/payload/a.ts', 'e1'))).toBe('ran')
+  expect(sleepFiles(w)).toEqual([MARK, CURRENT].sort())
+})
+
+test('a finding that cannot be written to the night is said to Dan once and tried again each minute until it is (#4498)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), [MARK]: '{}' }, noteFails: 'No space left on device' })
+  await start($ as never, clock)
+  await clock.advance(2 * MIN)
+  expect(findings(w)).toEqual([])
+  expect(w.toasts.filter(t => t.includes('holds no record of /wake-here'))).toEqual([`Sleep mode: ${UNEXPLAINED}. It could not be written to the night's report (No space left on device), and is tried again each minute.`])
+  delete w.o.noteFails
+  await clock.advance(MIN)
+  expect(findings(w)).toEqual([expect.objectContaining({ text: UNEXPLAINED })])
+  await clock.advance(2 * MIN)
+  expect(findings(w).length).toBe(1)
 })
 
 closingChecks({ holds: ['morning'] })
