@@ -2007,8 +2007,11 @@ the ban list knowing that an action it does not name is approved.
   `GH_HOST` set in the session's own environment is read too (#4382): gh sends every call that
   names no host of its own there, so while it names any host but github.com every write is
   refused, where before `-R owner/name` passed as a write to that repository on github.com.
-  From a folder that is no checkout (#4382; the disk shows it is in no working tree, by mod-kit's
-  walk, and a walk that fails is said as that and refuses), one thing is allowed: a post, which is
+  From a folder that is no checkout (#4382; the disk shows a folder is there and in no working
+  tree, by mod-kit's walk, and a walk that fails is said as that and refuses; a path with nothing
+  at it, or with a file at it, is refused as that, since the walk finds no `.git` above it either
+  and a `cd` to it fails, leaving gh to run where the shell already was), one thing is allowed: a
+  post, which is
   an issue or PR comment, a POST to a comment endpoint, or `issue create`, to the repository the
   command itself names (`-R`, a link or the endpoint; `GH_REPO` alone does not count), where the
   session is one of the night's workers and the night's lists hold that repository open

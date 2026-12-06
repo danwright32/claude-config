@@ -1380,19 +1380,27 @@ const overnightCheck = async ($: EngineInterface, record: SleepRecord | null, re
 }
 
 // What the overnight rules ask of the disk (#834): the one GitHub repository a folder's remotes
-// name, whether a folder is a primary checkout, and whether it is in a checkout at all (#4382), by
-// mod-kit's walk, which answers none only where it found none. A read that fails is null, which refuses.
+// name, whether a folder is a primary checkout, and what stands at a path (#4382): nothing, a file,
+// or a folder, which is in a checkout or in none by mod-kit's walk. The walk climbs from a path
+// asking only for a .git entry, so it answers none for a path with nothing at it too, and is asked
+// only once a folder is seen there. A read that fails, or a path that is neither a file nor a
+// folder, is null, which refuses.
 const lookOf = ($: EngineInterface): Look => ({
   repoOf: dir => folderRepo($, dir),
   isPrimary: async dir => {
     const r = await run($, ['git', '-C', dir, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'])
     return r.exitCode === 0 ? primaryFrom(r.stdout) : null
   },
-  inCheckout: dir =>
-    $.modkit.workingTree({ path: dir }).then(
-      tree => tree !== null,
-      () => null,
-    ),
+  standing: async dir => {
+    try {
+      if (!(await $.fs.exists(dir))) return 'missing'
+      const { kind } = await $.fs.stat(dir)
+      if (kind !== 'dir') return kind === 'file' ? 'file' : null
+      return (await $.modkit.workingTree({ path: dir })) === null ? 'none' : 'checkout'
+    } catch {
+      return null
+    }
+  },
 })
 
 // The Chrome tabs this session created (#2064), with the host each one's page was last seen on, so

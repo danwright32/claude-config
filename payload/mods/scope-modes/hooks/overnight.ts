@@ -51,9 +51,16 @@ export type Look = {
   repoOf: (dir: string) => Promise<string | null>
   /** Whether a folder is in a primary checkout (true) or a linked worktree (false). */
   isPrimary: (dir: string) => Promise<boolean | null>
-  /** Whether a folder sits in a git working tree at all: false only where the disk shows it is in none. */
-  inCheckout: (dir: string) => Promise<boolean | null>
+  /** What the disk shows at the path a command runs from: `none` only where a folder is there and it is in no git working tree. */
+  standing: (dir: string) => Promise<Standing | null>
 }
+
+/**
+ * What the disk shows at the path a command runs from: a folder in a git working tree, a folder in
+ * none, nothing at all, or a file. A shell cannot stand in the last two, so a command after a cd to
+ * one runs wherever the shell already was.
+ */
+export type Standing = 'checkout' | 'none' | 'missing' | 'file'
 
 /**
  * One call as the mod reads it. `raw` is the Bash command as written; `ghRepo` the session's GH_REPO
@@ -922,9 +929,10 @@ const lineRefusal = (call: OvernightCall): string | undefined => {
 // call names (undefined: none, so gh takes GH_REPO, else the checkout's). The one exception is a
 // post (a comment or a new issue) from a folder that is no checkout (#4382): it goes to the
 // repository the command itself names, where the judge handed in finds the night holds that
-// repository open for this session. A folder is no checkout only where the disk shows it is in
-// none: one the line does not spell out, one the walk cannot answer for, and a checkout whose
-// remotes name no one repository each stay refused, in their own words.
+// repository open for this session. A folder is no checkout only where the disk shows it is there
+// and in none: one the line does not spell out, a path with no folder at it, one the disk cannot
+// answer for, and a checkout whose remotes name no one repository each stay refused, in their own
+// words.
 // The repository the write reaches when the rule allows it, else why it is refused; every cause has
 // its own words, and none says a repository the command named could not be resolved.
 const writeTarget = async (v: GhWrite, dir: string | null, call: OvernightCall, look: Look): Promise<{ why: string } | { repo: string }> => {
@@ -932,9 +940,11 @@ const writeTarget = async (v: GhWrite, dir: string | null, call: OvernightCall, 
   if (dir === null || dir === MARK || dir.startsWith(`${MARK}/`)) return { why: 'write to GitHub from a folder the command line does not spell out, so which checkout it runs in cannot be told' }
   const here = await look.repoOf(dir)
   if (here === null) {
-    const inside = await look.inCheckout(dir)
-    if (inside === null) return { why: `write to GitHub from ${dir}, which could not be read as a checkout or as none` }
-    if (inside) return { why: `write to GitHub from a checkout whose remotes could not be read as one GitHub repository (${dir})` }
+    const at = await look.standing(dir)
+    if (at === null) return { why: `write to GitHub from ${dir}, which could not be read as a checkout or as none` }
+    if (at === 'missing') return { why: `write to GitHub from ${dir}, a folder that does not exist, so where gh runs cannot be told` }
+    if (at === 'file') return { why: `write to GitHub from ${dir}, which is a file and no folder, so where gh runs cannot be told` }
+    if (at === 'checkout') return { why: `write to GitHub from a checkout whose remotes could not be read as one GitHub repository (${dir})` }
     const from = `from a folder that is no checkout (${dir})`
     if (!v.post) return { why: `${v.what} ${from}, where only a comment or a new issue is posted` }
     // GH_REPO is the session's own setting, so it ties nothing to the night: the command names it.

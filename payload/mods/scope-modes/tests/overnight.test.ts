@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { NEVER_ASKED, SAFE_BY_NAME, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type Look, type OvernightCall } from '../hooks/overnight.ts'
+import { NEVER_ASKED, SAFE_BY_NAME, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type Look, type OvernightCall, type Standing } from '../hooks/overnight.ts'
 import { gateAnswerOf, judgeRequiredLabel, type Gate, type Opened } from '../hooks/requiredlabel.ts'
 import { postRefusal, type NightRepos } from '../hooks/mergedeploy.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
@@ -29,13 +29,14 @@ const under = <T>(map: Record<string, T>, dir: string): T | null => {
   return null
 }
 // Folders the disk shows are in no checkout at all (#4382): the home folder is one, where a session
-// started for a read only job stands. The one entry that is true is a checkout whose remotes name
-// no one repository. A folder on no list here is one the walk could not answer for.
-const BARE: Record<string, boolean> = { '/nowhere': false, '/tmp': false, [`${'/Users'}/x/nowhere`]: false, [`${'/Users'}/x/odd`]: true }
+// started for a read only job stands. The one checkout here is one whose remotes name no one
+// repository. A path with nothing at it, and one a file is at, are no folder a shell can stand in.
+// A path on no list here is one the disk could not answer for.
+const BARE: Record<string, Standing> = { '/nowhere': 'none', '/tmp': 'none', [`${'/Users'}/x/nowhere`]: 'none', [`${'/Users'}/x/odd`]: 'checkout', '/gone': 'missing', '/afile': 'file' }
 const look: Look = {
   repoOf: async dir => under(REPOS, dir),
   isPrimary: async dir => under(PRIMARY, dir),
-  inCheckout: async dir => (under(REPOS, dir) !== null || under(PRIMARY, dir) !== null ? true : dir === HOME ? false : under(BARE, dir)),
+  standing: async dir => (under(REPOS, dir) !== null || under(PRIMARY, dir) !== null ? 'checkout' : dir === HOME ? 'none' : under(BARE, dir)),
 }
 
 // A word read as a command line of its own, by the same reader (#1132).
@@ -72,6 +73,8 @@ const UNSPELLED = 'write to GitHub from a folder the command line does not spell
 const noCheckout = (dir: string) => `from a folder that is no checkout (${dir})`
 const postsOnly = (what: string, dir: string) => `${what} ${noCheckout(dir)}, where only a comment or a new issue is posted`
 const namesNone = (dir: string) => `write to GitHub ${noCheckout(dir)}, naming no repository in the command itself`
+const missing = (dir: string) => `write to GitHub from ${dir}, a folder that does not exist, so where gh runs cannot be told`
+const aFile = (dir: string) => `write to GitHub from ${dir}, which is a file and no folder, so where gh runs cannot be told`
 const oddRemotes = (dir: string) => `write to GitHub from a checkout whose remotes could not be read as one GitHub repository (${dir})`
 
 describe('ordinary overnight work is not on the list, so it goes ahead', () => {
@@ -791,6 +794,18 @@ describe('a post from a folder that is no checkout (#4382)', () => {
     expect(await bash('cd "$(mktemp -d)" && gh pr comment 5 -R o/r --body x', { cwd: '/nowhere', nightPost: judge })).toBe(unspelled)
     // A checkout whose remotes name none, or more than one, is a checkout: the lists open nothing there.
     expect(await bash('gh pr comment 5 -R o/r --body x', { cwd: `${HOME}/odd`, nightPost: judge })).toBe(oddRemotes(`${HOME}/odd`))
+    expect(asked).toEqual([])
+  })
+  // A cd to such a path fails, and gh then runs where the shell already was, which may be a checkout.
+  test('a path with no folder at it is refused as that, never as no checkout: one with nothing at it, and one a file is at', async () => {
+    const asked: string[] = []
+    const judge = async (repo: string) => void asked.push(repo)
+    expect(await bash('cd /gone; gh issue comment 5 --repo o/r --body x', { nightPost: judge })).toBe(missing('/gone'))
+    expect(await bash('gh pr comment 5 -R o/r --body x', { cwd: '/gone/deeper', nightPost: judge })).toBe(missing('/gone/deeper'))
+    expect(await bash('cd /afile; gh issue create -R o/r --title x --body y', { nightPost: judge })).toBe(aFile('/afile'))
+    // Every other write from there is told the same, before what it is or where it goes is weighed.
+    expect(await bash('gh pr merge 5 --repo o/r --squash', { cwd: '/gone', nightPost: judge })).toBe(missing('/gone'))
+    expect(await bash('gh issue comment 5 --body x', { cwd: '/gone', nightPost: judge })).toBe(missing('/gone'))
     expect(asked).toEqual([])
   })
   test('in a checkout nothing changes: the night holding another repository open opens no write to it from there', async () => {

@@ -1082,7 +1082,8 @@ test('asleep, GH_REPO is read as gh reads it, and one that cannot be read refuse
 const NO_CHECKOUT = { cwd: '/home', trees: { '/home': null } }
 const OPEN_NIGHT = { mayDeploy: ['o/r'], mergeOnly: [{ repo: 'o/quiet', mergeDeploys: false }], closed: [{ repo: 'shut/x', why: 'the question about shut/x was not answered in 10 minutes' }] }
 test('asleep, a night worker in no checkout posts a comment or a new issue to a repository the night holds open, and is told the true cause of every other refusal (#4382)', withDeps, async ($, on) => {
-  const { clock } = world(on, { ...NO_CHECKOUT, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT }) } })
+  // /other is a folder on the disk, with a file in it.
+  const { clock } = world(on, { ...NO_CHECKOUT, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT }), '/other/notes.txt': '' } })
   await start($ as never, clock)
   expect(await call($ as never, bash('gh pr comment 5 --repo o/r --body x'))).toBe('ran')
   expect(await call($ as never, bash('gh issue comment https://github.com/o/quiet/issues/5 --body x'))).toBe('ran')
@@ -1110,6 +1111,22 @@ test('asleep, a post from no checkout is refused for a session that is not a nig
   // A walk that fails is said as that, never read as no checkout.
   w.o.workingTreeFails = 'EACCES: permission denied'
   expect(await call($ as never, post)).toMatch(/did not write to GitHub from \/home, which could not be read as a checkout or as none\. /)
+})
+
+// A cd to a path the shell cannot stand in fails, and gh then runs where the shell already was,
+// here the session's own checkout of o/r. mod-kit's walk finds no .git above such a path, as it
+// finds none above a folder in no checkout.
+test('asleep, a post from a path that is no folder on the disk is refused in its own words, never taken for a folder in no checkout (#4382)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { trees: { '/no/': null, '/tmp': null }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT }), '/tmp/notes.txt': '' } })
+  await start($ as never, clock)
+  const from = (path: string) => bash(`cd ${path}; gh issue comment 5 --repo o/quiet --body x`)
+  expect(await call($ as never, from('/no/such/folder'))).toMatch(/did not write to GitHub from \/no\/such\/folder, a folder that does not exist, so where gh runs cannot be told\. /)
+  expect(await call($ as never, from('/tmp/notes.txt'))).toMatch(/did not write to GitHub from \/tmp\/notes\.txt, which is a file and no folder, so where gh runs cannot be told\. /)
+  // A folder that is there, in no checkout, is still posted from.
+  expect(await call($ as never, from('/tmp'))).toBe('ran')
+  // Whether anything is at the path could not be read: said as that, never as a missing folder.
+  w.o.existsFails = ['/no/such/folder']
+  expect(await call($ as never, from('/no/such/folder'))).toMatch(/did not write to GitHub from \/no\/such\/folder, which could not be read as a checkout or as none\. /)
 })
 
 test("asleep, a GitHub write is refused while GH_HOST in the session's own environment names another host (#4382)", withDeps, async ($, on) => {
