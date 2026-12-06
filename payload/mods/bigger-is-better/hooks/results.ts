@@ -1670,8 +1670,10 @@ async function mergedAsked($: EngineInterface, main: string, branch: string, sin
 /**
  * The results' part of a session start, for the start's one list (owed.ts `listed`): what Dan chose
  * on a result's questions is kept on the result; a settled result is removed once it is KEEP_DAYS
- * old and no pass names its offer; a bigger pick whose pull request merged with no result is
- * written down, from an ended pass or, for a branch still passing, from what GitHub lists; and the
+ * old, no pass names its offer and no subject claimed under its offer still has a pass, and none
+ * is removed while a pass or a record of an offer's claimed jobs does not read; a bigger pick whose
+ * pull request merged with no result is written down, the one a pass names and each its subject was
+ * claimed under before, from an ended pass or, for a branch still passing, from what GitHub lists; and the
  * results due after shipping and the picks merged with no result in this repository are handed
  * back as lines for Dan. Never throws.
  */
