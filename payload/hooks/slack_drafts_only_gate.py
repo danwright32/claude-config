@@ -6580,6 +6580,11 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 return self.split_here(name, operand, d, text, whole, depth, name, None) or \
                     self.unworked_path(text, "operand", d, "runs")
             fed, is_body = self.fed(fed_by, whole)
+            if is_body and not re.search(r"<<-?\s*['\"]", fed_by):
+                # The outer shell takes the backslash off before \, $, ` and a line break in an
+                # unquoted body, so `\$(curl ...)` there runs: read as the shell is handed it, as the
+                # reader reads it (claude-config#4497).
+                fed = sw.HEREDOC_LOOSE_ESCAPE.sub(lambda m: "" if m.group(1) == "\n" else m.group(1), fed)
             if is_body and depth < MAX_DEPTH:
                 try:
                     self.next_program = name
