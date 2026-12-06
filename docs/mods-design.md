@@ -1069,8 +1069,8 @@ Each in a rendered design round unless marked picker.
 | Picker manners (#615) | A question in the band | The chip and the question on one line, then each option on its own line with its description indented on the line under it (over two columns and a flowing line). Picker manners stopped drawing questions in #744, and ask before saving in #777; mod-kit's question builder went in #796 |
 | Ask before saving (#618) | The question | Superseded by #777: Claude asks in Claude Code's own dialog, naming the file and stating the rule in plain words. Was: the rule's exact text and the file it would go to between the question and the three answers, set off by a grey rule |
 | Scope modes (#616), away and home (#621), sleep (#840) | ASLEEP, NO BUILD, WINDING DOWN, AWAY | Leads the amber line in the band above the prompt, in bold, so the status line stays all grey; the band shows for as long as the mode is on, even with nothing else in it. Amber is a deliberate exception to standing rule 1 like the running items, since a mode changes what Claude will do (scope mode round, 2026-10-04, over leading the status line in amber, which an earlier round had picked over the footer's mode labels) |
-| Handoff (#613) | The band at session start | One line: "Handoff saved 3h ago: Continue milestone 18 design rounds", then Use and Dismiss (over the whole handoff, and the first line plus what it names) |
-| Handoff (#613) | Something it names that changed | Its own line under the handoff, one per change: "changed since: #615 closed" (over a list on the same line, and a count), in grey under the amber lead line (handoff colour round, over amber, which made three amber lines) |
+| Handoff (#613) | The band at session start | One line: "Handoff saved 3h ago: Continue milestone 18 design rounds", then Use and Dismiss (over the whole handoff, and the first line plus what it names). Since #4441, with no round: Hide between the two, and every saved handoff listed, three drawn at once (see "Handoff (#613), built 2026-10-04") |
+| Handoff (#613) | Something it names that changed | Its own line under the handoff, one per change: "changed since: #615 closed" (over a list on the same line, and a count), in grey under the amber lead line (handoff colour round, over amber, which made three amber lines). Since #4441 the first two changes of a handoff get their line and one more grey line counts the rest, "+3 more changed" (Dan, 2026-12-05) |
 | Manual steps (#614) | Where | As the issue says: a side pane, the band when the terminal is narrow. A pane opened unasked needs 144 columns, so at laptop width it is the band (no round: settled in the spec) |
 | Manual steps (#614) | One step | Only the next step is open: its title and Done, its link, its clicks, any value with Copy. Later steps show their title alone until they are next (over every step open, and two lines per step) |
 | Manual steps (#614) | A finished step | Keeps its line, dimmed and struck through, then how it finished: "already done" grey, "checked" green, "done, per you" grey (over a word alone, and folding them into one count) |
@@ -7657,8 +7657,9 @@ chosen afresh, and open to Dan changing:
   <gh's reason>", rather than passing as unchanged.
 - The band appears only once those reads have answered, so it never shows a handoff as current
   before it is checked. Its age is as of that moment.
-- The title is the line's own words, in the terminal's normal colour; Use and Dismiss are Claude
-  Code's own buttons, on the line under the changes, as the rounds drew them.
+- The title is the line's own words, in the terminal's normal colour; Use and Dismiss, and since
+  #4441 Hide between them, are Claude Code's own buttons, on the line under the changes, as the
+  rounds drew them.
 - Use submits the prompt as Dan's own words. A Use that cannot send puts the handoff back and says
   why in a toast. Use or Dismiss on a handoff another session already took, or one replaced since
   the band was drawn, acts on nothing and says so; a replacement is shown instead.
@@ -7672,9 +7673,41 @@ chosen afresh, and open to Dan changing:
   Mac has not started before (kept 14 days in the mod's store), so a compaction, a resume or a reload
   offers nothing, while /clear and a fork, which start a new id, do. A handoff that starts with a
   slash command is run by Use as that command, and the save refuses one the session does not have.
-  The band still draws one handoff, the newest; listing each with its own buttons, and a Hide that
-  takes one off this session only, wait on a design round (#4441). One saved before, in the folder's
-  `current.json`, is still read and offered where it was saved.
+  One saved before, in the folder's `current.json`, is still read and offered where it was saved.
+- Since #4441, built as its issue describes with no design round (Dan, 2026-12-05, "Skip them"):
+  - The band lists every handoff saved when the session started, newest first, each drawn as
+    before (its lead and title, a grey line for each thing changed, then its buttons), with a third
+    button, Hide, between Use and Dismiss. It draws three at once and counts the rest in one grey
+    line, "+9 more: type /handoff list to see all", so it never holds more than four rows of
+    handoffs. Of one handoff's changed lines it draws two and counts the rest in a grey line of
+    their own, "+3 more changed" (Dan, 2026-12-05, on seeing that they had no cap), so the band is
+    seven terminal lines when nothing named has changed and sixteen at most: three handoffs of a
+    title line, two changed lines, the line counting more and the buttons, then the line counting
+    handoffs. The lead is drawn whole, so a long title is the run that is cut.
+    One waiting behind the three moves up when one of them leaves, and only then is GitHub asked
+    about what it names. A handoff saved after the start is never added. One whose file is there
+    but cannot be read when the band draws it keeps its place with a grey "could not be read:
+    <why>" line and its buttons, and is read again at the next draw: Use on it sends nothing and
+    says why, Dismiss archives it as it is.
+  - Each button's id ends in its handoff's number among those offered at the start (`use:2`,
+    `hide:2`, `dismiss:2`), which never changes in the session, so a press reaches the handoff it
+    was drawn under whatever has left the band since. A band the earlier version drew, with one
+    handoff and no numbers, is still answered as number 1. Where a click cannot land, the three
+    are drawn as one line to type, "type: /press handoff use:2  or hide:2  or dismiss:2" (51
+    columns, 54 with a two digit number), through each button's `instead`. Left to mod-kit's own
+    words each button spells its whole command, which took 87 columns for the three.
+  - Hide ("Hidden in this session only.") takes a handoff off this session's band and touches
+    nothing saved. What a session hid is kept in the mod's `$.store` under the session's id, one
+    key for each handoff (`hidden:<session>:<file>`), so a resume or a compaction, which keep the
+    id, keep it hidden, while a fork, /clear and every other session are offered it. The list
+    offered at the start is in `$.state`, so a resume in a new process, which offers nothing anyway,
+    starts without it. A hidden record is forgotten at the daily sweep once its handoff is no longer
+    saved. Dismiss keeps its meaning: gone for every session.
+  - Bare `/handoff` writes a new handoff, so the list is `/handoff list`: every handoff saved for
+    the repository, newest first, each with where it stands in this session (on the band, behind the
+    three, hidden with the command that puts it back, or not offered here). `/handoff unhide 2` puts
+    the hidden handoff of that number back on the band in its place, and `/handoff unhide` every
+    hidden one. Neither asks Claude for anything or lets the save tool write.
 
 ## Account room (#659), settled 2026-10-04
 

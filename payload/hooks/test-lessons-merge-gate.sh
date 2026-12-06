@@ -129,6 +129,9 @@ for op in ops:
         # About 280 characters of rule and 200 of SHORT line, in plain ASCII.
         sections[1][1].append(entry(int(arg), rule="Rule %d " % int(arg) + " ".join(["guard"] * 45) + ".",
                                     short="Rule %d " % int(arg) + " ".join(["index"] * 32) + "."))
+    elif kind == "addtwoshort":
+        # A plain entry whose SHORT line takes two rows in the picker, one more than add's.
+        sections[1][1].append(entry(int(arg), short="Rule %d in one line for the index, long enough to take a second row of the picker by itself." % int(arg)))
     elif kind == "change":
         s, i = find(int(arg)); s[1][i][0] = s[1][i][0].replace("must be seen", "has to be seen")
     elif kind == "short":
@@ -211,17 +214,18 @@ expect_calls() {  # $1 = description, $2 = how many reads of GitHub
   if [ "$(calls)" = "$2" ]; then pass; else fail "$1: wanted $2 reads of GitHub, got $(calls): $(tr '\n' '|' < "$WORK/gh.log")"; fi
 }
 
-# answer <the refusal's reason> [extra question line] [answer] [filled] [a third option]: appends to
-# the transcript the picker the refusal names, built from its own words, answered as given
-# (default: the merge answer), as Claude Code records it. `filled` sends the answer already filled
-# in; a third option is one the merge form does not have.
+# answer <the refusal's reason> [extra question line] [answer] [filled] [a third option] [bare]:
+# appends to the transcript the picker the refusal names, built from its own words, answered as
+# given (default: the merge answer), as Claude Code records it. `filled` sends the answer already
+# filled in; a third option is one the merge form does not have; `bare` leaves out the closing line
+# of the session's own, so the question is the refusal's lines and nothing else.
 answer() {
-  python3 - "$TRANSCRIPT" "$1" "${2:-}" "${3:-Merge these lessons}" "${4:-}" "${5:-}" <<'PY'
+  python3 - "$TRANSCRIPT" "$1" "${2:-}" "${3:-Merge these lessons}" "${4:-}" "${5:-}" "${6:-}" <<'PY'
 import json, re, sys, time
-path, reason, extra, chosen, filled, third = sys.argv[1:7]
+path, reason, extra, chosen, filled, third, bare = sys.argv[1:8]
 meta = json.loads(re.search(r'metadata (\{.*?\})\.', reason).group(1))
 block = reason.split("on a line of its own:\n\n", 1)[1].split("\n\n", 1)[0]
-question = block + ("\n" + extra if extra else "") + "\nMay it merge?"
+question = block + ("\n" + extra if extra else "") + ("" if bare else "\nMay it merge?")
 ask = {"questions": [{"question": question, "header": "Lessons", "multiSelect": False,
                       "options": [{"label": "Merge these lessons", "description": "The pull request may merge."},
                                   {"label": "Do not merge", "description": "The pull request stays open."}]}],
@@ -264,6 +268,25 @@ with open(path, "a") as f:
     f.write(json.dumps({"type": "user", "sessionId": "sess-1", "message": {"role": "user", "content": [
         {"type": "tool_result", "tool_use_id": uid, "content": "answered"}]},
         "toolUseResult": {"questions": ask["questions"], "answers": {question: "Merge these lessons"}}}) + "\n")
+PY
+}
+# picker_rows: the rows the staged change's count line, rules and SHORT lines take in the picker by
+# themselves, and the most a question may take, both as the shared check counts them. A fixture
+# said to sit at the picker's limit is measured there by this, not by the gate under test.
+picker_rows() {
+  python3 - "$HOOK_DIR/lib/lesson-merge.py" "$WORK/gh/blob-$MB_SHA" "$WORK/gh/blob-$HEAD_SHA" <<'PY' \
+    | node --experimental-strip-types --no-warnings "$HOOK_DIR/lib/picker-check.mjs" 2>&1 | jq -r '.sizes[0] | "\(.rows) of \(.maxRows)"' 2>&1
+import importlib.util, json, sys
+rule_file, base, head = sys.argv[1:4]
+sys.dont_write_bytecode = True   # the rule sits in a folder the sync carries
+spec = importlib.util.spec_from_file_location("lesson_merge_rule", rule_file)
+rule = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rule)
+c = rule.change(open(base, encoding="utf-8", errors="replace").read(), open(head, encoding="utf-8", errors="replace").read())
+question = "\n".join([rule.facts("acme/widget", 7, c)] + rule.shown_lines(c))
+print(json.dumps({"sizes": True, "asks": [{"questions": [{"question": question, "header": "Lessons", "multiSelect": False,
+    "options": [{"label": "Merge these lessons", "description": "The pull request may merge."},
+                {"label": "Do not merge", "description": "The pull request stays open."}]}]}]}))
 PY
 }
 fresh() { rm -rf "$RECORD"; : > "$TRANSCRIPT"; }
@@ -972,11 +995,58 @@ expect_deny "#3583 an answer to the count and one line about the change does not
 answer "$five"
 run_hook "$MERGE 7 --squash"
 expect_allow "#3583 an answer to the question that showed all five covers the merge"
-# Six of the same entries take one row more than the picker's limit: the sweep form is kept for it.
-fresh; pull change:1 change:2 change:3 change:4 change:5 change:6
+# --- the picker's own limit decides what fits, held from both sides (#3959) -------------------------------------------
+# Six plain added entries: their count line, rules and SHORT lines take exactly the rows a question
+# may take, with no row left for a closing line of the session's own. They fit, so he is shown every
+# one, and the session is told to add nothing.
+fresh; pull add:901 add:902 add:903 add:904 add:905 add:906
+if [ "$(picker_rows)" = "20 of 20" ]; then pass; else fail "#3959 the fixture at the picker's limit should measure 20 rows of 20, measured: $(picker_rows)"; fi
 run_hook "$MERGE 7 --squash"
-expect_deny "#3583 a change one row too tall for the picker keeps the sweep form" 'a line starting "The change: "'
-case "$nl$reason" in *"${nl}L1: "*) fail "#3583 and the sweep form lists no rule: $reason" ;; *) pass ;; esac
+expect_deny "#3959 six added entries that fill the picker are refused, naming the count" "6 entries added (L901, L902, L903, L904, L905, L906)."
+expect_deny "#3959 and each rule is shown, the first" "L901: Rule 901 says a guard must be seen to fail before anybody trusts what it reports."
+expect_deny "#3959 the last" "L906: Rule 906 says a guard must be seen to fail before anybody trusts what it reports."
+expect_deny "#3959 with its SHORT line" "SHORT: Rule 906 in one line for the index."
+if says 'a line starting "The change: "'; then fail "#3959 lines that fill the picker are not asked about as a count: $reason"; else pass; fi
+expect_deny "#3959 the refusal says the lines fill the question" "20 rows of the 20 a question may take"
+expect_deny "#3959 and that the session adds no line of its own" "Add no line of your own"
+six="$reason"; said six-entries-fill-the-picker
+# An answer to the count and a summary does not cover entries he could have been shown.
+answer_count "The change: adds six entries about guards that must be seen to fail."
+run_hook "$MERGE 7 --squash"
+expect_deny "#3959 an answer to a count and a summary does not merge six entries that fit the picker" "the question he read did not hold"
+# His answer to the question that showed every line, those lines and nothing else, merges it.
+fresh; answer "$six" "" "" "" "" bare
+run_hook "$MERGE 7 --squash"
+expect_allow "#3959 his answer to the question that showed all six entries covers the merge"
+PAYLOAD_EXTRA='"session_id":"me''rge-when-ready"' run_hook "$MERGE 7 --repo acme/widget --squash --match-head-commit $HEAD_SHA"
+expect_allow "#3959 and the merge helper's ask finds that answer through the record"
+# A question one line taller than the picker shows whole is not his answer, at the limit as anywhere.
+fresh; answer "$six"
+run_hook "$MERGE 7 --squash"
+expect_deny "#3959 an answer to those lines with a closing line added, a row past the limit, is not taken" "An answer was not taken"
+# The answer is for exactly these entries. One of the six reworded on the branch is another change:
+# the count line reads the same, and his answer to the first text no longer covers it.
+fresh; answer "$six" "" "" "" "" bare
+pull add:901 add:902 add:903 add:904 add:905 add:906 change:906
+run_hook "$MERGE 7 --squash"
+expect_deny "#3959 his answer does not cover the six entries once one is reworded" "Dan has not answered the lesson picker"
+expect_deny "#3959 the entry is shown again as it now reads" "L906: Rule 906 says a guard has to be seen to fail before anybody trusts what it reports."
+six_reworded="$reason"
+# Nor does a question that showed every line of the first text, put under the reworded change's
+# sha256: the lines he read are held to the entries as they are now.
+fresh; answer "${six_reworded%%on a line of its own:*}on a line of its own:${six#*on a line of its own:}" "" "" "" "" bare
+run_hook "$MERGE 7 --squash"
+expect_deny "#3959 a question showing the first text under the reworded change's sha256 does not cover it" 'the question he read did not hold the line "L906: Rule 906 says a guard has to be seen'
+# One row past the limit: the same six with one SHORT line a row longer. The count question is kept
+# for it, and its answer, with the line about the change, merges it as before.
+fresh; pull add:901 add:902 add:903 add:904 add:905 addtwoshort:906
+if [ "$(picker_rows)" = "21 of 20" ]; then pass; else fail "#3959 the fixture one row past the picker's limit should measure 21 rows of 20, measured: $(picker_rows)"; fi
+run_hook "$MERGE 7 --squash"
+expect_deny "#3959 a change one row too tall for the picker keeps the count question" 'a line starting "The change: "'
+case "$nl$reason" in *"${nl}L901: "*) fail "#3959 and the count question lists no rule: $reason" ;; *) pass ;; esac
+answer "$reason" "The change: adds six entries about guards, one with a long line for the index."
+run_hook "$MERGE 7 --squash"
+expect_allow "#3959 and one row past the limit the count question's answer still merges"
 # Whether it fits is the shared check's answer. Where that check cannot be run, no picker is named.
 mkdir -p "$WORK/no-check"; printf '#!/usr/bin/env bash\necho "node: cannot run" >&2\nexit 1\n' > "$WORK/no-check/node"; chmod +x "$WORK/no-check/node"
 fresh; pull change:1 change:2 change:3 change:4 change:5
