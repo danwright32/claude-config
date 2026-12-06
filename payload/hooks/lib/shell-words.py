@@ -4166,6 +4166,25 @@ def data_set_aside(s, declared, home, guarded):
     before. Pipelines are cut where the shell cuts them, at ;, &&, ||, & and a line break, so a
     declared call piped into anything but a filter is never one. None too when s cannot be read, or
     names BASH_ENV anywhere, since bash runs the file that names before any script it is given."""
+    spans = data_call_spans(s, declared, home, guarded)
+    if not spans:
+        return None
+    out, at = [], 0
+    for start, end, _ in spans:
+        out.append(s[at:start])
+        out.append(" : ")
+        at = end
+    out.append(s[at:])
+    return "".join(out)
+
+
+def data_call_spans(s, declared, home, guarded):
+    """(start, end, first_end) for each declared data call in s, in order, or None when s cannot be
+    read or names BASH_ENV: s[start:end] is the call's whole pipeline, and s[start:first_end] its
+    first command, the call itself, as commands() gives that command's text. Which pipelines these
+    are is data_set_aside's to say, above; this is the one place it is decided, for a caller that
+    judges each command of the line itself and so must not take the call out of the text
+    (lib/temp-worktree.py, claude-config#3952)."""
     if "BASH_ENV" in s:
         return None
     parts = []
@@ -4174,28 +4193,21 @@ def data_set_aside(s, declared, home, guarded):
     except Unreadable:
         return None
     top = [p for p in parts if p["scope"] == (0,)]
-    spans, k = [], 0
+    found, k = [], 0
     while k < len(top):
         j = k
         while top[j]["how"] == "|" and j + 1 < len(top):
             j += 1
-        spans.append((top[k]["start"], top[j]["end"], top[j]["how"]))
+        start, first_end, end, how = top[k]["start"], top[k]["end"], top[j]["end"], top[j]["how"]
         k = j + 1
-    out, at, found = [], 0, False
-    for start, end, how in spans:
         # A pipeline that ends in a pipe has nothing after it to read, so it is no declared call.
         if how == "|":
             continue
         shown = data_blanked(s[start:end], declared, home)
         if shown is None or guarded.search(shown):
             continue
-        out.append(s[at:start])
-        out.append(" : ")
-        at, found = end, True
-    if not found:
-        return None
-    out.append(s[at:])
-    return "".join(out)
+        found.append((start, end, first_end))
+    return found
 
 
 def main(argv):
