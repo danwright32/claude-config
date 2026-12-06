@@ -639,6 +639,8 @@ declare_advisory(){ printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
   # its library before it reads what the call was, so with the library gone it says so on any call,
   # this one included (claude-config#3742).
   declare_advisory announce-answer-note.sh PostToolUse  "gh pr view 5"
+  # An Agent call, written agent: and the brief, whose brief names the branch it reviews.
+  declare_advisory review-after-pr-nudge.sh PreToolUse "agent:REVIEWS BRANCH: feat/x"
 } > "$WORK/advisory"
 # A stand in rtk, so rtk-rewrite.sh reaches the reading it needs the library for on a machine with no
 # rtk or a different one: it rewrites every command by putting rtk in front.
@@ -650,7 +652,9 @@ advisory_payload(){ # advisory_payload <event> <command> <cwd>
 import json, sys
 ev, cmd, cwd = sys.argv[1:4]
 d = {"hook_event_name": ev, "session_id": "s", "cwd": cwd, "transcript_path": cwd + "/t.jsonl"}
-if cmd != "-":
+if cmd.startswith("agent:"):
+    d.update(tool_name="Agent", tool_input={"description": "Review", "prompt": cmd[len("agent:"):]})
+elif cmd != "-":
     d.update(tool_name="Bash", tool_input={"command": cmd}, tool_response={"stdout": "", "stderr": ""})
 else:
     d.update(prompt="hello")
@@ -736,6 +740,7 @@ bash_call(){ python3 -c 'import json, sys; print(json.dumps({"command": sys.argv
   judged design-score-gate.sh         Bash "$(bash_call 'gh pr merge 5 --squash')" '{}' refuse
   judged pr-review-gate.sh            Bash "$(bash_call 'gh pr merge 5 --squash')" '{}' refuse
   judged pr-review-push-gate.sh       Bash "$(bash_call 'git push origin feature')" '{}' refuse
+  judged review-before-pr-gate.sh     Bash "$(bash_call 'gh pr create --title T --body B')" '{}' refuse
   judged require-changelog-tag.sh     Bash "$(bash_call 'gh pr merge 5 --squash')" '{}' refuse
   judged check-closing-merge.sh       Bash "$(bash_call 'gh pr merge 5 --squash')" '{}' refuse
   judged check-work-names-merge.sh    Bash "$(bash_call 'gh pr merge 5 --squash')" '{}' refuse
@@ -1109,6 +1114,7 @@ declare_advisory_pre(){ printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
   declare_advisory_pre rtk-rewrite.sh      '{"command": "gh api repos/o/r"}' "rewrites a command to its rtk form and never refuses; a payload it cannot read is left as it came"
   declare_advisory_pre lessons-advisory.sh '{"command": "git push origin feature"}' "hands Claude the lessons a push matches and never refuses (its header: WHY ADVISORY AND NOT A GATE)"
   declare_advisory_pre read-only-query-allow.sh '{"command": "select 1"}' "approves a read only query or says nothing, and never refuses; a payload it cannot read goes to the usual permission check (#2343)"
+  declare_advisory_pre review-after-pr-nudge.sh '{"command": "REVIEWS BRANCH: feat/x"}' "tells the session a review agent started after its branch's pull request opened, and never refuses the Agent call (#4358)"
 } > "$WORK/advisory-pre"
 while IFS= read -r g; do
   grep -q -x -F "$g" "$WORK/blocking" && continue

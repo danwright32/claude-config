@@ -57,6 +57,7 @@ REFUSING=(
   design-score-gate.sh
   pr-review-gate.sh
   pr-review-push-gate.sh
+  review-before-pr-gate.sh
   require-changelog-tag.sh
   check-closing-merge.sh
   check-work-names-merge.sh
@@ -113,6 +114,9 @@ ADVISORY=(
   rtk-rewrite.sh
   lessons-advisory.sh
   read-only-query-allow.sh
+  # It tells the session a review comes after its pull request opened, and never refuses the
+  # Agent call it is registered on (#4358).
+  review-after-pr-nudge.sh
 )
 
 . "$DIR/lib/settings-file.sh" 2>/dev/null || { echo "FAIL: lib/settings-file.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
