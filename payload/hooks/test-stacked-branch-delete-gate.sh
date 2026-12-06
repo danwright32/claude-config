@@ -226,6 +226,18 @@ judge "cd /tmp && gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x"
 check_eq "#1723 after a cd" "2" "$rc"
 judge "bash -c 'gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x'"
 check_eq "#1723 inside bash -c" "2" "$rc"
+# A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
+HD_DELETE='gh api -X DELETE repos/acme/widget/git/refs/heads/feat/x'
+judge "bash <<'EOF'"$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside a quoted heredoc to bash" "2" "$rc"
+judge 'bash <<EOF'$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside an unquoted heredoc to bash" "2" "$rc"
+judge "sh <<'EOF'"$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside a quoted heredoc to sh" "2" "$rc"
+judge 'zsh <<EOF'$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside an unquoted heredoc to zsh" "2" "$rc"
+judge "cat <<'EOF' | bash"$'\n'"$HD_DELETE"$'\nEOF'
+check_eq "#4497 inside a quoted heredoc to cat piped to bash" "2" "$rc"
 fresh
 echo '[{"number":9}]' > "$ST/stacked"
 judge "gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/feat/x"
