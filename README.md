@@ -11902,7 +11902,9 @@ from his phone through Remote Control, never a handoff's opening prompt or any o
 by every mod that needs it), of what Dan and Claude are told when he types an answer to a mod's
 question instead of choosing one (`$.modkit.typedAnswer({ guard, typed, still, again })`, #1145: a
 toast saying it was not recorded, and Claude told to say so, answer what he said and ask the same
-question again, used by the design round guard and ask before saving), of git commands
+question again, used by the design round guard and ask before saving; with `kept: true`, which the
+bigger is better guard passes for a question it keeps his typed words with, both say his words are
+kept and count as no choice, #4375), of git commands
 (`$.modkit.git({ words, env })`: the subcommand, its arguments, the folder `-C` names and, since
 #3337, the repository and the working folder the command names apart from that folder, by
 `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`, each as written, the two variables read
@@ -15338,14 +15340,25 @@ bigger version came to, for the main session only: `label` (measured, estimated 
 `measured`, `number`, `basis`, and with after-ship the `date` it can be measured. The mod reads
 what was promised from the stored offer, shows Dan one line with the two, and where both carry
 a number works out whether the promise was met. A short result, and one it cannot compare, is
-a question it owes him, asked in the mod's own words like the others: ship as is, keep going
-or fall back before the job ships, and keep it, keep going or roll it back after. Once the job
-has shipped, keeping going and rolling it back are each a new job: the session is told to make
+a question it owes him, asked in the mod's own words like the others. Since #4375 these four
+questions are built from parts and can be answered from what they say: each names the job, the
+day, what was promised and what was measured, each answer's label says what it does, and each
+is asked only with the session's recommendation and one line of why, given through
+`mcp__bigger-is-better__recommend` (`question`, `why`, `reply`, `recommend`), a tool that loads
+on demand. A result the mod cannot compare is asked in two steps: whether it met what it
+promised, then, only where Dan says partly or no, what happens to it. Before the job ships the
+answers are keep building until it meets it, ship it as it is, or ship what he asked for
+instead, and after it they are close the gap, keep it as shipped or roll it back. Words Dan
+types in place of choosing are never a choice: they are kept with the question in the mod's
+store on this Mac, the session replies through the same tool, and the next asking opens with
+both. They reach no issue, no record file and no night note. Once the job
+has shipped, closing the gap and rolling it back are each a new job: the session is told to make
 an offer for it and ask him before its first change, and his answer writes no pass. A hook on
 Bash holds a merge before it runs, only for a command read as merging a pull request and only
 where the store holds a live pass under a bigger pick in the repository the command runs in.
-It holds with no result on record, with a short or uncompared result Dan has not answered,
-after he chose Keep going, and where the pull request deletes a file whose exact path the picked
+It holds with no result on record, with a short or uncompared result Dan has not answered at
+either step, where the mod cannot read or word the question such a result waits on, after he
+chose to keep building, and where the pull request deletes a file whose exact path the picked
 version did not list among the files it deletes (asked as allow the deletion or keep the files).
 A file of the same name in another folder is another file, and a sentence of what the version
 removes lists none. An offer is stored under format 2, which carries that list; one stored under

@@ -12,10 +12,11 @@
 // pull request, and only where the guard's own store holds a live pass for a job under a bigger
 // pick in the repository the command runs in. Any other merge is passed on with no lookup ahead
 // of it. For a held job GitHub is asked once, with its own time limit: no result, a short or
-// unjudged result Dan has not answered, his choice to keep going, and a file the pull request
-// deletes whose exact path the picked version did not list each hold the merge. A lookup that
-// fails, a command that cannot be read and the guard's own failure pass the merge and say so to
-// Dan.
+// unjudged result Dan has not answered, his choice of Keep building until it meets it, and a file
+// the pull request deletes whose exact path the picked version did not list each hold the merge. A
+// result that waits on Dan holds it too where its question cannot be read or worded. A lookup that
+// fails and a command that cannot be read pass the merge and say so to Dan, and so does a failure
+// of the guard's own anywhere else.
 //
 // Once a merge has returned unrefused, the size of its pull request is written to the events file
 // beside the size the picked version stated, for every job with an offer on record, a released one
@@ -28,17 +29,18 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterResults } from '../types/index.d.ts'
-import { readAbout, readTyped, type About, type Step, type Typed } from './asked.ts'
+import { asked, readAbout, readTyped, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
+import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
 import { cutCall, cutOwn } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-3.ts'
-import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
+import { KINDS_OF_WORK, OfferUnread, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
-import { OFFER_FIRST, callFor, owe, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
+import { OFFER_FIRST, QuestionUnread, QuestionUnworded, askSaid, callFor, converted, dayOf, owe, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
 import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, unkept, type Answer, type Pass } from './passes.ts'
 import { FolderGone } from './programs.ts'
 import { DECISIONS, event, headlessOf, logged } from './records.ts'
@@ -120,7 +122,6 @@ export type Result = {
 
 const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 const CHOSE = /^[a-z][a-z-]{0,30}$/
-const two = (n: number) => String(n).padStart(2, '0')
 
 // A day is Dan's own: the calendar day where this Mac is.
 const dayParts = (day: unknown): [number, number, number] | undefined => {
@@ -131,10 +132,6 @@ const dayParts = (day: unknown): [number, number, number] | undefined => {
   return at.getFullYear() === y && at.getMonth() === mo - 1 && at.getDate() === d ? [y, mo, d] : undefined
 }
 const isDay = (v: unknown): v is string => dayParts(v) !== undefined
-const dayOf = (ms: number): string => {
-  const d = new Date(ms)
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
-}
 /** When a result due after `day` comes due: the start of the day after it. */
 const dueFrom = (day: string): number => {
   const [y, mo, d] = dayParts(day) ?? [0, 1, 1]
@@ -363,72 +360,83 @@ export const verdictOf = (promised: Promises, measured: number | undefined): 'me
 
 export const RESULT_TOOL = `mcp__${MOD}__result`
 
-// The question a short or unjudged result asks. Before the job ships the answers are about the
-// merge the guard holds, and after it they are about what is already live.
-const resultWorded = (r: Result, askedWhat: string | undefined, max: number): Worded => {
-  const short = r.verdict === 'short'
+/**
+ * What a result's questions name the job by and open with: the name, which completes "<name> is
+ * live", and the first fact with its day, the day Dan picked the bigger version where the offer
+ * still says, and the day the result was recorded where it does not.
+ */
+export type Opening = { name: string; fact: string; day: string }
+
+// The answer that keeps a merge held until a new result is recorded, named by the hold too.
+const KEEP_BUILDING = 'Keep building until it meets it'
+
+// The answers of the decide step. Before the job ships they are about the merge the guard holds,
+// and after it about what is already live. Each `does` shares one row with its label in a record.
+const decideAnswers = (shipped: boolean, askedWhat: string | undefined): Choice[] =>
+  shipped
+    ? [
+        { chose: 'keep-going', label: 'Close the gap, two versions first', does: 'a new job, offered to you first', tells: `it is a new job. Work out what closes the gap, ${OFFER_FIRST}.` },
+        { chose: 'keep', label: 'Keep it as shipped', does: 'nothing more is built for it', tells: 'what shipped stays, and nothing more is built for it.' },
+        {
+          chose: 'roll-back',
+          label: 'Roll it back, two versions first',
+          does: 'a new job, nothing rolled back yet',
+          tells: `it is a new job, and nothing is rolled back on this answer. Work out what rolling it back takes, ${OFFER_FIRST}.`,
+        },
+      ]
+    : [
+        {
+          chose: 'keep-going',
+          label: KEEP_BUILDING,
+          does: 'its merge stays held for a new result',
+          tells: `keep building toward what was promised, then record the new result with ${RESULT_TOOL}. The guard holds the merge until then.`,
+        },
+        { chose: 'ship', label: 'Ship it as it is', does: 'it ships short, its merge no longer held', tells: 'it ships as it is. The guard no longer holds the merge for this result.' },
+        {
+          chose: 'fall-back',
+          label: 'Ship what I asked for instead',
+          does: 'the bigger version is taken out first',
+          tells: `take the bigger version out and ship the version he asked for${askedWhat !== undefined ? ` (${quoted(askedWhat, QUOTED_TIGHT)})` : ''}. The guard no longer holds the merge for this result.`,
+        },
+      ]
+
+// What was promised beside what was measured, each a fact drawn under its label.
+const figures = (r: Result): string[] => {
   const unit = r.promised.unit !== undefined ? ` ${r.promised.unit}` : ''
-  const facts = [
-    `Promised: ${promisedSaid(r.promised, max)}.`,
-    `Measured: ${quoted(r.measured?.text ?? '', max)}${r.measured?.number !== undefined ? ` (${r.measured.number}${unit})` : ''}.`,
-    `Basis, ${r.label}: ${quoted(r.basis ?? '', max)}.`,
-  ]
-  const about = short ? `the short result for ${r.shown}` : `the result for ${r.shown} the guard cannot judge`
-  if (r.shipped) {
-    const options = [
-      { chose: 'keep', label: 'Keep it', description: 'What shipped stays. Nothing more is built for it.', tells: 'what shipped stays, and nothing more is built for it.' },
-      {
-        chose: 'keep-going',
-        label: 'Keep going',
-        description: 'A new job: the session offers you the work that closes the gap before its first change.',
-        tells: `it is a new job. Work out what closes the gap, ${OFFER_FIRST}.`,
-      },
-      {
-        chose: 'roll-back',
-        label: 'Roll it back',
-        description: 'A new job: the session offers you two versions of the rollback before its first change.',
-        tells: `it is a new job, and nothing is rolled back on this answer. Work out what rolling it back takes, ${OFFER_FIRST}.`,
-      },
-    ]
-    return short
-      ? { about, lines: [`The bigger version for ${r.shown} has shipped and came in short of what it promised.`, ...facts, 'Keep it, keep going, or roll it back?'], header: 'Result', options }
-      : {
-          about,
-          lines: [`The bigger version for ${r.shown} has shipped, and the guard cannot tell whether it met what it promised.`, ...facts, 'Did it meet the promise? If not: keep it, keep going, or roll it back?'],
-          header: 'Result',
-          options: [{ chose: 'met', label: 'It met the promise', description: 'Recorded as met. Nothing more is asked.', tells: 'it is recorded as met.' }, ...options],
-        }
-  }
-  const options = [
-    { chose: 'ship', label: 'Ship as is', description: 'The result ships short of the promise. The merge is no longer held for it.', tells: 'it ships as it is. The guard no longer holds the merge for this result.' },
-    {
-      chose: 'keep-going',
-      label: 'Keep going',
-      description: 'The session keeps building toward the promise and records a new result. The merge stays held until then.',
-      tells: `keep building toward what was promised, then record the new result with ${RESULT_TOOL}. The guard holds the merge until then.`,
-    },
-    {
-      chose: 'fall-back',
-      label: 'Fall back',
-      description: 'The bigger version is taken out and the version you asked for ships instead.',
-      tells: `take the bigger version out and ship the version he asked for${askedWhat !== undefined ? ` (${quoted(askedWhat, max)})` : ''}. The guard no longer holds the merge for this result.`,
-    },
-  ]
-  return short
-    ? { about, lines: [`The bigger version for ${r.shown} came in short of what it promised.`, ...facts, 'Ship it as it is, keep going, or fall back to the version you asked for?'], header: 'Result', options }
-    : {
-        about,
-        lines: [`The guard cannot tell whether the bigger version for ${r.shown} met what it promised.`, ...facts, 'Did it meet the promise? If not: ship it as it is, keep going, or fall back to the version you asked for?'],
-        header: 'Result',
-        options: [{ chose: 'met', label: 'It met the promise', description: 'Recorded as met. The merge is no longer held for it.', tells: 'it is recorded as met. The guard no longer holds the merge for this result.' }, ...options],
-      }
+  const measured = `${quoted(r.measured?.text ?? '')}${r.measured?.number !== undefined ? ` (${r.measured.number}${unit})` : ''}`
+  return [`Promised: ${promisedSaid(r.promised, QUOTED_MAX)}`, `${r.label === 'estimated' ? 'Estimated' : 'Measured'}: ${measured}; ${quoted(r.basis ?? '')}`]
 }
 
-// A question the dialog can show whole: the facts quoted at full length where they fit, and cut shorter where they do not.
-const resultQuestion = (r: Result, askedWhat: string | undefined): Worded => {
-  const full = resultWorded(r, askedWhat, QUOTED_MAX)
-  return shownFault(full.lines.join('\n')) === undefined ? full : resultWorded(r, askedWhat, QUOTED_TIGHT)
+/**
+ * The parts of a result's question. `judge` asks only whether it met what it promised, where the
+ * guard cannot tell. `decide` asks what happens to one that fell short: with the figures where the
+ * guard judged it short by its number, and with the day Dan judged it (`judgedDay`) where he did.
+ */
+export const resultParts = (r: Result, step: Step, opening: Opening, askedWhat: string | undefined, judgedDay?: string): Parts => {
+  const state = r.shipped ? 'is live' : 'is not live yet'
+  if (step === 'judge')
+    return {
+      header: 'Result',
+      about: { kind: 'happened', what: `${opening.name} ${state}`, day: opening.day },
+      facts: [opening.fact, ...figures(r)],
+      question: 'Did it meet what it promised?',
+      step,
+      answers: [
+        r.shipped
+          ? { chose: 'met', label: 'Yes, it met it', does: 'recorded as met, and nothing more is asked', tells: 'it is recorded as met.' }
+          : { chose: 'met', label: 'Yes, it met it, let it ship', does: 'recorded as met, and its merge is not held', tells: 'it is recorded as met. The guard no longer holds the merge for this result.' },
+        { chose: 'not-met', label: 'Partly or no, ask me what next', does: 'recorded as not met, then you are asked', tells: 'he judged it partly or not met, and the guard asks him what happens next.' },
+      ],
+    }
+  const what = `${opening.name} ${state} and short of its promise`
+  const answers = decideAnswers(r.shipped, askedWhat)
+  if (judgedDay !== undefined) return { header: 'Result', about: { kind: 'happened', what, day: judgedDay }, facts: [`You judged it partly or not met on ${judgedDay}.`], question: 'What now?', step, answers }
+  return { header: 'Result', about: { kind: 'happened', what, day: opening.day }, facts: [opening.fact, ...figures(r)], question: 'What now?', step, answers }
 }
+
+// What a list calls a result's question.
+const calledOf = (r: Result, step: Step): string =>
+  step === 'judge' ? `the result for ${r.shown} the guard cannot judge` : r.verdict === 'short' ? `the short result for ${r.shown}` : `what happens to the result for ${r.shown}, judged partly or not met`
 
 // The words for the deleted files of one question, which differ for one file and for several.
 const fileWords = (count: number) => (count === 1 ? { noun: 'file', go: 'The file goes', them: 'it', these: 'this file' } : { noun: 'files', go: 'The files go', them: 'them', these: 'these files' })
@@ -620,16 +628,222 @@ const withAnswers = (r: Result, answers: ReadonlyMap<string, Chosen>): Result | 
   return next === r ? undefined : next
 }
 
-async function synced($: EngineInterface, r: Result): Promise<Result> {
-  const open = [r.question !== undefined && r.answer === undefined ? r.question : undefined, r.removal !== undefined && r.removal.answer === undefined ? r.removal.question : undefined]
+// ---- The two steps of a result's question ----
+
+type Beside = { version: number; asked?: ResultAsked }
+
+// The record beside a result. Throws where what is kept there does not read: the judge step it
+// names cannot then be told from one never asked.
+async function besideAt($: EngineInterface, offer: string): Promise<Beside> {
+  const kept = await storeRead($, resultAskedKey(offer))
+  if (kept.value === undefined || kept.value === null) return { version: kept.version }
+  const read = readResultAsked(offer, kept.value)
+  if ('unread' in read) throw new QuestionUnread(`the record beside the result of offer ${offer} does not read: ${read.unread}`)
+  return { version: kept.version, asked: read.asked }
+}
+
+// What a result's questions open with, read from its offer where the store still holds it.
+const openingOf = (r: Result, stored: StoredTwo | undefined): Opening => {
+  const subject = stored !== undefined && 'subject' in stored.offer && words(stored.offer.subject) ? bare(stored.offer.subject) : undefined
+  const picked = (stored as { picked?: { at?: unknown } } | undefined)?.picked?.at
+  const name = subject !== undefined ? `The bigger version of ${subject}` : `The bigger version for ${r.shown}`
+  if (isTime(picked)) {
+    const day = dayOf(Date.parse(picked))
+    return { name, fact: `You picked its bigger version on ${day}.`, day }
+  }
+  const day = dayOf(Date.parse(r.at))
+  return { name, fact: `Its result was recorded on ${day}.`, day }
+}
+
+// The offer a result was built under, or undefined where it is gone or no longer reads: a question
+// is then worded from what the result itself holds. Throws where the store fails the read, which
+// says nothing of the offer: a question worded without it then would keep the branch's name after
+// the offer reads again.
+async function offerFor($: EngineInterface, offer: string): Promise<StoredTwo | undefined> {
+  try {
+    return await twoVersions($, offer)
+  } catch (err) {
+    if (err instanceof OfferUnread) return undefined
+    throw err
+  }
+}
+
+type Place = { subject: string; main: string; branch: string | null; lasting: boolean; shown: string }
+
+const placeOf = (r: Result, from?: Owed): Place => {
+  if (from !== undefined) return { subject: from.subject, main: from.main, branch: from.branch, lasting: from.lasting, shown: from.shown }
+  return { subject: r.subject, main: r.main, branch: placedIn(r.subject, r.main)?.branch ?? null, lasting: true, shown: r.shown }
+}
+
+/**
+ * Owes the question a result with no answer waits on, and records where it stands: a judge step in
+ * the record beside the result, a decide step on the result itself. Throws where the question
+ * cannot be worded or kept, with nothing left half written.
+ */
+async function oweStep($: EngineInterface, callId: unknown, r: Result, place: Place, stored: StoredTwo | undefined, judgedDay?: string): Promise<{ result: Result; owed: Owed }> {
+  const which: Step = r.verdict === 'unjudged' && judgedDay === undefined ? 'judge' : 'decide'
+  const opening = openingOf(r, stored)
+  const owed = await oweAsked($, { id: idOf(callId), ...place, offer: r.offer, called: calledOf(r, which), parts: resultParts(r, which, opening, stored?.offer.asked.what, judgedDay) })
+  try {
+    if (which === 'judge') {
+      // Written over whatever stands there: a record beside a result this one replaced names a question about that result.
+      const was = await storeRead($, resultAskedKey(r.offer))
+      const next: ResultAsked = { v: RESULT_ASKED_FORMAT, offer: r.offer, about: { kind: 'happened', what: opening.name, day: opening.day }, judge: { question: owed.id }, typed: [] }
+      if (!(await storeWrite($, resultAskedKey(r.offer), next, was.version))) throw new Error('another write got there first')
+      return { result: r, owed }
+    }
+    const next = await changedResult($, r.offer, was => (was.answer !== undefined || was.question !== undefined || was.at !== r.at ? undefined : { ...was, question: owed.id }))
+    if (next === undefined) throw new Error('the result was answered, asked about or replaced by another write')
+    return { result: next, owed }
+  } catch (err) {
+    await takenBack($, owed.id)
+    throw err
+  }
+}
+
+// Never throws: a question that cannot be taken back is said, and the failure it follows is still thrown by the caller.
+async function takenBack($: EngineInterface, id: string): Promise<void> {
+  await step($, `take back question ${id}, kept for a step that was not`, 'that question still stands, and its answer changes nothing', () => withdrawn($, id))
+}
+
+/**
+ * A result the guard could not judge, carried on from Dan's answer at the judge step: his judgment
+ * is kept in the record beside the result, `met` settles the result, and partly or not met owes the
+ * decide step, which is handed back where this call owed it. A result with no answered judge step
+ * comes back as it was. Throws where a record does not read or a write is refused.
+ */
+async function judgeSettled($: EngineInterface, callId: unknown, r: Result): Promise<{ result: Result; decide?: Owed }> {
+  if (r.verdict !== 'unjudged' || r.answer !== undefined || r.question !== undefined) return { result: r }
+  const beside = await besideAt($, r.offer)
+  const judge = beside.asked?.judge
+  if (beside.asked === undefined || judge === undefined) return { result: r }
+  const q = await questionAt($, judge.question)
+  let answer = judge.answer
+  if (answer === undefined) {
+    const a = q?.answer
+    if (a === undefined) return { result: r }
+    // An answer of a question asked whole, before the judge step was its own, settles the result as it did then.
+    if (a.chose !== 'met' && a.chose !== 'not-met') return { result: (await changedResult($, r.offer, was => (was.answer !== undefined ? undefined : { ...was, answer: { at: a.at, chose: a.chose } }))) ?? r }
+    answer = { at: a.at, session: a.session, chose: a.chose, wording: a.wording ?? 0, ...(a.recommended === 'met' || a.recommended === 'not-met' ? { recommended: a.recommended } : {}) }
+    const typed = [...beside.asked.typed, ...(q?.parts?.typed ?? []).map(t => ({ ...t, step: 'judge' as const }))].slice(-TYPED_KEPT)
+    if (!(await storeWrite($, resultAskedKey(r.offer), { ...beside.asked, judge: { question: judge.question, answer }, typed }, beside.version))) throw new Error('another write got there first')
+  }
+  const at = answer.at
+  if (answer.chose === 'met') return { result: (await changedResult($, r.offer, was => (was.answer !== undefined ? undefined : { ...was, answer: { at, chose: 'met' } }))) ?? r }
+  const made = await oweStep($, callId, r, placeOf(r, q), await offerFor($, r.offer), dayOf(Date.parse(at)))
+  return { result: made.result, decide: made.owed }
+}
+
+/**
+ * The question a short or unjudged result with no answer waits on, as the store holds it, owed
+ * again where it is gone. `offer` reads the result's offer and is asked only where a question is
+ * owed again, so a question that still stands is handed back whether or not its offer can be read.
+ * Throws where the question cannot be read, worded or kept, and whatever `offer` throws.
+ */
+async function openQuestion($: EngineInterface, callId: unknown, r: Result, place: Place, offer: () => Promise<StoredTwo | undefined>): Promise<{ result: Result; owed: Owed }> {
+  const judge = r.verdict === 'unjudged' ? (await besideAt($, r.offer)).asked?.judge : undefined
+  if (r.question !== undefined) {
+    const gone = r.question
+    const q = await questionAt($, gone)
+    if (q !== undefined) return { result: r, owed: q }
+    const cleared = await changedResult($, r.offer, was => {
+      if (was.question !== gone || was.answer !== undefined) return undefined
+      const { question: _gone, ...rest } = was
+      return rest
+    })
+    if (cleared === undefined) throw new Error('the result was changed by another write while its question was read')
+    r = cleared
+  } else if (judge !== undefined && judge.answer === undefined) {
+    const q = await questionAt($, judge.question)
+    if (q !== undefined) return { result: r, owed: q }
+  }
+  return oweStep($, callId, r, place, await offer(), judge?.answer?.chose === 'not-met' ? dayOf(Date.parse(judge.answer.at)) : undefined)
+}
+
+/**
+ * A result's question kept under an older format, rewritten in place as one built from parts, under
+ * the same id. One the guard could not judge becomes its judge step: the record beside the result
+ * names it first, then the result lets go of it, then the question is rewritten, so a write that
+ * stops between two of them is finished by the next call. Does nothing for any other question.
+ */
+async function resultConverted($: EngineInterface, id: string): Promise<void> {
+  const q = await questionAt($, id)
+  if (q === undefined || q.parts !== undefined || q.answer !== undefined || q.offer === undefined || q.kind !== 'worded') return
+  const r = (await resultAt($, q.offer)).result
+  if (r === undefined || r.answer !== undefined || (r.verdict !== 'short' && r.verdict !== 'unjudged')) return
+  const stored = await offerFor($, r.offer)
+  const opening = openingOf(r, stored)
+  // Parts that make no question leave it as it is stored, where it can still be asked and answered.
+  const unworded = async (err: unknown): Promise<undefined> => {
+    if (!(err instanceof QuestionUnworded)) throw err
+    await fault($, `word the question on ${id} from its parts`, 'it is asked as it is stored', err)
+    return undefined
+  }
+  if (r.verdict === 'short') {
+    if (r.question === id) await converted($, id, calledOf(r, 'decide'), resultParts(r, 'decide', opening, stored?.offer.asked.what)).catch(unworded)
+    return
+  }
+  const made = asked(resultParts(r, 'judge', opening, stored?.offer.asked.what))
+  if ('fault' in made) {
+    await unworded(new QuestionUnworded(made.fault))
+    return
+  }
+  const beside = await besideAt($, r.offer)
+  const named = beside.asked?.judge?.question === id && beside.asked.judge.answer === undefined
+  if (r.question !== id && !named) return
+  if (!named) {
+    const next: ResultAsked = { v: RESULT_ASKED_FORMAT, offer: r.offer, about: { kind: 'happened', what: opening.name, day: opening.day }, judge: { question: id }, typed: beside.asked?.typed ?? [] }
+    if (!(await storeWrite($, resultAskedKey(r.offer), next, beside.version))) throw new Error('another write got there first')
+  }
+  await changedResult($, r.offer, was => {
+    if (was.question !== id || was.answer !== undefined) return undefined
+    const { question: _judge, ...rest } = was
+    return rest
+  })
+  await converted($, id, calledOf(r, 'judge'), made.asked)
+}
+
+// A result as it stands once what Dan chose on its questions is read: an older question worded
+// from parts, the judge step carried on, and each answer kept on the result.
+async function synced($: EngineInterface, r: Result, callId?: unknown): Promise<Result> {
+  if (r.question !== undefined && r.answer === undefined) {
+    await resultConverted($, r.question)
+    r = (await resultAt($, r.offer)).result ?? r
+  }
+  r = (await judgeSettled($, callId, r)).result
+  const mine = r.question !== undefined && r.answer === undefined ? r.question : undefined
+  const open = [mine, r.removal !== undefined && r.removal.answer === undefined ? r.removal.question : undefined]
   const answers = new Map<string, Chosen>()
   for (const id of open) {
     if (id === undefined) continue
     const q = await questionAt($, id)
-    if (q?.answer !== undefined) answers.set(id, { at: q.answer.at, chose: q.answer.chose })
+    if (q?.answer === undefined) continue
+    // Before his answer is kept on the result, after which this question is read no more.
+    if (id === mine) await typedBeside($, r, q)
+    answers.set(id, { at: q.answer.at, chose: q.answer.chose })
   }
   if (!answers.size) return r
   return (await changedResult($, r.offer, was => withAnswers(was, answers))) ?? r
+}
+
+// What Dan typed at a result's question before he answered it, copied beside the result, which
+// outlasts the question. An entry already there is not copied again, so a call that stopped after
+// this write is finished by the next. Throws where the record does not read or the write is refused.
+async function typedBeside($: EngineInterface, r: Result, q: Owed): Promise<void> {
+  const typed = q.parts?.typed ?? []
+  if (!typed.length) return
+  const which: Step = q.parts?.step ?? 'decide'
+  const beside = await besideAt($, r.offer)
+  const was = beside.asked?.typed ?? []
+  const fresh = typed.filter(t => !was.some(x => x.step === which && x.at === t.at)).map(t => ({ ...t, step: which }))
+  if (!fresh.length) return
+  // The offer names a record made here. One already kept holds its name, and is added to whether or not the offer can be read.
+  const named = async (): Promise<Omit<ResultAsked, 'typed'>> => {
+    const opening = openingOf(r, await offerFor($, r.offer))
+    return { v: RESULT_ASKED_FORMAT, offer: r.offer, about: { kind: 'happened', what: opening.name, day: opening.day } }
+  }
+  const next: ResultAsked = { ...(beside.asked ?? (await named())), typed: [...was, ...fresh].slice(-TYPED_KEPT) }
+  if (!(await storeWrite($, resultAskedKey(r.offer), next, beside.version))) throw new Error('another write got there first')
 }
 
 // ---- The result tool ----
@@ -718,26 +932,48 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
   const asks = r.verdict === 'short' || r.verdict === 'unjudged'
   let asked: Owed | undefined
   let kept: Result = r
-  // A write that fails takes back the question it kept first, and only then is the failure said.
+  // The judge step of the result this one replaces, read before its record is written over.
+  let oldJudge: string | undefined
   const keeping = await step($, 'keep this result', 'nothing was recorded', async () => {
-    try {
-      if (asks) asked = await owe($, { id: idOf(callId), subject: job.subject, main, branch: job.branch, lasting: job.lasting, shown: job.shown, offer, worded: resultQuestion(r, stored?.offer.asked.what) })
-      if (asked !== undefined) kept = { ...r, question: asked.id }
-      if (!(await storeWrite($, keyOf(offer), kept, was.version))) throw new Error('another write got there first')
-      const back = await resultAt($, offer)
-      if (back.result === undefined || back.result.at !== kept.at || back.result.label !== kept.label) throw new Error('the store did not keep it')
-    } catch (err) {
-      const taken = asked
-      if (taken !== undefined) await step($, `take back question ${taken.id}, kept for a result that was not`, 'that question still stands, and its answer changes nothing', () => withdrawn($, taken.id))
-      throw err
-    }
+    const beside = await storeRead($, resultAskedKey(offer))
+    const read = beside.value === undefined || beside.value === null ? undefined : readResultAsked(offer, beside.value)
+    if (read !== undefined && 'asked' in read && read.asked.judge?.answer === undefined) oldJudge = read.asked.judge?.question
+    if (!(await storeWrite($, keyOf(offer), r, was.version))) throw new Error('another write got there first')
+    const back = await resultAt($, offer)
+    if (back.result === undefined || back.result.at !== r.at || back.result.label !== r.label) throw new Error('the store did not keep it')
+    return { beside: read === undefined ? undefined : beside.version }
   })
   if ('said' in keeping) return unkept(keeping, AGAIN)
-  // The question of the result this one replaces asks about a result that no longer stands.
+  // The record beside the result this one replaces goes in a step of its own, once this one is
+  // stored, so its failure is never said as the result's. It goes whatever this result's verdict:
+  // a judgment Dan gave there was of the result replaced, and a judge step of this one writes a
+  // record of its own once its question is kept. Where the removal fails nothing more is written
+  // here: a judge step of this result writes over the record, and otherwise it goes with the next
+  // result of this offer, or with this one when the store lets go of it.
+  let left: string | undefined
+  const besideVersion = keeping.value.beside
+  if (besideVersion !== undefined) {
+    const clearing = await step($, 'remove the record kept beside the result this one replaces', 'this result is recorded and that record is still in the store', async () => {
+      if (!(await storeRemove($, resultAskedKey(offer), besideVersion))) throw new Error('another write got there first')
+    })
+    if ('said' in clearing) left = `${clearing.said} Do not send this result again for that.`
+  }
+  // The questions of the result this one replaces ask about a result that no longer stands.
   const old = was.result
-  const oldQuestion = old?.question
-  if (oldQuestion !== undefined && old?.answer === undefined) {
-    await step($, `take back question ${oldQuestion} of the result this one replaces`, 'that question still stands, and its answer changes nothing', () => withdrawn($, oldQuestion))
+  for (const gone of [old?.answer === undefined ? old?.question : undefined, oldJudge]) {
+    if (gone !== undefined) await step($, `take back question ${gone} of the result this one replaces`, 'that question still stands, and its answer changes nothing', () => withdrawn($, gone))
+  }
+  // The result stands whether or not its question could be worded: a merge is held for one with none, and asks again.
+  let unasked: string | undefined
+  if (asks) {
+    const owing = await step($, 'owe Dan the question this result asks', 'the result is recorded and its question is not asked yet', () =>
+      oweStep($, callId, r, { subject: job.subject, main, branch: job.branch, lasting: job.lasting, shown: job.shown }, stored),
+    )
+    if ('said' in owing) unasked = owing.said
+    else {
+      asked = owing.value.owed
+      kept = owing.value.result
+    }
   }
   await $.ui.log(resultLine(kept))
   await logged(
@@ -762,6 +998,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     `the result stands in the guard's store and is missing from ${DECISIONS}`,
   )
   const where = `Recorded for ${job.shown} (offer ${offer})`
+  const also = left === undefined ? '' : ` ${left}`
   if (asked !== undefined) {
     await logged(
       $,
@@ -773,13 +1010,14 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     )
     const found = kept.verdict === 'short' ? 'it came in short of what was promised' : 'the guard cannot compare what was measured with what was promised'
     const then = shipped ? 'It has shipped, so he decides what happens to it.' : 'The guard holds its merge until he answers.'
-    return { result: `${where}: ${found}, and Dan was shown a line. ${then} Ask him now with AskUserQuestion and exactly this input: ${callFor(asked)}` }
+    return { result: `${where}: ${found}, and Dan was shown a line. ${then}${also} ${askSaid(asked)}` }
   }
+  if (unasked !== undefined) return { result: `${where}, and Dan was shown a line. ${unasked} ${shipped ? 'It is asked at a later session start.' : 'The guard holds its merge until he has answered, and words the question again at that merge.'} Tell Dan so in one line.${also}` }
   if (label === 'after-ship')
     return {
-      result: `${where}: it can only be measured after it ships, and Dan was shown a line. The guard does not hold its merge for a result. It is listed at each session start in ${base(main)} from ${dayOf(dueFrom(kept.date ?? ''))} until a result is recorded with ${RESULT_TOOL}.`,
+      result: `${where}: it can only be measured after it ships, and Dan was shown a line. The guard does not hold its merge for a result. It is listed at each session start in ${base(main)} from ${dayOf(dueFrom(kept.date ?? ''))} until a result is recorded with ${RESULT_TOOL}.${also}`,
     }
-  return { result: `${where}: it met what was promised, and Dan was shown a line. Nothing is asked${shipped ? '' : ', and the guard does not hold its merge for a result'}.` }
+  return { result: `${where}: it met what was promised, and Dan was shown a line. Nothing is asked${shipped ? '' : ', and the guard does not hold its merge for a result'}.${also}` }
 }
 
 // ---- A merge, before it runs ----
@@ -941,9 +1179,15 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   let offerUnread: unknown
   try {
     stored = await twoVersions($, job.offer)
-    if (stored === undefined) offerUnread = new Error('the offer is no longer stored as one of two versions')
+    if (stored === undefined) offerUnread = new OfferUnread('the offer is no longer stored as one of two versions')
   } catch (err) {
     offerUnread = err
+  }
+  // A question owed again is worded from the offer, so a read the store failed is thrown there:
+  // worded without it, the question would keep the branch's name once the offer reads again.
+  const offerRead = async () => {
+    if (offerUnread !== undefined && !(offerUnread instanceof OfferUnread)) throw offerUnread
+    return stored
   }
   const held = await resultAt($, job.offer)
   if (held.result === undefined || held.result.label === UNRECORDED) {
@@ -957,29 +1201,51 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
       ),
     ]
   }
-  let r = await synced($, held.result)
+  // A result that waits on Dan holds the merge whether or not its question can be read or worded:
+  // what fails there is a hold of its own, never a merge let through.
+  let r = held.result
+  let open: Owed | undefined
+  let unasked: unknown
+  try {
+    r = await synced($, held.result, callId)
+    if ((r.verdict === 'short' || r.verdict === 'unjudged') && r.answer === undefined) {
+      const found = await openQuestion($, callId, r, { subject: job.subject, main, branch: at.branch, lasting: job.lasting, shown: at.shown }, offerRead)
+      r = found.result
+      open = found.owed
+    }
+  } catch (err) {
+    if ((r.verdict !== 'short' && r.verdict !== 'unjudged') || r.answer !== undefined) throw err
+    unasked = err
+  }
   const holds: Hold[] = []
   if (r.verdict === 'short' || r.verdict === 'unjudged') {
     const short = r.verdict === 'short'
-    if (r.answer === undefined) {
-      let q = r.question === undefined ? undefined : await questionAt($, r.question)
-      if (q === undefined) {
-        // The result waits on an answer and its question is gone, so it is asked again.
-        const made = await owe($, { id: idOf(callId), subject: job.subject, main, branch: at.branch, lasting: job.lasting, shown: at.shown, offer: job.offer, worded: resultQuestion(r, stored?.offer.asked.what) })
-        q = made
-        r = (await changedResult($, r.offer, x => ({ ...x, question: made.id }))) ?? r
-      }
+    if (unasked !== undefined) {
+      const said = await fault($, `read or word the question the result of offer ${job.offer} owes Dan`, 'its merge is held, and the question is worded again at the next merge', unasked)
+      await event($, 'merge-hold-unasked', { offer: job.offer, error: clip(readable(unasked)) })
+      holds.push(
+        hold(
+          'question-unread',
+          `Its result waits on an answer from Dan. ${said} Tell Dan so in one line, and send the same merge again once the guard can ask him.`,
+          `the result for ${at.shown} waits on your answer, and the guard could not read or word its question.`,
+          'The session tells you what failed, then sends the same merge again.',
+        ),
+      )
+    } else if (r.answer === undefined && open !== undefined) {
+      const q = open
       holds.push(
         short
-          ? hold('short-unanswered', `Its result came in short of what was promised and Dan has not answered. ${ASK}\n${callFor(q)}\n`, `the result for ${at.shown} came in short of what was promised and you have not answered.`, SAFE_ASK)
-          : hold('unjudged-unanswered', `The guard could not judge its result against what was promised, and Dan has not answered. ${ASK}\n${callFor(q)}\n`, `the guard could not judge the result for ${at.shown} against what was promised, and you have not answered.`, SAFE_ASK),
+          ? hold('short-unanswered', `Its result came in short of what was promised and Dan has not answered. ${askSaid(q)}\n`, `the result for ${at.shown} came in short of what was promised and you have not answered.`, SAFE_ASK)
+          : q.parts?.step === 'decide'
+            ? hold('decide-unanswered', `Dan judged its result partly or not met and has not said what happens next. ${askSaid(q)}\n`, `you judged the result for ${at.shown} partly or not met, and have not said what happens next.`, SAFE_ASK)
+            : hold('unjudged-unanswered', `The guard could not judge its result against what was promised, and Dan has not answered. ${askSaid(q)}\n`, `the guard could not judge the result for ${at.shown} against what was promised, and you have not answered.`, SAFE_ASK),
       )
-    } else if (r.answer.chose === 'keep-going' && !r.shipped) {
+    } else if (r.answer?.chose === 'keep-going' && !r.shipped) {
       holds.push(
         hold(
           'keep-going',
-          `Dan chose Keep going on its ${short ? 'short ' : ''}result, so it is held until a new result is recorded with ${RESULT_TOOL}.`,
-          `you chose Keep going on the ${short ? 'short ' : ''}result for ${at.shown}, and no new result is recorded.`,
+          `Dan chose ${KEEP_BUILDING} on its ${short ? 'short ' : ''}result, so it is held until a new result is recorded with ${RESULT_TOOL}.`,
+          `you chose ${KEEP_BUILDING} on the ${short ? 'short ' : ''}result for ${at.shown}, and no new result is recorded.`,
           'The session records a new result, then sends the same merge again.',
         ),
       )
@@ -1262,21 +1528,31 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
     if (all.unread.length) await fault($, `read ${all.unread.length} of the results it keeps`, 'what could not be read is not listed', new Error(all.why))
     const kept = await passesKept($, keys)
     const named = new Set(kept.passes.flatMap(p => (p.offer !== undefined ? [p.offer] : [])))
+    const here = (await subjectAt($, cwd))?.main ?? null
     const results: Result[] = []
     for (const held of all.results) {
-      const read = await step($, `read what Dan chose on the result of offer ${held.offer}`, 'that result is listed as it was', () => synced($, held))
+      const read = await step($, `read what Dan chose on the result of offer ${held.offer}`, 'that result is listed as it was', async () => {
+        const s = await synced($, held)
+        // A result of this repository that waits on Dan with no question kept is asked about again.
+        if (s.main !== here || (s.verdict !== 'short' && s.verdict !== 'unjudged') || s.answer !== undefined) return s
+        return (await openQuestion($, undefined, s, placeOf(s), () => offerFor($, s.offer))).result
+      })
       const r = 'said' in read ? held : read.value
       // A pass that cannot be read may name the offer, so nothing is removed while one cannot.
       if (kept.unread === 0 && settled(r) && now - lastAt(r) > KEEP_DAYS * DAY_MS && !named.has(r.offer)) {
         const at = await resultAt($, r.offer)
         if (at.result !== undefined && (await storeRemove($, keyOf(r.offer), at.version))) {
           await event($, 'result-removed', { offer: r.offer, verdict: r.verdict, keepDays: KEEP_DAYS })
+          // The record beside it holds what Dan typed at its questions, and goes with it.
+          await step($, `remove the record kept beside the result of offer ${r.offer}`, 'it stays in the store, read by nothing', async () => {
+            const beside = await storeRead($, resultAskedKey(r.offer))
+            if (beside.value !== undefined && beside.value !== null && !(await storeRemove($, resultAskedKey(r.offer), beside.version))) throw new Error('another write got there first')
+          })
           continue
         }
       }
       results.push(r)
     }
-    const here = (await subjectAt($, cwd))?.main ?? null
     if (here === null) return none
     const have = new Set([...results.map(r => r.offer), ...all.unread])
     const bigger = kept.passes.filter(p => p.kind === 'claimed' && p.picked === 'bigger' && p.offer !== undefined && placedIn(p.subject, here) !== undefined)
@@ -1327,9 +1603,47 @@ const mergeIn = (e: unknown): string | undefined => {
   return typeof command === 'string' && /merge/i.test(command) ? command : undefined
 }
 
-/** The results feature: the result tool, and the hook that holds a merge for a job under a bigger pick and sizes its pull request once it has merged. */
+// The question a picker asks, by its source; undefined for a picker that is not one the guard owes.
+const owedIn = (e: unknown): string | undefined => biggerOwed((e as { metadata?: { source?: unknown } } | undefined)?.metadata?.source)
+
+/**
+ * What follows Dan's answer on question `id` where it is a result's: at the judge step his judgment
+ * is kept and, where he judged it partly or not met, the decide step is owed and handed back as the
+ * words that send the session to ask it. Undefined for any other question, and for one not answered.
+ */
+async function carriedOn($: EngineInterface, callId: unknown, id: string): Promise<string | undefined> {
+  const q = await questionAt($, id)
+  if (q?.offer === undefined || q.answer === undefined) return undefined
+  const r = (await resultAt($, q.offer)).result
+  if (r === undefined) return undefined
+  const judged = await judgeSettled($, callId, r)
+  if (judged.decide === undefined) {
+    await synced($, judged.result)
+    return undefined
+  }
+  return `His judgment is recorded, and the guard now owes him the next step: what happens to it. ${askSaid(judged.decide)}`
+}
+
+/** The results feature: the result tool, the two steps of a result's question, and the hook that holds a merge for a job under a bigger pick and sizes its pull request once it has merged. */
 export const results = (on: On, tool: OffersTool) => {
   tool({ name: 'result', description: RESULT_DESCRIPTION, inputSchema: RESULT_SCHEMA })
+
+  // Registered ahead of the hook that asks a question the guard owes, so this one is the outer of
+  // the two: it words an older result question from parts before that hook reads it, and carries
+  // on from Dan's answer once that hook has recorded it. It refuses nothing and asks nothing.
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    const id = owedIn(e)
+    if (id === undefined || e.agentId !== undefined || !OFFER_ID.test(id)) return next(e)
+    // A store that cannot be read asks nothing here, as the hook beneath would say itself.
+    const worded = await step($, `read the question on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', () => resultConverted($, id))
+    if ('said' in worded) return unkept(worded, AGAIN)
+    const r = await next(e)
+    if (r.deny !== undefined || r.isError) return r
+    const s = await step($, `carry on from Dan's answer on ${id}`, 'what follows it is asked at the next session start or merge', () =>
+      carriedOn($, (e as unknown as Record<string, unknown>).tool_use_id, id),
+    )
+    return 'value' in s && s.value !== undefined ? { ...r, context: [...(r.context ?? []), s.value] } : r
+  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => owedIn(e) !== undefined }))
 
   on('tool.call', { tool: RESULT_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)

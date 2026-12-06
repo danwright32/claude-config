@@ -94,6 +94,28 @@ export const KIT_SCOPE_LIVE = { plugins: [kit, scope, live] }
 export const HOME = `${'/Users'}/dan`
 export const DIR = `${HOME}/.claude-bigger-is-better`
 export const T0 = Date.UTC(2026, 11, 2, 15, 0, 0)
+/** The day T0 falls on where these tests can be measured, which is the day they name outright. */
+export const T0_DAY = '2026-12-02'
+/**
+ * Why the days these tests assert cannot be measured on a machine, from the day its own time zone
+ * gives T0, or undefined where they can. The guard reads a day in the zone of the Mac it runs on,
+ * and a test's engine has no process to set a zone on and passes no TZ from the command that
+ * started it, so the zone here is the machine's, whatever a test does.
+ */
+export const zoneUnmeasured = (dayHere: string): string | undefined =>
+  dayHere === T0_DAY
+    ? undefined
+    : `UNMEASURED, and no fault of the guard: these tests name the days they expect outright, for a machine whose own time zone puts their clock's start (${new Date(T0).toISOString()}) on ${T0_DAY}. This machine's zone puts it on ${dayHere}, and a test cannot set the zone, so each day they assert would read a day off. They were measured in US Eastern time.`
+/**
+ * Called once, before its tests, by a test file that names a day the guard read off the clock: on a
+ * machine where those days cannot be measured the file fails here, saying so, in place of each such
+ * test failing on a day that is one off.
+ */
+export const daysMeasured = (): void => {
+  // Read through Intl, another route than the guard's own reading of a day.
+  const unmeasured = zoneUnmeasured(new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(T0)))
+  if (unmeasured !== undefined) throw new Error(unmeasured)
+}
 export const OFFER_TOOL = 'mcp__bigger-is-better__offer'
 /** The Claude Code a world says it is unless a test says another: one whose store answers with versions. */
 export const RELEASE = '2.1.335'
@@ -144,6 +166,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     askDenied?: string
     // The dialog answering for other words than it was sent, as a hook beneath that reworded the question would make it.
     drawnAs?: string
+    // What another session does while the dialog is open, before Dan answers it.
+    whileOpen?: () => void
     // The store failing: every read, or every write from now on.
     getFails?: boolean
     setFails?: boolean
@@ -256,6 +280,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     asked.push(JSON.parse(JSON.stringify({ questions: sent.questions, metadata: sent.metadata })) as Sent)
     sentWhole.push(JSON.parse(JSON.stringify(e)) as Record<string, unknown>)
     if (ctl.askDenied !== undefined) return { deny: ctl.askDenied } as never
+    ctl.whileOpen?.()
     const first = (sent.questions ?? [])[0]
     const q = first && ctl.drawnAs !== undefined ? { ...first, question: ctl.drawnAs } : first
     if (ctl.answer === 'afk') return { result: { questions: [q], answers: {}, afkTimeoutMs: 60_000 } } as never
@@ -274,7 +299,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       if (argv[1] === 'typedAnswer') {
         if (ctl.typedFails) return answer({ exitCode: 1, stdout: '', stderr: 'the toast could not be shown' })
         typed.push(input)
-        return answer(ok(JSON.stringify(`Dan typed "${String(input.typed)}" instead of choosing an answer, so it was not recorded, and ${String(input.still)}. Then ${String(input.again)}.`)))
+        const recorded = input.kept === true ? 'no answer was recorded' : 'it was not recorded'
+        return answer(ok(JSON.stringify(`Dan typed "${String(input.typed)}" instead of choosing an answer, so ${recorded}, and ${String(input.still)}. Then ${String(input.again)}.`)))
       }
     }
     ran.push(argv)
@@ -308,18 +334,18 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     }
     // A read of one page, answered as the script answers: with the exit the call names where no
     // page is at that path, with the exit it names for a file of as many bytes as the most it
-    // reads, and otherwise with the page as it stands. A print longer than the engine keeps comes
-    // back cut and marked, as the engine hands it over.
+    // reads, and otherwise with the page as it stands. The read must name a most under what the
+    // engine keeps of a print, so no page it answers with can come back cut.
     if (argv[0] === '/bin/sh' && argv[2] === PAGE_READ_SCRIPT) {
       if (argv[5] !== String(PAGE_ABSENT)) throw new Error(`a page read that names no exit for a page not there: ${argv.join(' ')}`)
       const reads = Number(argv[6])
       if (!/^[1-9][0-9]*$/.test(argv[6] ?? '') || argv[7] !== String(PAGE_OVER)) throw new Error(`a page read that names no most to read, or no exit for a file over it: ${argv.join(' ')}`)
+      if (reads > ENGINE_KEEPS) throw new Error(`a page read of up to ${reads} bytes, more than the ${ENGINE_KEEPS} the engine keeps of a print: ${argv.join(' ')}`)
       if (ctl.recordsUnread) return answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' })
       const page = pages[argv[4] as string]
       if (page === undefined) return answer({ exitCode: PAGE_ABSENT, stdout: '', stderr: '' })
       const bytes = utf8.encode(page).length
       if (bytes >= reads) return answer({ exitCode: PAGE_OVER, stdout: '', stderr: '' })
-      if (bytes > ENGINE_KEEPS) return { value: { ...ok(page.slice(0, ENGINE_KEEPS)), isStdoutTruncated: true, isStderrTruncated: false } } as never
       return answer(ok(page))
     }
     // A read of one record file, answered with what the world has appended to it.
@@ -467,12 +493,16 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     writeFailsAt?: number
     // The store refusing every conditional delete.
     deleteFails?: boolean
+    // A writer that got to a key first, once: its value lands before the next conditional delete there.
+    raceAtDelete?: { key: string; value: unknown }
     // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
     // The one versioned read the store refuses, counted from the next: 1 is the next one.
     readFailsAt?: number
     // How many more versioned reads the store answers before it refuses each one.
     readsLeft?: number
+    // The keys whose reads made at no version the store refuses, each one, until the key is taken off.
+    plainUnread?: string[]
     // Another writer's value, landing once on the key of the next conditional write the store keeps, right after that write.
     over?: { value: unknown }
     // What the design rounds skill's reader answers for a settled design, by the file's path; a path
@@ -599,7 +629,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   })
   const storeGet = (e: { key: string; isVersioned?: true }) => {
     counts.storeGets += 1
-    if (!e.isVersioned) return undefined
+    if (!e.isVersioned) return tctl.plainUnread?.includes(e.key) ? { deny: 'the store could not be read' } : undefined
     counts.atVersion += 1
     if (tctl.readFailsAt !== undefined) {
       tctl.readFailsAt -= 1
@@ -657,6 +687,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     if (e.ifVersion === undefined) return undefined
     counts.atVersion += 1
     if (tctl.deleteFails) return { deny: 'the store could not remove the entry' }
+    if (tctl.raceAtDelete !== undefined && tctl.raceAtDelete.key === e.key) {
+      const first = ver(e.key)
+      store[e.key] = copy(tctl.raceAtDelete.value)
+      versions[e.key] = first + 1
+      tctl.raceAtDelete = undefined
+    }
     if (ver(e.key) !== e.ifVersion) return { value: { isDeleted: false, version: ver(e.key) } }
     delete store[e.key]
     delete versions[e.key]
