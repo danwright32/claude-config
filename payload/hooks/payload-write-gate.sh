@@ -74,6 +74,10 @@
 # With it: xargs running a command that writes is given the words the pipeline before it names,
 # and a symbolic link's relative target is read from the folder the link is made in.
 #
+# A git command is judged in the work tree it names (claude-config#3947): with -C, --work-tree,
+# --git-dir, or GIT_WORK_TREE and GIT_DIR written before git on the command. A named folder that
+# cannot be read is refused in words of its own, on the terms anything this gate cannot tell is.
+#
 # The questions come from lib/sync-clone.sh, shared with the warning hook, so the two cannot come
 # to two different answers about whether a hold is in force (L370).
 #
@@ -867,9 +871,97 @@ def past_launchers(words):
         past = words
     return past[0].lstrip("(").rsplit("/", 1)[-1], past[1:]
 
-def git_writes(found, base):
+# THE FOLDER A GIT COMMAND NAMES (claude-config#3947).
+#
+# Git writes in its work tree, and a command can name one four ways besides -C: --work-tree,
+# GIT_WORK_TREE written before git, and --git-dir or GIT_DIR, whose git folder may be set to a
+# work tree of its own (core.worktree). A path was read from -C alone, so the same checkout of
+# payload/ named any other way was judged where the session is and let through.
+#
+# Git reads a path from the folder the command runs in when that folder is inside the work tree,
+# and from the top of the work tree otherwise. A path is judged in the work tree only in the second
+# case, and beside the reading that was there, so this only ever adds a refusal. A git folder named
+# with no work tree writes in the folder the command runs in unless its own settings name another,
+# which only git reads in full, so git is asked. A folder that cannot be read (a value only the
+# shell knows, a git folder git cannot answer for) is given as one entry behind UNREAD_FOLDER,
+# holding what is refused, why and what to do instead, for the caller to note as untold.
+UNREAD_FOLDER = "\x06"
+ASKED_TREES = {}
+
+def asked_tree(gitdir, base):
+    """The work tree git gives a git folder named with no work tree, asked from the folder the
+    command runs in, or None when git cannot say."""
+    if (gitdir, base) not in ASKED_TREES:
+        top = None
+        try:
+            import subprocess
+            r = subprocess.run(["git", "--git-dir=" + gitdir, "rev-parse", "--show-toplevel"],
+                               cwd=base, capture_output=True, timeout=5)
+            line = r.stdout.decode("utf-8", "replace").strip()
+            if r.returncode == 0 and line.startswith("/") and "\n" not in line:
+                top = line
+        except Exception:
+            top = None
+        ASKED_TREES[(gitdir, base)] = top
+    return ASKED_TREES[(gitdir, base)]
+
+def named_tree(front, before, base):
+    """The work tree a git command names, read from base, the folder git runs in: (tree, None),
+    (None, None) when it names none, or (None, (how it was named, why it could not be read, what
+    to do instead)). front is the options git itself takes before the subcommand, before the words
+    written before git. An option on the command is the one git takes over a setting written before it."""
+    tree = gitdir = None
+    for w in before:
+        name, eq, value = w.lstrip("({").partition("=")
+        value = value.strip("\"\x27")
+        if eq and value and name == "GIT_WORK_TREE":
+            tree = (value, "GIT_WORK_TREE=" + value)
+        elif eq and value and name == "GIT_DIR":
+            gitdir = (value, "GIT_DIR=" + value)
+    flagged = {}
+    for i, w in enumerate(front):
+        for flag in ("--work-tree", "--git-dir"):
+            value = None
+            if w == flag and i + 1 < len(front):
+                value = front[i + 1]
+            elif w.startswith(flag + "="):
+                value = w[len(flag) + 1:]
+            if value and value.strip("\"\x27"):
+                flagged[flag] = (value.strip("\"\x27"), flag + "=" + value.strip("\"\x27"))
+    tree = flagged.get("--work-tree", tree)
+    gitdir = flagged.get("--git-dir", gitdir)
+    if tree:
+        p, known = place(tree[0], base)
+        if known:
+            return p, None
+        return None, (tree[1], "%s holds a value only the shell can work out (a variable or a command\x27s "
+                      "output), or is written from a folder that does." % tree[1],
+                      "Write that folder out in full, so the write can be judged where it really lands.")
+    if not gitdir:
+        return None, None
+    way = ("Name the work tree too, with --work-tree and its folder written out in full, so the "
+           "write can be judged where it really lands.")
+    p, known = place(gitdir[0], base)
+    if not known or base.startswith(UNKNOWN):
+        return None, (gitdir[1], "%s names no work tree, and holds a value only the shell can work out (a "
+                      "variable or a command\x27s output) or is written from a folder that does, so which "
+                      "work tree that git folder is set to cannot be asked." % gitdir[1], way)
+    top = asked_tree(p, base)
+    if top:
+        return top, None
+    return None, (gitdir[1], "%s names no work tree, and git could not say which work tree that git folder "
+                  "is set to." % gitdir[1], way)
+
+def within(folder, tree):
+    """Whether folder is tree or below it, by their real paths, which is how git compares them."""
+    a, b = os.path.realpath(folder), os.path.realpath(tree).rstrip("/")
+    return a == b or a.startswith(b + "/")
+
+def git_writes(found, base, before=()):
     """Each path a git command rewrites, with the directory it resolves in. found is what
-    git_command read: the subcommand, the options before it and the words after it."""
+    git_command read: the subcommand, the options before it and the words after it. before is
+    the words written before git on the command, for the folders they name. A command whose folder
+    cannot be read adds one entry behind UNREAD_FOLDER (above)."""
     gbase, (sub, front, rest) = base, found
     # Past the options git itself takes to the subcommand: -C names the directory the paths
     # resolve against, and the others that take a value are not the subcommand.
@@ -899,7 +991,17 @@ def git_writes(found, base):
         rest = rest[rest.index("--") + 1:]
     elif sub == "checkout":
         rest = []
-    return [(w, gbase) for w in rest if not w.startswith("-")]
+    out = [(w, gbase) for w in rest if not w.startswith("-")]
+    if not out:
+        return out
+    tree, unread = named_tree(front, before, gbase)
+    if unread:
+        out.append((UNREAD_FOLDER + "\t".join(("a git %s in the folder %s names" % (sub, unread[0]),
+                                                "payload-write-gate.sh could not read the folder that command "
+                                                "writes in: " + unread[1], unread[2])), gbase))
+    elif tree and (gbase.startswith(UNKNOWN) or not within(gbase, tree)):
+        out += [(w, tree) for w, _ in list(out)]
+    return out
 
 def plain_writes(head, args):
     """The words a command that is not git writes to. A flag is never a path, so none is given."""
@@ -1323,11 +1425,13 @@ for m in re.finditer(r"(?:^|[\s;&|(])(?:cd|pushd)\s+([^\s;&|<>()]+)", cmd):
         if b not in ALL_BASES:
             ALL_BASES.append(b)
 
-def untold(what, about, base):
+def untold(what, about, base, way=""):
     """Note a part of the command this gate could not tell the writes of, when the call names a
-    payload path or runs inside a payload folder."""
+    payload path or runs inside a payload folder. way is what to do instead, where that is not to
+    run the command directly; it stands before the last field, which is a folder or empty."""
     if re.search(NAMES_PAYLOAD, cmd) or re.search(IN_PAYLOAD, base.lstrip(UNKNOWN)):
         t = UNTOLD + re.sub(r"\s+", " ", what) + "\t" + re.sub(r"\s+", " ", about) + "\t"
+        t += re.sub(r"\s+", " ", way) + "\t" if way else ""
         if t not in targets:
             targets.append(t)
 
@@ -1666,8 +1770,14 @@ for at, seg in in_turn():
     head, args = past_launchers(words[k:])
     found = git_command(words[k:])
     if found:
-        for w, gbase in git_writes(found, base):
-            add(w, gbase)
+        at = next((n for n, w in enumerate(words) if w.lstrip("({").rsplit("/", 1)[-1] == "git"), 0)
+        for w, gbase in git_writes(found, base, words[:at]):
+            if w.startswith(UNREAD_FOLDER):
+                what, about, way = w[1:].split("\t")
+                for b in (base, gbase):
+                    untold(what, about, b, way)
+            else:
+                add(w, gbase)
         continue
     if head in ("cd", "pushd"):
         dest = next((w for w in args if w == "-" or not w.startswith("-")), "~")
@@ -2687,8 +2797,14 @@ fi
 if [ -n "$refuse_untold" ]; then
   untold_what="${refuse_untold%%$'\t'*}"
   untold_about="${refuse_untold#*$'\t'}"
+  untold_way="${untold_about#*$'\t'}"
   untold_about="${untold_about%%$'\t'*}"
-  untold_way="Run the command directly, where this gate can read it: the copy, move, redirect, remove or link itself as a shell command, with its paths written out in full."
+  # A fourth field is what to do instead, written by the reading that could not tell
+  # (claude-config#3947); with three, the last is a folder or empty and the way is the usual one.
+  case "$untold_way" in
+    *$'\t'*) untold_way="${untold_way%%$'\t'*}" ;;
+    *) untold_way="Run the command directly, where this gate can read it: the copy, move, redirect, remove or link itself as a shell command, with its paths written out in full." ;;
+  esac
   watcher_seen || refuse_watcher_unread "$untold_what" "$untold_about What this gate cannot tell is judged as the payload write it may be, never let through (claude-config#3689). $untold_way"
   others_note "the third way below"
   cat >&2 <<MSG
