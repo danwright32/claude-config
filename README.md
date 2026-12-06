@@ -594,7 +594,7 @@ lists the security default in it. Set `SYNC_MANAGED_SETTINGS` to check another p
 
 ## Automatic sync
 
-`install-autosync` sets up three launchd agents (and retires older ones), and installs
+`install-autosync` sets up four launchd agents (and retires older ones), and installs
 the `claudesync` shell alias:
 
 - **`com.claudesync.watch`** — an fswatch process that runs a two-way `sync` on
@@ -612,6 +612,10 @@ the `claudesync` shell alias:
 - **`com.claudesync.leftovers`**, once a day, runs `claude-sync remove-leftovers`: the two keep
   rules Dan set on 2026-11-18 (claude-config#3235), described under "Removing old leftovers by
   itself" below.
+- **`com.claudesync.nightly-suite`**, at 3:30 each morning, runs `claude-sync nightly-suite`: every
+  installed hook suite, since a receive runs only the suites what landed touches (claude-config#4432),
+  described under "A receive runs the suites what landed touches, and every suite runs each night"
+  below.
 
 ### Removing old leftovers by itself (#3235)
 
@@ -1599,14 +1603,17 @@ starting while it works is not refused. Holding the lock for it would starve the
 whose only purpose is keeping this Mac current, with the very step that checks this Mac is current.
 
 It runs only when a hook actually arrived, because the suite is minutes of work and the watch daemon
-pulls constantly: a pull carrying a rule file has installed nothing this runner checks. Set
+pulls constantly: a pull carrying a rule file has installed nothing this runner checks. Of the suites,
+it runs only those what landed touches (#4432, "A receive runs the suites what landed touches"
+below). Set
 `SYNC_NO_HOOK_TESTS=1` to skip it outright, and `SYNC_HOOK_TESTS_TIMEOUT` (default `1800` seconds)
 bounds how long the pull will wait before stopping it and saying nothing was verified. The runner is
 told `SYNC_NO_HOOK_TESTS=1` in its own environment, because the test suite runs pulls of its own and
 a pull that runs the suite would otherwise recurse without end.
 
-The pull's run is a whole run, so it queues for this Mac's one full suite slot like any other
-(#2012), and it is told how long it may queue: `SYNC_HOOK_TESTS_SLOT_WAIT`, by default half of
+When the pull runs every suite (see the #4432 section below for when it runs only some), the run
+queues for this Mac's one full suite slot like any other (#2012), and it is told how long it may
+queue: `SYNC_HOOK_TESTS_SLOT_WAIT`, by default half of
 `SYNC_HOOK_TESTS_TIMEOUT`, and never as long as the deadline itself (#2758). A run still queued at
 that bound runs nothing, and the pull says so in those words, naming the run that held the slot,
 rather than reporting a suite "still running". It is recorded in `.hook-tests` as `slotwait`,
@@ -1638,6 +1645,49 @@ stopped at its deadline then keeps only the runner's own lines (`run-all-tests..
 never its whole tail: each lane killed there makes bash print a notice quoting the whole lane,
 about 25 lines of the runner's source, and on 2026-12-04 two of them were all 50 lines the record
 kept. `tests/test-receive-suite-results.sh` holds both, and the deadline starting at the slot.
+
+### A receive runs the suites what landed touches, and every suite runs each night (#4432)
+
+On the personal MacBook the whole suite outran `SYNC_HOOK_TESTS_TIMEOUT` on every receive from
+2026-11-09 to 2026-12-04 but one, so config received there went live unverified. So a receive runs
+only the installed suites the files it wrote touch, and the launch agent `com.claudesync.nightly-suite`
+runs every suite once a night. Dan picked this on #4432.
+
+Which suites, by the merge helper's own rule, which both read from `hooks/lib/touched-suites.sh`: a
+suite whose own file landed, and a suite that names a file that landed by the shortest end of its
+path no other file of the payload has (`lib/b-code.sh` naming `hooks/lib/b-code.sh`). What landed is
+the apply's own log, the files written into `~/.claude` whatever git says; its labeled entries are
+not payload files, so the hooks section of `settings.json` is read as `settings.hooks.json` and the
+rest (agent types, shared and status line settings, rtk's config) are left out, since each is written
+here from payload files that are in the log themselves when they change. On top of those, every suite
+the record says the last run did not pass (failed, could not run, or did not finish before a stop)
+runs again, so a run of a few suites never hides a failure the last run found, and a stopped run is
+finished by the next receive, which runs what it left.
+
+Every suite runs instead when the pick cannot be trusted: a file no suite can name alone or one the
+config's own list does not hold, the config's list or the runner's list of suites unreadable, a last
+run that did not pass and kept no list of its suites, or more than half the suites chosen.
+`claude-sync recheck` and the nightly run always run every suite. When nothing a suite names landed,
+no suite runs, the closing line says so, and `.hook-tests` is left as it was.
+
+A run of some suites runs part 1 of a deal the runner itself made (`HOOK_TESTS_DEALT`), does not take
+this Mac's full suite slot, and keeps its results beside its own output rather than in
+`.hook-tests-suites/`, which is safe only for a run holding the slot. Its record carries
+`scope=some`, `chosen=` and `of=` on its first line, a run of every suite carries `scope=all` and
+`scope_why=`, and the closing line and `claude-sync status` say which suites ran and why.
+`tests/test-receive-touched-suites.sh` holds the receive's side and `hooks/test-touched-suites.sh`
+the rule itself.
+
+The nightly run is `recheck` with its own limit, `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds,
+three hours), recorded in `.hook-tests` as any run is. Its own outcome is
+`~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere. A failed run, or one that
+could not finish in its limit, posts a desktop notification (never Slack), and `claude-sync stuck`
+says a failed, unfinished or missed run (none reached a verdict in two days) once per session through
+the per prompt sync notice. `claude-sync status` has a "nightly full suite run" line.
+
+- Run every suite now: `claude-sync nightly-suite`
+- Install it on a Mac: `claude-sync install-autosync`, run once on each Mac, since a launch agent is
+  a copy. Until it is installed, `claude-sync stuck` says so in every session on that Mac.
 
 ### A suite that could not finish is run again once the Mac is quiet (#3195)
 
@@ -2845,6 +2895,42 @@ know and asks for again; and a change that deserved an announcement that nobody 
 `hooks/test-changelog-tag.sh` the gate (its #3669 section), `hooks/test-announce-label-ask.sh` the
 reading in before the helper runs, `hooks/test-announce-answer-note.sh` the note, and
 `skills/milestone/test-create-milestone.sh` the helper.
+
+A merge a program runs meets the same gates (claude-config#4485). The gates are hooks on a Bash
+command, so a `gh pr merge` inside a Makefile, a Python file, a package script or a Monitor's
+command was a merge none of them was handed (#4360, #4327). That gh is found at `hooks/bin/gh`,
+the guard first on a session's PATH, which now hands any call that merges a pull request (`gh pr
+merge`, or `gh api` to a merge endpoint or mutation) to every merge gate the hooks block registers,
+written as the command a session would have typed, and runs it only when each allows it. A refusal
+prints the gate's own message on stderr and exits 1. The words that say what a typed merge is
+about (the lessons review's `PR_REVIEW_READ`, `GIT_DIR`, `GIT_WORK_TREE`, `GH_REPO`, `GH_HOST`) are
+taken from the call's environment, which is where a typed assignment puts them. An override word
+(`ALLOW_*`, `SKIP_*`, such as `ALLOW_RED_MERGE=1`) is not: the guard hands the gates the merge with
+none, takes those words out of the environment each gate runs in, and its refusal names the ones it
+left out. The environment is where a program puts such a word, and the guard cannot tell that from
+one a session typed. So an override counts only where a hook reads it on a typed command, and a
+typed `ALLOW_RED_MERGE=1 gh pr merge` passes its hooks, which read the override, and is then
+refused by the guard, which is handed none: every typed gh reaches the guard after its hooks, so an
+override no longer clears a merge that goes through the gh on PATH. The gates are listed and asked
+by `lib/merge-gates.sh`, the one
+place the rule for which hooks are merge gates is written: every suite that lists them takes the
+list from it, and `test-gh-merge-gates.sh` fails on a second copy of the rule. A guard that cannot
+ask (the library gone, no gate listed) refuses the merge. A gate that ran out of its own read
+budget decided nothing, so it is asked again, 4 asks in all and 30 seconds apart
+(`MG_GATE_TIMEOUT_TRIES`, `MG_GATE_TIMEOUT_RETRY_SECONDS`, settings and not measurements), as the
+merge helper asks it again (#2558). A typed merge is therefore judged twice, by the
+hooks and then by the guard, and `merge-when-ready.sh`'s own merge is judged again by the guard
+after the helper asked the same gates. What the guard cannot see is a gh run by its full path,
+the merge API called with curl inside a program, and a session with no guard on its PATH. Those
+are refused only where GitHub refuses them: `tools/main-requires-ci.sh` creates, reads back and
+turns off the ruleset that makes main require the `suite` check, and applying it is Dan's call,
+because with nobody on its bypass list it also refuses the commits `claude-sync` pushes straight
+to main. Once that rule is applied, `ALLOW_RED_MERGE=1` alone no longer merges a red pull request:
+the override is read by `block-red-merge.sh` on this Mac, and GitHub then refuses the merge itself,
+whatever sent it. What merges a red pull request then is a repository administrator going past the
+rule on GitHub. Applied with `--bypass admin`, the rule lets that role past it, for example with
+the bypass box beside the merge button on the pull request's page. That was not measured, because
+the rule has not been applied.
 
 Every merge gate judges a merge however it is made (claude-config#1181): `gh pr merge`, a repo's own
 merge tool, the GitHub API's merge endpoint (`gh api -X PUT repos/<owner>/<name>/pulls/<n>/merge`,
@@ -4444,11 +4530,14 @@ Three files close that, and none of them stops a process: stopping stays with wh
 by the process id traced to it (L1011).
 
 - `hooks/bash-shell-mark.sh` (SessionStart) writes one line into the session's env file, which
-  Claude Code sources before every Bash command. The line makes an empty file named for the shell's
+  Claude Code sources before every Bash command. The line makes a file named for the shell's
   process id in the session's own marker folder, under `TMPDIR` (which macOS empties of what nobody
-  has touched for about three and a half days, so nothing sweeps it). It is one builtin
+  has touched for about three and a half days, so nothing sweeps it), holding the string the shell
+  was started with, which ends in the command it was started to run. It is one builtin and one
   redirection: no process is started, nothing is printed, and with the folder gone it fails in
-  silence and the command still runs (measured in bash 3.2.57 and zsh 5.9 on 2026-11-25).
+  silence and the command still runs (the suite runs the line in bash and in zsh). The folder is
+  readable by this user alone, and one that was already there is closed to others when the session
+  starts, since a marker holds a command.
 - `hooks/lib/agent-leftovers.py` reads the process table and that record.
 - `hooks/agent-leftovers-gate.sh` (PreToolUse on SubagentHandback, and SubagentStop) says what the
   reader finds.
@@ -4469,11 +4558,35 @@ How a process is tied to the agent that started it, measured on the personal Mac
   shells of 2026-11-24; a Homebrew python was readable). So was the working folder, which is the
   project's for every session in the repository, and the command's output file, which only a child
   that redirects nothing inherits.
-- Nothing in a Bash call's environment names the agent, so which agent's command it was comes from
-  the agent's own transcript: the marker was made while one of its Bash calls was running (2 of 2
-  calls checked began in the second their shell started), and the group's oldest process started
-  before that call ended. The second half is what stops a process id used again from being taken
-  for the shell that had it before.
+- Nothing in a Bash call's environment names the agent or the call (57 variables read in a
+  subagent's shell on 2026-12-05 under Claude Code 2.1.337, none holding either id), and the
+  agent's transcript records nothing of the shell that ran a call. What both hold is the command.
+  So a process is the agent's only when the shell's own record shows the agent's command started
+  it: the marker was made while one of the agent's Bash calls was running, the command in the
+  marker is that call's command, no more shells of the session were started with that command at
+  that time than the agent made calls of it, and the group's oldest process started before the call
+  ended. The last part is what stops a process id used again from being taken for the shell that
+  had it before.
+- The time a shell started is no tie by itself (claude-config#4004). Until 2026-12-05 it was the
+  whole tie, and on 2026-11-30 a builder was refused twice, then reported, over `bash bar.sh` runs
+  a review agent still running had started. Measured in one live session on 2026-12-05: of one
+  builder's 83 finished Bash calls, 48 had another shell of the session start inside them (161
+  markers inside the 83 calls, at most 5 in one).
+- The command is read from the marker as the one quoted word after the last `eval` of the start
+  string, which is how Claude Code 2.1.337 starts a Bash tool shell. Read back from eight live
+  shells (a plain command, one holding both kinds of quote, a several line one with a heredoc, a
+  piped one, a background one, one with spaces around it, one that changes folder first and one
+  given its own timeout), it was the transcript's command byte for byte in all eight. A
+  command a PreToolUse hook rewrote (`ls` to `rtk ls`) is started in its rewritten form; the
+  transcript records the hook's answer beside the call, and the reader matches either form (one
+  live shell caught running the rewritten form, whose call the reader then matched).
+- A marker made during one of the agent's calls that holds a command the agent did not ask for is
+  another agent's, or this conversation's own, and is passed over, as a marker made while no call
+  of the agent's was running always was. The agent that did start it is asked at its own hand
+  back. That reading is trusted only while some shell of the session recorded a command of the
+  agent's own (looked for in the agent's latest calls, the reader's `TIE_CALLS` of them): where none did, the match itself is
+  what failed, as it would if Claude Code changed how it starts a shell, and the process is said
+  as one that could not be placed rather than passed over.
 
 What a session now sees:
 
@@ -4481,11 +4594,20 @@ What a session now sees:
   name its process id, the hand back is refused, naming each process's id, start time (ET) and
   command, and the agent's command that started it. The agent stops it, or keeps it and names its
   process id in the report with why it stays; a report that names every one goes through in
-  silence, since the report is what tells the orchestrating session. When other commands of the
-  session began in the same span the refusal says so, and that a process another agent started is
-  not the agent's to stop.
+  silence, since the report is what tells the orchestrating session.
 - An agent that does neither is let through on the third attempt, and what it left is said to Dan
   and spooled for the orchestrating session's end of turn review.
+- A process tied to the session that nothing ties to the agent is said as one that could not be
+  placed, with why, and spooled; the hand back is never refused over it, and it is never called
+  the agent's. That is so when its shell recorded no command (a session whose shells began
+  recording before 2026-12-05 keeps the older line until its next start, resume, clear or
+  compaction; a time limit runner's group never holds one), when the same command was started in
+  more shells at that time than the agent made calls of it (calls of one command that ran one
+  after another are counted together), when the marker folder could not be listed, so the other
+  shells could not be read at all, when no command of the agent's could
+  be matched to any shell, and when every process left in the group started after the agent's
+  command ended. The notice says to stop one only once no agent still running turns out to have
+  started it.
 - At a stop the hook never refuses: a refusal there would let the findings harvest, which runs at
   the same event, read an agent that then carries on (#898). An agent that ends without the hand
   back tool is asked nothing; what it left is said to Dan and spooled, once.
@@ -4505,7 +4627,14 @@ one stat per process group whose leader has gone. On 2026-11-25 the table held 1
 such groups (3 of them app helpers from login), and the whole hook took 100 to 119 ms (median
 107 ms, 7 runs, load average 71) when nothing was left. Start times, commands and the transcript
 are read only once a group is tied to the session; with one process left and a 3.1 MB transcript
-it took 174 to 273 ms (3 runs).
+it took 174 to 273 ms (3 runs). Since #4004 a tied group whose marker was made during one of the
+agent's calls also has the session's marker folder listed once (one stat per marker) and the
+markers made during the calls in question read (one longer than the reader's `MARK_BYTES` is taken as
+holding no command), and no more than `TIE_CALLS` times `TIE_MARKS` of them for the check that
+some command of the agent's matches a shell at all. Listing
+this session's own folder of 4,669 markers took 20 to 451 ms on 2026-12-05 (median 71 ms, 5
+runs, load average 546, the first run the slowest); reading the command out of one marker took
+0.5 to 0.8 ms.
 
 What it does not cover:
 
@@ -4516,9 +4645,23 @@ What it does not cover:
   that file away again once the group holds nothing, so the file stays only for a group the runner
   could not end or did not live to end. A group is listed only once its leader has gone, so a
   command that runs on after its runner was killed outright is not listed until it ends and leaves
-  something behind.
+  something behind. The runner's file holds no command, so what such a group leaves is said as a
+  process that could not be placed, where before 2026-12-05 it was refused as the agent's; having
+  the runner copy its own shell's record into the file would restore the refusal (#4454).
 - A group whose oldest process started after the agent's command ended (each generation started
-  the next and ended) is said as one that could not be told, never as the agent's.
+  the next and ended) is said as one that could not be placed, never as the agent's.
+- Two agents that ask for the very same command at once are told apart only by count: both
+  shells' processes are said as ones that could not be placed. If the finishing agent's own
+  marker has by then been made again by a later shell given the same number, the one marker left
+  with that command is the other agent's and is read as the finishing agent's.
+- A command changed between the transcript and the shell in a way the transcript does not record
+  no longer matches, and what it leaves is passed over as another agent's while other commands of
+  the same agent still match. None was found: on 2026-12-05 the command read back from the shell
+  was the transcript's in 8 of 8 shapes tried, and in the 4 calls where the shell's own command
+  could be seen beside a hook's answer or the lack of one, the shell ran what the transcript said
+  (1 rewritten, 3 not).
+- A process the main conversation's own command left is never asked about: the hook runs only for
+  an agent.
 - The hand back is where an agent can still act, so an agent that ends by plain text is not asked
   to stop anything. A refusal of the stop itself would belong in the job watcher, above the
   settings hooks, and is not built.
@@ -4526,7 +4669,9 @@ What it does not cover:
   running process with no parent, are the other parts of claude-config#3561.
 
 Tests: `hooks/test-agent-leftovers.sh`, with stand in process tables (a suite never leaves a real
-stray process); the marker line alone is run for real, in bash and in zsh.
+stray process); the marker line alone is run for real, in bash and in zsh, and the reader reads
+the command back from what each wrote. Its markers' start strings are in the shape of one a live
+shell recorded.
 
 ### A time limit that ends the whole process group (#3578)
 
@@ -5551,6 +5696,16 @@ script runs. In the same readings on 2026-11-03 it added 0.02 to 0.20 seconds to
 does not judge (`gh --version`: real 0.07 to 0.11, guard 0.09 to 0.27) and about 0.11 to one it
 judges (`gh pr view --help`: real 0.08 to 0.12, guard 0.18 to 0.22), its python3 start; a judged
 write then pays the publish gate's own reads in the row above. Re-measure at a quieter load.
+
+Asking the merge gates from the guard (#4485), measured on 2026-12-05 against main's guard with a
+stand in gh, the two interleaved, at a load average of 15 to 19: a call that is no merge and holds
+neither `merge` nor `api` as an argument of its own gained a median of 2 to 3 milliseconds over 15
+pairs each (`gh run list` 11.3 to 14.3, `gh workflow list` 10.7 to 13.4, `gh run view 5 --json
+mergeable` 10.8 to 12.9). A `gh api` read that names a merge loads the merge reader, and gained a
+median of 0.14 seconds over 10 pairs (`gh api repos/<o>/<r>/pulls/7 --jq .mergeable`, 0.12 to 0.27);
+a graphql query gained 0.02, and a read naming none of them 0.002. The same pairs at a load average
+of 55 to 137 gained 2 to 6 milliseconds, 0.65 seconds, 0.05 and 0.04. A merge itself pays every
+merge gate's own reads, which the hooks already cost a typed one.
 
 Claude Code runs every matching hook in parallel ("All matching hooks run in parallel", the hooks
 reference), so a push waits for the SLOWEST gate, not for their sum, and the tool runs them together
