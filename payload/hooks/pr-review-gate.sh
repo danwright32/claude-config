@@ -167,7 +167,7 @@ case "$command" in
     fi ;;
 esac
 
-mt_runs_merge "$command" "$cwd" || exit 0
+mt_runs_merge "$command" "$cwd" "$payload" || exit 0
 
 if ps_has_override "$command" SKIP_PR_REVIEW; then
   # To Dan as a systemMessage and to the session as context: a PreToolUse hook's plain stdout on exit

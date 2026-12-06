@@ -38,6 +38,7 @@
 #   claude-sync retire --yes      # a Mac being cleared: remove its agents, refuse every later sync
 #   claude-sync leftovers         # read-only: what the daily removal of leftovers would remove (#3235)
 #   claude-sync remove-leftovers  # remove it now; the launch agent runs this once a day
+#   claude-sync nightly-suite     # run every installed hook suite now; the launch agent runs this nightly (#4432)
 #   claude-sync help
 #
 # Env overrides (mainly for tests): CLAUDE_HOME, SYNC_REPO, SYNC_NO_GIT=1,
@@ -269,6 +270,10 @@ HOOK_TESTS_FILE="$SYNC_REPO/.hook-tests"
 # run stopped at its deadline still says what every finished suite said and how long it took. The
 # runner writes it and empties it; this file only reads it, into the record above.
 HOOK_TESTS_RESULTS_DIR="$SYNC_REPO/.hook-tests-suites"
+# The one rule for which suites a change touches, shared with the merge helper (claude-config#4432),
+# read by hook_suite_select to pick the suites a receive runs.
+TOUCHED_SUITES_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/touched-suites.sh"
+[ -f "$TOUCHED_SUITES_LIB" ] || TOUCHED_SUITES_LIB="$CLAUDE_HOME/hooks/lib/touched-suites.sh"
 # Every write of that record is made under this lock, since a receive that could not read the rerun's
 # claim may give the record up while the claim's holder writes its verdict (claude-config#3601). Named
 # under the claim's own ignore pattern.
@@ -11424,8 +11429,8 @@ record_hook_suite_result(){   # $1 = outcome  $2 = exit status  $3 = a file of o
   # tell a first stopped run from a second one. Read before the file is replaced, never after.
   case "$1" in incomplete|slotwait) chain="$(hook_suite_chain_fields "$1" "$now")" ;; esac
   if tmp="$(scratch_file)"; then
-    printf 'outcome=%s\tat=%s\texit=%s\tran=%s\tnotrun=%s\tseconds=%s\tnotrun_names=%s%s\n' \
-      "$1" "$now" "$2" "${4:-?}" "${5:-?}" "${6:-?}" "${7:-?}" "$chain" > "$tmp"
+    printf 'outcome=%s\tat=%s\texit=%s\tran=%s\tnotrun=%s\tseconds=%s\tnotrun_names=%s%s%s\n' \
+      "$1" "$now" "$2" "${4:-?}" "${5:-?}" "${6:-?}" "${7:-?}" "$chain" "${HOOK_SUITE_SCOPE_FIELDS:-}" > "$tmp"
     # Every suite the run found, what each said and its seconds (claude-config#4432), set by
     # hook_suite_verdict from the results the runner kept, before any of the runner's own output, so
     # nothing it prints can push a suite out of the record.
@@ -11452,10 +11457,11 @@ record_hook_suite_result(){   # $1 = outcome  $2 = exit status  $3 = a file of o
 # its report reached that suite (ok, FAIL, NOT RUN, UNMEASURED), its exit status where the run was
 # stopped before the report, and "did not finish" where there is no result, with "-" for seconds.
 # Nothing at all when the runner kept no list, so no line claims a suite the run never named.
-hook_suite_results_table(){   # $1 = the runner's output -> the lines, or nothing
-  local list="$HOOK_TESTS_RESULTS_DIR/suites"
+hook_suite_results_table(){   # $1 = the runner's output  $2 = the folder it kept results in -> the lines, or nothing
+  local dir="${2:-$HOOK_TESTS_RESULTS_DIR}" list
+  list="$dir/suites"
   [ -f "$list" ] || return 0
-  awk -F '\t' -v dir="$HOOK_TESTS_RESULTS_DIR" '
+  awk -F '\t' -v dir="$dir" '
     FILENAME == ARGV[1] {
       if (match($0, /^  (ok|FAIL|NOT RUN|UNMEASURED) +[^ ]+/)) {
         line = substr($0, 3, RLENGTH - 2)
@@ -12220,7 +12226,125 @@ hook_suite_landed(){
   grep -q "$(printf '\t')hooks/" "$APPLIED_LOG" 2>/dev/null
 }
 
+# WHICH SUITES A RECEIVE RUNS. A whole run of the installed suites can outlast the receive's limit on
+# a busy Mac (DESIGN.md, #4432), so a receive runs the installed suites the files it wrote touch, by
+# the rule the merge helper shares (lib/touched-suites.sh), and the nightly full run
+# (do_nightly_suite) checks every suite.
+#
+# What it wrote is the apply's own log, the files that landed in this config whatever git says, named
+# as they are installed, which is their path under payload/. The two kinds of entry that carry a
+# label are not files of the payload: the hooks section of settings.json is read as
+# settings.hooks.json, the file it is written from, and the rest (the agent types, the shared and
+# status line settings, rtk's config, a moved local record) are written here from payload files that
+# are in the log themselves when they change, so they are left out.
+#
+# EVERY SUITE RUNS when any of this cannot be read, said in the record's scope_why: the library, the
+# config's list of files, the runner's list of its suites, a file no suite can name alone or one the
+# config does not list, a last run that did not pass and kept no list of its suites. And when what
+# is chosen is more than half the suites, since a run that size is a full run and queues for the slot
+# like one. Asked for every suite (recheck, the nightly run), every suite runs.
+#
+# A SUITE THE LAST RUN DID NOT PASS runs again, whatever this receive touches: one that failed, could
+# not run, or did not finish before a stop. So a run of a few suites never hides a failure the last
+# run found, and a run stopped at its limit is finished by the next, which runs what it left.
+#
+# Sets HSS_SCOPE (all, some or none), HSS_OF (the suites there are), HSS_CHOSEN, HSS_WHY (why all),
+# HSS_DEAL (the deal that runs only the chosen, for some) and HSS_SAID (which ran and why, for some).
+hook_suite_select(){   # $1 = the runner  $2 = a folder of this run's own to work in
+  local runner="$1" d="$2" line outcome n first t_said c_said
+  HSS_SCOPE=all; HSS_OF=0; HSS_CHOSEN=0; HSS_WHY=""; HSS_DEAL=""; HSS_SAID=""
+  if [ "${HOOK_SUITE_FORCE:-0}" = 1 ]; then HSS_WHY="every suite was asked for"; return 0; fi
+  if ! { [ -f "$TOUCHED_SUITES_LIB" ] && . "$TOUCHED_SUITES_LIB" && command -v touched_suites_pick >/dev/null 2>&1; }; then
+    HSS_WHY="lib/touched-suites.sh, which picks the suites a pull touches, is missing"; return 0
+  fi
+  mkdir -p "$d" 2>/dev/null || { HSS_WHY="no folder could be made to pick the suites in"; return 0; }
+  if ! git -C "$SYNC_REPO" ls-files -- payload > "$d/tree.repo" 2>/dev/null || [ ! -s "$d/tree.repo" ]; then
+    HSS_WHY="the config's list of files could not be read from $SYNC_REPO"; return 0
+  fi
+  sed -n 's#^payload/##p' "$d/tree.repo" > "$d/tree"
+  : > "$d/changed"; : > "$d/deleted"
+  if [ -n "${APPLIED_LOG:-}" ] && [ -s "$APPLIED_LOG" ]; then
+    awk -F'\t' -v ch="$d/changed" -v de="$d/deleted" '
+      { p = $2
+        if (p ~ /^settings\.json \(hooks section/) p = "settings.hooks.json"
+        else if (index(p, " (") > 0) next
+        if (p == "") next
+        if ($1 == "removed") print p > de; else print p > ch }' "$APPLIED_LOG" 2>/dev/null \
+      || { HSS_WHY="the list of files this pull wrote could not be read"; return 0; }
+  fi
+  sort -u -o "$d/changed" "$d/changed"; sort -u -o "$d/deleted" "$d/deleted"
+  sort -u "$d/tree" "$d/deleted" > "$d/tree.base"
+  # The suites, as the runner itself lists them, each with its path in this config. Asked only of a
+  # runner that can deal: one that cannot would take the request for a whole run, with no deadline.
+  if ! grep -q 'HOOK_TESTS_DEAL' "$runner" 2>/dev/null; then
+    HSS_WHY="the runner at $runner cannot list its suites without running them"; return 0
+  fi
+  if ! env ${SUITE_ENV_STRIP[@]+"${SUITE_ENV_STRIP[@]}"} HOOK_TESTS_DEAL=1 HOOK_TESTS_SLOT=0 SYNC_NO_HOOK_TESTS=1 \
+       RUN_ALL_TESTS_CHECKOUT="$SYNC_REPO" bash "$runner" > "$d/deal.all" 2> "$d/deal.err" < /dev/null; then
+    HSS_WHY="the runner could not list its suites ($(tail -n 1 "$d/deal.err" 2>/dev/null | tr '\t' ' ' | cut -c1-200))"; return 0
+  fi
+  if ! awk -F'\t' -v home="${CLAUDE_HOME%/}/" '
+      NF >= 2 && $1 ~ /^[0-9]+$/ { abs = ($2 ~ /^\//) ? $2 : "/" $2
+        if (index(abs, home) != 1) exit 3
+        print substr(abs, length(home) + 1) "\t" $2; n++ }
+      END { if (!n) exit 4 }' "$d/deal.all" > "$d/map"; then
+    HSS_WHY="which installed file each of the runner's suites is could not be told"; return 0
+  fi
+  cut -f1 "$d/map" > "$d/paths"
+  HSS_OF="$(grep -c . "$d/paths")"
+  touched_suites_pick "$d" "$CLAUDE_HOME" "this pull" || { HSS_WHY="the suites could not be read to tell which name a file this pull wrote"; return 0; }
+  if [ -s "$d/cannot" ]; then
+    n="$(grep -c . "$d/cannot")"; first="$(cut -f1 "$d/cannot" | sed -n 1p)"
+    HSS_WHY="which suites test $first$( [ "$n" -gt 1 ] && printf ' and %s other file(s)' "$(( n - 1 ))") could not be told: no suite can name it alone, or the config does not list it"
+    return 0
+  fi
+  : > "$d/carried"
+  if [ -f "$HOOK_TESTS_FILE" ] && IFS= read -r line < "$HOOK_TESTS_FILE" 2>/dev/null; then
+    outcome="$(hook_suite_field "$line" outcome)"
+    if [ -n "$outcome" ] && [ "$outcome" != passed ]; then
+      if ! grep -q "^suite$(printf '\t')" "$HOOK_TESTS_FILE" 2>/dev/null; then
+        HSS_WHY="the last run ($outcome) did not keep a list of its suites, so which it left unverified is not known"; return 0
+      fi
+      awk -F'\t' 'FILENAME == ARGV[1] { if ($1 == "suite" && $3 != "ok" && $3 != "exited 0") want[$2] = 1; next }
+        { n = split($1, p, "/"); if (p[n] in want) print $1 }' "$HOOK_TESTS_FILE" "$d/map" > "$d/carried"
+    fi
+  fi
+  cut -f1 "$d/chosen" | sort -u > "$d/touched"
+  sort -u "$d/touched" "$d/carried" > "$d/run"
+  HSS_CHOSEN="$(grep -c . "$d/run")"
+  [ "$HSS_CHOSEN" -gt 0 ] || { HSS_SCOPE=none; return 0; }
+  if [ $(( HSS_CHOSEN * 2 )) -gt "$HSS_OF" ]; then
+    HSS_WHY="what landed touches $HSS_CHOSEN of the $HSS_OF suites, more than half"; return 0
+  fi
+  awk -F'\t' 'FILENAME == ARGV[1] { want[$0] = 1; next } { print (($1 in want) ? 1 : 2) "\t" $2 }' "$d/run" "$d/map" > "$d/deal" \
+    || { HSS_WHY="the deal that runs only the chosen suites could not be written"; return 0; }
+  HSS_DEAL="$d/deal"; HSS_SCOPE=some
+  # Which ran and why, by name, ten at most of each.
+  # A suite both touched and carried is said once, as carried. grep -v with an empty pattern file
+  # keeps every line.
+  t_said="$(grep -vxF -f "$d/carried" "$d/touched" 2>/dev/null | awk '{ n = split($0, p, "/"); if (NR <= 10) printf "%s%s", (NR > 1 ? ", " : ""), p[n] } END { if (NR > 10) printf " and %d more", NR - 10 }')"
+  c_said="$(awk '{ n = split($0, p, "/"); if (NR <= 10) printf "%s%s", (NR > 1 ? ", " : ""), p[n] } END { if (NR > 10) printf " and %d more", NR - 10 }' "$d/carried")"
+  HSS_SAID="It ran $HSS_CHOSEN of the $HSS_OF suites on this Mac"
+  [ -z "$t_said" ] || HSS_SAID="$HSS_SAID: $t_said, which what landed touches"
+  if [ -n "$c_said" ]; then
+    if [ -n "$t_said" ]; then HSS_SAID="$HSS_SAID, and $c_said, which the last run did not pass"
+    else HSS_SAID="$HSS_SAID: $c_said, which the last run did not pass"; fi
+  fi
+  HSS_SAID="$HSS_SAID. The nightly full run checks every suite"
+  return 0
+}
+
+# The verdict, around the run itself: which suites run is chosen there (hook_suite_select), and a run
+# of only some of them says which, after whatever the run's own clause says.
 hook_suite_verdict(){   # prints the clause to fold into the closing line, or nothing at all
+  local HSS_SCOPE="" HSS_OF=0 HSS_CHOSEN=0 HSS_WHY="" HSS_DEAL="" HSS_SAID="" HSS_DIR="" HSS_RAN=0 vrc=0
+  hook_suite_verdict_run || vrc=$?
+  [ "$HSS_SCOPE" != some ] || [ "$HSS_RAN" != 1 ] || printf '. %s' "$HSS_SAID"
+  case "$HSS_DIR" in *.pick) rm -rf "$HSS_DIR" 2>/dev/null ;; esac
+  return "$vrc"
+}
+
+hook_suite_verdict_run(){
   local runner out pid started dl_started now limit rc=0 killed=0 ran='?' notrun='?' took='?' nrnames='?' suite_notes=''
   local begun_file="" begun_at="" HOOK_SUITE_TABLE=""
   [ "${SYNC_NO_HOOK_TESTS:-0}" = "1" ] && return 0
@@ -12313,6 +12437,24 @@ hook_suite_verdict(){   # prints the clause to fold into the closing line, or no
   # SYNC_ variable goes, through suite_env_strip, rather than a list of the ones found so far: the
   # send gate leaked another, SYNC_IN_WATCH, from 2026-10-09 to 2026-10-16 (claude-config#1240).
   suite_env_strip
+  # Which suites this run runs (hook_suite_select), and where it keeps their results: a run of only
+  # some does not hold the full suite slot, which is what keeps two runs out of the one results
+  # folder, so it keeps them in a folder of its own, beside its output, and they go with it.
+  local results_dir="$HOOK_TESTS_RESULTS_DIR" part_env=() HOOK_SUITE_SCOPE_FIELDS=""
+  HSS_DIR="$out.pick"
+  hook_suite_select "$runner" "$HSS_DIR"
+  case "$HSS_SCOPE" in
+    none)
+      printf ', and no hook suite was run here: none of the %s suites on this Mac names a file this pull wrote, so the nightly full run is what checks it' "$HSS_OF"
+      return 0 ;;
+    some)
+      results_dir="$HSS_DIR/results"
+      part_env=(HOOK_TESTS_DEALT="$HSS_DEAL" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=2 HOOK_TESTS_SLOT=0)
+      HOOK_SUITE_SCOPE_FIELDS="$(printf '\tscope=some\tchosen=%s\tof=%s' "$HSS_CHOSEN" "$HSS_OF")" ;;
+    *)
+      HOOK_SUITE_SCOPE_FIELDS="$(printf '\tscope=all\tscope_why=%s' "$(printf '%s' "$HSS_WHY" | tr '\t\n' '  ')")" ;;
+  esac
+  HSS_RAN=1
   # The deadline reads suite_clock_now, which is this same real clock unless the suite sets its own
   # (claude-config#1842), and starts BEFORE the runner does, so nothing the runner does can come
   # before it. `started` stays real, because the duration recorded below is a fact about this Mac,
@@ -12322,8 +12464,8 @@ hook_suite_verdict(){   # prints the clause to fold into the closing line, or no
   begun_file="$out.begun"
   rm -f "$begun_file" 2>/dev/null
   env ${SUITE_ENV_STRIP[@]+"${SUITE_ENV_STRIP[@]}"} \
-    ${slot_wait:+HOOK_TESTS_SLOT_WAIT="$slot_wait"} \
-    HOOK_TESTS_RESULTS="$HOOK_TESTS_RESULTS_DIR" HOOK_TESTS_BEGUN_FILE="$begun_file" \
+    ${slot_wait:+HOOK_TESTS_SLOT_WAIT="$slot_wait"} ${part_env[@]+"${part_env[@]}"} \
+    HOOK_TESTS_RESULTS="$results_dir" HOOK_TESTS_BEGUN_FILE="$begun_file" \
     SYNC_NO_HOOK_TESTS=1 RUN_ALL_TESTS_CHECKOUT="$SYNC_REPO" bash "$runner" > "$out" 2>&1 &
   pid=$!
   started="$(date +%s)"
@@ -12342,7 +12484,7 @@ hook_suite_verdict(){   # prints the clause to fold into the closing line, or no
   # when the runner says it began this run's results: a run that never began (a slot wait, a stand
   # in), or whose folder could not be emptied, kept nothing of its own there, and the folder would
   # describe an earlier run.
-  if grep -qx 'results=kept' "$begun_file" 2>/dev/null; then HOOK_SUITE_TABLE="$(hook_suite_results_table "$out")"; fi
+  if grep -qx 'results=kept' "$begun_file" 2>/dev/null; then HOOK_SUITE_TABLE="$(hook_suite_results_table "$out" "$results_dir")"; fi
   rm -f "$begun_file" 2>/dev/null
   # THE MOMENT THE END WAS NOTICED, for the suite's #205 check only (claude-config#1084). Timing the
   # whole pull measured the pull's own work as well, which a loaded runner inflates by hundreds of
@@ -12459,6 +12601,8 @@ HSPARTEOF
       printf ', and the hook suite passed here, but only %s of its %s suites could run on this Mac, so %s are unverified here: %s' \
         "$ran" "$(( ran + notrun ))" "$notrun" "$nrshown"
       [ -n "$partial_n" ] && printf ', and %s of them ran with parts this Mac could not measure: %s' "$partial_n" "$partial_names"
+    elif [ "$HSS_SCOPE" = some ]; then
+      printf ', and the hook suite passed here'
     else
       printf ', and the hook suite passed here, all %s of its suites' "$ran"
     fi
@@ -12471,7 +12615,7 @@ HSPARTEOF
   # closing line stays one sentence and the detail is still in front of whoever reads it.
   echo "claude-sync: the hook suite on this Mac exited $rc after the pull. What it said:" >&2
   tail -25 "$out" >&2 || true
-  notify "the hook suite FAILED after a pull"
+  notify "${HOOK_SUITE_FAIL_NOTICE:-the hook suite FAILED after a pull}"
   # A run that FAILED is timed like any other. What is being recorded is what the receive path
   # costs this Mac, and a suite that failed after doing its work cost exactly what it did.
   record_hook_suite_result failed "$rc" "$out" "?" "?" "$took"
@@ -15368,6 +15512,14 @@ hook_suite_field(){   # $1 = the record line  $2 = the field name
   return 0
 }
 
+# What status adds about a run of only some of the suites (claude-config#4432, hook_suite_select), or
+# nothing for a run of every suite.
+hook_suite_scope_words(){   # $1 = the record's first line
+  [ "$(hook_suite_field "$1" scope)" = some ] || return 0
+  printf ', running only the %s of the %s suites on this Mac that what landed touched or the run before did not pass (the nightly full run checks every suite)' \
+    "$(hook_suite_field "$1" chosen)" "$(hook_suite_field "$1" of)"
+}
+
 report_hook_suite_record(){   # $1 = the record file  $2 = the clone it belongs to, or empty for this one
   local line outcome when code ran notrun took notrun_names now age prefix="hook suite: "
   [ -n "${2:-}" ] && prefix="hook suite (recorded by another clone on this Mac, $2, which a background job runs from): "
@@ -15404,7 +15556,7 @@ HSREOF
       # behaviour, and no way to notice the number quietly growing (claude-config#250, L98). So the
       # NAMES ride in the record and are said here. A record written before they did says so in
       # those words rather than reading as none.
-      echo "${prefix}passed $(age_in_words "$(( now - when ))")$(hook_suite_headroom "$took")$(hook_suite_skipped "$notrun" "$notrun_names")."
+      echo "${prefix}passed $(age_in_words "$(( now - when ))")$(hook_suite_scope_words "$line")$(hook_suite_headroom "$took")$(hook_suite_skipped "$notrun" "$notrun_names")."
       return 0 ;;
     failed|notrun|incomplete|slotwait)
       [ -n "$when" ] || outcome="" ;;
@@ -15418,7 +15570,7 @@ HSREOF
   age="$(age_in_words "$(( now - when ))")"
   case "$outcome" in
     failed)
-      echo "${prefix}FAILED $age (it exited ${code:-?})$(hook_suite_headroom "$took"). The config that run installed is on disk, and at least one check on it does not pass. What it said is in $1. Once it is fixed, run  claude-sync recheck  to run them again and replace this record: running the suite on its own does not, because this is the only thing that writes it" ;;
+      echo "${prefix}FAILED $age (it exited ${code:-?})$(hook_suite_scope_words "$line")$(hook_suite_headroom "$took"). The config that run installed is on disk, and at least one check on it does not pass. What it said is in $1. Once it is fixed, run  claude-sync recheck  to run them again and replace this record: running the suite on its own does not, because this is the only thing that writes it" ;;
     notrun)
       echo "${prefix}could NOT be run $age, because hooks arrived and there was no $CLAUDE_HOME/hooks/run-all-tests.sh to check them with. Nothing that landed has been verified." ;;
     incomplete)
@@ -15659,6 +15811,7 @@ sync_stuck_records(){
   send_refused_record "$now"
   hook_suite_unverified_record "$now"
   leftovers_stuck_records "$now"
+  nightly_suite_stuck_records "$now"
   return 0
 }
 
@@ -16565,6 +16718,7 @@ report_automatic_jobs(){
     [ -f "$tp" ] && left="com.claudesync.timer"
     [ -f "$wp" ] && left="${left:+$left, }com.claudesync.watch"
     [ -f "$agentdir/$LEFTOVERS_LABEL.plist" ] && left="${left:+$left, }$LEFTOVERS_LABEL"
+    [ -f "$agentdir/$NIGHTLY_SUITE_LABEL.plist" ] && left="${left:+$left, }$NIGHTLY_SUITE_LABEL"
     if [ -z "$left" ]; then
       echo "automatic sync: off, because this Mac is retired (said at the top): no claude-sync launch agent is installed, which is how retire leaves it."
     else
@@ -16576,6 +16730,7 @@ report_automatic_jobs(){
   if [ ! -f "$tp" ] && [ ! -f "$wp" ]; then
     echo "automatic sync: neither launch agent is installed on this Mac, so nothing here sends or receives on its own and every sync is one somebody typed. Install both with: claude-sync install-autosync"
     report_leftovers_job "$agentdir"
+    report_nightly_suite_job "$agentdir"
     return 0
   fi
 
@@ -16616,6 +16771,7 @@ report_automatic_jobs(){
   # rather than in a report of its own, because this is the section about these same agents and one
   # subject split across two places reads as two subjects (L118).
   report_leftovers_job "$agentdir"
+  report_nightly_suite_job "$agentdir"
   local stale_agents
   stale_agents="$(agents_out_of_date | tr '\n' ' ' | sed 's/ $//')"
   if [ -n "$stale_agents" ]; then
@@ -17550,6 +17706,133 @@ reap_scratch_if_due(){
   # events, and the first is the one worth seeing (L11, L98).
   echo "claude-sync: reclaimed $n abandoned scratch item(s) that earlier runs were killed before they could remove, in $(scratch_home)." >&2
   return 0
+}
+
+# ---------- the nightly full run of the hook suite (claude-config#4432) ----------
+# A receive runs only the installed suites what landed touches (hook_suite_select), so every suite is
+# run once a night by the launch agent com.claudesync.nightly-suite, which runs `nightly-suite`. It is
+# `recheck` with its own limit: every suite, recorded in .hook-tests as any run is, so a suite it
+# fails is run again by every receive until one passes it (hook_suite_select carries it). The limit
+# is far past what a whole run takes on a busy Mac (DESIGN.md), since nobody waits on it.
+#
+# This script, not the job, writes the record of each run (state/nightly-suite/last-run), so a run
+# that dies without a word still leaves its outcome, and `stuck` reads that record and the agent's
+# install time to say a failed, unfinished or missed run in every session. A run is missed when no
+# run reached a verdict (passed or failed) in two days: a run the full suite slot kept from starting
+# verified nothing. A clean run says nothing anywhere, since an alert speaks only when there is
+# something to look into; a failed or unfinished one posts a notification, which is a desktop
+# notification and never Slack.
+NIGHTLY_SUITE_LABEL="com.claudesync.nightly-suite"
+NIGHTLY_SUITE_OVERDUE=172800
+nightly_suite_dir(){ printf '%s' "$CLAUDE_HOME/state/nightly-suite"; }
+
+do_nightly_suite(){
+  local dir rec runner limit started line at outcome seconds reason="-" verdict_at="" prev="" clause rc=0 told=0
+  dir="$(nightly_suite_dir)"; rec="$dir/last-run"
+  mkdir -p "$dir" 2>/dev/null || true
+  runner="$CLAUDE_HOME/hooks/run-all-tests.sh"
+  limit="$(whole_above_zero "${SYNC_NIGHTLY_SUITE_TIMEOUT:-}")" || limit=10800
+  [ ! -f "$rec" ] || IFS=$'\t' read -r _ _ _ prev _ < "$rec" 2>/dev/null || true
+  case "$prev" in ''|*[!0-9]*) prev="" ;; esac
+  started="$(date +%s)"
+  if [ ! -f "$runner" ]; then
+    outcome=failed; seconds=0; reason="there is no $runner to run the suites with"
+  else
+    echo "Running every hook suite from $runner, for at most $(duration_in_words "$limit")."
+    # Set as this function's own variables, never as a prefix on the call, which would export them
+    # to the runner and every suite it starts.
+    local HOOK_SUITE_FORCE=1 SYNC_HOOK_TESTS_TIMEOUT="$limit"
+    local HOOK_SUITE_FAIL_NOTICE="the nightly full run of the hook suite FAILED on this Mac: claude-sync status names the suites"
+    clause="$(hook_suite_verdict)" || rc=$?
+    echo "The nightly full run of the hook suite is done${clause}."
+    line="$(head -1 "$HOOK_TESTS_FILE" 2>/dev/null || true)"
+    at="$(hook_suite_field "$line" at)"; outcome="$(hook_suite_field "$line" outcome)"
+    seconds="$(hook_suite_field "$line" seconds)"
+    case "$at" in ''|*[!0-9]*) at=0 ;; esac
+    if [ "$rc" -ne 0 ] || [ "$at" -lt "$started" ]; then
+      outcome=failed; reason="it wrote no record of its own in $HOOK_TESTS_FILE"
+    fi
+    case "$outcome" in
+      failed) [ "$reason" != "-" ] || { told=1; reason="the suites that did not pass: $(awk -F'\t' '$1 == "suite" && ($3 == "FAIL" || $3 == "NOT RUN" || $3 ~ /^exited [1-9]/) { printf "%s%s", s, $2; s = ", " }' "$HOOK_TESTS_FILE" 2>/dev/null | grep . || echo 'not named, see .hook-tests')"; } ;;
+      incomplete) reason="it was still running after $(duration_in_words "$limit") and was stopped; the next receive runs what it did not finish" ;;
+      slotwait) reason="it waited for this Mac's full suite slot, which another full run held, and ran nothing" ;;
+      passed) ;;
+      *) outcome=failed; reason="its record in $HOOK_TESTS_FILE could not be read" ;;
+    esac
+  fi
+  case "$seconds" in ''|*[!0-9]*) seconds=0 ;; esac
+  case "$outcome" in passed|failed) verdict_at="$(date +%s)" ;; *) verdict_at="${prev:--}" ;; esac
+  reason="$(printf '%s' "$reason" | tr '\t\n' '  ')"
+  if ! { printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$outcome" "$seconds" "$verdict_at" "$reason" > "$rec.$$" && mv -f "$rec.$$" "$rec"; } 2>/dev/null; then
+    rm -f "$rec.$$" 2>/dev/null || true
+    notify "the nightly full run of the hook suite could not record its run in $dir, so a missed run will be reported in two days"
+    return 1
+  fi
+  case "$outcome" in
+    passed|slotwait) return 0 ;;
+    incomplete) notify "the nightly full run of the hook suite could not finish in $(duration_in_words "$limit") on this Mac: claude-sync status says which suites it did not reach"; return 1 ;;
+    # A failure the verdict itself recorded was notified there, once.
+    *) [ "$told" = 1 ] || notify "the nightly full run of the hook suite FAILED on this Mac: $reason"; return 1 ;;
+  esac
+}
+
+# The records `stuck` prints about this job (see sync_stuck_records for the format). Nothing for a
+# fixture home or a retired Mac.
+nightly_suite_stuck_records(){   # $1 = now
+  local now="$1" agentdir plist rec when outcome seconds verdict_at reason installed base
+  agentdir="$(launchagents_for_this_home)"
+  [ -n "$agentdir" ] || return 0
+  this_mac_is_retired && return 0
+  plist="$agentdir/$NIGHTLY_SUITE_LABEL.plist"
+  if [ ! -f "$plist" ]; then
+    if [ -f "$agentdir/com.claudesync.timer.plist" ] || [ -f "$agentdir/com.claudesync.watch.plist" ]; then
+      printf 'nightly-suite-not-installed\t-\t-\t%s\n' "the nightly full run of the hook suite (#4432) is not installed on this Mac, and a receive runs only the suites what landed touches, so nothing runs every suite here. Install it with: claude-sync install-autosync"
+    fi
+    return 0
+  fi
+  installed="$(file_mtime "$plist")"
+  case "$installed" in ''|*[!0-9]*) installed="" ;; esac
+  rec="$(nightly_suite_dir)/last-run"
+  if [ ! -f "$rec" ]; then
+    if [ -n "$installed" ] && [ $(( now - installed )) -ge "$NIGHTLY_SUITE_OVERDUE" ]; then
+      printf 'nightly-suite-overdue\t-\t%s\t%s\n' "$installed" "the nightly full run of the hook suite has never finished a run on this Mac, and its launch agent was installed $(age_in_words "$(( now - installed ))"). Its own output is in ~/.claude-sync.log. Run it now with: claude-sync nightly-suite"
+    fi
+    return 0
+  fi
+  IFS=$'\t' read -r when outcome seconds verdict_at reason < "$rec" 2>/dev/null || true
+  case "$when" in
+    ''|*[!0-9]*)
+      printf 'nightly-suite-unreadable\t-\t-\t%s\n' "the record of the nightly full run of the hook suite, at $rec, could not be read, so whether it is running cannot be told from it. The next run rewrites it; to run it now: claude-sync nightly-suite"
+      return 0 ;;
+  esac
+  case "$outcome" in
+    failed) printf 'nightly-suite-failed\t1\t%s\t%s\n' "$when" "the nightly full run of the hook suite failed $(age_in_words "$(( now - when ))"): ${reason:-it gave no reason}. What each suite said is in $HOOK_TESTS_FILE, and every receive runs the failed suites again until one passes them. To run every suite now: claude-sync nightly-suite" ;;
+    incomplete) printf 'nightly-suite-incomplete\t1\t%s\t%s\n' "$when" "the nightly full run of the hook suite could not finish $(age_in_words "$(( now - when ))"): ${reason:-it gave no reason}. What each suite said is in $HOOK_TESTS_FILE. To run every suite now: claude-sync nightly-suite" ;;
+  esac
+  base="$verdict_at"
+  case "$base" in ''|*[!0-9]*) base="$installed" ;; esac
+  if [ -n "$base" ] && [ $(( now - base )) -ge "$NIGHTLY_SUITE_OVERDUE" ]; then
+    printf 'nightly-suite-overdue\t-\t%s\t%s\n' "$base" "the nightly full run of the hook suite has not reached a verdict on this Mac since $(age_in_words "$(( now - base ))") (its last run, $(age_in_words "$(( now - when ))"), ended $outcome), and it runs once a night, so at least one run was missed or ran nothing. Its launch agent is $plist and its own output is in ~/.claude-sync.log. Run it now with: claude-sync nightly-suite"
+  fi
+  return 0
+}
+
+# Status's one line about this job.
+report_nightly_suite_job(){   # $1 = the agents folder
+  local plist="$1/$NIGHTLY_SUITE_LABEL.plist" rec when outcome seconds verdict_at reason
+  rec="$(nightly_suite_dir)/last-run"
+  if [ ! -f "$plist" ]; then
+    echo "nightly full suite run: not installed, so nothing runs every hook suite on this Mac, and a receive runs only the suites what landed touches. Install it with: claude-sync install-autosync"
+    return 0
+  fi
+  if [ ! -f "$rec" ]; then
+    echo "nightly full suite run: installed (once a night), and has not finished a run yet. To run it now: claude-sync nightly-suite"
+    return 0
+  fi
+  IFS=$'\t' read -r when outcome seconds verdict_at reason < "$rec" 2>/dev/null || true
+  case "$when" in ''|*[!0-9]*) echo "nightly full suite run: installed, but its record at $rec cannot be read."; return 0 ;; esac
+  case "$seconds" in ''|*[!0-9]*) seconds=0 ;; esac
+  echo "nightly full suite run: installed, last ran $(age_in_words "$(( $(date +%s) - when ))") and $( [ "$outcome" = passed ] && echo "passed, in $(duration_in_words "$seconds")" || echo "ended $outcome: ${reason:-no reason recorded}"). To run it now: claude-sync nightly-suite"
 }
 
 # ---------- the daily removal of leftovers (claude-config#3235) ----------
@@ -18702,7 +18985,7 @@ watch_park(){
 # One definition, read by the installer that WRITES them and by the check that asks whether what is
 # installed still matches. Two copies would drift and the check would then be about a definition
 # nobody installs (L41, L70).
-agent_labels(){ printf '%s\n' com.claudesync.timer com.claudesync.watch com.claudesync.leftovers; }
+agent_labels(){ printf '%s\n' com.claudesync.timer com.claudesync.watch com.claudesync.leftovers com.claudesync.nightly-suite; }
 # The agents these two replaced: install-autosync removes them wherever it finds them, and so does
 # retire, so one list serves both.
 legacy_agent_labels(){ printf '%s\n' com.claudesync.pull com.claudesync.auto; }
@@ -18726,6 +19009,7 @@ agent_arg(){
     *.timer) printf 'sync' ;;
     *.watch) printf 'watch' ;;
     *.leftovers) printf 'remove-leftovers' ;;
+    *.nightly-suite) printf 'nightly-suite' ;;
   esac
 }
 agent_extra(){
@@ -18735,6 +19019,9 @@ agent_extra(){
     # Fixed at a day, never SYNC_INTERVAL: the keep rules are a day's work, whatever cadence the
     # receive timer is given (claude-config#3235).
     *.leftovers) printf '  <key>StartInterval</key><integer>86400</integer>' ;;
+    # At 3:30 in the morning, when this Mac is least likely to be busy; launchd runs a time missed
+    # while the Mac slept once it wakes.
+    *.nightly-suite) printf '  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>' ;;
   esac
 }
 
@@ -18909,6 +19196,9 @@ do_install_autosync(){
   # The daily removal of leftovers (claude-config#3235), on every Mac this installs on.
   writeplist "$LEFTOVERS_LABEL" "$(agent_arg "$LEFTOVERS_LABEL")" "$(agent_extra "$LEFTOVERS_LABEL")"
   echo "Installed the daily removal of leftovers: once a day it removes ended sessions' bulky leftovers and agent and test run transcripts older than 14 days, logging each item to $(leftovers_log)."
+  # The nightly full run of the hook suite (claude-config#4432), on every Mac this installs on.
+  writeplist "$NIGHTLY_SUITE_LABEL" "$(agent_arg "$NIGHTLY_SUITE_LABEL")" "$(agent_extra "$NIGHTLY_SUITE_LABEL")"
+  echo "Installed the nightly full run of the hook suite: at 3:30 each morning it runs every installed suite, since a receive runs only the ones what landed touches, and you are told only when one fails or the run cannot finish."
   say_not_loaded
   ensure_zsh_alias
   echo "Log: $HOME/.claude-sync.log   (change interval: SYNC_INTERVAL=<seconds> claude-sync install-autosync)"
@@ -19064,6 +19354,7 @@ case "$cmd" in
   reap-scratch) do_reap_scratch ;;
   leftovers) do_leftovers ;;                  # read-only: lists, writes nothing (#3235)
   remove-leftovers) do_remove_leftovers ;;    # what com.claudesync.leftovers runs once a day
+  nightly-suite) do_nightly_suite ;;          # what com.claudesync.nightly-suite runs once a night (#4432)
   # Not locked: it removes copies beside the config that nothing else reads or writes, and the one
   # thing it must never do is queue behind a long send while somebody waits to reclaim disk.
   clean-backups) do_clean_backups ;;
@@ -19160,5 +19451,5 @@ case "$cmd" in
   help|-h|--help) awk 'NR > 1 { if ($0 ~ /^# *Env overrides/) exit; buf[n++] = $0 }
                         END { while (n > 0 && buf[n-1] == "#") n--; for (i = 0; i < n; i++) print buf[i] }' \
                     "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
-  *) die "unknown command '$cmd' (try: push, pull, sync, watch, hold, release, status, verify, recheck, reap-scratch, leftovers, remove-leftovers, clean-backups, forget-mac, forget-clone, next-lesson, check-lessons, lesson-faults, lesson-index-faults, lesson-short-forms, lesson-checks, stuck, repo-slug, cite-scan, cite-pin, cite-check, check-skills, lesson, install-autosync, retire, help)" ;;
+  *) die "unknown command '$cmd' (try: push, pull, sync, watch, hold, release, status, verify, recheck, reap-scratch, leftovers, remove-leftovers, nightly-suite, clean-backups, forget-mac, forget-clone, next-lesson, check-lessons, lesson-faults, lesson-index-faults, lesson-short-forms, lesson-checks, stuck, repo-slug, cite-scan, cite-pin, cite-check, check-skills, lesson, install-autosync, retire, help)" ;;
 esac

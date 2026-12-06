@@ -88,7 +88,7 @@ cwd="${parsed#*$'\x1f'}"
 [ -n "$cwd" ] || cwd="$PWD"
 
 args=()
-if ! mt_is_pr_merge "$command" "$cwd"; then
+if ! mt_is_pr_merge "$command" "$cwd" "$payload"; then
   [ "$script_only" = 0 ] || exit 0
 else
   mt_reader_missing && refuse "$(mt_reader_absent_why) Which pull request this merge closes issues with could not be read."

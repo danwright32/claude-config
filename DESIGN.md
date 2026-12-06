@@ -4509,3 +4509,37 @@ the old marker forward, so renaming a Mac still loses its history, it just stops
 A run killed by the deadline cannot release its lock, and nothing tries to on its behalf. The next
 run finds a process that is gone and takes over saying so, which is the same path a crash needs and
 is therefore the path worth having work.
+
+## A receive runs the suites what landed touches, and every suite runs each night (#4432)
+
+Phase 1 of #4432 made a stopped receive say what each suite said. It still could not finish: on the
+personal MacBook the 288 installed suites sum to 4,037 to 9,234 seconds a run over four lanes, and a
+whole run took 2,317 seconds of wall clock on 2026-11-22 against an 1800 second limit. Dan
+picked the bigger of two versions offered on #4432: run only the suites the pull's changed files
+touch at receive time, plus a full run each night with a missed run alert. The choices:
+
+- **The pick is the merge helper's rule, moved into `hooks/lib/touched-suites.sh` and read by both**
+  (L370). Considered: the send path's `send_suites_covering`, which greps suites for a hook's
+  basename. It sees only hooks, and two pickers would come to decide differently about one change.
+- **What landed is the apply's log, not a git diff.** It is what was written into `~/.claude`,
+  repairs of a drifted installed copy included, and it is there with no git at all. Its labeled
+  entries are left out but for the hooks section of settings.json, read as settings.hooks.json.
+- **Anything the rule cannot place runs every suite**, and so does a pick of more than half, which is
+  a full run and queues for the slot like one.
+- **A suite the last run did not pass runs again on every receive.** Considered: a run of some
+  suites replacing the record as it is. A subset pass would then hide a failure the nightly run
+  found, and clear an unfinished run's debt without running what it left. Carried from the record's
+  per suite lines, a stopped run is finished by the next receive. A last run that did not pass and
+  kept no such lines runs every suite.
+- **A run of some suites keeps its results beside its own output.** It does not take the full suite
+  slot, which is what keeps two runs out of `.hook-tests-suites/`.
+- **The nightly run is recheck with a three hour limit, at 3:30 in the morning**, following the
+  daily removal of leftovers for its record, its stuck records and its status line. Its record is
+  written by claude-sync, never the job, so a run that dies still leaves its outcome. Missed means no
+  verdict (passed or failed) for two days, since a run the slot kept from starting verified nothing.
+  It alerts by desktop notification and the session notice only when a run failed, could not finish
+  or was missed.
+
+The lever not pulled: `claude-sync recheck` still runs every suite at the receive's limit of `1800` seconds,
+which on the personal MacBook a whole run does not fit, and the give up notice still names it.
+
