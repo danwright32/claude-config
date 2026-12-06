@@ -282,7 +282,7 @@ ruled="$(grep -c "$(printf '\342\224\200')" "$RESULTS_FIXTURE")"
 [ "$ruled" -eq 0 ] && check "no line of the result pickers' fixture holds a rule of box drawing" ok || check "no line of the result pickers' fixture holds a rule of box drawing" "$ruled lines do"
 padded="$(grep -cE '[^ ]  +[^ ]' "$RESULTS_FIXTURE")"
 [ "$padded" -eq 0 ] && check "and none pads a label out to a column with spaces" ok || check "and none pads a label out to a column with spaces" "$padded lines do"
-drawn="$(python3 -I - "$RESULTS" "$RESULTS_FIXTURE" <<'PY' 2>&1
+cat > "$TMP/carried-fixture.py" <<'PY'
 import json
 import sys
 
@@ -299,7 +299,7 @@ carried, _ = json.JSONDecoder().raw_decode(template[template.index(mark) + len(m
 if carried != json.load(open(sys.argv[2], encoding="utf-8")):
     sys.exit("the fixture the page's frames carry is not docs/design's")
 PY
-)" && check "the fixture $name's frames carry is docs/design's, value for value" ok || check "the fixture $name's frames carry is docs/design's, value for value" "$drawn"
+drawn="$(python3 -I "$TMP/carried-fixture.py" "$RESULTS" "$RESULTS_FIXTURE" 2>&1)" && check "the fixture $name's frames carry is docs/design's, value for value" ok || check "the fixture $name's frames carry is docs/design's, value for value" "$drawn"
 has "$RESULTS" 'is not the one this frame draws' && check "and its builder draws no frame whose question is not the fixture's" ok || check "and its builder draws no frame whose question is not the fixture's" "the builder's refusal is not in the page"
 
 echo "passed: $pass, failed: $fail"
