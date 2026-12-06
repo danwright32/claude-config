@@ -704,6 +704,10 @@ check "#1476 default: at two minutes" "[2m 00s] Head ${OLD:0:7}: waiting" "$(gre
 #     that landed into a failure.
 # =================================================================================================
 G(){ git -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+# The check reads where each open session is working (#4516): from an empty registry of its own, so
+# no session on this Mac is read and none is open here.
+export CLAUDE_SESSION_REGISTRY_DIR="$WORKDIR/sessions" CLAUDE_PROJECTS_DIR="$WORKDIR/projects"
+mkdir -p "$CLAUDE_SESSION_REGISTRY_DIR" "$CLAUDE_PROJECTS_DIR"
 WREPO="$(cd "$WORKDIR" && pwd -P)/wtrepo"
 G init -q -b main "$WREPO"
 G -C "$WREPO" remote add origin https://github.com/acme/widget.git
