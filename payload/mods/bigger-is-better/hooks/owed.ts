@@ -27,15 +27,19 @@ import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterOwed } from '../types/index.d.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
+import { asked, askedPicker, labelShown, recordText, type Asked } from './asked.ts'
+import { BIGGER_IS_BETTER_OWED_SOURCE, biggerOwed } from './mod-kit/biggerisbetter.ts'
+import { handedUrgent, type Handed } from './handed.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { cutCall, cutOwn, cutWhy, type Caught } from './mod-kit/hold.ts'
 import { askFault, shownFault } from './mod-kit/shown.ts'
 import { errorText, missingOf } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { OFFER_ID, isFields, type Fields } from './offer-format-1.ts'
+import { OFFER_ID, isFields, type Fields } from './offer-format-3.ts'
 import { OFFER_TOOL, samePicker, storedOffer, type Picker, type Stored } from './offer.ts'
-import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, type Pass, type Subject } from './passes.ts'
-import { DECISIONS, event, failed, headlessOf, logged, readRecords } from './records.ts'
+import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
+import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
+import { fault, ran, step } from './step.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const BROKEN_MAX = 160
@@ -74,6 +78,18 @@ export const OWED_FORMAT = 1
 export const WORDED_FORMAT = 2
 /** The format of an urgent question once Dan was told its checkout has no GitHub remote. */
 export const REMOTELESS_FORMAT = 3
+/**
+ * The format of a question built from parts by hooks/asked.ts, of any kind: its `parts`, what a
+ * list calls it (`called`), and an answer that names the wording it was given at and the answer
+ * that was recommended. This version of the guard reads it and writes none (#4375).
+ */
+export const ASKED_FORMAT = 4
+/**
+ * The format of an urgent question once a dispatch under it named an issue: format 1's urgent
+ * question, with or without format 3's `remoteless`, and `dispatched`, the issue that first
+ * dispatch named. A later dispatch under the question for another issue is refused.
+ */
+export const DISPATCHED_FORMAT = 5
 
 /**
  * A question in the words of the feature that owes it: what a list calls it (`about`), the lines
@@ -88,10 +104,13 @@ export type Worded = { about: string; lines: string[]; header: string; options: 
  * stored offer is gone. `due` is there once it may be asked, `noted` once the morning report holds
  * it, and `answer` once Dan chose. One another feature worded carries its `worded`, and may name
  * the `offer` it is about. `remoteless` is there, under its own format, while the guard
- * holds that the patch's checkout has no GitHub remote and has said so to Dan.
+ * holds that the patch's checkout has no GitHub remote and has said so to Dan. One built from parts
+ * carries its `parts` and what a list calls it (`called`), and its answer names the wording number
+ * Dan answered at and the answer the session recommended. An urgent one a dispatch named an issue
+ * for carries it in `dispatched`, under its own format.
  */
 export type Owed = {
-  v: 1 | 2 | 3
+  v: 1 | 2 | 3 | 4 | 5
   id: string
   kind: (typeof OWED_KINDS)[number] | 'worded'
   subject: string
@@ -110,10 +129,13 @@ export type Owed = {
   promises?: string
   basis?: string
   worded?: Worded
+  parts?: Asked
+  called?: string
   due?: { at: string; by: DueBy | 'asked'; pr?: number }
   noted?: string
-  answer?: { at: string; session: string; chose: string }
+  answer?: { at: string; session: string; chose: string; wording?: number; recommended?: string }
   remoteless?: { at: string; why: Remoteless }
+  dispatched?: { issue: number; subject: string; at: string }
 }
 
 const isTime = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v))
@@ -123,7 +145,9 @@ const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !==
 
 // The answers a question offers: its own where another feature worded it, an urgent one its two, a released one by whether its offer had a bigger version.
 const choicesOf = (o: Owed): readonly string[] =>
-  o.worded !== undefined ? o.worded.options.map(p => p.chose) : o.kind === 'urgent' ? ['patch', 'deeper'] : o.bigger !== undefined ? ['keep', 'bigger'] : ['keep', 'look-again']
+  o.parts !== undefined
+    ? o.parts.answers.map(p => p.chose)
+    : o.worded !== undefined ? o.worded.options.map(p => p.chose) : o.kind === 'urgent' ? ['patch', 'deeper'] : o.bigger !== undefined ? ['keep', 'bigger'] : ['keep', 'look-again']
 
 type OwedReader = (id: string, kept: Fields) => { owed: Owed } | { unread: string }
 
@@ -234,12 +258,83 @@ const readOwed3: OwedReader = (id, x) => {
   return { owed: { ...read.owed, v: 3, remoteless: { at: r.at, why: r.why } } }
 }
 
+// A question built from parts, of any kind. An urgent or a released one keeps the fields its kind
+// is read by, so one converted from an older format is still that kind; its words are its parts.
+const readOwed4: OwedReader = (id, x) => {
+  if (x.id !== id) return { unread: 'it is kept under another id than its own' }
+  if (!among(OWED_KINDS, x.kind) && x.kind !== 'worded') return { unread: 'its kind is none a question has' }
+  if (!words(x.subject) || typeof x.main !== 'string' || !x.main.startsWith('/') || (x.branch !== null && typeof x.branch !== 'string') || typeof x.lasting !== 'boolean' || !words(x.shown))
+    return { unread: 'it does not say what it is about' }
+  if (!isTime(x.at)) return { unread: 'it does not say when it was written' }
+  if (!words(x.session) || (x.headless !== null && typeof x.headless !== 'boolean')) return { unread: 'it does not say what session wrote it' }
+  if (!words(x.called)) return { unread: 'it does not say what a list calls it' }
+  const made = asked(x.parts as Parameters<typeof asked>[0])
+  if ('fault' in made) return { unread: `its parts do not read as a question (${made.fault})` }
+  const parts = made.asked
+  const owed: Owed = { v: 4, id, kind: x.kind, subject: x.subject, main: x.main, branch: x.branch, lasting: x.lasting, shown: x.shown, at: x.at, session: x.session, headless: x.headless, called: x.called, parts }
+  if (x.offer !== undefined) {
+    if (typeof x.offer !== 'string' || !OFFER_ID.test(x.offer)) return { unread: 'it names an offer by no id an offer has' }
+    owed.offer = x.offer
+  }
+  if (x.kind === 'urgent') {
+    if (!words(x.broken)) return { unread: 'it is an urgent patch and does not say what was broken' }
+    owed.broken = x.broken
+    if (x.remoteless !== undefined) {
+      const r = isFields(x.remoteless) ? x.remoteless : {}
+      if (!isTime(r.at) || !among(REMOTELESS, r.why)) return { unread: 'it does not say when and why GitHub could not be asked about it' }
+      owed.remoteless = { at: r.at, why: r.why }
+    }
+  } else if (x.remoteless !== undefined) return { unread: 'it says GitHub could not be asked about it, which only an urgent patch says' }
+  if (x.kind === 'released') {
+    if (owed.offer === undefined || !among(ABSENT, x.absent) || !words(x.asked)) return { unread: 'it is a release and does not say what was released, or why nobody could answer' }
+    const two = words(x.bigger) && words(x.promises)
+    if (two === words(x.basis)) return { unread: 'it is a release and does not say what bigger version waits' }
+    owed.absent = x.absent
+    owed.asked = x.asked
+    if (words(x.bigger) && words(x.promises)) {
+      owed.bigger = x.bigger
+      owed.promises = x.promises
+    } else if (words(x.basis)) owed.basis = x.basis
+  }
+  if (x.due !== undefined) {
+    const d = isFields(x.due) ? x.due : {}
+    const by = x.kind === 'worded' ? d.by === 'asked' : x.kind === 'released' ? d.by === 'released' : d.by === 'merged' || d.by === 'live'
+    if (!isTime(d.at) || !by || (d.pr !== undefined && !isCount(d.pr))) return { unread: 'it is marked due and its record of that does not read' }
+    owed.due = { at: d.at, by: d.by as DueBy | 'asked', ...(d.pr !== undefined ? { pr: d.pr } : {}) }
+  } else if (x.kind === 'worded') return { unread: 'it does not say when it came due' }
+  if (x.noted !== undefined) {
+    if (!isTime(x.noted)) return { unread: 'it is marked noted for the morning report and does not say when' }
+    owed.noted = x.noted
+  }
+  if (x.answer !== undefined) {
+    const a = isFields(x.answer) ? x.answer : {}
+    if (!isTime(a.at) || !words(a.session) || !isCount(a.wording) || a.wording > parts.wording) return { unread: 'it holds an answer and its record of that does not read' }
+    const offered = parts.answers.map(p => p.chose)
+    if (!among(offered, a.chose) || (a.recommended !== undefined && !among(offered, a.recommended))) return { unread: 'it holds an answer its question does not offer' }
+    owed.answer = { at: a.at, session: a.session, chose: a.chose, wording: a.wording, ...(a.recommended !== undefined ? { recommended: a.recommended } : {}) }
+  }
+  return { owed }
+}
+
+// An urgent question as format 1 holds it, with or without format 3's `remoteless`, and the issue
+// the first dispatch under it named.
+const readOwed5: OwedReader = (id, x) => {
+  if (x.kind !== 'urgent') return { unread: 'it is not an urgent patch, the one kind this format holds' }
+  const read = x.remoteless === undefined ? readOwed1(id, x) : readOwed3(id, x)
+  if ('unread' in read) return read
+  const d = isFields(x.dispatched) ? x.dispatched : {}
+  if (!isCount(d.issue) || d.issue < 1 || !words(d.subject) || !isTime(d.at)) return { unread: 'it does not say which issue its patch was dispatched for' }
+  return { owed: { ...read.owed, v: 5, dispatched: { issue: d.issue, subject: d.subject, at: d.at } } }
+}
+
 // One reader a format. A question is judged by the reader of the format it names, so a rule a later
 // format adds cannot unread a question already written.
 const OWED_READERS: ReadonlyMap<number, OwedReader> = new Map<number, OwedReader>([
   [1, readOwed1],
   [2, readOwed2],
   [3, readOwed3],
+  [4, readOwed4],
+  [5, readOwed5],
 ])
 
 /**
@@ -274,13 +369,16 @@ const LABELS: Record<Choice, string> = { patch: 'Leave it at the patch', deeper:
 const ABSENT_NOW: Record<Absent, string> = { away: 'while you are away', asleep: 'while you are asleep', headless: 'with nobody at the prompt' }
 const ABSENT_THEN: Record<Absent, string> = { away: 'while you were away', asleep: 'while you were asleep', headless: 'with nobody at the prompt' }
 
-// The label Dan reads for a choice a question offers.
-const labelOf = (o: Owed, chose: string): string => o.worded?.options.find(p => p.chose === chose)?.label ?? (among(CHOICES, chose) ? LABELS[chose] : chose)
+// The label Dan reads for a choice a question offers. A question built from parts gives its
+// recommended answer's label with its mark, which is how the dialog hands back a pick of it.
+const labelOf = (o: Owed, chose: string): string =>
+  (o.parts !== undefined ? labelShown(o.parts, chose) : o.worded?.options.find(p => p.chose === chose)?.label) ?? (among(CHOICES, chose) ? LABELS[chose] : chose)
 
 const option = (chose: Choice, description: string) => ({ label: LABELS[chose], description })
 
 /** The question a stored record asks, in the guard's own words: the one text Dan's answer is recorded against. */
 export const pickerOf = (o: Owed): Picker => {
+  if (o.parts !== undefined) return askedPicker(o.parts)
   if (o.worded !== undefined) return { question: o.worded.lines.join('\n'), header: o.worded.header, options: o.worded.options.map(p => ({ label: p.label, description: p.description })), multiSelect: false }
   if (o.kind === 'urgent') {
     const pr = o.due?.pr !== undefined ? ` (pull request #${o.due.pr})` : ''
@@ -308,14 +406,15 @@ export const pickerOf = (o: Owed): Picker => {
   }
 }
 
-/** `metadata.source` of a question the guard owes, followed by `:<the question's id>`. The offer's own picker has another. */
-export const OWED_SOURCE = `${MOD}-owed`
+/** `metadata.source` of a question the guard owes, followed by `:<the question's id>`. The offer's own picker has another. Held in mod-kit, where a mod that records pickers reads it too. */
+export const OWED_SOURCE = BIGGER_IS_BETTER_OWED_SOURCE
 const HANDED = 'exactly this input:'
 const askInput = (id: string, picker: Picker): { questions: Picker[]; metadata: { source: string } } => ({ questions: [picker], metadata: { source: `${OWED_SOURCE}:${id}` } })
 
 // What a question is about, as a list names it.
 const named = (o: Owed, nowMs: number): string => {
   const made = `made ${ago(Date.parse(o.at), nowMs)}`
+  if (o.called !== undefined) return `${o.called} (${made})`
   if (o.worded !== undefined) return `${o.worded.about} (${made})`
   if (o.kind === 'released') return `what was built as asked ${ABSENT_THEN[o.absent ?? 'away']} for ${o.shown} (${made})`
   if (o.due === undefined) return `the patch for ${o.shown} (${made})`
@@ -335,6 +434,8 @@ export const OFFER_FIRST = `make the offer for it with ${OFFER_TOOL} and ask him
 
 // What the session is told once Dan chose.
 const tells = (o: Owed, chose: string): string => {
+  const said = o.parts?.answers.find(p => p.chose === chose)
+  if (o.parts !== undefined) return `Dan chose ${said?.label ?? chose}: ${said?.tells ?? 'it is recorded.'}`
   const label = labelOf(o, chose)
   if (o.worded !== undefined) return `Dan chose ${label}: ${o.worded.options.find(p => p.chose === chose)?.tells ?? 'it is recorded.'}`
   if (chose === 'patch') return `Dan chose ${label}: nothing more is built for it.`
@@ -406,11 +507,14 @@ export const releaseProblem = (input: Record<string, unknown>): string | undefin
 const PREFIX = 'owed:'
 const keyOf = (id: string) => `${PREFIX}${id}`
 
+/** What a stored question that does not read is thrown as, apart from a store that failed: sending the same call again reads it no better. */
+export class QuestionUnread extends Error {}
+
 async function owedAt($: EngineInterface, id: string): Promise<{ version: number; owed?: Owed }> {
   const r = await storeRead($, keyOf(id))
   if (r.value === undefined || r.value === null) return { version: r.version }
   const read = readOwed(id, r.value)
-  if ('unread' in read) throw new Error(`what the store holds as question ${id} no longer reads as one: ${read.unread}`)
+  if ('unread' in read) throw new QuestionUnread(`what the store holds as question ${id} no longer reads as one: ${read.unread}`)
   return { version: r.version, owed: read.owed }
 }
 
@@ -444,17 +548,52 @@ async function keepOwed($: EngineInterface, o: Owed): Promise<number> {
   return back.version
 }
 
-// One change to a stored question, written over the version it was read at.
+/**
+ * Each field `o` holds that the reader of the format it names would not read back, in key order.
+ * Formats 4 and 5 each hold a field the other's reader drops (`parts` and `called`, `dispatched`),
+ * so a rewrite from one to the other would lose it silently.
+ */
+export function fieldsDropped(id: string, o: Owed): string[] {
+  const read = readOwed(id, o)
+  const back: Record<string, unknown> = 'owed' in read ? read.owed : {}
+  return Object.entries(o)
+    .filter(([k, v]) => v !== undefined && back[k] === undefined)
+    .map(([k]) => k)
+    .sort()
+}
+
+/** What a change a stored question's format cannot hold is thrown as: sending the same call again changes nothing. */
+export class QuestionUnwritable extends Error {}
+
+// Why `next` cannot be written as question `id`, or undefined where its format reads it back whole.
+function unwritable(id: string, next: Owed): string | undefined {
+  const read = readOwed(id, next)
+  if ('unread' in read) return `question ${id} as changed would not read under format ${next.v}: ${read.unread}`
+  const dropped = fieldsDropped(id, next)
+  return dropped.length ? `format ${next.v} would drop ${dropped.join(', ')} from question ${id}` : undefined
+}
+
+// One change to a stored question, written over the version it was read at. A change its format
+// cannot read back whole is refused, never written.
 async function changedOwed($: EngineInterface, id: string, change: (o: Owed) => Owed | undefined): Promise<Owed | undefined> {
   for (let i = 0; i < TRIES; i++) {
     const held = await owedAt($, id)
     if (held.owed === undefined) return undefined
     const next = change(held.owed)
     if (next === undefined) return undefined
+    const why = unwritable(id, next)
+    if (why !== undefined) throw new QuestionUnwritable(why)
     if (await storeWrite($, keyOf(id), next, held.version)) return next
   }
   throw new Error('the question was changed by another write each time it was tried')
 }
+
+// An urgent question tied to the issue a dispatch under it names. The one place the tie is built,
+// so whether a question can take it is asked of exactly what is written.
+const withTie = (was: Owed, tie: NonNullable<Owed['dispatched']>): Owed => ({ ...was, v: DISPATCHED_FORMAT, dispatched: tie })
+
+// Whether an urgent question's format can take a dispatch's tie to an issue.
+const takesTie = (o: Owed): boolean => unwritable(o.id, withTie(o, { issue: 1, subject: `issue:${o.main}#1`, at: o.at })) === undefined
 
 // ---- A question another feature of the guard owes ----
 
@@ -505,6 +644,43 @@ export async function questionAt($: EngineInterface, id: string): Promise<Owed |
   return OFFER_ID.test(id) ? (await owedAt($, id)).owed : undefined
 }
 
+/**
+ * Ties urgent question `id` to the issue a dispatch under it names, once that dispatch is kept.
+ * The first dispatch writes its issue onto the question, under DISPATCHED_FORMAT; a later one must
+ * name the same. Answers `tied` where the question is now tied to `subject`, `other` with the issue
+ * and subject it is tied to where that is another, and `gone` where it is no longer an urgent
+ * question still waiting. Throws when the store fails or does not keep the write, QuestionUnread
+ * when what it holds as the question does not read, and QuestionUnwritable when the question's
+ * format cannot hold the tie.
+ */
+export async function urgentTied($: EngineInterface, id: string, subject: string, issue: number): Promise<{ tied: true } | { other: { issue: number; subject: string } } | { gone: true }> {
+  const at = iso(await $.clock.now())
+  let found: { tied: true } | { other: { issue: number; subject: string } } | { gone: true } = { gone: true }
+  const next = await changedOwed($, id, was => {
+    if (was.kind !== 'urgent' || was.due !== undefined || was.answer !== undefined) {
+      found = { gone: true }
+      return undefined
+    }
+    if (was.dispatched !== undefined) {
+      found = was.dispatched.subject === subject ? { tied: true } : { other: { issue: was.dispatched.issue, subject: was.dispatched.subject } }
+      return undefined
+    }
+    return withTie(was, { issue, subject, at })
+  })
+  if (next === undefined) return found
+  if ((await owedAt($, id)).owed?.dispatched?.subject !== subject) throw new Error('the store did not keep it')
+  await event($, 'owed-dispatched', { owed: id, issue, subject })
+  return { tied: true }
+}
+
+/**
+ * A question as a record keeps it, its text and its answers' labels: for one built from parts the
+ * record text, which holds no words Dan typed, no reply and no reason for a recommendation; for an
+ * older one the text it is asked in.
+ */
+export const recordedText = (o: Owed): { text: string; options: string[] } =>
+  o.parts !== undefined ? { text: recordText(o.parts), options: o.parts.answers.map(p => p.label) } : { text: pickerOf(o).question, options: pickerOf(o).options.map(p => p.label) }
+
 /** The input of the call that asks a question, as the session is handed it. */
 export const callFor = (o: Owed): string => JSON.stringify(askInput(o.id, pickerOf(o)))
 
@@ -515,9 +691,10 @@ export const callFor = (o: Owed): string => JSON.stringify(askInput(o.id, picker
 export async function withdrawn($: EngineInterface, id: string): Promise<boolean> {
   if (!OFFER_ID.test(id)) return false
   const held = await owedAt($, id)
-  if (held.owed === undefined || held.owed.worded === undefined || held.owed.answer !== undefined) return false
+  const about = held.owed?.called ?? held.owed?.worded?.about
+  if (held.owed === undefined || held.owed.kind !== 'worded' || about === undefined || held.owed.answer !== undefined) return false
   if (!(await storeRemove($, keyOf(id), held.version))) return false
-  await event($, 'owed-withdrawn', { owed: id, about: held.owed.worded.about, subject: held.owed.subject })
+  await event($, 'owed-withdrawn', { owed: id, about, subject: held.owed.subject })
   return true
 }
 
@@ -558,7 +735,7 @@ async function scopeSays($: EngineInterface, what: 'isAsleep' | 'isAway'): Promi
  * The session start's interactive flag is read before scope modes, and asleep before away. Scope
  * modes not loaded, or failing, reads as home and awake.
  */
-async function absence($: EngineInterface): Promise<{ absent: Absent | null; read: string; headless: boolean | null }> {
+export async function absence($: EngineInterface): Promise<{ absent: Absent | null; read: string; headless: boolean | null }> {
   const headless = await headlessOf($)
   if (headless === true) return { absent: 'headless', read: "the session start's interactive flag", headless }
   const asleep = await scopeSays($, 'isAsleep')
@@ -581,17 +758,61 @@ async function markDue($: EngineInterface, o: Owed, by: DueBy, pr: number | unde
   return next
 }
 
-// A waiting urgent question whose pass the guard ended at a merge it saw is due. Never throws.
+// Whether `p` is the pass the agent's urgent claim kept beside `h`: written at the record's own time,
+// as an urgent patch. A later claim on the same branch replaces the pass and fails both.
+const urgentPassOf = (p: Pass | undefined, h: Handed): boolean => p !== undefined && p.at === h.at && p.kind === 'exempt' && p.exempt?.reason === URGENT_REASON
+
+// The engine lists what a module keeps from the words of its reference, so the plugin is spelled out here.
+const handedToldRef = { plugin: 'bigger-is-better', key: 'handedUnreadTold' } as const
+const HANDED_TOLD_MAX = 200
+
+// Of the records that do not read, those this session has not yet been told of, marked as told now.
+// Where the session cannot read or keep what it was told, every one is said again rather than left unsaid.
+async function untold($: EngineInterface, unread: { key: string; why: string }[]): Promise<{ key: string; why: string }[]> {
+  if (!unread.length) return []
+  try {
+    const session = await $.session.id()
+    for (let i = 0; i < TRIES; i++) {
+      const held = await $.state.get(handedToldRef)
+      const kept = isFields(held.value) && held.value.session === session && Array.isArray(held.value.told) ? held.value.told.filter((k): k is string => typeof k === 'string') : []
+      const fresh = unread.filter(r => !kept.includes(r.key))
+      if (!fresh.length) return []
+      const told = [...kept, ...fresh.map(r => r.key)].slice(-HANDED_TOLD_MAX)
+      if ((await $.state.set(handedToldRef, { session, told }, { ifVersion: held.version })).isSet) return fresh
+    }
+  } catch {
+    // Said below, every one of them.
+  }
+  return unread
+}
+
+// A waiting urgent question whose pass the guard ended at a merge it saw is due: the pass of the
+// checkout that declared it, or of a branch an agent built it on, while that pass is still the one
+// the agent's claim kept beside its record. Never throws.
 async function passDue($: EngineInterface, o: Owed): Promise<Owed> {
   if (o.kind !== 'urgent' || o.due !== undefined || o.answer !== undefined) return o
-  try {
+  const s = await step($, `read whether the urgent patch for ${clip(o.shown)} merged`, 'the deeper fix after it is still waiting to be offered', async () => {
+    const mergedSince = (p: Pass | undefined) => p?.ended?.why === 'merged' && Date.parse(p.ended.at) >= Date.parse(o.at)
     const pass = await passOf($, o.subject, o.lasting, o.session)
-    if (pass?.ended?.why !== 'merged' || Date.parse(pass.ended.at) < Date.parse(o.at)) return o
-    return await markDue($, o, 'merged', pass.ended.pr)
-  } catch (err) {
-    await failed($, `read whether the urgent patch for ${clip(o.shown)} merged`, 'the deeper fix after it is still waiting to be offered', err)
+    if (mergedSince(pass)) return await markDue($, o, 'merged', pass?.ended?.pr)
+    const records = await handedUrgent($, o.id)
+    // A record that does not read stays in the store for good and is met by every waiting patch at
+    // every start and turn end, so each one is said once a session, by whichever patch meets it
+    // first; where gh is asked about the same records after this, it is passed over unsaid.
+    for (const r of await untold($, records.unread))
+      await fault(
+        $,
+        `read a record of what an agent branch is built under, while looking for one built under the urgent patch for ${clip(o.shown)}`,
+        `if it is one of that patch's, that branch's merge does not make the deeper fix after it due, and this is said once a session for this record`,
+        new Error(r.why),
+      )
+    for (const h of records.handed) {
+      const built = await passOf($, h.subject, h.lasting, h.session)
+      if (urgentPassOf(built, h) && mergedSince(built)) return await markDue($, o, 'merged', built?.ended?.pr)
+    }
     return o
-  }
+  })
+  return 'said' in s ? o : s.value
 }
 
 // What is it live's newest card in this session says of a pull request; false where it is not loaded.
@@ -621,7 +842,7 @@ const remotelessOf = (ghSaid: string, remotes: { exitCode: number; stdout: strin
 
 // What git lists as a checkout's remotes.
 async function remotesAt($: EngineInterface, main: string): Promise<{ exitCode: number; stdout: string }> {
-  return $.process.run(['git', '--no-optional-locks', '-C', main, 'remote'], { timeoutMs: GIT_MS })
+  return ran($, ['git', '--no-optional-locks', '-C', main, 'remote'], { timeoutMs: GIT_MS })
 }
 
 /**
@@ -631,47 +852,45 @@ async function remotesAt($: EngineInterface, main: string): Promise<{ exitCode: 
  */
 export async function remotelessSaid($: EngineInterface, o: Owed, why: Remoteless): Promise<Owed> {
   if (o.remoteless !== undefined) return o
-  try {
+  const shown = await step($, `say that the checkout of an urgent patch has no GitHub remote (${clip(o.shown)})`, 'it is said the next time GitHub is asked', async () => {
     await $.ui.log(
-      `${GUARD_SAID} cannot ask GitHub whether the urgent patch for ${o.shown} merged: ${REMOTELESS_WHY[why](base(o.main))}. The deeper fix after it will never come due by itself, and this is said once. To settle it, tell the session to ask you about it.`,
+      `${GUARD_SAID} cannot ask GitHub whether the urgent patch for ${o.shown} merged: ${REMOTELESS_WHY[why](base(o.main))}. The deeper fix after it comes due only from a merge the guard sees itself, and this is said once. To settle it, tell the session to ask you about it.`,
     )
-  } catch (err) {
-    await failed($, `say that the checkout of an urgent patch has no GitHub remote (${clip(o.shown)})`, 'it is said the next time GitHub is asked', err)
-    return o
-  }
-  try {
+  })
+  if ('said' in shown) return o
+  const s = await step($, `keep on question ${o.id} that it said its checkout has no GitHub remote`, 'the same line is said again the next time GitHub is asked', async () => {
     const at = iso(await $.clock.now())
-    const next = await changedOwed($, o.id, was =>
-      was.kind !== 'urgent' || was.remoteless !== undefined || was.due !== undefined || was.answer !== undefined ? undefined : { ...was, v: REMOTELESS_FORMAT, remoteless: { at, why } },
-    )
+    const next = await changedOwed($, o.id, was => {
+      if (was.kind !== 'urgent' || was.remoteless !== undefined || was.due !== undefined || was.answer !== undefined) return undefined
+      // A question tied to its issue stays in the one format that holds the tie, which holds this too.
+      if (was.dispatched !== undefined) return { ...was, remoteless: { at, why } }
+      return { ...was, v: REMOTELESS_FORMAT, remoteless: { at, why } }
+    })
     const back = (await owedAt($, o.id)).owed
     if (next === undefined) return back ?? o
     if (back?.remoteless?.at !== at) throw new Error('the store did not keep it')
     await event($, 'owed-remoteless', { owed: o.id, why, subject: o.subject })
     return back
-  } catch (err) {
-    await failed($, `keep on question ${o.id} that it said its checkout has no GitHub remote`, 'the same line is said again the next time GitHub is asked', err)
-    return o
-  }
+  })
+  return 'said' in s ? o : s.value
 }
 
 // GitHub answered for a question kept as having no remote: it waits on a merge like any other
 // again. It answers the question as the store now holds it. Never throws.
 async function remoteFound($: EngineInterface, o: Owed): Promise<Owed> {
   if (o.remoteless === undefined) return o
-  try {
+  const s = await step($, `keep on question ${o.id} that GitHub answers for its checkout again`, 'it is still listed as one GitHub cannot be asked about', async () => {
     const next = await changedOwed($, o.id, was => {
       if (was.remoteless === undefined) return undefined
       const { remoteless: _said, ...rest } = was
+      if (was.dispatched !== undefined) return rest
       return { ...rest, v: OWED_FORMAT }
     })
     if (next === undefined) return (await owedAt($, o.id)).owed ?? o
     await event($, 'owed-remote-found', { owed: o.id, subject: o.subject })
     return next
-  } catch (err) {
-    await failed($, `keep on question ${o.id} that GitHub answers for its checkout again`, 'it is still listed as one that will never come due by itself', err)
-    return o
-  }
+  })
+  return 'said' in s ? o : s.value
 }
 
 // A waiting urgent question, asked of GitHub: due where its branch has a pull request merged since
@@ -681,11 +900,12 @@ async function remoteFound($: EngineInterface, o: Owed): Promise<Owed> {
 async function sought($: EngineInterface, asked: Owed): Promise<Owed> {
   if (asked.kind !== 'urgent' || asked.due !== undefined || asked.answer !== undefined || asked.branch === null) return asked
   let o = asked
-  try {
+  const branch = asked.branch
+  const s = await step($, `ask GitHub whether an urgent patch merged (${clip(asked.shown)})`, 'the deeper fix after it is still waiting to be offered', async () => {
     // Another account cannot give a checkout a remote, so gh's own word for that is not asked about again.
     const r = await askAnyAccount(
-      (argv, env) => $.process.run(argv, { cwd: o.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),
-      ['pr', 'list', '--head', asked.branch, '--state', 'all', '--json', 'number,state,mergedAt,url', '--limit', '20'],
+      (argv, env) => ran($, argv, { cwd: o.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),
+      ['pr', 'list', '--head', branch, '--state', 'all', '--json', 'number,state,mergedAt,url', '--limit', '20'],
       f => remotelessOf(f.stderr, null) === null,
     )
     if ('failures' in r) {
@@ -704,11 +924,22 @@ async function sought($: EngineInterface, asked: Owed): Promise<Owed> {
       const repo = typeof p.url === 'string' ? await $.modkit.linkRepo({ link: p.url }) : null
       if (repo !== null && (await isLive($, repo, p.number))) return await markDue($, o, 'live', p.number)
     }
+    // A branch an agent built the patch on, while its pass is still the one the claim kept.
+    for (const h of (await handedUrgent($, o.id)).handed) {
+      if (h.branch === null || !urgentPassOf(await passOf($, h.subject, h.lasting, h.session), h)) continue
+      const b = await askAnyAccount(
+        (argv, env) => ran($, argv, { cwd: h.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),
+        ['pr', 'list', '--head', h.branch, '--state', 'all', '--json', 'number,state,mergedAt', '--limit', '20'],
+      )
+      if ('failures' in b) throw new Error(clip(b.failures[0]?.stderr.trim().split('\n')[0] || 'gh gave no reason'))
+      const built: unknown = JSON.parse(b.stdout)
+      if (!Array.isArray(built)) throw new Error("gh's answer does not read as a list of pull requests")
+      const landed = built.find((p: unknown) => isFields(p) && isCount(p.number) && p.state === 'MERGED' && isTime(p.mergedAt) && Date.parse(p.mergedAt) >= Date.parse(o.at)) as { number: number } | undefined
+      if (landed !== undefined) return await markDue($, o, 'merged', landed.number)
+    }
     return o
-  } catch (err) {
-    await failed($, `ask GitHub whether an urgent patch merged (${clip(o.shown)})`, 'the deeper fix after it is still waiting to be offered', err)
-    return o
-  }
+  })
+  return 'said' in s ? o : s.value
 }
 
 // ---- A question noted, listed and held for ----
@@ -734,16 +965,14 @@ const stateIn = (kept: unknown): BiggerIsBetterOwed => {
 // One due question handed to the morning report, once. Never throws.
 async function noted($: EngineInterface, o: Owed): Promise<void> {
   if (o.noted !== undefined) return
-  try {
-    const picker = pickerOf(o)
-    const r = await ($ as unknown as { scopeModes: Scope }).scopeModes.sleepNote({ kind: 'question', cwd: o.main, text: picker.question, options: picker.options.map(p => p.label) })
+  await step($, `note the question on ${o.id} for the morning report`, 'it is asked at a later turn end or session start instead', async () => {
+    const { text, options } = recordedText(o)
+    const r = await ($ as unknown as { scopeModes: Scope }).scopeModes.sleepNote({ kind: 'question', cwd: o.main, text, options })
     if (r?.isNoted !== true) return
     const at = iso(await $.clock.now())
     await changedOwed($, o.id, was => (was.noted !== undefined ? undefined : { ...was, noted: at }))
     await event($, 'owed-noted', { owed: o.id })
-  } catch (err) {
-    await failed($, `note the question on ${o.id} for the morning report`, 'it is asked at a later turn end or session start instead', err)
-  }
+  })
 }
 
 // The repository the session stands in, by its main working tree; null outside any checkout.
@@ -763,9 +992,9 @@ export type Waiting = { lines: string[]; counts: Record<string, number> }
  * Never throws.
  */
 export async function listed($: EngineInterface, cwd: string, more: Waiting = { lines: [], counts: {} }): Promise<void> {
-  try {
+  await step($, 'list the questions it owes Dan at this start', 'they are not listed here, and a turn end is still held for one that is due', async () => {
     const all = await allOwed($)
-    if (all.unread) await failed($, `read ${all.unread} of the questions it owes Dan`, 'what could not be read is not listed, held for or asked', new Error(all.why))
+    if (all.unread) await fault($, `read ${all.unread} of the questions it owes Dan`, 'what could not be read is not listed, held for or asked', new Error(all.why))
     const now = await $.clock.now()
     for (const o of all.owed) {
       if (o.answer === undefined || now - Date.parse(o.answer.at) <= KEEP_DAYS * DAY_MS) continue
@@ -810,14 +1039,12 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
       const alone = remoteless.filter(o => !told.has(o.id))
       if (alone.length)
         await $.ui.log(
-          `${GUARD_SAID} cannot see ${many(alone.length, 'urgent patch', 'urgent patches')} merge in ${repo}, where the checkout has no GitHub remote: ${some(alone.map(o => named(o, now)))}. The deeper fix after ${alone.length === 1 ? 'it' : 'each'} will never come due by itself. To settle ${alone.length === 1 ? 'it' : 'one'}, tell the session to ask you about it.`,
+          `${GUARD_SAID} cannot ask GitHub about ${many(alone.length, 'urgent patch', 'urgent patches')} in ${repo}, where the checkout has no GitHub remote: ${some(alone.map(o => named(o, now)))}. The deeper fix after ${alone.length === 1 ? 'it' : 'each'} comes due only from a merge the guard sees itself. To settle ${alone.length === 1 ? 'it' : 'one'}, tell the session to ask you about it.`,
         )
       said = true
     }
     await event($, 'owed-listed', { repo: here, due: due.length, waiting: waiting.length, remoteless: remoteless.length, ...more.counts, said })
-  } catch (err) {
-    await failed($, 'list the questions it owes Dan at this start', 'they are not listed here, and a turn end is still held for one that is due', err)
-  }
+  })
 }
 
 // What a turn's end is held with, or nothing. A question is this session's where the session made
@@ -883,21 +1110,23 @@ async function refused($: EngineInterface, tool: 'urgent' | 'release', why: stri
 }
 
 const SUBAGENT = 'Stop, and hand what you have back to the main session in your report.'
+// What follows the guard's own failure line in a refusal. `unkept` leaves it off on a Claude Code
+// too old, which no second send can mend.
 const AGAIN = 'Send it again, and if it fails again tell Dan.'
 
 // The subject a tool's path stands in with no pass from Dan's own answer on it, or the answer that refuses the call.
 async function placed($: EngineInterface, path: string, tool: 'urgent' | 'release', called: string): Promise<{ subject: Subject } | Answer> {
-  let subject: Subject | null
-  let standing: Pass | undefined
-  try {
-    subject = await subjectAt($, path)
+  const read = await step($, `read which branch this ${called} is for`, 'nothing was recorded', async () => {
+    const subject = await subjectAt($, path)
+    let standing: Pass | undefined
     if (subject !== null) {
       const found = await passFor($, subject)
       if ('pass' in found && found.pass.from === 'dan') standing = found.pass
     }
-  } catch (err) {
-    return { deny: `${await failed($, `read which branch this ${called} is for`, 'nothing was recorded', err)} ${AGAIN}` }
-  }
+    return { subject, standing }
+  })
+  if ('said' in read) return unkept(read, AGAIN)
+  const { subject, standing } = read.value
   if (subject === null) return refused($, tool, 'no-checkout', `${clip(path)} is in no git checkout. The guard judges only changes inside one, so there is nothing to record ${tool === 'urgent' ? 'an urgent patch' : 'a release'} for.`)
   if (standing !== undefined) return refused($, tool, 'claimed', under(subject, standing, tool), { subject: subject.key })
   return { subject }
@@ -909,11 +1138,9 @@ const idFor = (callId: unknown, nowMs: number): string => (typeof callId === 'st
 
 // Takes back a question written for a pass that was then not kept. Never throws.
 async function unkeepOwed($: EngineInterface, id: string, version: number, what: string): Promise<void> {
-  try {
+  await step($, `take back the question it wrote for ${what}`, `question ${id} may be asked of Dan with no pass behind it`, async () => {
     if (!(await storeRemove($, keyOf(id), version))) throw new Error('it had changed since it was written')
-  } catch (err) {
-    await failed($, `take back the question it wrote for ${what}`, `question ${id} may be asked of Dan with no pass behind it`, err)
-  }
+  })
 }
 
 async function takeUrgent($: EngineInterface, input: Record<string, unknown>, callId: unknown, agent: string | null): Promise<Answer> {
@@ -927,42 +1154,44 @@ async function takeUrgent($: EngineInterface, input: Record<string, unknown>, ca
   const now = await $.clock.now()
   const session = await $.session.id()
   const headless = await headlessOf($)
-  // The question first: a patch declared again for the same branch keeps the one it has, with the newer words.
-  let id: string
-  let written: number | undefined
-  try {
-    const again = (await allOwed($)).owed.find(o => o.kind === 'urgent' && o.subject === subject.key && o.session === session && o.due === undefined && o.answer === undefined)
-    if (again !== undefined) {
-      id = again.id
-      const next = await changedOwed($, id, was => ({ ...was, broken }))
-      if (next?.broken !== broken) throw new Error('the store did not keep it')
-    } else {
-      id = idFor(callId, now)
-      written = await keepOwed($, { v: OWED_FORMAT, id, kind: 'urgent', subject: subject.key, main: subject.main, branch: subject.branch, lasting: subject.lasting, shown: subject.shown, at: iso(now), session, headless, broken })
+  // The question first: a patch declared again for the same branch keeps the one it has, with the
+  // newer words. One a dispatch has tied to an issue stays that patch's, so a new question is kept;
+  // so is one whose format cannot take a tie, which no dispatch could be made under. The tie is
+  // read again inside the versioned write, so a dispatch tying it meanwhile keeps its words.
+  const owing = await step($, 'keep the record that a deeper fix is owed', 'no urgent pass was given', async (): Promise<{ id: string; written?: number }> => {
+    const waits = (o: Owed): boolean => o.kind === 'urgent' && o.due === undefined && o.answer === undefined && o.dispatched === undefined
+    const again = (await allOwed($)).owed.find(o => waits(o) && o.subject === subject.key && o.session === session && takesTie(o))
+    const reused = again === undefined ? undefined : await changedOwed($, again.id, was => (waits(was) ? { ...was, broken } : undefined))
+    if (reused !== undefined) return { id: reused.id }
+    const id = idFor(callId, now)
+    return { id, written: await keepOwed($, { v: OWED_FORMAT, id, kind: 'urgent', subject: subject.key, main: subject.main, branch: subject.branch, lasting: subject.lasting, shown: subject.shown, at: iso(now), session, headless, broken }) }
+  })
+  if ('said' in owing) return unkept(owing, AGAIN)
+  const { id, written } = owing.value
+  // A pass that is not kept takes back the question written for it first, and only then is the failure said.
+  const keeping = await step($, 'keep the pass for this urgent patch', 'no urgent pass was given', async () => {
+    try {
+      return await passKept($, subject, {
+        v: PASS_FORMAT,
+        subject: subject.key,
+        kind: 'exempt',
+        from: 'tool',
+        at: iso(now),
+        session,
+        headless,
+        agent: null,
+        lasting: subject.lasting,
+        used: iso(now),
+        kindOfWork: 'bug fix',
+        exempt: { reason: URGENT_REASON, why: broken, files: [], lines: 0 },
+      })
+    } catch (err) {
+      if (written !== undefined) await unkeepOwed($, id, written, 'this urgent patch')
+      throw err
     }
-  } catch (err) {
-    return { deny: `${await failed($, 'keep the record that a deeper fix is owed', 'no urgent pass was given', err)} ${AGAIN}` }
-  }
-  let kept: Awaited<ReturnType<typeof passKept>>
-  try {
-    kept = await passKept($, subject, {
-      v: PASS_FORMAT,
-      subject: subject.key,
-      kind: 'exempt',
-      from: 'tool',
-      at: iso(now),
-      session,
-      headless,
-      agent: null,
-      lasting: subject.lasting,
-      used: iso(now),
-      kindOfWork: 'bug fix',
-      exempt: { reason: URGENT_REASON, why: broken, files: [], lines: 0 },
-    })
-  } catch (err) {
-    if (written !== undefined) await unkeepOwed($, id, written, 'this urgent patch')
-    return { deny: `${await failed($, 'keep the pass for this urgent patch', 'no urgent pass was given', err)} ${AGAIN}` }
-  }
+  })
+  if ('said' in keeping) return unkept(keeping, AGAIN)
+  const kept = keeping.value
   if ('standing' in kept) {
     if (written !== undefined) await unkeepOwed($, id, written, 'this urgent patch')
     return refused($, 'urgent', 'claimed', under(subject, kept.standing, 'urgent'), { subject: subject.key })
@@ -994,12 +1223,9 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
   const problem = releaseProblem(input)
   if (problem !== undefined) return refused($, 'release', 'input', problem)
   const offer = input.offer as string
-  let s: Stored | undefined
-  try {
-    s = await storedOffer($, offer)
-  } catch (err) {
-    return { deny: `${await failed($, `read offer ${offer}`, 'nothing was released', err)} ${AGAIN}` }
-  }
+  const read = await step($, `read offer ${offer}`, 'nothing was released', () => storedOffer($, offer))
+  if ('said' in read) return unkept(read, AGAIN)
+  const s: Stored | undefined = read.value
   const session = await $.session.id()
   if (s === undefined) return refused($, 'release', 'unknown-offer', `No offer is stored under ${offer}. A job is released only once its offer is stored: make the offer with ${OFFER_TOOL} first.`, { offer })
   if (s.state === 'picked') return refused($, 'release', 'answered', `Offer ${offer} was already answered by Dan, so there is nothing to release: claim it with ${CLAIM_TOOL} and build what he chose.`, { offer })
@@ -1016,55 +1242,56 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
   const now = await $.clock.now()
   const asked = s.offer.asked.what
   // The question first, due from the start: a job released again keeps the one it has.
-  let id: string
-  let written: number | undefined
-  try {
+  const owing = await step($, 'keep the question this release owes Dan', 'nothing was released', async (): Promise<{ id: string; written?: number }> => {
     const again = (await allOwed($)).owed.find(o => o.kind === 'released' && o.offer === offer && o.subject === subject.key && o.answer === undefined)
-    if (again !== undefined) id = again.id
-    else {
-      id = idFor(callId, now)
-      written = await keepOwed($, {
-        v: OWED_FORMAT,
-        id,
-        kind: 'released',
-        subject: subject.key,
-        main: subject.main,
-        branch: subject.branch,
-        lasting: subject.lasting,
-        shown: subject.shown,
-        at: iso(now),
-        session,
-        headless: who.headless,
-        offer,
-        absent,
-        asked,
-        ...('bigger' in s.offer ? { bigger: s.offer.bigger.what, promises: s.offer.bigger.promises.text } : { basis: s.offer.noBigger.basis }),
-        due: { at: iso(now), by: 'released' },
-      })
-    }
-  } catch (err) {
-    return { deny: `${await failed($, 'keep the question this release owes Dan', 'nothing was released', err)} ${AGAIN}` }
-  }
-  let kept: Awaited<ReturnType<typeof passKept>>
-  try {
-    kept = await passKept($, subject, {
-      v: PASS_FORMAT,
-      subject: subject.key,
+    if (again !== undefined) return { id: again.id }
+    const id = idFor(callId, now)
+    const written = await keepOwed($, {
+      v: OWED_FORMAT,
+      id,
       kind: 'released',
-      from: 'tool',
+      subject: subject.key,
+      main: subject.main,
+      branch: subject.branch,
+      lasting: subject.lasting,
+      shown: subject.shown,
       at: iso(now),
       session,
       headless: who.headless,
-      agent: null,
-      lasting: subject.lasting,
-      used: iso(now),
-      kindOfWork: s.offer.kindOfWork,
-      whatItIsFor: s.offer.whatItIsFor,
+      offer,
+      absent,
+      asked,
+      ...('bigger' in s.offer ? { bigger: s.offer.bigger.what, promises: s.offer.bigger.promises.text } : { basis: s.offer.noBigger.basis }),
+      due: { at: iso(now), by: 'released' },
     })
-  } catch (err) {
-    if (written !== undefined) await unkeepOwed($, id, written, 'this release')
-    return { deny: `${await failed($, 'keep the pass for this release', 'nothing was released', err)} ${AGAIN}` }
-  }
+    return { id, written }
+  })
+  if ('said' in owing) return unkept(owing, AGAIN)
+  const { id, written } = owing.value
+  // A pass that is not kept takes back the question written for it first, and only then is the failure said.
+  const keeping = await step($, 'keep the pass for this release', 'nothing was released', async () => {
+    try {
+      return await passKept($, subject, {
+        v: PASS_FORMAT,
+        subject: subject.key,
+        kind: 'released',
+        from: 'tool',
+        at: iso(now),
+        session,
+        headless: who.headless,
+        agent: null,
+        lasting: subject.lasting,
+        used: iso(now),
+        kindOfWork: s.offer.kindOfWork,
+        whatItIsFor: s.offer.whatItIsFor,
+      })
+    } catch (err) {
+      if (written !== undefined) await unkeepOwed($, id, written, 'this release')
+      throw err
+    }
+  })
+  if ('said' in keeping) return unkept(keeping, AGAIN)
+  const kept = keeping.value
   if ('standing' in kept) {
     if (written !== undefined) await unkeepOwed($, id, written, 'this release')
     return refused($, 'release', 'claimed', under(subject, kept.standing, 'release'), { subject: subject.key })
@@ -1100,10 +1327,7 @@ type Ready = { id: string; owed: Owed; own: Picker; call: string }
 type Unready = { deny: string; why: string }
 
 // The question a picker asks, by its source; undefined for a picker that is not one the guard owes.
-const owedOf = (e: unknown): string | undefined => {
-  const source = (e as AskInput | undefined)?.metadata?.source
-  return typeof source === 'string' && source.startsWith(`${OWED_SOURCE}:`) ? source.slice(OWED_SOURCE.length + 1) : undefined
-}
+const owedOf = (e: unknown): string | undefined => biggerOwed((e as AskInput | undefined)?.metadata?.source)
 
 // What the guard must know before Dan is asked: the question, still open, and that the call holds
 // the guard's own wording and nothing beside it.
@@ -1137,7 +1361,7 @@ async function answerLine($: EngineInterface, o: Owed, chose: string): Promise<b
     $,
     DECISIONS,
     'owed-answered',
-    { owed: o.id, owedKind: o.kind, chose, label: labelOf(o, chose), question: pickerOf(o).question, subject: o.subject, ...(o.offer !== undefined ? { offer: o.offer } : {}) },
+    { owed: o.id, owedKind: o.kind, chose, label: labelOf(o, chose), question: recordedText(o).text, subject: o.subject, ...(o.offer !== undefined ? { offer: o.offer } : {}) },
     `write the decisions line for Dan's answer on ${o.id}`,
     `his answer stands in the guard's store and is missing from ${DECISIONS}`,
   )
@@ -1171,8 +1395,7 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
       return say(`Dan typed "${clip(chosen, 80)}" instead of choosing, so nothing is recorded, and ${parts.still}; mod-kit could not tell him so (${msg(err)}). Tell him that in one line, answer what he said, then ${parts.again}.`)
     }
   }
-  let kept: Owed
-  try {
+  const recorded = await step($, `record Dan's answer on ${id}`, `his choice of ${chosen} is not recorded`, async () => {
     // The dialog answers with the question it drew. Other words there mean he read something the
     // guard did not word, and that choice is not one of this question.
     if (typeof shown === 'string' && shown !== own.question) throw new Error('the dialog answered for other words than the guard sent')
@@ -1180,16 +1403,21 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
     const session = await $.session.id()
     const next = await changedOwed($, id, was => {
       if (was.answer !== undefined) throw new Error(`the question was answered while this dialog was open (Dan chose ${labelOf(was, was.answer.chose)})`)
+      // A question built from parts is answered at the wording it holds, the one this dialog drew,
+      // and keeps which answer was recommended.
+      if (was.parts !== undefined) {
+        if (pickerOf(was).question !== own.question) throw new Error('the question was worded again while this dialog was open')
+        return { ...was, answer: { at, session, chose, wording: was.parts.wording, ...(was.parts.recommend !== undefined ? { recommended: was.parts.recommend.chose } : {}) } }
+      }
       return { ...was, answer: { at, session, chose } }
     })
     if (next === undefined) throw new Error('the question is no longer in the store')
     const back = (await owedAt($, id)).owed
     if (back?.answer?.chose !== chose) throw new Error(`the store did not keep it: read back, the question ${back === undefined ? 'is gone' : 'holds no such answer'}`)
-    kept = back
-  } catch (err) {
-    const said = await failed($, `record Dan's answer on ${id}`, `his choice of ${chosen} is not recorded`, err)
-    return say(`${said} Dan chose ${chosen}, and it is not recorded. Tell him so in one line; then, where the question is still owed, ask him again with the same call: AskUserQuestion with ${call}`)
-  }
+    return back
+  })
+  if ('said' in recorded) return say(`${recorded.said} Dan chose ${chosen}, and it is not recorded. Tell him so in one line; then, where the question is still owed, ask him again with the same call: AskUserQuestion with ${call}`)
+  const kept: Owed = recorded.value
   await answerLine($, kept, chose)
   return say(`${tells(kept, chose)} Recorded on ${id}.`)
 }
@@ -1210,21 +1438,20 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
   const say = (said: string): R => ({ ...r, context: [...(r.context ?? []), said] })
   const cut = new Error(cutWhy(next.error))
   const nothing = 'Start nothing on the strength of this answer. Tell Dan so in one line'
-  let o: Owed | undefined
-  try {
+  // A read that fails is said as the cut it follows, which is what left his answer unrecorded.
+  const reading = async (): Promise<Owed | undefined> => {
     const kept: unknown = await $.store.get(keyOf(id))
-    if (kept !== undefined && kept !== null) {
-      const read = readOwed(id, kept)
-      if ('unread' in read) throw new Error(read.unread)
-      o = read.owed
-    }
-  } catch {
-    const said = await failed($, `record Dan's answer on ${id}`, 'whether his answer is recorded is not known', cut)
-    return say(`${said} ${nothing}, then send the same call again: a question still owed is asked again, and one already answered is refused naming his answer.`)
+    if (kept === undefined || kept === null) return undefined
+    const read = readOwed(id, kept)
+    if ('unread' in read) throw new Error(read.unread)
+    return read.owed
   }
+  const stored = await step($, `record Dan's answer on ${id}`, 'whether his answer is recorded is not known', () => reading().catch(() => Promise.reject(cut)))
+  if ('said' in stored) return say(`${stored.said} ${nothing}, then send the same call again: a question still owed is asked again, and one already answered is refused naming his answer.`)
+  const o = stored.value
   if (o === undefined || o.answer === undefined) {
     await event($, 'owed-unanswered', { owed: id, why: 'hook-cut' })
-    const said = await failed($, `record Dan's answer on ${id}`, 'his answer is not recorded', cut)
+    const said = await fault($, `record Dan's answer on ${id}`, 'his answer is not recorded', cut)
     return say(`${said} ${nothing}, then ask him again with the same call.`)
   }
   const out = (r.result ?? {}) as AskResult
@@ -1233,7 +1460,7 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
   const gave = out.answers?.[typeof shown === 'string' ? shown : own] ?? out.answers?.[own]
   const holds = labelOf(o, o.answer.chose)
   if (gave !== holds) {
-    const said = await failed($, `record Dan's answer on ${id}`, 'his answer in this dialog is not recorded', cut)
+    const said = await fault($, `record Dan's answer on ${id}`, 'his answer in this dialog is not recorded', cut)
     return say(`${said} For the store holds ${holds} for ${id}, and this dialog answered ${typeof gave === 'string' && gave.trim() ? clip(gave, 80) : 'nothing the guard can read'}. ${nothing}, with both answers, and do what he then says.`)
   }
   let line: string
@@ -1243,7 +1470,7 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
   } catch {
     line = `his answer stands in the guard's store, and whether ${DECISIONS} holds its line could not be read`
   }
-  const said = await failed($, `finish answering after Dan's answer on ${id}`, line, cut)
+  const said = await fault($, `finish answering after Dan's answer on ${id}`, line, cut)
   return say(`${said} ${tells(o, o.answer.chose)}`)
 }
 
@@ -1251,9 +1478,9 @@ const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId
 
 /** The owed feature: the urgent and release tools, the hook that asks Dan a question the guard owes him, and the turn end held for one. */
 export const owed = (on: On, tool: OffersTool) => {
-  tool({ name: 'urgent', description: URGENT_DESCRIPTION, inputSchema: URGENT_SCHEMA, isDeferred: false })
+  tool({ name: 'urgent', description: URGENT_DESCRIPTION, inputSchema: URGENT_SCHEMA })
   // A headless session has it too: nobody at the prompt is one of the three reasons for a release.
-  tool({ name: 'release', description: RELEASE_DESCRIPTION, inputSchema: RELEASE_SCHEMA, isDeferred: false })
+  tool({ name: 'release', description: RELEASE_DESCRIPTION, inputSchema: RELEASE_SCHEMA })
 
   on('tool.call', { tool: URGENT_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)
@@ -1278,13 +1505,10 @@ export const owed = (on: On, tool: OffersTool) => {
       await event($, 'owed-ask-refused', { owed: clip(id, 80), why: 'subagent' })
       return { deny: `Only the main session asks Dan a question the guard owes him. ${SUBAGENT}` }
     }
-    let ready: Ready | Unready
-    try {
-      ready = await readied($, e as unknown as Record<string, unknown>, id)
-    } catch (err) {
-      // Under this source only the guard's own words are asked, so a question it cannot read is not asked at all.
-      return { deny: `${await failed($, `read the question on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', err)} ${AGAIN}` }
-    }
+    const checked = await step($, `read the question on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', () => readied($, e as unknown as Record<string, unknown>, id))
+    // Under this source only the guard's own words are asked, so a question it cannot read is not asked at all.
+    if ('said' in checked) return unkept(checked, AGAIN)
+    const ready: Ready | Unready = checked.value
     if ('deny' in ready) {
       await event($, 'owed-ask-refused', { owed: clip(id, 80), why: ready.why })
       return { deny: ready.deny }
@@ -1306,8 +1530,22 @@ export const owed = (on: On, tool: OffersTool) => {
   on('classic.Stop', async ($, e, next) => {
     const r = await next(e)
     const asleep = async () => (await scopeSays($, 'isAsleep')) === true
-    const block = await turnEnd($, (e as { stop_hook_active?: unknown }).stop_hook_active === true, asleep)
+    // A turn end is never held on a reading that failed, and the failure is still said.
+    const s = await step($, 'read what it owes Dan at this turn end', 'the turn end was not held, and a question that is due is asked at a later turn end', () =>
+      turnEnd($, (e as { stop_hook_active?: unknown }).stop_hook_active === true, asleep),
+    )
+    const block = 'value' in s ? s.value : undefined
     if (block === undefined) return r
     return { ...r, block: typeof r.block === 'string' && r.block ? `${r.block}\n\n${block}` : block }
   }).catch(() => cutPasses('a turn end is held only for a question this hook read as due, and a hold it could not read would cost a turn on a guess'))
+}
+
+/**
+ * The questions kept for the releases of an offer, as the store holds them now. Throws where a
+ * kept question does not read, since the one that does not may be this offer's release.
+ */
+export async function releasesOf($: EngineInterface, offer: string): Promise<Owed[]> {
+  const all = await allOwed($)
+  if (all.unread > 0) throw new Error(`${all.unread} of the questions kept do not read (${all.why})`)
+  return all.owed.filter(o => o.kind === 'released' && o.offer === offer)
 }

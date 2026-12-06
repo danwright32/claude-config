@@ -12,7 +12,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { git, pipeline, type Command } from './mod-kit/hooks/commands.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
-import { GOAL_MARK, goalAt } from './mod-kit/hooks/goal.ts'
+import { GOAL_MARK, goalAt, goalReadEnd } from './mod-kit/hooks/goal.ts'
 import { ghArgs, mergeHelperArgs } from './mod-kit/hooks/gh.ts'
 import { ghRepo, githubRepo, linkRepo, repoName } from './mod-kit/hooks/repo.ts'
 import { branchAt } from './mod-kit/hooks/branch.ts'
@@ -396,6 +396,8 @@ export type Opts = {
   stash?: string[] | { fails: string }
   /** Files that are there but cannot be read (#1123 lessons review). */
   unreadableFiles?: string[]
+  /** An rm naming a path containing `path` fails with these words, and removes nothing (#4377). */
+  rmFails?: { path: string; error: string }
   /**
    * Paths that are there and are no regular file (a fifo, a link to a device, #1765). A read of one,
    * or of any device, never answers, as the real one does, and resolves the world's readAttempted.
@@ -486,8 +488,12 @@ export type Opts = {
   vanishOnSpawn?: string
   /** A tool call naming this text is refused by a guard beneath the mod (#1108). */
   refusedBeneath?: string
-  /** Each session's /goal as its transcript records it (#1242), by session id: null for none, or a read that fails; DEFAULT_GOAL unless said. */
-  goals?: Record<string, string | null | { fails: string }>
+  /**
+   * Each session's /goal as its transcript records it (#1242), by session id: null for none, or a
+   * read that fails, every time or (#4381) only the first, the goal `then` read after it; DEFAULT_GOAL
+   * unless said.
+   */
+  goals?: Record<string, string | null | { fails: string; then?: string | null }>
   /** A hook beneath blocks every Stop, as Claude Code's /goal hook does while its condition does not hold (#1242). */
   goalHookBlocks?: boolean
   /** The issues milestone-candidates.sh finds a proposal already is (#1389), by the title asked about: its CLOSE-MATCH. */
@@ -757,6 +763,8 @@ export const world = (on: On, o: Opts = {}) => {
       return ok()
     }
     if (cmd === 'rm') {
+      const rmFails = o.rmFails
+      if (rmFails && ops.some(f => f.includes(rmFails.path))) return fail(1, `rm: ${rmFails.error}`)
       for (const f of ops) for (const k of Object.keys(w.files)) if (k === f || (a.includes('-rf') && k.startsWith(`${f}/`))) delete w.files[k]
       return ok()
     }
@@ -856,7 +864,7 @@ export const world = (on: On, o: Opts = {}) => {
         if (under) return ok(JSON.stringify(under[1]))
         return ok(JSON.stringify(o.noRepo && input.path === '/repo' ? null : (input.path ?? null)))
       }
-      // A transcript's /goal (#1252), read by mod-kit's own reader asking this world's shell.
+      // A transcript's /goal (#1252), read by mod-kit's own reader, whose perl read this world answers.
       if (a[0] === 'goal' && o.goalReaderFails) return fail(1, 'mod-kit is not loaded')
       if (a[0] === 'goal') {
         const sh = async (argv: string[]) => ((await answer($, { ...e, argv })) as { value: { exitCode: number; stdout: string; stderr: string } }).value
@@ -900,15 +908,19 @@ export const world = (on: On, o: Opts = {}) => {
         return ok(`released\t${a[3]}\t${a[5]}\n`)
       }
     }
-    // A session's goal records, as the shell finds them in its transcript by their mark (#1242): the
-    // goal a test gives it, none (grep finds nothing and exits 1), or a read that fails.
-    if (cmd === 'bash' && a[0] === '-c' && a[3] === GOAL_MARK) {
-      w.goalReads.push(a[4] as string)
-      const id = String(a[4]).split('/').pop()?.replace(/\.jsonl$/, '') ?? ''
-      const g = o.goals && id in o.goals ? o.goals[id] : DEFAULT_GOAL
-      if (g === null || g === undefined) return fail(1)
+    // A session's goal records, as the reader finds them walking back through its transcript (#1242,
+    // #4381): the goal a test gives it, none (a whole read that found no record), or a read that
+    // fails, every time or only the first.
+    if (cmd === 'perl' && a[3] === '--' && a[4] === GOAL_MARK) {
+      const path = a[5] as string
+      const before = w.goalReads.filter(p => p === path).length
+      w.goalReads.push(path)
+      const id = path.split('/').pop()?.replace(/\.jsonl$/, '') ?? ''
+      const given = o.goals && id in o.goals ? o.goals[id] : DEFAULT_GOAL
+      const g = typeof given === 'object' && given !== null && given.then !== undefined && before > 0 ? given.then : given
+      if (g === null || g === undefined) return ok(`${goalReadEnd(4096, 'start')}\n`)
       if (typeof g === 'object') return fail(2, g.fails)
-      return ok(`${JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met: false, sentinel: true, condition: g } })}\n`)
+      return ok(`${JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met: false, sentinel: true, condition: g } })}\n${goalReadEnd(4096, 'goal')}\n`)
     }
     if (cmd === 'pmset') {
       w.powerReads++

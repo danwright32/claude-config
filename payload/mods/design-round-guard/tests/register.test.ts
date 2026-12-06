@@ -2341,11 +2341,15 @@ test('#3279: a merge or rebase that takes the default branch in runs unasked for
   expect(refusalOf(await call($, { tool: 'Bash', command: 'git merge origin/main' }))).toBe('')
   expect(w.ran.length).toBe(1)
   // Only questions that change nothing were asked of git, and none that reaches the network.
-  expect(w.gitRuns.filter(g => / (rev-parse|diff|merge-base) /.test(g))).toEqual([
+  // Since #3990 the shared commit is asked for once more, reading only stored history, and then
+  // which merge programs the checkout's settings hold (tests/merge-routes.test.ts).
+  expect(w.gitRuns.filter(g => / (rev-parse|diff|merge-base|config) /.test(g))).toEqual([
     `git -C /w/slate rev-parse --verify --quiet origin/main^{commit}`,
     `git -C /w/slate ${DIFF} HEAD...${TIP}`,
     `git -C /w/slate rev-parse --verify --quiet ${MAIN_REF}^{commit}`,
     `git -C /w/slate merge-base ${TIP} ${TIP}`,
+    `/usr/bin/env GIT_GRAFT_FILE=/dev/null/none git --no-replace-objects -C /w/slate merge-base ${TIP} ${TIP}`,
+    'git -C /w/slate config -z --get-regexp ^merge\\..*\\.driver$',
   ])
   expect(w.gitRuns.filter(g => /\b(fetch|pull|push|ls-remote|remote)\b/.test(g))).toEqual([])
   const commands = ['git rebase origin/main', 'git merge', 'git rebase', 'git merge --no-edit origin/main~3', 'git -C /w/slate merge origin/main', 'git status && git merge origin/main']
@@ -2365,9 +2369,9 @@ test('#3279: a merge or rebase that takes the default branch in runs unasked for
   expect(w.logged.some(l => l.text.includes('docs/notes.md'))).toBe(false)
   // Across every one of these merges and rebases, git was run for nothing but the questions the
   // guard's own comment on askGit names and the three mod-kit's branch reader asks: all of them read.
-  const READS = ['rev-parse', 'diff', 'merge-base', 'branch', 'worktree', 'symbolic-ref']
-  expect([...new Set(w.gitRuns.map(g => String(g.split(' ')[3])))].filter(sub => !READS.includes(sub))).toEqual([])
-  expect(w.gitRuns.filter(g => / merge-base /.test(g)).length).toBe(1 + commands.length)
+  const READS = ['rev-parse', 'diff', 'merge-base', 'branch', 'worktree', 'symbolic-ref', 'config']
+  expect([...new Set(w.gitRuns.map(g => String(g.replace('/usr/bin/env GIT_GRAFT_FILE=/dev/null/none git --no-replace-objects', 'git').split(' ')[3])))].filter(sub => !READS.includes(sub))).toEqual([])
+  expect(w.gitRuns.filter(g => / merge-base /.test(g)).length).toBe(2 * (1 + commands.length))
 })
 
 test('#3279: a look change that is on the default branch is still asked about when a cherry-pick, a revert, a switch, a checkout, a hard reset or a stash brings it in', withKit, async ($, on) => {
@@ -7844,6 +7848,8 @@ test('#2924 control: a script that may write what it is handed, or that the guar
     program: `${MC_TEXT}python3 -c 'import sys; open(sys.argv[1], "w").write("x")' "$like"\n`,
     runs: `${MC_TEXT}bash "$HERE/other.sh" "$like"\n`,
     xargs: `${MC_TEXT}printf '%s' "$like" | xargs -I{} cp "$gh_err" {}\n`,
+    // Inline code the shell writes the argument into, with no word after it (#4332).
+    inlineCode: `${MC_TEXT}deno eval "Deno.writeTextFileSync('$like', '<main/>')"\n`,
     // A file sourced that is not there, or that itself writes the argument.
     unsourced: MC_TEXT.replace('source "$HERE/catch-all.sh"', 'source "$HERE/missing.sh"'),
     sourcedWrites: MC_TEXT.replace('source "$HERE/catch-all.sh"', 'source "$HERE/writes.sh"'),
@@ -7967,6 +7973,177 @@ test('#3027: the folders inside a mod hooks folder are read only when the draws 
   expect(holdReads()).toBe(1)
   expect(refusalOf(await call($, { tool: 'Bash', command: `git checkout --ours -- ${DRG_REL}/register.ts ${DRG_REL}/rules.ts` }))).toBe('')
   expect(holdReads()).toBe(2)
+})
+
+// #3920: a reader shaped after mod-kit's hooks/commands.ts, which draws nothing, in a mod that draws
+// (DEMO_FILES' register.tsx and card.ts), as a merge left it: both sides change only its logic. The
+// lines in conflict open a block each, so no reader can follow the file while the markers stand.
+const READER = `${DEMO}/commands.ts`
+const READER_REL = 'payload/mods/demo/hooks/commands.ts'
+const READER_IF = '  if (command.length > 3) {\n'
+const READER_IF_THEIRS = "  if (command.length > 3 && command !== 'ok') {\n"
+const READER_OURS = `export const words = (command: string): string[] => {\n${READER_IF}    return command.split(' ')\n  }\n  return []\n}\n`
+const marked = (ours: string, theirs: string) => `<<<<<<< HEAD\n${ours}=======\n${theirs}>>>>>>> main\n`
+const READER_MARKED = marked(READER_IF, READER_IF_THEIRS)
+const READER_FILES = { ...DEMO_FILES, [READER]: READER_OURS.replace(READER_IF, READER_MARKED) }
+const READER_SIDES = { [`/w/slate :2:${READER_REL}`]: READER_OURS, [`/w/slate :3:${READER_REL}`]: READER_OURS.replace(READER_IF, READER_IF_THEIRS) }
+const READER_BOTH = "  if (command.length > 5 && command !== 'ok') {\n"
+const resolveReader = (to: string) => ({ tool: 'Edit', file_path: READER, old_string: READER_MARKED, new_string: to })
+// The mod's panel and its line builder, each left in conflict by the same merge.
+const PANEL = `${DEMO}/register.tsx`
+const PANEL_REL = 'payload/mods/demo/hooks/register.tsx'
+const PANEL_ON = "  on('session.start', async ($, e, next) => {\n"
+const PANEL_MARKED = marked(PANEL_ON, PANEL_ON.replace('session.start', 'session.end'))
+const LINES_REL = 'payload/mods/demo/hooks/card.ts'
+const LINES_EACH = '  card.steps.forEach((s, i) => {\n'
+const LINES_DIVIDED = `${LINES_EACH}    if (i > 0) lines.push({ divider: true })\n`
+const LINES_MARKED = marked(LINES_EACH, LINES_DIVIDED)
+const CONFLICT_UNREAD = "could not read this branch's side of every such file"
+
+test("#3920: an Edit, MultiEdit or Write resolving the conflict a merge left in a mod hook file that draws nothing passes, judged against this branch's side, and so does one beside other hook files the merge left in conflict", withKit, async ($, on) => {
+  const w = world($, on, { files: { ...READER_FILES }, blobs: { ...READER_SIDES } })
+  expect(refusalOf(await call($, resolveReader(READER_BOTH)))).toBe('')
+  expect(refusalOf(await call($, { tool: 'MultiEdit', file_path: READER, edits: [{ old_string: READER_MARKED, new_string: READER_IF_THEIRS }] }))).toBe('')
+  expect(refusalOf(await call($, { tool: 'Write', file_path: READER, content: READER_OURS.replace(READER_IF, READER_BOTH) }))).toBe('')
+  expect(w.ran.length).toBe(3)
+  // The panel and the line builder in conflict too: each is read from this branch's side.
+  w.files[PANEL] = DRAWS_TEXT.replace(PANEL_ON, PANEL_MARKED)
+  w.blobs[`/w/slate :2:${PANEL_REL}`] = DRAWS_TEXT
+  w.files[LINES] = LINES_TEXT.replace(LINES_EACH, LINES_MARKED)
+  w.blobs[`/w/slate :2:${LINES_REL}`] = LINES_TEXT
+  expect(refusalOf(await call($, resolveReader(READER_BOTH)))).toBe('')
+  expect(w.ran.length).toBe(4)
+  expect(w.asked).toEqual([])
+  // Each side is asked for once, and only of a file holding a conflict: keys.ts is never asked for.
+  const sidesRead = w.gitRuns.filter(r => r.includes('cat-file blob :2:'))
+  expect(new Set(sidesRead.slice(3))).toEqual(new Set([READER_REL, PANEL_REL, LINES_REL].map(rel => `git -C /w/slate cat-file blob :2:${rel}`)))
+  expect(sidesRead.length).toBe(6)
+  // A file holding no conflict asks git nothing.
+  w.files[READER] = READER_OURS
+  w.files[PANEL] = DRAWS_TEXT
+  w.files[LINES] = LINES_TEXT
+  const asked = w.gitRuns.length
+  expect(refusalOf(await call($, { tool: 'Edit', file_path: READER, old_string: 'command.length > 3', new_string: 'command.length > 4' }))).toBe('')
+  expect(w.gitRuns.slice(asked).filter(r => r.includes('cat-file') || r.includes('REBASE_HEAD'))).toEqual([])
+})
+
+test("#3920: a resolution that brings in drawing code this branch's side lacks is still held, in the reader and in the mod's line builder", withKit, async ($, on) => {
+  const w = world($, on, { files: { ...READER_FILES }, blobs: { ...READER_SIDES } })
+  const held = (input: Record<string, unknown>) => call($, input).then(r => refusalOf(r).includes(SKIP_QUESTION))
+  // A run of styled text built in the reader, by the Edit that takes the markers out and by a Write.
+  const ROW = "export const row = (t: string) => [{ text: t, color: 'warning' }]\n"
+  const HEAD = 'export const words = (command: string): string[] => {\n'
+  expect(await held({ tool: 'Edit', file_path: READER, old_string: `${HEAD}${READER_MARKED}`, new_string: `${ROW}${HEAD}${READER_IF}` })).toBe(true)
+  expect(await held({ tool: 'Write', file_path: READER, content: `${READER_OURS}${ROW}` })).toBe(true)
+  // The line builder the panel draws from: the other side's divider is asked about, this branch's own lines pass.
+  w.files[LINES] = LINES_TEXT.replace(LINES_EACH, LINES_MARKED)
+  w.blobs[`/w/slate :2:${LINES_REL}`] = LINES_TEXT
+  w.blobs[`/w/slate :3:${LINES_REL}`] = LINES_TEXT.replace(LINES_EACH, LINES_DIVIDED)
+  const lines = (to: string) => ({ tool: 'Edit', file_path: LINES, old_string: LINES_MARKED, new_string: to })
+  expect(await held(lines(LINES_DIVIDED))).toBe(true)
+  expect(w.ran).toEqual([])
+  expect(await held(lines(LINES_EACH))).toBe(false)
+  expect(w.ran.length).toBe(1)
+})
+
+test("#3920: a conflict resolved one hunk at a time passes edit by edit where nothing drawn changes, and the Edit taking the last markers out with drawing code brought in is still held", withKit, async ($, on) => {
+  const LAST = '  return []\n'
+  const LAST_MARKED = marked(LAST, "  return ['']\n")
+  const TWO = READER_OURS.replace(READER_IF, READER_MARKED).replace(LAST, LAST_MARKED)
+  const ROW = "export const row = (t: string) => [{ text: t, color: 'warning' }]\n"
+  const w = world($, on, { files: { ...DEMO_FILES, [READER]: TWO }, blobs: { ...READER_SIDES } })
+  const held = (input: Record<string, unknown>) => call($, input).then(r => refusalOf(r).includes(SKIP_QUESTION))
+  // The second hunk first, which leaves the first standing, its lines opening a block each (#1756).
+  const second = { tool: 'Edit', file_path: READER, old_string: LAST_MARKED, new_string: "  return ['']\n" }
+  expect(await held(second)).toBe(false)
+  w.files[READER] = edited(TWO, second)
+  const HEAD = 'export const words = (command: string): string[] => {\n'
+  expect(await held({ tool: 'Edit', file_path: READER, old_string: `${HEAD}${READER_MARKED}`, new_string: `${ROW}${HEAD}${READER_IF}` })).toBe(true)
+  expect(await held(resolveReader(READER_BOTH))).toBe(false)
+  // The first hunk first, which leaves the second standing between lines that close.
+  w.files[READER] = TWO
+  expect(await held(resolveReader(READER_BOTH))).toBe(false)
+  w.files[READER] = edited(TWO, resolveReader(READER_BOTH))
+  expect(await held({ tool: 'Edit', file_path: READER, old_string: `${LAST_MARKED}}\n`, new_string: `${LAST}}\n${ROW}` })).toBe(true)
+  expect(await held({ tool: 'Edit', file_path: READER, old_string: LAST_MARKED, new_string: LAST })).toBe(false)
+  expect(w.ran.length).toBe(4)
+})
+
+test("#3920: an Edit or Write resolving a conflict in a screen file is judged against this branch's side: one changing what it draws is still held, one changing only data or nothing passes", withKit, async ($, on) => {
+  const RESULT_REL = 'src/app/my-offers/result/page.tsx'
+  const MAIN = '    <main className="p-4">\n'
+  const MAIN_MARKED = marked(MAIN, MAIN.replace('p-4', 'p-8'))
+  const BAND = "    await $.modkit.bandRow({ mod: 'demo', id: 'steps', slot: 'steps', lines: cardLines(card) as never })\n"
+  const BAND_MARKED = marked(BAND, BAND.replace("slot: 'steps'", "slot: 'top'"))
+  const w = world($, on, {
+    files: { ...DEMO_FILES, [RESULT]: RESULT_TEXT.replace(MAIN, MAIN_MARKED), [PANEL]: DRAWS_TEXT.replace(BAND, BAND_MARKED) },
+    blobs: { [`/w/slate :2:${RESULT_REL}`]: RESULT_TEXT, [`/w/slate :2:${PANEL_REL}`]: DRAWS_TEXT },
+  })
+  const held = (input: Record<string, unknown>) => call($, input).then(r => refusalOf(r).includes(SKIP_QUESTION))
+  // An app page: the other side's wider padding is asked about, by Edit and by Write.
+  expect(await held({ tool: 'Edit', file_path: RESULT, old_string: MAIN_MARKED, new_string: MAIN.replace('p-4', 'p-8') })).toBe(true)
+  expect(await held({ tool: 'Write', file_path: RESULT, content: RESULT_TEXT.replace('p-4', 'p-8') })).toBe(true)
+  // A mod's panel: the other side's slot for its band row is asked about.
+  expect(await held({ tool: 'Edit', file_path: PANEL, old_string: BAND_MARKED, new_string: BAND.replace("slot: 'steps'", "slot: 'top'") })).toBe(true)
+  expect(w.ran).toEqual([])
+  // This branch's own lines kept, or a data prop alone changed with them, show nothing new.
+  expect(await held({ tool: 'Edit', file_path: RESULT, old_string: MAIN_MARKED, new_string: MAIN })).toBe(false)
+  expect(await held({ tool: 'Write', file_path: RESULT, content: RESULT_TEXT.replace('xbc={xbc}', "xbc={leadXbc ?? ''}") })).toBe(false)
+  expect(await held({ tool: 'Edit', file_path: PANEL, old_string: BAND_MARKED, new_string: BAND })).toBe(false)
+  expect(w.ran.length).toBe(3)
+})
+
+test("#3920: with this branch's side of a conflict not to be read (no such side in the index, git failing, a rebase under way), the edit is held as before and the refusal says why", withKit, async ($, on) => {
+  // Changed on the other side only, as git holds a file this branch deleted: stages 1 and 3 alone.
+  const w = world($, on, { files: { ...READER_FILES }, blobs: { [`/w/slate :3:${READER_REL}`]: READER_SIDES[`/w/slate :3:${READER_REL}`] as string } })
+  const why = async (input: Record<string, unknown> = resolveReader(READER_BOTH)) => refusalOf(await call($, input))
+  const none = await why()
+  expect(none).toContain(SKIP_QUESTION)
+  expect(none).toContain(CONFLICT_UNREAD)
+  expect(none).toContain(`git cat-file blob :2:${READER_REL} exited 128: fatal: path '${READER_REL}' is in the index, but not at stage 2`)
+  // No side of it in the index at all: conflict markers in a file git holds merged, or does not hold.
+  delete w.blobs[`/w/slate :3:${READER_REL}`]
+  expect(await why()).toContain(`git cat-file blob :2:${READER_REL} exited 128: fatal: path ':2:${READER_REL}' does not exist`)
+  // git not run at all, or its answer too long to read whole.
+  Object.assign(w.blobs, READER_SIDES)
+  w.ctl.gitBlob = 'throws'
+  expect(await why()).toContain(`git cat-file blob :2:${READER_REL} could not be run`)
+  w.ctl.gitBlob = 'truncated'
+  expect(await why()).toContain(`git cat-file blob :2:${READER_REL} gave more than could be read whole`)
+  w.ctl.gitBlob = undefined
+  expect(await why()).toBe('')
+  // A rebase under way, where the side git keeps as this branch's is the branch rebased onto: no
+  // side is asked for. Nor where git cannot say whether one is under way.
+  const REBASING = '/w/slate rev-parse --verify --quiet REBASE_HEAD^{commit}'
+  const sidesRead = () => w.gitRuns.filter(r => r.includes('cat-file')).length
+  const before = sidesRead()
+  w.gitSays[REBASING] = `${'3f5c1cd5a8'.repeat(4)}\n`
+  const rebase = await why()
+  expect(rebase).toContain(SKIP_QUESTION)
+  expect(rebase).toContain(CONFLICT_UNREAD)
+  expect(rebase).toContain('a rebase is under way')
+  w.gitSays[REBASING] = { fails: 'fatal: not a git repository', code: 128 }
+  expect(await why()).toContain('whether a rebase is under way could not be read: git rev-parse --verify --quiet REBASE_HEAD^{commit} exited 128: fatal: not a git repository')
+  w.gitSays[REBASING] = 'throws'
+  expect(await why()).toContain('whether a rebase is under way could not be read: git rev-parse --verify --quiet REBASE_HEAD^{commit} could not be run')
+  expect(sidesRead()).toBe(before)
+  delete w.gitSays[REBASING]
+  // Another hook file in conflict whose side cannot be read leaves the mod unread: held, naming that file.
+  w.files[PANEL] = DRAWS_TEXT.replace(PANEL_ON, PANEL_MARKED)
+  const beside = await why()
+  expect(beside).toContain(SKIP_QUESTION)
+  expect(beside).toContain(CONFLICT_UNREAD)
+  expect(beside).toContain(`git cat-file blob :2:${PANEL_REL} exited 128`)
+  expect(beside.includes(`git cat-file blob :2:${READER_REL} `)).toBe(false)
+  // A screen file alike: its own side not to be read, it is judged against the conflict, saying why.
+  const RESULT_REL = 'src/app/my-offers/result/page.tsx'
+  const MAIN = '    <main className="p-4">\n'
+  w.files[RESULT] = RESULT_TEXT.replace(MAIN, marked(MAIN, MAIN.replace('p-4', 'p-8')))
+  const page = await why({ tool: 'Write', file_path: RESULT, content: RESULT_TEXT })
+  expect(page).toContain(SKIP_QUESTION)
+  expect(page).toContain(CONFLICT_UNREAD)
+  expect(page).toContain(`git cat-file blob :2:${RESULT_REL} exited 128`)
+  expect(w.ran.length).toBe(1)
 })
 
 test('#3017: an untracked scratch copy of a rendering mod file is judged as #2991 left it: written, held; taken away, run', withKit, async ($, on) => {

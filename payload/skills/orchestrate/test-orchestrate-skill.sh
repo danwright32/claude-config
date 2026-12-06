@@ -130,10 +130,15 @@ check "#3173 agent rules keep a refusal that names no such route final" "$(has "
 check "#3173 agent rules say the run under the wrapper is a call of its own, after only a cd" "$(has "$RULES" 'in a call of its own, with the path it names as the first word of that command and nothing before it but a cd')"
 check "#3173 agent rules say nothing follows the wrapped command in that call" "$(has "$RULES" 'nothing after that command but its output sent to a file (no pipe, no second command, no second line)')"
 check "#3173 agent rules say a filter or a second step goes inside the wrapped command" "$(has "$RULES" 'A filter or a second step goes inside the wrapped command')"
-# On 2026-11-16 two builders decided area check holds on commands their briefs did not cover, and
-# the auto mode safety check refused what followed, so the exception for a resent hold is bounded.
-check "#3028 only a hold the brief lets the agent decide is resent" "$(has "$RULES" 'a hold your brief lets you decide')"
+# A call is resent only after a hold the agent may decide; any other hold is reported like a refusal.
+check "#3028 only a hold that is the agent's to decide is resent" "$(has "$RULES" 'A hold that is yours to decide, you decide')"
 check "#3028 a hold the brief does not cover is reported, not decided" "$(has "$RULES" 'is not yours to decide: stop and report it like any other refusal')"
+# An agent that reads a hold as a refusal hands back with its work unfinished, and the area check can
+# hold a resent command again under a new id, so the rules say whose a hold is and that both are its own.
+check "#4339 agent rules say a hold is not a refusal" "$(has "$RULES" 'The first is a hold, which is not a refusal')"
+check "#4339 agent rules make an area check hold on a command the agent's own to answer" "$(has "$RULES" 'An area check hold, on an edit or a command, is yours to answer')"
+check "#4339 agent rules answer a second hold of the resent call the same way" "$(has "$RULES" 'answer a new hold on the resent call, under a new id, the same way')"
+check "#4339 agent rules hand back a hold that should be restructured, naming it" "$(has "$RULES" 'hand back naming the hold')"
 
 # claude-config#3390: measured on 2026-11-21, of 1,102 builder runs that made a commit, 11 loaded
 # the skill the test first rule named, while 509 wrote a test, ran it and saw it fail before the

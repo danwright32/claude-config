@@ -2,7 +2,9 @@ import { mock } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { APPEND_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
+import { FIND_SCRIPT } from '../hooks/programs.ts'
 import { ASKS, PATH_HANDED } from '../hooks/unseen.ts'
 import { TWO } from './fixtures.ts'
 
@@ -101,6 +103,8 @@ export const OLD_RELEASE = '2.1.328'
 export const HANDED = 'exactly this input: '
 
 export type Run = { exitCode: number; stdout: string; stderr: string }
+/** The bytes the engine keeps of what one process prints; a longer print comes back cut and marked. */
+export const ENGINE_KEEPS = 4_194_304
 /** `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. */
 export type Init = { dir?: string; home?: string }
 type Sent = { questions?: { question: string; header: string; options: { label: string; description: string }[] }[]; metadata?: unknown }
@@ -116,7 +120,7 @@ export type Ahead = {
   storeGet?: (e: StoreAsk) => unknown
   storeSet?: (e: StoreAsk) => unknown
   storeDelete?: (e: StoreAsk) => unknown
-  run?: (argv: string[]) => unknown
+  run?: (argv: string[], cwd?: string) => unknown
 }
 
 export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) => {
@@ -125,6 +129,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const logs: string[] = []
   const debug: string[] = []
   const appended: Record<string, string> = {}
+  // Every page the mod wrote, by its path.
+  const pages: Record<string, string> = {}
   const ran: string[][] = []
   const asked: Sent[] = []
   const tools: { name: string; description: string; inputSchema: unknown; isDeferred: unknown }[] = []
@@ -160,10 +166,21 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     // One read of the mod's state answered late: the nth read of `key` from now (1 is the next) gets
     // what the state held when it was asked, and gets it only once `until` resolves.
     stateLate?: { key: string; nth: number; until: Promise<void> }
+    // The next write of the mod's state at `key` kept as `change` makes it, as a store written by an
+    // earlier build of the mod would hold it.
+    stateWritten?: { key: string; change: (value: unknown) => unknown }
+    // The keys of the mod's state whose writes made at a version are refused, as by a store that
+    // will not take the write: nothing is kept, and the write answers that it was not set.
+    stateRefused?: string[]
+    // The next write of the mod's state at `key` made at a version loses to another call: `value`
+    // is kept first, so the engine refuses the write as one made at a version since passed.
+    stateRaced?: { key: string; value: unknown }
     // What a hook beneath the mod answers a turn's end with, as another mod's hold would.
     stopBlock?: string
     // The record files failing every read.
     recordsUnread?: boolean
+    // The write of a page that explains an offer failing.
+    pageFails?: boolean
     // The Claude Code this world says it is: left unset, one whose store answers with versions;
     // null, one that cannot say which it is.
     release?: string | null
@@ -203,7 +220,22 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     return { value: { tool: `mcp__bigger-is-better__${x.name}` } } as never
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
-  on('state.set', ($, e, next) => (ctl.stateFails ? ({ deny: 'the state could not be kept' } as never) : next(e)))
+  on('state.set', async ($, e, next) => {
+    if (ctl.stateFails) return { deny: 'the state could not be kept' } as never
+    const versioned = (e as { ifVersion?: number }).ifVersion
+    if (versioned !== undefined && ctl.stateRefused?.includes(e.key)) return { value: { isSet: false, version: versioned } } as never
+    const raced = ctl.stateRaced
+    if (versioned !== undefined && raced !== undefined && raced.key === e.key) {
+      ctl.stateRaced = undefined
+      const { ifVersion: _atVersion, ...first } = e as typeof e & { ifVersion?: number }
+      await next({ ...first, value: raced.value } as never)
+      return next(e)
+    }
+    const rewrite = ctl.stateWritten
+    if (rewrite === undefined || rewrite.key !== e.key) return next(e)
+    ctl.stateWritten = undefined
+    return next({ ...e, value: rewrite.change(e.value) } as never)
+  })
   on('state.get', async ($, e, next) => {
     if (ctl.stateUnread?.includes(e.key)) return { deny: 'the state could not be read' } as never
     const late = ctl.stateLate
@@ -234,7 +266,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   on('process.run', async ($, e) => {
     const argv = e.argv.map(String)
     const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
-    const first = ahead.run?.(argv)
+    const first = ahead.run?.(argv, e.init?.cwd)
     if (first !== undefined) return first as never
     if (argv[0] === '__modkit') {
       const input = JSON.parse(argv[2] as string) as Record<string, unknown>
@@ -266,8 +298,35 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       }
       return answer(ok(''))
     }
+    // A page that explains an offer, kept whole under its path: a second write replaces the first.
+    if (argv[0] === '/bin/sh' && argv[2] === PAGE_SCRIPT) {
+      const file = argv[5] as string
+      if (!file.startsWith('/') || file !== `${argv[4]}/${file.slice(file.lastIndexOf('/') + 1)}`) throw new Error(`a page written outside the folder the script makes: ${file}`)
+      if (ctl.pageFails) return answer({ exitCode: 1, stdout: '', stderr: 'No space left on device' })
+      pages[file] = e.init?.stdin ?? ''
+      return answer(ok(''))
+    }
+    // A read of one page, answered as the script answers: with the exit the call names where no
+    // page is at that path, with the exit it names for a file of as many bytes as the most it
+    // reads, and otherwise with the page as it stands. A print longer than the engine keeps comes
+    // back cut and marked, as the engine hands it over.
+    if (argv[0] === '/bin/sh' && argv[2] === PAGE_READ_SCRIPT) {
+      if (argv[5] !== String(PAGE_ABSENT)) throw new Error(`a page read that names no exit for a page not there: ${argv.join(' ')}`)
+      const reads = Number(argv[6])
+      if (!/^[1-9][0-9]*$/.test(argv[6] ?? '') || argv[7] !== String(PAGE_OVER)) throw new Error(`a page read that names no most to read, or no exit for a file over it: ${argv.join(' ')}`)
+      if (ctl.recordsUnread) return answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' })
+      const page = pages[argv[4] as string]
+      if (page === undefined) return answer({ exitCode: PAGE_ABSENT, stdout: '', stderr: '' })
+      const bytes = utf8.encode(page).length
+      if (bytes >= reads) return answer({ exitCode: PAGE_OVER, stdout: '', stderr: '' })
+      if (bytes > ENGINE_KEEPS) return { value: { ...ok(page.slice(0, ENGINE_KEEPS)), isStdoutTruncated: true, isStderrTruncated: false } } as never
+      return answer(ok(page))
+    }
     // A read of one record file, answered with what the world has appended to it.
-    if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) return ctl.recordsUnread ? answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' }) : answer(ok(appended[argv[4] as string] ?? ''))
+    if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) {
+      const file = argv[4] as string
+      return ctl.recordsUnread ? answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' }) : answer(ok(appended[file] ?? ''))
+    }
     throw new Error(`unexpected run: ${argv.join(' ')}`)
   })
   const dir = init.dir ?? DIR
@@ -281,7 +340,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, logs, debug, appended, ran, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
+  return { clock, ctl, store, logs, debug, appended, pages, ran, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
@@ -416,6 +475,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     readsLeft?: number
     // Another writer's value, landing once on the key of the next conditional write the store keeps, right after that write.
     over?: { value: unknown }
+    // What the design rounds skill's reader answers for a settled design, by the file's path; a path
+    // not listed holds no file. And every run of that reader, whole. The real reader is proved
+    // against real settled designs by tests/test-bigger-is-better-design-rounds.sh.
+    designs?: Record<string, Run>
+    designRan?: string[][]
     // Where scope modes says Dan is and whether the Mac is asleep, the notes it took for the
     // morning report, and its members failing. Asked only in a test run with the scope stand in.
     place?: 'away'
@@ -446,7 +510,35 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     // The text of the mod's exempt pairings file, where it is not the empty list, and the file failing to be read with these words.
     pairings?: string
     pairingsFails?: string
+    // Folders removed from disk: a program started in one fails to start, as the engine's spawn
+    // does, and the engine answers that each is not there.
+    gone?: string[]
+    // Programs the engine cannot start by name, as a session whose PATH lacks them, and where the
+    // Bash tool's shell finds each program, by its name. A program started by that path is answered
+    // as the one named.
+    notOnPath?: string[]
+    bashFinds?: Record<string, string>
+    // The checkouts whose git status fails, by their root.
+    statusFailsIn?: string[]
+    // A merge command that runs merges the pull request it names; without this one leaves it as it was, as a merge that failed does.
+    mergesLand?: boolean
+    // Folders a merge command removes as it runs, as a merge helper that cleans up its worktree does.
+    goneOnMerge?: string[]
+    // The pull request gh takes a command naming none to be for, by the folder it runs in: the
+    // number of the one whose branch that folder has checked out. A folder not listed has none.
+    prsHere?: Record<string, string>
+    // What gh answers once a merge command has run, where that differs, by what names the pull request.
+    prsOnMerge?: Record<string, Record<string, unknown> | string>
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
+  const isGone = (path: string) => (tctl.gone ?? []).some(g => path === g || path.startsWith(`${g}/`))
+  // The pull request a merge command is for: the one it names, or, naming none, the one of the
+  // branch checked out where the test says the command runs.
+  const merged = (command: string): string | undefined => {
+    const named = /\bgh pr merge ([0-9]+)\b/.exec(command)?.[1]
+    if (named !== undefined || !/\bgh pr merge\b/.test(command)) return named
+    const ran = tctl.pipeline[command] as { words?: string[]; folder?: string }[] | undefined
+    return tctl.prsHere?.[ran?.find(c => c.words?.[0] === 'gh')?.folder ?? '/w/app']
+  }
   // Each path the exempt pairings file was read at, in order.
   const pairingReads: string[] = []
   // Each blocked card the mod asked mod-kit to draw, as it was asked.
@@ -454,7 +546,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   // The tool of each call that got past every hook of the mod, in order.
   const reached: string[] = []
   // `atVersion` counts the store's versioned reads and its writes and deletes sent on a condition.
-  const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0, atVersion: 0 }
+  const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0, atVersion: 0, found: [] as string[], byPath: [] as string[] }
   // What the write reader was asked about a command's program, by that program, and each git status as it was run.
   const reads = { asked: [] as string[], status: [] as string[][] }
   // What the reader answers when asked about one command handed a path: the program no reader
@@ -490,6 +582,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const ok = (stdout: string): Run => ({ exitCode: 0, stdout, stderr: '' })
   const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
 
+  // A checkout is there until a test removes it, and so is the root folder; nothing else is.
+  on('fs.exists', ($, e) => ({ value: !isGone(e.path) && (e.path === '/' || rootOf(e.path) !== undefined) }) as never)
   on('fs.read', ($, e) => {
     if (e.path.endsWith('/pairings.json')) {
       pairingReads.push(e.path)
@@ -568,7 +662,18 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     delete versions[e.key]
     return { value: { isDeleted: true, version: 0 } }
   }
-  const run = (argv: string[]) => {
+  const run = (named: string[], cwd?: string) => {
+    // A hook that throws is skipped, so the run is refused here, which rejects it as a start that failed does.
+    if (cwd !== undefined && isGone(cwd)) return { deny: `ENOENT: no such file or directory, posix_spawn '${named[0]}'` } as never
+    if ((tctl.notOnPath ?? []).includes(named[0] as string)) return { deny: `ENOENT: no such file or directory, posix_spawn '${named[0]}'` } as never
+    if (named[0] === '/bin/sh' && named[2] === FIND_SCRIPT) {
+      counts.found.push(named[5] as string)
+      const at = tctl.bashFinds?.[named[5] as string]
+      return answer(at === undefined ? { exitCode: 1, stdout: '', stderr: '' } : ok(`${at}\n`))
+    }
+    const byPath = Object.entries(tctl.bashFinds ?? {}).find(([, at]) => at === named[0])?.[0]
+    if (byPath !== undefined) counts.byPath.push(named[0] as string)
+    const argv = byPath === undefined ? named : [byPath, ...named.slice(1)]
     if (argv[0] === '__modkit' && !['screen', 'typedAnswer'].includes(argv[1] as string)) {
       const what = argv[1] as string
       const input = JSON.parse(argv[2] as string) as Asked
@@ -629,11 +734,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         reads.status.push(argv)
         if (tctl.statusOutOfTime === true) throw new Error('$.process.run(git) aborted: still running after 10000ms')
         if (tctl.statusFails !== undefined) return answer({ exitCode: 128, stdout: '', stderr: tctl.statusFails })
+        if ((tctl.statusFailsIn ?? []).includes(rootOf(dir) ?? '')) return answer({ exitCode: 128, stdout: '', stderr: 'fatal: index file corrupt' })
         return { value: { ...ok(asZ(t.status)), isStdoutTruncated: tctl.statusCut === true, isStderrTruncated: false } } as never
-      }
-      if (argv.includes('status')) {
-        counts.status += 1
-        return answer(ok(t.status))
       }
       if (argv.includes('get-url')) return t.remote === null ? answer({ exitCode: 2, stdout: '', stderr: "error: No such remote 'origin'" }) : answer(ok(`${t.remote}\n`))
       if (argv[argv.length - 1] === 'remote') return tctl.remotesFail ? answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the config file' }) : answer(ok(t.remote === null ? '' : 'origin\n'))
@@ -664,9 +766,14 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       if (argv[1] === 'auth') return answer(ok(''))
       const json = argv.indexOf('--json')
       const named = argv.slice(3, json).filter((w, i, all) => !w.startsWith('-') && all[i - 1] !== '--repo')[0] ?? ''
-      const pr = tctl.prs[named]
+      const key = named === '' && tctl.prsHere !== undefined ? tctl.prsHere[cwd ?? ''] : named
+      const pr = key === undefined ? undefined : tctl.prs[key]
       if (pr === undefined || typeof pr === 'string') return answer({ exitCode: 1, stdout: '', stderr: pr ?? 'no pull requests found' })
       return answer(ok(JSON.stringify(pr)))
+    }
+    if (argv[0] === '/bin/sh' && argv[2] === HOW_FAR_SCRIPT) {
+      tctl.designRan?.push(argv)
+      return answer(tctl.designs?.[argv[5] as string] ?? { exitCode: 3, stdout: '', stderr: '' })
     }
     return undefined
   }
@@ -674,7 +781,16 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     session: () => tctl.session,
     call: e => {
       reached.push(e.tool)
-      return tctl.denied !== undefined && e.tool !== 'AskUserQuestion' ? { deny: tctl.denied } : undefined
+      if (tctl.denied !== undefined && e.tool !== 'AskUserQuestion') return { deny: tctl.denied }
+      // Where the test says merges land, a merge command that runs merges its pull request, as GitHub
+      // then answers for it, unless it only queues the merge (--auto).
+      const command = e.tool === 'Bash' ? String((e as unknown as { command?: unknown }).command ?? '') : ''
+      const merging = merged(command)
+      const pr = merging === undefined ? undefined : tctl.prs[merging]
+      if (tctl.mergesLand === true && merging !== undefined && pr !== undefined && typeof pr !== 'string' && !/--auto\b/.test(command)) tctl.prs[merging] = { ...pr, state: 'MERGED' }
+      if (merging !== undefined && tctl.goneOnMerge !== undefined) tctl.gone = [...(tctl.gone ?? []), ...tctl.goneOnMerge]
+      if (/\bgh pr merge\b/.test(command) && tctl.prsOnMerge !== undefined) Object.assign(tctl.prs, tctl.prsOnMerge)
+      return undefined
     },
     storeGet,
     storeSet,

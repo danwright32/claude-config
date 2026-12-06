@@ -10,6 +10,7 @@
 import { heldAtWake, type HeldDelivery, type HeldMerge } from './nightheld.ts'
 import { notesAreData, overnightData } from './overnightdata.ts'
 import { distinctQuestions, notAQuestion } from './settled.ts'
+import { etWhen } from './sleep.ts'
 
 /** The BBEdit helper (bbedit is not on PATH); without --front-window it opens in the background. */
 export const BBEDIT = '/Applications/BBEdit.app/Contents/Helpers/bbedit_tool'
@@ -40,7 +41,7 @@ const flat = (x: unknown): string => (typeof x === 'string' ? x.split(/\s+/).fil
  * The proposed issues and lessons in the night's notes, in the order written. A line that is not a
  * note, or a lesson with no text, is counted in `bad` (L215: never dropped as though absent).
  */
-export const proposalsIn = (notes: string): { issues: ProposedIssue[]; lessons: string[]; questions: NightQuestion[]; bad: number } => {
+export const proposalsIn = (notes: string): { issues: ProposedIssue[]; lessons: string[]; questions: NightQuestion[]; skipped: NightQuestion[]; bad: number } => {
   const issues: ProposedIssue[] = []
   const lessons: string[] = []
   const questions: NightQuestion[] = []
@@ -74,13 +75,35 @@ export const proposalsIn = (notes: string): { issues: ProposedIssue[]; lessons: 
       if (!asked.length) bad++
       const where = { by: str(n.by), repo: str(n.repo), issue: typeof n.issue === 'number' && Number.isInteger(n.issue) ? n.issue : null, cwd: str(n.cwd) }
       const options = Array.isArray(n.options) ? n.options.map(flat).filter(Boolean) : []
-      for (const text of asked) questions.push({ ...where, text, ...(options.length ? { options } : {}) })
+      // A skip at bedtime (#4377): when it was skipped, or for a note written before that was kept,
+      // when bedtime began.
+      const skippedAt = whenOf(n.skippedAt)
+      const skipped = n.why === SKIPPED_AT_BEDTIME ? { skipped: { at: skippedAt ?? whenOf(n.at), exact: skippedAt !== null } } : {}
+      for (const text of asked) questions.push({ ...where, text, ...(options.length ? { options } : {}), ...skipped })
     }
   }
   // A note that says itself it asks nothing is never offered as a question, and one question noted
-  // twice (by repository and by folder, say) is offered once (#3018).
-  return { issues, lessons, questions: distinctQuestions(questions.filter(q => !notAQuestion(q))), bad }
+  // twice (by repository and by folder, say) is offered once (#3018). One skipped at bedtime is
+  // held back however else it was noted (#4377).
+  const read = questions.filter(q => !notAQuestion(q))
+  const skipped = distinctQuestions(read.filter(q => q.skipped))
+  return { issues, lessons, questions: withoutQuiet(distinctQuestions(read.filter(q => !q.skipped)), skipped), skipped, bad }
 }
+
+const whenOf = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) ? x : null)
+
+/** The reason the before bed round notes on a question Dan skipped (#4377): the one spelling. */
+export const SKIPPED_AT_BEDTIME = 'you skipped it'
+
+/**
+ * The questions that are none of `quiet` (#4377): a question Dan skipped at the latest bedtime waits
+ * for his next /sleep. Two notes are one question exactly as distinctQuestions reads them.
+ */
+export const withoutQuiet = <Q extends NightQuestion>(qs: readonly Q[], quiet: readonly NightQuestion[]): Q[] =>
+  qs.filter(q => quiet.every(s => distinctQuestions([s, q]).length === 2))
+
+/** A question with no mark of a skip, for one skipped before a later /sleep, which asks it again. */
+export const unskipped = ({ skipped: _, ...q }: NightQuestion): NightQuestion => q
 
 // #1286: what a session offers is its own repository's. Dan, 2026-10-17: "I'm in a Slate session
 // getting asked about Bidspoke's overnight issues when I turn sleep off." Each proposal is keyed by
@@ -104,6 +127,8 @@ export type NightQuestion = {
   options?: string[]
   /** Why whether what it names is still open could not be checked (#3018), said with its offer. */
   unchecked?: string
+  /** Dan skipped it at bedtime (#4377): when, exactly where `exact`, else when bedtime began; null where neither was noted. */
+  skipped?: { at: number | null; exact: boolean }
 }
 
 /** The bracket the end of turn review ends each option's description with: priority, categories, milestone. */
@@ -214,6 +239,22 @@ export const sameRows = (rows: readonly string[]): { text: string; count: number
 export const KEPT_ELSEWHERE =
   "Anything this session kept for Dan's morning outside the night's notes (a scratchpad file of actions refused overnight, a list of things to ask him) is his too: put each item to him now, as a picker of its own, one at a time."
 
+/**
+ * What a woken session writes before anything else (#4384), so Dan sees it at once whatever the
+ * summary and the pickers then take. The line is this mod's, so nothing the night wrote is in it.
+ */
+export const firstLineAsk = (worker: boolean, asks: boolean): string => {
+  const line = worker ? `Sleep mode is off. This session's summary of the night is coming next${asks ? ', then what needs your answer' : ''}.` : 'Sleep mode is off. What this session has for you is coming next.'
+  return `Before you read anything, think it through or call any tool, write Dan this one line as your very first output, word for word: "${line}" Then do the rest below.`
+}
+
+// Where a question is: its repository and issue, or its folder.
+const placeOf = (q: NightQuestion): string => (q.repo ? `${q.repo}${q.issue !== null ? ` #${q.issue}` : ''}: ` : q.cwd ? `${q.cwd}: ` : '')
+
+// When a question was skipped, claiming only what its note recorded (#4377).
+const skippedSaid = (s: NightQuestion['skipped']): string =>
+  s?.at == null ? 'skipped at bedtime' : s.exact ? `skipped at ${etWhen(s.at)}` : `skipped at the bedtime that began at ${etWhen(s.at)}`
+
 /** A proposed issue already filed (#1389): its issue's number where known, and its link where this mod saw it made. */
 export type FiledProposal = { issue: ProposedIssue; number: number | null; url: string | null }
 
@@ -238,6 +279,8 @@ export const morningPrompt = (o: {
   offers?: boolean
   /** The questions this session noted overnight (#1285). */
   questions?: readonly NightQuestion[]
+  /** The questions Dan skipped at the latest bedtime (#4377): named in one line, never asked before his next /sleep. */
+  skipped?: readonly NightQuestion[]
   /** The merges and deploys the night's lists held in this session (#1285). */
   merges?: readonly HeldMerge[]
   /** The repository the proposals offered are for (#1286), named where none was proposed. */
@@ -265,9 +308,18 @@ export const morningPrompt = (o: {
   /** The rows handed over were written before the wake render, so Needs a look may lack the end of the night (#1665). */
   needsUnfinished?: boolean
 }): string => {
-  const out: string[] = [
-    o.lead ?? (o.worker ? `Dan is up: sleep mode is off. ${SUMMARISE}` : 'Dan is up: sleep mode is off. This session was not enrolled overnight, so it has nothing of its own to summarise.'),
-  ]
+  const questions = o.questions ?? []
+  const skipped = o.skipped ?? []
+  const merges = o.merges ?? []
+  const look = o.look ?? []
+  const parked = o.parked ?? []
+  const banned = o.banned ?? []
+  const asksAny = questions.length > 0 || merges.length > 0 || o.unread !== undefined || look.length > 0 || parked.length > 0 || banned.length > 0 || o.needsUnread !== undefined
+  const out: string[] = [o.lead ?? (o.worker ? 'Dan is up: sleep mode is off.' : 'Dan is up: sleep mode is off. This session was not enrolled overnight, so it has nothing of its own to summarise.')]
+  // The first line comes before the summary and the pickers, which can take minutes, so Dan sees
+  // the session is awake (#4384). An earlier night offered later is no wake.
+  if (o.lead === undefined) out.push(firstLineAsk(o.worker, asksAny))
+  if (o.lead === undefined && o.worker) out.push(SUMMARISE)
   // One name for every sleep output, text and page alike (#1287).
   if (o.reportName) out.push(`If you publish a page of the night's results for Dan, title it "${o.reportName}", the name of this session's report.`)
   // What this session held instead of handing it to Dan while he slept (#1284), delivered now.
@@ -280,26 +332,29 @@ export const morningPrompt = (o: {
   // show up in a picker"): what this session must ask or have approved comes first, each a picker,
   // and goes in the one data block at the end with the proposals, since sessions wrote all of it.
   const data: string[] = []
-  const questions = o.questions ?? []
-  const merges = o.merges ?? []
   // Notes that could not be read hide this session's own questions too (L215: never read as none).
   if (o.unread !== undefined)
     out.push(`The night's notes could not be read (${o.unread}), so any question this session noted for Dan is not listed here: put to him, each in its own AskUserQuestion picker, those the night's report lists under Questions for you as asked in this session's folder. ${notesAreData("The report's Questions for you")}`)
   if (questions.length) {
     out.push(
-      'Questions for Dan noted overnight that this session asks, numbered 3.n in the block below: put each to him in its own AskUserQuestion picker, one at a time, with the choices its answer needs, and act on what he picks. Begin each picker\'s question with its number ("3.1 " and on), so his answer is recorded and no later morning puts it to him again. Before asking one, check it is still open: one settled since (its pull request merged, its decision recorded) is put to him as a picker saying how it was settled, so his answer records that too.',
+      'Questions for Dan noted overnight that this session asks, numbered 3.n in the block below: put each to him in its own AskUserQuestion picker, one at a time, offering the choices given with it word for word (the ones the bedtime picker showed), and act on what he picks; one noted with no choices is offered the choices its answer needs, and its picker says none were given. Begin each picker\'s question with its number ("3.1 " and on), so his answer is recorded and no later morning puts it to him again. Sleep mode posts each answer to a question naming its issue on that issue and checks it off there itself: never post it again, and never pass it to another session; one naming no issue is recorded, so no later morning asks it. Before asking one, check it is still open: one settled since (its pull request merged, its decision recorded) is put to him as a picker saying how it was settled, so his answer records that too.',
     )
-    // One whose named issue or pull request could not be checked is asked, saying so (#3018, L11).
-    data.push(...questions.map((q, k) => `3.${k + 1} ${q.repo ? `${q.repo}${q.issue !== null ? ` #${q.issue}` : ''}: ` : q.cwd ? `${q.cwd}: ` : ''}${q.text}${q.unchecked ? ` (${q.unchecked})` : ''}`))
+    // One whose named issue or pull request could not be checked is asked, saying so (#3018, L11),
+    // and each carries the choices its note gave, or says it had none (#4377).
+    data.push(...questions.map((q, k) => `3.${k + 1} ${placeOf(q)}${q.text}${q.unchecked ? ` (${q.unchecked})` : ''}${q.options?.length ? ` (choices: ${q.options.join(' / ')})` : ' (noted with no choices)'}`))
+  }
+  // A question skipped at bedtime waits for the next /sleep (#4377), and is named, never asked.
+  if (skipped.length) {
+    out.push(
+      'Questions Dan skipped at bedtime, numbered 10.n in the block below: do not ask them or put them in a picker. His next /sleep asks them again. Tell him in one line which they are and when he skipped each, so he knows they wait for that /sleep.',
+    )
+    data.push(...skipped.map((q, k) => `10.${k + 1} ${placeOf(q)}${q.text} (${skippedSaid(q.skipped)})`))
   }
   if (merges.length) {
     out.push("What the night's merge and deploy lists held in this session, numbered 4.n in the block below: ask Dan in its own AskUserQuestion picker, one at a time, whether to do each now, and do only what he picks.")
     data.push(...merges.map((m, k) => `4.${k + 1} ${m.label} (${m.why}). The call held: ${m.call}`))
   }
   // What the report says needs Dan (#1665), each row its own picker, from the report script's rows.
-  const look = o.look ?? []
-  const parked = o.parked ?? []
-  const banned = o.banned ?? []
   if (o.needsUnread !== undefined)
     out.push(
       `What the night's report says needs Dan could not be read here (${o.needsUnread.why}), so none of it is listed: put to Dan, each in its own AskUserQuestion picker, every row this session's report lists under ${o.needsUnread.withLook ? 'Needs a look and Parked and failed' : "Parked and failed for this session's own work"}, rows in the same words together in one picker that says how many there are. ${notesAreData("The report's rows")}`,
@@ -321,7 +376,6 @@ export const morningPrompt = (o: {
     out.push('What this session tried overnight that sleep mode refused because Dan bans it while he sleeps, numbered 9.n in the block below: ask Dan in its own AskUserQuestion picker, one at a time, whether to do each now, checking first that it is still needed (a branch may be gone, a pull request closed, a check passed since), and do only what he picks.')
     data.push(...banned.map((b, k) => `9.${k + 1} ${b.label}. The call refused: ${b.call}`))
   }
-  const asksAny = questions.length > 0 || merges.length > 0 || o.unread !== undefined || look.length > 0 || parked.length > 0 || banned.length > 0 || o.needsUnread !== undefined
   const KEEP =
     'Everything from the night that Dan has to answer, decide or approve is put to him as a picker, never left only in the report. A picker that comes back unanswered (dismissed, closed by itself or refused) is not dropped: keep that item and put it to him again the next time he writes in this session.'
   const asked = [
@@ -337,6 +391,7 @@ export const morningPrompt = (o: {
   const declined = o.offers === false ? [] : (o.declined ?? [])
   const FILED_SAID = 'told to Dan as already filed (the proposed issues already filed, 5.n), never offered or filed again'
   const DECLINED_SAID = 'told to Dan as declined before (6.n), offered or filed only if he asks for it now'
+  const SKIPPED_SAID = 'told to Dan in one line as skipped at bedtime (10.n), never asked or put in a picker'
   const finish = (offered: boolean) => {
     if (asksAny || offered) out.push(KEEP)
     if (data.length)
@@ -348,11 +403,12 @@ export const morningPrompt = (o: {
             look.length ? "what the night's report says needs a look (7.n)" : '',
             parked.length ? 'what it parked or failed (8.n)' : '',
             banned.length ? 'the actions sleep mode refused in this session as banned while Dan slept (9.n)' : '',
+            skipped.length ? 'the questions Dan skipped at bedtime (10.n)' : '',
             offered ? "the night's proposed issues (1.n) and lessons (2.n)" : '',
             filed.length ? 'the proposed issues already filed (5.n)' : '',
             declined.length ? 'the proposed issues Dan declined before (6.n)' : '',
           ].filter(Boolean).join(', '),
-          offer: [asksAny ? ASKS : '', offered ? PICKERS : '', filed.length ? FILED_SAID : '', declined.length ? DECLINED_SAID : ''].filter(Boolean).join('; and '),
+          offer: [asksAny ? ASKS : '', offered ? PICKERS : '', filed.length ? FILED_SAID : '', declined.length ? DECLINED_SAID : '', skipped.length ? SKIPPED_SAID : ''].filter(Boolean).join('; and '),
           lines: data,
         }),
       )

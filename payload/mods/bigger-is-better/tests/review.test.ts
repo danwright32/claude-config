@@ -159,7 +159,7 @@ test('a pairing with fewer picks than the test bar prints as not yet measured, a
   expect(out).toContain('  upkeep, config and tooling: not yet measured (2 picks, under the test bar of 5).')
   expect(out).toContain('  bug fix, background job: not yet measured (1 pick, under the test bar of 5). Refused a claim of no bigger version: 1.')
   expect(out.filter(l => l.includes('To have Dan asked whether to exempt it'))).toEqual([
-    '  new feature, customer screen has 5 picks, at or over the test bar. To have Dan asked whether to exempt it: mcp__bigger-is-better__pairing {"kindOfWork":"new feature","whatItIsFor":"customer screen","asking":"exempt"}',
+    '  new feature, customer screen has 5 picks, at or over the test bar. To have Dan asked whether to exempt it: load mcp__bigger-is-better__pairing with ToolSearch, then call it with {"kindOfWork":"new feature","whatItIsFor":"customer screen","asking":"exempt"}',
   ])
 })
 
@@ -179,6 +179,18 @@ test('a release, its answer afterwards and a seeded pass are left out of the pic
     ['bug fix', 'background job', 0, 0, 1],
   ])
   expect(printed({ ...RECORDS, decisions: read(more) })).toContain('  Left out of the picks: 2 releases, 1 seeded pass.')
+})
+
+test('a release and a dispatched agent claim under it are one release, and an urgent patch handed to an agent is one patch', () => {
+  const agent = 'branch:/w/app#worktree-agent-a1'
+  const more = [
+    ...DECISIONS,
+    rec('released', NOW - 2 * DAY + 2 * MIN, 's6', { offer: 'oR1', absent: 'away', read: 'scope-modes', ...B, subject: agent, lasting: false, issue: 17, agent: 'a1' }),
+    rec('exempt', NOW - 2 * DAY + MIN, 's8', { reason: 'urgent patch', why: 'Sign in fails for every agent.', kindOfWork: 'bug fix', subject: agent, lasting: false, owed: 'q4', issue: 18, agent: 'a1' }),
+  ]
+  const out = printed({ ...RECORDS, decisions: read(more) })
+  expect(out).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet).')
+  expect(out).toContain('  By reason: small mechanical edit 2, notes or docs only 1, urgent patch 1.')
 })
 
 test('a seeded pass nothing has written prints as not measured, never as zero', () => {
@@ -220,7 +232,7 @@ test('each exempt pairing prints with the day Dan decided, its issue, the jobs i
   const decisions = [...DECISIONS, paired(Date.UTC(2026, 11, 8, 15), B), paired(NOW - 3 * DAY, B), paired(NOW - DAY, B), paired(NOW - DAY, C)]
   const out = printed({ ...RECORDS, decisions: read(decisions) }, { pairings: [{ kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', decided: '2026-12-10', issue: 4300 }] })
   expect(out).toContain(
-    '  upkeep, config and tooling, decided 2026-12-10 (issue #4300): 2 jobs let through. To have Dan asked whether to switch it back: mcp__bigger-is-better__pairing {"kindOfWork":"upkeep","whatItIsFor":"config and tooling","asking":"switch back"}',
+    '  upkeep, config and tooling, decided 2026-12-10 (issue #4300): 2 jobs let through. To have Dan asked whether to switch it back: load mcp__bigger-is-better__pairing with ToolSearch, then call it with {"kindOfWork":"upkeep","whatItIsFor":"config and tooling","asking":"switch back"}',
   )
   expect(out).toContain('  2 jobs went through under an exemption that is no longer in the file.')
   expect(out).not.toContain('  None is exempt.')
