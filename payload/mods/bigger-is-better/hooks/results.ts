@@ -969,18 +969,18 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
   const reading = await step($, `read what it keeps for offer ${offer}`, 'nothing was recorded', async () => {
     const was = await resultAt($, offer)
     const job = await jobFor($, offer, main, placedKey, was.result?.main === main ? was.result : undefined)
-    const stored = job === undefined ? undefined : await twoVersions($, offer)
-    return { was, job, stored }
+    if (job === undefined) return { was, job, stored: undefined, found: await foundFor($, offer, main) }
+    return { was, job, stored: await twoVersions($, offer), found: undefined }
   })
   if ('said' in reading) return unkept(reading, AGAIN)
-  const { was, job, stored } = reading.value
+  const { was, job, stored, found: nothing } = reading.value
   if (job === undefined)
     return refused(
       $,
       'result',
       'no-bigger-job',
-      `No job in ${base(main)} is built under Dan's pick of the bigger version of offer ${offer}. A result is recorded for a job claimed under his pick of a bigger version, with the path of a file in that job's repository. Nothing was recorded.`,
-      { offer },
+      `No job in ${base(main)} is built under Dan's pick of the bigger version of offer ${offer}. What the guard found: ${nothing?.said ?? ''} A result is recorded for a job claimed under his pick of a bigger version, with the path of a file in that job's repository. Nothing was recorded.`,
+      { offer, ...nothing?.facts },
     )
   const prior = was.result?.main === main ? was.result : undefined
   const promised = stored?.offer.bigger.promises ?? prior?.promised
@@ -1083,6 +1083,8 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
   )
   const where = `Recorded for ${job.shown} (offer ${offer})`
   const also = left === undefined ? '' : ` ${left}`
+  // The merge hold reads the passes that stand, and this job's subject holds another's now, or none.
+  const unheldSaid = `${job.shown} is no longer built under this offer, so the guard holds no merge`
   if (asked !== undefined) {
     await logged(
       $,
@@ -1093,10 +1095,13 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
       `the question stands in the guard's store and is missing from ${DECISIONS}`,
     )
     const found = kept.verdict === 'short' ? 'it came in short of what was promised' : 'the guard cannot compare what was measured with what was promised'
-    const then = shipped ? 'It has shipped, so he decides what happens to it.' : 'The guard holds its merge until he answers.'
+    const then = shipped ? 'It has shipped, so he decides what happens to it.' : job.unheld ? `${unheldSaid} for his answer.` : 'The guard holds its merge until he answers.'
     return { result: `${where}: ${found}, and Dan was shown a line. ${then}${also} ${askSaid(asked)}` }
   }
-  if (unasked !== undefined) return { result: `${where}, and Dan was shown a line. ${unasked} ${shipped ? 'It is asked at a later session start.' : 'The guard holds its merge until he has answered, and words the question again at that merge.'} Tell Dan so in one line.${also}` }
+  if (unasked !== undefined) {
+    const then = shipped ? 'It is asked at a later session start.' : job.unheld ? `${unheldSaid} for his answer. It is asked at a later session start.` : 'The guard holds its merge until he has answered, and words the question again at that merge.'
+    return { result: `${where}, and Dan was shown a line. ${unasked} ${then} Tell Dan so in one line.${also}` }
+  }
   if (label === 'after-ship')
     return {
       result: `${where}: it can only be measured after it ships, and Dan was shown a line. The guard does not hold its merge for a result. It is listed at each session start in ${base(main)} from ${dayOf(dueFrom(kept.date ?? ''))} until a result is recorded with ${RESULT_TOOL}.${also}`,

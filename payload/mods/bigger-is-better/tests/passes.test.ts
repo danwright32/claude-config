@@ -281,6 +281,7 @@ test('R13: a claim the store does not keep is refused in a line of its own, ever
 test('R13: a cover the store stops keeping part way takes back the pass it had written, so no issue is covered', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1')
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writesLeft = 1
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
   expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store could not be written)`)
@@ -296,6 +297,7 @@ test('R13: a cover that fails part way puts back the pass an issue had before it
   const before = JSON.parse(JSON.stringify(passesKept(w)))
   await answered($, w, 'o2')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writeFailsAt = 3
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
   expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[`issue:${APP}#12`, 'o1']])
@@ -313,6 +315,7 @@ test('R13: a cover that fails part way leaves the ended pass an issue had as it 
   w.store[key] = { ...kept, ended: { at: '2026-12-01T10:00:00.000Z', why: 'merged', pr: 5 } }
   const before = JSON.parse(JSON.stringify(passesKept(w)))
   await answered($, w, 'o2')
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writeFailsAt = 3
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
   expect(r.deny).toContain('so no issue was covered and issue #12 keeps the pass it had before')
@@ -324,6 +327,7 @@ test('R13: when a pass a failed cover wrote cannot be taken back, the failure li
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writeFailsAt = 2
   w.tctl.deleteFails = true
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
@@ -357,6 +361,7 @@ test('R13: when the pass an issue had before a failed cover cannot be put back e
   expect((await tool($, COVER, { offer: 'o1', issues: [12], path: FILE })).deny).toBeUndefined()
   await answered($, w, 'o2')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writesLeft = 2
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
   expect(r.deny).toContain('so issue #12 may still stand under offer o2, since the pass it had before could not be put back, and no other issue was covered')
@@ -373,7 +378,8 @@ test('R13: a pass a cover wrote and could not read back is taken back when the c
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
-  // The fourth read is the one that reads issue #14's write back.
+  // The fourth read of a pass is the one that reads issue #14's write back.
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readFailsAt = 4
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
   expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store could not be read), so no issue was covered;`)
@@ -389,6 +395,7 @@ test('R13: a failed cover puts back the pass an issue had before a write it coul
   const before = JSON.parse(JSON.stringify(passesKept(w)))
   await answered($, w, 'o2')
   await w.clock.advance(5000)
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readFailsAt = 2
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13], path: FILE })
   expect(r.deny).toContain('so no issue was covered and issue #12 keeps the pass it had before')
@@ -400,6 +407,7 @@ test('R13: when a pass a cover could not read back cannot be taken back either, 
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readFailsAt = 4
   w.tctl.deleteFails = true
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14, 15], path: FILE })
@@ -412,7 +420,8 @@ test('R13: when the store cannot say whether a pass a failed cover wrote was kep
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
-  // Three reads are answered: the fourth, which reads issue #14's write back, and every one after it are refused.
+  // Three reads of a pass are answered: the fourth, which reads issue #14's write back, and every one after it are refused.
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readsLeft = 3
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14, 15], path: FILE })
   expect(standing(w, 'o1')).toEqual([14])
@@ -426,6 +435,7 @@ test('a failed cover leaves alone a pass another writer put where its own write 
   const w = await app($, on)
   await answered($, w, 'o1')
   const theirs = { ...PASS, subject: `issue:${APP}#13`, offer: 'o9', session: 's7', at: '2026-12-02T16:00:00.000Z' }
+  w.tctl.faultsOn = 'pass:'
   w.tctl.over = { value: theirs }
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
   expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store did not keep it), so no issue was covered;`)
@@ -434,6 +444,7 @@ test('a failed cover leaves alone a pass another writer put where its own write 
 
 test('after a cover fails, every issue that still has a pass under its offer is named in the failure line, however the store failed', KIT, async ($, on) => {
   const w = await app($, on)
+  w.tctl.faultsOn = 'pass:'
   let n = 0
   for (const breakIt of [
     () => void (w.tctl.writeFailsAt = 2),
@@ -742,6 +753,20 @@ test('a claim whose pass the store does not keep leaves no job under its offer',
   expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store did not keep it)`)
   expect(jobsKept(w)).toEqual([])
   expect(passesKept(w)).toEqual([])
+})
+
+test('a claim whose job the store does not keep under its offer is refused, and no pass is written for it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.faultsOn = 'claimed:'
+  w.tctl.writesLeft = 0
+  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store could not be written)`)
+  expect(passesKept(w)).toEqual([])
+  expect(jobsKept(w)).toEqual([])
+  w.tctl.writesLeft = undefined
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect(jobsKept(w)).toMatchObject([{ offer: 'o1', jobs: [{ subject: BRANCH_SUBJECT }] }])
 })
 
 test('a claim that fails over a job of the same offer puts that job back as it was', KIT, async ($, on) => {
