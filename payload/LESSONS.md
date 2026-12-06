@@ -9135,6 +9135,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L890. A job reading a capped batch in a fixed order each run must move past items it cannot settle, or they fill every batch and starve the rest.**
+  (bidspoke#4544, 2026-12-06)
+  NO CHECK: starvation shows only once stuck items reach the cap, which no static scan can see; it needs a test planting more stuck items than the cap
 - **L881. Code is proven only on the kind of machine it was verified on, so before moving a suite
   or a build to a different runner, run it there several times first, because the old machine's
   speed, memory and tool versions were hiding faults.**
