@@ -594,7 +594,7 @@ lists the security default in it. Set `SYNC_MANAGED_SETTINGS` to check another p
 
 ## Automatic sync
 
-`install-autosync` sets up three launchd agents (and retires older ones), and installs
+`install-autosync` sets up four launchd agents (and retires older ones), and installs
 the `claudesync` shell alias:
 
 - **`com.claudesync.watch`** — an fswatch process that runs a two-way `sync` on
@@ -612,6 +612,10 @@ the `claudesync` shell alias:
 - **`com.claudesync.leftovers`**, once a day, runs `claude-sync remove-leftovers`: the two keep
   rules Dan set on 2026-11-18 (claude-config#3235), described under "Removing old leftovers by
   itself" below.
+- **`com.claudesync.nightly-suite`**, at 3:30 each morning, runs `claude-sync nightly-suite`: every
+  installed hook suite, since a receive runs only the suites what landed touches (claude-config#4432),
+  described under "A receive runs the suites what landed touches, and every suite runs each night"
+  below.
 
 ### Removing old leftovers by itself (#3235)
 
@@ -1599,14 +1603,18 @@ starting while it works is not refused. Holding the lock for it would starve the
 whose only purpose is keeping this Mac current, with the very step that checks this Mac is current.
 
 It runs only when a hook actually arrived, because the suite is minutes of work and the watch daemon
-pulls constantly: a pull carrying a rule file has installed nothing this runner checks. Set
+pulls constantly: a pull carrying a rule file has installed nothing this runner checks. Of the suites,
+it runs only those what landed touches (#4432, "A receive runs the suites what landed touches"
+below). Set
 `SYNC_NO_HOOK_TESTS=1` to skip it outright, and `SYNC_HOOK_TESTS_TIMEOUT` (default `1800` seconds)
 bounds how long the pull will wait before stopping it and saying nothing was verified. The runner is
 told `SYNC_NO_HOOK_TESTS=1` in its own environment, because the test suite runs pulls of its own and
 a pull that runs the suite would otherwise recurse without end.
 
-The pull's run is a whole run, so it queues for this Mac's one full suite slot like any other
-(#2012), and it is told how long it may queue: `SYNC_HOOK_TESTS_SLOT_WAIT`, by default half of
+When the pull runs every suite ("A receive runs the suites what landed touches", below, says when
+it runs only some), the run
+queues for this Mac's one full suite slot like any other (#2012), and it is told how long it may
+queue: `SYNC_HOOK_TESTS_SLOT_WAIT`, by default half of
 `SYNC_HOOK_TESTS_TIMEOUT`, and never as long as the deadline itself (#2758). A run still queued at
 that bound runs nothing, and the pull says so in those words, naming the run that held the slot,
 rather than reporting a suite "still running". It is recorded in `.hook-tests` as `slotwait`,
@@ -1638,6 +1646,49 @@ stopped at its deadline then keeps only the runner's own lines (`run-all-tests..
 never its whole tail: each lane killed there makes bash print a notice quoting the whole lane,
 about 25 lines of the runner's source, and on 2026-12-04 two of them were all 50 lines the record
 kept. `tests/test-receive-suite-results.sh` holds both, and the deadline starting at the slot.
+
+### A receive runs the suites what landed touches, and every suite runs each night (#4432)
+
+On the personal MacBook the whole suite outran `SYNC_HOOK_TESTS_TIMEOUT` on every receive from
+2026-11-09 to 2026-12-04 but one, so config received there went live unverified. So a receive runs
+only the installed suites the files it wrote touch, and the launch agent `com.claudesync.nightly-suite`
+runs every suite once a night. Dan picked this on #4432.
+
+Which suites, by the merge helper's own rule, which both read from `hooks/lib/touched-suites.sh`: a
+suite whose own file landed, and a suite that names a file that landed by the shortest end of its
+path no other file of the payload has (`lib/b-code.sh` naming `hooks/lib/b-code.sh`). What landed is
+the apply's own log, the files written into `~/.claude` whatever git says; its labeled entries are
+not payload files, so the hooks section of `settings.json` is read as `settings.hooks.json` and the
+rest (agent types, shared and status line settings, rtk's config) are left out, since each is written
+here from payload files that are in the log themselves when they change. On top of those, every suite
+the record says the last run did not pass (failed, could not run, or did not finish before a stop)
+runs again, so a run of a few suites never hides a failure the last run found, and a stopped run is
+finished by the next receive, which runs what it left.
+
+Every suite runs instead when the pick cannot be trusted: a file no suite can name alone or one the
+config's own list does not hold, the config's list or the runner's list of suites unreadable, a last
+run that did not pass and kept no list of its suites, or more than half the suites chosen.
+`claude-sync recheck` and the nightly run always run every suite. When nothing a suite names landed,
+no suite runs, the closing line says so, and `.hook-tests` is left as it was.
+
+A run of some suites runs part 1 of a deal the runner itself made (`HOOK_TESTS_DEALT`), does not take
+this Mac's full suite slot, and keeps its results beside its own output rather than in
+`.hook-tests-suites/`, which is safe only for a run holding the slot. Its record carries
+`scope=some`, `chosen=` and `of=` on its first line, a run of every suite carries `scope=all` and
+`scope_why=`, and the closing line and `claude-sync status` say which suites ran and why.
+`tests/test-receive-touched-suites.sh` holds the receive's side and `hooks/test-touched-suites.sh`
+the rule itself.
+
+The nightly run is `recheck` with its own limit, `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds,
+three hours), recorded in `.hook-tests` as any run is. Its own outcome is
+`~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere. A failed run, or one that
+could not finish in its limit, posts a desktop notification (never Slack), and `claude-sync stuck`
+says a failed, unfinished or missed run (none reached a verdict in two days) once per session through
+the per prompt sync notice. `claude-sync status` has a "nightly full suite run" line.
+
+- Run every suite now: `claude-sync nightly-suite`
+- Install it on a Mac: `claude-sync install-autosync`, run once on each Mac, since a launch agent is
+  a copy. Until it is installed, `claude-sync stuck` says so in every session on that Mac.
 
 ### A suite that could not finish is run again once the Mac is quiet (#3195)
 
@@ -1900,7 +1951,10 @@ A phrase quoted as a word, inside backticks or double quotes closed on the same 
 at most, is a mention and is not judged (#2133). A phrase in Title Case run straight on from another
 capitalised word, outside a markdown heading, ends a proper name (a calendar event type, say) and is
 not judged either (#3019). `deferral-edit-check.sh` says the same thing at the
-moment the text is written.
+moment the text is written, except about a file nothing will ever push (#3987): one that sits in
+no git repository and outside the installed config the sync sends from (a top level file of
+`~/.claude`, or anything under a tree in `lib/synced-trees.sh`). A memory note or a draft in a
+plain folder is such a file. When it cannot tell, it speaks.
 
 </td><td>
 
@@ -2843,6 +2897,42 @@ know and asks for again; and a change that deserved an announcement that nobody 
 reading in before the helper runs, `hooks/test-announce-answer-note.sh` the note, and
 `skills/milestone/test-create-milestone.sh` the helper.
 
+A merge a program runs meets the same gates (claude-config#4485). The gates are hooks on a Bash
+command, so a `gh pr merge` inside a Makefile, a Python file, a package script or a Monitor's
+command was a merge none of them was handed (#4360, #4327). That gh is found at `hooks/bin/gh`,
+the guard first on a session's PATH, which now hands any call that merges a pull request (`gh pr
+merge`, or `gh api` to a merge endpoint or mutation) to every merge gate the hooks block registers,
+written as the command a session would have typed, and runs it only when each allows it. A refusal
+prints the gate's own message on stderr and exits 1. The words that say what a typed merge is
+about (the lessons review's `PR_REVIEW_READ`, `GIT_DIR`, `GIT_WORK_TREE`, `GH_REPO`, `GH_HOST`) are
+taken from the call's environment, which is where a typed assignment puts them. An override word
+(`ALLOW_*`, `SKIP_*`, such as `ALLOW_RED_MERGE=1`) is not: the guard hands the gates the merge with
+none, takes those words out of the environment each gate runs in, and its refusal names the ones it
+left out. The environment is where a program puts such a word, and the guard cannot tell that from
+one a session typed. So an override counts only where a hook reads it on a typed command, and a
+typed `ALLOW_RED_MERGE=1 gh pr merge` passes its hooks, which read the override, and is then
+refused by the guard, which is handed none: every typed gh reaches the guard after its hooks, so an
+override no longer clears a merge that goes through the gh on PATH. The gates are listed and asked
+by `lib/merge-gates.sh`, the one
+place the rule for which hooks are merge gates is written: every suite that lists them takes the
+list from it, and `test-gh-merge-gates.sh` fails on a second copy of the rule. A guard that cannot
+ask (the library gone, no gate listed) refuses the merge. A gate that ran out of its own read
+budget decided nothing, so it is asked again, 4 asks in all and 30 seconds apart
+(`MG_GATE_TIMEOUT_TRIES`, `MG_GATE_TIMEOUT_RETRY_SECONDS`, settings and not measurements), as the
+merge helper asks it again (#2558). A typed merge is therefore judged twice, by the
+hooks and then by the guard, and `merge-when-ready.sh`'s own merge is judged again by the guard
+after the helper asked the same gates. What the guard cannot see is a gh run by its full path,
+the merge API called with curl inside a program, and a session with no guard on its PATH. Those
+are refused only where GitHub refuses them: `tools/main-requires-ci.sh` creates, reads back and
+turns off the ruleset that makes main require the `suite` check, and applying it is Dan's call,
+because with nobody on its bypass list it also refuses the commits `claude-sync` pushes straight
+to main. Once that rule is applied, `ALLOW_RED_MERGE=1` alone no longer merges a red pull request:
+the override is read by `block-red-merge.sh` on this Mac, and GitHub then refuses the merge itself,
+whatever sent it. What merges a red pull request then is a repository administrator going past the
+rule on GitHub. Applied with `--bypass admin`, the rule lets that role past it, for example with
+the bypass box beside the merge button on the pull request's page. That was not measured, because
+the rule has not been applied.
+
 Every merge gate judges a merge however it is made (claude-config#1181): `gh pr merge`, a repo's own
 merge tool, the GitHub API's merge endpoint (`gh api -X PUT repos/<owner>/<name>/pulls/<n>/merge`,
 any method but GET, any spelling), and a GraphQL mutation that merges a pull request
@@ -3047,6 +3137,49 @@ refuses a command naming one of its records while the filter is missing.
 `test-merge-script-route.sh` holds the cases, with a row for every merge gate the hooks block
 registers.
 
+The merge gates of one tool call read its script files once between them
+(claude-config#4337). Each gate is a process of its own, and each used to walk every command of
+every script the call runs. Now the first gate to ask claims the reading, walks, and leaves its
+answer as a record in `~/.claude/state/merge-readings`; the gates beside it wait for that record
+for as long as the claiming process lives and holds its claim, and until the waiting gate has
+itself run 20 seconds, which a row of the suite holds ten seconds under the shortest time a merge
+gate is registered with, and take it. The wait is counted on the waiting gate's own clock, as its
+time for reading GitHub is: it stands in for that gate's own walk of the same files, which is
+counted there too and takes at least as long. A gate whose wait ends with no record walks for
+itself, so no gate ever passes a command for the want of one. The folder
+is made for its owner alone (0700), and one that is a link, another user's, or open to anybody else
+is not used: every gate then reads alone, as before. A record is filed under a SHA-256 of the tool
+call's id, the reader's library folder and every program in it, the session's folder, the command,
+what the reader cut from the script files, and the bytes of each of those files, so a changed
+script, a changed reader, another folder and another tool call each get no record. It is bound to
+the one tool call because a walk also asks git about the checkout, which no hash of files covers: a
+record is never an answer for a later call, and one older than 120 seconds is not read. A record
+that is cut short, altered, a link, or filed under another key is no record. Each is written whole
+under another name and moved into place, and each write takes away what is older than ten minutes
+and all but the newest 256. A payload that names no tool call shares nothing.
+A gate takes only a record it can prove a gate wrote. Each record ends in an HMAC-SHA256 of
+itself, worked out with a 32 byte key kept beside the folder, in
+`~/.claude/state/merge-readings.key`, which `lib/judgement-cache.py`'s `signing_key` makes once for
+its owner alone (0600) and never replaces. A record that ends in anything else is no record, and
+with no usable key (missing, a link, open to anybody else, the wrong length, or the code that reads
+it gone) no record is taken or kept, so every gate reads alone. `lessons-merge-gate.sh`, which
+already refuses a session's writes to the record of Dan's lesson answers, refuses this folder and
+its key the same way: an Edit, Write, MultiEdit or NotebookEdit that lands in the folder or on the
+key, followed on disk through `..`, another case and links, and a Bash command that names either,
+a read as much as a write. That guard is a tripwire on what a call names and no sandbox: a path a
+script builds as it runs is not named, the Read tool passes through no hook, and a process outside
+Claude Code running as the same user reads the key freely. What the key changes is that planting a
+reading now takes reading the key first, where it took one write into the folder. A claim file is
+not signed, and one put there by hand can only make gates wait before they read for themselves.
+`lib/merge-reading-share.py` keeps the records and `test-merge-reading-share.sh` holds the cases.
+Measured on 2026-12-05, on one command that runs `test-scanners-before-push.sh` (3,084 lines) through
+the merge gates started together, five samples each with a load average between 9 and 21: a median
+of 76.3 processor seconds before and 13.8 after, and the last gate answering after 6.4 to 7.6
+seconds where the first used to answer after 11.2 to 12.6. Signing the records cost nothing that
+showed: measured on 2026-12-05 on the same command, five samples each of unsigned and signed
+records with a load average between 13 and 49, the medians were 13.99 and 13.98 processor seconds.
+The push gates read their scripts apart from this and are not changed.
+
 A push that lands another branch on the default branch is read as well (claude-config#3772): `git
 push origin HEAD:main` from a branch puts its commits on main as merging its pull request would,
 and names no merge. The same filter sends a payload naming a push on to the reader
@@ -3242,9 +3375,12 @@ sections are no entry's change and are never asked about. The refusal names one 
 question must hold: a line saying how many entries are added, changed, removed and moved, with
 their numbers, then each added or changed entry's rule and SHORT line word for word, whenever the
 question those lines make reaches him as written (claude-config#3583). Whether it does is the
-shared picker check's answer (`lib/picker-check.mjs`, mod-kit's own row count and limits, asked
-with a closing line of the session's own counted in), and no row of the dialog is counted in the
-gate. The count and summary question (the count line and a line starting "The change: " in the
+shared picker check's answer (`lib/picker-check.mjs`, mod-kit's own row count and limits, asked of
+those lines by themselves, claude-config#3959), and no row of the dialog is counted in the gate.
+The same check says whether a closing line of the session's own fits beside them: where it does the
+refusal says how many rows the session may add, and where the lines fill the question (six plain
+added entries take all 20 rows) it says to add none, so the lines and the two answers are the whole
+question. The count and summary question (the count line and a line starting "The change: " in the
 session's words) is asked only for a sweep whose full question is past the dialog's size, a sweep
 being what #3343 counted as one: more than 15 rows of 72 characters of count line, rules and SHORT
 lines. A question past the dialog's size for fewer lines than that, one entry in letters two
@@ -4385,11 +4521,14 @@ Three files close that, and none of them stops a process: stopping stays with wh
 by the process id traced to it (L1011).
 
 - `hooks/bash-shell-mark.sh` (SessionStart) writes one line into the session's env file, which
-  Claude Code sources before every Bash command. The line makes an empty file named for the shell's
+  Claude Code sources before every Bash command. The line makes a file named for the shell's
   process id in the session's own marker folder, under `TMPDIR` (which macOS empties of what nobody
-  has touched for about three and a half days, so nothing sweeps it). It is one builtin
+  has touched for about three and a half days, so nothing sweeps it), holding the string the shell
+  was started with, which ends in the command it was started to run. It is one builtin and one
   redirection: no process is started, nothing is printed, and with the folder gone it fails in
-  silence and the command still runs (measured in bash 3.2.57 and zsh 5.9 on 2026-11-25).
+  silence and the command still runs (the suite runs the line in bash and in zsh). The folder is
+  readable by this user alone, and one that was already there is closed to others when the session
+  starts, since a marker holds a command.
 - `hooks/lib/agent-leftovers.py` reads the process table and that record.
 - `hooks/agent-leftovers-gate.sh` (PreToolUse on SubagentHandback, and SubagentStop) says what the
   reader finds.
@@ -4410,11 +4549,35 @@ How a process is tied to the agent that started it, measured on the personal Mac
   shells of 2026-11-24; a Homebrew python was readable). So was the working folder, which is the
   project's for every session in the repository, and the command's output file, which only a child
   that redirects nothing inherits.
-- Nothing in a Bash call's environment names the agent, so which agent's command it was comes from
-  the agent's own transcript: the marker was made while one of its Bash calls was running (2 of 2
-  calls checked began in the second their shell started), and the group's oldest process started
-  before that call ended. The second half is what stops a process id used again from being taken
-  for the shell that had it before.
+- Nothing in a Bash call's environment names the agent or the call (57 variables read in a
+  subagent's shell on 2026-12-05 under Claude Code 2.1.337, none holding either id), and the
+  agent's transcript records nothing of the shell that ran a call. What both hold is the command.
+  So a process is the agent's only when the shell's own record shows the agent's command started
+  it: the marker was made while one of the agent's Bash calls was running, the command in the
+  marker is that call's command, no more shells of the session were started with that command at
+  that time than the agent made calls of it, and the group's oldest process started before the call
+  ended. The last part is what stops a process id used again from being taken for the shell that
+  had it before.
+- The time a shell started is no tie by itself (claude-config#4004). Until 2026-12-05 it was the
+  whole tie, and on 2026-11-30 a builder was refused twice, then reported, over `bash bar.sh` runs
+  a review agent still running had started. Measured in one live session on 2026-12-05: of one
+  builder's 83 finished Bash calls, 48 had another shell of the session start inside them (161
+  markers inside the 83 calls, at most 5 in one).
+- The command is read from the marker as the one quoted word after the last `eval` of the start
+  string, which is how Claude Code 2.1.337 starts a Bash tool shell. Read back from eight live
+  shells (a plain command, one holding both kinds of quote, a several line one with a heredoc, a
+  piped one, a background one, one with spaces around it, one that changes folder first and one
+  given its own timeout), it was the transcript's command byte for byte in all eight. A
+  command a PreToolUse hook rewrote (`ls` to `rtk ls`) is started in its rewritten form; the
+  transcript records the hook's answer beside the call, and the reader matches either form (one
+  live shell caught running the rewritten form, whose call the reader then matched).
+- A marker made during one of the agent's calls that holds a command the agent did not ask for is
+  another agent's, or this conversation's own, and is passed over, as a marker made while no call
+  of the agent's was running always was. The agent that did start it is asked at its own hand
+  back. That reading is trusted only while some shell of the session recorded a command of the
+  agent's own (looked for in the agent's latest calls, the reader's `TIE_CALLS` of them): where none did, the match itself is
+  what failed, as it would if Claude Code changed how it starts a shell, and the process is said
+  as one that could not be placed rather than passed over.
 
 What a session now sees:
 
@@ -4422,11 +4585,20 @@ What a session now sees:
   name its process id, the hand back is refused, naming each process's id, start time (ET) and
   command, and the agent's command that started it. The agent stops it, or keeps it and names its
   process id in the report with why it stays; a report that names every one goes through in
-  silence, since the report is what tells the orchestrating session. When other commands of the
-  session began in the same span the refusal says so, and that a process another agent started is
-  not the agent's to stop.
+  silence, since the report is what tells the orchestrating session.
 - An agent that does neither is let through on the third attempt, and what it left is said to Dan
   and spooled for the orchestrating session's end of turn review.
+- A process tied to the session that nothing ties to the agent is said as one that could not be
+  placed, with why, and spooled; the hand back is never refused over it, and it is never called
+  the agent's. That is so when its shell recorded no command (a session whose shells began
+  recording before 2026-12-05 keeps the older line until its next start, resume, clear or
+  compaction; a time limit runner's group never holds one), when the same command was started in
+  more shells at that time than the agent made calls of it (calls of one command that ran one
+  after another are counted together), when the marker folder could not be listed, so the other
+  shells could not be read at all, when no command of the agent's could
+  be matched to any shell, and when every process left in the group started after the agent's
+  command ended. The notice says to stop one only once no agent still running turns out to have
+  started it.
 - At a stop the hook never refuses: a refusal there would let the findings harvest, which runs at
   the same event, read an agent that then carries on (#898). An agent that ends without the hand
   back tool is asked nothing; what it left is said to Dan and spooled, once.
@@ -4446,7 +4618,14 @@ one stat per process group whose leader has gone. On 2026-11-25 the table held 1
 such groups (3 of them app helpers from login), and the whole hook took 100 to 119 ms (median
 107 ms, 7 runs, load average 71) when nothing was left. Start times, commands and the transcript
 are read only once a group is tied to the session; with one process left and a 3.1 MB transcript
-it took 174 to 273 ms (3 runs).
+it took 174 to 273 ms (3 runs). Since #4004 a tied group whose marker was made during one of the
+agent's calls also has the session's marker folder listed once (one stat per marker) and the
+markers made during the calls in question read (one longer than the reader's `MARK_BYTES` is taken as
+holding no command), and no more than `TIE_CALLS` times `TIE_MARKS` of them for the check that
+some command of the agent's matches a shell at all. Listing
+this session's own folder of 4,669 markers took 20 to 451 ms on 2026-12-05 (median 71 ms, 5
+runs, load average 546, the first run the slowest); reading the command out of one marker took
+0.5 to 0.8 ms.
 
 What it does not cover:
 
@@ -4457,9 +4636,23 @@ What it does not cover:
   that file away again once the group holds nothing, so the file stays only for a group the runner
   could not end or did not live to end. A group is listed only once its leader has gone, so a
   command that runs on after its runner was killed outright is not listed until it ends and leaves
-  something behind.
+  something behind. The runner's file holds no command, so what such a group leaves is said as a
+  process that could not be placed, where before 2026-12-05 it was refused as the agent's; having
+  the runner copy its own shell's record into the file would restore the refusal (#4454).
 - A group whose oldest process started after the agent's command ended (each generation started
-  the next and ended) is said as one that could not be told, never as the agent's.
+  the next and ended) is said as one that could not be placed, never as the agent's.
+- Two agents that ask for the very same command at once are told apart only by count: both
+  shells' processes are said as ones that could not be placed. If the finishing agent's own
+  marker has by then been made again by a later shell given the same number, the one marker left
+  with that command is the other agent's and is read as the finishing agent's.
+- A command changed between the transcript and the shell in a way the transcript does not record
+  no longer matches, and what it leaves is passed over as another agent's while other commands of
+  the same agent still match. None was found: on 2026-12-05 the command read back from the shell
+  was the transcript's in 8 of 8 shapes tried, and in the 4 calls where the shell's own command
+  could be seen beside a hook's answer or the lack of one, the shell ran what the transcript said
+  (1 rewritten, 3 not).
+- A process the main conversation's own command left is never asked about: the hook runs only for
+  an agent.
 - The hand back is where an agent can still act, so an agent that ends by plain text is not asked
   to stop anything. A refusal of the stop itself would belong in the job watcher, above the
   settings hooks, and is not built.
@@ -4467,7 +4660,9 @@ What it does not cover:
   running process with no parent, are the other parts of claude-config#3561.
 
 Tests: `hooks/test-agent-leftovers.sh`, with stand in process tables (a suite never leaves a real
-stray process); the marker line alone is run for real, in bash and in zsh.
+stray process); the marker line alone is run for real, in bash and in zsh, and the reader reads
+the command back from what each wrote. Its markers' start strings are in the shape of one a live
+shell recorded.
 
 ### A time limit that ends the whole process group (#3578)
 
@@ -4755,6 +4950,16 @@ One more gate holds a rule the briefs give every agent, for everyone:
   below), so a worktree placed on the rest of a line after a `#` the shell reads inside a word is
   judged, and a command naming a worktree add or move that holds a line the reader names is refused
   as one whose path could not be read.
+  The quoted arguments of an issue spool note (`bash ~/.claude/hooks/lib/issue-spool.sh note .
+  "<finding>" "<who>"`) are data, since the helper runs none of them, so a finding that quotes a
+  worktree command is no longer refused as one (#3952). Which calls these are is the shared reader's
+  `data_call_spans`, the one reading `check-wrapped-commands.sh` makes of the same call through
+  `data_set_aside`: only arguments quoted whole, only that script and subcommand, only as a pipeline
+  of the line itself, piped into nothing but grep, head, tail or cut. A `$` or a backtick inside the
+  note's double quotes, which the shell runs before the helper starts, a real worktree command
+  beside the note, a note piped into a shell, and any other script handed the same words are judged
+  as before. Beside an older shared reader that lacks `data_call_spans`, the gate judges every call
+  as it did before.
 
 And one holds the rule CLAUDE.md gives every worktree session about a stale base:
 
@@ -5482,6 +5687,16 @@ script runs. In the same readings on 2026-11-03 it added 0.02 to 0.20 seconds to
 does not judge (`gh --version`: real 0.07 to 0.11, guard 0.09 to 0.27) and about 0.11 to one it
 judges (`gh pr view --help`: real 0.08 to 0.12, guard 0.18 to 0.22), its python3 start; a judged
 write then pays the publish gate's own reads in the row above. Re-measure at a quieter load.
+
+Asking the merge gates from the guard (#4485), measured on 2026-12-05 against main's guard with a
+stand in gh, the two interleaved, at a load average of 15 to 19: a call that is no merge and holds
+neither `merge` nor `api` as an argument of its own gained a median of 2 to 3 milliseconds over 15
+pairs each (`gh run list` 11.3 to 14.3, `gh workflow list` 10.7 to 13.4, `gh run view 5 --json
+mergeable` 10.8 to 12.9). A `gh api` read that names a merge loads the merge reader, and gained a
+median of 0.14 seconds over 10 pairs (`gh api repos/<o>/<r>/pulls/7 --jq .mergeable`, 0.12 to 0.27);
+a graphql query gained 0.02, and a read naming none of them 0.002. The same pairs at a load average
+of 55 to 137 gained 2 to 6 milliseconds, 0.65 seconds, 0.05 and 0.04. A merge itself pays every
+merge gate's own reads, which the hooks already cost a typed one.
 
 Claude Code runs every matching hook in parallel ("All matching hooks run in parallel", the hooks
 reference), so a push waits for the SLOWEST gate, not for their sum, and the tool runs them together
@@ -11851,7 +12066,17 @@ would write onto an issue, refuse a picker that fails (picker manners since #332
 and test project approvals, which are hooks and cannot call a mod's function, run the same check
 through `hooks/lib/picker-check.mjs` (Dan, 2026-11-21: "One check, called"): a picker that fails is
 not taken as approval, and when node cannot run the check the write is asked about again, with the
-reason. The scan fails a mod whose hooks name `AskUserQuestion` and read the dialog's `answers`
+reason.
+How the text above a picker's answers is laid out has one home too, `hooks/questionlayout.ts`,
+kept by each mod that asks at `hooks/mod-kit/questionlayout.ts` (#4501): a fact is a label alone
+or a name, a colon and a value, with a blank line between facts, never text placed by counting
+spaces and never a rule, because the phone app shows a question in a proportional font about 30
+letters wide, where a column drifts and a rule of 76 characters wraps into six rows.
+`tools/check-mod-question-layout.sh` (run by `tests/test-mod-question-layout.sh`) fails a mod
+whose hooks pad text into columns or draw a rule of more than 12 characters, outside a short list
+of files that pad something that is no question, each with its reason.
+The scan of shared parts fails a mod whose hooks name `AskUserQuestion` and read the dialog's
+`answers`
 without calling `askFault`. A question a mod asks Dan itself through `$.ui.ask` (scope modes'
 before bed round and leave open questions, the keystroke guard's) is not held to the check yet
 (Dan, 2026-11-21: "Record, then decide"). `recordedAsk` in `hooks/asked.ts`, kept at
@@ -12681,7 +12906,12 @@ since #1158 a checkout or restore of a `.tsx` or `.jsx` file is judged by the li
 with `git cat-file blob` from where git puts the file back, by the same rule as an Edit and one run
 of changed lines at a time, so undoing an edit the guard let through passes; since #2704 a file a
 merge left unmerged, which has no copy in the index, is read from this branch's side of the merge
-and judged against that side rather than the conflict on disk; since #2777 one run first on its line
+and judged against that side rather than the conflict on disk, and since #3920 so is an Edit,
+MultiEdit or Write of a file holding a merge's conflict markers, a mod's `.ts` hook file included,
+with the mod's other hook files in conflict read from that side too, so a resolution that draws
+nothing new passes and one that brings in a look this branch lacks is still asked about, never
+during a rebase, and with the refusal saying why wherever that side cannot be read; since #2777
+one run first on its line
 is measured the same way, since nothing after it can change what it puts back, and since #2830 one
 chained, piped, backgrounded or paired with another is too, wherever every command before or beside
 it only reads (cat, grep, git status, git log) or is another restore of named paths; one git cannot
@@ -13555,7 +13785,17 @@ adds it right after the line saying what waking did. A record that cannot be rea
 mute that cannot say when it ends never holds), `/sleep` leaves it and `/wake` clears it. Whether
 the Mac is asleep is one predicate read afresh at every decision, `readSleep` here and
 `sleep_active` in `hooks/lib/sleep.sh` for the shell, both held to one fixture set
-(`tests/sleep-fixtures.ts`). While asleep nothing pages Dan (#841) except the power change
+(`tests/sleep-fixtures.ts`). One session can be out of a night that is still running (#4437,
+`/wake-here`): its mark, `awake/<generation>/<session>.json` beside the record, has `readingFor`
+(`hooks/sleep.ts`) read that session as `awake-here`, which both of the mod's readers ask (its own
+decisions and the noun other mods call), and the shell reads the same from
+`sleep_active --session <id>` or `--payload <hook payload>`, by the same fixtures
+(`AWAKE_FIXTURES`). With no session named, or a mark that cannot be looked for, it is the Mac's
+reading, and what belongs to the Mac (the keep awake hold, the night's report, ending the night)
+asks `macReading`. What leaving does, and in what order, is `leaveNight` in `hooks/wakehere.ts`:
+the mark first, then a night worker's claims given back as free, the band and held card redrawn,
+and what the session held put to Dan once (`hereDelivered` keeps it out of that night's morning).
+While asleep nothing pages Dan (#841) except the power change
 notification above (#1545): a question (AskUserQuestion, or `switch_to_build`) is refused in every
 session and noted for his morning report in the night's notes, Claude told to leave what needs him
 and carry on; other mods ask through `$.scopeModes.isAsleep()` and note through
@@ -14196,13 +14436,22 @@ repository of the saving session, or the one the save names in `repository` when
 none, in `~/.claude/state/handoff/github/<owner>/<name>/` on this Mac (never synced), one file per
 saving session, so a save replaces only that session's earlier handoff and never another line of
 work's. At the next new interactive session start in that repository (never a compaction, a resume
-or a reload), the band shows the newest one, `Handoff saved 3h ago: <title>`, with Use and Dismiss,
-after re-reading from GitHub every issue, PR and milestone it names: each one closed, merged or
-changed since gets a grey line of its own (`changed since: #615 closed`), and one GitHub cannot be
-asked about says so. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
+or a reload), the band lists every one saved, newest first, each as `Handoff saved 3h ago: <title>`
+with Use, Hide and Dismiss, after re-reading from GitHub every issue, PR and milestone it names:
+each one closed, merged or changed since gets a grey line of its own (`changed since: #615 closed`),
+and one GitHub cannot be asked about says so. The band draws three handoffs at once and counts the
+rest in one line (`+9 more: type /handoff list to see all`), and two changed lines for each handoff
+with the rest counted (`+3 more changed`, capped 2026-12-05), so it is 16 terminal lines at most;
+one saved after the
+start is never added. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
 or Dismiss moves it into `archive/` in one step, so two sessions cannot both take it, and nothing is
-ever deleted. The save asks mod-kit's screen first, so a handoff carrying a secret is never written.
-One saved before #4330, in `~/.claude/state/handoff/<folder>/current.json`, is still offered there.
+ever deleted. Hide takes it off this session's band only: it stays saved, other sessions are still
+offered it, and a resume or a compaction of the same session keeps it hidden (kept in the mod's
+store under the session's id). `/handoff list` names every saved handoff and where it stands in
+this session, and `/handoff unhide <number>` puts a hidden one back on the band (`/handoff unhide`
+every hidden one).
+The save asks mod-kit's screen first, so a handoff carrying a secret is never written. One saved
+before #4330, in `~/.claude/state/handoff/<folder>/current.json`, is still offered there.
 
 </td><td>
 
@@ -14889,22 +15138,30 @@ is one word, holds no word or only repeats its label, a file it deletes listed a
 that one file's path from the root of the repository, a field the offer has no place
 for, a field holding a line break or anything Dan could not see, and an offer whose picker would
 be taller than it may be (mod-kit's `askFault`). A picker of two versions is held to 15 question
-rows, so the row naming the two versions stays in a 24 row window, and the refusal names each
-cell that runs past one row. The picker of no bigger version keeps the allowance of 2026-12-02:
+rows, so its first line stays in a 24 row window, and the refusal names each
+field whose line runs past one row. The picker of no bigger version keeps the allowance of
+2026-12-02:
 the second row of the line saying why it is already at its ceiling is not counted against the 20
 every other picker is held to.
 Nothing of a refused offer is stored.
 An accepted offer is stored pending in the mod's store under its own call's id, and the answer
 hands the session the exact AskUserQuestion call to make, under `metadata.source`
 `bigger-is-better:<id>`. The mod words that picker itself from the stored offer. Two versions are
-drawn as one table that compares them (`hooks/table.ts`, which draws it; `hooks/asked.ts` takes
-only its recommendation line and answer labels from there): a row naming the versions, then
-"Takes away" where either takes
-something away, "Deletes" where either lists a file it deletes, "Risk", "Recurring cost" and
-"You get", a fact the same in both written once, then the recommendation. The "Deletes" row gives
-each version's count of files and its first two by path ("5 files: a, b and 3 more", or "no
-file"), so a long list makes the table no taller, and a version that deletes files shows them
-before Dan can pick it; the page lists every one. Its answers are "As asked", "Bigger" and
+compared a fact at a time, laid out by mod-kit's shared layout (`hooks/mod-kit/questionlayout.ts`;
+`hooks/asked.ts` takes its recommendation line, its answer labels and the blank line between its
+parts from there, and words its own lines): "Takes away"
+where either takes something away, "Deletes" where either lists a file it deletes, "Risk",
+"Recurring cost" and "You get", each the fact's label on a line of its own, then a line
+"As asked: ..." and a line "Bigger: ...", or one line "Both: ..." where the two read the same,
+then the
+recommendation. Nothing is set in columns and no rule is drawn, so the picker reads the same in
+the terminal and in the phone app, which shows it in a proportional font about 30 letters wide
+(#4501; until then it was a table). Where the facts would take more than the 15 rows, each label
+is joined to its lines ("Risk, as asked: ..."), and then the blank lines between facts go. The
+"Deletes" fact gives each version's count of files and its first two by path ("5 files: a, b and
+3 more", or "no file"), so a longer list adds no path to the line, and a version that deletes
+files shows them before Dan can pick it; the page lists every one. Its answers are "As asked",
+"Bigger" and
 "Explain in a page", the recommended one first. "Explain in a page" is no pick: the guard writes
 a page explaining the two versions from the stored offer to `pages/<offer id>.html` in its
 records folder, with a part "Files deleted" naming every file of each version where either
@@ -15606,6 +15863,20 @@ session with somebody at its prompt, in every project, shows one step on its man
 "When you are up, end sleep mode", and ending sleep, by any route, takes it off every card (the
 session that ended it at once, every other at its next minute), since ending sleep is the night's
 review (#1283).
+
+**Waking one session.** Type `/wake-here` in a session to take only that session out of sleep mode
+(#4437). It asks you questions and delivers to you again, its band shows AWAKE HERE, what it held
+overnight is put to you once in a turn of its own, and the "end sleep mode" step comes off its own
+card. If it was working the night's queue it stops and gives back the issue it had claimed, and the
+night's report says so. Every other session sleeps on and the Mac stays awake for them. The night
+still ends for everyone at noon ET, or with `/wake` or "I'm up" typed in any session, that one
+included, and only then does that session give its summary of the night and the night's proposals.
+It stays out until the night ends: `/sleep` typed in it says the night is running and changes
+nothing. Two hooks ask whether you are asleep before they have read which session they run in, so
+they keep to the Mac's answer there too: the merge quiz stays off, and a failure to record a usage
+limit message is noted for the morning instead of printed. What records it is one mark for that
+session and night under `~/.claude/state/sleep/awake/`, which counts for nothing once the night is
+over.
 
 **What it does overnight.** Each enrolled session works only toward its goal, never any other open
 issue. Sessions with a goal that are sitting idle at their prompt are told to start as sleep begins. A goal that names issues or a milestone is worked one of its issues at a time, each in a

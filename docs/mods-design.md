@@ -1069,8 +1069,8 @@ Each in a rendered design round unless marked picker.
 | Picker manners (#615) | A question in the band | The chip and the question on one line, then each option on its own line with its description indented on the line under it (over two columns and a flowing line). Picker manners stopped drawing questions in #744, and ask before saving in #777; mod-kit's question builder went in #796 |
 | Ask before saving (#618) | The question | Superseded by #777: Claude asks in Claude Code's own dialog, naming the file and stating the rule in plain words. Was: the rule's exact text and the file it would go to between the question and the three answers, set off by a grey rule |
 | Scope modes (#616), away and home (#621), sleep (#840) | ASLEEP, NO BUILD, WINDING DOWN, AWAY | Leads the amber line in the band above the prompt, in bold, so the status line stays all grey; the band shows for as long as the mode is on, even with nothing else in it. Amber is a deliberate exception to standing rule 1 like the running items, since a mode changes what Claude will do (scope mode round, 2026-10-04, over leading the status line in amber, which an earlier round had picked over the footer's mode labels) |
-| Handoff (#613) | The band at session start | One line: "Handoff saved 3h ago: Continue milestone 18 design rounds", then Use and Dismiss (over the whole handoff, and the first line plus what it names) |
-| Handoff (#613) | Something it names that changed | Its own line under the handoff, one per change: "changed since: #615 closed" (over a list on the same line, and a count), in grey under the amber lead line (handoff colour round, over amber, which made three amber lines) |
+| Handoff (#613) | The band at session start | One line: "Handoff saved 3h ago: Continue milestone 18 design rounds", then Use and Dismiss (over the whole handoff, and the first line plus what it names). Since #4441, with no round: Hide between the two, and every saved handoff listed, three drawn at once (see "Handoff (#613), built 2026-10-04") |
+| Handoff (#613) | Something it names that changed | Its own line under the handoff, one per change: "changed since: #615 closed" (over a list on the same line, and a count), in grey under the amber lead line (handoff colour round, over amber, which made three amber lines). Since #4441 the first two changes of a handoff get their line and one more grey line counts the rest, "+3 more changed" (Dan, 2026-12-05) |
 | Manual steps (#614) | Where | As the issue says: a side pane, the band when the terminal is narrow. A pane opened unasked needs 144 columns, so at laptop width it is the band (no round: settled in the spec) |
 | Manual steps (#614) | One step | Only the next step is open: its title and Done, its link, its clicks, any value with Copy. Later steps show their title alone until they are next (over every step open, and two lines per step) |
 | Manual steps (#614) | A finished step | Keeps its line, dimmed and struck through, then how it finished: "already done" grey, "checked" green, "done, per you" grey (over a word alone, and folding them into one count) |
@@ -1714,6 +1714,15 @@ What the plan settled is in #840; what the build decided, each open to Dan chang
   held to `tests/sleep-fixtures.ts`, plain JSON after its `=` so the shell suite
   (`hooks/test-sleep-state.sh`) reads the same cases: asleep, none, expired, other-boot, unreadable.
   The version gate is `v >= 1`, so a later writer's added field still reads as asleep.
+- One session can leave the night while the Mac sleeps on (`/wake-here`, #4437). Its mark is a file
+  of its own, `~/.claude/state/sleep/awake/<generation>/<session>.json`, so the record stays the
+  whole Mac's and a new night, having a new generation, starts with nobody out of it. `readingFor`
+  (`hooks/sleep.ts`) turns an asleep reading into `awake-here` for that session, and the shell's
+  `sleep_active --session` and `--payload` answer the same from the same mark, both held to the
+  `AWAKE_FIXTURES` in `tests/sleep-fixtures.ts`. A session that cannot be named, or a mark that
+  cannot be looked for, stays asleep. What belongs to the Mac (the keep awake hold, the night's
+  report, the reminder's current night, ending the night) asks `macReading`, which reads such a
+  session as asleep again.
 - Only asleep is asleep. Past `until`, from another boot, or a record that cannot be read (not JSON,
   no version, no end or boot) reads as awake: a mute that cannot say when it ends must not hold
   (L523), and a stray page is better than a silence nobody sees. When this boot's start cannot be
@@ -5863,8 +5872,54 @@ identical to the branch's own commit.
   readable (a file deleted on this branch and changed on main holds stages 1 and 3 only), the
   file is judged whole as before, and the refusal names both reads and what git said of each.
 - Left as is: a settled design under docs/design keeps `putBack`; an Edit or Write resolving a
-  conflict, and `git checkout HEAD -- <file>` on an unmerged file, are still judged against the
-  disk; and `git merge` itself is not read by mod-kit's git reader.
+  conflict (until #3920, below), and `git checkout HEAD -- <file>` on an unmerged file, are still
+  judged against the disk; and `git merge` itself is not read by mod-kit's git reader.
+
+### What #3920 changed: an edit resolving a conflict, 2026-12-05
+
+On 2026-11-28 the guard held two Edits that resolved merge conflicts in
+`payload/mods/mod-kit/hooks/commands.ts`, the shell command reader the mods share, which draws
+nothing. The guard never classed that file as screen code by its name. A file holding conflict
+markers is text no reader can follow, `drawsChange` answers true whenever any hook file of the mod
+cannot be read, and mod-kit draws (register.tsx, band.ts), so #3017's `drawsNothing` does not let
+it through: while one conflict stood anywhere in mod-kit's hooks folder, every edit of its `.ts`
+hook files was held, the edit taking the markers out included. Measured on the real conflict of
+PR 3796's branch with main (two hunks in commands.ts, read with `git merge-tree`): judged from the
+marker text the resolution is a look change, and judged from the branch's own side it changes no
+look and no words.
+
+- **An Edit, MultiEdit or Write of a file in conflict is judged from this branch's side.**
+  register.ts `oursSide` reads `:2:<path>` with #2704's `putBack`, and `drawingChange` (a mod's
+  `.ts` hook files) and `changeOf` (React screen files) judge from that side to the text the call
+  leaves. The call still edits the file as it stands on disk. A resolution that draws what this
+  branch does not (a styled run, a divider, another slot, a wider padding) is held exactly as that
+  edit would be on a file with no conflict.
+- **The mod's other hook files in conflict are read from that side too** (`oursSide.beside`, in
+  `drawingChange` and through `hookFilesBeside` in `nothingShown` and `modWords`), so one conflict
+  beside the file no longer makes the whole mod unreadable. Only while the edited file itself is
+  in conflict: an edit of a clean file beside a conflict is judged as before.
+- **Which files are asked about.** Only a file whose text holds git's opening marker, a line
+  starting with seven `<` and a space (`CONFLICT_OPENS`), and stage 2 being there is still what
+  says the file is unmerged. So an edit beside no conflict costs no git call, and a file already
+  resolved on disk but not yet staged is read as it stands, which keeps a look Dan passed in one
+  file visible to the edits after it. No TypeScript file under payload/mods holds such a line
+  outside a conflict (measured 2026-12-05).
+- **Never in a rebase.** In a rebase git's stage 2 is the branch being rebased onto and this
+  branch's work is stage 3 (measured with git 2.51.1, both backends). `REBASE_HEAD` names a commit
+  while a rebase has stopped, and `git rev-parse --verify --quiet REBASE_HEAD^{commit}` exits 1
+  with nothing said otherwise, so with a rebase under way, or that question unanswered, no side is
+  read and the edit is judged as before.
+- **What cannot be read is said.** With no stage 2 (a file this branch deleted, markers in a file
+  git holds merged), git failing or a rebase under way, the edit is judged against the text as it
+  stands, and a hold names every read that failed (`conflictUnread`).
+- **One hunk at a time.** An edit that leaves some markers standing gets no rule of its own: it
+  is judged from this branch's side by the rules already there. Where what it leaves has a block
+  open it passes as one edit of several (#1756), where the text still reads as code it is judged
+  as code, and the edit taking the last markers out is judged from this branch's side either way.
+  Both orders pass on PR 3796's two hunks.
+- Left as is: a shell write to a file in conflict, which is held whole where its mod draws; an
+  edit leaving markers in text that neither has a block open nor reads as code, held as before;
+  and which side counts as this branch's during a rebase.
 
 ### What #2845 changed, 2026-11-12
 
@@ -7612,8 +7667,9 @@ chosen afresh, and open to Dan changing:
   <gh's reason>", rather than passing as unchanged.
 - The band appears only once those reads have answered, so it never shows a handoff as current
   before it is checked. Its age is as of that moment.
-- The title is the line's own words, in the terminal's normal colour; Use and Dismiss are Claude
-  Code's own buttons, on the line under the changes, as the rounds drew them.
+- The title is the line's own words, in the terminal's normal colour; Use and Dismiss, and since
+  #4441 Hide between them, are Claude Code's own buttons, on the line under the changes, as the
+  rounds drew them.
 - Use submits the prompt as Dan's own words. A Use that cannot send puts the handoff back and says
   why in a toast. Use or Dismiss on a handoff another session already took, or one replaced since
   the band was drawn, acts on nothing and says so; a replacement is shown instead.
@@ -7627,9 +7683,41 @@ chosen afresh, and open to Dan changing:
   Mac has not started before (kept 14 days in the mod's store), so a compaction, a resume or a reload
   offers nothing, while /clear and a fork, which start a new id, do. A handoff that starts with a
   slash command is run by Use as that command, and the save refuses one the session does not have.
-  The band still draws one handoff, the newest; listing each with its own buttons, and a Hide that
-  takes one off this session only, wait on a design round (#4441). One saved before, in the folder's
-  `current.json`, is still read and offered where it was saved.
+  One saved before, in the folder's `current.json`, is still read and offered where it was saved.
+- Since #4441, built as its issue describes with no design round (Dan, 2026-12-05, "Skip them"):
+  - The band lists every handoff saved when the session started, newest first, each drawn as
+    before (its lead and title, a grey line for each thing changed, then its buttons), with a third
+    button, Hide, between Use and Dismiss. It draws three at once and counts the rest in one grey
+    line, "+9 more: type /handoff list to see all", so it never holds more than four rows of
+    handoffs. Of one handoff's changed lines it draws two and counts the rest in a grey line of
+    their own, "+3 more changed" (Dan, 2026-12-05, on seeing that they had no cap), so the band is
+    seven terminal lines when nothing named has changed and sixteen at most: three handoffs of a
+    title line, two changed lines, the line counting more and the buttons, then the line counting
+    handoffs. The lead is drawn whole, so a long title is the run that is cut.
+    One waiting behind the three moves up when one of them leaves, and only then is GitHub asked
+    about what it names. A handoff saved after the start is never added. One whose file is there
+    but cannot be read when the band draws it keeps its place with a grey "could not be read:
+    <why>" line and its buttons, and is read again at the next draw: Use on it sends nothing and
+    says why, Dismiss archives it as it is.
+  - Each button's id ends in its handoff's number among those offered at the start (`use:2`,
+    `hide:2`, `dismiss:2`), which never changes in the session, so a press reaches the handoff it
+    was drawn under whatever has left the band since. A band the earlier version drew, with one
+    handoff and no numbers, is still answered as number 1. Where a click cannot land, the three
+    are drawn as one line to type, "type: /press handoff use:2  or hide:2  or dismiss:2" (51
+    columns, 54 with a two digit number), through each button's `instead`. Left to mod-kit's own
+    words each button spells its whole command, which took 87 columns for the three.
+  - Hide ("Hidden in this session only.") takes a handoff off this session's band and touches
+    nothing saved. What a session hid is kept in the mod's `$.store` under the session's id, one
+    key for each handoff (`hidden:<session>:<file>`), so a resume or a compaction, which keep the
+    id, keep it hidden, while a fork, /clear and every other session are offered it. The list
+    offered at the start is in `$.state`, so a resume in a new process, which offers nothing anyway,
+    starts without it. A hidden record is forgotten at the daily sweep once its handoff is no longer
+    saved. Dismiss keeps its meaning: gone for every session.
+  - Bare `/handoff` writes a new handoff, so the list is `/handoff list`: every handoff saved for
+    the repository, newest first, each with where it stands in this session (on the band, behind the
+    three, hidden with the command that puts it back, or not offered here). `/handoff unhide 2` puts
+    the hidden handoff of that number back on the band in its place, and `/handoff unhide` every
+    hidden one. Neither asks Claude for anything or lets the save tool write.
 
 ## Account room (#659), settled 2026-10-04
 
@@ -8087,9 +8175,11 @@ facts and the bar are unchanged.
 - **A subagent's held command says what to hand back (#3856).** A subagent decides its own holds,
   but an orchestrated agent's brief keeps a hold on a command for the main session, and the hold
   said only how to decide, so such an agent stopped with nothing to hand over. The refusal of a
-  subagent's Bash command now ends by saying that an agent whose brief does not let it decide
-  neither decides nor sends the command another way, and hands back the command, the call's id and
-  the reason (`handBack` in `rules.ts`). The decide tool still takes a decision only from the agent
+  subagent's Bash command now ends by saying that an agent whose brief keeps holds on commands for
+  the main session neither decides nor sends the command another way, and hands back the command,
+  the call's id and the reason (`handBack` in `rules.ts`). Since #4339 the shared agent rules make
+  an area check hold on a command the agent's own by default, so the sentence first says the hold is
+  not a refusal and is the agent's to decide unless its brief keeps it. The decide tool still takes a decision only from the agent
   the call was held for, so the main session runs the command itself, deciding the hold on its own
   call, or tells the agent it may decide. The sentence changes nothing about which command is
   held (the same issue's other half, names of mods after the folder of `tools/check-mods.sh`, does,
@@ -8610,8 +8700,8 @@ milestone.
   file while reading as if it covered some. The picker words the list on a line of its own,
   Deletes files, under the Removes line of its version, and only where the version lists any:
   an offer that deletes no file is worded as it was, a format 1 offer of no bigger version is
-  worded to the character as format 1 worded it (one of two versions is drawn as the table,
-  whatever format stored it), and the row is kept for a fact that says something. The line
+  worded to the character as format 1 worded it (one of two versions is drawn as labeled
+  lines, whatever format stored it), and the row is kept for a fact that says something. The line
   is counted like any other, so a list that runs the picker past its rows is refused naming
   `removesPaths`. That line is the picker of one version's; the picker of two versions is a
   table since #4364, where the list has the "Deletes" row ("The picker of two versions, format 3
@@ -9965,45 +10055,47 @@ and `docs/design/bigger-is-better-explainer.html` (the page, P1 to P11). Where t
 bullet above it differ about the picker of two versions, this section is the newer. The picture of
 the two lists, its lines "Ceiling" and "Promises", and the 22 row allowance (a spare row each for
 the ceiling's basis and for the reason) were the picker of two versions, and describe no picker
-the guard asks now: that picker is the table below. The picker of no bigger version keeps its
+the guard asks now. That picker was a table of two columns until #4501, and is now labeled lines:
+the bullets below say what it shows today, and
+[the guard's questions as labeled lines](#the-guards-questions-as-labeled-lines-4501) says what
+changed and why. The picker of no bigger version keeps its
 wording, one list with "Size", "Risk", "Removes", "New recurring cost", "Safety controls" and
 "Already at its ceiling:", and keeps its one spare row, for the second row of that last line, so
 it is 21 rows at most.
 
-- **The table is drawn by one builder (`hooks/table.ts`).** `questionText` joins facts with a rule of
-  76 box drawing characters, then a rule, a blank line and "Recommended: <label>. <why>".
-  `versionsFact` draws one fact as a table: a row naming the two versions, then a row a fact, a
-  label in the first 16 columns and one cell for each version, wrapped inside its own column. A
-  fact the same in both versions is written once, across both. `answerLabels` puts the
-  recommended answer first and marks it. Widths are counted by mod-kit's `columnsIn`, the widths
-  `rowsAt` counts with, and `rowsAt` counts a box drawing character as one column.
-  `hooks/asked.ts` takes its recommendation line and its labels from the same module, and words
-  its own about line, facts and answers.
+- **The picker is laid out by mod-kit's shared layout (`hooks/mod-kit/questionlayout.ts`).**
+  `comparedFact` makes a fact two versions each say, `questionText` sets one blank line between
+  facts and ends on "Recommended: <label>. <why>", and `answerLabels` puts the recommended answer
+  first and marks it. The layout pads nothing and draws no rule. `hooks/asked.ts` takes its
+  recommendation line, its labels and (since #4501) the blank line between its parts from the
+  same module, and words its own about line, facts and answers.
 - **What the picker of two versions shows.** "Takes away", only when either version takes
-  something away, one entry a row, a version taking nothing reading "nothing"; "Deletes", only
+  something away, a version's entries on its one line with a semicolon between them and a version
+  taking nothing reading "nothing"; "Deletes", only
   when either version lists a file it deletes (below); "Risk"; "Recurring cost"; and "You get", labeled "You get (now <figure>)" where the offer has a figure
-  both versions start from, each cell holding what the version gets and, on its second row, the
-  change from that figure. It has no question sentence and no description on an answer. The
+  both versions start from, each version's line holding what it gets and, after it in parentheses,
+  the change from that figure. A fact that reads the same in both versions is one line, "Both:".
+  It has no question sentence and no description on an answer. The
   answers are "As asked", "Bigger" and "Explain in a page", read by their labels and never by
   their place, since the recommended one is first.
 - **It must fit the window.** `pickerFault` refuses an offer of two versions whose question is
   over 15 rows: 24 window rows, less the dialog's own 10 and the 3 answers, plus the 4 dialog rows
-  above the question that may be hidden while the row naming the versions stays in view. The
-  refusal names every cell that runs past one row, the reason included, each with its own rows.
-  A field whose row is in the table only because of it (the files one version alone deletes, or
-  what one version alone takes away) is named with all it adds, its row and the rule above it,
-  so a session cutting an offer down knows how much the cut gives back.
+  above the question that may be hidden while the question's first line stays in view. The
+  refusal names every field whose line runs past one row, the reason included, each with its own
+  rows. A field whose fact is in the question only because of it (the files one version alone
+  deletes, or what one version alone takes away) is named with all that fact adds, its own line
+  and the line the other version is given beside it, so a session cutting an offer down knows how
+  much the cut gives back.
 - **A version that deletes files shows them before Dan can pick it** (Dan, 2026-12-05, on how
-  the table shows them: "Row, full list on page"). The "Deletes" row stands under "Takes away".
-  Each cell counts the version's files and names the first two by path ("5 files: a, b and 3
-  more"), and reads "no file" for a version that lists none beside one that does, so a long list
-  makes the table no taller. The page lists every file. An offer with no page to list them (one
-  of two versions stored under format 2) has every path in the row. The row is a row like any
-  other: a table it runs past its rows is refused naming `removesPaths`. Ruled out: a row a
-  path (the table has 15 rows and the settled sample takes 14) and lines under the table (the
-  settled layout has none).
+  the table then showed them: "Row, full list on page"). The "Deletes" fact stands under "Takes
+  away". Each version's line counts its files and names the first two by path ("5 files: a, b and
+  3 more"), and reads "no file" for a version that lists none beside one that does, so a longer
+  list adds no path to the line. The page lists every file. An offer with no page to list them
+  (one of two versions stored under format 2) has every path on the line. The fact is a fact like
+  any other: a picker it runs past its rows is refused naming `removesPaths`. Ruled out: a row a
+  path (the picker has 15 rows) and lines under the facts.
 - **Format 3 (`hooks/offer-format-3.ts`)** is format 2, the list of the files each version
-  deletes included (`removesPaths`, #4334), with what the table and the page need, on
+  deletes included (`removesPaths`, #4334), with what the picker and the page need, on
   an offer of two versions only: `subject`; `now` (`text`, and `number` where there is one);
   `asked.gets` (the same two); `change` on each version, where there is a `now` (the tool
   refuses a new offer that gives a `change` and no `now`, and the reader still takes one stored
@@ -10015,9 +10107,9 @@ it is 21 rows at most.
   change to format 2 because main shipped its own format 2 (#4334) while this was built, and a
   format a store was written under is never edited. An offer stored under format 1 or format 2
   is still read by its own reader and never written again under another. One of two versions
-  still waiting under either is asked as the table with two answers and no "Explain in a page",
-  since it holds no plan to draw a page from, and its "You get" cell for the version asked for is
-  empty (Dan, 2026-12-05: "Keep, table without Explain").
+  still waiting under either is asked as the same picker with two answers and no "Explain in a
+  page", since it holds no plan to draw a page from, and its "You get" fact has no line for the
+  version asked for (Dan, 2026-12-05: "Keep, table without Explain").
 - **"Explain in a page" is no pick.** The guard writes the page from the stored offer
   (`hooks/page.ts` `pageOf`, through `pageFor` in `hooks/offer.ts`) to `pages/<offer id>.html`
   in the records folder, whole each time, by `writePage` in `hooks/records.ts`. It writes a
@@ -10037,7 +10129,8 @@ it is 21 rows at most.
   right, keep it"), what could break with each version and who would notice, a part "Files
   deleted" with every file of each version under its name where either deletes one ("No file"
   under a version that deletes none), the recommendation,
-  and "The question is waiting in the terminal." It is drawn in grays, light and dark, and every
+  and "The question is waiting in the Claude session that asked it." (it named the terminal
+  until #4501: the page is read on the phone too). It is drawn in grays, light and dark, and every
   field is escaped. The design drew no dark scheme, no form for a published artifact and no
   "Files deleted" part; all three were added here.
 - **A changed page is not published (`hooks/published.ts`, #4195's R15).** A hook on each
@@ -10064,6 +10157,81 @@ it is 21 rows at most.
   holds a file between a hook and the tool), and whether a publish that was passed on succeeded.
   What the check rests on, and what of it nobody has yet seen, is in
   [what was measured of an Artifact publish](#what-was-measured-of-an-artifact-publish).
+
+### The guard's questions as labeled lines (#4501)
+
+The table of #4364 was built for the terminal: two columns placed by counting spaces, and a rule
+of 76 box drawing characters between facts. The Claude phone app shows the same question in a
+proportional font. Measured from a screenshot of that picker on the phone, 2026-12-05: a row held
+31 to 32 letters and exactly 15 box drawing characters, so each rule wrapped into six rows and no
+column lined up. Dan picked the bigger version of #4501 the same day: one layout in mod-kit for
+every guard's picker, a scan, and renders of the phone.
+
+- **One layout, `hooks/questionlayout.ts` in mod-kit**, copied into each mod that asks like every
+  shared file. A fact two versions each say is its label on a line of its own, then "As asked:
+  ..." and "Bigger: ...", or one line "Both: ..." where they read the same. A fact with one value
+  is "Label: value". One blank line stands between facts, and the recommendation is last. Every
+  line of a fact is flattened (a run of white space is one space, none at either end), so a caller
+  cannot place text by spaces through it. Each surface wraps a long line for itself.
+- **The widths it is designed to** are `NARROW_COLUMNS`, 30 letters a row, and `NARROW_RULE`, 12
+  characters of a rule, each a little under what was measured so a larger text size still fits.
+  The layout draws no rule at all; `NARROW_RULE` is what the scan holds any other code to.
+- **It still has to fit the terminal.** A label on its own line costs a row a fact, and the picker
+  of two versions has 15 (`TWO_VERSION_ROWS`, the number the table was held to, unchanged, as is
+  the test `pickerFault` makes). So `questionText` takes the rows it may use (`fit`) and draws the
+  first of three ways that fits: facts apart, as above; each label joined to its lines ("Risk, as
+  asked: ...", "Risk, bigger: ..."), which gives back the label's row; then the same with no blank
+  line between facts. The picker of two versions passes `fit`; a question that gives none is drawn
+  apart. With each value on one row, three facts fit apart, four are joined, and five are joined
+  and closed up.
+- **What that does to which offers are refused**, measured by drawing every offer of two versions
+  this Mac had on record (67, in `~/.claude-bigger-is-better/decisions.jsonl`, 2026-12-05) both
+  ways: the table took more than 15 rows for 2 of them and the layout for none, no offer that fit
+  the table fails the layout, the mean is 12.3 rows against the table's 12.8, and 61 are drawn
+  apart, 6 joined and none closed up. None of the 67 has five facts; the tests hold that shape.
+- **The scan, `tools/check-mod-question-layout.sh`** (`tools/lib/question_layout.py`,
+  `tests/test-mod-question-layout.sh`), reads every mod's hooks and fails on text padded into
+  columns (`padEnd`, `padStart`, a repeat of spaces) and on a rule wider than `NARROW_RULE`,
+  which it reads from the layout. Code that pads something that is no question (source text
+  blanked for a reader, the steps card, the band) is named in its list, with the reason, and an
+  entry that matches nothing fails. It was seen to fail on the table's own file as #4491 shipped
+  it, kept as a fixture.
+- **The questions built from parts** (`hooks/asked.ts`: a result to judge, what happens to it, a
+  returned pick, any question the guard owes) are drawn through the layout's `partsText`, since
+  their parts come in an order of their own. As #4501 shipped, on the first part of #4375, that
+  order was the about line, the facts, what Dan typed with its reply, the question, the answers
+  and the recommendation, with one blank line between each two, drawn only while the question's
+  first line stays in view in a window 24 rows tall, which is 16 question rows with two answers,
+  15 with three and 14 with four. A question taller than that with every part apart kept a blank
+  line only above the question and under its answers, and one too tall for those two was closed
+  up as it was before. So the blank lines never take a row from the facts and never refuse a
+  question. Drawn by that code before and after
+  over a grid of 2,916 invented questions on 2026-12-05 (three lengths of about line, none to
+  eight facts of three lengths, two to four answers, with and without a recommendation, typed
+  words and a reply), every one was decided the same and read the same but for blank lines:
+  1,406 were drawn with them and 1,510 closed up, and the tallest drawn with them took 16 rows.
+  None of the grid is refused either way, and this Mac held no stored question of this kind to
+  replay. What a record keeps of a question has no blank line. The second part of #4375 changed
+  the order of the parts and kept this rule; what it draws now is under
+  "The four result pickers, asked from parts" below, and the grid was not drawn again for it.
+- **Not held.** The scan reads source, so text a mod is handed at run time and passes through
+  as lines is not seen, and `shownFault` refuses no column or rule at run time: that would change
+  what every guard's picker is refused for, and was left for Dan to decide. The picker of no
+  bigger version keeps its wording (his decision of 2026-12-05, on #4364): it pads nothing and
+  draws no rule, and its facts begin with a two space indent.
+- **The settled designs were redrawn to match, on Dan's answer.** Dan chose "1.1 Update the design
+  pages" on 2026-12-05, in the main session's picker "Which of these should I act on?", under the
+  line "the settled design pages for the offer picker (docs/design/bigger-is-better-offer.html and
+  the explainer) get redrawn to the labeled lines #4501 ships, replacing the table" (the line as
+  the picker showed it on 2026-12-05). No design round was run. `docs/design/bigger-is-better-offer.html` now draws its one frame as labeled
+  lines, and D4 to D11, D14 and D17 are reworded, each keeping what it said before in its reason;
+  D17 is proved by mod-kit's tests and the scan. `docs/design/bigger-is-better-explainer.html`
+  changes its closing line and P8, and nothing else. Each page's spec was first rebuilt from the
+  sealed page and written again with `make-settled.py`, which gave the committed page back byte
+  for byte, so the redrawn pages differ from the old ones only where the spec was changed. Each
+  is sealed, and section 7 of `tests/test-mod-question-layout.sh` holds that, the quoted answer
+  and its day, the labeled frame and the closing line.
+  `tests/offer-picker.test.ts` holds the picker to what is built.
 
 ### What was measured of an Artifact publish
 
@@ -10260,33 +10428,50 @@ cannot judge (live, and not live yet) and a result short of its promise (live, a
 yet). The deleted file and pairing questions (#4402) and the deeper fix and on return questions
 (#4403) are still worded whole and stay on the check's list of pickers not moved yet. The
 settled design is `docs/design/bigger-is-better-results.html`, with the seven sample questions
-it is drawn from in `docs/design/bigger-is-better-results.fixture.json`; `tests/table.test.ts`
-and `tests/asked.test.ts` draw each sample from its parts and compare it to the character.
+it is drawn from in `docs/design/bigger-is-better-results.fixture.json`. That page and its
+fixture draw each fact in the table #4364 made, with a rule between facts, as the design was
+settled before #4501 merged. What is built draws the same parts in the same order as labeled
+lines (below), and the seven samples as built are in `tests/bigger-is-better-results.fixture.ts`,
+which #4501 redrew: `tests/question-layout.test.ts` and `tests/asked.test.ts` draw each sample
+from its parts and compare it to the character. The page itself was not redrawn when the two
+changes were merged; whether it is redrawn is Dan's to say, as it was for the offer's page.
 
 - **What Dan reads, top to bottom.** Where he typed at the last asking, his words and the
   session's reply, a row each. Then the sentence that asks, which names the job and says where
   it stands ("The bigger version of <the offer's subject> is not live yet: did it meet what it
   promised?"), at most two rows; a job whose offer holds no subject, or is gone, is named by its
-  branch and project. Then the facts, each under a rule: the day he picked the bigger version
-  (the day the result was recorded where the offer no longer says), "Promised" and "Measured"
-  ("Estimated" for a result recorded as an estimate) drawn under their labels by
-  `hooks/table.ts`, the builder #4364 made for the offer's table. Last, nearest the answers,
-  "Recommended: <label>. <why>" on one row. The recommended answer is the first option and
+  branch and project. Then the facts, each one line: the day he picked the bigger version
+  (the day the result was recorded where the offer no longer says), then "Promised: ..." and
+  "Measured: ..." ("Estimated: ..." for a result recorded as an estimate). Last, nearest the
+  answers, "Recommended: <label>. <why>" on one row. One blank line stands between each two of
+  those parts, each fact a part of its own, drawn by `partsText` of mod-kit's
+  `hooks/questionlayout.ts` (#4501): no column, no rule, and no line wrapped by the guard, so
+  the terminal and the phone each wrap a long line for themselves. A run of white space in
+  anything drawn is one space. The recommended answer is the first option and
   carries "(Recommended)". Descriptions are sent empty: each label says what the answer does.
 - **Rows** (Dan, 2026-12-05, recorded on #4375: a typed entry, the reply and the recommendation
   take one row each, cut with a mark; the sentence is cut with a mark past two rows). Nothing of
   the question may scroll off the top: in a window 24 rows tall the dialog hides its own four
-  rows first, so the question text gets 16 rows with two answers and 15 with three, and
-  `asked()` refuses parts that would take more. A fact is never refused for its length: the
-  facts are cut to the rows the window leaves, and the first cut tried is at the most rows a
-  window can hold, so the work of drawing does not grow with how long a fact is (for one of
-  200,000 characters the picker is measured about once a row of that window at most, counted in
-  `tests/asked.test.ts`).
+  rows first, so the question text gets 16 rows with two answers, 15 with three and 14 with
+  four, and `asked()` refuses parts that would take more. A fact is never refused for its
+  length: the facts are cut to the rows the window leaves, and the first cut tried is at the
+  most rows a window can hold, so the work of drawing does not grow with how long a fact is
+  (for one of 200,000 characters the picker is measured about once a row of that window at
+  most, counted in `tests/asked.test.ts`).
+  The blank lines never take a row from a fact and never refuse a question, which is the rule
+  #4501 set for these questions: the facts are cut against the text with no blank line in it,
+  and the blank lines are then drawn the first of three ways that still keeps the first row in
+  the window, the row of a recommendation counted whether it is given yet or not. Those are
+  between every two parts; with the facts closed up, so a blank line stands only under what he
+  typed, under the sentence and over the recommendation; and nowhere. The table took a row for
+  every rule whatever the facts needed, so a fact now gets the rows the rules took.
   Counted by the code's own `pickerRows` in
   `tests/asked.test.ts`: the longest judge step, asked again after he typed, takes 16 rows with
-  "Promised" and "Measured" at two rows each (seven rows between them on a first asking), and
-  the longest decide step asked again takes 10. This replaces the first part's rule that the
-  about line and the facts could scroll off: the settled design puts the sentence first.
+  no blank line and "Promised" and "Measured" at five rows each (both whole, at six rows each,
+  on a first asking), and the longest decide step asked again takes 9 with a blank line between
+  each two parts. Eight facts of a row each always keep their row. This replaces the first
+  part's rule that the about line and the facts could scroll off: the settled design puts the
+  sentence first.
 - **In format 4 as the first part defined it, with no new field.** `about` holds the job and
   where it stands, `question` only the asking clause ("Did it meet what it promised?", "What
   now?"), and the drawer joins the two into the sentence. `facts[0]` holds the day. Each answer

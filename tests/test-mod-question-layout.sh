@@ -1,0 +1,268 @@
+#!/bin/bash
+# Tests for tools/check-mod-question-layout.sh (claude-config#4501): no mod lays a question out in
+# columns of spaces or draws a rule across it, since the Claude phone app shows a question in a
+# proportional font about 30 letters wide, where padded columns drift apart and a rule 76
+# characters wide wraps into six rows.
+#
+# Each way a mod's code can pad text or draw a rule is built as a fixture mod and seen to fail
+# (L1), by what the code does and never one spelling of it (L247), and each thing that looks like
+# one and is not is seen to pass. The fixture mods of a kind share one folder, so the scan runs
+# once for all of them (L298). The table the bigger is better guard drew before this check
+# existed is kept whole as tests/fixtures/mod-question-layout/table-before-4501.ts.txt, the file
+# as it stood on main, and must fail by its two lines. Then the real payload is checked, and must
+# be seen to have read files at all, so a reader that reads nothing cannot pass as nothing to name
+# (L98); and the real bigger is better guard with that table put back must fail.
+#
+# No case writes anywhere but its own scratch folder.
+set -u
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$DIR/.." && pwd)"
+. "$ROOT/payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+CHECK="$ROOT/tools/check-mod-question-layout.sh"
+MODS="$ROOT/payload/mods"
+LAYOUT="$MODS/mod-kit/hooks/questionlayout.ts"
+OLD_TABLE="$DIR/fixtures/mod-question-layout/table-before-4501.ts.txt"
+pass=0; fail=0
+check(){   # $1 = name  $2 = "ok" or the evidence of failure
+  if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: $2"; fi
+}
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-mod-question-layout.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+mkmod(){   # $1 = mods dir  $2 = name  $3 = file under the mod (default hooks/register.ts); its source on standard input
+  local file="${3:-hooks/register.ts}"
+  mkdir -p "$1/$2/.claude-plugin" "$(dirname "$1/$2/$file")"
+  printf '{ "name": "%s", "version": "0.1.0", "description": "t" }\n' "$2" > "$1/$2/.claude-plugin/plugin.json"
+  cat > "$1/$2/$file"
+}
+mkkit(){   # $1 = mods dir: a mod-kit holding the real layout, which carries the limit a rule is held to
+  mkdir -p "$1/mod-kit/.claude-plugin" "$1/mod-kit/hooks"
+  printf '{ "name": "mod-kit", "version": "0.1.0", "description": "t" }\n' > "$1/mod-kit/.claude-plugin/plugin.json"
+  cp "$LAYOUT" "$1/mod-kit/hooks/questionlayout.ts"
+}
+run(){ out="$(bash "$CHECK" "$1" 2>&1)"; code=$?; }
+named(){ printf '%s\n' "$out" | grep -F "check-mod-question-layout: $1's "; }
+fails_with(){   # $1 = mod  $2 = words its line must carry  $3 = the case's name
+  named "$1" | grep -qF -- "$2" && check "$3" ok || check "$3" "wanted '$2' on $1's line, got: $(named "$1") | whole run: $out"
+}
+
+[ -f "$LAYOUT" ] && check "mod-kit's hooks/questionlayout.ts is where the fixtures copy the layout from" ok || check "mod-kit's hooks/questionlayout.ts is where the fixtures copy the layout from" "no $LAYOUT"
+[ -f "$OLD_TABLE" ] && check "the table as it stood before this check is kept as a fixture" ok || check "the table as it stood before this check is kept as a fixture" "no $OLD_TABLE"
+limit="$(sed -n 's/^export const NARROW_RULE = \([0-9][0-9]*\)$/\1/p' "$LAYOUT")"
+[ "$limit" = 12 ] && check "the layout holds a rule to 12 characters, the number the fixtures below are written to" ok || check "the layout holds a rule to 12 characters, the number the fixtures below are written to" "NARROW_RULE reads '$limit'"
+
+# 1. What is no column and no rule passes, and the files are counted.
+OK="$TMP/ok"; mkkit "$OK"
+mkmod "$OK" clean <<'TS'
+import { comparedFact, questionText } from './mod-kit/questionlayout.ts'
+export const text = (a: string, b: string) => questionText({ facts: [comparedFact('Risk', { name: 'As asked', value: a }, { name: 'Bigger', value: b })], recommend: { label: 'Bigger', why: 'It is faster.' } })
+TS
+mkmod "$OK" zero-fill <<'TS'
+export const two = (n: number) => String(n).padStart(2, '0')
+const ZERO = '0'
+export const four = (n: number) => String(n).padStart(4, ZERO)
+TS
+mkmod "$OK" masks <<'TS'
+export const masked = (s: string) => 'x'.repeat(s.length)
+export const deep = `/run-from${'/in'.repeat(48)}`
+TS
+mkmod "$OK" short-rule <<'TS'
+export const mark = '─'.repeat(12)
+const DASHES = 3
+export const quote = (ch: string) => ch.repeat(3) + '-'.repeat(DASHES) + '────────────'
+TS
+mkmod "$OK" in-comment <<'TS'
+// A table would pad with ' '.repeat(16) and draw '─'.repeat(76), and this draws neither.
+/* `${label.padEnd(16)}` is how the old table set its columns */
+export const said = "the words ' '.repeat(n) inside a text are no call"
+TS
+# A mod's copy of a mod-kit hooks file is mod-kit's file, read in mod-kit and not again in the mod.
+mkmod "$OK" keeps-copy 'hooks/mod-kit/code.ts' <<'TS'
+export const blank = (n: number) => ' '.repeat(n)
+TS
+# A mod's tests are not its own code: a test may build the padded text it proves the layout flattens.
+mkmod "$OK" in-tests 'tests/layout.test.ts' <<'TS'
+export const padded = `${'Risk'.padEnd(16)}${' '.repeat(4)}`
+TS
+run "$OK"
+[ "$code" -eq 0 ] && check "mods that pad nothing and draw no long rule pass" ok || check "mods that pad nothing and draw no long rule pass" "exit=$code out=$out"
+case "$out" in *"8 mods and 6 files read, a rule held to 12 characters, 0 lines excused by the list: none lays text out"*) check "and the mods and files read are counted, a mod's copies of mod-kit and its tests left out" ok ;; *) check "and the mods and files read are counted, a mod's copies of mod-kit and its tests left out" "$out" ;; esac
+
+# 2. Each way of padding text or drawing a rule fails, named by its mod, file and line.
+BAD="$TMP/bad"; mkkit "$BAD"
+mkmod "$BAD" pads-spaces <<'TS'
+const pad = (s: string, columns: number) => `${s}${' '.repeat(Math.max(0, columns - s.length))}`
+TS
+mkmod "$BAD" pads-double-quoted <<'TS'
+export const pad = (n: number) => " ".repeat(n)
+TS
+mkmod "$BAD" pads-by-const <<'TS'
+const GAP = '  '
+export const pad = (n: number) => GAP.repeat(n)
+TS
+mkmod "$BAD" pads-end <<'TS'
+
+export const row = (label: string, value: string) => `${label.padEnd(16)}${value}`
+TS
+mkmod "$BAD" pads-start-space <<'TS'
+export const right = (n: number) => String(n).padStart(6, ' ')
+TS
+mkmod "$BAD" pads-start-unknown <<'TS'
+export const right = (n: number, fill: string) => String(n).padStart(6, fill)
+TS
+mkmod "$BAD" rule-long <<'TS'
+export const RULE = '─'.repeat(76)
+TS
+mkmod "$BAD" rule-thirteen <<'TS'
+export const RULE = '-'.repeat(13)
+TS
+mkmod "$BAD" rule-by-const <<'TS'
+const BOX = '─'
+const WIDTH = 76
+export const RULE = BOX.repeat(WIDTH)
+TS
+mkmod "$BAD" rule-unknown-length <<'TS'
+import { QUESTION_COLUMNS } from './mod-kit/shown.ts'
+export const RULE = '='.repeat(QUESTION_COLUMNS)
+TS
+mkmod "$BAD" rule-written-out <<'TS'
+export const text = ['Risk', '_____________', 'Recurring cost'].join('\n')
+TS
+mkmod "$BAD" rule-in-template <<'TS'
+export const text = (a: string) => `${a}
+=============
+Recommended`
+TS
+mkmod "$BAD" repeats-unread <<'TS'
+export const draw = (piece: string, n: number) => piece.repeat(n)
+TS
+mkmod "$BAD" beside-hooks 'lib/table.ts' <<'TS'
+export const pad = (n: number) => ' '.repeat(n)
+TS
+mkmod "$BAD" old-table 'hooks/table.ts' < "$OLD_TABLE"
+run "$BAD"
+[ "$code" -eq 1 ] && check "mods that pad text or draw a long rule fail the run" ok || check "mods that pad text or draw a long rule fail the run" "exit=$code out=$out"
+fails_with pads-spaces "hooks/register.ts:1 pads text with spaces" "a text of spaces repeated is named, inside a template too"
+fails_with pads-double-quoted "hooks/register.ts:1 pads text with spaces" "and in double quotes"
+fails_with pads-by-const "hooks/register.ts:2 pads text with spaces" "and through a const of the same file that holds only spaces"
+fails_with pads-end "hooks/register.ts:2 pads text to a width with padEnd" "padEnd with no fill is named, by its own line"
+fails_with pads-start-space "hooks/register.ts:1 pads text to a width with padStart" "padStart with a fill of spaces is named"
+fails_with pads-start-unknown "a fill that is not a text written in this file" "and with a fill that cannot be read"
+fails_with rule-long "hooks/register.ts:1 draws a rule of 76 characters, and a rule is at most 12" "a rule of 76 box drawing characters is named with its length"
+fails_with rule-thirteen "draws a rule of 13 characters" "a rule one character past the limit is named"
+fails_with rule-by-const "hooks/register.ts:3 draws a rule of 76 characters" "a rule built from consts of the same file is read through them, an escaped character included"
+fails_with rule-unknown-length "draws a rule whose length is not a number written in this file" "a rule as long as a number from another file is named, never passed over"
+fails_with rule-written-out "hooks/register.ts:1 holds a rule of 13 characters written out" "a rule written out in a text is named"
+fails_with rule-in-template "holds a rule of 13 characters written out" "and one on a line of a template"
+fails_with repeats-unread "so what it draws cannot be read" "a repeat of something that is no text of the file, an unread number of times, is named"
+fails_with beside-hooks "lib/table.ts:1 pads text with spaces" "a mod's code outside hooks/ is read"
+fails_with old-table "hooks/table.ts:26 draws a rule whose length is not a number written in this file" "the table as it stood on main fails by its rule"
+fails_with old-table "hooks/table.ts:43 pads text with spaces" "and by its padded columns"
+[ "$(named old-table | wc -l | tr -d ' ')" = 2 ] && check "and by those two lines alone" ok || check "and by those two lines alone" "$(named old-table)"
+case "$out" in *"questionText, labeledFact and comparedFact from a copy of mod-kit's hooks/questionlayout.ts"*) check "a line named says what to lay a question out with" ok ;; *) check "a line named says what to lay a question out with" "$out" ;; esac
+case "$out" in *"one or more lay text out in columns or draw a rule, named above."*) check "and the last line says the run found some" ok ;; *) check "and the last line says the run found some" "$out" ;; esac
+
+# 3. The list excuses a line that draws no question, by its mod, file and words, and nothing else.
+#    An entry is owed a line wherever its mod has a hooks module, as every real mod does.
+EX="$TMP/excused"; mkkit "$EX"
+mkdir -p "$EX/scope-modes/hooks"; printf '{ "modules": ["./register.ts"] }\n' > "$EX/scope-modes/hooks/hooks.json"
+mkmod "$EX" scope-modes 'hooks/sql.ts' <<'TS'
+const blank = (from: number, to: number) => `x${' '.repeat(Math.max(0, to - from))}`
+export const cut = (out: string, i: number, start: number) => out + ' '.repeat(i - start + 1)
+TS
+run "$EX"
+[ "$code" -eq 0 ] && check "a line the list names passes" ok || check "a line the list names passes" "exit=$code out=$out"
+case "$out" in *"2 lines excused by the list"*) check "and is counted as excused" ok ;; *) check "and is counted as excused" "$out" ;; esac
+mkmod "$EX" scope-modes 'hooks/sql.ts' <<'TS'
+const blank = (from: number, to: number) => `x${' '.repeat(Math.max(0, to - from))}`
+export const cut = (out: string, i: number, start: number) => out + ' '.repeat(i - start + 1)
+export const column = (label: string) => label + ' '.repeat(16 - label.length)
+TS
+run "$EX"
+fails_with scope-modes "hooks/sql.ts:3 pads text with spaces" "another line of an excused file is still named"
+mkmod "$EX" scope-modes 'hooks/sql.ts' <<'TS'
+const blank = (from: number, to: number) => `x${' '.repeat(Math.max(0, to - from))}`
+TS
+run "$EX"
+[ "$code" -eq 1 ] && check "an entry of the list that excuses no line fails the run" ok || check "an entry of the list that excuses no line fails the run" "exit=$code out=$out"
+case "$out" in *"the list excuses scope-modes's hooks/sql.ts for a line holding \"' '.repeat(i - start + 1)\", and no line this scan names there holds it"*) check "and it is named, with what to delete" ok ;; *) check "and it is named, with what to delete" "$out" ;; esac
+rm "$EX/scope-modes/hooks/sql.ts"
+run "$EX"
+case "$out" in *"the list excuses scope-modes's hooks/sql.ts for a line holding \"' '.repeat(Math.max(0, to - from))\""*) check "an entry whose file is gone is named too" ok ;; *) check "an entry whose file is gone is named too" "exit=$code out=$out" ;; esac
+
+# 4. What cannot be read is never a pass.
+NOKIT="$TMP/nokit"
+mkmod "$NOKIT" clean <<'TS'
+export const a = 1
+TS
+run "$NOKIT"
+[ "$code" -eq 1 ] && check "with no layout to read the limit from, the run fails" ok || check "with no layout to read the limit from, the run fails" "exit=$code out=$out"
+case "$out" in *"so the widest rule a question may hold is not known and nothing was checked"*) check "and says nothing was checked" ok ;; *) check "and says nothing was checked" "$out" ;; esac
+NOLIMIT="$TMP/nolimit"
+mkmod "$NOLIMIT" mod-kit 'hooks/questionlayout.ts' <<'TS'
+export const NARROW_RULE = Math.floor(30 / 2)
+TS
+run "$NOLIMIT"
+[ "$code" -eq 1 ] && check "a limit that is not a number written out fails the run" ok || check "a limit that is not a number written out fails the run" "exit=$code out=$out"
+EMPTY="$TMP/empty"; mkdir -p "$EMPTY/mod-kit/hooks"; cp "$LAYOUT" "$EMPTY/mod-kit/hooks/questionlayout.ts"
+run "$EMPTY"
+[ "$code" -eq 1 ] && check "a folder holding no mod fails the run" ok || check "a folder holding no mod fails the run" "exit=$code out=$out"
+case "$out" in *"no mod's source was found"*) check "and says no source was found" ok ;; *) check "and says no source was found" "$out" ;; esac
+run "$TMP/no-such-folder"
+[ "$code" -eq 2 ] && check "a folder that does not exist is exit 2" ok || check "a folder that does not exist is exit 2" "exit=$code out=$out"
+
+# 5. The real payload: nothing named, and seen to have read every mod.
+run "$MODS"
+[ "$code" -eq 0 ] && check "the real mods lay no question out in columns and draw no long rule" ok || check "the real mods lay no question out in columns and draw no long rule" "exit=$code out=$out"
+real_mods="$(find "$MODS" -mindepth 3 -maxdepth 3 -name plugin.json -path '*/.claude-plugin/*' | wc -l | tr -d ' ')"
+read_mods="$(printf '%s\n' "$out" | sed -n 's/^check-mod-question-layout: \([0-9][0-9]*\) mods and \([0-9][0-9]*\) files read.*/\1/p')"
+read_files="$(printf '%s\n' "$out" | sed -n 's/^check-mod-question-layout: \([0-9][0-9]*\) mods and \([0-9][0-9]*\) files read.*/\2/p')"
+[ -n "$read_mods" ] && [ "$read_mods" = "$real_mods" ] && check "and every mod in payload/mods was read ($real_mods)" ok || check "and every mod in payload/mods was read ($real_mods)" "read '$read_mods' | $out"
+[ "${read_files:-0}" -ge 100 ] && check "and their files, over a hundred of them" ok || check "and their files, over a hundred of them" "read '$read_files' files"
+case "$out" in *" 0 lines excused"*) check "and the list excused real lines, so it is read against the real tree" "no line was excused: $out" ;; *) check "and the list excused real lines, so it is read against the real tree" ok ;; esac
+# A .tsx file is read: the list excuses the band's rule in mod-kit's hooks module, and an entry
+# that excused no line there would have failed the run above.
+grep -qE '^ +\("mod-kit", "hooks/[a-z]+\.tsx", ' "$ROOT/tools/lib/question_layout.py" && check "and the list names a line of a .tsx file, which the run above found" ok || check "and the list names a line of a .tsx file, which the run above found" "no entry for a .tsx file is left in the list, so nothing here shows one is read"
+
+# 6. The real guard with its old table put back fails: the scan reads the real mod, not only fixtures.
+BACK="$TMP/back"; mkdir -p "$BACK"
+cp -R "$MODS/mod-kit" "$BACK/mod-kit"; rm -rf "$BACK/mod-kit/tests"
+mkdir -p "$BACK/bigger-is-better"
+cp -R "$MODS/bigger-is-better/.claude-plugin" "$MODS/bigger-is-better/hooks" "$BACK/bigger-is-better/"
+run "$BACK"
+[ "$code" -eq 0 ] && check "the real guard and mod-kit, copied aside, pass as they stand" ok || check "the real guard and mod-kit, copied aside, pass as they stand" "exit=$code out=$out"
+cp "$OLD_TABLE" "$BACK/bigger-is-better/hooks/table.ts"
+run "$BACK"
+[ "$code" -eq 1 ] && check "and fail with the old table put back" ok || check "and fail with the old table put back" "exit=$code out=$out"
+fails_with bigger-is-better "hooks/table.ts:43 pads text with spaces" "naming the table's padded columns"
+
+[ -x "$CHECK" ] && check "tools/check-mod-question-layout.sh is executable" ok || check "tools/check-mod-question-layout.sh is executable" "not executable"
+
+# 7. The two settled designs of the picker show what ships: the facts as labeled lines, no table,
+# and a closing line on the page that names no terminal. Each is still as make-settled.py sealed
+# it, and each says whose answer let it change, since a settled design changes on Dan's word only.
+OFFER="$ROOT/docs/design/bigger-is-better-offer.html"
+EXPLAINER="$ROOT/docs/design/bigger-is-better-explainer.html"
+SEALED="$ROOT/payload/skills/design-rounds/design_file.py"
+has(){ grep -qF -- "$2" "$1"; }   # $1 = file  $2 = the text it must hold, as written
+for page in "$OFFER" "$EXPLAINER"; do
+  name="$(basename "$page")"
+  sealed="$(python3 "$SEALED" --sealed < "$page" 2>&1)" && check "$name is as make-settled.py sealed it" ok || check "$name is as make-settled.py sealed it" "$sealed"
+  has "$page" '1.1 Update the design pages' && check "$name quotes the answer of Dan's that let it change" ok || check "$name quotes the answer of Dan's that let it change" "it does not name his answer"
+  has "$page" '2026-12-05' && check "$name gives that answer's day" ok || check "$name gives that answer's day" "it names no 2026-12-05"
+done
+has "$OFFER" '\"layout\": \"labeled\"' && check "the picker's settled frame is drawn as labeled lines" ok || check "the picker's settled frame is drawn as labeled lines" "its frame's variant names another layout"
+has "$OFFER" '"decision": "The facts are labeled lines' && check "and its decisions say the facts are labeled lines" ok || check "and its decisions say the facts are labeled lines" "no decision says so"
+still="$(grep -cE '"decision": "[^"]*([Tt]able|[Cc]olumn names|label column|both columns|Columns: label )' "$OFFER")"
+[ "$still" -eq 0 ] && check "and no decision of it still speaks of a table or its columns" ok || check "and no decision of it still speaks of a table or its columns" "$still decisions do"
+has "$EXPLAINER" 'The question is waiting in the Claude session that asked it.' && check "the page's settled closing line names the Claude session that asked" ok || check "the page's settled closing line names the Claude session that asked" "the line is not there"
+has "$EXPLAINER" 'waiting: \"The question is waiting in the terminal.' && check "and its builder no longer says the question waits in the terminal" "the builder still holds the old line" || check "and its builder no longer says the question waits in the terminal" ok
+
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

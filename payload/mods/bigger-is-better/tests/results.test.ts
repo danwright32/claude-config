@@ -111,23 +111,20 @@ const NEEDS = 'It is not asked yet: it needs your recommendation first.'
 // What the session is told once Dan chose to roll back, which starts a job and changes nothing itself.
 const ROLL_BACK_TOLD =
   'Dan chose Roll it back, two versions first: it is a new job, and nothing is rolled back on this answer. Work out what rolling it back takes, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change.'
-const RULE = '─'.repeat(76)
 const NAME = 'The bigger version of making the report page faster'
+// Each part is one line, with a blank line between each two.
 const FIGURES = [
   'You picked its bigger version on 2026-12-02.',
-  RULE,
-  'Promised        the export writes 100 rows a second (target 100 rows a',
-  '                second, higher is better)',
-  RULE,
-  'Measured        the export wrote 40 rows a second (40 rows a second); timed',
-  '                over 20 runs of the export on the test file',
-  RULE,
+  '',
+  'Promised: the export writes 100 rows a second (target 100 rows a second, higher is better)',
+  '',
+  'Measured: the export wrote 40 rows a second (40 rows a second); timed over 20 runs of the export on the test file',
   '',
 ]
 /** The question of a result short by its number, before the job ships, with the answer recommended. */
-const SHORT_TEXT = [`${NAME} is not live yet and`, 'short of its promise: what now?', RULE, ...FIGURES, `Recommended: Keep building until it meets it. ${WHY}`].join('\n')
+const SHORT_TEXT = [`${NAME} is not live yet and short of its promise: what now?`, '', ...FIGURES, `Recommended: Keep building until it meets it. ${WHY}`].join('\n')
 /** The same once the job has shipped. */
-const SHIPPED_TEXT = [`${NAME} is live and short of its`, 'promise: what now?', RULE, ...FIGURES, `Recommended: Close the gap, two versions first. ${WHY}`].join('\n')
+const SHIPPED_TEXT = [`${NAME} is live and short of its promise: what now?`, '', ...FIGURES, `Recommended: Close the gap, two versions first. ${WHY}`].join('\n')
 // What a record keeps of the first: the sentence, the facts whole, and a line an answer.
 const SHORT_RECORD = [
   `${NAME} is not live yet and short of its promise: what now?`,
@@ -589,7 +586,7 @@ test('a promise where lower is better is met at or under its number and short ov
   const over = await result($, { label: 'measured', measured: 'the page loads in 0.9 seconds', number: 0.9, basis: 'timed over 20 loads' }, 't2')
   expect(kept(w)[0]).toMatchObject({ label: 'measured', verdict: 'short', question: 't2' })
   const call = await recommended($, said(over), 'ship', 'Half a second over.')
-  expect(textOf(call)).toContain('Promised        the page loads in 0.4 seconds (target 0.4 seconds, lower is')
+  expect(textOf(call)).toContain('Promised: the page loads in 0.4 seconds (target 0.4 seconds, lower is')
 })
 
 const WORDY = { label: 'measured', measured: 'the report opened in under a second on each of 10 loads', basis: 'watched on the staging copy with the cache cold' }
@@ -600,10 +597,10 @@ test('R5: a result with no number to judge asks first only whether it met what i
   const r = await result($, WORDY)
   expect(said(r)).toContain(`the guard cannot compare what was measured with what was promised, and Dan was shown a line. The guard holds its merge until he answers. ${NEEDS}`)
   const call = await recommended($, said(r), 'met', 'Each load was under a second.')
-  expect(textOf(call).split('\n')[0]).toBe(`${NAME} is not live yet: did it`)
-  expect(textOf(call).split('\n')[1]).toBe('meet what it promised?')
-  expect(textOf(call)).toContain('Promised        the report opens without a visible wait')
-  expect(textOf(call)).toContain('Measured        the report opened in under a second on each of 10 loads;')
+  expect(textOf(call).split('\n')[0]).toBe(`${NAME} is not live yet: did it meet what it promised?`)
+  expect(textOf(call).split('\n')[1]).toBe('')
+  expect(textOf(call)).toContain('Promised: the report opens without a visible wait')
+  expect(textOf(call)).toContain('Measured: the report opened in under a second on each of 10 loads;')
   expect(labelsOf(call)).toEqual(['Yes, it met it, let it ship (Recommended)', 'Partly or no, ask me what next'])
   expect(kept(w)[0]).toMatchObject({ verdict: 'unjudged' })
   expect(kept(w)[0]?.question).toBeUndefined()
@@ -641,7 +638,7 @@ test('R5, R10: Partly or no records his judgment, owes the decide step at once w
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['decide-unanswered'] })
   expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: you judged the result for ${SHOWN} partly or not met, and have not said what happens next.` })
   const decide = await recommended($, waiting.deny, 'ship', 'One slow load in ten.')
-  expect(textOf(decide).split('\n').slice(0, 4)).toEqual([`${NAME} is not live yet and`, 'short of its promise: what now?', RULE, 'You judged it partly or not met on 2026-12-02.'])
+  expect(textOf(decide).split('\n').slice(0, 3)).toEqual([`${NAME} is not live yet and short of its promise: what now?`, '', 'You judged it partly or not met on 2026-12-02.'])
   expect(textOf(decide)).not.toContain('Promised')
   expect(labelsOf(decide)).toEqual(['Ship it as it is (Recommended)', 'Keep building until it meets it', 'Ship what I asked for instead'])
   expect(w.kept('owed:').find(o => o.id === decideId)).toMatchObject({ v: 4, parts: { step: 'decide' }, called: `what happens to the result for ${SHOWN}, judged partly or not met` })
@@ -1315,7 +1312,7 @@ test('a pull request deleting a file the picked version did not list is held and
 })
 
 const deleted = (path: string) => ({ path, additions: 0, deletions: 120, changeType: 'DELETED' })
-// HUNDRED with each of its other facts kept to a row: the table has rows to spare for what a
+// HUNDRED with each of its other facts kept to a row: the picker has rows to spare for what a
 // version takes away and for the files it deletes only then.
 const SHORT_HUNDRED = (
   [

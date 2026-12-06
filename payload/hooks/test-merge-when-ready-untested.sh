@@ -309,8 +309,10 @@ UT="$WORKDIR/ut"; UT_TMP="$WORKDIR/ut-tmp"; mkdir -p "$UT"
 # anywhere in a suite as a scan of the whole repository, and took this suite for one, which the
 # repository's floor of named scanners then failed on (claude-config#3365). This suite scans no
 # repository: the clone holds a fixture's three suites.
-cat > "$STUBS/untested-runner.sh" <<'EOS'
-#!/usr/bin/env bash
+# It waits only on conditions, through lib/hang-wait.sh, never for a fixed time (claude-config#4481):
+# the helper looks on the injected clock, so how many looks fit in a real second is the machine's.
+printf '#!/usr/bin/env bash\n. %q\n' "$DIR/lib/hang-wait.sh" > "$STUBS/untested-runner.sh"
+cat >> "$STUBS/untested-runner.sh" <<'EOS'
 if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
   printf 'deal\n' >> "$ST/runner-calls"
   [ -e "$ST/runner-deal-fails" ] && { echo "run-all-tests: the deal could not be made" >&2; exit 1; }
@@ -327,8 +329,11 @@ mine="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p { print $2 }' "$HOOK_TESTS_D
 n="$(printf '%s\n' "$mine" | grep -c .)"
 mode="$(cat "$ST/runner-mode" 2>/dev/null)"
 case "$mode" in
-  sleep) printf '%s\n' "$$" > "$ST/runner-pid"; sleep 30; echo woke > "$ST/runner-woke"; exit 0 ;;
-  slow) printf '%s\n' "$$" > "$ST/runner-pid"; sleep 2 ;;
+  # Runs until it is stopped: nothing writes runner-release, so only the hang ceiling ends it.
+  sleep) printf '%s\n' "$$" > "$ST/runner-pid"; hang_wait '[ -e "$ST/runner-release" ]' 1; echo woke > "$ST/runner-woke"; exit 0 ;;
+  # Still running until the helper's injected clock has moved on 20 seconds (a setting, not
+  # measured: four of its looks at the heartbeat of 10 these cases set), so those looks see it run.
+  slow) printf '%s\n' "$$" > "$ST/runner-pid"; c0="$(cat "$ST/clock")"; hang_wait '[ "$(cat "$ST/clock")" -ge $(( c0 + 20 )) ]' ;;
   # A failing suite whose own output runs long, so the verdict is far down the runner's lines.
   longfail) for i in $(seq 1 250); do echo "    noise line $i"; done; mode=fail ;;
 esac
@@ -345,6 +350,8 @@ case "$mode" in
   fail) echo "    expected 1, got 2"; echo "1 of $n SUITES FAILED: $bad"; exit 1 ;;
   notrun) echo "1 SUITE(S) COULD NOT RUN HERE: test-a.sh"; echo "ALL $((n - 1)) SUITES THAT COULD RUN PASSED, and 1 could not run here"; exit 0 ;;
 esac
+# A step a case queues for the moment its suites have passed, before the helper can see them end.
+[ ! -s "$ST/on-runner-end" ] || . "$ST/on-runner-end"
 echo "ALL $n SUITES PASSED"
 EOS
 chmod +x "$STUBS/untested-runner.sh"
@@ -841,12 +848,12 @@ check_eq "#4355 a reused run at the cap of $UT_CAP parts is followed, and the me
 check "#4355 its green record found past every part's artifacts" "The checks at ${UT_HEAD:0:7} reused workflow run 800, which tested the same tree" "$out"
 check_eq "#4355 and what each of its jobs said it did not test read once" "$((UT_CAP + 2))" "$(count gh-calls 'check-runs/\(600\|602\|7[0-9][0-9]\)/annotations' | tr -d ' ')"
 # A reused run's notice belongs to the head whose checks reused it. Here the head moves, once the
-# suites have run, to one whose checks carry a notice of their own. Each sleep takes one line of
-# on-sleep, so the move is written for several and made once, after the suites.
+# suites have passed, to one whose checks carry a notice of their own. The stand in runner makes the
+# move as it ends, so it lands whether or not the helper looked while the suites ran: the runner can
+# end before the first look (claude-config#4481).
 UT_MOVED=4444444444444444444444444444444444444444
 ut_reused "$UT_TREE"
-ut_move="[ -s \"\$ST/runner-calls\" ] && [ ! -e \"\$ST/moved\" ] && { : > \"\$ST/moved\"; printf '%s' $UT_MOVED > \"\$ST/head\"; jq -nc '[{path:\".github\",annotation_level:\"notice\",title:\"Not tested by the checks\",message:\"Every suite measured every part on the runner.\"}]' > \"\$ST/annotations-501\"; }"
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do printf '%s\n' "$ut_move" >> "$ST/on-sleep"; done
+printf '%s\n' "printf '%s' $UT_MOVED > \"\$ST/head\"; jq -nc '[{path:\".github\",annotation_level:\"notice\",title:\"Not tested by the checks\",message:\"Every suite measured every part on the runner.\"}]' > \"\$ST/annotations-501\"" > "$ST/on-runner-end"
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#3312 a head that moves after a reused run was followed merges" "0" "$rc"
 check "#3312 at the new head" "Merged #7 in acme/widget at ${UT_MOVED:0:7}" "$out"

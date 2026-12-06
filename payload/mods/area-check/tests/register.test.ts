@@ -1717,7 +1717,7 @@ const MEASURE_TS = "import { readdirSync, writeFileSync } from 'node:fs'\nimport
 const PLANT_PY = "import os, sys\nopen(os.path.join(sys.argv[1], 'gen', 'f1.ts'), 'a').write('x')\n"
 const COUNT = `python3 -I -B ${NOTES}/count.py plant /scratch/s1/planted ${APP} /scratch/s1/work`
 const MEASURE_RUN = `node ${NOTES}/measure.ts ${APP} /scratch/s1/measured`
-const handBackFor = (id: string) => ` If your brief does not let you decide a hold on a command, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
+const handBackFor = (id: string) => ` This hold is not a refusal, and it is yours to decide unless your brief keeps holds on commands for the main session. If it does, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
 const notesWorld = ($: unknown, on: Parameters<typeof world>[1]) => {
   const w = genWorld($, on, 26)
   w.ctl.folders.push(APP)
