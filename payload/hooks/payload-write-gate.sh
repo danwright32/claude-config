@@ -1198,7 +1198,12 @@ try:
             # so a checkout whose path holds one resolved against its first word (#2080). One the
             # reading could not work out is kept as its words, never as where the session is (#2128).
             segments += [(CD_TO, move(d, cwd) if d else cwd)] + re.split(r"&&|\|\||;|\||\n", text)
+    # A reading that may leave out a command the line hands a shell, one made as the line runs or
+    # one behind a quote that never closes, is no reading of that command (claude-config#4507).
+    unread = _sw.read_crudely(cmd)
 except Exception:
+    unread = True
+if unread:
     # With no reading of the wrapped commands, a command naming a wrapper has every payload path it
     # holds taken for a write: the reading that sees more writes, never fewer (L42). So does one
     # with a heredoc, whose body lines the cut above reads as shell: a cd in a body moves the writes
