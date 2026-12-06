@@ -27,14 +27,16 @@ import { rowsAt } from './shown.ts'
 
 /**
  * The letters a row of the narrowest surface shows, which every word the layout adds must fit: the
- * phone app drew 31 to 32 letters a row (#4501), and 30 leaves room for a wider letter.
+ * phone app drew 31 to 32 letters a row (measured on 2026-12-05 from a screenshot of the phone app,
+ * #4501), and 30 leaves room for a wider letter.
  */
 export const NARROW_COLUMNS = 30
 
 /**
  * The most characters a line drawn only to separate may hold on that surface. A rule's character
  * is drawn about twice as wide as a letter there: 15 box drawing characters filled the row that
- * held 31 letters (#4501), and 12 leaves room for a larger text size. The layout draws none.
+ * held 31 letters (measured on 2026-12-05 from the same screenshot, #4501), and 12 leaves room for
+ * a larger text size. The layout draws none.
  */
 export const NARROW_RULE = 12
 
