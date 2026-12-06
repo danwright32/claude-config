@@ -1,5 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { cutCall } from './mod-kit/hold.ts'
+import { cutCall, cutWhy, neverThrows, withinGrace, type Cut } from './mod-kit/hold.ts'
+import { cutStops, promptCutRefusal, stopCutRefusal, stopCutWentAhead, type CutStopStore, type StopRun, type TurnEndHeld } from './cutstops.ts'
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { ghApiOf, judgeAdminMerge } from './adminmerge.ts'
 import { gateOf, judgeRequiredLabel, openedFrom } from './requiredlabel.ts'
@@ -5889,6 +5890,104 @@ const dansWords = async ($: EngineInterface, origin: { readonly kind?: string } 
   }
 }
 
+// ---- A hook that failed before it answered, outside a tool call (#3655) ----
+
+// Claude Code cuts a hook at 10 s of its own time and skips one that throws, and a skipped hook
+// refuses nothing. So the hooks at a turn's end, a permission prompt and a refused permission each
+// end in a catch, and these are what those catches answer. hooks/cutstops.ts holds how a turn end
+// is refused once and never at two running; the count it keeps is read and written here.
+const cutStopsRef = { plugin: 'scope-modes', key: 'cutStops' } as const
+const cutStopStore = ($: EngineInterface): CutStopStore => ({
+  get: () => $.state.get(cutStopsRef),
+  set: (value, ifVersion) => $.state.set(cutStopsRef, value, { ifVersion }),
+})
+const stopCuts = cutStops()
+// A line of the session's log that must be written before a catch answers, and can never be why it throws.
+const logged = async ($: EngineInterface, text: string, to?: { to: 'debug' }) => {
+  try {
+    await $.ui.log(text, to)
+  } catch {
+    // The catch's answer stands without the line.
+  }
+}
+// The hook at a turn's end starts: its run, begun before the first wait, with the count as it began.
+const stopBegins = async ($: EngineInterface): Promise<StopRun> => {
+  const run = stopCuts.begins()
+  try {
+    await stopCuts.sees(cutStopStore($), run)
+  } catch (err) {
+    $.ui.log(`scope-modes: whether this session's last turn end was refused unchecked could not be read (${msg(err)}), so this one takes no such mark off`, { to: 'debug' })
+  }
+  return run
+}
+// The hook at a turn's end answered by itself, which ends a run of turn ends refused unchecked.
+const stopJudged = async ($: EngineInterface, run: StopRun) => {
+  try {
+    await stopCuts.judged(cutStopStore($), run)
+  } catch (err) {
+    $.ui.log(`scope-modes: the mark of a turn end refused unchecked could not be taken off (${msg(err)}), so one later turn end the hook cannot check goes ahead unrefused`, { to: 'debug' })
+  }
+}
+// Why the hook at a turn's end would hold this session's turn ends, asked in its order and of its
+// own two readers: the overnight driver's, then winding down's. Null where it holds none.
+const turnEndHeld = async ($: EngineInterface): Promise<TurnEndHeld | null> =>
+  (await enrolledNow($)) ? 'overnight' : (await scopeOf($)) === 'WINDING DOWN' ? 'winding down' : null
+
+/**
+ * What the catch of the hook at a turn's end answers for a turn end the hook had not answered: the
+ * refusal, once, where this session is winding down or working overnight, or where that cannot be
+ * read; and nothing (the turn ends as the hooks beneath decide) where the hook holds no turn end of
+ * this session, where the last one was refused the same way, or where the count cannot be kept.
+ */
+export const stopCut = async ($: EngineInterface, cut: Cut): Promise<{ block: string } | undefined> => {
+  // Before the first wait, so the hook's own lines, still running, take nothing from this answer.
+  stopCuts.answers()
+  let held: TurnEndHeld | null
+  try {
+    held = await turnEndHeld($)
+  } catch (err) {
+    await logged($, `scope-modes: whether this session is winding down or working overnight could not be read for a turn end the hook could not check (${msg(err)})`, { to: 'debug' })
+    held = 'unread'
+  }
+  if (held === null) return undefined
+  let counted: 'refused' | 'went ahead'
+  try {
+    counted = await stopCuts.counts(cutStopStore($))
+  } catch (err) {
+    await logged($, stopCutWentAhead(cutWhy(cut), `and could not record that (${msg(err)}), so it`))
+    return undefined
+  }
+  if (counted === 'refused') return { block: stopCutRefusal(held, cutWhy(cut)) }
+  await logged($, stopCutWentAhead(cutWhy(cut), 'at two turn ends running, so the second'))
+  return undefined
+}
+
+/**
+ * What the catch of the hook at a permission prompt answers for a prompt the hook had not answered:
+ * a denial for one of the night's workers, whose prompt nobody can answer until morning, and nothing
+ * for every other session, whose prompts the hook itself leaves for Dan. A record or an id that
+ * cannot be read is not a worker's. It never allows.
+ */
+export const promptCut = async ($: EngineInterface, e: { tool_name?: unknown }, cut: Cut): Promise<{ decision: { behavior: 'deny'; message: string } } | undefined> => {
+  if (!(await enrolledNow($))) return undefined
+  const tool = String(e.tool_name)
+  await logged($, `scope-modes: a permission prompt for ${tool} was denied unjudged overnight (the hook was cut or threw, #3655)`, { to: 'debug' })
+  return { decision: { behavior: 'deny', message: promptCutRefusal(tool, cutWhy(cut)) } }
+}
+
+/**
+ * What the catch of the hook at a refused permission answers: what the hooks beneath answered,
+ * without the retry while asleep, as the hook's own last lines do. A hook skipped there would leave
+ * the retry standing, and the refused call would run again overnight.
+ */
+export const deniedCut = async <E, R extends { retry?: unknown }>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R | Omit<R, 'retry'>> => {
+  const isNight = await isAsleep($)
+  const beneath = await next(e)
+  if (!isNight) return beneath
+  const { retry: _retry, ...rest } = beneath
+  return rest
+}
+
 export const register: Register = on => {
   on('engine.create', async ($, e, next) => {
     const built = await next(e)
@@ -6712,7 +6811,7 @@ export const register: Register = on => {
     const beneath = await next(e)
     if (beneath.decision) return beneath
     return { ...beneath, decision: { behavior: 'allow' } }
-  })
+  }).catch(($, e, next) => next.called ? next(e) : neverThrows(() => promptCut($, e, next.error), () => undefined, undefined))
 
   // A refusal by the auto mode classifier while asleep (#834) gets a `failed` note naming the reason,
   // and this handler never runs it again, whatever beneath asked; the session's own resend: #3224.
@@ -6750,7 +6849,7 @@ export const register: Register = on => {
     }
     const { retry: _retry, ...rest } = await next(e)
     return rest
-  })
+  }).catch(($, e, next) => neverThrows(() => withinGrace(next.budget, () => deniedCut($, e, next), () => ({})), () => ({}), {}))
 
   // Winding down refuses the turn end until finished; Claude keeps watching CI and the deploy.
   on('classic.Stop', async ($, e, next) => {
@@ -6764,6 +6863,10 @@ export const register: Register = on => {
     // However this turn ends (driven overnight, not winding down, in hand, finished or refused),
     // each PR Dan chose to close unmerged is named with his answer (#3779), in the one place below.
     let refusal = ''
+    // #3655: a turn end these lines answer ends a run of turn ends refused unchecked (stopCut); one
+    // they throw at does not, since its catch is then what answers it.
+    const cutRun = await stopBegins($)
+    let isThrown = false
     try {
       const driven = await driveStop($, (e as { background_tasks?: unknown }).background_tasks)
       if (driven !== 'not-driven') {
@@ -6791,10 +6894,14 @@ export const register: Register = on => {
       const kept = `${keptSaid(c.kept, "Dan's")}${keptBranchesSaid(c.keptBranches, "Dan's")}${inHandSaid(inHand)}`
       refusal = `Winding down is not finished: ${c.left.join('; ')}.${kept} ${FINALIZE_ALL} Keep watching CI and the deploy, fix only what blocks a merge or deploy, and file anything else. ${ASK_THEN_MERGE}`
       return { block: refusal }
+    } catch (err) {
+      isThrown = true
+      throw err
     } finally {
       await sayPicks($, refusal)
+      if (!isThrown) await stopJudged($, cutRun)
     }
-  })
+  }).catch(($, e, next) => next.called ? next(e) : neverThrows(() => stopCut($, next.error), () => undefined, undefined))
 
   // A turn that ended on an API error, while an enrolled session works overnight: waited out or stopped (#844).
   on('classic.StopFailure', async ($, e, next) => {
