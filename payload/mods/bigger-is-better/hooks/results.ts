@@ -14,7 +14,8 @@
 // of it. For a held job GitHub is asked once, with its own time limit: no result, a short or
 // unjudged result Dan has not answered, his choice of Keep building until it meets it, and a file
 // the pull request deletes whose exact path the picked version did not list each hold the merge. A
-// result that waits on Dan holds it too where its question cannot be read or worded. A lookup that
+// result that waits on Dan holds it too where its question cannot be read or worded, and so does
+// such a deleted file where the question about it cannot be kept, read or worded. A lookup that
 // fails and a command that cannot be read pass the merge and say so to Dan, and so does a failure
 // of the guard's own anywhere else.
 //
