@@ -1,10 +1,10 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, fieldsDropped, owed as owedFeature, readOwed, remotelessSaid } from '../hooks/owed.ts'
+import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, dayOf, fieldsDropped, owed as owedFeature, readOwed, remotelessSaid } from '../hooks/owed.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, issueSubject, readPass } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
-import { APP, HANDED, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, HANDED, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, T0_DAY, answered, ask, engine, offer, onBranch, said, start, treeWorld, zoneUnmeasured, type R, type T$, type TW } from './world.ts'
 
 const URGENT = 'mcp__bigger-is-better__urgent'
 const RELEASE = 'mcp__bigger-is-better__release'
@@ -74,6 +74,24 @@ const RETURN_OPTIONS = [
 ]
 
 // ---- The tools ----
+
+// Each time is built from this machine's own calendar, so the test holds in every zone. On a
+// machine whose zone is UTC a day read in UTC passes it too; anywhere else that reading is a day
+// off on one side of midnight or the other.
+test("the day of a time is the calendar day in this machine's own zone, on each side of its midnight and of the turn of a year", () => {
+  expect(dayOf(new Date(2026, 11, 2, 23, 30).getTime())).toBe('2026-12-02')
+  expect(dayOf(new Date(2026, 11, 3, 0, 30).getTime())).toBe('2026-12-03')
+  expect(dayOf(new Date(2025, 11, 31, 23, 59, 59).getTime())).toBe('2025-12-31')
+  expect(dayOf(new Date(2026, 0, 1, 0, 0, 0).getTime())).toBe('2026-01-01')
+})
+
+test('the days these tests name are said to be unmeasured on a machine whose zone puts their clock on the day before or the day after, and nothing is said where it is the day they name', () => {
+  expect(zoneUnmeasured(T0_DAY)).toBeUndefined()
+  for (const other of ['2026-12-03', '2026-12-01']) {
+    expect(zoneUnmeasured(other)).toContain('UNMEASURED, and no fault of the guard')
+    expect(zoneUnmeasured(other)).toContain(`This machine's zone puts it on ${other}`)
+  }
+})
 
 test('a start registers the urgent and release tools beside the others, each to load through tool search', KIT, async ($, on) => {
   const w = await app($, on)

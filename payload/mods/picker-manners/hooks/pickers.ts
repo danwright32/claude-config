@@ -16,7 +16,9 @@ export const issuesNamedIn = (question: string): string[] => [...issueRefsIn(que
  * the guard records (#2261), nor a question in the guard's words asked without its source, which
  * is written nowhere (#2253), nor a question the bigger is better guard owes him, which that guard
  * records alone (#4375). The rule the count of past pickers reads
- * (tools/picker-check-count.ts), so that number is this code's own (L107).
+ * (tools/picker-check-count.ts), so that number is this code's own (L107). The hook refuses by
+ * heldToReadable, which also holds an owed question that names an issue, so the count leaves
+ * those out.
  */
 export const writtenOnIssue = (question: string, source: unknown): boolean =>
   question !== '' && !guardAsks(source) && !guardIgnores(question, source) && biggerOwed(source) === undefined && issuesNamedIn(question).length > 0

@@ -28,7 +28,7 @@ const WOULD_HOLD_KIND = 'would-have-held'
 export const NOT_WRITTEN_YET: readonly string[] = [HOLD_KIND, SEEDED_KIND]
 /** Every kind of line the review counts from, by the file it is written to. */
 export const COUNTED_KINDS = {
-  decisions: ['offered', 'picked', 'declined', 'claimed', 'exempt', 'released', 'paired', SEEDED_KIND, 'result', 'owed', 'owed-due', 'owed-answered'],
+  decisions: ['offered', 'picked', 'declined', 'claimed', 'exempt', 'released', 'paired', SEEDED_KIND, 'result', 'owed', 'owed-due', 'owed-answered', 'owed-typed'],
   events: ['loaded', 'refused', WOULD_HOLD_KIND, HOLD_KIND, 'exemption-crossed', 'unseen-change', 'owed-withdrawn', 'result-missing'],
   errors: ['error'],
 } as const
@@ -86,6 +86,10 @@ export type Tallies = {
   throughElsewhere: number
   unseen: { lines: number; files: number }
   owed: { unanswered: number; overdue: number; notDue: number }
+  /** Answers to a question asked with the session's recommendation, and those Dan chose as recommended; at the judge step, each of its two answers apart. */
+  recommended: { answered: number; followed: number; judge: { met: number; metFollowed: number; notMet: number; notMetFollowed: number } }
+  /** The times Dan typed in place of choosing, and the questions he typed at. The lines counted hold none of his words. */
+  typed: { times: number; questions: number }
   mergesNoResult: number
   judged: { count: number; median: number; p90: number; max: number }
   errors: number
@@ -155,8 +159,11 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let crossed = 0
   let errors = 0
   const unseen = { lines: 0, files: 0 }
+  const recommended: Tallies['recommended'] = { answered: 0, followed: 0, judge: { met: 0, metFollowed: 0, notMet: 0, notMetFollowed: 0 } }
+  let typedTimes = 0
+  const typedAt = new Set<string>()
 
-  const each = (name: keyof Records, take: (kind: string, t: number, session: string, l: Record<string, unknown>) => void) => {
+  const each =(name: keyof Records, take: (kind: string, t: number, session: string, l: Record<string, unknown>) => void) => {
     const src = records[name]
     if (src.state !== 'read') return
     for (const body of src.texts) {
@@ -229,6 +236,25 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     } else if (kind === 'owed-answered') {
       const id = text(l.owed)
       if (id !== undefined) answered.add(id)
+      const advised = text(l.recommended)
+      if (advised !== undefined && inWindow(t)) {
+        const followed = text(l.chose) === advised
+        recommended.answered += 1
+        if (followed) recommended.followed += 1
+        if (l.step === 'judge' && advised === 'met') {
+          recommended.judge.met += 1
+          if (followed) recommended.judge.metFollowed += 1
+        } else if (l.step === 'judge' && advised === 'not-met') {
+          recommended.judge.notMet += 1
+          if (followed) recommended.judge.notMetFollowed += 1
+        }
+      }
+    } else if (kind === 'owed-typed') {
+      const id = text(l.owed)
+      if (id !== undefined && inWindow(t)) {
+        typedTimes += 1
+        typedAt.add(id)
+      }
     }
   })
 
@@ -394,6 +420,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     throughElsewhere,
     unseen,
     owed: { unanswered, overdue, notDue },
+    recommended,
+    typed: { times: typedTimes, questions: typedAt.size },
     mergesNoResult,
     judged: { count: times.length, median: at(0.5), p90: at(0.9), max: times[times.length - 1] ?? 0 },
     errors,
@@ -495,6 +523,17 @@ export const reviewLines = (t: Tallies): string[] => {
   out.push('', 'Also')
   out.push(`  Changes seen only afterwards: ${many(t.unseen.lines, 'time')}, ${many(t.unseen.files, 'file')}.`)
   out.push(`  Questions owed to Dan and unanswered: ${t.owed.unanswered} (${t.owed.overdue} for over a day), and ${t.owed.notDue} not yet due.`)
+  const r = t.recommended
+  out.push(r.answered > 0 ? `  Answers the session recommended to Dan: ${r.answered} answered, ${r.followed} as recommended.` : '  Answers the session recommended to Dan: none answered in this period.')
+  if (r.judge.met + r.judge.notMet > 0)
+    out.push(
+      `  Where the guard could not judge a result: the session recommended "it met it" ${many(r.judge.met, 'time')} and Dan chose it ${many(r.judge.metFollowed, 'time')}, and "partly or no" ${many(r.judge.notMet, 'time')} and Dan chose it ${many(r.judge.notMetFollowed, 'time')}.`,
+    )
+  out.push(
+    t.typed.times > 0
+      ? `  Dan typed in place of choosing: ${many(t.typed.times, 'time')}, at ${many(t.typed.questions, 'question')}. His words are kept in the guard's store on this Mac and in no record this review reads.`
+      : '  Dan typed in place of choosing: 0 times.',
+  )
   out.push(`  Merges of a bigger pick with no result: ${t.mergesNoResult}.`)
   out.push(
     t.judged.count > 0

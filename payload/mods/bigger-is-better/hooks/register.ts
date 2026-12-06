@@ -37,8 +37,11 @@ export const register: Register = on => {
   // publish this check refuses is still logged as it arrived.
   published(on, tool)
   design(on, tool)
-  owed(on, tool)
+  // Ahead of owed: of two hooks on one tool the engine asks the one registered first, and the
+  // results hook on a question for Dan words it before the owed hook reads it and carries on from
+  // his answer once that hook has recorded it.
   results(on, tool)
+  owed(on, tool)
   pairings(on, tool)
 
   on('session.start', async ($, e, next) => {
