@@ -8700,8 +8700,8 @@ milestone.
   file while reading as if it covered some. The picker words the list on a line of its own,
   Deletes files, under the Removes line of its version, and only where the version lists any:
   an offer that deletes no file is worded as it was, a format 1 offer of no bigger version is
-  worded to the character as format 1 worded it (one of two versions is drawn as the table,
-  whatever format stored it), and the row is kept for a fact that says something. The line
+  worded to the character as format 1 worded it (one of two versions is drawn as labeled
+  lines, whatever format stored it), and the row is kept for a fact that says something. The line
   is counted like any other, so a list that runs the picker past its rows is refused naming
   `removesPaths`. That line is the picker of one version's; the picker of two versions is a
   table since #4364, where the list has the "Deletes" row ("The picker of two versions, format 3
@@ -10137,8 +10137,8 @@ every guard's picker, a scan, and renders of the phone.
 - **The settled designs were redrawn to match, on Dan's answer.** Dan chose "1.1 Update the design
   pages" on 2026-12-05, in the main session's picker "Which of these should I act on?", under the
   line "the settled design pages for the offer picker (docs/design/bigger-is-better-offer.html and
-  the explainer) get redrawn to the labeled lines #4501 ships, replacing the table". No design
-  round was run. `docs/design/bigger-is-better-offer.html` now draws its one frame as labeled
+  the explainer) get redrawn to the labeled lines #4501 ships, replacing the table" (the line as
+  the picker showed it on 2026-12-05). No design round was run. `docs/design/bigger-is-better-offer.html` now draws its one frame as labeled
   lines, and D4 to D11, D14 and D17 are reworded, each keeping what it said before in its reason;
   D17 is proved by mod-kit's tests and the scan. `docs/design/bigger-is-better-explainer.html`
   changes its closing line and P8, and nothing else. Each page's spec was first rebuilt from the
