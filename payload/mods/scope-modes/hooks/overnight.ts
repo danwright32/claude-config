@@ -763,7 +763,7 @@ const POSTS: ReadonlySet<string> = new Set(['issue comment', 'pr comment', 'issu
 // read (undefined). REST and GraphQL reach the same decision through the same outcomes. `a` is
 // mod-kit's reading of the command (#961), asked once per command; with none, nothing it does or
 // where it goes can be said. `unread` is a call whose act or repository cannot be read, saying
-// which: refused like `refuse`, but only after the line itself is weighed (writeTarget). `write` is
+// which: refused like `refuse`, but only after the line itself is weighed (lineRefusal). `write` is
 // the repository the call names itself, undefined for none; `what` names the write for a refusal,
 // and `post` marks a comment or a new issue.
 type GhWrite = { write: string | undefined; what: string; post?: true; admin?: ModKitGh; label?: ModKitGh }
@@ -907,6 +907,17 @@ const otherHost = (call: OvernightCall): string | undefined => {
   return /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/.test(host) ? host : 'something that is no host name'
 }
 
+// Why a GitHub write is refused whatever the call says: gh may go somewhere the line's words do not
+// show. Weighed before an unread call's own reason, so those words win.
+const lineRefusal = (call: OvernightCall): string | undefined => {
+  // GH_REPO set inline in the command reaches gh past every word the reader gives.
+  const hid = hidden(call)
+  if (hid) return `write to GitHub in a line where gh may go somewhere its words do not show (${hid})`
+  const host = otherHost(call)
+  if (host) return `write to GitHub with GH_HOST set to ${host} in this session's environment, where gh sends every call that names no host of its own`
+  return undefined
+}
+
 // A GitHub write goes only to the repository the checkout it runs in is. `v.write` is the one the
 // call names (undefined: none, so gh takes GH_REPO, else the checkout's). The one exception is a
 // post (a comment or a new issue) from a folder that is no checkout (#4382): it goes to the
@@ -916,13 +927,7 @@ const otherHost = (call: OvernightCall): string | undefined => {
 // remotes name no one repository each stay refused, in their own words.
 // The repository the write reaches when the rule allows it, else why it is refused; every cause has
 // its own words, and none says a repository the command named could not be resolved.
-const writeTarget = async (v: { unread: string } | GhWrite, dir: string | null, call: OvernightCall, look: Look): Promise<{ why: string } | { repo: string }> => {
-  // GH_REPO set inline in the command reaches gh past every word the reader gives.
-  const hid = hidden(call)
-  if (hid) return { why: `write to GitHub in a line where gh may go somewhere its words do not show (${hid})` }
-  const host = otherHost(call)
-  if (host) return { why: `write to GitHub with GH_HOST set to ${host} in this session's environment, where gh sends every call that names no host of its own` }
-  if ('unread' in v) return { why: v.unread }
+const writeTarget = async (v: GhWrite, dir: string | null, call: OvernightCall, look: Look): Promise<{ why: string } | { repo: string }> => {
   const target = v.write
   if (dir === null || dir === MARK || dir.startsWith(`${MARK}/`)) return { why: 'write to GitHub from a folder the command line does not spell out, so which checkout it runs in cannot be told' }
   const here = await look.repoOf(dir)
@@ -1173,10 +1178,12 @@ export const overnightRefusal = async (call: OvernightCall, look: Look): Promise
       const out = c.proxied && proxiedOutputRefusal(call.writes, call.home)
       if (out) return out
       if (v) {
+        const early = lineRefusal(call)
+        if (early) return early
+        // A call that could not be read never passes the rule, so only a write is left below.
+        if ('unread' in v) return v.unread
         const to = await writeTarget(v, dir, call, look)
         if ('why' in to) return to.why
-        // A call that could not be read never passes the rule, so only a write is left here.
-        if ('unread' in v) return v.unread
         // An admin merge passes the same repository rule first, then goes to the judge handed in;
         // with none, it is refused as every other flag a merge may not carry (#2125).
         if (v.admin) {
