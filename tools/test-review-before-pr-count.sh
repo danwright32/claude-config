@@ -202,6 +202,93 @@ check_eq "and the ledger was not changed" "$led_before" "$(shasum "$LED" "$LED.1
 out="$(AI_REVIEW_STATE_DIR="$WORK/state" python3 -I "$TOOL" --records "$REC" --days 30 2>&1)"
 check_eq "with no --ledger it reads the one in the lessons review's state folder" "3" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
 
+echo "the success figures: pushes after opening, and opened to merged (claude-config#4358)"
+# Openings in a main session's record and in a subagent's, each with the answer gh pr create
+# printed, and a stand in gh that answers for each pull request as GitHub does.
+PRREC="$WORK/records-prs"; mkdir -p "$PRREC/proj/sessp/subagents"
+cat > "$WORK/mkpr.py" <<'PY'
+import json, sys
+def line(kind, **more):
+    d = {"type": kind, "timestamp": "2026-12-08T15:00:00.000Z"}; d.update(more); return json.dumps(d)
+def opened(n, rid, answer, error=False, head="feat/WOMBATBRANCH"):
+    call = line("assistant", cwd="/", message={"role": "assistant", "content": [{"type": "tool_use", "id": rid, "name": "Bash",
+        "input": {"command": "gh pr create --head %s --title OKAPITITLE --body B" % head}}]})
+    block = {"type": "tool_result", "tool_use_id": rid, "content": answer}
+    if error:
+        block["is_error"] = True
+    return call + "\n" + line("user", message={"role": "user", "content": [block]})
+url = "https://github.com/acme/widget/pull/%s"
+main = [opened(11, "toolu_p11", "Creating pull request\n" + url % 11 + "\n"),
+        opened(12, "toolu_p12", [{"type": "text", "text": url % 12}]),
+        opened(13, "toolu_p13", url % 13),
+        opened(14, "toolu_p14", url % 14),
+        opened(15, "toolu_p15", url % 15),
+        # gh pr create failing on a pull request that exists prints that one's address: no opening.
+        opened(16, "toolu_p16", "a pull request for branch already exists:\n" + url % 16, error=True),
+        # The same opening again, as a retry that printed the same address: counted once.
+        opened(11, "toolu_p11b", url % 11)]
+open(sys.argv[1] + "/proj/sessp.jsonl", "w").write("\n".join(main) + "\n")
+open(sys.argv[1] + "/proj/sessp/subagents/agent-p.jsonl", "w").write(opened(17, "toolu_p17", url % 17) + "\n")
+PY
+python3 "$WORK/mkpr.py" "$PRREC"
+# A record holding an opening in the window was last written in it.
+touch -t 202612081200 "$PRREC/proj/sessp.jsonl" "$PRREC/proj/sessp/subagents/agent-p.jsonl"
+PRBIN="$WORK/prbin"; mkdir -p "$PRBIN"
+cat > "$PRBIN/gh" <<'EOS'
+#!/usr/bin/env bash
+# 11 merged an hour after it opened, a commit dated after the opening; 12 merged after 20 minutes,
+# every commit dated before; 13 still open; 14 GitHub will not answer for; 15 opened before the
+# window; 17, from a subagent's record, merged after 30 minutes with no later commit.
+printf '%s\n' "$*" >> "$PR_GH_LOG"
+case "$*" in
+  "pr view 11 --repo acme/widget"*) echo '{"state":"MERGED","createdAt":"2026-12-08T15:00:00Z","mergedAt":"2026-12-08T16:00:00Z","commits":[{"committedDate":"2026-12-08T14:50:00Z"},{"committedDate":"2026-12-08T15:30:00Z"}]}' ;;
+  "pr view 12 --repo acme/widget"*) echo '{"state":"MERGED","createdAt":"2026-12-08T15:00:00Z","mergedAt":"2026-12-08T15:20:00Z","commits":[{"committedDate":"2026-12-08T14:59:00Z"}]}' ;;
+  "pr view 13 --repo acme/widget"*) echo '{"state":"OPEN","createdAt":"2026-12-08T15:00:00Z","mergedAt":null,"commits":[]}' ;;
+  "pr view 15 --repo acme/widget"*) echo '{"state":"MERGED","createdAt":"2026-12-01T15:00:00Z","mergedAt":"2026-12-01T15:10:00Z","commits":[]}' ;;
+  "pr view 17 --repo acme/widget"*) echo '{"state":"MERGED","createdAt":"2026-12-08T15:00:00Z","mergedAt":"2026-12-08T15:30:00Z","commits":[{"committedDate":"2026-12-08T14:00:00Z"}]}' ;;
+  *) echo "HTTP 404: Could not resolve to a PullRequest" >&2; exit 1 ;;
+esac
+EOS
+chmod +x "$PRBIN/gh"
+export PR_GH_LOG="$WORK/pr-gh-log"; : > "$PR_GH_LOG"
+prbefore="$(find "$PRREC" -type f -exec shasum {} + | sort -k2)"
+out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$PRREC" 2>&1)"; rc=$?
+check_eq "the success figures exit 0" "0" "$rc"
+check "they run the planted rows first" "planted rows: all " "$out"
+check_eq "every pull request gh pr create opened, in a main session's record or a subagent's, once each" "6" "$(count_of "$out" "pull requests gh pr create opened, found in the records")"
+check_eq "a pull request GitHub would not answer for is counted apart" "1" "$(count_of "$out" "could not be read from GitHub, so not counted below")"
+check_eq "merged pull requests opened in the window, the one opened before it and the open one left out" "3" "$(count_of "$out" "MERGED: merged pull requests opened in the window")"
+check_eq "the share's top: those with a commit dated after the opening" "1" "$(count_of "$out" "MERGED:   with a push after they opened (a commit dated after the opening)")"
+check "the share of merged pull requests with a push after opening, with its n" "share with a push after opening: 33% (1 of 3)" "$out"
+check "the median minutes from opened to merged, with its n" "median opened to merged: 30 minutes (n=3)" "$out"
+check "and the share with merges of the base branch left out" "share with a push after opening, base merges left out: 33% (1 of 3)" "$out"
+check_not "no branch is printed" "WOMBATBRANCH" "$out"
+check_not "no title is printed" "OKAPITITLE" "$out"
+check_not "no pull request address is printed" "acme/widget" "$out"
+check_eq "GitHub was asked once a pull request, the failed opening never" "6" "$(grep -c '^pr view' "$PR_GH_LOG")"
+check_eq "nothing it read was changed" "$prbefore" "$(find "$PRREC" -type f -exec shasum {} + | sort -k2)"
+out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-13 --to 2026-12-06 --records "$PRREC" 2>&1)"; rc=$?
+check_eq "a window that ends before it starts is refused" "2" "$rc"
+out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --records "$PRREC" 2>&1)"; rc=$?
+check_eq "the success figures without a window are refused" "2" "$rc"
+# The figures' own planted rows catch arithmetic that reads a commit before the opening as a push.
+cp "$TOOL" "$WORK/count-broken.py"
+python3 - "$WORK/count-broken.py" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = '(stamp(c.get("committedDate")) or 0) > opened'
+assert s.count(old) == 1
+open(p, "w").write(s.replace(old, '(stamp(c.get("committedDate")) or 0) < opened'))
+PY
+out="$(python3 -I "$WORK/count-broken.py" --hooks "$HOOKS" --planted-only 2>&1)"; rc=$?
+check_eq "figures that come out wrong on the planted rows exit 3" "3" "$rc"
+check "naming the figure" "pushed: planted 2, counted" "$out"
+NOPR="$WORK/records-none"; mkdir -p "$NOPR/proj"; printf '%s\n' '{"type":"user","message":{"role":"user","content":"go"}}' > "$NOPR/proj/s.jsonl"
+out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$NOPR" 2>&1)"; rc=$?
+check_eq "with no merged pull request it still exits 0" "0" "$rc"
+check "and says the share cannot be given, rather than a share of zero" "share with a push after opening: none merged, so no share" "$out"
+check "and the same for the median" "median opened to merged: none merged, so no median" "$out"
+
 echo "the count: what stops it"
 EMPTY="$WORK/hooks-empty"; mkdir -p "$EMPTY/lib"
 out="$(python3 -I "$TOOL" --hooks "$EMPTY" --records "$REC" 2>&1)"; rc=$?

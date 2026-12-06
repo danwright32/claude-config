@@ -4,6 +4,18 @@ session records (claude-config#4358).
 
     python3 -I tools/review-before-pr-count.py [--days 14] [--records DIR] [--hooks DIR]
     python3 -I tools/review-before-pr-count.py --planted-only
+    python3 -I tools/review-before-pr-count.py --pr-figures --from YYYY-MM-DD --to YYYY-MM-DD [--records DIR]
+
+--pr-figures prints the two figures the issue is judged by, for the pull requests gh pr create
+opened in this Mac's records (a subagent's included) whose opening falls in the window, read in US
+Eastern time with the second day not included: the share of the merged ones with a push after they
+opened, with its n, and the median minutes from opened to merged, with its n. Each pull request's
+state, times and commit dates come from GitHub through gh pr view, read only, one call a pull
+request. A push after opening is a commit whose commit date is after the opening: a commit made or
+rebased after it has one, a commit made before it and pushed after it does not, so that case is
+not seen. A pull request gh cannot read (a lapsed login, an account without access) is counted
+apart and left out of both figures. Run it over the week before the change as well as the week
+after, so the two are measured the same way.
 
 READ ONLY. It prints counts under fixed labels and nothing else. No command, branch, description,
 path or other text from a record is printed, written to a file or copied anywhere: a command is
@@ -68,10 +80,13 @@ Exit 0 counted; 2 wrong arguments or a library missing; 3 the planted rows came 
 """
 import argparse
 import collections
+import concurrent.futures
+import datetime
 import importlib.util
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -631,6 +646,173 @@ def planted_rows(ra, parser):
             for key, label in LABELS if counts[key] != PLANTED_COUNTS[key]]
 
 
+# --- the success figures: pushes after opening, and opened to merged ---
+
+PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]+)")
+GH_SECONDS = 60
+GH_WORKERS = 6
+EASTERN = "America/New_York"
+
+
+def pr_openings(records, since, parser, ra):
+    """The pull requests gh pr create opened, read from every record written on or after since,
+    a subagent's included: (owner/name, number) for each Bash call the guard's test reads as one
+    opening whose answer was no error, from the last pull request address that answer printed.
+    gh pr create that fails on a pull request already open prints that one's address too, as an
+    error, so an error answer opens nothing."""
+    found = set()
+    for folder, _dirs, names in os.walk(records):
+        for name in sorted(n for n in names if n.endswith(".jsonl")):
+            path = os.path.join(folder, name)
+            try:
+                if os.path.getmtime(path) < since:
+                    continue
+                handle = open(path, "rb")
+            except OSError:
+                continue
+            calls = set()
+            with handle:
+                for raw in handle:
+                    # An opening's command holds pr; its answer holds an address with /pull/.
+                    if b"pr" not in raw and b"/pull/" not in raw:
+                        continue
+                    try:
+                        entry = json.loads(raw.decode("utf-8", "replace"))
+                    except ValueError:
+                        continue
+                    if not isinstance(entry, dict):
+                        continue
+                    for block in ra.blocks(entry):
+                        if block.get("type") == "tool_use" and block.get("name") == "Bash":
+                            given = block.get("input") if isinstance(block.get("input"), dict) else {}
+                            command = given.get("command")
+                            if not isinstance(command, str) or not all(word.search(command) for word in MAY_OPEN):
+                                continue
+                            kind, creates, _head = parser.ask(command, entry.get("cwd") if isinstance(entry.get("cwd"), str) else "/")
+                            if kind == "opening" and creates == 1:
+                                calls.add(block.get("id"))
+                        elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls and not block.get("is_error"):
+                            addresses = PR_URL.findall(ra.said(block))
+                            if addresses:
+                                found.add((addresses[-1][0].lower(), int(addresses[-1][1])))
+    return found
+
+
+def gh_pull(repo, number):
+    """What GitHub says of one pull request: its state, when it opened and merged, and when each of
+    its commits was made. None when gh fails, is slow or answers in another shape."""
+    try:
+        done = subprocess.run(["gh", "pr", "view", str(number), "--repo", repo, "--json", "state,createdAt,mergedAt,baseRefName,commits"],
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=GH_SECONDS)
+        answer = json.loads(done.stdout.decode("utf-8", "replace")) if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return answer if isinstance(answer, dict) else None
+
+
+def stamp(text):
+    try:
+        return datetime.datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def pr_figures(pulls, start, end, fetch):
+    """The two figures claude-config#4358 is judged by, from GitHub's own answer for each pull
+    request: of the merged ones opened in [start, end), how many had a push after they opened, and
+    the median minutes from opened to merged. A push after opening is read as a commit whose
+    commit date is after the opening, which a commit made then or rebased then has; a commit made
+    before the opening and pushed after it is not seen."""
+    counts = collections.Counter(found=len(pulls))
+    minutes = []
+    with concurrent.futures.ThreadPoolExecutor(GH_WORKERS) as pool:
+        answers = list(pool.map(lambda pull: fetch(*pull), sorted(pulls)))
+    for answer in answers:
+        opened = stamp(answer.get("createdAt")) if answer else None
+        if answer is None or opened is None:
+            counts["unread"] += 1
+            continue
+        if answer.get("state") != "MERGED" or not start <= opened < end:
+            continue
+        merged = stamp(answer.get("mergedAt"))
+        if merged is None:
+            counts["unread"] += 1
+            continue
+        counts["merged"] += 1
+        minutes.append((merged - opened) / 60)
+        commits = answer.get("commits") if isinstance(answer.get("commits"), list) else []
+        later = [c for c in commits if isinstance(c, dict) and (stamp(c.get("committedDate")) or 0) > opened]
+        if later:
+            counts["pushed"] += 1
+        if any(not base_merge(c.get("messageHeadline"), answer.get("baseRefName")) for c in later):
+            counts["pushed_own"] += 1
+    counts["median"] = round(statistics.median(minutes)) if minutes else -1
+    return counts
+
+
+def base_merge(headline, base):
+    """Is this the headline git or GitHub writes on a merge that brings the base branch into the
+    pull request's branch? Such a commit comes from the base moving, which no order of review
+    changes, so the second share leaves it out. A rebase onto the base leaves no such mark and is
+    in both."""
+    if not isinstance(headline, str) or not isinstance(base, str) or not base:
+        return False
+    name = re.escape(base)
+    return re.match(r"Merge (?:branch '%s'|remote-tracking branch '(?:origin|upstream)/%s'|"
+                    r"branch '%s' of \S+|\S+/%s)(?: into |$)" % (name, name, name, name), headline) is not None
+
+
+def print_pr_figures(counts, first, last):
+    out = sys.stdout.write
+    out("pull requests opened from %s to %s (US Eastern, the second day not included)\n" % (first, last))
+    out("%7d  pull requests gh pr create opened, found in the records\n" % counts["found"])
+    out("%7d  could not be read from GitHub, so not counted below\n" % counts["unread"])
+    out("%7d  MERGED: merged pull requests opened in the window\n" % counts["merged"])
+    out("%7d  MERGED:   with a push after they opened (a commit dated after the opening)\n" % counts["pushed"])
+    out("%7d  MERGED:   with one other than a merge bringing in the base branch\n" % counts["pushed_own"])
+    if counts["merged"]:
+        out("share with a push after opening: %d%% (%d of %d)\n" % (round(100 * counts["pushed"] / counts["merged"]), counts["pushed"], counts["merged"]))
+        out("share with a push after opening, base merges left out: %d%% (%d of %d)\n"
+            % (round(100 * counts["pushed_own"] / counts["merged"]), counts["pushed_own"], counts["merged"]))
+        out("median opened to merged: %d minutes (n=%d)\n" % (counts["median"], counts["merged"]))
+    else:
+        out("share with a push after opening: none merged, so no share\n")
+        out("median opened to merged: none merged, so no median\n")
+
+
+PLANTED_PULLS = {
+    ("acme/widget", 1): {"state": "MERGED", "createdAt": "2026-01-05T15:00:00Z", "mergedAt": "2026-01-05T16:00:00Z",
+                         "commits": [{"committedDate": "2026-01-05T14:00:00Z"}, {"committedDate": "2026-01-05T15:10:00Z"}]},
+    ("acme/widget", 2): {"state": "MERGED", "createdAt": "2026-01-05T15:00:00Z", "mergedAt": "2026-01-05T15:10:00Z",
+                         "commits": [{"committedDate": "2026-01-05T14:59:59Z"}]},
+    ("acme/widget", 3): {"state": "OPEN", "createdAt": "2026-01-05T15:00:00Z", "mergedAt": None, "commits": []},
+    ("acme/widget", 4): {"state": "MERGED", "createdAt": "2025-12-01T15:00:00Z", "mergedAt": "2025-12-01T15:01:00Z", "commits": []},
+    ("acme/widget", 5): None,
+    ("acme/widget", 6): {"state": "MERGED", "createdAt": "2026-01-05T15:00:00Z", "mergedAt": "2026-01-05T17:00:00Z",
+                         "baseRefName": "main", "commits": [{"committedDate": "2026-01-05T14:00:00Z", "messageHeadline": "Fix"},
+                                                            {"committedDate": "2026-01-05T16:00:00Z",
+                                                             "messageHeadline": "Merge remote-tracking branch 'origin/main' into fix/x"}]},
+}
+PLANTED_PR_COUNTS = {"found": 6, "unread": 1, "merged": 3, "pushed": 2, "pushed_own": 1, "median": 60}
+
+
+def planted_pr_rows():
+    """The success figures' own planted rows: GitHub's answers written here, through the same
+    arithmetic. Returns the figures that came out wrong."""
+    start, end = stamp("2026-01-01T05:00:00Z"), stamp("2026-01-08T05:00:00Z")
+    counts = pr_figures(set(PLANTED_PULLS), start, end, lambda repo, number: PLANTED_PULLS[(repo, number)])
+    return ["%s: planted %d, counted %d" % (key, want, counts[key]) for key, want in PLANTED_PR_COUNTS.items() if counts[key] != want]
+
+
+def eastern_midnight(day):
+    from zoneinfo import ZoneInfo
+    try:
+        when = datetime.datetime.strptime(day, "%Y-%m-%d")
+    except (TypeError, ValueError):
+        fail(2, "--from and --to take a day as YYYY-MM-DD")
+    return when.replace(tzinfo=ZoneInfo(EASTERN)).timestamp()
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(add_help=True, description="Counts only. See the header of this file.")
@@ -640,21 +822,35 @@ def main():
     ap.add_argument("--planted-only", action="store_true")
     ap.add_argument("--ledger", default=os.path.join(
         os.environ.get("AI_REVIEW_STATE_DIR") or os.path.expanduser("~/.claude/state/ai-review"), "pr-opening-refusals.tsv"))
+    ap.add_argument("--pr-figures", action="store_true")
+    ap.add_argument("--from", dest="first")
+    ap.add_argument("--to", dest="last")
     args = ap.parse_args()
     if args.days < 1:
         fail(2, "--days takes a whole number of days, 1 or more")
+    if args.pr_figures:
+        if not args.first or not args.last:
+            fail(2, "--pr-figures needs the window it counts, as --from YYYY-MM-DD --to YYYY-MM-DD")
+        start, end = eastern_midnight(args.first), eastern_midnight(args.last)
+        if end <= start:
+            fail(2, "--to must be a later day than --from")
     ra = load_reader(args.hooks)
     parser = Parser(args.hooks)
-    wrong = planted_rows(ra, parser)
+    wrong = planted_rows(ra, parser) + planted_pr_rows()
     if wrong:
         parser.close()
         sys.stdout.write("PLANTED ROWS WRONG, so no record was read:\n")
         for line in wrong:
             sys.stdout.write("  " + line.strip() + "\n")
         sys.exit(3)
-    sys.stdout.write("planted rows: all %d counts came out as planted\n" % len(LABELS))
+    sys.stdout.write("planted rows: all %d counts came out as planted\n" % (len(LABELS) + len(PLANTED_PR_COUNTS)))
     if args.planted_only:
         parser.close()
+        return
+    if args.pr_figures:
+        pulls = pr_openings(args.records, start, parser, ra)
+        parser.close()
+        print_pr_figures(pr_figures(pulls, start, end, gh_pull), args.first, args.last)
         return
     since = time.time() - args.days * 86400
     counts = count_folder(args.records, since, ra, parser)
