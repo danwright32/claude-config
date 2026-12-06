@@ -29,7 +29,9 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterResults } from '../types/index.d.ts'
+import { dispatchedUnder } from './agents.ts'
 import { asked, readAbout, readTyped, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
+import type { ClaimedJob } from './claimed.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
@@ -41,7 +43,35 @@ import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type Stored
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
 import { OFFER_FIRST, QuestionUnread, QuestionUnworded, askSaid, callFor, converted, dayOf, owe, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
-import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, unkept, type Answer, type Pass } from './passes.ts'
+import {
+  KEEP_DAYS,
+  PASS_PREFIX,
+  SUBAGENT,
+  among,
+  bare,
+  base,
+  claimedUnder,
+  clip,
+  isCount,
+  isTime,
+  iso,
+  issueSubject,
+  live,
+  offerFault,
+  oneOf,
+  readPass,
+  refusal,
+  refused,
+  storeRead,
+  storeRemove,
+  storeWrite,
+  strangers,
+  subjectAt,
+  subjectsRead,
+  unkept,
+  type Answer,
+  type Pass,
+} from './passes.ts'
 import { FolderGone } from './programs.ts'
 import { DECISIONS, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
@@ -844,11 +874,13 @@ async function typedBeside($: EngineInterface, r: Result, q: Owed): Promise<void
 const AGAIN = 'Send it again, and if it fails again tell Dan.'
 const idOf = (callId: unknown): string => (typeof callId === 'string' ? callId : '')
 
-type Job = { subject: string; branch: string | null; shown: string; lasting: boolean; ended: boolean; kindOfWork?: Pass['kindOfWork']; whatItIsFor?: Pass['whatItIsFor'] }
+// `unheld` is there for a job found in what is kept of its offer's jobs: its subject's pass is another's now, or gone, so no merge is held for it.
+type Job = { subject: string; branch: string | null; shown: string; lasting: boolean; ended: boolean; kindOfWork?: Pass['kindOfWork']; whatItIsFor?: Pass['whatItIsFor']; unheld?: true }
 
 // The job a result of `offer` is for in the repository `main`: a pass claimed under a bigger pick
 // of that offer, the one of the branch the call's path is on first and a live one before an ended
-// one, or the job an earlier result was written for once its pass is gone.
+// one; then a job kept as claimed under that pick whose subject's pass another was written over;
+// or the job an earlier result was written for once its pass is gone.
 async function jobFor($: EngineInterface, offer: string, main: string, placedKey: string, prior: Result | undefined): Promise<Job | undefined> {
   const kept = await passesKept($, await $.store.keys())
   const mine = kept.passes.flatMap(p => {
@@ -857,9 +889,70 @@ async function jobFor($: EngineInterface, offer: string, main: string, placedKey
   })
   const best = mine.find(x => x.p.subject === placedKey && live(x.p)) ?? mine.find(x => live(x.p)) ?? mine[0]
   if (best !== undefined) return { subject: best.p.subject, branch: best.at.branch, shown: best.at.shown, lasting: best.p.lasting, ended: best.p.ended !== undefined, kindOfWork: best.p.kindOfWork, whatItIsFor: best.p.whatItIsFor }
+  const claimed = (await claimedUnder($, offer)).jobs.flatMap(j => {
+    const at = j.picked === 'bigger' ? placedIn(j.subject, main) : undefined
+    return at === undefined ? [] : [{ j, at }]
+  })
+  const job = claimed.find(x => x.j.subject === placedKey) ?? claimed[0]
+  if (job !== undefined) {
+    const { j, at } = job
+    // Its subject merging is the job shipping, whichever offer the subject's pass named by then.
+    const merged = j.ended !== undefined || kept.passes.some(p => p.subject === j.subject && p.ended !== undefined && Date.parse(p.ended.at) >= Date.parse(j.at))
+    return { subject: j.subject, branch: at.branch, shown: at.shown, lasting: j.lasting, ended: merged, kindOfWork: j.kindOfWork, whatItIsFor: j.whatItIsFor, unheld: true }
+  }
   if (prior !== undefined) return { subject: prior.subject, branch: placedIn(prior.subject, main)?.branch ?? null, shown: prior.shown, lasting: true, ended: false, kindOfWork: prior.kindOfWork, whatItIsFor: prior.whatItIsFor }
   if (kept.unread) await fault($, `read ${kept.unread} of the passes it keeps`, 'a job built under one of them cannot be given a result', new Error('a stored pass no longer reads as one'))
   return undefined
+}
+
+// How Dan reads a subject of any repository, as placedIn words one of the repository it is asked about.
+const shownAnywhere = (subject: string): string => {
+  const issue = /^issue:(.+)#(\d+)$/.exec(subject)
+  if (issue !== null) return `issue ${issue[2] ?? ''} in ${base(issue[1] ?? '')}`
+  const cut = subject.startsWith('tree:') ? -1 : subject.lastIndexOf('@')
+  return cut > 0 ? `${subject.slice(cut + 1)} in ${base(subject.slice(0, cut))}` : clip(subject)
+}
+
+type Found = { said: string; facts: Record<string, unknown> }
+
+// What the store holds of an offer no job in `main` was found for, for the refusal to say and the
+// events file to keep: the offer and Dan's pick, each dispatch still kept that names it, and each
+// claim under it with what was written over its pass. Throws when the store fails or what it holds
+// of the offer does not read.
+async function foundFor($: EngineInterface, offer: string, main: string): Promise<Found> {
+  const s = await storedOffer($, offer)
+  const pick = s?.picked?.picked
+  const offerSaid =
+    s === undefined
+      ? `no offer is stored under ${offer}`
+      : s.state === 'pending'
+        ? `offer ${offer} is stored and still waits on Dan's choice`
+        : s.state === 'declined' || pick === undefined
+          ? `offer ${offer} is stored and was closed with no pick`
+          : pick === 'bigger'
+            ? `offer ${offer} is stored and Dan picked the bigger version`
+            : pick === 'asked'
+              ? `offer ${offer} is stored and Dan picked the version he asked for, not the bigger one`
+              : `offer ${offer} is stored and had no bigger version to pick`
+  const dispatches = await dispatchedUnder($, offer)
+  const dispatchSaid = dispatches.length ? `a dispatch names it for ${dispatches.map(d => shownAnywhere(d.subject).replace(/^issue /, 'issue #')).join(' and ')}` : 'no dispatch it keeps names that offer'
+  const claims = new Map<string, ClaimedJob['over']>()
+  for (const j of (await claimedUnder($, offer)).jobs) claims.set(j.subject, j.over)
+  // A pass that names the offer stands, whatever was once about to be written over it.
+  for (const p of (await passesKept($, await $.store.keys())).passes) if (p.kind === 'claimed' && p.offer === offer) claims.set(p.subject, undefined)
+  const here = [...claims.keys()].filter(subject => placedIn(subject, main) !== undefined).length
+  const claimSaid = claims.size
+    ? `a claim under it is recorded for ${[...claims]
+        .map(([subject, over]) => {
+          const by = over === undefined ? '' : `, written over by ${over.offer !== undefined ? `a claim under offer ${over.offer}` : `a pass of the kind ${over.kind}`}`
+          return `${shownAnywhere(subject)}${by}${placedIn(subject, main) === undefined ? ', which is not in the repository of the path given' : ''}`
+        })
+        .join(', and for ')}`
+    : 'no claim under it is recorded'
+  return {
+    said: `${offerSaid}; ${dispatchSaid}; ${claimSaid}.`,
+    facts: { stored: s?.state ?? 'none', ...(pick !== undefined ? { picked: pick } : {}), dispatched: dispatches.length, claimed: claims.size, here },
+  }
 }
 
 async function takeResult($: EngineInterface, input: Record<string, unknown>, callId: unknown, agent: string | null): Promise<Answer> {

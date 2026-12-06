@@ -291,6 +291,23 @@ test('a later session dispatches a phase issue an earlier one covered under Danâ
   expect(passesKept(w).find(p => p.subject === `${APP}@worktree-agent-a1`)).toMatchObject({ kind: 'claimed', offer: 'o1', session: 's2', agent: 'a1' })
 })
 
+test('a later session dispatches a phase issue under the offer an earlier one covered it under, after another offer covered the same issue, and under no offer that never covered it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  await answered($, w, 'o3')
+  expect((await tool($, COVER, { offer: 'o1', issues: [15], path: APP })).deny).toBeUndefined()
+  expect((await tool($, COVER, { offer: 'o2', issues: [15], path: APP })).deny).toBeUndefined()
+  expect(passesKept(w).filter(p => p.subject === `issue:${APP}#15`).map(p => p.offer)).toEqual(['o2'])
+  w.tctl.session = 's2'
+  expect((await tool($, DISPATCH, { issue: 15, offer: 'o3', path: APP })).deny).toContain('Offer o3 was answered in another session')
+  expect((await tool($, DISPATCH, { issue: 16, offer: 'o1', path: APP })).deny).toContain('Offer o1 was answered in another session')
+  expect(dispatchesKept(w)).toEqual([])
+  const r = await tool($, DISPATCH, { issue: 15, offer: 'o1', path: APP })
+  expect(r.deny).toBeUndefined()
+  expect(dispatchesKept(w)[0]).toMatchObject({ issue: 15, offer: 'o1', session: 's2' })
+})
+
 test('his answer outranks a tool: an exemption is dispatched over neither a dispatch under his pick nor an issue covered by it', KIT, async ($, on) => {
   const w = await app($, on)
   await dispatched($, w)

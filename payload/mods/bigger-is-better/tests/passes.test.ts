@@ -14,9 +14,11 @@ import {
   SWEEP_EVERY_MS,
   changedLines,
   isDocs,
+  passKey,
   readPass,
   uncovered,
 } from '../hooks/passes.ts'
+import { readClaimed } from '../hooks/claimed.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { APP, T0, KIT, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
@@ -695,4 +697,116 @@ test('on a Claude Code too old for the guard, a session start with an offer in t
   expect(w.logs).toEqual([TOO_OLD])
   expect(Object.keys(w.store)).toContain('offer:o1')
   expect(w.errors()).toHaveLength(1)
+})
+
+// ---- The jobs claimed under each offer ----
+
+const jobsKept = (w: TW) => w.kept('claimed:')
+const BRANCH_SUBJECT = `${APP}@12-faster-report`
+
+test('a claim and a cover each keep their job under the offer, and a stored record of an offer is read back whole or not at all', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect((await tool($, COVER, { offer: 'o1', issues: [13], path: APP })).deny).toBeUndefined()
+  const kept = jobsKept(w)[0] as Record<string, unknown>
+  expect(jobsKept(w)).toHaveLength(1)
+  expect(kept).toMatchObject({
+    v: 1,
+    offer: 'o1',
+    jobs: [
+      { subject: BRANCH_SUBJECT, at: new Date(T0).toISOString(), session: 's1', agent: null, lasting: true, picked: 'bigger', kindOfWork: TWO.kindOfWork, whatItIsFor: TWO.whatItIsFor },
+      { subject: `issue:${APP}#13`, lasting: true, picked: 'bigger' },
+    ],
+  })
+  expect(readClaimed('o1', kept)).toEqual({ claimed: kept })
+  const job = (kept.jobs as Record<string, unknown>[])[0]
+  for (const [bad, why] of [
+    ['a pass', 'it is not a record'],
+    [{ ...kept, v: 2 }, 'it was written under format 2, and this version of the guard reads only format 1'],
+    [{ ...kept, offer: 'o2' }, 'it is the record of another offer'],
+    [{ ...kept, jobs: 'none' }, 'it holds no list of jobs'],
+    [{ ...kept, jobs: [{ ...job, picked: 'largest' }] }, 'one of its jobs does not read as one'],
+    [{ ...kept, jobs: [{ ...job, at: 'yesterday' }] }, 'one of its jobs does not read as one'],
+    [{ ...kept, jobs: [{ ...job, over: { kind: 'claimed' } }] }, 'one of its jobs does not read as one'],
+    [{ ...kept, jobs: [job, job] }, 'it holds one subject twice'],
+  ] as const)
+    expect(readClaimed('o1', bad)).toEqual({ unread: why })
+})
+
+test('a claim whose pass the store does not keep leaves no job under its offer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.lost = 'pass:'
+  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store did not keep it)`)
+  expect(jobsKept(w)).toEqual([])
+  expect(passesKept(w)).toEqual([])
+})
+
+test('a claim that fails over a job of the same offer puts that job back as it was', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  const before = JSON.parse(JSON.stringify(jobsKept(w)))
+  await w.clock.advance(5000)
+  w.tctl.lost = 'pass:'
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toContain(`${FAILED}keep the pass for this claim`)
+  expect(jobsKept(w)).toEqual(before)
+})
+
+test('a cover that fails part way leaves no job under its offer for an issue whose pass it took back', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.lost = await passKey(`issue:${APP}#14`, true, 's1')
+  const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store did not keep it)`)
+  expect(passesKept(w)).toEqual([])
+  expect(jobsKept(w)).toEqual([])
+})
+
+test('a claim written over by another offer is kept under its own offer first, with the offer that replaced it, and a cover says in its decisions line which offers it replaced', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: APP })).deny).toBeUndefined()
+  await w.clock.advance(5000)
+  expect((await tool($, COVER, { offer: 'o2', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  expect(jobsKept(w).find(j => j.offer === 'o1')).toMatchObject({
+    jobs: [{ subject: `issue:${APP}#12`, at: new Date(T0).toISOString(), over: { at: new Date(T0 + 5000).toISOString(), kind: 'claimed', offer: 'o2' } }],
+  })
+  expect(w.decisions().filter(l => l.kind === 'covered').at(-1)).toMatchObject({ offer: 'o2', issues: [12, 13], replaced: [{ issue: 12, kind: 'claimed', offer: 'o1' }] })
+  expect(w.decisions().filter(l => l.kind === 'covered')[0]?.replaced).toBeUndefined()
+})
+
+test('the jobs kept under an offer go with the offer, and an offer stays while a branch claimed under it still has a pass', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  await answered($, w, 'o2')
+  expect((await tool($, CLAIM, { offer: 'o2', path: FILE })).deny).toBeUndefined()
+  await answered($, w, 'gone')
+  // A job whose branch holds no pass any more, under an offer nothing else names.
+  w.store['claimed:gone'] = {
+    v: 1,
+    offer: 'gone',
+    jobs: [{ subject: `${APP}@9-long-merged`, at: new Date(T0).toISOString(), session: 's1', agent: null, lasting: true, picked: 'bigger', kindOfWork: TWO.kindOfWork, whatItIsFor: TWO.whatItIsFor }],
+  }
+  w.store['claimed:orphan'] = { v: 1, offer: 'orphan', jobs: [] }
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  await start($, w)
+  expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[BRANCH_SUBJECT, 'o2']])
+  expect(Object.keys(w.store).filter(k => k.startsWith('offer:')).sort()).toEqual(['offer:o1', 'offer:o2'])
+  expect(Object.keys(w.store).filter(k => k.startsWith('claimed:')).sort()).toEqual(['claimed:o1', 'claimed:o2'])
+  expect(sweepLine(w).at(-1)).toMatchObject({ offers: 1, passes: 0, jobs: 2, unread: 0 })
+})
+
+test('a record of claimed jobs the sweep cannot read is left where it is and counted, and its offer is not cleared out', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.store['claimed:o1'] = { v: 9, offer: 'o1', jobs: [] }
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  await start($, w)
+  expect(Object.keys(w.store).filter(k => k.startsWith('offer:') || k.startsWith('claimed:')).sort()).toEqual(['claimed:o1', 'offer:o1'])
+  expect(sweepLine(w).at(-1)).toMatchObject({ offers: 0, jobs: 0, unread: 1 })
 })

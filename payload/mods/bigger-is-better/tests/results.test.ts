@@ -200,6 +200,136 @@ test('a result is refused where no job is built under a bigger pick of its offer
   expect(of(w.events(), 'result-refused').map(l => l.why)).toEqual(['no-bigger-job', 'no-bigger-job', 'no-bigger-job', 'no-checkout'])
 })
 
+// ---- A job claimed under one offer, on a branch another offer then claimed ----
+
+const DISPATCH = 'mcp__bigger-is-better__dispatch'
+const jobsKept = (w: TW) => w.kept('claimed:')
+/** An issue dispatched under an offer Dan picked the bigger version of, and its agent's claim of the branch `path` is on. */
+const agentBuilt = async ($: T$, w: TW, id = 'o1', agent = 'a1', issue = 12, path = FILE) => {
+  if (w.store[`offer:${id}`] === undefined) await answered($, w, id, HUNDRED)
+  expect((await tool($, DISPATCH, { issue, offer: id, path: APP })).deny).toBeUndefined()
+  expect((await tool($, CLAIM, { issue, path }, { agentId: agent })).deny).toBeUndefined()
+}
+
+test('a result for a job an agent claimed under the bigger pick is recorded after its issue was dispatched again under another offer and a second agent claimed the branch', KIT, async ($, on) => {
+  const w = await app($, on)
+  await agentBuilt($, w)
+  await agentBuilt($, w, 'o2', 'a2')
+  expect(w.kept('pass:').map(p => [p.subject, p.offer])).toEqual([[SUBJECT, 'o2']])
+  const r = await result($, ONE_TEN)
+  expect(r.deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT, shown: SHOWN, verdict: 'met' }])
+  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', agent: 'a2', replaced: 'claimed', replacedOffer: 'o1' })
+})
+
+test('a result for a job an agent claimed under the bigger pick is recorded after the main session claimed the branch under another offer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await agentBuilt($, w)
+  await built($, w, HUNDRED, 'o2')
+  expect(w.kept('pass:').map(p => [p.subject, p.offer])).toEqual([[SUBJECT, 'o2']])
+  expect((await result($, ONE_TEN)).deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT, verdict: 'met' }])
+  expect(of(w.decisions(), 'claimed').at(-1)).toMatchObject({ offer: 'o2', replaced: 'claimed', replacedOffer: 'o1' })
+})
+
+test('a second claim of a branch under the same offer keeps one job for the offer, and its result is recorded', KIT, async ($, on) => {
+  const w = await app($, on)
+  await agentBuilt($, w)
+  await agentBuilt($, w, 'o1', 'a2')
+  expect(jobsKept(w)).toMatchObject([{ v: 1, offer: 'o1', jobs: [{ subject: SUBJECT, agent: 'a2', picked: 'bigger' }] }])
+  expect((jobsKept(w)[0]?.jobs as unknown[]).length).toBe(1)
+  expect((await result($, ONE_TEN)).deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT, verdict: 'met' }])
+})
+
+test('whichever two claims land on a job, by an agent, the main session or a cover, under one offer or two, a result for a claimed job is recorded and one for an offer nobody claimed is refused', KIT, async ($, on) => {
+  const w = await app($, on)
+  const KINDS = ['agent', 'main', 'cover'] as const
+  let n = 100
+  for (const first of KINDS)
+    for (const second of KINDS)
+      for (const same of [true, false]) {
+        n += 1
+        const issue = n
+        const branch = `${issue}-job`
+        const root = `${APP}/.claude/worktrees/${branch}`
+        const file = `${root}/src/job.ts`
+        const said = `${first} then ${second}, ${same ? 'one offer' : 'two offers'}`
+        w.trees[root] = onBranch(branch, [issue], { gitdir: `${APP}/.git/worktrees/${branch}` })
+        const claim = async (kind: (typeof KINDS)[number], id: string, agent: string) => {
+          if (w.store[`offer:${id}`] === undefined) await answered($, w, id, HUNDRED)
+          const r =
+            kind === 'agent'
+              ? ((await tool($, DISPATCH, { issue, offer: id, path: APP })).deny ?? (await tool($, CLAIM, { issue, path: file }, { agentId: agent })).deny)
+              : kind === 'main'
+                ? (await tool($, CLAIM, { offer: id, path: file })).deny
+                : (await tool($, COVER, { offer: id, issues: [issue], path: APP })).deny
+          expect(`${said}: ${r ?? 'claimed'}`).toBe(`${said}: claimed`)
+        }
+        const [a, b, c] = [`a${n}`, same ? `a${n}` : `b${n}`, `c${n}`]
+        await claim(first, a, 'a1')
+        await claim(second, b, 'a2')
+        await answered($, w, c, HUNDRED)
+        for (const id of new Set([a, b])) {
+          const r = await tool($, RESULT, { offer: id, path: file, ...ONE_TEN }, { tool_use_id: `r-${id}` })
+          expect(`${said}, offer ${id}: ${r.deny ?? 'recorded'}`).toBe(`${said}, offer ${id}: recorded`)
+        }
+        const none = await tool($, RESULT, { offer: c, path: file, ...ONE_TEN }, { tool_use_id: `r-${c}` })
+        expect(`${said}: ${none.deny ?? 'recorded'}`).toContain('no claim under it is recorded')
+        expect(w.store[`result:${c}`]).toBeUndefined()
+      }
+  expect(n).toBe(118)
+})
+
+test('a refused result says what the guard found: the offer and its pick, a dispatch naming it, a claim under it, and the offer that claim was written over by', KIT, async ($, on) => {
+  const w = await app($, on)
+  const refusedFor = async (id: string) => (await result($, { ...FORTY, offer: id })).deny ?? ''
+  expect(await refusedFor('o9')).toBe(
+    "No job in app is built under Dan's pick of the bigger version of offer o9. What the guard found: no offer is stored under o9; no dispatch it keeps names that offer; no claim under it is recorded. A result is recorded for a job claimed under his pick of a bigger version, with the path of a file in that job's repository. Nothing was recorded.",
+  )
+  await offer($, HUNDRED, 'o8')
+  expect(await refusedFor('o8')).toContain("What the guard found: offer o8 is stored and still waits on Dan's choice; no dispatch it keeps names that offer; no claim under it is recorded.")
+  await answered($, w, 'o3', HUNDRED)
+  expect(await refusedFor('o3')).toContain('What the guard found: offer o3 is stored and Dan picked the bigger version; no dispatch it keeps names that offer; no claim under it is recorded.')
+  expect((await tool($, DISPATCH, { issue: 12, offer: 'o3', path: APP })).deny).toBeUndefined()
+  expect(await refusedFor('o3')).toContain('What the guard found: offer o3 is stored and Dan picked the bigger version; a dispatch names it for issue #12 in app; no claim under it is recorded.')
+  await built($, w, HUNDRED, 'o2', 'As asked')
+  expect(await refusedFor('o2')).toContain(`What the guard found: offer o2 is stored and Dan picked the version he asked for, not the bigger one; no dispatch it keeps names that offer; a claim under it is recorded for ${SHOWN}.`)
+  await built($, w, HUNDRED, 'o4', 'As asked')
+  expect(await refusedFor('o2')).toContain(`a claim under it is recorded for ${SHOWN}, written over by a claim under offer o4.`)
+  w.trees['/w/other'] = onBranch('7-other-job', [7], { main: '/w/other' })
+  await built($, w, HUNDRED, 'o5', 'Bigger (Recommended)', '/w/other/src/x.ts')
+  expect(await refusedFor('o5')).toContain('What the guard found: offer o5 is stored and Dan picked the bigger version; no dispatch it keeps names that offer; a claim under it is recorded for 7-other-job in other, which is not in the repository of the path given.')
+  expect(kept(w)).toEqual([])
+  expect(of(w.events(), 'result-refused').at(-1)).toMatchObject({ why: 'no-bigger-job', offer: 'o5', stored: 'picked', picked: 'bigger', dispatched: 0, claimed: 1, here: 0 })
+  expect(of(w.events(), 'result-refused')[0]).toMatchObject({ why: 'no-bigger-job', offer: 'o9', stored: 'none', dispatched: 0, claimed: 0, here: 0 })
+})
+
+test('a store written before the jobs claimed under an offer were kept still reads: its claim is found for a result, and is kept once another offer claims the branch', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  // As the store was written before the record existed: the pass, and nothing beside it.
+  for (const key of Object.keys(w.store)) if (key.startsWith('claimed:')) delete w.store[key]
+  expect((await result($, ONE_TEN)).deny).toBeUndefined()
+  delete w.store['result:o1']
+  await built($, w, HUNDRED, 'o2')
+  expect(jobsKept(w).find(j => j.offer === 'o1')).toMatchObject({ v: 1, offer: 'o1', jobs: [{ subject: SUBJECT, picked: 'bigger', over: { kind: 'claimed', offer: 'o2' } }] })
+  expect((await result($, ONE_TEN)).deny).toBeUndefined()
+  expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT, verdict: 'met' }])
+})
+
+test('a short result for a job whose branch another offer has claimed says the guard holds no merge for its answer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  const held = said(await result($, FORTY))
+  expect(held).toContain('The guard holds its merge until he answers.')
+  await built($, w, HUNDRED, 'o2')
+  const r = await result($, FORTY, 't2')
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain(`${SHOWN} is no longer built under this offer, so the guard holds no merge for his answer.`)
+  expect(said(r)).not.toContain('The guard holds its merge')
+})
+
 test('promised 100 and measured 110 is recorded as met, with the kind of work and what it is for (R11), and Dan is shown one line', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
