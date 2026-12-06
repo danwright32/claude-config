@@ -705,7 +705,9 @@ if [ "$rc" = 1 ] && grep -q '^judge could not start: the time limit runner ran n
 else no "#4528 a limit of 0 with no timeout command should start no judge and count no call, got rc $rc [$PC_JUDGE_ERR], claude $([ -e "$TMPROOT/ttl" ] && echo ran || echo 'not run'), model [$PC_JUDGE_MODEL]"; fi
 # The runner missing beside the library (a partial install) starts no judge either.
 LONE="$TMPROOT/lonelib"; mkdir -p "$LONE"
-cp "$LIB" "$LONE/push-changes.sh"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$LONE" push-changes.sh >/dev/null \
+  || no "#4528 push-changes.sh did not install into the partial install folder"
+rm -f "$LONE/run-with-limit.sh" "$LONE/run-with-limit.py"
 rm -f "$TMPROOT/ttl"
 lone="$( . "$LONE/push-changes.sh"; PATH="$CACHE_STUB:$NOTO" pc_judge sonnet 7 "rubric" "input" >/dev/null 2>&1; printf '%s|%s|%s' "$?" "$PC_JUDGE_ERR" "$PC_JUDGE_MODEL" )"
 if grep -q '^1|judge could not start: no timeout command on PATH and .*run-with-limit\.sh is missing, [^|]*|$' <<< "$lone" && [ ! -e "$TMPROOT/ttl" ]; then ok
