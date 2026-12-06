@@ -15372,7 +15372,14 @@ asked too. One past `GREW_TEST_BAR` (three times its lines or its files) is a `g
 `decisions.jsonl`, and nothing is held for size until #4186 sets the bar. Each session start
 in a repository lists the results due after shipping whose day has passed and the bigger picks
 whose pull request merged with no result, until one is recorded (`docs/mods-design.md`,
-"Results and the merge hold").
+"Results and the merge hold"). Since #4500 the mod keeps the jobs claimed under each offer in a
+record of the offer's own, beside the passes: a branch holds one pass, which names only the offer
+that claimed it last, so a result is recorded for a job whatever claimed its branch since, a
+refused result says what the mod found (the offer and its pick, each dispatch that names it, each
+claim under it and what replaced that claim), and a merge is held until every bigger pick its
+branch was claimed under has a result (Dan, 2026-12-05: "1.1 Wait for both (Recommended)"), each
+of them listed at a session start if the branch merged without one (`docs/mods-design.md`, "The
+jobs claimed under each offer").
 Since #4184 the pairings Dan exempted are a list in the mod, `pairings.json`, each entry with
 the day he decided and its issue, changed only by a pull request after his answer and never
 written by the mod. An entry with no day or no issue makes the whole file unread, and an unread
