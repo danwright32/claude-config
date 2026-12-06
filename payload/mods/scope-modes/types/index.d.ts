@@ -175,6 +175,13 @@ declare module 'claude-code' {
        * mark could not clear does not put that morning again. Null when none has gone in.
        */
       morningPut: { generation: string | null; calls: string[] } | null
+      /**
+       * What /wake-here put to Dan from this session's held list (#4437): the night it left, and the
+       * held calls that went in, written by a write of its own. The session's morning for that night
+       * leaves them out, so a reload whose held list could not be cleared does not put them again; a
+       * later night's record replaces it. Null when the session has left no night.
+       */
+      hereDelivered: { generation: string; calls: string[] } | null
       /** Whether this session's morning turn left a picker unanswered, asked again with Dan's next message (#1285). */
       morningUnanswered: boolean
       /**

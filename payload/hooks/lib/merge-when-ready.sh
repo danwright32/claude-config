@@ -411,8 +411,8 @@ top="$(git rev-parse --show-toplevel 2>/dev/null)" || usage "run it from a check
 caller_dir="$(pwd -P)"
 cd "$top" || usage "could not enter $top."
 
-# shellcheck source=merge-target.sh
-. "$MWR_LIB/merge-target.sh" 2>/dev/null || early "$MWR_LIB/merge-target.sh is missing, so the pull request cannot be read. Nothing was merged."
+# shellcheck source=merge-read.sh
+. "$MWR_LIB/merge-read.sh" 2>/dev/null || early "$MWR_LIB/merge-read.sh is missing, so the pull request cannot be read. Nothing was merged."
 # shellcheck source=gh-poll.sh
 . "$MWR_LIB/gh-poll.sh" 2>/dev/null || early "$MWR_LIB/gh-poll.sh, the polling policy every look follows, is missing. Nothing was merged."
 POLL_MAX="$(num_or "${MWR_POLL_MAX_SECONDS:-}" "$GHP_MAX_DEFAULT")"; [ "$POLL_MAX" -ge "$POLL" ] || POLL_MAX="$POLL"
@@ -421,6 +421,8 @@ interval="$POLL"
 . "$MWR_LIB/merge-turn.sh" 2>/dev/null || early "$MWR_LIB/merge-turn.sh is missing, so the repository's turn to merge cannot be taken. Nothing was merged."
 # shellcheck source=stacked-prs.sh
 . "$MWR_LIB/stacked-prs.sh" 2>/dev/null || early "$MWR_LIB/stacked-prs.sh is missing, so the pull requests stacked on a branch cannot be listed. Nothing was merged."
+# shellcheck source=touched-suites.sh
+. "$MWR_LIB/touched-suites.sh" 2>/dev/null || early "$MWR_LIB/touched-suites.sh is missing, so which suites a pull request touches cannot be read. Nothing was merged."
 # A DELIBERATE LOAD WINDOW is named beside every failure (claude-config#1618). On 2026-10-23 this
 # helper stopped five times on GitHub reads at a load average of 342 while a builder's load
 # reproduction ran, and nothing it said named that load. tools/load-window.sh records each window in
@@ -440,7 +442,7 @@ fi
 # writers do nothing, and every run of this counts as busy, as before.
 # shellcheck source=merge-phase.sh
 if ! . "$MWR_LIB/merge-phase.sh" 2>/dev/null; then
-  mp_set(){ return 1; }; mp_clear(){ return 0; }
+  mp_set(){ return 1; }; mp_clear(){ return 0; }; mp_suites_clear(){ return 0; }
 fi
 # A place in the line is given up however this run ends: a stop, a signal, or the end of the
 # script. Only a kill that cannot be caught leaves it, and the next run passes it over (see
@@ -462,10 +464,26 @@ ut_stop_runner(){
   while kill -0 "$ut_pid" 2>/dev/null && [ "$i" -lt 5 ]; do "$SLEEP" 1; i=$((i + 1)); done
   kill -KILL -- "-$ut_pid" 2>/dev/null; kill -KILL "$ut_pid" 2>/dev/null
   wait "$ut_pid" 2>/dev/null
-  ut_pid=""; return 0
+  ut_pid=""; ut_hold_clear; return 0
 }
-ut_cleanup(){ ut_stop_runner; [ -z "$ut_dir" ] || rm -rf "$ut_dir"; ut_dir=""; return 0; }
-trap 'mwr_rc=$?; turn_leave; mp_clear; rr_cleanup; ut_cleanup; log_result "$mwr_rc"' EXIT
+ut_cleanup(){ ut_stop_runner; ut_hold_clear; [ -z "$ut_dir" ] || rm -rf "$ut_dir"; ut_dir=""; return 0; }
+# While the suites run, a "suites" record tells lib/mac-hold.sh, which an agent reads before a long
+# run, that this Mac is held (claude-config#3927, see lib/merge-phase.sh). It names the runner's own
+# process rather than this run, so a kill this run cannot catch leaves a record that holds only while
+# those suites still run, and its until, their bound plus slack, ends it even then.
+ut_hold=""
+ut_hold_set(){   # $1 = now
+  local until=$(( $1 + UT_MAX + ${MP_SLACK_SECONDS:-60} ))
+  ut_hold="$ut_pid"
+  ( TURN_PID="$ut_pid"; TURN_PID_START=""; mp_set suites "the suites the checks left untested at ${head:0:7} of $slug#$pr" "$1" "$until" ) \
+    || say "Could not record in $(mp_dir 2>/dev/null || echo 'the merge phase folder') that these suites are running, so lib/mac-hold.sh reads this Mac as free while they run."
+  return 0
+}
+ut_hold_clear(){ [ -z "$ut_hold" ] || mp_suites_clear "$ut_hold"; ut_hold=""; return 0; }
+# The folder expected_runs hands its reader (claude-config#4317), removed however the run ends.
+ex_dir=""
+ex_cleanup(){ [ -z "$ex_dir" ] || rm -rf "$ex_dir"; ex_dir=""; return 0; }
+trap 'mwr_rc=$?; turn_leave; mp_clear; rr_cleanup; ut_cleanup; ex_cleanup; log_result "$mwr_rc"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 for t in gh jq git; do
   command -v "$t" >/dev/null 2>&1 || early "$t is not on PATH. Nothing was merged."
@@ -750,12 +768,13 @@ read_pr(){   # sets view_env
 # The workflow runs GitHub has created for the head and not finished (claude-config#1087): sets
 # runs_pending, runs_failed (the head's runs that finished as a failure), which
 # rerun_failed_start reads (claude-config#2537), and runs_done (the names of those that finished any
-# other way), which no_checks_wait reads (claude-config#3254). Asked as the account this run merges as, once
+# other way), which no_checks_wait reads (claude-config#3254), and runs_paths (the workflow file of
+# each run), which expected_runs reads (claude-config#4317). Asked as the account this run merges as, once
 # resolve_merger has chosen it, and before that as the one that could see the pull request (#2629).
 read_runs(){
   local rc
   mt_unfinished_runs "$slug" "$head" "$account"; rc=$?
-  runs_pending="$MT_RUNS_PENDING"; runs_failed="$MT_RUNS_FAILED"; runs_done="${MT_RUNS_DONE:-}"; read_err="$MT_RUNS_ERR"
+  runs_pending="$MT_RUNS_PENDING"; runs_failed="$MT_RUNS_FAILED"; runs_done="${MT_RUNS_DONE:-}"; runs_paths="${MT_RUNS_PATHS:-}"; read_err="$MT_RUNS_ERR"
   [ "$rc" -ne 0 ] && ghp_rate_limited "$read_err" && return 5
   return "$rc"
 }
@@ -954,20 +973,6 @@ ut_published(){
     && git -C "$1" update-ref "refs/remotes/origin/$base" refs/mwr/base \
     && git -C "$1" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$base"
 }
-# ut_keys <a tree's paths> <files of that tree> [<mark>]: each file with its key, the shortest end
-# of its path no other path in that tree has, as <file><TAB><key><TAB><mark>. The key is empty when
-# the file's whole path ends another's (see WHICH SUITES THE CHANGE TOUCHES).
-ut_keys(){
-  awk -F/ -v mark="${3:-}" '
-    FILENAME == ARGV[1] { tree[++nt] = $0; next }
-    { ch = $0; n = split(ch, c, "/"); key = ""
-      for (k = 1; k <= n && key == ""; k++) {
-        suf = c[n - k + 1]; for (j = n - k + 2; j <= n; j++) suf = suf "/" c[j]
-        hits = 0; for (i = 1; i <= nt; i++) if (tree[i] == suf || substr(tree[i], length(tree[i]) - length(suf)) == "/" suf) hits++
-        if (hits == 1) key = suf
-      }
-      print ch "\t" key "\t" mark }' "$1" "$2"
-}
 ut_tool_read(){
   local out rc
   ut_tool_there=""
@@ -1064,7 +1069,7 @@ ut_follow_reuse(){
 # reads); every refusal stops here. Sets ut_ran when suites ran, so the caller asks every gate again.
 untested_step(){
   local h7="${head:0:7}" mains n_mains name run msg first count rrc out tip mb runner k rc s n_fail
-  local paths missing chosen_list said_list cannot gone started said t finished still rec slugdir lines
+  local paths missing chosen_list said_list cannot gone started said t finished still rec slugdir lines ut_rc
   ut_ran=""
   [ "$ut_done_for" = "$head" ] && return 0
   if [ -n "${MWR_UNTESTED_SKIP:-}" ]; then
@@ -1185,31 +1190,15 @@ untested_step(){
   # Which of them the change touches (see above): <suite path><TAB><why>, and the files no suite can
   # name alone. A file changed at the head is named against the head's tree, and one deleted
   # against the tree it was deleted from.
-  ut_keys "$ut_dir/tree" "$ut_dir/changed" > "$ut_dir/keys" || ut_refuse "the files #$pr changed could not be named against the tree at $h7, so which suites name them is not known."
-  [ ! -s "$ut_dir/deleted" ] || ut_keys "$ut_dir/tree.base" "$ut_dir/deleted" deleted >> "$ut_dir/keys" \
-    || ut_refuse "the files #$pr deleted could not be named against the tree it left $base at (${mb:0:7}), so which suites name them is not known."
-  cannot="$(awk -F'\t' '$2 == "" { print $1 "\t" $3 }' "$ut_dir/keys")"
-  awk 'FILENAME == ARGV[1] { own[$0] = 1; next } ($0 in own) { print $0 "\tchanged by this pull request" }' "$ut_dir/changed" "$ut_dir/paths" > "$ut_dir/chosen"
-  : > "$ut_dir/scan"
-  while IFS= read -r s; do
-    grep -qxF -- "$s" "$ut_dir/changed" || printf '%s\n' "$ut_dir/wt/$s" >> "$ut_dir/scan"
-  done < "$ut_dir/paths"
-  if [ -s "$ut_dir/scan" ]; then
-    # One awk over every suite still to judge: its first line naming a key, as /<key> followed by no
-    # name character, chooses it, naming the file.
-    tr '\n' '\0' < "$ut_dir/scan" | xargs -0 awk -F'\t' -v root="$ut_dir/wt/" '
-      FILENAME == ARGV[1] { if ($2 != "") { key[++nk] = "/" $2; file[nk] = $1 ($3 == "deleted" ? ", which this pull request deletes" : "") }; next }
-      FNR == 1 { done = 0 }
-      done { next }
-      { for (i = 1; i <= nk && !done; i++) {
-          line = $0
-          while ((at = index(line, key[i])) > 0) {
-            nx = substr(line, at + length(key[i]), 1)
-            if (nx !~ /[A-Za-z0-9_.-]/) { print substr(FILENAME, length(root) + 1) "\tnames " file[i]; done = 1; break }
-            line = substr(line, at + 1)
-          }
-        } }' "$ut_dir/keys" >> "$ut_dir/chosen"
-  fi
+  ut_rc=0
+  touched_suites_pick "$ut_dir" "$ut_dir/wt" "this pull request" || ut_rc=$?
+  case "$ut_rc" in
+    0) ;;
+    2) ut_refuse "the files #$pr changed could not be named against the tree at $h7, so which suites name them is not known." ;;
+    3) ut_refuse "the files #$pr deleted could not be named against the tree it left $base at (${mb:0:7}), so which suites name them is not known." ;;
+    *) ut_refuse "the suites at $h7 could not be read to tell which of them name a file #$pr changed." ;;
+  esac
+  cannot="$(cat "$ut_dir/cannot")"
   while IFS=$'\t' read -r s gone; do
     [ -n "$s" ] || continue
     if [ -n "$gone" ]; then say "Could not tell which suites test $s, which this pull request deletes: another file in the tree it was deleted from has a path ending the same way, so no suite can name it alone."
@@ -1220,7 +1209,6 @@ untested_step(){
     say "None of the $(ut_plural "$(grep -c . "$ut_dir/names")" suite) the checks left a part of untested is changed by this pull request or names a file it changed, so none was run here."
     ut_cleanup; ut_done_for="$head"; return 0
   fi
-  LC_ALL=C sort -o "$ut_dir/chosen" "$ut_dir/chosen"
   chosen_list="$(cut -f1 "$ut_dir/chosen")"
   said_list="$(awk -F'\t' '{ n = split($1, p, "/"); printf "%s%s (%s)", (NR > 1 ? ", " : ""), p[n], $2 }' "$ut_dir/chosen")"
 
@@ -1252,6 +1240,7 @@ untested_step(){
     HOOK_TESTS_UNMEASURED_FILE="$ut_dir/still.tsv" bash "$runner") > "$ut_dir/run.out" 2>&1 </dev/null &
   ut_pid=$!
   started="$(now)"; said="$started"; ut_ran=1
+  ut_hold_set "$started"
   while kill -0 "$ut_pid" 2>/dev/null; do
     t="$(now)"
     if [ $(( t - started )) -ge "$UT_MAX" ]; then
@@ -1265,7 +1254,7 @@ untested_step(){
     fi
     "$SLEEP" "$(( HEARTBEAT < 5 ? HEARTBEAT : 5 ))"
   done
-  wait "$ut_pid"; rc=$?; ut_pid=""
+  wait "$ut_pid"; rc=$?; ut_pid=""; ut_hold_clear
   if [ "$rc" -eq 0 ] && grep -qxF "ALL $k SUITES PASSED" "$ut_dir/run.out"; then
     lines="$(cat "$ut_dir/still.tsv" 2>/dev/null || true)"
     while IFS=$'\t' read -r s still; do
@@ -1334,6 +1323,111 @@ no_checks_wait(){
   else
     waiting="checks still running (none reported yet)"
   fi
+}
+# A FINISHED CHECK THAT IS NOT THE HEAD'S CI (claude-config#4317). A head whose only check is
+# another app's (Dependabot's, a commit status) has nothing open and, before GitHub creates its runs,
+# no run unfinished, and no_checks_wait waits only on an empty list. So with checks listed, nothing
+# open and no run unfinished, the head waits for what it should get: a run of each workflow at the
+# head that runs on its pull request, with its branches, paths and types filters judged against this
+# pull request (mwr-expected-workflows.py) and the workflows GitHub lists as disabled left out; and,
+# while GitHub reads the pull request as blocked or has not worked out whether it is, a report of
+# each check the base's rules require (in any other state none is outstanding, and the rules stay
+# unread). There is no fixed wait, since a first run can come 43 minutes after the pull request
+# opens (the longest of 240 claude-config pull requests, measured 2026-12-05): one still missing is
+# waited for by name until the run's deadline, whose stop names it. With nothing expected the gates
+# decide, and that is said. Workflows, changed files and rules are read once per head. A read that
+# fails, or an answer that is not the list asked for, stops, since not knowing what the head should
+# get is not knowing it is green; a 404 is "none" only for the workflows folder, which a repository
+# without Actions workflows does not have. Returns 5 to look again; sets waiting, or leaves it empty
+# for the gates.
+EX_READER="$MWR_LIB/mwr-expected-workflows.py"
+ex_for=""; ex_rows=""; ex_nowf=""; ex_rules_for=""; ex_req=""; runs_paths=""
+ex_read(){
+  local rc
+  ex_ans="$(gh_as api "${ex_q[@]}" 2>&1 </dev/null)"; rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  [ -n "$ex_none_ok" ] && case "$ex_ans" in *"(HTTP 404)"*) ex_ans=""; return 0 ;; esac
+  read_err="${ex_ans:0:300}"
+  ghp_rate_limited "$read_err" && return 5
+  mt_gh_read_class "$ex_ans" "$account"
+}
+ex_unknown(){ stop 1 "Stopped: $1, so which checks #$pr's head ${head:0:7} should get is not known, and it is not green until they have reported. Nothing was merged."; }
+ex_get(){   # ex_get <what is read> <gh api arguments>: 0 with the answer in ex_ans, 5 to look again
+  local rrc
+  ex_q=("${@:2}")
+  with_retries "$1" ex_read; rrc=$?
+  [ "$rrc" -eq 5 ] && return 5
+  [ "$rrc" -eq 0 ] || ex_unknown "$(signin_or_unread "$1" "$rrc")"
+}
+ex_none_ok=""
+ex_get_none(){ local rc; ex_none_ok=1; ex_get "$@"; rc=$?; ex_none_ok=""; return "$rc"; }   # ex_get, with a 404 read as none
+EX_LIST='if type == "array" then .[] else error("not a list") end'
+expected_runs(){
+  local list p u n=0 err rows names k why req="" missing="" req_missing="" b
+  if [ "$ex_for" != "$head" ]; then
+    ex_get_none "the workflows at #$pr's head ${head:0:7}" "repos/$slug/contents/.github/workflows?ref=$head" || return 5
+    list="$(printf '%s' "$ex_ans" | jq -r "$EX_LIST"' | select(.type == "file" and (.name | test("\\.ya?ml$"))) | [.path, (.path | split("/") | map(@uri) | join("/"))] | @tsv' 2>&1)" \
+      || ex_unknown "GitHub's answer for the workflows at #$pr's head ${head:0:7} was not a list of files (${list:0:200})"
+    ex_nowf=1; rows=""
+    if [ -n "$list" ]; then
+      ex_nowf=""
+      # What the reader judges goes to it as files in one folder, never as arguments, which a
+      # system caps in size and a repository's workflows can outgrow.
+      ex_cleanup
+      ex_dir="$(mktemp -d "${TMPDIR:-/tmp}/mwr-expected.XXXXXX")" || ex_unknown "could not make a folder to judge its workflows in"
+      while IFS=$'\t' read -r p u; do
+        ex_get "workflow $p at #$pr's head ${head:0:7}" "repos/$slug/contents/$u?ref=$head" -H "Accept: application/vnd.github.raw" || return 5
+        n=$((n + 1)); printf '%s' "$ex_ans" > "$ex_dir/wf$n"; printf '%s\t%s\n' "$n" "$p" >> "$ex_dir/workflows.tsv"
+      done <<< "$list"
+      ex_get "the files #$pr changes" "repos/$slug/pulls/$pr/files?per_page=100" --paginate || return 5
+      err="$({ printf '%s' "$ex_ans" | jq -rs "map($EX_LIST | .filename) | .[]" > "$ex_dir/files.txt"; } 2>&1)" \
+        || ex_unknown "GitHub's answer for the files #$pr changes was not a list of them (${err:0:200})"
+      ex_get "the workflows GitHub lists for $slug" "repos/$slug/actions/workflows?per_page=100" --paginate || return 5
+      err="$({ printf '%s' "$ex_ans" | jq -cs "map(.workflows | $EX_LIST | select(.state != \"active\") | {key: .path, value: .state}) | from_entries" > "$ex_dir/disabled.json"; } 2>&1)" \
+        || ex_unknown "GitHub's answer for the workflows it lists for $slug was not a list of them (${err:0:200})"
+      rows="$(python3 "$EX_READER" "$base" "$ex_dir" 2>&1)" \
+        || ex_unknown "could not judge which workflows run on it ($EX_READER: ${rows:0:300})"
+      rows="$(grep -E $'^(run|skip)\t' <<< "$rows")"
+      ex_cleanup
+    fi
+    ex_rows="$rows"; ex_for="$head"
+    while IFS=$'\t' read -r k p n why; do
+      [ "$k" = skip ] && say "Not waiting for $n ($p) on ${head:0:7}: $why."
+    done <<< "$ex_rows"
+  fi
+  case "$(printf '%s' "$view" | jq -r '.mergeStateStatus // ""')" in
+    BLOCKED|UNKNOWN)
+      if [ "$ex_rules_for" != "$head" ]; then
+        b="$(jq -rn --arg b "$base" '$b | @uri')"
+        ex_get "the rules in force on $base in $slug" "repos/$slug/rules/branches/$b?per_page=100" || return 5
+        ex_req="$(printf '%s' "$ex_ans" | jq -r "[$EX_LIST"' | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context] | unique | .[]' 2>&1)" \
+          || ex_unknown "GitHub's answer for the rules in force on $base in $slug was not a list of them (${ex_req:0:200})"
+        ex_rules_for="$head"
+      fi
+      req="$ex_req" ;;
+  esac
+  while IFS=$'\t' read -r k p n why; do
+    [ "$k" = run ] || continue
+    grep -qxF -- "$p" <<< "$runs_paths" && continue
+    missing="${missing:+$missing, }$n ($p)${why:+, as $why}"
+  done <<< "$ex_rows"
+  if [ -n "$req" ]; then
+    names="$(printf '%s' "$view" | jq -r '.statusCheckRollup[]? | (.name // .context // empty)')"
+    while IFS= read -r k; do
+      [ -n "$k" ] && ! grep -qxF -- "$k" <<< "$names" && req_missing="${req_missing:+$req_missing, }$k"
+    done <<< "$req"
+  fi
+  [ -z "$missing" ] || waiting="no run yet of $missing"
+  if [ -n "$req_missing" ]; then
+    case "$req_missing" in *", "*) k="required checks" ;; *) k="required check" ;; esac
+    waiting="${waiting:+$waiting, and }$k not reported yet: $req_missing ($base's rules require it)"
+  fi
+  [ -z "$waiting" ] || return 0
+  if ! grep -q '^run' <<< "$ex_rows" && [ -z "$req" ]; then
+    why="no workflow at this head runs on this pull request"; [ -z "$ex_nowf" ] || why="$slug has no workflows at this head"
+    say_once "none:$head" "Head ${head:0:7}: no check is expected beyond the $checks_total listed: $why, and no check $base's rules require is outstanding, so the merge gates decide."
+  fi
+  return 0
 }
 # A JOB THAT WAITED FOR A RUNNER (claude-config#2714). GitHub runs at most a fixed number of jobs at
 # once on its hosted runners for an account's plan (20 on the Free plan, "Total concurrent jobs" on
@@ -3043,6 +3137,8 @@ EOF_VIEW
       waiting="checks still running ($rerun_said)"
     elif [ "$checks_total" -eq 0 ]; then
       no_checks_wait
+    else
+      expected_runs || continue
     fi
     # Every run of the head has finished: say any of its jobs that waited for a runner.
     [ -n "$waiting" ] || pool_note

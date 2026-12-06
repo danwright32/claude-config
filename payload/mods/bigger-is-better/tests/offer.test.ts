@@ -1,10 +1,16 @@
 import { expect } from 'claude-code/testing'
 import type { Register } from 'claude-code'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import * as currentFormat from '../hooks/offer-format-3.ts'
 import {
+  CEILING_LABELS,
   DIALOG_OWN_ROWS,
+  DIRECTIONS,
   KINDS_OF_WORK,
   OFFER_SCHEMA,
+  RECOMMENDED,
+  STORED_FORMAT,
+  TWO_VERSION_ROWS,
   WHAT_IT_IS_FOR,
   WINDOW_ROWS,
   askInput,
@@ -19,8 +25,10 @@ import {
   storedOffer,
 } from '../hooks/offer.ts'
 import { MAX_QUESTION_ROWS } from '../hooks/mod-kit/shown.ts'
-import { NONE, NONE_QUESTION, TWO, TWO_QUESTION, withPath } from './fixtures.ts'
+import { NONE, NONE_QUESTION, TWO, TWO_ANSWERS, TWO_DELETES, TWO_DELETES_QUESTION, TWO_QUESTION, WORDS_ONLY, withPath } from './fixtures.ts'
 import { FORMAT_1_CHOSE, FORMAT_1_DECLINED, FORMAT_1_PICKED } from './stored-format-1.ts'
+import { FORMAT_2_CHOSE, FORMAT_2_DECLINED, FORMAT_2_PICKED } from './stored-format-2.ts'
+import { FORMAT_3_PICKED } from './stored-format-3.ts'
 import { DIR, KIT, OFFER_TOOL, T0, ask, engine, handed, offer, said, start, world, type T$ } from './world.ts'
 
 const two = () => readOffer(TWO)
@@ -147,7 +155,9 @@ test('the recommended version is one of the two offered', () => {
 })
 
 test('what a bigger version promises may carry a number, and then carries its unit and direction too', () => {
-  expect(offerProblem(withPath(TWO, 'bigger.promises', { text: 'the page feels instant' }))).toBeUndefined()
+  expect(offerProblem(withPath(WORDS_ONLY, 'bigger.promises', { text: 'the page feels instant' }))).toBeUndefined()
+  // The figure now and what the version asked for gets are in the promise's unit, so they are numbers only beside its number.
+  expect(offerProblem(withPath(TWO, 'bigger.promises', { text: 'the page feels instant' }))).toContain('"bigger.promises.number" is not')
   expect(offerProblem(withPath(TWO, 'bigger.promises.unit', undefined))).toContain('missing "bigger.promises.unit"')
   expect(offerProblem(withPath(TWO, 'bigger.promises.direction', undefined))).toContain('missing "bigger.promises.direction"')
   expect(offerProblem(withPath(TWO, 'bigger.promises.number', undefined))).toContain('missing "bigger.promises.number"')
@@ -158,6 +168,47 @@ test('what a bigger version promises may carry a number, and then carries its un
 test('what a version removes is a list, empty when it removes nothing, and never a sentence or a blank entry', () => {
   expect(offerProblem(withPath(TWO, 'asked.removes', 'nothing'))).toContain('"asked.removes" is "nothing"')
   expect(offerProblem(withPath(TWO, 'bigger.removes', ['the live query path', ' ']))).toContain('"bigger.removes"')
+})
+
+test('a version lists the files it deletes by path, trimmed, in a list of their own, and one that names none is read with an empty list', () => {
+  expect(two()).toMatchObject({ asked: { removesPaths: [] }, bigger: { removesPaths: [] } })
+  expect(none().asked.removesPaths).toEqual([])
+  const offer = readOffer(withPath(TWO, 'bigger.removesPaths', [' src/legacy/query.ts ', 'src/legacy/range.ts']))
+  expect(offer).toMatchObject({ bigger: { removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'], removes: ['the live query path'] } })
+  expect(offerProblem(withPath(TWO, 'asked.removesPaths', []))).toBeUndefined()
+})
+
+test('paths as repositories really hold them are taken as written: names with underscores, brackets, parentheses, dots, spaces and a leading tilde or dot', () => {
+  const paths = ['src/__init__.py', 'app/(group)/[id]/page.tsx', 'docs/_index.md', 'a/__tests__/b.test.ts', '.github/workflows/ci.yml', 'notes/old plan.md', '~draft.md', 'src/a_b_c.ts', 'Makefile']
+  expect(offerProblem(withPath(TWO, 'bigger.removesPaths', paths))).toBeUndefined()
+  expect(readOffer(withPath(TWO, 'bigger.removesPaths', paths))).toMatchObject({ bigger: { removesPaths: paths } })
+})
+
+const NO_PATH: [string, unknown, string][] = [
+  ['a sentence in place of the list', 'src/legacy/query.ts', '"bigger.removesPaths" is "src/legacy/query.ts", and it must be a list'],
+  ['a blank entry', ['src/legacy/query.ts', ' '], '"bigger.removesPaths" holds an entry that says nothing (entry 2)'],
+  ['an entry that is no text', [3], '"bigger.removesPaths" holds an entry that says nothing (entry 1)'],
+  ['a path from the root of the disk', ['/w/app/src/legacy/query.ts'], '(entry 1)'],
+  ['a path that starts at the folder it is said from', ['./src/legacy/query.ts'], '(entry 1)'],
+  ['a path that climbs out of the repository', ['src/../../query.ts'], '(entry 1)'],
+  ['a path from the home folder', ['~/app/query.ts'], '(entry 1)'],
+  ['a folder', ['src/legacy/'], '(entry 1)'],
+  ['a pattern of several files', ['src/legacy/*.ts'], '(entry 1)'],
+  ['a path with a backslash', ['src\\legacy\\query.ts'], '(entry 1)'],
+  ['a path with an empty part', ['src//query.ts'], '(entry 1)'],
+  ['the same path twice', ['src/legacy/query.ts', 'src/legacy/query.ts'], '"bigger.removesPaths" holds "src/legacy/query.ts" twice (entry 2)'],
+]
+for (const [what, value, why] of NO_PATH)
+  test(`R25: ${what} is no list of the files a version deletes, and is refused naming the entry`, () => {
+    const problem = offerProblem(withPath(TWO, 'bigger.removesPaths', value))
+    expect(problem).toContain('"bigger.removesPaths"')
+    expect(problem).toContain(why)
+    expect(problem).toContain('Nothing was stored')
+  })
+
+test('a path a version deletes that Dan could not read, or that holds a line break, is refused by name', () => {
+  expect(offerProblem(withPath(TWO, 'bigger.removesPaths', [`src/legacy${String.fromCodePoint(0x200b)}/query.ts`]))).toContain('"bigger.removesPaths" would not reach Dan as written')
+  expect(offerProblem(withPath(TWO, 'asked.removesPaths', ['src/legacy/query.ts\n  Removes: nothing']))).toContain('"asked.removesPaths" holds a line break')
 })
 
 test('a field holding a line break is refused by name: each fact is one line of the picker', () => {
@@ -193,47 +244,97 @@ test('fields the offer has no place for are named up to five to a part of the of
   expect(offerProblem(withPath({ ...TWO, ...extras }, 'reason', undefined))).toContain('missing "reason"')
 })
 
-test('an offer with faults past thirty has the first thirty named and the rest counted, so no input makes the refusal as long as itself', () => {
+test('an offer with faults past fifty has the first fifty named and the rest counted, so no input makes the refusal as long as itself', () => {
   const problem = offerProblem(withPath(TWO, 'asked.removes', Array.from({ length: 200 }, () => ' '))) ?? ''
   expect(problem).toContain('(entry 1)')
-  expect(problem).toContain('(entry 30)')
-  expect(problem).not.toContain('(entry 31)')
-  expect(problem).toContain('170 more faults are not named')
-  expect(problem.length).toBeLessThan(3000)
+  expect(problem).toContain('(entry 50)')
+  expect(problem).not.toContain('(entry 51)')
+  expect(problem).toContain('150 more faults are not named')
+  expect(problem.length).toBeLessThan(4500)
   // An offer with every field of both versions missing has fewer faults than that, and each is named.
   const bare = offerProblem({ kindOfWork: 'x', whatItIsFor: 'y', asked: { size: {} }, bigger: { size: {} } }) ?? ''
   expect(bare).not.toContain('more faults are not named')
   for (const path of ['asked.what', 'asked.size.files', 'bigger.size.lines', 'bigger.promises', 'reason', 'recommended']) expect(bare).toContain(`"${path}"`)
 })
 
-test('R15: the picker for two versions is worded from the offer, each fact on its own line', () => {
+test('R15: the picker for two versions is worded from the offer, as facts each said for both versions with the recommendation under them', () => {
   const p = pickerOf(two())
   expect(p.question).toBe(TWO_QUESTION)
   expect(p.header).toBe('Two versions')
-  expect(p.options).toEqual([
-    { label: 'As asked', description: '' },
-    { label: 'Bigger (Recommended)', description: '' },
-  ])
+  expect(p.options).toEqual(TWO_ANSWERS.map(label => ({ label, description: '' })))
   expect(p.multiSelect).toBe(false)
 })
 
-test('R5: what a version removes and its new recurring cost each stand on a line of their own, for both versions', () => {
+test('R5: what a version takes away and its new recurring cost are each said on a line of its own, for both versions', () => {
   const lines = pickerOf(two()).question.split('\n')
-  expect(lines.filter(l => l.startsWith('  Removes: '))).toEqual(['  Removes: nothing', '  Removes: the live query path; the date range filter beyond 90 days'])
-  expect(lines.filter(l => l.startsWith('  New recurring cost: '))).toEqual(['  New recurring cost: none', '  New recurring cost: one scheduled job a night'])
+  expect(lines.filter(l => l.startsWith('Takes away'))).toEqual(['Takes away, as asked: nothing', 'Takes away, bigger: the live query path'])
+  expect(lines.filter(l => l.startsWith('Recurring cost'))).toEqual(['Recurring cost, as asked: none', 'Recurring cost, bigger: one scheduled job a night'])
+})
+
+// The lines of the Deletes fact, as the picker for an offer draws them.
+const deletesLines = (offer: unknown): string[] =>
+  pickerOf(readOffer(offer))
+    .question.split('\n')
+    .filter(l => l.startsWith('Deletes'))
+
+test('R5: the files a version deletes are a fact, Deletes, under what it takes away: how many and the first two by path, and no such fact where neither version deletes a file', () => {
+  const p = pickerOf(readOffer(TWO_DELETES))
+  expect(p.question).toBe(TWO_DELETES_QUESTION)
+  expect(p.options).toEqual(TWO_ANSWERS.map(label => ({ label, description: '' })))
+  expect(pickerOf(two()).question).not.toContain('Deletes')
+  expect(deletesLines(TWO)).toEqual([])
+  expect(deletesLines(TWO_DELETES)).toEqual(['Deletes, as asked: no file', 'Deletes, bigger: 2 files: src/legacy/query.ts, src/legacy/range.ts'])
+  // Each version's own files stand on its own line.
+  expect(deletesLines(withPath(TWO_DELETES, 'asked.removesPaths', ['src/report/cache.ts']))).toEqual([
+    'Deletes, as asked: 1 file: src/report/cache.ts',
+    'Deletes, bigger: 2 files: src/legacy/query.ts, src/legacy/range.ts',
+  ])
+})
+
+test('a version that deletes more than two files names the first two in the picker and counts the rest, so a longer list makes the picker no taller', () => {
+  const paths = ['query', 'range', 'cache', 'export', 'retry'].map(n => `src/legacy/${n}.ts`)
+  const five = withPath(TWO_DELETES, 'bigger.removesPaths', paths)
+  expect(deletesLines(five)).toEqual(['Deletes, as asked: no file', 'Deletes, bigger: 5 files: src/legacy/query.ts, src/legacy/range.ts and 3 more'])
+  const twelve = withPath(TWO_DELETES, 'bigger.removesPaths', [...paths, ...paths.map(path => `${path}x`), 'src/a.ts', 'src/b.ts'])
+  expect(deletesLines(twelve)[1]).toBe('Deletes, bigger: 12 files: src/legacy/query.ts, src/legacy/range.ts and 10 more')
+  expect(pickerRows(pickerOf(readOffer(twelve))).question).toBe(pickerRows(pickerOf(readOffer(five))).question)
+  expect(pickerFault(readOffer(five))).toBeUndefined()
+  // The stored offer still holds every path: the picker shortens what it shows, never what is kept.
+  expect(readOffer(five)).toMatchObject({ bigger: { removesPaths: paths } })
+})
+
+test('the picker of one version lists the files it deletes on a line of their own under what it removes, every one, and has no such line where it deletes none', () => {
+  expect(pickerOf(none()).question).toBe(NONE_QUESTION)
+  const alone = pickerOf(readOffer(withPath(NONE, 'asked.removesPaths', ['src/export/retry.ts', 'src/export/old.ts', 'src/export/older.ts']))).question.split('\n')
+  expect(alone[5]).toBe('  Deletes files: src/export/retry.ts; src/export/old.ts; src/export/older.ts')
+  expect(alone.filter(l => l.includes('Deletes'))).toHaveLength(1)
+})
+
+test('the Deletes fact is a fact like any other: the picker with it fits its rows, and a picker it makes too tall is refused naming the list', () => {
+  const fits = readOffer(TWO_DELETES)
+  expect(pickerRows(pickerOf(fits)).question).toBe(12)
+  expect(pickerFault(fits)).toBeUndefined()
+  // FIFTEEN_ROWS has no row to spare, so the Deletes fact takes it past TWO_VERSION_ROWS.
+  const offer = withPath(FIFTEEN_ROWS, 'bigger.removesPaths', ['src/report/legacy/nightly/query-builder.ts', 'src/report/legacy/nightly/range-reader.ts'])
+  expect(offerProblem(offer)).toBeUndefined()
+  const fault = pickerFault(readOffer(offer))
+  expect(fault).toContain('its picker would not reach Dan as written')
+  expect(fault).toContain('Its facts and recommendation take 18 rows')
+  expect(fault).toContain('"bigger.removesPaths" (2 rows)')
+  expect(fault).toContain('Nothing was stored')
 })
 
 test('the recommendation is marked on the version it names, and nowhere else', () => {
   const p = pickerOf(readOffer(withPath(TWO, 'recommended', 'asked')))
-  expect(p.options.map(o => o.label)).toEqual(['As asked (Recommended)', 'Bigger'])
+  expect(p.options.map(o => o.label)).toEqual(['As asked (Recommended)', 'Bigger', 'Explain in a page'])
   expect(p.question.split('\n').pop()).toBe('Recommended: As asked. The cache only hides the slow query, and the nightly table removes it.')
 })
 
-test('a promise with no number is worded without one, and an estimated ceiling says estimated', () => {
-  const offer = readOffer(withPath(withPath(TWO, 'bigger.promises', { text: 'the page feels instant' }), 'bigger.ceilingLabel', 'estimated'))
-  const lines = pickerOf(offer).question.split('\n')
-  expect(lines).toContain('  Promises: the page feels instant')
-  expect(lines).toContain('  Ceiling, estimated: the page spends 3.1 of its 3.4 seconds in the query, timed over 20 loads')
+test('what the bigger version gets is its promise in words, and neither what its ceiling rests on nor that label is shown', () => {
+  const offer = readOffer(withPath(WORDS_ONLY, 'bigger.ceilingLabel', 'estimated'))
+  const question = pickerOf(offer).question
+  expect(question).toContain('You get (now a long wait), as asked: a shorter wait (9% faster)\nYou get (now a long wait), bigger: the report opens without a visible wait (88% faster)')
+  for (const absent of ['estimated', 'timed over 20 loads', 'target', 'is better']) expect(question).not.toContain(absent)
 })
 
 test('the picker for no bigger version says why the asked one is at its ceiling, and offers to look again', () => {
@@ -252,97 +353,76 @@ test('no description is given to an answer: the dialog draws a line break there 
 })
 
 test('the fields are trimmed before they are worded, so the picker never starts or ends a fact with a space', () => {
-  const offer = readOffer(withPath(TWO, 'asked.what', '  Cache the report query for ten minutes.  '))
+  const offer = readOffer(withPath(TWO, 'asked.risk', '  a stale figure for up to ten minutes  '))
   expect(pickerOf(offer).question).toBe(TWO_QUESTION)
 })
 
 test('the rows a picker takes are counted as the dialog draws them at 80 columns, and against a 24 row window', () => {
   // Counted from the dialog as 2.1.334 drew it in a window of 80 by 24: the dialog's own rows are
-  // 10, and this question's three long lines each wrap once.
+  // 10. The facts of TWO and the blank lines after them are 12 rows, and its recommendation runs to a second.
   expect(DIALOG_OWN_ROWS).toBe(10)
   expect(WINDOW_ROWS).toBe(24)
-  expect(pickerRows(pickerOf(two()))).toEqual({ question: 19, options: 2, dialog: 10, total: 31, hidden: 7 })
+  expect(pickerRows(pickerOf(two()))).toEqual({ question: 14, options: 3, dialog: 10, total: 27, hidden: 3 })
   expect(pickerRows(pickerOf(none()))).toEqual({ question: 9, options: 2, dialog: 10, total: 21, hidden: 0 })
 })
 
-test('two fully described versions never fit a 24 row window: sixteen lines before any wraps', () => {
+test("two versions told in few words are twelve rows of facts and recommendation, so only the dialog's top blank row is above a 24 row window", () => {
   const short = readOffer({
     ...TWO,
-    asked: { ...TWO.asked, what: 'Cache it.', risk: 'stale' },
-    bigger: { ...TWO.bigger, what: 'Precompute it.', risk: 'old data', removes: [], recurringCost: 'none', ceilingBasis: 'timed over 20 loads', promises: { text: 'loads fast' } },
+    asked: { ...TWO.asked, risk: 'stale' },
+    bigger: { ...TWO.bigger, risk: 'old data', removes: [], recurringCost: 'none' },
     reason: 'It removes the slow query.',
   })
   const rows = pickerRows(pickerOf(short))
-  expect(rows.question).toBe(16)
-  expect(rows.total).toBe(28)
-  expect(rows.hidden).toBe(4)
+  expect(rows.question).toBe(12)
+  expect(rows.total).toBe(25)
+  expect(rows.hidden).toBe(1)
 })
 
-test('an offer whose picker is taller than the dialog shows whole is refused, naming the fields that wrap', () => {
-  const long = 'the nightly table has to be rebuilt from every source the report reads, and each of those sources has its own failure that leaves part of the table a day old'
-  const offer = withPath(withPath(withPath(TWO, 'bigger.risk', long), 'asked.risk', long), 'bigger.safetyControls', long)
+// A fact that takes three rows of the picker of two versions under any of its labels.
+const LONG = 'the nightly table has to be rebuilt from every source the report reads, and each of those sources has its own failure that leaves part of the table a day old'
+// Two versions whose facts and recommendation take 15 rows, joined and closed up: the most that keeps the first line in the window.
+const FIFTEEN_ROWS = withPath(withPath(TWO, 'bigger.risk', `also ${LONG}`), 'asked.risk', LONG)
+
+test('an offer whose facts would push its first line out of the window is refused, naming the fields that take more than a row', () => {
+  const offer = withPath(withPath(withPath(FIFTEEN_ROWS, 'asked.recurringCost', LONG), 'bigger.recurringCost', `also ${LONG}`), 'bigger.safetyControls', LONG)
   expect(offerProblem(offer)).toBeUndefined()
   const fault = pickerFault(readOffer(offer))
-  expect(fault).toContain(`only up to ${MAX_QUESTION_ROWS + 2} rows`)
-  expect(fault).toContain('"bigger.risk" (3 rows)')
+  expect(fault).toContain('its picker would not reach Dan as written')
+  expect(fault).toContain('Its facts and recommendation take 19 rows, and its first line stays in a window of 24 rows only up to 15')
   expect(fault).toContain('"asked.risk" (3 rows)')
-  expect(fault).toContain('"bigger.safetyControls" (3 rows)')
+  expect(fault).toContain('"bigger.risk" (3 rows)')
+  expect(fault).toContain('"bigger.recurringCost" (3 rows)')
+  // What the picker does not show cannot make it tall, and is not named.
+  expect(fault).not.toContain('"bigger.safetyControls"')
   expect(fault).not.toContain('"asked.what"')
   expect(fault).toContain('Nothing was stored')
   expect(pickerFault(two())).toBeUndefined()
 })
 
-// A fact that takes two rows of the picker under any of its labels, and one that takes three.
+// A fact that takes more than a row of either picker under any of its labels.
 const WRAPS = 'the nightly table has to be rebuilt from every source the report reads each night'
-const SHORT_BASIS = 'timed over 20 loads'
-const SHORT_REASON = 'It removes the slow query.'
 const OTHERS = ['asked.risk', 'bigger.risk', 'asked.safetyControls', 'bigger.safetyControls', 'asked.recurringCost'] as const
 const wrapping = (base: object, n: number): object => OTHERS.slice(0, n).reduce<object>((o, path) => withPath(o, path, WRAPS), base)
 const questionRows = (o: unknown) => pickerRows(pickerOf(readOffer(o))).question
+// FIFTEEN_ROWS with one more row: what the version asked for costs runs to a second.
+const SIXTEEN_ROWS = withPath(FIFTEEN_ROWS, 'asked.recurringCost', WRAPS)
 
-test("the picker may be 22 rows where the second row of the ceiling's basis and of the reason are the two past 20, and is refused at 23", () => {
-  // TWO is 19 rows: its basis, its promise and its reason each take two.
-  expect(questionRows(TWO)).toBe(19)
-  expect(questionRows(wrapping(TWO, 2))).toBe(21)
-  expect(pickerFault(readOffer(wrapping(TWO, 2)))).toBeUndefined()
-  expect(questionRows(wrapping(TWO, 3))).toBe(22)
-  expect(pickerFault(readOffer(wrapping(TWO, 3)))).toBeUndefined()
-  expect(questionRows(wrapping(TWO, 4))).toBe(23)
-  const fault = pickerFault(readOffer(wrapping(TWO, 4)))
-  expect(fault).toContain('it takes 23 rows in a window 76 columns wide, and text is asked only up to 22 rows')
-  // The fields named are the ones to shorten: the basis and the reason are inside their two rows.
-  expect(fault).toContain("Past the first row of each fact the picker has 4 more rows, and one each for a second row of the ceiling's basis and of the reason. These run past one row: \"asked.risk\" (2 rows), \"asked.safetyControls\" (2 rows), \"bigger.risk\" (2 rows), \"bigger.safetyControls\" (2 rows), \"bigger.promises\" (2 rows). Shorten some of them.")
-  expect(fault).not.toContain('"bigger.ceilingBasis"')
-  expect(fault).not.toContain('"reason"')
-})
-
-test('the two rows past 20 are for the basis and the reason alone: no other fact running long can take them', () => {
-  // Neither runs past a row here, so the picker is held to 20 like any other.
-  const plain = withPath(withPath(TWO, 'bigger.ceilingBasis', SHORT_BASIS), 'reason', SHORT_REASON)
-  expect(questionRows(plain)).toBe(17)
-  expect(questionRows(wrapping(plain, 3))).toBe(20)
-  expect(pickerFault(readOffer(wrapping(plain, 3)))).toBeUndefined()
-  expect(questionRows(wrapping(plain, 4))).toBe(21)
-  expect(pickerFault(readOffer(wrapping(plain, 4)))).toContain('it takes 21 rows in a window 76 columns wide, and text is asked only up to 20 rows')
-  // One of the two running to a second row gives one row, not two.
-  const reasonOnly = withPath(TWO, 'bigger.ceilingBasis', SHORT_BASIS)
-  expect(questionRows(wrapping(reasonOnly, 3))).toBe(21)
-  expect(pickerFault(readOffer(wrapping(reasonOnly, 3)))).toBeUndefined()
-  expect(pickerFault(readOffer(wrapping(reasonOnly, 4)))).toContain('it takes 22 rows in a window 76 columns wide, and text is asked only up to 21 rows')
-  const basisOnly = withPath(TWO, 'reason', SHORT_REASON)
-  expect(pickerFault(readOffer(wrapping(basisOnly, 3)))).toBeUndefined()
-  expect(pickerFault(readOffer(wrapping(basisOnly, 4)))).toContain('only up to 21 rows')
-})
-
-test('a basis or a reason past its second row is counted like any other fact from there, and is named when the picker is too tall', () => {
-  // Three rows of basis: one is the row every fact has, one is its own second row, one comes out of the four.
-  const three = withPath(TWO, 'bigger.ceilingBasis', `${WRAPS}, and ${WRAPS}`)
-  expect(questionRows(three)).toBe(20)
-  expect(pickerFault(readOffer(wrapping(three, 2)))).toBeUndefined()
-  const fault = pickerFault(readOffer(wrapping(three, 3)))
-  expect(fault).toContain('it takes 23 rows in a window 76 columns wide, and text is asked only up to 22 rows')
-  expect(fault).toContain('"bigger.ceilingBasis" (3 rows)')
-  expect(fault).not.toContain('"reason"')
+test('a recommendation that runs to a second row is counted with the facts: the picker of two versions has no row past its limit to give it', () => {
+  // TWO is 14 rows, its recommendation two of them, with a blank line between each two facts.
+  expect(questionRows(TWO)).toBe(14)
+  // FIFTEEN_ROWS has each risk at three rows, so its facts are joined and closed up, and one more row does not fit.
+  expect(TWO_VERSION_ROWS).toBe(15)
+  expect(questionRows(FIFTEEN_ROWS)).toBe(TWO_VERSION_ROWS)
+  expect(pickerOf(readOffer(FIFTEEN_ROWS)).question.split('\n\n')).toHaveLength(2)
+  expect(pickerFault(readOffer(FIFTEEN_ROWS))).toBeUndefined()
+  expect(questionRows(SIXTEEN_ROWS)).toBe(16)
+  const fault = pickerFault(readOffer(SIXTEEN_ROWS))
+  expect(fault).toContain('Its facts and recommendation take 16 rows')
+  expect(fault).toContain('"reason" (2 rows)')
+  expect(fault).toContain('"asked.risk" (3 rows)')
+  expect(fault).toContain('"asked.recurringCost" (2 rows)')
+  expect(fault).not.toContain('"bigger.recurringCost"')
 })
 
 test('an offer of no bigger version gets the second row of what its ceiling rests on, and has no reason to give one to', () => {
@@ -356,21 +436,23 @@ test('an offer of no bigger version gets the second row of what its ceiling rest
   expect(pickerFault(readOffer(withPath(tall, 'noBigger.basis', 'every refusal in the log cleared')))).toContain('only up to 20 rows')
 })
 
-test('an offer too tall is told the rows its own picker has left, by how many lines it has: more for an offer of no bigger version, with the one second row it may take', () => {
-  const left = (o: unknown) => MAX_QUESTION_ROWS - pickerOf(readOffer(o)).question.split('\n').length
-  expect(left(TWO)).toBeLessThan(left(NONE))
-  expect(pickerFault(readOffer(wrapping(TWO, 4)))).toContain(`the picker has ${left(TWO)} more rows, and one each for a second row of the ceiling's basis and of the reason.`)
+test('an offer of no bigger version too tall is told the rows its own picker has left, by how many lines it has, with the one second row it may take', () => {
+  const left = MAX_QUESTION_ROWS - pickerOf(readOffer(NONE)).question.split('\n').length
   const sixRows = Array.from({ length: 6 }, () => 'x'.repeat(40)).join(' ')
   const tall = OTHERS.filter(p => p.startsWith('asked.')).reduce<object>((o, path) => withPath(o, path, sixRows), NONE)
   const fault = pickerFault(readOffer(tall))
-  expect(fault).toContain(`Past the first row of each fact the picker has ${left(NONE)} more rows, and one for a second row of what its ceiling rests on.`)
-  expect(fault).not.toContain(`the picker has ${left(TWO)} more rows`)
+  expect(fault).toContain(`Past the first row of each fact the picker has ${left} more rows, and one for a second row of what its ceiling rests on.`)
   expect(fault).not.toContain('of the reason')
+  // An offer of two versions is told of its facts, and of no row past a limit.
+  expect(pickerFault(readOffer(SIXTEEN_ROWS))).toContain('Its facts and recommendation take 16 rows')
+  expect(pickerFault(readOffer(SIXTEEN_ROWS))).not.toContain('Past the first row of each fact')
 })
 
 test('an answer is read by its exact label, so anything typed is no pick', () => {
   expect(pickedBy(two(), 'As asked')).toBe('asked')
   expect(pickedBy(two(), 'Bigger (Recommended)')).toBe('bigger')
+  expect(pickedBy(two(), 'Explain in a page')).toBe('explain')
+  expect(pickedBy(two(), 'explain in a page')).toBeUndefined()
   expect(pickedBy(two(), 'Bigger')).toBeUndefined()
   expect(pickedBy(two(), 'bigger (recommended)')).toBeUndefined()
   expect(pickedBy(two(), 'go with the bigger one')).toBeUndefined()
@@ -383,10 +465,16 @@ test('R15: only the picker the mod worded is its own, to the character', () => {
   const sent = () => JSON.parse(JSON.stringify(askInput('o1', own))) as { questions: Record<string, unknown>[]; metadata: unknown }
   expect(samePicker(sent().questions, own)).toBe(true)
   const reworded = sent()
-  ;(reworded.questions[0] as { question: string }).question = own.question.replace('about 420 lines', 'about 42 lines')
+  ;(reworded.questions[0] as { question: string }).question = own.question.replace('one scheduled job a night', 'one scheduled job a week')
+  expect((reworded.questions[0] as { question: string }).question).not.toBe(own.question)
   expect(samePicker(reworded.questions, own)).toBe(false)
+  // The same lines with one blank line between two facts taken out are other words.
+  const closed = sent()
+  ;(closed.questions[0] as { question: string }).question = own.question.replace('\n\n', '\n')
+  expect((closed.questions[0] as { question: string }).question).not.toBe(own.question)
+  expect(samePicker(closed.questions, own)).toBe(false)
   const relabeled = sent()
-  ;(relabeled.questions[0] as { options: { label: string }[] }).options[0]!.label = 'As asked (Recommended)'
+  ;(relabeled.questions[0] as { options: { label: string }[] }).options[0]!.label = 'Bigger'
   expect(samePicker(relabeled.questions, own)).toBe(false)
   const described = sent()
   ;(described.questions[0] as { options: { description: string }[] }).options[1]!.description = 'The better one.'
@@ -407,13 +495,50 @@ test('the call a session is handed asks under the offer own id', () => {
   expect(askInput('o1', pickerOf(two())).metadata).toEqual({ source: 'bigger-is-better:o1' })
 })
 
-test('the tool takes evidence before verdicts: the labels, each version, the ceiling, then the reason and last the recommendation', () => {
+test('the tool takes evidence before verdicts: the labels, the job, each version, the ceiling, then the reason and last the recommendation', () => {
   const top = OFFER_SCHEMA.properties
-  expect(Object.keys(top)).toEqual(['kindOfWork', 'whatItIsFor', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
-  expect(Object.keys(top.bigger.properties)).toEqual(['what', 'size', 'risk', 'removes', 'recurringCost', 'safetyControls', 'ceilingBasis', 'ceilingLabel', 'promises'])
+  expect(Object.keys(top)).toEqual(['kindOfWork', 'whatItIsFor', 'subject', 'now', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
+  expect(Object.keys(top.asked.properties)).toEqual(['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'safetyControls', 'gets', 'change', 'plan', 'breaks', 'noticedBy'])
+  expect(Object.keys(top.bigger.properties)).toEqual(['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'safetyControls', 'change', 'plan', 'breaks', 'noticedBy', 'ceilingBasis', 'ceilingLabel', 'promises'])
+  expect(Object.keys(top.now.properties)).toEqual(['text', 'number'])
   expect(top.kindOfWork.enum).toEqual([...KINDS_OF_WORK])
   expect(top.whatItIsFor.enum).toEqual([...WHAT_IT_IS_FOR])
   expect(OFFER_SCHEMA.required).toEqual(['kindOfWork', 'whatItIsFor', 'asked'])
+})
+
+test('the tool takes the files each version deletes as a list of paths beside what it removes, and says what the list is for', () => {
+  for (const version of [OFFER_SCHEMA.properties.asked, OFFER_SCHEMA.properties.bigger]) {
+    expect(Object.keys(version.properties).slice(3, 5)).toEqual(['removes', 'removesPaths'])
+    expect(version.properties.removesPaths).toMatchObject({ type: 'array', items: { type: 'string' } })
+    expect(version.properties.removesPaths.description).toContain('path')
+    expect(version.properties.removesPaths.description).toContain('empty list')
+    expect(version.properties.removesPaths.description).toContain('merge')
+  }
+})
+
+// Every list of fixed words anywhere in a schema.
+const enumsIn = (schema: unknown): unknown[][] =>
+  typeof schema !== 'object' || schema === null
+    ? []
+    : Object.entries(schema).flatMap(([key, inner]) => (key === 'enum' && Array.isArray(inner) ? [inner as unknown[]] : enumsIn(inner)))
+
+test('the fixed lists the offer tool offers are the lists of the format a new offer is stored under: that format module own lists, in every place the schema names one', () => {
+  // currentFormat is the module STORED_FORMAT names. A new format moves this line and that import together.
+  expect(STORED_FORMAT).toBe(3)
+  // The very lists, not lists that read the same: two formats can hold equal words today and differ tomorrow.
+  expect(KINDS_OF_WORK).toBe(currentFormat.KINDS_OF_WORK)
+  expect(WHAT_IT_IS_FOR).toBe(currentFormat.WHAT_IT_IS_FOR)
+  expect(CEILING_LABELS).toBe(currentFormat.CEILING_LABELS)
+  expect(DIRECTIONS).toBe(currentFormat.DIRECTIONS)
+  expect(RECOMMENDED).toBe(currentFormat.RECOMMENDED)
+  const top = OFFER_SCHEMA.properties
+  expect(top.kindOfWork.enum).toEqual([...currentFormat.KINDS_OF_WORK])
+  expect(top.whatItIsFor.enum).toEqual([...currentFormat.WHAT_IT_IS_FOR])
+  expect(top.bigger.properties.ceilingLabel.enum).toEqual([...currentFormat.CEILING_LABELS])
+  expect(top.bigger.properties.promises.properties.direction.enum).toEqual([...currentFormat.DIRECTIONS])
+  expect(top.recommended.enum).toEqual([...currentFormat.RECOMMENDED])
+  // A list the schema gains is held here too, or this count says it is not.
+  expect(enumsIn(OFFER_SCHEMA)).toHaveLength(5)
 })
 
 // ---- The tool and the dialog, through the engine ----
@@ -442,9 +567,34 @@ test('Done looks like: the corrected offer is stored pending and the session is 
   const r = await offer($, TWO, 'o2')
   expect(r.deny).toBeUndefined()
   expect(Object.keys(w.store)).toEqual(['offer:o2'])
-  expect(w.store['offer:o2']).toEqual({ v: 1, id: 'o2', state: 'pending', at: AT, session: 's1', headless: false, agent: null, offer: readOffer(TWO) })
+  expect(w.store['offer:o2']).toEqual({ v: 3, id: 'o2', state: 'pending', at: AT, session: 's1', headless: false, agent: null, offer: readOffer(TWO) })
   expect(handed(r)).toEqual(JSON.parse(JSON.stringify(askInput('o2', pickerOf(readOffer(TWO))))))
   expect(said(r)).toContain('Offer o2 is stored')
+})
+
+test('an offer is stored under format 3 with the paths each version deletes, Dan is asked with them in the Deletes fact of the picker, and his pick is kept beside them', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($, TWO_DELETES)
+  expect(w.store['offer:o1']).toMatchObject({ v: 3, state: 'pending', offer: { asked: { removes: [], removesPaths: [] }, bigger: { removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'] } } })
+  expect(call.questions[0]?.question).toBe(TWO_DELETES_QUESTION)
+  w.ctl.answer = 'Bigger (Recommended)'
+  const r = await ask($, call)
+  expect(r.deny).toBeUndefined()
+  expect(w.asked[0]?.questions?.[0]?.question).toBe(TWO_DELETES_QUESTION)
+  expect(w.store['offer:o1']).toMatchObject({ v: 3, state: 'picked', picked: { picked: 'bigger' }, offer: { bigger: { removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'] } } })
+  expect(w.decisions().filter(l => l.kind === 'picked')).toMatchObject([{ question: TWO_DELETES_QUESTION, label: 'Bigger (Recommended)' }])
+  expect(w.logs).toEqual([])
+})
+
+test('an offer whose Deletes fact runs its picker past its rows is refused by the tool, naming the list, and nothing is stored', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const paths = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(n => `src/legacy/reports/nightly/${n}/query-of-the-old-live-report.ts`)
+  const r = await offer($, withPath(FIFTEEN_ROWS, 'bigger.removesPaths', paths))
+  expect(r.deny).toContain('its picker would not reach Dan as written')
+  expect(r.deny).toContain('"bigger.removesPaths" (')
+  expect(Object.keys(w.store)).toEqual([])
 })
 
 test('Done looks like: the picker Dan is shown matches the stored fields character for character', KIT, async ($, on) => {
@@ -458,7 +608,7 @@ test('Done looks like: the picker Dan is shown matches the stored fields charact
   // Written out by hand in fixtures.ts, and what the code words from the stored offer: the same text.
   expect(shown?.question).toBe(TWO_QUESTION)
   expect(shown).toEqual(pickerOf((w.store['offer:o1'] as { offer: ReturnType<typeof readOffer> }).offer))
-  expect(shown?.options).toEqual([{ label: 'As asked', description: '' }, { label: 'Bigger (Recommended)', description: '' }])
+  expect(shown?.options).toEqual([{ label: 'Bigger (Recommended)', description: '' }, { label: 'As asked', description: '' }, { label: 'Explain in a page', description: '' }])
 })
 
 test('Done looks like: choosing the bigger version writes one decisions line carrying both labels', KIT, async ($, on) => {
@@ -483,7 +633,7 @@ test('an accepted offer writes one offered line with both labels, both versions 
   await offer($, TWO)
   const o = readOffer(TWO)
   expect(w.decisions()).toEqual([
-    { v: 1, kind: 'offered', at: AT, session: 's1', headless: false, offer: 'o1', agent: null, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', recommended: 'bigger', fields: o, rows: pickerRows(pickerOf(o)) },
+    { v: 1, kind: 'offered', at: AT, session: 's1', headless: false, offer: 'o1', agent: null, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', recommended: 'bigger', shown: 'picker', fields: o, rows: pickerRows(pickerOf(o)) },
   ])
 })
 
@@ -528,33 +678,31 @@ test('choosing the version asked for against the recommendation records both, an
 test('an offer whose picker would be taller than the dialog shows whole is refused before anything is stored', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
-  const long = 'the nightly table has to be rebuilt from every source the report reads, and each of those sources has its own failure that leaves part of the table a day old'
-  const r = await offer($, withPath(withPath(withPath(TWO, 'bigger.risk', long), 'asked.risk', long), 'bigger.safetyControls', long))
-  expect(r.deny).toContain('only up to 22 rows')
+  const r = await offer($, withPath(withPath(FIFTEEN_ROWS, 'asked.recurringCost', LONG), 'bigger.safetyControls', LONG))
+  expect(r.deny).toContain('only up to 15')
   expect(r.deny).toContain('"bigger.risk" (3 rows)')
   expect(Object.keys(w.store)).toEqual([])
   expect(kinds(w.events())).toEqual(['loaded', 'refused'])
 })
 
-test('an offer whose picker is 22 rows, two of them the second row of the basis and of the reason, is stored, asked as worded and its pick recorded', KIT, async ($, on) => {
+test('an offer whose facts and recommendation are 15 rows, the most that keeps its first line in the window, is stored, asked as worded and its pick recorded', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
-  const tall = wrapping(TWO, 3)
-  const call = await offered($, tall)
-  expect(w.decisions()[0]).toMatchObject({ kind: 'offered', rows: { question: 22, options: 2, dialog: 10, total: 34, hidden: 10 } })
+  const call = await offered($, FIFTEEN_ROWS)
+  expect(w.decisions()[0]).toMatchObject({ kind: 'offered', rows: { question: 15, options: 3, dialog: 10, total: 28, hidden: 4 } })
   w.ctl.answer = 'Bigger (Recommended)'
   const r = await ask($, call)
   expect(r.deny).toBeUndefined()
   expect(w.asked.length).toBe(1)
-  expect(pickerRows({ ...pickerOf(readOffer(tall)), question: String(w.asked[0]?.questions?.[0]?.question) }).question).toBe(22)
+  expect(pickerRows({ ...pickerOf(readOffer(FIFTEEN_ROWS)), question: String(w.asked[0]?.questions?.[0]?.question) }).question).toBe(15)
   expect(w.decisions()[1]).toMatchObject({ kind: 'picked', picked: 'bigger' })
 })
 
 test('an offer one row taller than that is refused by the tool, and nothing is stored', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
-  const r = await offer($, wrapping(TWO, 4))
-  expect(r.deny).toContain('it takes 23 rows in a window 76 columns wide, and text is asked only up to 22 rows')
+  const r = await offer($, SIXTEEN_ROWS)
+  expect(r.deny).toContain('Its facts and recommendation take 16 rows, and its first line stays in a window of 24 rows only up to 15.')
   expect(Object.keys(w.store)).toEqual([])
 })
 
@@ -594,7 +742,8 @@ test('R15: a picker under the source with any other wording is refused before Da
   await start($, w)
   const call = await offered($)
   const reworded = JSON.parse(JSON.stringify(call)) as typeof call
-  ;(reworded.questions[0] as { question: string }).question = TWO_QUESTION.replace('about 420 lines', 'about 42 lines')
+  ;(reworded.questions[0] as { question: string }).question = TWO_QUESTION.replace('one scheduled job a night', 'one scheduled job a week')
+  expect((reworded.questions[0] as { question: string }).question).not.toBe(TWO_QUESTION)
   const r = await ask($, reworded)
   expect(r.deny).toContain('not the picker the bigger is better guard worded for offer o1')
   expect(handed({ result: r.deny })).toEqual(call)
@@ -620,13 +769,13 @@ test('R15: the picker is worded from what is stored when Dan is asked, so a stor
   const w = world($, on)
   await start($, w)
   const call = await offered($)
-  const kept = w.store['offer:o1'] as { offer: { asked: { what: string } } }
-  kept.offer.asked.what = 'Cache the report query for an hour.'
+  const kept = w.store['offer:o1'] as { offer: { asked: { recurringCost: string } } }
+  kept.offer.asked.recurringCost = 'a cache to clear'
   const stale = await ask($, call)
   expect(stale.deny).toContain('not the picker')
   w.ctl.answer = 'As asked'
   await ask($, handed({ result: stale.deny }))
-  expect(w.asked[0]?.questions?.[0]?.question).toContain('As asked: Cache the report query for an hour.')
+  expect(w.asked[0]?.questions?.[0]?.question).toContain('Recurring cost, as asked: a cache to clear\nRecurring cost, bigger: one scheduled job a night')
   expect(w.decisions()[1]?.question).toBe(w.asked[0]?.questions?.[0]?.question)
 })
 
@@ -1013,7 +1162,7 @@ const DEPLOY = { tool: 'AskUserQuestion', tool_use_id: 'q1', questions: [{ quest
 const CUT_REFUSAL =
   'Blocked: the bigger is better guard could not check this call (it failed), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.'
 // The offer as the store holds it while it waits, the call that asks about it, and what the dialog answers.
-const PENDING = { v: 1, id: 'o1', state: 'pending', at: AT, session: 's1', headless: false, agent: null, offer: TWO }
+const PENDING = { v: 3, id: 'o1', state: 'pending', at: AT, session: 's1', headless: false, agent: null, offer: two() }
 const OWN_CALL = { tool: 'AskUserQuestion', tool_use_id: 'q1', ...askInput('o1', pickerOf(two())) }
 const dialogSaid = (label: string) => ({ result: { questions: [{ question: TWO_QUESTION }], answers: { [TWO_QUESTION]: label } } })
 const PICKED = (picked: string) => ({ ...PENDING, state: 'picked', picked: { picked, recommended: 'bigger', at: AT, session: 's1' } })
@@ -1153,10 +1302,10 @@ for (const [what, spoil, why] of STORE_CASES)
 
 // ---- A stored offer is read by the format it was written under, and by no other ----
 
-const OTHER_FORMAT = (named: string) => `what the store holds under offer:o1 ${named}, and this version of the guard reads only format 1: nothing of it is read under another format's rules`
+const OTHER_FORMAT = (named: string) => `what the store holds under offer:o1 ${named}, and this version of the guard reads only format 1, 2, 3: nothing of it is read under another format's rules`
 const withoutFormat = (kept: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(kept).filter(([k]) => k !== 'v'))
 const FORMAT_CASES: [string, (kept: Record<string, unknown>) => Record<string, unknown>, string][] = [
-  ['a later format than this version reads', kept => ({ ...kept, v: 2 }), 'was written under format 2'],
+  ['a later format than this version reads', kept => ({ ...kept, v: 4 }), 'was written under format 4'],
   ['no format', withoutFormat, 'names no format it was written under'],
   ['a format that is no whole number', kept => ({ ...kept, v: '1' }), 'names no format it was written under'],
 ]
@@ -1193,6 +1342,79 @@ for (const kept of [FORMAT_1_PICKED, FORMAT_1_DECLINED])
     expect(w.asked).toEqual([])
     expect(w.logs).toEqual([])
   })
+
+for (const kept of [FORMAT_2_PICKED, FORMAT_2_DECLINED])
+  test(`an offer that format 2 stored as ${kept.state} reads whole, the paths each version deletes with it, and its picker is refused naming the answer Dan gave`, KIT, async ($, on) => {
+    const stored = engine({ [`offer:${kept.id}`]: kept })
+    expect(await storedOffer(stored.$ as never, kept.id)).toEqual(kept)
+    const w = world($, on)
+    await start($, w)
+    w.store[`offer:${kept.id}`] = JSON.parse(JSON.stringify(kept))
+    const r = await ask($, askInput(kept.id, pickerOf(kept.offer as never)))
+    expect(r.deny).toContain(`Offer ${kept.id} was already answered: Dan chose ${FORMAT_2_CHOSE[kept.id as keyof typeof FORMAT_2_CHOSE]}.`)
+    expect(w.asked).toEqual([])
+    expect(w.logs).toEqual([])
+  })
+
+test('each stored format is read by its own reader alone: an offer marked with another format than the one that wrote it does not read', async () => {
+  expect(await unreadAs('f2picked', { ...FORMAT_2_PICKED, v: 3 })).toBe(NO_OFFER('f2picked'))
+  expect(await unreadAs('f3picked', { ...FORMAT_3_PICKED, v: 2 })).toBe(NO_OFFER('f3picked'))
+  expect(await unreadAs('f3picked', { ...FORMAT_3_PICKED, v: 1 })).toBe(NO_OFFER('f3picked'))
+  expect(await unreadAs('f3picked', { ...FORMAT_3_PICKED, v: 4 })).toContain('was written under format 4, and this version of the guard reads only format 1, 2, 3')
+})
+
+test('an offer format 2 stored with two versions is asked with every file it deletes named in the Deletes fact, since it has no page to list them, and no answer offers a page', () => {
+  const paths = ['query', 'range', 'cache'].map(n => `src/legacy/${n}.ts`)
+  const picker = pickerOf(withPath(FORMAT_2_PICKED, 'offer.bigger.removesPaths', paths).offer as never)
+  expect(picker.options.map(o => o.label)).toEqual(['Bigger (Recommended)', 'As asked'])
+  expect(picker.question.split('\n').filter(l => l.startsWith('Deletes'))).toEqual([
+    'Deletes, as asked: no file',
+    'Deletes, bigger: 3 files: src/legacy/query.ts, src/legacy/range.ts, src/legacy/cache.ts',
+  ])
+})
+
+test('an offer format 1 stored is read by format 1 alone: it comes back as it was written, with no list of paths put on it, and its picker has no Deletes fact', async () => {
+  const stored = engine({ 'offer:f1picked': FORMAT_1_PICKED })
+  const read = await storedOffer(stored.$ as never, 'f1picked')
+  expect(read).toEqual(FORMAT_1_PICKED)
+  expect(read?.v).toBe(1)
+  expect(Object.keys(read?.offer.asked ?? {})).not.toContain('removesPaths')
+  expect(pickerOf(FORMAT_1_PICKED.offer as never).question).not.toContain('Deletes')
+})
+
+const NO_OFFER = (id: string) => `what the store holds under offer:${id} no longer reads as an offer: its fields are not those of an offer`
+const unreadAs = async (id: string, kept: unknown): Promise<string> => {
+  try {
+    await storedOffer(engine({ [`offer:${id}`]: kept }).$ as never, id)
+    return 'it was read as an offer'
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
+test('a list of paths is a field of format 2 alone: an offer marked format 1 that holds one does not read, and one marked format 2 whose path is no file of the repository does not either', async () => {
+  expect(await unreadAs('f1picked', withPath(FORMAT_1_PICKED, 'offer.bigger.removesPaths', ['src/legacy/query.ts']))).toBe(NO_OFFER('f1picked'))
+  expect(await unreadAs('f2picked', withPath(FORMAT_2_PICKED, 'offer.bigger.removesPaths', ['/w/app/src/legacy/query.ts']))).toBe(NO_OFFER('f2picked'))
+  expect(await unreadAs('f2picked', withPath(FORMAT_2_PICKED, 'offer.bigger.removesPaths', 'src/legacy/query.ts'))).toBe(NO_OFFER('f2picked'))
+})
+
+test('an offer format 1 stored and still waiting is asked in its own words and its pick is kept under format 1, never rewritten under a later format', KIT, async ($, on) => {
+  const waiting: Record<string, unknown> = JSON.parse(JSON.stringify({ ...FORMAT_1_PICKED, id: 'o1', state: 'pending', picked: undefined }))
+  const own = pickerOf(FORMAT_1_PICKED.offer as never)
+  const w = world($, on)
+  await start($, w)
+  w.store['offer:o1'] = JSON.parse(JSON.stringify(waiting))
+  w.ctl.answer = 'Bigger (Recommended)'
+  const r = await ask($, askInput('o1', own))
+  expect(r.deny).toBeUndefined()
+  expect(w.asked[0]?.questions?.[0]?.question).toBe(own.question)
+  // Format 1 holds no result for the version asked for, no list of deleted files and no plan to explain.
+  expect(own.question).not.toContain('Deletes')
+  expect(own.options.map(o => o.label)).toEqual(['Bigger (Recommended)', 'As asked'])
+  expect(w.store['offer:o1']).toEqual({ ...waiting, state: 'picked', picked: { picked: 'bigger', recommended: 'bigger', at: AT, session: 's1' } })
+  expect(said(r)).toContain('Dan chose Bigger (Recommended): build the bigger version')
+  expect(w.logs).toEqual([])
+})
 
 // ---- What a new offer must satisfy is asked of no stored one ----
 

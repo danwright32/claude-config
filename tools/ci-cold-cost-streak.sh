@@ -5,10 +5,12 @@
 #   STREAK_REPO=<owner/name> bash tools/ci-cold-cost-streak.sh
 #
 # The case is `bash tests/test-claude-sync.sh is judged within <its limit, in words>` in
-# payload/hooks/test-slack-drafts-only-gate.sh. Where every sample of it ran out of the gate's 11
-# seconds on the runner it reports unmeasured rather than failing (Dan's decision of 2026-11-26,
-# "3.60.1 Read it as unmeasured"), and an unmeasured part passes. So a real slowdown that made every
-# judgement run out would read as green for ever (L557, L98). This reads, for each of main's newest
+# payload/hooks/test-slack-drafts-only-gate.sh. It reports unmeasured rather than failing in two
+# cases: where every sample of it ran out of the gate's 11 seconds on the runner (Dan's decision of
+# 2026-11-26, "3.60.1 Read it as unmeasured"), and where its reading was past its limit on a change
+# that touched nothing the judgement read (#4054). An unmeasured part passes, so a real slowdown that
+# made every judgement run out, or made main's own gate cost more than its limit, would read as
+# green for ever (L557, L98). This reads, for each of main's newest
 # commits, the run that proved its tree (the green-tree-<tree> record every full green run leaves,
 # the same record tools/ci-reuse-green-tree.sh stands a reuse on, so a main push that reused a pull
 # request run is read through that run), and that run's record of unmeasured parts (the
@@ -82,6 +84,17 @@ LOOKBACK=$((STREAK * 4))
 # those runs it raises no alarm and sits 3 percent over the highest window; every window of nine
 # passes it once the case is 22 percent dearer, and the middle window at 11 percent. It is set
 # against the per run limit's line, so when that line is fitted again this is measured again (L316).
+# THE LIMIT A RUN PRINTS IS NOW 11 PERCENT OVER A REFERENCE GATE'S LEAST READING IN THAT RUN (#4054),
+# and this setting was not fitted to it: no hosted run has printed such a limit to fit it from.
+# What is known. On a tree that costs what the reference commit does the share is (1 + f) / 1.11,
+# f being what the case's first reading sits over the reference gate's least. The 11 was chosen for
+# f = 0.7 percent, the middle of the hosted attempts' first reading over the least of two beside
+# it, which puts the share at 0.907 against the 0.909 it stood at, so 2.5 percent of rise over the
+# reference commit turns this red. On the personal MacBook f read a middle 2.4 percent over ten
+# runs (share 0.9225, two of the ten at 0.930 or over) while the case's gate alone was timing its
+# phases; the reference gate now times them too. So the room is 2.5 percent only where f is 0.7,
+# and nothing here shows what f is on a hosted runner. Each run's cold note holds both figures,
+# the first reading and the limit, and `python3 tools/gate-cost-rows.py rows <its log>` reads them.
 DRIFT_RUNS=9
 DRIFT_LIMIT=0.930
 # Further back than the streak looks, by the same rule: four commits for each run it needs.
@@ -228,6 +241,7 @@ cold_share(){
 # The streak reads the newest LOOKBACK commits and stops at its answer; the walk goes on, as far as
 # DRIFT_LOOKBACK, until the second question has its runs. read_n and skipped are the streak's own.
 read_n=0; skipped=0; seen=""; trees=" "; idx=0
+n_ran_out=0; n_untouched=0; n_other=0
 shares=""; share_n=0; share_names=""; bare=0; bare_names=""; unread=0
 # Trees whose note the reader failed on: downloaded like a tree without a reading, and counted
 # toward the same bound, but named apart with what the reader said.
@@ -268,13 +282,28 @@ while read -r sha tree; do
     || { skip "run $run_id's download held ${got:-0} record(s) for $parts part(s)."; continue; }
   if streak_open; then
     read_n=$((read_n + 1))
-    if find "$d" -name unmeasured.tsv -type f -exec cat {} + | awk -F'\t' -v s="$SUITE" -v m="$MARKER" \
-        '$1 == s && index(substr($0, length($1) + 2), m) == 1 { f = 1 } END { exit !f }'; then
+    # The case has two unmeasured lines, and the red names the cause each tree's line gave: every
+    # sample ran out of the gate's seconds (#3406), or the reading was past its limit on a change
+    # that touched nothing the judgement read (#4054), which says main's own gate is past it.
+    kind="$(find "$d" -name unmeasured.tsv -type f -exec cat {} + | awk -F'\t' -v s="$SUITE" -v m="$MARKER" '
+      $1 == s && index(substr($0, length($1) + 2), m) == 1 && k == "" {
+        k = index($0, "this change touches nothing this judgement read") ? "untouched" : (index($0, "every judgement of this case ran out of the gate") ? "ran-out" : "other")
+      }
+      END { if (k != "") print k }')"
+    if [ -n "$kind" ]; then
       echo "  $short: unmeasured in run $run_id." >&2
       seen="$seen $short (run $run_id)"
+      case "$kind" in
+        ran-out) n_ran_out=$((n_ran_out + 1)) ;;
+        untouched) n_untouched=$((n_untouched + 1)) ;;
+        *) n_other=$((n_other + 1)) ;;
+      esac
       if [ "$read_n" -ge "$STREAK" ]; then
         streak=red
-        streak_why="it was unmeasured on each of main's last $STREAK readable trees:$seen. Every sample ran out of the gate's seconds on each, so whether the gate has grown past its limit is not known; read its step clock readings in those runs' logs (#3406)."
+        streak_why="it was unmeasured on each of main's last $STREAK readable trees:$seen."
+        [ "$n_ran_out" -eq 0 ] || streak_why="$streak_why On $n_ran_out of them every sample ran out of the gate's seconds, so whether the gate has grown past its limit is not known there; read its step clock readings in those runs' logs (#3406)."
+        [ "$n_untouched" -eq 0 ] || streak_why="$streak_why On $n_untouched of them the reading was past its limit on a change that touched nothing the judgement read, so the gate main already holds costs more than its limit allows, whichever change is judged; cut what judging the command costs, or have a later reference commit named (#4054)."
+        [ "$n_other" -eq 0 ] || streak_why="$streak_why On $n_other of them the line gave a reason this tool does not know; read it in those runs' records of unmeasured parts."
       fi
     else
       streak=green

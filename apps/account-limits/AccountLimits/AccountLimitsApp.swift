@@ -18,8 +18,8 @@ import AccountLimitsCore
 // alert's notification. At launch it hands the system's login item to `settleLoginItem`, which decides whether to add it.
 // No rule lives here.
 
-/// Shows a notice through macOS. The person is asked whether the app may notify when the first
-/// notice is due and never at launch. A click on a notice is handed on by its identifier.
+/// Shows a notice through macOS. The notifier asks whether the app may notify when it starts, and
+/// again before showing a notice. A click on a notice is handed on by its identifier.
 final class SystemNoticeSender: NSObject, NoticeSending, UNUserNotificationCenterDelegate {
   private let clicked: AsyncStream<String>.Continuation
 
