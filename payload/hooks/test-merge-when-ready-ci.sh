@@ -571,7 +571,7 @@ check_eq "#2399 control: and the sleep on the PATH is not run" "" "$(cat "$ST/pa
 # to spare under load, a clock file a full disk left empty), and the helper read the real clock in
 # its place: one look at an epoch near 1.8 billion, against the suite's clock near a million, crossed
 # every deadline and line budget at once. Injected (2327 evidence), one empty read was enough to stop
-# the "three ahead" case below at its line budget with the line still moving. Here every fourth read
+# a case with three pull requests ahead at its line budget with the line still moving. Here every fourth read
 # answers nothing, and the run must come out exactly as a run on a whole clock does.
 cat > "$BIN/gappy-now" <<'EOS'
 #!/usr/bin/env bash

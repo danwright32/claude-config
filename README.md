@@ -2599,7 +2599,7 @@ shortens the record itself, which is only ever added to: a picker costs it one `
 shapes on 2026-11-26, a record of 10,000 judged pickers is 6.3 MB and reads in 0.04 to 0.25
 seconds, and one of 100,000 is 63 MB and reads in 1.3 to 3.8.
 
-`hooks/test-announce-answer-note.sh` holds the hook, and `hooks/test-merge-when-ready.sh`
+`hooks/test-announce-answer-note.sh` holds the hook, and `hooks/test-merge-when-ready-ci.sh`
 merges an announcement through the helper, with the real gate and the real hook, on an approval
 that was only ever in the session.
 

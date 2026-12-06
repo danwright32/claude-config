@@ -84,7 +84,14 @@ uncovered_now() { # uncovered_now <hooks dir>  -> one basename per line, sorted
   # where hook_name_pattern's boundary falls inside a run: a `.` is no name character to it, and
   # every other character in a run is. A hook whose own name holds any other character cannot be
   # found that way, so it is asked by hook_name_pattern itself.
-  local named
+  # The hook list goes to awk as a file: a process substitution inside a command substitution can
+  # cut the capture short on macOS bash 3.2. With no temp file every hook reads as unnamed, so the
+  # suite fails rather than passing on an empty list.
+  local named="" hooklist
+  if ! hooklist="$(mktemp "${TMPDIR:-/tmp}/hookcov-list.XXXXXXXX")"; then
+    echo "hook coverage: no temp file for the hook list, so every hook reads as unnamed" >&2
+  else
+  printf '%s\n' "${hooks[@]}" > "$hooklist"
   named="$(LC_ALL=C grep -ahoE '[A-Za-z0-9_.-]+' "${suites[@]}" 2>/dev/null \
     | awk 'FILENAME == ARGV[1] { want[$0] = 1; next }
       ($0 in seen) { next }
@@ -92,7 +99,9 @@ uncovered_now() { # uncovered_now <hooks dir>  -> one basename per line, sorted
         for (i = 1; i <= n; i++) {
           s = seg[i]; if (s in want) print s
           for (j = i + 1; j <= n; j++) { s = s "." seg[j]; if (s in want) print s }
-        } }' <(printf '%s\n' "${hooks[@]}") - | LC_ALL=C sort -u)"
+        } }' "$hooklist" - | LC_ALL=C sort -u)"
+  rm -f "$hooklist"
+  fi
   for b in "${hooks[@]}"; do
     case "$b" in
       *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-]*)
