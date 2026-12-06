@@ -597,6 +597,139 @@ run_hook "$MON_GATE" '{"tool_name":"Monitor","tool_input":{"command":"until gh p
 refused "a Monitor payload naming a merge that cannot be parsed is refused"
 
 # ---------------------------------------------------------------------------------------------
+echo "monitor-action-gate.sh: a Monitor's command is read as the merge gates read a Bash command (#4327)"
+
+# A merge can sit in a script file the command runs, where the command names none. The fixture is a
+# repository whose remote's default branch is main, on a branch holding a commit main lacks, since
+# a push is judged only where there is a repository to ask and something for it to land. It holds
+# one script for each thing a Monitor must never run and one that only looks. The remote's refs are
+# written in place, so this suite sends nothing anywhere and can itself be run by its path.
+MONFX="$WORK/mon4327"
+mkdir -p "$MONFX"
+(
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export GIT_AUTHOR_NAME=suite GIT_AUTHOR_EMAIL=suite@example.invalid GIT_COMMITTER_NAME=suite GIT_COMMITTER_EMAIL=suite@example.invalid
+  git init -q --bare -b main "$MONFX/remote.git"
+  git init -q -b main "$MONFX/repo"
+  git -C "$MONFX/repo" remote add origin "$MONFX/remote.git"
+  printf 'fixture\n' > "$MONFX/repo/README"
+  git -C "$MONFX/repo" add README && git -C "$MONFX/repo" commit -q -m base
+  git -C "$MONFX/repo" update-ref refs/remotes/origin/main HEAD
+  git -C "$MONFX/repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  git -C "$MONFX/repo" checkout -q -b topic
+  printf 'topic\n' > "$MONFX/repo/topic.txt"
+  git -C "$MONFX/repo" add topic.txt && git -C "$MONFX/repo" commit -q -m topic
+) >/dev/null 2>&1
+monfx_script() { cat > "$MONFX/repo/$1"; chmod +x "$MONFX/repo/$1"; }  # $1 = its name, stdin = its text
+monfx_script land.sh <<'EOF'
+#!/usr/bin/env bash
+gh pr merge 7 --squash
+EOF
+# Named for none of the words the guard's first filter knew before it asked the gates' filter, so
+# the command that runs it reaches the reader only because it runs a script file.
+monfx_script send.sh <<'EOF'
+#!/usr/bin/env bash
+git push origin HEAD:main
+EOF
+monfx_script look.sh <<'EOF'
+#!/usr/bin/env bash
+gh pr view 7 --json state --jq .state
+echo "gh pr merge 7 comes later, from Bash"
+EOF
+if [ "$(git -C "$MONFX/repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)" = origin/main ]; then
+  check "#4327 control: the fixture is a repository whose default branch is main" ok
+else
+  check "#4327 control: the fixture is a repository whose default branch is main" "it is not, so the push rows below ask about nothing"
+fi
+mon_payload_in() { # mon_payload_in <command> [session folder]
+  python3 -c '
+import json, sys
+print(json.dumps({"session_id": "s-4327", "transcript_path": "/tmp/s-4327.jsonl", "cwd": sys.argv[2],
+                  "hook_event_name": "PreToolUse", "tool_name": "Monitor",
+                  "tool_input": {"command": sys.argv[1], "description": "probe"}, "tool_use_id": "toolu_4327"}))
+' "$1" "${2:-$MONFX/repo}"
+}
+mon_in() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 run_hook "$MON_GATE" "$(mon_payload_in "$1" "${2:-}")"; }
+
+mon_in 'bash land.sh'
+refused "#4327 a script that merges, handed to bash by a Monitor, is refused"
+says "#4327 the refusal says a Monitor is for watching" "a Monitor is for watching"
+says "#4327 the refusal names the script file" "land.sh"
+says "#4327 the refusal says to merge from Bash through the merge helper" "bash ~/.claude/hooks/lib/merge-when-ready.sh"
+says "#4327 the refusal still says no gate sees a Monitor's command" "no merge or push gate"
+mon_in './land.sh'
+refused "#4327 a script that merges, run by its path from a Monitor, is refused"
+mon_in 'until bash land.sh; do sleep 60; done'
+refused "#4327 a script that merges, retried in a Monitor's loop, is refused"
+mon_in "bash $MONFX/repo/land.sh" /tmp
+refused "#4327 a script that merges, named by its full path from another folder, is refused"
+mon_in '. ./land.sh'
+refused "#4327 a script that merges, sourced by a Monitor, is refused"
+mon_in 'bash send.sh'
+refused "#4327 a script that pushes to the default branch, run by a Monitor, is refused"
+says "#4327 the refusal of a push inside a script names the default branch" "the default branch"
+mon_in 'until ./send.sh; do sleep 30; done'
+refused "#4327 a script that pushes to the default branch, retried in a Monitor's loop, is refused"
+mon_in 'until git push origin HEAD:main; do sleep 30; done'
+refused "#4327 a push to the default branch written into a Monitor is refused"
+says "#4327 the refusal of a push to the default branch says a Monitor is for watching" "a Monitor is for watching"
+says "#4327 and says to merge from Bash through the merge helper" "bash ~/.claude/hooks/lib/merge-when-ready.sh"
+mon_in 'V="pr merge"; until gh $V 7 --squash; do sleep 60; done'
+refused "#4327 a merge through a variable in a Monitor is refused"
+says "#4327 the refusal of a merge through a variable says so" "through a variable"
+says "#4327 the refusal of a merge through a variable says to merge from Bash through the merge helper" "bash ~/.claude/hooks/lib/merge-when-ready.sh"
+mon_in 'until curl -s -X PUT -H "Authorization: Bearer $T" https://api.github.com/repos/o/x/pulls/7/merge; do sleep 60; done'
+refused "#4327 a merge through curl to the GitHub API in a Monitor is refused"
+says "#4327 the refusal of a merge through curl names curl" "with curl"
+says "#4327 the refusal of a merge through curl says to merge from Bash through the merge helper" "bash ~/.claude/hooks/lib/merge-when-ready.sh"
+mon_in 'curl -s -H "Authorization: Bearer $T" -d @land.json https://api.github.com/graphql'
+refused "#4327 a GraphQL document curl sends from a file, which names no merge in the command, is refused"
+mon_in 'until gh pr merge 7 --squash; do sleep 60; done'
+refused "#4327 a merge typed into a Monitor is refused as before"
+says "#4327 and its refusal says to merge from Bash through the merge helper" "bash ~/.claude/hooks/lib/merge-when-ready.sh"
+mon_in 'git push origin topic'
+refused "#4327 a push of a topic branch typed into a Monitor is refused as before"
+# The helper beside the guard is the one script the merge gates' reader lets merge from Bash, and
+# no script may merge from a Monitor. Typed in, it is refused in the words it always was, whichever
+# copy is named; run by a script file, it is that script's merge.
+mon_in "until PR_REVIEW_READ=\$k bash $DIR/lib/merge-when-ready.sh 7 --squash; do sleep 60; done"
+refused "#4327 the merge helper beside the guard, run from a Monitor, is refused as before"
+says "#4327 and its refusal says it runs the merge helper" "runs the merge helper"
+mon_in 'until PR_REVIEW_READ=$k bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash; do sleep 60; done'
+refused "#4327 the installed merge helper, run from a Monitor, is refused as before"
+says "#4327 and its refusal says it runs the merge helper, on a Mac with that copy or without" "runs the merge helper"
+printf '#!/usr/bin/env bash\nbash "%s" 7 --squash\n' "$DIR/lib/merge-when-ready.sh" > "$MONFX/repo/helper.sh"
+chmod +x "$MONFX/repo/helper.sh"
+mon_in 'until bash helper.sh; do sleep 60; done'
+refused "#4327 a script that runs the merge helper beside the guard, run from a Monitor, is refused"
+says "#4327 and its refusal names the helper as the script that merges" "merge-when-ready.sh, which merges a pull request"
+
+# The harmless side: a Monitor that watches is allowed as it was, and so is a script that only looks.
+mon_in 'until [ "$(gh pr view 7 --json state --jq .state)" = MERGED ]; do sleep 30; done'
+allowed "#4327 control: a Monitor polling a pull request's state with gh pr view is allowed"
+mon_in 'gh pr checks 7 --watch'
+allowed "#4327 control: a Monitor watching a pull request's checks is allowed"
+mon_in 'while gh pr checks 7 | grep -q pending; do sleep 30; done'
+allowed "#4327 control: a Monitor polling a pull request's checks in a loop is allowed"
+mon_in 'tail -n +1 -f /tmp/x/build.log | grep --line-buffered -E "error|done"'
+allowed "#4327 control: a Monitor tailing a log is allowed"
+mon_in 'until [ -f /tmp/x/done.flag ]; do sleep 5; done'
+allowed "#4327 control: a Monitor's until loop on a file existing is allowed"
+mon_in 'bash look.sh'
+allowed "#4327 control: a script that only looks, and names a merge in an echo, is allowed"
+mon_in 'until bash look.sh | grep -q MERGED; do sleep 30; done'
+allowed "#4327 control: the same script polled in a loop is allowed"
+mon_in 'cat land.sh | wc -l'
+allowed "#4327 control: a merging script a Monitor only reads is allowed"
+
+# A payload that cannot be read as a call is refused where a merge could hide in it, and a script
+# run names no merge.
+run_hook "$MON_GATE" '{"tool_name":"Monitor","tool_input":{"command":"until bash land.sh; do sleep 60; done"'
+refused "#4327 a Monitor payload that runs a script and cannot be parsed is refused"
+run_hook "$MON_GATE" '{"tool_name":"Monitor","tool_input":{"command":"tail -f /tmp/x/build.log"'
+allowed "#4327 control: a Monitor payload that cannot be parsed and names nothing to run is allowed"
+
+# ---------------------------------------------------------------------------------------------
 echo "handback-claims-gate.sh: a report's 'no overrides' against the agent's own commands"
 
 # A transcript in the shape Claude Code writes: assistant tool_use blocks, user tool_result blocks.
@@ -1013,6 +1146,13 @@ refused "an agent payload that cannot be parsed and names a skip is refused"
 run_nopy "$MON_GATE" "$(bash_payload 'until gh pr merge 7; do sleep 60; done' '' Monitor)"
 refused "monitor-action-gate.sh refuses a merge it cannot read"
 says "naming python3" "python3"
+run_nopy "$MON_GATE" "$(mon_payload_in 'until bash land.sh; do sleep 60; done')"
+refused "#4327 monitor-action-gate.sh refuses a script run it cannot read, where a merge could hide"
+says "#4327 naming python3" "python3"
+run_nopy "$MON_GATE" "$(mon_payload_in 'tail -n +1 -f /tmp/x/build.log')"
+allowed "#4327 control: with no python3 a Monitor tailing a log still goes through"
+run_nopy "$MON_GATE" "$(mon_payload_in 'gh pr checks 7 --watch')"
+allowed "#4327 control: with no python3 a Monitor watching checks still goes through"
 run_nopy "$HB_GATE" "$(hb_payload b1 'No overrides.')"
 allowed "handback-claims-gate.sh lets the report through rather than strand it"
 says "and says the check did not run" "DID NOT RUN"
