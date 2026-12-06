@@ -167,7 +167,7 @@ test('the recommended answer is first and marked, its line is the last of the qu
   expect(labelShown(a, 'met')).toBe('Yes, it met it')
   expect(labelShown(a, 'keep')).toBeUndefined()
   const lines = dialogText(a).split('\n')
-  expect(lines.slice(-3)).toEqual([`Partly or no: ${NOT_MET.does}`, `Yes, it met it: ${MET.does}`, 'Recommended: Partly or no. One of the two checks was never run.'])
+  expect(lines.slice(-4)).toEqual([`Partly or no: ${NOT_MET.does}`, `Yes, it met it: ${MET.does}`, '', 'Recommended: Partly or no. One of the two checks was never run.'])
   // With none yet the answers stand as written and no line recommends.
   const bare = made(SHORT)
   expect(askedPicker(bare).options.map(o => o.label)).toEqual(['Yes, it met it', 'Partly or no'])
@@ -183,7 +183,7 @@ test('the newest typed entry and its reply stand above the question, cut to thei
   const older = { at: AT, day: '2026-12-02', words: 'huh' }
   const a = made({ ...SHORT, typed: [older, { at: AT, day: '2026-12-03', words: 'what does keep going do', reply: { at: AT, text: 'It opens a new job.' } }] })
   const lines = dialogText(a).split('\n')
-  expect(lines.slice(3, 6)).toEqual(['You typed on 2026-12-03: "what does keep going do"', 'Reply: It opens a new job.', 'Did it meet what was promised?'])
+  expect(lines.slice(4, 9)).toEqual(['', 'You typed on 2026-12-03: "what does keep going do"', 'Reply: It opens a new job.', '', 'Did it meet what was promised?'])
   expect(dialogText(a)).not.toContain('huh')
   const long = dialogText(made(JUDGE)).split('\n').find(l => l.startsWith('You typed on')) ?? ''
   expect(rowsAt(long)).toBe(ASKED_ROWS.typed)
@@ -208,7 +208,7 @@ test('R7: the record text holds the about line, the facts, the question and the 
 
 test('a fact holding a line break is one line, one that cannot be shown is said as that, and a question is never refused for what a fact holds', () => {
   const a = made({ ...SHORT, facts: ['Promised: 100 files\nevery night.', 'Measured: 40 ​ files.', 'Basis, measured: is that enough?'] })
-  expect(dialogText(a).split('\n').slice(1, 4)).toEqual(['Promised: 100 files every night.', 'words that could not be shown', 'Basis, measured: is that enough?'])
+  expect(dialogText(a).split('\n').slice(1, 6)).toEqual(['', 'Promised: 100 files every night.', 'words that could not be shown', 'Basis, measured: is that enough?', ''])
   expect(askFault({ questions: [askedPicker(a)] })).toBeUndefined()
   expect(faultOf({ ...SHORT, facts: 'Promised: 100 files.' })).toContain('facts')
   expect(faultOf({ ...SHORT, facts: Array.from({ length: 9 }, () => 'A fact.') })).toContain('facts')
@@ -231,4 +231,81 @@ test('a question counts its wordings from none, and keeps the number, who recomm
   expect(a.lastAsked).toEqual({ at: AT, wording: 2, session: 's8' })
   expect(a.step).toBeUndefined()
   expect(made(JUDGE).step).toBe('judge')
+})
+
+// ---- The layout, shared with every guard's question (mod-kit's questionlayout.ts) ----
+
+const WHY = { chose: 'not-met', why: 'It is 60 files short.', at: AT, session: 's1' }
+const ASKED_WHY = { at: AT, day: '2026-12-03', words: 'why', reply: { at: AT, text: 'because 40 is under 100' } }
+const facts = (n: number) => Array.from({ length: n }, (_, k) => `Fact ${k + 1}: a line of one row.`)
+const KEEP = { chose: 'keep', label: 'Keep it', does: 'it stays as it is', tells: 'he kept it.' }
+
+test('#4501: a question whose first line stays in a window 24 rows tall has one blank line between its parts: the about line, the facts, what was typed with its reply, the question, the answers, the recommendation', () => {
+  const a = made({ ...SHORT, recommend: WHY, typed: [ASKED_WHY] })
+  expect(dialogText(a)).toBe(
+    [
+      `You picked "Bigger (Recommended)" on 2026-12-02 for: ${SENTENCE}`,
+      '',
+      'Promised: 100 files.',
+      'Measured: 40 files.',
+      '',
+      'You typed on 2026-12-03: "why"',
+      'Reply: because 40 is under 100',
+      '',
+      'Did it meet what was promised?',
+      '',
+      'Partly or no: it is recorded as not met, and you are asked what happens next',
+      'Yes, it met it: it is recorded as met, and nothing more is asked',
+      '',
+      'Recommended: Partly or no. It is 60 files short.',
+    ].join('\n'),
+  )
+  expect(askedPicker(a).question).toBe(dialogText(a))
+  expect(rowsOf(a).total).toBe(rowsAt(dialogText(a)))
+  expect(pickerRows(askedPicker(a)).hidden).toBeLessThanOrEqual(4)
+  // A part with nothing to show takes no blank line.
+  expect(dialogText(made(SHORT)).split('\n\n').length).toBe(4)
+})
+
+test('#4501: the blank lines are drawn only while the first line stays in view: between every two parts, then only around the question with its answers, then none, as it was', () => {
+  const two = (n: number) => made({ ...SHORT, facts: facts(n) })
+  const three = (n: number) => made({ ...SHORT, facts: facts(n), answers: [MET, NOT_MET, KEEP] })
+  const blocks = (a: Asked) => dialogText(a).split('\n\n').map(block => block.split('\n').length)
+  // Two answers: the about line's 2 rows, 8 facts, the question, 2 answer lines and 3 blank lines.
+  expect(rowsAt(dialogText(two(8)))).toBe(16)
+  expect(pickerRows(askedPicker(two(8))).hidden).toBe(4)
+  expect(blocks(two(8))).toEqual([1, 8, 1, 2])
+  // Three answers: 6 facts take 15 rows with every part apart.
+  expect(rowsAt(dialogText(three(6)))).toBe(15)
+  expect(blocks(three(6))).toEqual([1, 6, 1, 3])
+  // A seventh fact would make that 16 and lose the first line, so one blank line is left, above the question.
+  expect(rowsAt(dialogText(three(7)))).toBe(14)
+  expect(blocks(three(7))).toEqual([8, 4])
+  expect(dialogText(three(7)).split('\n\n')[1]?.split('\n')[0]).toBe('Did it meet what was promised?')
+  expect(dialogText(three(7)).split('\n').slice(1, 8)).toEqual(facts(7))
+  // With a recommendation the question and its answers stand between two blank lines.
+  const around = made({ ...SHORT, facts: facts(8), recommend: WHY })
+  expect(rowsAt(dialogText(around))).toBe(16)
+  expect(blocks(around)).toEqual([9, 3, 1])
+  expect(pickerRows(askedPicker(around)).hidden).toBe(4)
+  // And where even those two would lose the first line, there is none.
+  const closed = made({ ...SHORT, facts: facts(8), answers: [MET, NOT_MET, KEEP], recommend: WHY })
+  expect(dialogText(closed)).not.toContain('\n\n')
+  expect(rowsAt(dialogText(closed))).toBe(15)
+  for (const a of [two(8), three(6), three(7), around, closed]) {
+    expect(askedPicker(a).question).toBe(dialogText(a))
+    expect(rowsOf(a).total).toBe(rowsAt(dialogText(a)))
+    expect(askFault({ questions: [askedPicker(a)] })).toBeUndefined()
+  }
+})
+
+test('#4501: the blank lines never cost a fact a row or a question its wording: the longest of each step is closed up, with the rows its facts had', () => {
+  for (const parts of [JUDGE, DECIDE, FOUR]) expect(dialogText(made(parts))).not.toContain('\n\n')
+  // The facts are given the rows left under the limit as before, whichever way it is drawn.
+  expect(rowsOf(made(SHORT)).factsLeft).toBe(MAX_QUESTION_ROWS - 2 - 1 - 2)
+  expect(rowsOf(made(SHORT)).facts).toBe(2)
+})
+
+test('#4501: what a record keeps of a question has no blank line, whichever way the dialog draws it', () => {
+  expect(recordText(made({ ...SHORT, recommend: WHY }))).not.toContain('\n\n')
 })

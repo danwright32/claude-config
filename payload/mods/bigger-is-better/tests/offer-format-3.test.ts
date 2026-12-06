@@ -8,7 +8,7 @@ import { FORMAT_1_PICKED } from './stored-format-1.ts'
 import { FORMAT_2_PICKED } from './stored-format-2.ts'
 import { FORMAT_3_DECLINED, FORMAT_3_PICKED } from './stored-format-3.ts'
 
-// Format 3 of an offer is format 2 with what the picker's table of two versions and the page that
+// Format 3 of an offer is format 2 with what the picker of two versions and the page that
 // explains them are drawn from. Invented throughout: a slow report page in a made up internal tool.
 
 const shown = () => undefined
@@ -29,7 +29,7 @@ test('an offer of two versions is read whole, with what each version gets, its c
   expect(readOffer3(spaced, shown).offer).toEqual(read(TWO))
 })
 
-test('each fact the table and the page are drawn from is asked for by its own name when it is missing', () => {
+test('each fact the picker and the page are drawn from is asked for by its own name when it is missing', () => {
   for (const path of ['subject', 'asked.gets', 'asked.gets.text', 'asked.plan', 'asked.breaks', 'asked.noticedBy', 'bigger.plan', 'bigger.breaks', 'bigger.noticedBy']) {
     const said = problems(withPath(TWO, path, undefined))
     expect(said.length).toBe(1)

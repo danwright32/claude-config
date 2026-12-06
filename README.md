@@ -594,7 +594,7 @@ lists the security default in it. Set `SYNC_MANAGED_SETTINGS` to check another p
 
 ## Automatic sync
 
-`install-autosync` sets up three launchd agents (and retires older ones), and installs
+`install-autosync` sets up four launchd agents (and retires older ones), and installs
 the `claudesync` shell alias:
 
 - **`com.claudesync.watch`** — an fswatch process that runs a two-way `sync` on
@@ -612,6 +612,10 @@ the `claudesync` shell alias:
 - **`com.claudesync.leftovers`**, once a day, runs `claude-sync remove-leftovers`: the two keep
   rules Dan set on 2026-11-18 (claude-config#3235), described under "Removing old leftovers by
   itself" below.
+- **`com.claudesync.nightly-suite`**, at 3:30 each morning, runs `claude-sync nightly-suite`: every
+  installed hook suite, since a receive runs only the suites what landed touches (claude-config#4432),
+  described under "A receive runs the suites what landed touches, and every suite runs each night"
+  below.
 
 ### Removing old leftovers by itself (#3235)
 
@@ -1599,14 +1603,18 @@ starting while it works is not refused. Holding the lock for it would starve the
 whose only purpose is keeping this Mac current, with the very step that checks this Mac is current.
 
 It runs only when a hook actually arrived, because the suite is minutes of work and the watch daemon
-pulls constantly: a pull carrying a rule file has installed nothing this runner checks. Set
+pulls constantly: a pull carrying a rule file has installed nothing this runner checks. Of the suites,
+it runs only those what landed touches (#4432, "A receive runs the suites what landed touches"
+below). Set
 `SYNC_NO_HOOK_TESTS=1` to skip it outright, and `SYNC_HOOK_TESTS_TIMEOUT` (default `1800` seconds)
 bounds how long the pull will wait before stopping it and saying nothing was verified. The runner is
 told `SYNC_NO_HOOK_TESTS=1` in its own environment, because the test suite runs pulls of its own and
 a pull that runs the suite would otherwise recurse without end.
 
-The pull's run is a whole run, so it queues for this Mac's one full suite slot like any other
-(#2012), and it is told how long it may queue: `SYNC_HOOK_TESTS_SLOT_WAIT`, by default half of
+When the pull runs every suite ("A receive runs the suites what landed touches", below, says when
+it runs only some), the run
+queues for this Mac's one full suite slot like any other (#2012), and it is told how long it may
+queue: `SYNC_HOOK_TESTS_SLOT_WAIT`, by default half of
 `SYNC_HOOK_TESTS_TIMEOUT`, and never as long as the deadline itself (#2758). A run still queued at
 that bound runs nothing, and the pull says so in those words, naming the run that held the slot,
 rather than reporting a suite "still running". It is recorded in `.hook-tests` as `slotwait`,
@@ -1638,6 +1646,49 @@ stopped at its deadline then keeps only the runner's own lines (`run-all-tests..
 never its whole tail: each lane killed there makes bash print a notice quoting the whole lane,
 about 25 lines of the runner's source, and on 2026-12-04 two of them were all 50 lines the record
 kept. `tests/test-receive-suite-results.sh` holds both, and the deadline starting at the slot.
+
+### A receive runs the suites what landed touches, and every suite runs each night (#4432)
+
+On the personal MacBook the whole suite outran `SYNC_HOOK_TESTS_TIMEOUT` on every receive from
+2026-11-09 to 2026-12-04 but one, so config received there went live unverified. So a receive runs
+only the installed suites the files it wrote touch, and the launch agent `com.claudesync.nightly-suite`
+runs every suite once a night. Dan picked this on #4432.
+
+Which suites, by the merge helper's own rule, which both read from `hooks/lib/touched-suites.sh`: a
+suite whose own file landed, and a suite that names a file that landed by the shortest end of its
+path no other file of the payload has (`lib/b-code.sh` naming `hooks/lib/b-code.sh`). What landed is
+the apply's own log, the files written into `~/.claude` whatever git says; its labeled entries are
+not payload files, so the hooks section of `settings.json` is read as `settings.hooks.json` and the
+rest (agent types, shared and status line settings, rtk's config) are left out, since each is written
+here from payload files that are in the log themselves when they change. On top of those, every suite
+the record says the last run did not pass (failed, could not run, or did not finish before a stop)
+runs again, so a run of a few suites never hides a failure the last run found, and a stopped run is
+finished by the next receive, which runs what it left.
+
+Every suite runs instead when the pick cannot be trusted: a file no suite can name alone or one the
+config's own list does not hold, the config's list or the runner's list of suites unreadable, a last
+run that did not pass and kept no list of its suites, or more than half the suites chosen.
+`claude-sync recheck` and the nightly run always run every suite. When nothing a suite names landed,
+no suite runs, the closing line says so, and `.hook-tests` is left as it was.
+
+A run of some suites runs part 1 of a deal the runner itself made (`HOOK_TESTS_DEALT`), does not take
+this Mac's full suite slot, and keeps its results beside its own output rather than in
+`.hook-tests-suites/`, which is safe only for a run holding the slot. Its record carries
+`scope=some`, `chosen=` and `of=` on its first line, a run of every suite carries `scope=all` and
+`scope_why=`, and the closing line and `claude-sync status` say which suites ran and why.
+`tests/test-receive-touched-suites.sh` holds the receive's side and `hooks/test-touched-suites.sh`
+the rule itself.
+
+The nightly run is `recheck` with its own limit, `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds,
+three hours), recorded in `.hook-tests` as any run is. Its own outcome is
+`~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere. A failed run, or one that
+could not finish in its limit, posts a desktop notification (never Slack), and `claude-sync stuck`
+says a failed, unfinished or missed run (none reached a verdict in two days) once per session through
+the per prompt sync notice. `claude-sync status` has a "nightly full suite run" line.
+
+- Run every suite now: `claude-sync nightly-suite`
+- Install it on a Mac: `claude-sync install-autosync`, run once on each Mac, since a launch agent is
+  a copy. Until it is installed, `claude-sync stuck` says so in every session on that Mac.
 
 ### A suite that could not finish is run again once the Mac is quiet (#3195)
 
@@ -2845,6 +2896,42 @@ know and asks for again; and a change that deserved an announcement that nobody 
 `hooks/test-changelog-tag.sh` the gate (its #3669 section), `hooks/test-announce-label-ask.sh` the
 reading in before the helper runs, `hooks/test-announce-answer-note.sh` the note, and
 `skills/milestone/test-create-milestone.sh` the helper.
+
+A merge a program runs meets the same gates (claude-config#4485). The gates are hooks on a Bash
+command, so a `gh pr merge` inside a Makefile, a Python file, a package script or a Monitor's
+command was a merge none of them was handed (#4360, #4327). That gh is found at `hooks/bin/gh`,
+the guard first on a session's PATH, which now hands any call that merges a pull request (`gh pr
+merge`, or `gh api` to a merge endpoint or mutation) to every merge gate the hooks block registers,
+written as the command a session would have typed, and runs it only when each allows it. A refusal
+prints the gate's own message on stderr and exits 1. The words that say what a typed merge is
+about (the lessons review's `PR_REVIEW_READ`, `GIT_DIR`, `GIT_WORK_TREE`, `GH_REPO`, `GH_HOST`) are
+taken from the call's environment, which is where a typed assignment puts them. An override word
+(`ALLOW_*`, `SKIP_*`, such as `ALLOW_RED_MERGE=1`) is not: the guard hands the gates the merge with
+none, takes those words out of the environment each gate runs in, and its refusal names the ones it
+left out. The environment is where a program puts such a word, and the guard cannot tell that from
+one a session typed. So an override counts only where a hook reads it on a typed command, and a
+typed `ALLOW_RED_MERGE=1 gh pr merge` passes its hooks, which read the override, and is then
+refused by the guard, which is handed none: every typed gh reaches the guard after its hooks, so an
+override no longer clears a merge that goes through the gh on PATH. The gates are listed and asked
+by `lib/merge-gates.sh`, the one
+place the rule for which hooks are merge gates is written: every suite that lists them takes the
+list from it, and `test-gh-merge-gates.sh` fails on a second copy of the rule. A guard that cannot
+ask (the library gone, no gate listed) refuses the merge. A gate that ran out of its own read
+budget decided nothing, so it is asked again, 4 asks in all and 30 seconds apart
+(`MG_GATE_TIMEOUT_TRIES`, `MG_GATE_TIMEOUT_RETRY_SECONDS`, settings and not measurements), as the
+merge helper asks it again (#2558). A typed merge is therefore judged twice, by the
+hooks and then by the guard, and `merge-when-ready.sh`'s own merge is judged again by the guard
+after the helper asked the same gates. What the guard cannot see is a gh run by its full path,
+the merge API called with curl inside a program, and a session with no guard on its PATH. Those
+are refused only where GitHub refuses them: `tools/main-requires-ci.sh` creates, reads back and
+turns off the ruleset that makes main require the `suite` check, and applying it is Dan's call,
+because with nobody on its bypass list it also refuses the commits `claude-sync` pushes straight
+to main. Once that rule is applied, `ALLOW_RED_MERGE=1` alone no longer merges a red pull request:
+the override is read by `block-red-merge.sh` on this Mac, and GitHub then refuses the merge itself,
+whatever sent it. What merges a red pull request then is a repository administrator going past the
+rule on GitHub. Applied with `--bypass admin`, the rule lets that role past it, for example with
+the bypass box beside the merge button on the pull request's page. That was not measured, because
+the rule has not been applied.
 
 Every merge gate judges a merge however it is made (claude-config#1181): `gh pr merge`, a repo's own
 merge tool, the GitHub API's merge endpoint (`gh api -X PUT repos/<owner>/<name>/pulls/<n>/merge`,
@@ -5600,6 +5687,16 @@ script runs. In the same readings on 2026-11-03 it added 0.02 to 0.20 seconds to
 does not judge (`gh --version`: real 0.07 to 0.11, guard 0.09 to 0.27) and about 0.11 to one it
 judges (`gh pr view --help`: real 0.08 to 0.12, guard 0.18 to 0.22), its python3 start; a judged
 write then pays the publish gate's own reads in the row above. Re-measure at a quieter load.
+
+Asking the merge gates from the guard (#4485), measured on 2026-12-05 against main's guard with a
+stand in gh, the two interleaved, at a load average of 15 to 19: a call that is no merge and holds
+neither `merge` nor `api` as an argument of its own gained a median of 2 to 3 milliseconds over 15
+pairs each (`gh run list` 11.3 to 14.3, `gh workflow list` 10.7 to 13.4, `gh run view 5 --json
+mergeable` 10.8 to 12.9). A `gh api` read that names a merge loads the merge reader, and gained a
+median of 0.14 seconds over 10 pairs (`gh api repos/<o>/<r>/pulls/7 --jq .mergeable`, 0.12 to 0.27);
+a graphql query gained 0.02, and a read naming none of them 0.002. The same pairs at a load average
+of 55 to 137 gained 2 to 6 milliseconds, 0.65 seconds, 0.05 and 0.04. A merge itself pays every
+merge gate's own reads, which the hooks already cost a typed one.
 
 Claude Code runs every matching hook in parallel ("All matching hooks run in parallel", the hooks
 reference), so a push waits for the SLOWEST gate, not for their sum, and the tool runs them together
@@ -11967,7 +12064,17 @@ would write onto an issue, refuse a picker that fails (picker manners since #332
 and test project approvals, which are hooks and cannot call a mod's function, run the same check
 through `hooks/lib/picker-check.mjs` (Dan, 2026-11-21: "One check, called"): a picker that fails is
 not taken as approval, and when node cannot run the check the write is asked about again, with the
-reason. The scan fails a mod whose hooks name `AskUserQuestion` and read the dialog's `answers`
+reason.
+How the text above a picker's answers is laid out has one home too, `hooks/questionlayout.ts`,
+kept by each mod that asks at `hooks/mod-kit/questionlayout.ts` (#4501): a fact is a label alone
+or a name, a colon and a value, with a blank line between facts, never text placed by counting
+spaces and never a rule, because the phone app shows a question in a proportional font about 30
+letters wide, where a column drifts and a rule of 76 characters wraps into six rows.
+`tools/check-mod-question-layout.sh` (run by `tests/test-mod-question-layout.sh`) fails a mod
+whose hooks pad text into columns or draw a rule of more than 12 characters, outside a short list
+of files that pad something that is no question, each with its reason.
+The scan of shared parts fails a mod whose hooks name `AskUserQuestion` and read the dialog's
+`answers`
 without calling `askFault`. A question a mod asks Dan itself through `$.ui.ask` (scope modes'
 before bed round and leave open questions, the keystroke guard's) is not held to the check yet
 (Dan, 2026-11-21: "Record, then decide"). `recordedAsk` in `hooks/asked.ts`, kept at
@@ -15029,22 +15136,30 @@ is one word, holds no word or only repeats its label, a file it deletes listed a
 that one file's path from the root of the repository, a field the offer has no place
 for, a field holding a line break or anything Dan could not see, and an offer whose picker would
 be taller than it may be (mod-kit's `askFault`). A picker of two versions is held to 15 question
-rows, so the row naming the two versions stays in a 24 row window, and the refusal names each
-cell that runs past one row. The picker of no bigger version keeps the allowance of 2026-12-02:
+rows, so its first line stays in a 24 row window, and the refusal names each
+field whose line runs past one row. The picker of no bigger version keeps the allowance of
+2026-12-02:
 the second row of the line saying why it is already at its ceiling is not counted against the 20
 every other picker is held to.
 Nothing of a refused offer is stored.
 An accepted offer is stored pending in the mod's store under its own call's id, and the answer
 hands the session the exact AskUserQuestion call to make, under `metadata.source`
 `bigger-is-better:<id>`. The mod words that picker itself from the stored offer. Two versions are
-drawn as one table that compares them (`hooks/table.ts`, which draws it; `hooks/asked.ts` takes
-only its recommendation line and answer labels from there): a row naming the versions, then
-"Takes away" where either takes
-something away, "Deletes" where either lists a file it deletes, "Risk", "Recurring cost" and
-"You get", a fact the same in both written once, then the recommendation. The "Deletes" row gives
-each version's count of files and its first two by path ("5 files: a, b and 3 more", or "no
-file"), so a long list makes the table no taller, and a version that deletes files shows them
-before Dan can pick it; the page lists every one. Its answers are "As asked", "Bigger" and
+compared a fact at a time, laid out by mod-kit's shared layout (`hooks/mod-kit/questionlayout.ts`;
+`hooks/asked.ts` takes its recommendation line, its answer labels and the blank line between its
+parts from there, and words its own lines): "Takes away"
+where either takes something away, "Deletes" where either lists a file it deletes, "Risk",
+"Recurring cost" and "You get", each the fact's label on a line of its own, then a line
+"As asked: ..." and a line "Bigger: ...", or one line "Both: ..." where the two read the same,
+then the
+recommendation. Nothing is set in columns and no rule is drawn, so the picker reads the same in
+the terminal and in the phone app, which shows it in a proportional font about 30 letters wide
+(#4501; until then it was a table). Where the facts would take more than the 15 rows, each label
+is joined to its lines ("Risk, as asked: ..."), and then the blank lines between facts go. The
+"Deletes" fact gives each version's count of files and its first two by path ("5 files: a, b and
+3 more", or "no file"), so a longer list adds no path to the line, and a version that deletes
+files shows them before Dan can pick it; the page lists every one. Its answers are "As asked",
+"Bigger" and
 "Explain in a page", the recommended one first. "Explain in a page" is no pick: the guard writes
 a page explaining the two versions from the stored offer to `pages/<offer id>.html` in its
 records folder, with a part "Files deleted" naming every file of each version where either

@@ -502,7 +502,7 @@ test('a pull request deleting a file the picked version did not list is held and
 })
 
 const deleted = (path: string) => ({ path, additions: 0, deletions: 120, changeType: 'DELETED' })
-// HUNDRED with each of its other facts kept to a row: the table has rows to spare for what a
+// HUNDRED with each of its other facts kept to a row: the picker has rows to spare for what a
 // version takes away and for the files it deletes only then.
 const SHORT_HUNDRED = (
   [
