@@ -372,6 +372,11 @@
             "command": "__CLAUDE_HOME__/hooks/builder-model-gate.sh",
             "timeout": 10,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/review-after-pr-nudge.sh",
+            "timeout": 15
           }
         ]
       },

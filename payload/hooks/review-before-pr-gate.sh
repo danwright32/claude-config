@@ -4,11 +4,11 @@
 # Claude Code PreToolUse(Bash) hook.
 #
 # Refuse `gh pr create` while a review of the branch it opens on is still running, or has findings
-# nobody has read (claude-config#4358; Dan's answer by picker on 2026-12-03: "Refuse"). A fix for
-# what a review finds, pushed after the pull request opened, starts every check again, so every
-# review a session runs on its own change finishes before the first push and the pull request
-# opens on commits already reviewed. One rule for every change, with no size below which it does
-# not apply (his second answer: "Review first for every change").
+# nobody has read (claude-config#4358). A fix for what a review finds, pushed after the pull
+# request opened, starts every check again, so every review a session runs on its own change
+# finishes before the first push and the pull request opens on commits already reviewed. One rule
+# for every change, with no size below which it does not apply. review-after-pr-nudge.sh meets the
+# same rule from the other side: a review agent started after the pull request opened.
 #
 # TWO REVIEWS ARE READ, each from a record this hook does not write.
 #   The lessons review of the head (lib/pr-review.sh). `check --gate push` is the push gate's
@@ -22,23 +22,19 @@
 #     they always were, by a push presenting their key from a folder standing on the branch, so a
 #     refusal here names that push.
 #   The review agents the session declared for the branch (lib/review-agents.py), from the
-#     session's own transcript. Nothing in an Agent call said which branch it reviews (measured on
-#     2026-12-03 over 14 days of one Mac's session records: 354 of 1,669 Agent calls had "review"
-#     in their description, builders of review work among them, and none named its branch in a
-#     field), so a reviewer's brief carries the line `REVIEWS BRANCH: <branch>` and the reader
-#     takes only that, read past the marks a model puts around it. An agent is held for only while
-#     it has not reported: FINDINGS UNREAD, for an agent, is a report queued and not yet shown to
-#     the session, and a report shown and not acted on holds nothing. A reviewer that had finished
-#     and is then sent a message is running again, until the report of that run is shown (the
-#     reader's header has the rule and what it was measured from). Whether it has reported is
-#     read from the shapes measured the same day over 1,643 Agent calls: 1,580 launched in the
-#     background, 48 ran in the foreground, 15 never launched, and 1,569 of the background ones
-#     had their task notification shown to the session.
+#     session's own transcript. No field of an Agent call says which branch it reviews, and a
+#     description holding "review" is as often a builder of review work, so a reviewer's brief
+#     carries the line `REVIEWS BRANCH: <branch>` and the reader takes only that, read past the
+#     marks a model puts around it. An agent is held for only while it has not reported: FINDINGS
+#     UNREAD, for an agent, is a report queued and not yet shown to the session, and a report shown
+#     and not acted on holds nothing. A reviewer that had finished and is then sent a message is
+#     running again, until the report of that run is shown. The reader's header has the rules and
+#     the record shapes they are read from.
 #
-# WHICH BRANCH. The pull request's own, never the folder's: 587 of 618 recorded openings named it
-# with --head, most from a folder standing on another branch. --head is resolved in a checkout of
-# the repository the command names (mt_review_checkout, the merge gate's own lookup), and with no
-# --head the folder's branch is the one.
+# WHICH BRANCH. The pull request's own, never the folder's: an orchestrating session names it with
+# --head, from a folder standing on another branch. --head is resolved in a checkout of the
+# repository the command names (po_checkout_slug in lib/pr-opening.sh, over the merge gate's own
+# lookup), and with no --head the folder's branch is the one.
 #
 # THE ANSWERS, each in its own words:
 #   STILL RUNNING      refused: a review has not finished
@@ -63,17 +59,16 @@
 # this session, ends the wait, and a TaskStop a hook refused, or one not yet answered, ends
 # nothing. Each refusal for an agent still running names the id to stop. A stop ends the hold only
 # for a run that has not reported: an agent whose report is queued and not shown, its first or a
-# later run's, stays FINDINGS UNREAD whatever a TaskStop answered, and its refusal names no stop,
-# while a reviewer that reported, was sent another message and was then stopped holds nothing. The notice a stop itself leaves queued is told
-# from a report by its status (killed) and holds nothing, so the stop a refusal names does pass
-# the opening. That report is shown when the turn ends; where
-# it was lost with a restart of the session, the way left is Dan opening the pull request from a
-# new session. TaskStop takes a task's id and never a call's
-# (measured 2026-12-04), so a call the record holds no agent id for (no result line, or a launch
-# in a shape the reader does not know that names none) is ended by nothing a session can call: it
-# ends when its result or its report is written to the record, or when the notice of a stop that
-# carries the call's id is shown, and where none of those ever will be the
-# refusal says the one way left, which is Dan opening the pull request from a new session.
+# later run's, stays FINDINGS UNREAD whatever a TaskStop answered, and its refusal names no stop:
+# that report is shown when the turn ends. A reviewer that reported, was sent another message and
+# was then stopped holds nothing. The notice a stop itself leaves queued is told from a report by
+# its status (killed) and holds nothing, so the stop a refusal names does pass the opening.
+# TaskStop takes a task's id and never a call's, so a call the record holds no agent id for (no
+# result line, or a launch in a shape the reader does not know that names none) is ended by
+# nothing a session can call: it ends when its result or its report is written to the record, or
+# when the notice of a stop that carries the call's id is shown. Where none of those ever will be,
+# or a queued report was lost with a restart of the session, the refusal names the one way left:
+# Dan opening the pull request from a new session.
 
 set -uo pipefail
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
@@ -93,8 +88,8 @@ payload="$(cat)"
 # gh is taken in any letter case: on the file system a Mac ships with, which does not tell names
 # apart by case, GH and Gh run gh. And it is asked as ONE regular expression, read byte by byte,
 # never as a case pattern with two stars: bash tries the second star again from every gh, so a
-# payload naming gh many times with no pr after it took the square of its size (20 s at 1.4 MB,
-# against 0.14 s for this one pass, measured on bash 3.2 on 2026-12-04).
+# payload naming gh many times with no pr after it takes time in the square of its size, seconds
+# on a large payload.
 NAMES_GH_PR='([^A-Za-z0-9_]|\\[nrtbf]|\\u[0-9A-Fa-f]{4})[Gg][Hh][^A-Za-z0-9_].*pr'
 names_gh_pr() {   # $1 = text as the payload spells it
   local LC_ALL=C
@@ -110,8 +105,7 @@ esac
 # the payload's other fields (the record's path, the folder, the call's description) name gh and
 # pr on calls that open nothing, the one that repairs the install among them. A command that
 # cannot be cut out is judged by the whole payload. What follows a command is taken from the same
-# match, never by removing a prefix, which bash does in the square of the text's size (7.4 s at
-# 56 KB, measured on bash 3.2 on 2026-12-04).
+# match, never by removing a prefix, which bash 3.2 does in the square of the text's size.
 could_open() {
   local rest="$payload" v found=1
   local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"(.*)$'
@@ -192,7 +186,8 @@ if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null || ! declare -F ps_is_gh_pr_c
   could_open || exit 0
   not_told "lib/merge-target.sh or lib/push-scope.sh is missing beside review-before-pr-gate.sh, so it cannot tell whether this command opens a pull request. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
-if ! . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null || ! declare -F po_opening_words >/dev/null || ! declare -F po_gh_lowered >/dev/null; then
+if ! . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null || ! declare -F po_opening_words >/dev/null || ! declare -F po_gh_lowered >/dev/null \
+  || ! declare -F po_checkout_slug >/dev/null; then
   could_open || exit 0
   not_told "lib/pr-opening.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so it cannot tell whether this command opens a pull request, or on which branch. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
@@ -228,8 +223,8 @@ if ! parsed="$(ps_parse_payload "$payload" segmented)"; then
   exit 2
 fi
 # The command and the folder, either side of the first separator, from one match: taking them by
-# removing a suffix and a prefix is done by bash 3.2 in the square of the text's size (36.7 s at
-# 216 KB, against 0.03 s for the match, measured on 2026-12-04). A reading with no separator
+# removing a suffix and a prefix is done by bash 3.2 in the square of the text's size, seconds on a
+# large command, where one match is not. A reading with no separator
 # gives the whole text for both, as removing nothing did.
 PARSED_SEP=$'\x1f'
 PARSED_PARTS="^([^${PARSED_SEP}]*)${PARSED_SEP}(.*)\$"
@@ -280,20 +275,15 @@ case "$dirs_rc" in
   1) run_dir="$cwd" ;;
   *) not_read "the folder this command opens the pull request from could not be told (${dirs_out%$'\n'}). Run this gh pr create by itself, from the branch's own checkout." ;;
 esac
-if ! mt_review_checkout "$run_dir" "$repo_flag" ""; then
-  not_read "no checkout of $repo_flag is known on this Mac, so the branch this pull request opens on could not be read. Run gh pr create from a checkout of $repo_flag."
-fi
-top="$(git -C "$MT_REVIEW_DIR" rev-parse --show-toplevel 2>/dev/null)" \
-  || not_read "$MT_REVIEW_DIR is not inside a git repository, so the branch this pull request opens on could not be read. Run gh pr create from the branch's own checkout, or name its repository with --repo."
-
-# The repository as GitHub names it, for the ledger: the one the command names, now that a
-# checkout of it was found, else origin's.
-led_repo="$repo_flag"
-if [ -z "$led_repo" ]; then
-  led_repo="$(git -C "$top" config --get remote.origin.url 2>/dev/null)" || led_repo=""
-  led_repo="${led_repo%.git}"
-  case "$led_repo" in *github.com[:/]*) led_repo="${led_repo##*github.com[:/]}" ;; *) led_repo="" ;; esac
-fi
+po_checkout_slug "$run_dir" "$repo_flag"
+case $? in
+  0) ;;
+  1) not_read "no checkout of $repo_flag is known on this Mac, so the branch this pull request opens on could not be read. Run gh pr create from a checkout of $repo_flag." ;;
+  *) not_read "$MT_REVIEW_DIR is not inside a git repository, so the branch this pull request opens on could not be read. Run gh pr create from the branch's own checkout, or name its repository with --repo." ;;
+esac
+top="$PO_TOP"
+# The repository as GitHub names it, for the ledger.
+led_repo="$PO_SLUG"
 
 if [ -n "$head_flag" ]; then
   branch="$head_flag"

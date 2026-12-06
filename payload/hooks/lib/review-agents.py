@@ -2,6 +2,7 @@
 """The review agents a session declared for a branch, and whether each has reported.
 
     review-agents.py judge --branch <branch> [--transcript <path>]
+    review-agents.py nudge --repo <owner/name>     (review-after-pr-nudge.sh; see nudge())
 
 review-before-pr-gate.sh asks this before a pull request opens. With no --transcript the hook
 payload is read from stdin: its transcript_path is the record read, and the record must hold the
@@ -65,22 +66,17 @@ What each followed call is read as, from the shapes Claude Code writes:
   no result for the call yet, or async and none of those   running
 
 A report queued and not shown is asked before a stop. Claude Code answers a TaskStop of a finished
-agent with "is not running (status: completed)" (34 of 42 error answers measured on 2026-12-04),
-so a stop that outranked the queue would open the pull request with the report unread. The stop is
-the way out for an agent still running, and the refusal for an unread report names none.
+agent with "is not running (status: completed)", so a stop that outranked the queue would open the
+pull request with the report unread. The stop is the way out for an agent still running, and the
+refusal for an unread report names none.
 
-The notice a stop itself leaves is told from a report by its status, never by its place. Measured
-on 2026-12-04 over 14 days of one Mac's session records: each of 10 stops of an agent the record
-launched, answered as stopped, had a notice of its own queued when the answer was written, its
-status killed (9 carrying the call's id, 3 of those written before the TaskStop call; 1 naming the
-agent of a run a send had started), and no notice with that status belonged to anything else. A
-notice whose status is stopped is the same for a run ended by something other than TaskStop
-(counted again on 2026-12-04 over 14 days, 10,430 records, each read without this reader: 3 queued
-that named an agent the same record launched, none carrying a tool use id, none named by a
-TaskStop in the record, each shown later, and none with a send answered as resumed between its
-queue line and its showing). Neither is a report: queued it is nothing to
-read, so a stop answered as stopped ends the run with its own notice still queued, and shown it
-ends the run it is for, as stopped. A report (any other status) is still asked before the stop.
+The notice a stop itself leaves is told from a report by its status, never by its place. A stop
+answered as stopped has a notice of its own queued when the answer is written, its status killed,
+carrying the call's id or naming the agent of a run a send had started, and possibly written
+before the TaskStop call itself. A notice whose status is stopped is the same for a run ended by
+something other than TaskStop. Neither is a report: queued it is nothing to read, so a stop
+answered as stopped ends the run with its own notice still queued, and shown it ends the run it is
+for, as stopped. A report (any other status) is still asked before the stop.
 Which run a shown notice is for: one that carries the call's id is the first run's. One that names
 the agent only is for the run going when it was QUEUED, since a message answered between its
 queue line and its showing starts another run, which that notice says nothing of. So each is
@@ -96,17 +92,15 @@ report is shown or a TaskStop is answered.
                                                    resumed: running again, until that run reports
 
 A reviewer that has finished is set running again by a message sent to it (SendMessage, whose
-`to` takes the agent's id or the name its Agent call gave; measured on 2026-12-04 over 14 days of
-one Mac's session records, every one of 771 sends to an agent the record launched named it by its
-id). Which agent a send set running is read from its answer, whatever its `to` held. A send starts
-a new run where it was answered without an error and either the answer names the agent as resumed
-(resumedAgentId or revivedAgentId, on 280 of those answers) or its `to` is the agent's id and the
-record says the agent's last run had ended (its
-report shown or queued, it ran in the foreground, or a TaskStop ended it). A send to an agent
-still running starts nothing (490 answers carried neither field), and neither does one not yet
-answered or answered with an error. The report of such a run is a task notification that names the
-agent's id as its task id and does not carry the Agent call's id (271 of 271 shown, each after a
-queue line of its own), so runs are counted: each one shown ends one run, and a reviewer resumed
+`to` takes the agent's id or the name its Agent call gave, and sessions name it by its id). Which
+agent a send set running is read from its answer, whatever its `to` held. A send starts a new run
+where it was answered without an error and either the answer names the agent as resumed
+(resumedAgentId or revivedAgentId) or its `to` is the agent's id and the record says the agent's
+last run had ended (its report shown or queued, it ran in the foreground, or a TaskStop ended it).
+A send to an agent still running starts nothing (its answer carries neither field), and neither
+does one not yet answered or answered with an error. The report of such a run is a task
+notification that names the agent's id as its task id and does not carry the Agent call's id,
+each shown after a queue line of its own, so runs are counted: each one shown ends one run, and a reviewer resumed
 twice before the first of those reports was shown is held until the second. A stop is read as of
 when it was answered: it ends the run going then, and a send answered after it starts another.
 Once the report of such a run is shown and none is left open, the call is settled, whatever its
@@ -120,25 +114,18 @@ stopped before it reported, though no TaskStop in the record ended it.
 A report queued that names the agent and not the call, with no counted run open and the
 call's first run over (settled, stopped, its own report still queued, or a stop's notice for it
 queued and not yet shown, which says the run is over before the notice is shown), is the report
-of a run this record did not see start. It is counted as a run of its own with its report waiting, so the
-call holds as unread until that report is shown (counted at 12:37 PM ET on 2026-12-04 over 14
-days of one Mac's session records, 10,499 of them, with every Agent call followed: of 312 reports
-naming the agent only that were queued, 25 on 23 calls were such reports, each shown later in the
-same record). So is one queued while every counted run already has a report waiting, where its
-notice's text is not that of a report still waiting: it is another run's, so the showing of one
-report leaves the other unread. One whose text is that of a report still waiting is that report
-queued again, and its one showing ends it (the same count: 1 queued while every counted run had
-one waiting, its text not one of theirs, and none queued again with the text of one still
-waiting; read by each block's text alone on the line as this reader reads it, recounted at 1:34 PM
-ET on 2026-12-04 over 14 days, 10,511 records: of 411 distinct reports with no tool use id of their
-own, 3 were enqueued on two or more queue lines and all 3 were shown on no line, so none was
-shown on one or more lines but fewer than it was enqueued on).
-The notice of a stop never ends a run whose report is queued and not shown.
+of a run this record did not see start. It is counted as a run of its own with its report
+waiting, so the call holds as unread until that report is shown. So is one queued while every
+counted run already has a report waiting, where its notice's text is not that of a report still
+waiting: it is another run's, so the showing of one report leaves the other unread. One whose text
+is that of a report still waiting is that report queued again, and its one showing ends it. The
+text is each block's own, as this reader reads it. The notice of a stop never ends a run whose
+report is queued and not shown.
 
 A stop is read from TaskStop's ANSWER, never from the call alone: a TaskStop not yet answered, or
 answered with any other error (a hook refused it), stopped nothing and ends nothing. TaskStop takes
-a task's id (its own schema, and measured on 2026-12-04: naming a running task's own tool use id
-was answered "No task found with ID"), so a call the record holds no agent id for, one with no
+a task's id (its own schema; naming a running task's tool use id is answered "No task found with
+ID"), so a call the record holds no agent id for, one with no
 result line or a launch in an unknown shape that names none, is ended by no TaskStop. It ends
 when its result or its report is written, and each refusal for one says so. It ends too when the
 notice of a stop that carries the call's id is shown, which says that call's run was stopped.
@@ -222,6 +209,10 @@ TASK = re.compile(r"<task-id>([^<]*)</task-id>")
 USE = re.compile(r"<tool-use-id>([^<]*)</tool-use-id>")
 # How long a call not yet in the record is waited for, in seconds, a wait at a time.
 WAITS = (0.1, 0.2, 0.4, 0.8)
+# The nudge's bound on gh, inside the hook's own time limit, and how many open pull requests one
+# listing reads. Past that many a branch's pull request may be left out, which only keeps it quiet.
+GH_SECONDS = 8
+OPEN_LIMIT = 500
 
 
 def unreadable(why):
@@ -261,8 +252,8 @@ def said(block):
 
 def not_there(text, task):
     """Does TaskStop's error say no task by this id is there, or that it is not running? The two
-    answers Claude Code gives for an id that is over or unknown to the session (measured over 42
-    error answers on 2026-12-04; the others were hook refusals, which say neither)."""
+    answers Claude Code gives for an id that is over or unknown to the session; a hook's refusal
+    of the call says neither."""
     name = re.escape(task)
     return re.search(r"No task found with ID: %s(?![A-Za-z0-9_-])|Task %s is not running" % (name, name), text) is not None
 
@@ -575,8 +566,8 @@ class Reader:
                         review["queued"] = entry.get("timestamp")
                 elif i not in first and review["runs"]:
                     # The report of a run a send started names the agent as its task, and not the
-                    # call (measured 2026-12-04: 271 of 271 shown, each after its own queue line),
-                    # so a notice carrying the call's id is the first run's, however often shown.
+                    # call, each shown after its own queue line, so a notice carrying the call's id
+                    # is the first run's, however often shown.
                     if shown:
                         review["runs"] -= 1
                         review["waiting"] = max(0, review["waiting"] - 1)
@@ -783,13 +774,86 @@ def judge(path, branch, call=None, agent=None):
     sys.exit(HELD if held else 0)
 
 
+def open_pulls(repo, seconds):
+    """The open pull requests of a repository, as gh lists them, or None where gh fails, is slow
+    or answers in another shape. gh is started in a session of its own and the whole of it is
+    stopped at the bound, so nothing it started keeps its answer's pipe open past it."""
+    try:
+        proc = subprocess.Popen(["gh", "pr", "list", "--repo", repo, "--state", "open", "--limit", str(OPEN_LIMIT),
+                                 "--json", "number,headRefName,state,isCrossRepository,url"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+    except OSError:
+        return None
+    try:
+        out, _ = proc.communicate(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, 9)
+        except OSError:
+            pass
+        proc.communicate()
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        pulls = json.loads(out.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    return pulls if isinstance(pulls, list) else None
+
+
+def nudge(repo):
+    """What the session is told when it starts a review agent on a branch whose pull request is
+    already open, printed for review-after-pr-nudge.sh to hand over as context, or nothing. The
+    branch is read from the brief by declared(), as the gate reads it. Silent wherever it cannot
+    tell, so it never says a branch has no pull request."""
+    try:
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    except ValueError:
+        return
+    if not isinstance(payload, dict) or payload.get("tool_name") != "Agent":
+        return
+    given = payload.get("tool_input")
+    prompt = given.get("prompt") if isinstance(given, dict) else None
+    if not isinstance(prompt, str):
+        return
+    names, _unclear = declared(prompt)
+    if not names:
+        return
+    try:
+        seconds = float(os.environ.get("REVIEW_AFTER_PR_GH_SECONDS") or GH_SECONDS)
+    except ValueError:
+        seconds = GH_SECONDS
+    pulls = open_pulls(repo, seconds) or []
+    # A fork's branch can share the name, and is not this branch's pull request.
+    hits = [p for p in pulls if isinstance(p, dict) and p.get("state") == "OPEN" and p.get("isCrossRepository") is False
+            and isinstance(p.get("headRefName"), str) and p["headRefName"].lower() in names
+            and isinstance(p.get("number"), int)]
+    if not hits:
+        return
+    pull = hits[0]
+    url = pull.get("url") if isinstance(pull.get("url"), str) else ""
+    sys.stdout.write(
+        "review-after-pr-nudge: the pull request #%d for %s is already open%s. This review should have come "
+        "before the pull request opened: a fix pushed for what it finds starts every check on the pull request "
+        "again. Let it run and fix what it finds, and for the next change review the branch before its first "
+        "push (the orchestrate skill, section 5; claude-config#4358).\n"
+        % (pull["number"], one_line(pull["headRefName"]), " (%s)" % one_line(url) if url else ""))
+
+
 def main():
     parser = argparse.ArgumentParser(prog="review-agents.py")
     sub = parser.add_subparsers(dest="verb", required=True)
     j = sub.add_parser("judge")
     j.add_argument("--branch", required=True)
     j.add_argument("--transcript")
+    n = sub.add_parser("nudge")
+    n.add_argument("--repo", required=True)
     args = parser.parse_args()
+    if args.verb == "nudge":
+        nudge(args.repo)
+        return
     if args.transcript:
         judge(args.transcript, args.branch)
     try:

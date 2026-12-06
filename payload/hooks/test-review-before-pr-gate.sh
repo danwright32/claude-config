@@ -71,6 +71,12 @@ printf '%s\n' "$*" >> "$FAKE_LOG/gh-calls"
 case "$*" in
   "auth status"*) exit 0 ;;
   "pr view"*) echo "no pull requests found for branch" >&2; exit 1 ;;
+  "pr list"*)
+    # The open pull requests the nudge asks for: FAKE_GH_LIST is the answer, FAKE_GH_LIST_FAIL
+    # makes gh fail as a lapsed login does, FAKE_GH_LIST_SLEEP makes it slow.
+    [ -n "${FAKE_GH_LIST_SLEEP:-}" ] && /bin/sleep "$FAKE_GH_LIST_SLEEP"
+    [ -n "${FAKE_GH_LIST_FAIL:-}" ] && { echo "HTTP 401: Bad credentials (https://api.github.com/graphql)" >&2; exit 1; }
+    printf '%s\n' "${FAKE_GH_LIST:-[]}"; exit 0 ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 3 ;;
 esac
 EOS
@@ -1879,6 +1885,90 @@ if [ -f "$SKILL" ] && [ -f "$RULES" ] && [ -f "$GLOBAL" ]; then
 else
   bad "R7 the orchestrate skill, its agent rules or the global rules are not beside this suite, so the order was not read"
 fi
+
+# ===========================================================================================
+# 7. R24. The nudge: a review agent started on a branch whose pull request is already open is
+# told, as context and never as a refusal, that the review should have come first.
+# ===========================================================================================
+NUDGE="$DIR/review-after-pr-nudge.sh"
+agent_payload(){ # <cwd> <brief> [tool name]
+  python3 -c 'import json,sys
+print(json.dumps({"session_id":"s1","cwd":sys.argv[1],"hook_event_name":"PreToolUse","tool_name":sys.argv[3],
+  "transcript_path":sys.argv[4],"tool_use_id":"toolu_nudge",
+  "tool_input":{"description":"Review of the sync fix","prompt":sys.argv[2],"run_in_background":True}}))' "$1" "$2" "${3:-Agent}" "$TX"
+}
+nudge(){ # <cwd> <brief> [tool name] -> rc, out, err, gh_asked (the pr list calls made)
+  : > "$FAKE_LOG/gh-calls"
+  agent_payload "$@" | bash "$NUDGE" > "$OUT" 2> "$ERR"; rc=$?
+  out="$(cat "$OUT")"; err="$(cat "$ERR")"
+  gh_asked="$(grep '^pr list' "$FAKE_LOG/gh-calls" 2>/dev/null)"
+}
+pr_json(){ # <number> <head> <state> [cross repository: true|false]
+  printf '{"number":%s,"headRefName":"%s","state":"%s","isCrossRepository":%s,"url":"https://github.com/acme/widget/pull/%s"}' "$1" "$2" "$3" "${4:-false}" "$1"
+}
+BRIEF=$'Read the rules first.\nREVIEWS BRANCH: feat/sync\nRead the diff and report.'
+OPEN_PR="[$(pr_json 7 feat/sync OPEN)]"
+if [ -f "$NUDGE" ]; then
+  FAKE_GH_LIST="$OPEN_PR" nudge "$REPO" "$BRIEF"
+  check_eq "R24 the nudge never refuses the Agent call (open pull request)" "0" "$rc"
+  check "R24 a review of a branch whose pull request is open is told so, as context" '"additionalContext"' "$out"
+  check "R24 the nudge names the open pull request" "#7" "$out"
+  check "R24 the nudge names the branch" "feat/sync" "$out"
+  check "R24 the nudge says the review should have come before the pull request opened" "before the pull request opened" "$out"
+  check "R24 the nudge says why: a fix pushed now starts every check again" "starts every check" "$out"
+  check_not "R24 the nudge is no refusal" "permissionDecision" "$out"
+  check_not "R24 the nudge is said to the session only, not to Dan" "systemMessage" "$out"
+  check "R24 the nudge asks GitHub about the repository the session's folder is a checkout of" "--repo acme/widget" "$gh_asked"
+  check "R24 the nudge asks only for open pull requests" "--state open" "$gh_asked"
+
+  FAKE_GH_LIST="$OPEN_PR" nudge "$ELSEWHERE" "$BRIEF"
+  check "R24 the branch is the brief's, not the folder's (a folder on another branch is still nudged)" "#7" "$out"
+  FAKE_GH_LIST="$OPEN_PR" nudge "$REPO" $'Read the rules first.\n- **REVIEWS BRANCH:** `feat/sync`\nReport.'
+  check "R24 the brief is read as the gate reads it, past bold marks, backticks and a list mark" "#7" "$out"
+
+  FAKE_GH_LIST='[]' nudge "$REPO" "$BRIEF"
+  check_eq "R24 no pull request: exit 0" "0" "$rc"
+  check_eq "R24 no pull request: says nothing" "" "$out$err"
+  FAKE_GH_LIST="[$(pr_json 7 feat/sync MERGED),$(pr_json 6 feat/sync CLOSED)]" nudge "$REPO" "$BRIEF"
+  check_eq "R24 a merged or closed pull request on the branch: says nothing" "" "$out$err"
+  FAKE_GH_LIST="[$(pr_json 8 feat/other OPEN)]" nudge "$REPO" "$BRIEF"
+  check_eq "R24 an open pull request on another branch: says nothing" "" "$out$err"
+  FAKE_GH_LIST="[$(pr_json 9 feat/sync OPEN true)]" nudge "$REPO" "$BRIEF"
+  check_eq "R24 an open pull request from a fork's branch of the same name: says nothing" "" "$out$err"
+
+  FAKE_GH_LIST="$OPEN_PR" nudge "$REPO" $'Review the sync fix and report what you find.'
+  check_eq "R24 a brief with no marker: says nothing" "" "$out$err"
+  check_eq "R24 a brief with no marker: GitHub is not asked" "" "$gh_asked"
+  FAKE_GH_LIST="$OPEN_PR" nudge "$REPO" $'The line reviews branch feat/sync is prose here, with no label.'
+  check_eq "R24 the words as prose: says nothing" "" "$out$err"
+  FAKE_GH_LIST="$OPEN_PR" nudge "$REPO" "$BRIEF" Bash
+  check_eq "R24 a call that is not an Agent call: says nothing" "" "$out$err"
+
+  FAKE_GH_LIST="$OPEN_PR" FAKE_GH_LIST_FAIL=1 nudge "$REPO" "$BRIEF"
+  check_eq "R24 gh failing: exit 0, the Agent call goes ahead" "0" "$rc"
+  check_eq "R24 gh failing: says nothing, so nothing false" "" "$out$err"
+  FAKE_GH_LIST='not json' nudge "$REPO" "$BRIEF"
+  check_eq "R24 gh answering what is not JSON: says nothing" "" "$out$err"
+  t0=$SECONDS
+  FAKE_GH_LIST="$OPEN_PR" FAKE_GH_LIST_SLEEP=6 REVIEW_AFTER_PR_GH_SECONDS=1 nudge "$REPO" "$BRIEF"
+  took=$((SECONDS - t0))
+  check_eq "R24 gh hanging: exit 0" "0" "$rc"
+  check_eq "R24 gh hanging: says nothing" "" "$out$err"
+  [ "$took" -lt 6 ] && ok || bad "R24 gh hanging: the nudge waited ${took}s, past its own bound of 1s"
+  FAKE_GH_LIST="$OPEN_PR" nudge "$WORKDIR" "$BRIEF"
+  check_eq "R24 a folder that is no checkout: says nothing" "" "$out$err"
+  check_eq "R24 a folder that is no checkout: GitHub is not asked" "" "$gh_asked"
+else
+  bad "R24 review-after-pr-nudge.sh is not beside this suite"
+fi
+SETTINGS_FILE="$DIR/../settings.hooks.json"
+nudge_reg="$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+for g in d["hooks"].get("PreToolUse",[]):
+    for h in g.get("hooks",[]):
+        if h.get("command","").endswith("/review-after-pr-nudge.sh"):
+            print("%s\t%s" % (g.get("matcher",""), h.get("onFailure","-")))' "$SETTINGS_FILE" 2>/dev/null)"
+check_eq "R24 the nudge is registered on Agent calls, without onFailure block, so it can never refuse one" $'Agent\t-' "$nudge_reg"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

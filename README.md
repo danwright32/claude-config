@@ -4741,6 +4741,33 @@ Two more an eighth independent review named on 2026-12-04 from made up records:
 
 Tests: `payload/hooks/test-review-before-pr-gate.sh`.
 
+`review-after-pr-nudge.sh` (PreToolUse on Agent, advisory, 15 seconds) meets the same rule from the
+other side. When a session starts a review agent, an `Agent` call whose brief carries
+`REVIEWS BRANCH: <branch>` read by `lib/review-agents.py` exactly as the gate reads it, on a branch
+whose pull request is already open, the session is told as additional context, never as a refusal,
+that the review should have come before the pull request opened, since a fix pushed for what it
+finds starts every check again. It covers the openings the gate never saw: a pull request opened
+by hand, from another session, or before the gate was installed. The repository is the one the
+session's folder is a checkout of, found by `po_checkout_slug` in `lib/pr-opening.sh`, the gate's
+own lookup, and the open pull requests come from `gh pr list --state open`, bounded at 8 seconds.
+It says nothing wherever it cannot tell: no such line, a folder that is no checkout of a GitHub
+repository, gh failing, slow or answering in another shape, a merged or closed pull request, or an
+open one from a fork's branch of the same name. Silence never claims the branch has no pull
+request. It is registered without `onFailure` block, so a crash or a timeout lets the Agent call
+go ahead. Tests: section 7 of `payload/hooks/test-review-before-pr-gate.sh`.
+
+Whether the change worked is judged by two figures the issue names, printed by
+`python3 -I tools/review-before-pr-count.py --pr-figures --from YYYY-MM-DD --to YYYY-MM-DD`: of
+the pull requests `gh pr create` opened in this Mac's records whose opening falls in the window
+(US Eastern, the second day not included), the share of the merged ones with a push after they
+opened, with its n, and the median minutes from opened to merged, with its n. Each pull request's
+state, times and commit dates come from `gh pr view`, read only. A push after opening is a commit
+whose commit date is after the opening; a second share leaves out merges that bring the base branch
+in, which come from the base moving. A commit made before the opening and pushed after it is not
+seen. The issue's own baseline (26%, 41 minutes) came from a count over session records whose
+script was not kept, so the figures are compared against the same tool run over the week before
+the change, not against those numbers.
+
 How often it would have held on a Mac's own history is counted by
 `python3 -I tools/review-before-pr-count.py --days 14`, read only, printing counts under fixed
 labels and never a word from a record. The counts come from the guard's own code: an opening is

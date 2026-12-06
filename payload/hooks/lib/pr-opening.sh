@@ -21,6 +21,26 @@
 #   and a $ in front makes it a variable's name, which is left. The expression runs twice a line
 #   because one pass cannot rewrite two such words with a single character between them. Returns
 #   1, printing nothing, when sed fails.
+#
+# po_checkout_slug <folder> <repository named, as owner/name, or empty>
+#   The checkout a pull request of that repository is read from, and the repository as GitHub
+#   names it. With a repository named, the folder when it is a checkout of it, else a checkout of
+#   it the lessons review has recorded working in (mt_review_checkout); with none, the folder.
+#   Sets PO_TOP, the checkout's top folder, and PO_SLUG, the repository named or else the one
+#   origin names, empty where origin names no GitHub repository. Returns 1 when no checkout of
+#   the named repository is known (MT_REVIEW_DIR is then empty), and 2 when the folder found is
+#   not inside a git repository (MT_REVIEW_DIR names it). review-before-pr-gate.sh opens a pull
+#   request's lookups here, and review-after-pr-nudge.sh finds the repository it asks gh about.
+
+po_checkout_slug() {
+  PO_TOP=""; PO_SLUG=""
+  mt_review_checkout "$1" "$2" "" || return 1
+  PO_TOP="$(git -C "$MT_REVIEW_DIR" rev-parse --show-toplevel 2>/dev/null)" || { PO_TOP=""; return 2; }
+  PO_SLUG="$2"
+  [ -n "$PO_SLUG" ] || PO_SLUG="$(cd "$PO_TOP" && mt_remote_slug)"
+  [[ "$PO_SLUG" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || PO_SLUG=""
+  return 0
+}
 
 po_gh_lowered() {
   local out
