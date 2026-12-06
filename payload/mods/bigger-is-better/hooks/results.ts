@@ -41,7 +41,7 @@ import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-3.ts'
-import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
+import { KINDS_OF_WORK, OfferUnread, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
 import { OFFER_FIRST, QuestionUnread, QuestionUnworded, askSaid, callFor, converted, dayOf, owe, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
 import {
@@ -685,12 +685,15 @@ const openingOf = (r: Result, stored: StoredTwo | undefined): Opening => {
 }
 
 // The offer a result was built under, or undefined where it is gone or no longer reads: a question
-// is then worded from what the result itself holds.
+// is then worded from what the result itself holds. Throws where the store fails the read, which
+// says nothing of the offer: a question worded without it then would keep the branch's name after
+// the offer reads again.
 async function offerFor($: EngineInterface, offer: string): Promise<StoredTwo | undefined> {
   try {
     return await twoVersions($, offer)
-  } catch {
-    return undefined
+  } catch (err) {
+    if (err instanceof OfferUnread) return undefined
+    throw err
   }
 }
 
@@ -762,9 +765,11 @@ async function judgeSettled($: EngineInterface, callId: unknown, r: Result): Pro
 
 /**
  * The question a short or unjudged result with no answer waits on, as the store holds it, owed
- * again where it is gone. Throws where it cannot be read, worded or kept.
+ * again where it is gone. `offer` reads the result's offer and is asked only where a question is
+ * owed again, so a question that still stands is handed back whether or not its offer can be read.
+ * Throws where the question cannot be read, worded or kept, and whatever `offer` throws.
  */
-async function openQuestion($: EngineInterface, callId: unknown, r: Result, place: Place, stored: StoredTwo | undefined): Promise<{ result: Result; owed: Owed }> {
+async function openQuestion($: EngineInterface, callId: unknown, r: Result, place: Place, offer: () => Promise<StoredTwo | undefined>): Promise<{ result: Result; owed: Owed }> {
   const judge = r.verdict === 'unjudged' ? (await besideAt($, r.offer)).asked?.judge : undefined
   if (r.question !== undefined) {
     const gone = r.question
@@ -781,7 +786,7 @@ async function openQuestion($: EngineInterface, callId: unknown, r: Result, plac
     const q = await questionAt($, judge.question)
     if (q !== undefined) return { result: r, owed: q }
   }
-  return oweStep($, callId, r, place, stored, judge?.answer?.chose === 'not-met' ? dayOf(Date.parse(judge.answer.at)) : undefined)
+  return oweStep($, callId, r, place, await offer(), judge?.answer?.chose === 'not-met' ? dayOf(Date.parse(judge.answer.at)) : undefined)
 }
 
 /**
@@ -861,8 +866,12 @@ async function typedBeside($: EngineInterface, r: Result, q: Owed): Promise<void
   const was = beside.asked?.typed ?? []
   const fresh = typed.filter(t => !was.some(x => x.step === which && x.at === t.at)).map(t => ({ ...t, step: which }))
   if (!fresh.length) return
-  const opening = openingOf(r, await offerFor($, r.offer))
-  const next: ResultAsked = { ...(beside.asked ?? { v: RESULT_ASKED_FORMAT, offer: r.offer, about: { kind: 'happened', what: opening.name, day: opening.day } }), typed: [...was, ...fresh].slice(-TYPED_KEPT) }
+  // The offer names a record made here. One already kept holds its name, and is added to whether or not the offer can be read.
+  const named = async (): Promise<Omit<ResultAsked, 'typed'>> => {
+    const opening = openingOf(r, await offerFor($, r.offer))
+    return { v: RESULT_ASKED_FORMAT, offer: r.offer, about: { kind: 'happened', what: opening.name, day: opening.day } }
+  }
+  const next: ResultAsked = { ...(beside.asked ?? (await named())), typed: [...was, ...fresh].slice(-TYPED_KEPT) }
   if (!(await storeWrite($, resultAskedKey(r.offer), next, beside.version))) throw new Error('another write got there first')
 }
 
@@ -1342,9 +1351,15 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   let offerUnread: unknown
   try {
     stored = await twoVersions($, job.offer)
-    if (stored === undefined) offerUnread = new Error('the offer is no longer stored as one of two versions')
+    if (stored === undefined) offerUnread = new OfferUnread('the offer is no longer stored as one of two versions')
   } catch (err) {
     offerUnread = err
+  }
+  // A question owed again is worded from the offer, so a read the store failed is thrown there:
+  // worded without it, the question would keep the branch's name once the offer reads again.
+  const offerRead = async () => {
+    if (offerUnread !== undefined && !(offerUnread instanceof OfferUnread)) throw offerUnread
+    return stored
   }
   const held = await resultAt($, job.offer)
   if (held.result === undefined || held.result.label === UNRECORDED) {
@@ -1366,7 +1381,7 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   try {
     r = await synced($, held.result, callId)
     if ((r.verdict === 'short' || r.verdict === 'unjudged') && r.answer === undefined) {
-      const found = await openQuestion($, callId, r, { subject: job.subject, main, branch: at.branch, lasting: job.lasting, shown: at.shown }, stored)
+      const found = await openQuestion($, callId, r, { subject: job.subject, main, branch: at.branch, lasting: job.lasting, shown: at.shown }, offerRead)
       r = found.result
       open = found.owed
     }
@@ -1714,7 +1729,7 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
         const s = await synced($, held)
         // A result of this repository that waits on Dan with no question kept is asked about again.
         if (s.main !== here || (s.verdict !== 'short' && s.verdict !== 'unjudged') || s.answer !== undefined) return s
-        return (await openQuestion($, undefined, s, placeOf(s), await offerFor($, s.offer))).result
+        return (await openQuestion($, undefined, s, placeOf(s), () => offerFor($, s.offer))).result
       })
       const r = 'said' in read ? held : read.value
       // A pass or a record of claimed jobs that cannot be read may name the offer, so nothing is removed while one cannot.

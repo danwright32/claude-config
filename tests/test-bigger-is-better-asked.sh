@@ -13,7 +13,8 @@
 # constructor's own parts). A line found that is not listed fails, and a listed one that is gone
 # fails, so the list shrinks as each change lands and cannot go stale.
 #
-# Each rule is seen to fail in every run, on a copy of the hooks changed the way it guards against.
+# Each rule is seen to fail in every run, on a copy of the hooks or of the list changed the way it
+# guards against.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -109,13 +110,17 @@ judged(){   # $1 = the hooks folder
   if [ -z "$out" ]; then echo ok; else echo "${out# }"; fi
 }
 
+# "ok" where no entry of a named list is a picker NOT YET MOVED under #4375, or the file and
+# expression of each that is. The four result pickers moved under #4375 and stay off the list.
+none_for_4375(){   # $1 = a named list
+  local named
+  named="$(printf '%s\n' "$1" | awk -F'|' '$1 == "NOT YET MOVED" && $5 == "#4375" { printf " %s %s;", $2, $3 }')"
+  if [ -z "$named" ]; then echo ok; else echo "the list names a picker NOT YET MOVED under #4375, which moved the four result pickers:$named"; fi
+}
+
 expected=3
 check "every question writer and every header in the guard's hooks is on the named list, once" "$(judged "$HOOKS")"
-# The four result pickers are off the list of pickers not moved yet, and stay off it.
-case "$(printf '%s\n' "$LIST" | grep -c '^NOT YET MOVED|.*|#4375|')" in
-  0) check "no picker waits on #4375 to be moved" ok ;;
-  *) check "no picker waits on #4375 to be moved" "the list still names a picker NOT YET MOVED under #4375, which moved the four result pickers" ;;
-esac
+check "no picker waits on #4375 to be moved" "$(none_for_4375 "$LIST")"
 entries="$(printf '%s\n' "$LIST" | grep -c .)"
 moved="$(printf '%s\n' "$LIST" | grep -c '^NOT YET MOVED|.*|#4[0-9]\{3\}|')"
 not_moved="$(printf '%s\n' "$LIST" | grep -c '^NOT YET MOVED|')"
@@ -125,7 +130,7 @@ else
   check "each picker not moved yet names its issue" "$((not_moved - moved)) of $not_moved NOT YET MOVED entries name no issue"
 fi
 
-# ---- Each rule seen to fail, on a copy of the hooks changed the way it guards against ----
+# ---- Each rule seen to fail, on a copy of the hooks or of the list changed the way it guards against ----
 copy(){ rm -rf "$TMP/$1"; mkdir -p "$TMP/$1"; cp "$HOOKS"/*.ts "$TMP/$1/"; }
 copy added
 printf '\nexport const extra = async ($: never) => owe($, { header: %s })\n' "'Hand made'" >>"$TMP/added/pairings.ts"
@@ -170,7 +175,14 @@ case "$said" in
   *"hooks/results.ts:"*"is not on the list"*) check "a format 5 write built by hand outside the one listed fails" ok ;;
   *) check "a format 5 write built by hand outside the one listed fails" "a copy of results.ts writing format 5 was answered with: ${said:0:200}" ;;
 esac
-expected=$((expected + 5))
+# judged reads the list as given, so a list that relists a result picker as not moved passes it.
+said="$(none_for_4375 "$LIST
+NOT YET MOVED|results.ts|^const owed = await owe\(|1|#4375|a result picker owed in handed words again")"
+case "$said" in
+  *"results.ts ^const owed = await owe"*) check "a list naming a picker NOT YET MOVED under #4375 fails" ok ;;
+  *) check "a list naming a picker NOT YET MOVED under #4375 fails" "a copy of the list relisting a result picker under #4375 was answered with: ${said:0:200}" ;;
+esac
+expected=$((expected + 6))
 
 # Judged by the count run against the count expected, so a check that never ran is a failure.
 ran=$((pass + fail))

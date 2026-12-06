@@ -500,15 +500,23 @@ const STORED_READERS: ReadonlyMap<number, StoredReader> = new Map<number, Stored
 ])
 
 /**
+ * What the store holds as an offer does not read as one, or there is none where one was. The store
+ * answered, so reading again gives the same: a read the store failed throws another error.
+ */
+export class OfferUnread extends Error {}
+
+/**
  * An offer as the store holds it, or undefined where nothing is stored under the id. Anything else
- * there throws: a stored value is read as an offer again, its id and its answer with it, before
- * any of it is compared or worded. So what comes back under an id carries that id, a picked offer
- * carries a pick its own picker has, and a declined one is an offer of no bigger version with its
- * record: a record that lost its answer is never read as one that has an answer.
+ * there throws an OfferUnread: a stored value is read as an offer again, its id and its answer with
+ * it, before any of it is compared or worded. So what comes back under an id carries that id, a
+ * picked offer carries a pick its own picker has, and a declined one is an offer of no bigger
+ * version with its record: a record that lost its answer is never read as one that has an answer.
  *
  * It is read by the reader of the format it names. One that names a format with no reader here, or
  * none, throws in words of its own and is judged by no reader: its fields may mean something else
  * under the rules that wrote it.
+ *
+ * A read the store itself fails throws what the store threw, which is no OfferUnread.
  */
 export async function storedOffer($: EngineInterface, id: string): Promise<Stored | undefined> {
   const v: unknown = await $.store.get(keyOf(id))
@@ -518,10 +526,10 @@ export async function storedOffer($: EngineInterface, id: string): Promise<Store
   const reader = typeof format === 'number' ? STORED_READERS.get(format) : undefined
   if (reader === undefined) {
     const named = typeof format === 'number' && Number.isInteger(format) ? `was written under format ${format}` : 'names no format it was written under'
-    throw new Error(`what the store holds under ${keyOf(id)} ${named}, and this version of the guard reads only format ${[...STORED_READERS.keys()].join(', ')}: nothing of it is read under another format's rules`)
+    throw new OfferUnread(`what the store holds under ${keyOf(id)} ${named}, and this version of the guard reads only format ${[...STORED_READERS.keys()].join(', ')}: nothing of it is read under another format's rules`)
   }
   const read = reader(id, x)
-  if ('unread' in read) throw new Error(`what the store holds under ${keyOf(id)} no longer reads as an offer: ${read.unread}`)
+  if ('unread' in read) throw new OfferUnread(`what the store holds under ${keyOf(id)} no longer reads as an offer: ${read.unread}`)
   return read.stored
 }
 

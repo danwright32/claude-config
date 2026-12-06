@@ -501,6 +501,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     readFailsAt?: number
     // How many more versioned reads the store answers before it refuses each one.
     readsLeft?: number
+    // The keys whose reads made at no version the store refuses, each one, until the key is taken off.
+    plainUnread?: string[]
     // Another writer's value, landing once on the key of the next conditional write the store keeps, right after that write.
     over?: { value: unknown }
     // The keys the store's faults above are counted over and land on (writesLeft, writeFailsAt,
@@ -633,7 +635,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const faulted = (key: string) => tctl.faultsOn === undefined || key.startsWith(tctl.faultsOn)
   const storeGet = (e: { key: string; isVersioned?: true }) => {
     counts.storeGets += 1
-    if (!e.isVersioned) return undefined
+    if (!e.isVersioned) return tctl.plainUnread?.includes(e.key) ? { deny: 'the store could not be read' } : undefined
     counts.atVersion += 1
     if (tctl.readFailsAt !== undefined && faulted(e.key)) {
       tctl.readFailsAt -= 1

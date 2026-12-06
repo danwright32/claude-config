@@ -239,7 +239,7 @@ test('R3: no line of the question is an answer line, each answer says what it do
   expect(askedPicker(four).options.length).toBe(4)
 })
 
-test('R4: the recommended answer is first and marked, its one row is the last of the question under a blank line, and a longer reason is not worded', () => {
+test('R4: the recommended answer is first and marked, its one row is the last of the question under a blank line, a reason past its row is drawn cut with the mark, and one past what is kept is not worded', () => {
   const a = made({ ...SHORT, recommend: { chose: 'not-met', why: 'One check was never run.', at: AT, session: 's1' } })
   const picker = askedPicker(a)
   expect(picker.options).toEqual([{ label: `${NOT_MET.label}${RECOMMENDED_MARK}`, description: '' }, { label: MET.label, description: '' }])

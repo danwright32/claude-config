@@ -10547,6 +10547,17 @@ whose frames and fixture disagree.
   `merge-hold-unasked` events line), never a merge let through. A failure before the guard
   knows a result waits (GitHub not answering, a merge command it cannot read, a store it cannot
   read at all) still passes the merge with a line to Dan, as before.
+- **A store that fails to hand over the offer is not an offer that is gone.** A question, and
+  the record beside a result, take the branch and project for a name only where the store
+  answered and the offer is gone or no longer reads (`OfferUnread`, which `storedOffer` throws
+  for what does not read). A read the store fails is thrown on, so nothing is worded, rewritten
+  or copied under the branch's name, which a stored question would keep after the offer reads
+  again: a session start says the failure and lists the result as it was, the dialog is refused
+  with the advice to send it again, what follows his answer is said to wait for the next
+  session start or merge, and the merge of a result that waits on him is held as
+  `question-unread`. The offer is read only where a question is owed again or a record beside
+  a result is first made, so a question that still stands is asked whether or not its offer
+  can be read. Each case is in `tests/results.test.ts`.
 - **The result is written before its question.** The result tool keeps the measurement first
   and owes the question after, so a question that cannot be worded loses no measurement, and
   the tool says so; the merge hold then owes it again.
