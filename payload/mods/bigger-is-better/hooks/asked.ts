@@ -5,7 +5,8 @@
 //
 // The dialog text is laid out by mod-kit's hooks/questionlayout.ts: what Dan typed and the reply
 // to it, where there is any; the sentence that asks; each fact; then the recommendation. Each is a
-// line the surface wraps for itself, and a fact stored as "Label: value" is drawn as that line.
+// line the surface wraps for itself, and a fact stored as "Label: value" is drawn as that line. A
+// fact made by rowsFact is drawn a row an entry, with no blank line between two of its rows.
 //
 // A caller can rely on: asked never throwing, and handing back either the question or a fault that
 // says why it cannot be worded; a question it hands back passing the dialog's own limit (askFault)
@@ -106,6 +107,14 @@ const flat = (s: string): string => s.replace(/\s*\n\s*/g, ' ').trim()
 // A line as the dialog draws it: a run of white space is one space, so no stored text sets words
 // in columns.
 const spaced = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
+// What stands between two rows of a fact drawn a row each: a line separator, which no other text
+// of a question keeps, then a line break, so a reader that knows no such fact takes the fact for
+// one line.
+const LINE_SEPARATOR = ' '
+const ROW_BREAK = `${LINE_SEPARATOR}\n`
+/** One fact the dialog draws a row per entry, in the order given, with no blank line between two of them. */
+export const rowsFact = (rows: readonly string[]): string => rows.map(r => flat(r.replaceAll(LINE_SEPARATOR, ' '))).join(ROW_BREAK)
 
 /**
  * `prefix`, `text` and `suffix` as one line of at most `rows` rows, the text cut with CUT_MARK
@@ -303,23 +312,42 @@ const typedLine = (t: Typed): string => {
   return shownOr(cutTo(`${head}"`, text, '"', ASKED_ROWS.typed), `${head}${NOT_SHOWN}.`)
 }
 
-// A fact as the dialog draws it whole, and the rows that takes.
-type FactLine = { line: string; rows: number }
+// A fact as the dialog draws it whole, a line for each of its rows, and the rows that takes.
+type FactLine = { lines: string[]; rows: number }
 const factLine = (stored: string): FactLine => {
-  const line = stored === '' ? NOT_SHOWN : shownOr(spaced(stored), NOT_SHOWN)
-  return { line, rows: rowsAt(line) }
+  const lines = stored.split(ROW_BREAK).map(row => (flat(row) === '' ? NOT_SHOWN : shownOr(spaced(flat(row)), NOT_SHOWN)))
+  return { lines, rows: rowsIn(lines) }
+}
+
+// One fact in the rows it is given. A fact of one line is cut to them with CUT_MARK. A fact drawn
+// a row each keeps its first rows: each cut to one row where there are no rows to spare, and where
+// there are more of them than rows the last row says how many were cut.
+const factIn = (f: FactLine, rows: number): string[] => {
+  if (rows >= f.rows) return f.lines
+  if (f.lines.length === 1) return f.lines.map(l => cutTo('', l, '', rows))
+  if (f.lines.length > rows) {
+    const kept = f.lines.slice(0, Math.max(0, rows - 1))
+    const cut = f.lines.length - kept.length
+    return [...kept.map(l => cutTo('', l, '', 1)), kept.length ? `(${cut} more cut)` : `(${cut} lines cut)`]
+  }
+  let spare = rows - f.lines.length
+  return f.lines.map(l => {
+    const more = Math.min(rowsAt(l) - 1, spare)
+    spare -= more
+    return cutTo('', l, '', 1 + more)
+  })
 }
 
 /**
- * The facts in `left` rows: each whole where they fit, and where they do not each given a fair
- * share of the rows and cut with CUT_MARK. Where there are more facts than rows, the first take
- * one row each and the last row says how many were left out.
+ * The facts in `left` rows, each as its lines: whole where they fit, and where they do not each
+ * given a fair share of the rows and cut to it. Where there are more facts than rows, the first
+ * take one row each and the last row says how many were left out.
  */
-const factsIn = (facts: readonly FactLine[], left: number): string[] => {
+const factsIn = (facts: readonly FactLine[], left: number): string[][] => {
   if (left <= 0) return []
   if (facts.length > left) {
     const kept = facts.slice(0, left - 1)
-    return [...kept.map(f => cutTo('', f.line, '', 1)), `(${facts.length - kept.length} more facts cut)`]
+    return [...kept.map(f => factIn(f, 1)), [`(${facts.length - kept.length} more facts cut)`]]
   }
   const need = facts.map(f => f.rows)
   const given = need.map(() => 0)
@@ -338,10 +366,7 @@ const factsIn = (facts: readonly FactLine[], left: number): string[] => {
     }
     open = open.filter(i => (given[i] ?? 0) < (need[i] ?? 0))
   }
-  return facts.map((f, i) => {
-    const rows = Math.max(1, given[i] ?? 1)
-    return rows >= f.rows ? f.line : cutTo('', f.line, '', rows)
-  })
+  return facts.map((f, i) => factIn(f, Math.max(1, given[i] ?? 1)))
 }
 
 type Laid = { text: string; rows: Rows; order: Answer[]; fits: boolean }
@@ -360,15 +385,15 @@ const RESERVED = { label: 'x', why: 'x' }
 
 const rowsIn = (lines: readonly string[]): number => lines.reduce((n, l) => n + rowsAt(l), 0)
 
-// The lines of a question, each part's own.
-type Lines = { lead: readonly string[]; sentence: string; facts: readonly string[]; recommendation: readonly string[] }
+// The lines of a question, each part's own, and each fact's.
+type Lines = { lead: readonly string[]; sentence: string; facts: readonly (readonly string[])[]; recommendation: readonly string[] }
 // The parts a blank line stands between.
 type Way = (l: Lines) => readonly (readonly string[])[]
 // No blank line anywhere.
-const closedUp: Way = l => [[...l.lead, l.sentence, ...l.facts, ...l.recommendation]]
+const closedUp: Way = l => [[...l.lead, l.sentence, ...l.facts.flat(), ...l.recommendation]]
 // Where blank lines stand, the most of them first: between every two parts, each fact a part of
-// its own, then with the facts closed up.
-const BLANK_WAYS: readonly Way[] = [l => [l.lead, [l.sentence], ...l.facts.map(f => [f]), l.recommendation], l => [l.lead, [l.sentence], l.facts, l.recommendation]]
+// its own, then with the facts closed up. No way puts one between two rows of a fact.
+const BLANK_WAYS: readonly Way[] = [l => [l.lead, [l.sentence], ...l.facts, l.recommendation], l => [l.lead, [l.sentence], l.facts.flat(), l.recommendation]]
 const drawn = (way: Way, l: Lines): string => partsText(way(l).map(part => part.map(spaced)))
 
 const laid = (a: Asked): Laid => {
@@ -376,7 +401,7 @@ const laid = (a: Asked): Laid => {
   const lead = newest === undefined ? [] : [typedLine(newest), ...(newest.reply === undefined ? [] : [cutTo(replyLine(''), newest.reply.text, '', ASKED_ROWS.reply)])]
   const sentence = sentenceOf(a, ASKED_ROWS.sentence)
   const opening = a.about.kind === 'happened' ? [] : [aboutFact(a.about, ASKED_ROWS.about)]
-  const whole = a.facts.map(f => factLine(flat(f)))
+  const whole = a.facts.map(factLine)
   const order = recommendedFirst(a.answers, a.recommend?.chose)
   const recommended = a.recommend === undefined ? undefined : a.answers.find(x => x.chose === a.recommend?.chose)
   const before = recommended === undefined ? '' : spaced(recommendLine(recommended.label, ''))
@@ -386,11 +411,11 @@ const laid = (a: Asked): Laid => {
       : { label: recommended.label, why: cutTo(`${before} `, a.recommend.why, '', ASKED_ROWS.recommendation).slice(before.length).trimStart() }
   // The recommendation's line stands in every text that is measured, given or not.
   const kept = recommend ?? RESERVED
-  const lines = (facts: readonly string[], recommendation: readonly string[]): Lines => ({ lead, sentence, facts: [...opening, ...facts], recommendation })
-  const measured = (facts: readonly string[]): Lines => lines(facts, [recommendLine(kept.label, kept.why)])
+  const lines = (facts: readonly string[][], recommendation: readonly string[]): Lines => ({ lead, sentence, facts: [...opening.map(o => [o]), ...facts], recommendation })
+  const measured = (facts: readonly string[][]): Lines => lines(facts, [recommendLine(kept.label, kept.why)])
   // One measuring of the whole picker: the rows a window hides, and whether every row of the text
   // is in it.
-  const seen = (way: Way, facts: readonly string[]): { hidden: number; fits: boolean } => {
+  const seen = (way: Way, facts: readonly string[][]): { hidden: number; fits: boolean } => {
     const text = drawn(way, measured(facts))
     const { hidden } = pickerRows(pickerFrom(a.header, text, order, a.recommend?.chose))
     return { hidden, fits: hidden <= ROWS_ABOVE_QUESTION && text.length <= MAX_QUESTION }
@@ -400,7 +425,7 @@ const laid = (a: Asked): Laid => {
   // rows they are given, so no text holding more of them than FACT_ROWS_MOST fits, and the first
   // try is at that many however long a fact is.
   const factsWhole = whole.reduce((n, f) => n + f.rows, 0)
-  let facts: string[] = []
+  let facts: string[][] = []
   let at = { hidden: 0, fits: false }
   for (let budget = Math.min(factsWhole, FACT_ROWS_MOST); ; budget--) {
     facts = factsIn(whole, budget)
@@ -424,7 +449,7 @@ const laid = (a: Asked): Laid => {
   const rows: Rows = {
     lead: rowsIn(lead),
     sentence: rowsAt(sentence),
-    facts: rowsIn(facts),
+    facts: rowsIn(facts.flat()),
     factsWhole,
     recommendation: recommend === undefined ? 0 : rowsAt(recommendLine(recommend.label, recommend.why)),
     total: rowsAt(text),
@@ -479,7 +504,7 @@ export const recordText = (a: Asked): string =>
   [
     sentenceOf(a),
     ...(a.about.kind === 'happened' ? [] : [aboutFact(a.about)]),
-    ...a.facts.map(f => (flat(f) === '' ? NOT_SHOWN : shownOr(flat(f), NOT_SHOWN))),
+    ...a.facts.flatMap(f => f.split(ROW_BREAK).map(row => (flat(row) === '' ? NOT_SHOWN : shownOr(flat(row), NOT_SHOWN)))),
     ...a.answers.map(x => `${x.label}: ${x.does}`),
   ].join('\n')
 

@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { ASKED_ROWS, CUT_MARK, NOT_SHOWN, RECOMMENDED_MARK, asked, askedPicker, dialogText, labelShown, recordText, rowsOf, sessionCuts, type Asked, type Parts } from '../hooks/asked.ts'
+import { ASKED_ROWS, CUT_MARK, NOT_SHOWN, RECOMMENDED_MARK, asked, askedPicker, dialogText, labelShown, recordText, rowsFact, rowsOf, sessionCuts, type Asked, type Parts } from '../hooks/asked.ts'
 import { QUESTION_COLUMNS, askFault, columnsIn, rowsAt } from '../hooks/mod-kit/shown.ts'
 import { ROWS_ABOVE_QUESTION, WINDOW_ROWS, pickerRows } from '../hooks/offer.ts'
 import settled from './bigger-is-better-results.fixture.ts'
@@ -421,4 +421,71 @@ test('#4501: the blank lines never cost a fact a row or a question its wording: 
 
 test('#4501: what a record keeps of a question has no blank line, whichever way the dialog draws it', () => {
   expect(recordText(made({ ...SHORT, recommend: WHY }))).not.toContain('\n\n')
+})
+
+// A deleted file question lists its files as one fact, a row a file.
+const REMOVAL: Parts = {
+  header: 'Removal',
+  about: { kind: 'happened', what: 'The bigger version of the faster report page', day: '2026-12-04' },
+  facts: ['You picked its bigger version on 2026-12-04.', rowsFact(['src/report/query-loader.ts', 'src/report/query-loader.test.ts'])],
+  question: 'Let it delete 2 files it never said it would remove?',
+  answers: [
+    { chose: 'delete', label: 'Delete them', does: 'the merge is no longer held for them', tells: 'the guard no longer holds the merge for these files.' },
+    { chose: 'keep-files', label: 'Put them back', does: 'the session restores them before the merge', tells: 'restore them on the branch before merging.' },
+  ],
+}
+
+test('a fact of several rows is drawn a row each with no blank line between them, stands a row each in the record, and reads as one line to code that knows no such fact', () => {
+  const a = made({ ...REMOVAL, recommend: { chose: 'delete', why: 'Nothing uses either file after this change.', at: AT, session: 's1' } })
+  expect(dialogText(a).split('\n')).toEqual([
+    'The bigger version of the faster report page: let it delete 2 files it never said it would remove?',
+    '',
+    'You picked its bigger version on 2026-12-04.',
+    '',
+    'src/report/query-loader.ts',
+    'src/report/query-loader.test.ts',
+    '',
+    'Recommended: Delete them. Nothing uses either file after this change.',
+  ])
+  expect(recordText(a).split('\n').slice(1, 4)).toEqual(['You picked its bigger version on 2026-12-04.', 'src/report/query-loader.ts', 'src/report/query-loader.test.ts'])
+  expect(askFault({ questions: [askedPicker(a)] })).toBeUndefined()
+  // A fact holding a line break is one line to the code before this, in the dialog and a record alike.
+  expect(rowsFact(['a.ts', 'b.ts']).replace(/\s*\n\s*/g, ' ')).toBe('a.ts b.ts')
+  // A row is one line whatever it holds, and an empty one is said as words that could not be shown.
+  const odd = made({ ...REMOVAL, facts: [DAY_LINE.replace('03', '04'), rowsFact(['src/a\nb.ts', '', 'src/c.ts'])] })
+  expect(dialogText(odd).split('\n').slice(4)).toEqual(['src/a b.ts', NOT_SHOWN, 'src/c.ts'])
+})
+
+test('R8: a deleted file question listing fifty files, asked again after he typed, keeps every row in a window 24 rows tall: the first files a row each, a long path cut with the mark, and the last row saying how many were cut', () => {
+  const path = (k: number) => `src/report/${prose(k === 0 ? 120 : 30).replaceAll(' ', '-')}/query-loader-${k}.ts`
+  const files = Array.from({ length: 50 }, (_, k) => path(k))
+  const a = made({
+    ...REMOVAL,
+    about: { kind: 'happened', what: NAME, day: '2026-12-04' },
+    facts: ['You picked its bigger version on 2026-12-04.', rowsFact(files)],
+    question: 'Let it delete 50 files it never said it would remove?',
+    recommend: { chose: 'keep-files', why: oneRow('Recommended: Put them back. ', '', BECAUSE), at: AT, session: 's1' },
+    typed: [{ at: AT, day: '2026-12-05', words: prose(300, ASKS), reply: { at: AT, text: oneRow('Reply: ', '', REPLIES) } }],
+  })
+  const picker = askedPicker(a)
+  expect(askFault({ questions: [picker] })).toBeUndefined()
+  expect(pickerRows(picker).hidden).toBeLessThanOrEqual(ROWS_ABOVE_QUESTION)
+  const lines = dialogText(a).split('\n')
+  const from = lines.indexOf('You picked its bigger version on 2026-12-04.') + 1
+  const list = lines.slice(from, -1).filter(l => l !== '')
+  const kept = list.slice(0, -1)
+  expect(kept.length).toBeGreaterThan(3)
+  expect(kept.every(l => rowsAt(l) === 1)).toBe(true)
+  expect(kept[0]?.endsWith(CUT_MARK)).toBe(true)
+  expect(kept.slice(1)).toEqual(files.slice(1, kept.length))
+  expect(list.at(-1)).toBe(`(${50 - kept.length} more cut)`)
+  // No blank line stands between two files.
+  expect(lines.slice(from, from + list.length + 1).filter(l => l === '').length).toBeLessThanOrEqual(1)
+  expect(lines[2]?.endsWith(`${CUT_MARK}: let it delete 50 files it never said it would remove?`)).toBe(true)
+  expect(lines.at(-1)?.startsWith('Recommended: Put them back. ')).toBe(true)
+  // The record keeps every file.
+  expect(recordText(a).split('\n').filter(l => l.startsWith('src/report/')).length).toBe(50)
+  // On a first asking, with rows to spare, a path longer than a row is whole.
+  const first = made({ ...REMOVAL, facts: ['You picked its bigger version on 2026-12-04.', rowsFact(files.slice(0, 3))] })
+  expect(dialogText(first).split('\n')).toContain(files[0])
 })

@@ -812,16 +812,22 @@ export const callFor = (o: Owed): string => JSON.stringify(askInput(o.id, picker
 
 /**
  * Takes back a question another feature worded, where Dan has not answered it and what it asked
- * about no longer stands. It answers whether one was removed.
+ * about no longer stands. It answers whether one was removed: false means there was none to take
+ * back, because it is gone or he has answered it. A question another write changed between its
+ * read and its removal is read again. Throws where the store fails, or goes on changing the
+ * question, so a question left standing is never answered as taken back or as gone.
  */
 export async function withdrawn($: EngineInterface, id: string): Promise<boolean> {
   if (!OFFER_ID.test(id)) return false
-  const held = await owedAt($, id)
-  const about = held.owed?.called ?? held.owed?.worded?.about
-  if (held.owed === undefined || held.owed.kind !== 'worded' || about === undefined || held.owed.answer !== undefined) return false
-  if (!(await storeRemove($, keyOf(id), held.version))) return false
-  await event($, 'owed-withdrawn', { owed: id, about, subject: held.owed.subject })
-  return true
+  for (let i = 0; i < TRIES; i++) {
+    const held = await owedAt($, id)
+    const about = held.owed?.called ?? held.owed?.worded?.about
+    if (held.owed === undefined || held.owed.kind !== 'worded' || about === undefined || held.owed.answer !== undefined) return false
+    if (!(await storeRemove($, keyOf(id), held.version))) continue
+    await event($, 'owed-withdrawn', { owed: id, about, subject: held.owed.subject })
+    return true
+  }
+  throw new Error('other writes kept changing it')
 }
 
 /** The offer each released job was released from, by the job's subject: the newest release of each. */
