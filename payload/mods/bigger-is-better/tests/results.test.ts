@@ -934,6 +934,142 @@ test('R13: a merge stays held when the offer of a short result no longer reads, 
   expect(parts.facts[0]).toBe('Its result was recorded on 2026-12-02.')
 })
 
+type KeptParts = { parts: { about: { what: string }; facts: string[] } }
+const OFFER_NAMED = `${NAME} is not live yet and short of its promise`
+const BRANCH_NAMED = `The bigger version for ${SHOWN} is not live yet and short of its promise`
+const PICKED_DAY = 'You picked its bigger version on 2026-12-02.'
+
+test("R9: an older question of a short result is left as it was stored while the store fails to hand over its offer, at a session start and before the dialog opens, each said as the guard's own failure, and is rewritten in the offer's own words once the offer reads", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, FORTY)
+  const fresh = w.store['owed:t1']
+  const older = asFormat2(fresh, OLDER_SHORT)
+  w.store['owed:t1'] = older
+  w.tctl.plainUnread = ['offer:o1']
+  await again($, w, 's2')
+  expect(w.store['owed:t1']).toEqual(older)
+  expect(w.logs.some(l => l.startsWith(`${FAILED}read what Dan chose on the result of offer o1 (the store could not be read), so that result is listed as it was`))).toBe(true)
+  const dialogs = w.asked.length
+  const r = await ask($, JSON.parse(callFor(readOwedOf('t1', older))))
+  expect(r.deny).toContain(`${FAILED}read the question on t1 (the store could not be read), so nothing was asked and nothing is recorded`)
+  expect(w.asked).toHaveLength(dialogs)
+  expect(w.store['owed:t1']).toEqual(older)
+  expect(of(w.events(), 'owed-converted')).toEqual([])
+  w.tctl.plainUnread = []
+  await again($, w, 's3')
+  expect(w.store['owed:t1']).toEqual(fresh)
+  expect((w.store['owed:t1'] as KeptParts).parts).toMatchObject({ about: { what: OFFER_NAMED } })
+  expect((w.store['owed:t1'] as KeptParts).parts.facts[0]).toBe(PICKED_DAY)
+})
+
+test("R13: a merge is held and no question is kept while the store fails to hand over the offer of a short result whose question is lost, and the question owed once the offer reads is in the offer's own words", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  await result($, FORTY)
+  delete w.store['owed:t1']
+  w.tctl.plainUnread = ['offer:o1']
+  const held = await merge($, w)
+  expect(held.deny).toContain('Its result waits on an answer from Dan. The bigger is better guard could not read or word the question the result of offer o1 owes Dan (the store could not be read)')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['question-unread'] })
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  expect(w.kept('owed:')).toEqual([])
+  w.tctl.plainUnread = []
+  expect((await merge($, w)).deny).toContain(`Its result came in short of what was promised and Dan has not answered. ${NEEDS}`)
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  const owedAgain = w.kept('owed:')
+  expect(owedAgain).toHaveLength(1)
+  const parts = (owedAgain[0] as KeptParts).parts
+  expect(parts.about.what).toBe(OFFER_NAMED)
+  expect(parts.facts[0]).toBe(PICKED_DAY)
+})
+
+test('R13: a short result whose question still stands is asked about at its merge, which stays held, while the store fails to hand over its offer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  await result($, FORTY)
+  const stands = w.store['owed:t1']
+  w.tctl.plainUnread = ['offer:o1']
+  expect((await merge($, w)).deny).toContain(`Its result came in short of what was promised and Dan has not answered. ${NEEDS}`)
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  expect(w.store['owed:t1']).toEqual(stands)
+})
+
+test("R5: where the store fails to hand over the offer as Dan judges partly or no, his judgment is kept, the failure is said and no decide step is kept, and the next session start owes the decide step in the offer's own words", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, WORDS_ONLY)
+  const r = await result($, WORDY)
+  const judge = await recommended($, said(r), 'not-met', 'One load showed a wait.')
+  w.tctl.plainUnread = ['offer:o1']
+  const told = await chose($, w, judge, 'Partly or no, ask me what next (Recommended)')
+  expect(said(told)).not.toContain('the guard now owes him the next step')
+  expect(w.logs.some(l => l.startsWith(`${FAILED}carry on from Dan's answer on t1 (the store could not be read), so what follows it is asked at the next session start or merge`))).toBe(true)
+  expect(w.kept('resultAsked:')[0]).toMatchObject({ judge: { question: 't1', answer: { chose: 'not-met' } } })
+  expect(w.kept('owed:')).toHaveLength(1)
+  expect(kept(w)[0]?.question).toBeUndefined()
+  w.tctl.plainUnread = []
+  await again($, w, 's2')
+  const decideId = String(kept(w)[0]?.question)
+  expect(decideId).not.toBe('undefined')
+  expect(w.kept('owed:').find(o => o.id === decideId)).toMatchObject({ v: 4, parts: { step: 'decide', about: { what: OFFER_NAMED }, facts: ['You judged it partly or not met on 2026-12-02.'] } })
+})
+
+test("R6: where the store fails to hand over the offer as Dan answers a question he typed at, his words are copied beside the result under no other name, the failure is said, and the next session start copies them under the offer's own name", KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  const r = await result($, FORTY)
+  const typed = await typedAt($, w, await recommended($, said(r), 'keep-going'), 'how far off is it')
+  const asksAgain = await recommended($, typed, 'keep-going', WHY, 'It writes 40 of the 100 rows.')
+  w.tctl.plainUnread = ['offer:o1']
+  await chose($, w, asksAgain, 'Keep building until it meets it (Recommended)')
+  expect(w.kept('resultAsked:')).toEqual([])
+  expect(w.logs.some(l => l.startsWith(`${FAILED}carry on from Dan's answer on t1 (the store could not be read), so what follows it is asked at the next session start or merge`))).toBe(true)
+  w.tctl.plainUnread = []
+  await again($, w, 's2')
+  expect(w.kept('resultAsked:')).toMatchObject([{ offer: 'o1', about: { kind: 'happened', what: NAME, day: '2026-12-02' }, typed: [{ words: 'how far off is it', step: 'decide' }] }])
+  expect(kept(w)[0]).toMatchObject({ answer: { chose: 'keep-going' } })
+})
+
+test('R6: what Dan typed at the decide step of a result he judged is copied beside the result, whose record already holds its name, while the store fails to hand over the offer, and nothing is said to have failed', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, WORDS_ONLY)
+  const r = await result($, WORDY)
+  const told = await chose($, w, await recommended($, said(r), 'not-met', 'One load showed a wait.'), 'Partly or no, ask me what next (Recommended)')
+  const typed = await typedAt($, w, await recommended($, said(told), 'ship', 'One slow load in ten.'), 'can it ship behind a switch')
+  const asksAgain = await recommended($, typed, 'ship', 'One slow load in ten.', 'Yes, off until you turn it on.')
+  w.tctl.plainUnread = ['offer:o1']
+  await chose($, w, asksAgain, 'Ship it as it is (Recommended)')
+  expect(w.kept('resultAsked:')[0]).toMatchObject({ about: { what: NAME }, typed: [{ words: 'can it ship behind a switch', step: 'decide' }] })
+  expect(kept(w)[0]).toMatchObject({ answer: { chose: 'ship' } })
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}carry on from Dan's answer`))).toEqual([])
+})
+
+test('a result whose offer is gone from the store is asked about in what the result itself holds, with no failure said: an older question is rewritten in place and one lost is owed again, each naming the job by its branch and project with the day its result was recorded', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr()
+  await result($, FORTY)
+  w.store['owed:t1'] = asFormat2(w.store['owed:t1'], OLDER_SHORT)
+  delete w.store['offer:o1']
+  const before = w.logs.length
+  await again($, w, 's2')
+  expect(w.logs.slice(before).filter(l => l.includes('offer o1') && l.startsWith(FAILED))).toEqual([])
+  expect(of(w.events(), 'owed-converted')).toMatchObject([{ owed: 't1', from: 2, to: 4 }])
+  const rewritten = (w.store['owed:t1'] as KeptParts).parts
+  expect(rewritten.about.what).toBe(BRANCH_NAMED)
+  expect(rewritten.facts[0]).toBe('Its result was recorded on 2026-12-02.')
+  delete w.store['owed:t1']
+  expect((await merge($, w)).deny).toContain(`Its result came in short of what was promised and Dan has not answered. ${NEEDS}`)
+  expect(w.reached.filter(t => t === 'Bash')).toEqual([])
+  const owedAgain = w.kept('owed:')
+  expect(owedAgain).toHaveLength(1)
+  const parts = (owedAgain[0] as KeptParts).parts
+  expect(parts.about.what).toBe(BRANCH_NAMED)
+  expect(parts.facts[0]).toBe('Its result was recorded on 2026-12-02.')
+})
+
 test('a merge for a job with no bigger pick makes no lookup before it runs and is never held', KIT, async ($, on) => {
   const w = await app($, on)
   w.tctl.prs['34'] = DELETES

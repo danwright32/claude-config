@@ -501,6 +501,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     readFailsAt?: number
     // How many more versioned reads the store answers before it refuses each one.
     readsLeft?: number
+    // The keys whose reads made at no version the store refuses, each one, until the key is taken off.
+    plainUnread?: string[]
     // Another writer's value, landing once on the key of the next conditional write the store keeps, right after that write.
     over?: { value: unknown }
     // What the design rounds skill's reader answers for a settled design, by the file's path; a path
@@ -627,7 +629,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   })
   const storeGet = (e: { key: string; isVersioned?: true }) => {
     counts.storeGets += 1
-    if (!e.isVersioned) return undefined
+    if (!e.isVersioned) return tctl.plainUnread?.includes(e.key) ? { deny: 'the store could not be read' } : undefined
     counts.atVersion += 1
     if (tctl.readFailsAt !== undefined) {
       tctl.readFailsAt -= 1
