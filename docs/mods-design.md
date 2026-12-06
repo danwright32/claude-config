@@ -8703,10 +8703,10 @@ milestone.
   worded to the character as format 1 worded it (one of two versions is drawn as labeled
   lines, whatever format stored it), and the row is kept for a fact that says something. The line
   is counted like any other, so a list that runs the picker past its rows is refused naming
-  `removesPaths`. That line is the picker of one version's; the picker of two versions is a
-  table since #4364, where the list has the "Deletes" row ("The picker of two versions, format 3
-  and the page" below). Format 2 was the first to hold the list, and new offers are stored under
-  format 3, which carries it on. An offer stored under format 1 is read
+  `removesPaths`. That line is the picker of one version's; the picker of two versions draws the
+  list as its "Deletes" fact, one of the labeled lines it draws each fact as ("The picker of two
+  versions, format 3 and the page" below). Format 2 was the first to hold the list, and new
+  offers are stored under format 3, which carries it on. An offer stored under format 1 is read
   by format 1's reader, is never written again under a later format, and has no list of paths.
   `tests/stored-format-2.ts` holds offers as format 2 wrote them, `tests/stored-format-3.ts` as
   format 3 did, and the frozen suite holds every format module.
@@ -9493,10 +9493,10 @@ for such a job is held until it has. What ran in real sessions is under
   a risk. One more picker for you when you choose to roll back." So "Roll it back" is recorded
   as `roll-back`, on the question and then on the result, and the session is told the rollback
   is a new job: it works out what rolling back takes, makes the offer and asks him, before the
-  job's first change, and is told that nothing is rolled back on this answer. "Keep going" on
-  a shipped result, "Build the deeper fix" and "Build the bigger one next" say the same in one
-  phrase, `OFFER_FIRST` in `hooks/owed.ts`. The answer writes no pass and is no pick of a
-  version, so a change made for the rollback is judged as any other job's is.
+  job's first change, and is told that nothing is rolled back on this answer. "Close the gap,
+  two versions first" on a shipped result, "Build the deeper fix" and "Build the bigger one
+  next" say the same in one phrase, `OFFER_FIRST` in `hooks/owed.ts`. The answer writes no pass
+  and is no pick of a version, so a change made for the rollback is judged as any other job's is.
 - **Whether a job has shipped** is the guard's own reading: its pass ended as merged, a session
   start wrote it down as merged with no result, an earlier result for it was already marked
   shipped, or it was due after shipping and its day has come.

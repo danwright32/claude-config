@@ -1647,7 +1647,7 @@ test('R7: a size that cannot be read after the merge is said, and nothing is log
 
 // ---- The session start's lists ----
 
-test('a result due after shipping is listed at each session start once its day has passed, until a result is recorded, and a shortfall found then asks keep, keep going or roll back', KIT, async ($, on) => {
+test('a result due after shipping is listed at each session start once its day has passed, until a result is recorded, and a shortfall found then asks close the gap, keep it as shipped or roll it back', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   await result($, { label: 'after-ship', basis: 'the nightly export log, once a week of real runs is in', date: '2026-12-09' })
@@ -1713,7 +1713,7 @@ test('a bigger pick whose pull request merged with no result is listed at every 
   expect(kept(w)).toMatchObject([{ offer: 'o1', label: 'unrecorded', verdict: 'pending', shipped: true, pr: 34, subject: SUBJECT }])
   expect(of(w.events(), 'result-missing')).toMatchObject([{ offer: 'o1', pr: 34, by: 'pass-ended' }])
   expect(of(w.events(), 'owed-listed').at(-1)).toMatchObject({ resultsDue: 0, resultsUnrecorded: 1 })
-  // Measured now, it has shipped: a shortfall asks keep, keep going or roll back.
+  // Measured now, it has shipped: a shortfall asks close the gap, keep it as shipped or roll it back.
   const r = await result($, { ...FORTY, path: `${APP}/README.md` })
   const call = await recommended($, said(r), 'keep')
   expect(labelsOf(call)).toEqual([`${LIVE_LABELS[1]} (Recommended)`, LIVE_LABELS[0], LIVE_LABELS[2]])
