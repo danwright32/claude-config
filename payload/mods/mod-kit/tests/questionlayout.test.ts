@@ -223,7 +223,7 @@ test('a question given its rows is drawn the first of three ways that fits them:
   expect(questionText({ sentence: 'Build it?', facts: [], recommend: { label: 'Build it', why: 'It is small.' }, fit: 1 })).toBe('Build it?\n\nRecommended: Build it. It is small.')
 })
 
-test('no line the layout hands back is placed by spaces or holds a rule, whatever it is handed', () => {
+test('no line the layout hands back is placed by spaces, however the text it is handed was padded, and the layout adds no rule of its own', () => {
   const padded = `${'Risk'.padEnd(16)}${'a stale figure'.padEnd(28)}the new query`
   const asked = {
     lead: ['  You typed:   "why?"  '],
