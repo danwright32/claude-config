@@ -34,6 +34,10 @@
 # WHAT IT CANNOT TELL is said, never passed over: the process table could not be read, this
 # session's shells are not recorded, or the agent's transcript could not be read. Each lets the
 # hand back through with a systemMessage (lib/hook-notice.sh), the first two once a session.
+# A process tied to the session that nothing ties to this agent is said as one that could not be
+# placed, and spooled (the reasons are the reader's UNPLACED); it is never refused as the agent's,
+# since another agent running at the same time may have started it and still be using it
+# (claude-config#4004).
 #
 # WHILE DAN IS ASLEEP (lib/sleep.sh's sleep_active; Dan's choice on 2026-11-25, held by
 # tests/test-sleep-silence.sh) nothing is shown to him: a hand back naming nothing is still refused,
