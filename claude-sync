@@ -13,7 +13,7 @@
 #   claude-sync watch             # foreground: sync on every change (needs fswatch)
 #   claude-sync status            # show what differs, no changes
 #   claude-sync stuck             # whether sending or receiving is stuck, lock free, one record per line
-#   claude-sync recheck           # run the hook suite and record what it said, so a fixed failure stops being reported
+#   claude-sync recheck           # run every hook suite, under the nightly run's three hour limit, and record what it said, so a fixed failure stops being reported
 #   claude-sync forget-clone DIR  # drop one checkout from the register, when it has gone for good
 #   claude-sync hold 30 "why"     # stop the watcher committing for 30 minutes, so you can commit (length and label optional)
 #   claude-sync hold --help       # these hold and release lines, taking no hold
@@ -17711,9 +17711,10 @@ reap_scratch_if_due(){
 # ---------- the nightly full run of the hook suite (claude-config#4432) ----------
 # A receive runs only the installed suites what landed touches (hook_suite_select), so every suite is
 # run once a night by the launch agent com.claudesync.nightly-suite, which runs `nightly-suite`. It is
-# `recheck` with its own limit: every suite, recorded in .hook-tests as any run is, so a suite it
-# fails is run again by every receive until one passes it (hook_suite_select carries it). The limit
-# is far past what a whole run takes on a busy Mac (DESIGN.md), since nobody waits on it.
+# `recheck` on a schedule: every suite, under the same limit (nightly_suite_limit), recorded in
+# .hook-tests as any run is, so a suite it fails is run again by every receive until one passes it
+# (hook_suite_select carries it). The limit is far past what a whole run takes on a busy Mac
+# (DESIGN.md), since nobody waits on it.
 #
 # This script, not the job, writes the record of each run (state/nightly-suite/last-run), so a run
 # that dies without a word still leaves its outcome, and `stuck` reads that record and the agent's
@@ -17725,13 +17726,18 @@ reap_scratch_if_due(){
 NIGHTLY_SUITE_LABEL="com.claudesync.nightly-suite"
 NIGHTLY_SUITE_OVERDUE=172800
 nightly_suite_dir(){ printf '%s' "$CLAUDE_HOME/state/nightly-suite"; }
+# The limit for a run of every suite asked for on purpose, this one and `recheck` alike. The
+# receive's SYNC_HOOK_TESTS_TIMEOUT is sized for a run of the few suites what landed touches, and a
+# whole run does not fit in it on a busy Mac (DESIGN.md), so a recheck held to it fails the way the
+# receive it is sent to settle did (claude-config#4514).
+nightly_suite_limit(){ whole_above_zero "${SYNC_NIGHTLY_SUITE_TIMEOUT:-}" || printf '10800'; }
 
 do_nightly_suite(){
   local dir rec runner limit started line at outcome seconds reason="-" verdict_at="" prev="" clause rc=0 told=0
   dir="$(nightly_suite_dir)"; rec="$dir/last-run"
   mkdir -p "$dir" 2>/dev/null || true
   runner="$CLAUDE_HOME/hooks/run-all-tests.sh"
-  limit="$(whole_above_zero "${SYNC_NIGHTLY_SUITE_TIMEOUT:-}")" || limit=10800
+  limit="$(nightly_suite_limit)"
   [ ! -f "$rec" ] || IFS=$'\t' read -r _ _ _ prev _ < "$rec" 2>/dev/null || true
   case "$prev" in ''|*[!0-9]*) prev="" ;; esac
   started="$(date +%s)"
@@ -18073,7 +18079,12 @@ do_recheck(){
   if [ ! -f "$runner" ]; then
     die "there is no $runner on this Mac, so the hook suite could not be run and nothing was recorded. A pull that carries the hooks puts it there."
   fi
-  echo "Running the hook suite from $runner; this takes a few minutes."
+  # Every suite, under the nightly run's limit (nightly_suite_limit). Set as this function's own
+  # variable, so the report below judges the run against the same limit, and never as a prefix on
+  # the call, which would export it to the runner and every suite it starts.
+  local SYNC_HOOK_TESTS_TIMEOUT
+  SYNC_HOOK_TESTS_TIMEOUT="$(nightly_suite_limit)"
+  echo "Running every hook suite from $runner, for at most $(duration_in_words "$SYNC_HOOK_TESTS_TIMEOUT")."
   HOOK_SUITE_FORCE=1 hook_suite_verdict >/dev/null
   # Reported by READING the record just written, through the same reporter `status` uses, so the
   # two can never describe the same run differently (L70).

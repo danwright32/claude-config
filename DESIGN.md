@@ -4540,6 +4540,13 @@ touch at receive time, plus a full run each night with a missed run alert. The c
   It alerts by desktop notification and the session notice only when a run failed, could not finish
   or was missed.
 
-The lever not pulled: `claude-sync recheck` still runs every suite at the receive's limit of `1800` seconds,
-which on the personal MacBook a whole run does not fit, and the give up notice still names it.
+`claude-sync recheck` runs every suite under the nightly run's limit (#4514). It ran under the
+receive's `1800` seconds, which on the personal MacBook a whole run does not fit, while the give up
+notice names it as the remedy, so the remedy failed the way the receive did. Considered: rerunning
+only the suites the last record says failed or did not finish. Rejected, because a recheck that
+passes replaces the record, and a pass of a few suites would read as the whole config verified.
+The give up notice still names recheck rather than the nightly run, even when the run that gave up
+was stopped at its limit: recheck now fits, it runs when asked rather than up to a day later, and
+it is the one command every other notice and `status` already name. Both read one setting,
+`SYNC_NIGHTLY_SUITE_TIMEOUT`, through `nightly_suite_limit`, so the two cannot come to differ.
 
