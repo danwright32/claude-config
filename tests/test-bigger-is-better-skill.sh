@@ -33,6 +33,11 @@
 #     it writes as code nothing else.
 #   - "A better idea found mid-build" sends a session to the offer tool, and writes as code
 #     nothing else.
+#   - "A session with no offer tool" still has the two versions offered in a picker, the pick
+#     recorded in the plan and the pull request description, and the guard's other tools said to
+#     be missing too. It names a new session or a resume in a new process, and names
+#     /reload-plugins only in a sentence that rules it out. It writes as code nothing else but the
+#     offer tool, the picker's tool and those two commands (#4517).
 #   - Every sentence in a Markdown file under payload/skills, or in payload/CLAUDE.md, that names a
 #     tool of the mod not in hooks/feature.ts's UP_FRONT says to load it with ToolSearch (#4411).
 set -u
