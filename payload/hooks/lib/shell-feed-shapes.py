@@ -61,6 +61,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
@@ -230,7 +231,8 @@ class Oracle:
         self.path = self.bin + ":/usr/bin:/bin"
         self.outer = [(s, shutil.which(s, path="/bin:/usr/bin")) for s in ("bash", "zsh")]
         self.inner = dict((s, shutil.which(s, path="/usr/bin:/bin")) for s in SHELLS)
-        self.count = 0
+        # Counted on several threads at once, and a suite compares the count with what it asked.
+        self.count, self.counting = 0, threading.Lock()
 
     def ran(self, command, needle):
         """(the outer shells that ran the guarded command, those that timed out)."""
@@ -255,7 +257,8 @@ class Oracle:
             except OSError:
                 pass
             p.wait()
-            self.count += 1
+            with self.counting:
+                self.count += 1
             if name in late:
                 continue
             try:
@@ -304,7 +307,7 @@ class Hooks:
         with open(os.path.join(self.bin, "gh"), "w") as f:
             f.write("#!/bin/sh\nexit 1\n")
         os.chmod(os.path.join(self.bin, "gh"), 0o755)
-        self.count = 0
+        self.count, self.counting = 0, threading.Lock()
 
     def verdict(self, gate, command):
         """("refused", "asked", "passed" or "other", what the hook said) for one call."""
@@ -325,7 +328,8 @@ class Hooks:
         except subprocess.TimeoutExpired:
             return "other", "no answer in 300 seconds"
         finally:
-            self.count += 1
+            with self.counting:
+                self.count += 1
         out = p.stdout.decode("utf-8", "replace")
         said = (p.stderr.decode("utf-8", "replace") + " " + out).strip().replace("\n", " ")[:240]
         decision = ""

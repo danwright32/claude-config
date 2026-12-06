@@ -3207,9 +3207,9 @@ def _shell_use(words):
 # cut crudely, as any text is, and makes the whole reading a crude one, because the body is in no
 # record's text for a caller to search.
 #
-# Not read: a here string, a pipe from anything but that `cat`, a heredoc reaching the shell
-# through another program (`tee`, `sed`), and a file. Each leaves the shell's record with
-# WHY_INPUT and nothing after it.
+# The other texts a line hands a shell (a here string, a pipe, a file the line writes) are read by
+# _Fed. A text nobody can tell before it runs, such as a filter's output, leaves the shell's record
+# with WHY_INPUT and nothing after it, and the reading says it may leave a command out.
 HEREDOC_LOOSE_ESCAPE = re.compile(r"\\([\\$`\n])")
 
 
@@ -3913,7 +3913,9 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
     wrapper, the wrapper's name (`bash -c`, `eval`, ...) for one whose string was read, and that name
     0x1d the reason for one whose string cannot be read; depth is how many wrappers it is inside; crude
     says s itself, or the body of a heredoc a shell in it reads its commands from, could only be read
-    by the crude cut, or that such a body lies deeper than the reading follows. That body's commands follow the shell's record as a string's follow its
+    by the crude cut, or that such a body lies deeper than the reading follows, or that s hands a
+    shell or a script file a text that cannot be told before it runs (a filter's output, a file
+    written twice, an echo holding a backslash). That body's commands follow the shell's record as a string's follow its
     wrapper's, the shell's record keeping its reason (claude-config#4497). scripts, a list, asks for the commands of each
     script file a command runs as well, right after its record, and is given (path, text) for each
     one read (claude-config#2301). fields=False leaves each field "" for a caller that reads none: it
@@ -4068,7 +4070,10 @@ def handed_unread(s, cwd=""):
     then written a file with a text that cannot be told and read it back (`sed ... > f.sh; bash
     f.sh`), so the file as it is on disk before the line runs is not what the shell is handed. []
     where s hands none. Narrower than read_crudely(), which is also true of a quote that never
-    closes in s itself, where the crude cut still gives every command. For a gate that reads a
+    closes in s itself, where the crude cut still gives every command. Wider in one way: once
+    one command of s is handed a text that cannot be told, every later command of s that runs a
+    shell, a script file or a sourced file is given too, with made as it is for that command.
+    For a gate that reads a
     shell's input or its script file its own way and asks only about what that reading cannot
     see (claude-config#4507)."""
     unheld = []

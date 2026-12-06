@@ -26,7 +26,8 @@ the commands cannot come to disagree about what a skip is (L263, L370).
 
     EXIT CODES. No mode answers "nothing found" with 1, which is what Python exits on an uncaught
     exception: a crash must never read as clean (claude-config#1856, #1869, L1033). Each answers it
-    with 10, and every caller reads any code it does not expect as could not read.
+    with 10, and every caller reads any code it does not expect as could not read. skips and
+    rewrite-refusal answer 3 in place of 10 where the reading may have left a command out.
     agent-overrides.py stdin-device          stdin: one command line
         one line per git command reading a file from standard input's device path (/dev/stdin,
         /dev/fd/0), exit 0 when there is one, 10 when there is none, never 1, which is what Python
