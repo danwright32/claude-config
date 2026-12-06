@@ -394,6 +394,51 @@ test('a short result for a job whose branch holds no pass any more says the guar
   expect(said(r)).not.toContain('The guard holds its merge')
 })
 
+test('a short result for a job found only through its earlier result says the guard holds no merge for its answer: its branch holds no pass, or a pass of another offer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  expect((await result($, ONE_TEN)).deny).toBeUndefined()
+  // As a store written before the jobs claimed under an offer were kept holds it once another offer claimed the branch.
+  await built($, w, HUNDRED, 'o2')
+  for (const key of Object.keys(w.store)) if (key.startsWith('claimed:')) delete w.store[key]
+  const other = await result($, FORTY, 't2')
+  expect(other.deny).toBeUndefined()
+  expect(said(other)).toContain(`it came in short of what was promised, and Dan was shown a line. ${SHOWN} is no longer built under this offer, so the guard holds no merge for his answer.`)
+  expect(said(other)).not.toContain('The guard holds its merge')
+  w.tctl.prs['34'] = pr()
+  expect((await result($, { ...ONE_TEN, offer: 'o2' }, 't3')).deny).toBeUndefined()
+  expect(await merge($, w)).toEqual(RAN)
+  // As a clearing out leaves it: the branch's pass gone too.
+  for (const key of Object.keys(w.store)) if (key.startsWith('pass:')) delete w.store[key]
+  const none = await result($, FORTY, 't4')
+  expect(none.deny).toBeUndefined()
+  expect(said(none)).toContain(`${SHOWN} holds no pass the guard keeps any more, so the guard holds no merge for his answer.`)
+  expect(said(none)).not.toContain('The guard holds its merge')
+})
+
+test('a result for an offer whose jobs were all claimed over goes to one that has not merged before one that has', KIT, async ($, on) => {
+  const w = await app($, on)
+  const root = `${APP}/.claude/worktrees/13-faster-import`
+  const file = `${root}/src/import.ts`
+  w.trees[root] = onBranch('13-faster-import', [13], { gitdir: `${APP}/.git/worktrees/13-faster-import` })
+  await built($, w)
+  expect((await tool($, CLAIM, { offer: 'o1', path: file })).deny).toBeUndefined()
+  await built($, w, HUNDRED, 'o2')
+  expect((await tool($, CLAIM, { offer: 'o2', path: file })).deny).toBeUndefined()
+  expect(jobsKept(w).find(j => j.offer === 'o1')).toMatchObject({ jobs: [{ subject: SUBJECT }, { subject: `${APP}@13-faster-import` }] })
+  // Merged on GitHub's page: the session's merge command finds it done, and the guard sees the merge.
+  w.tctl.prs['34'] = pr({ state: 'MERGED' })
+  expect(await merge($, w)).toEqual(RAN)
+  expect(w.kept('pass:').map(p => [p.subject, p.offer, p.ended !== undefined])).toEqual([
+    [SUBJECT, 'o2', true],
+    [`${APP}@13-faster-import`, 'o2', false],
+  ])
+  const r = await result($, ONE_TEN, 't2')
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('Recorded for 13-faster-import in app (offer o1)')
+  expect(kept(w)).toMatchObject([{ offer: 'o1', subject: `${APP}@13-faster-import` }])
+})
+
 test('each bigger pick a branch was claimed under is listed at a session start once its pull request merged with no result', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)

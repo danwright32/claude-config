@@ -33,6 +33,7 @@ import { dispatchedUnder } from './agents.ts'
 import { asked, readAbout, readTyped, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
 import type { Claimed, ClaimedJob } from './claimed.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
+import { among, isCount, isTime } from './kept-values.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
 import { cutCall, cutOwn } from './mod-kit/hold.ts'
@@ -47,14 +48,11 @@ import {
   KEEP_DAYS,
   PASS_PREFIX,
   SUBAGENT,
-  among,
   bare,
   base,
   claimedKept,
   claimedUnder,
   clip,
-  isCount,
-  isTime,
   iso,
   issueSubject,
   live,
@@ -875,13 +873,16 @@ async function typedBeside($: EngineInterface, r: Result, q: Owed): Promise<void
 const AGAIN = 'Send it again, and if it fails again tell Dan.'
 const idOf = (callId: unknown): string => (typeof callId === 'string' ? callId : '')
 
-// `unheld` is there for a job found in what is kept of its offer's jobs whose subject holds no live pass: a merge is held for a subject that has one.
-type Job = { subject: string; branch: string | null; shown: string; lasting: boolean; ended: boolean; kindOfWork?: Pass['kindOfWork']; whatItIsFor?: Pass['whatItIsFor']; unheld?: true }
+// `unheld` is there for a job no merge is held for, since a merge is held for a subject with a live
+// pass that names the offer or that the offer's kept jobs name: `no-pass` where the subject holds
+// no live pass, `other-pass` where it holds one and neither names this offer.
+type Job = { subject: string; branch: string | null; shown: string; lasting: boolean; ended: boolean; kindOfWork?: Pass['kindOfWork']; whatItIsFor?: Pass['whatItIsFor']; unheld?: 'no-pass' | 'other-pass' }
 
 // The job a result of `offer` is for in the repository `main`: a pass claimed under a bigger pick
 // of that offer, the one of the branch the call's path is on first and a live one before an ended
-// one; then a job kept as claimed under that pick whose subject's pass another was written over;
-// or the job an earlier result was written for once its pass is gone.
+// one; then a job kept as claimed under that pick whose subject's pass another was written over,
+// the call's branch first and one that has not merged before one that has; or the job an earlier
+// result was written for once neither a pass nor a kept job names it.
 async function jobFor($: EngineInterface, offer: string, main: string, placedKey: string, prior: Result | undefined): Promise<Job | undefined> {
   const keys = await $.store.keys()
   const kept = await passesKept($, keys)
@@ -891,18 +892,31 @@ async function jobFor($: EngineInterface, offer: string, main: string, placedKey
   })
   const best = mine.find(x => x.p.subject === placedKey && live(x.p)) ?? mine.find(x => live(x.p)) ?? mine[0]
   if (best !== undefined) return { subject: best.p.subject, branch: best.at.branch, shown: best.at.shown, lasting: best.p.lasting, ended: best.p.ended !== undefined, kindOfWork: best.p.kindOfWork, whatItIsFor: best.p.whatItIsFor }
-  const claimed = (await claimedUnder($, offer)).jobs.flatMap(j => {
+  const passing = (subject: string): boolean => kept.passes.some(p => p.subject === subject && live(p))
+  const under = (await claimedUnder($, offer)).jobs.flatMap(j => {
     const at = j.picked === 'bigger' ? placedIn(j.subject, main) : undefined
     return at === undefined ? [] : [{ j, at }]
   })
-  const job = claimed.find(x => x.j.subject === placedKey) ?? claimed[0]
-  if (job !== undefined) {
-    const { j, at } = job
-    const merged = endedSince(j, (await claimedKept($, keys)).records, kept.passes) !== undefined
-    const passing = kept.passes.some(p => p.subject === j.subject && live(p))
-    return { subject: j.subject, branch: at.branch, shown: at.shown, lasting: j.lasting, ended: merged, kindOfWork: j.kindOfWork, whatItIsFor: j.whatItIsFor, ...(passing ? {} : { unheld: true as const }) }
+  if (under.length) {
+    const records = (await claimedKept($, keys)).records
+    const claimed = under.map(x => ({ ...x, merged: endedSince(x.j, records, kept.passes) !== undefined }))
+    const job = claimed.find(x => x.j.subject === placedKey && !x.merged) ?? claimed.find(x => !x.merged) ?? claimed[0]
+    if (job !== undefined) {
+      const { j, at, merged } = job
+      return { subject: j.subject, branch: at.branch, shown: at.shown, lasting: j.lasting, ended: merged, kindOfWork: j.kindOfWork, whatItIsFor: j.whatItIsFor, ...(passing(j.subject) ? {} : { unheld: 'no-pass' as const }) }
+    }
   }
-  if (prior !== undefined) return { subject: prior.subject, branch: placedIn(prior.subject, main)?.branch ?? null, shown: prior.shown, lasting: true, ended: false, kindOfWork: prior.kindOfWork, whatItIsFor: prior.whatItIsFor }
+  if (prior !== undefined)
+    return {
+      subject: prior.subject,
+      branch: placedIn(prior.subject, main)?.branch ?? null,
+      shown: prior.shown,
+      lasting: true,
+      ended: false,
+      kindOfWork: prior.kindOfWork,
+      whatItIsFor: prior.whatItIsFor,
+      unheld: passing(prior.subject) ? 'other-pass' : 'no-pass',
+    }
   if (kept.unread) await fault($, `read ${kept.unread} of the passes it keeps`, 'a job built under one of them cannot be given a result', new Error('a stored pass no longer reads as one'))
   return undefined
 }
@@ -1085,8 +1099,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
   )
   const where = `Recorded for ${job.shown} (offer ${offer})`
   const also = left === undefined ? '' : ` ${left}`
-  // A merge is held for a subject that holds a live pass, and this job's subject holds none.
-  const unheldSaid = `${job.shown} holds no pass the guard keeps any more, so the guard holds no merge`
+  const unheldSaid = `${job.shown} ${job.unheld === 'other-pass' ? 'is no longer built under this offer' : 'holds no pass the guard keeps any more'}, so the guard holds no merge`
   if (asked !== undefined) {
     await logged(
       $,

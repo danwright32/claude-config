@@ -9507,13 +9507,17 @@ pick of the bigger version"), which a merge could then wait on with nothing able
   is put
   under its offer before its pass is written, and a claim whose job cannot be kept is refused
   with no pass. A claim whose pass is then not kept has its job taken back, and a failed cover
-  takes back the job of each pass it takes back. A claimed pass about to be written over by a
-  pass of another offer or kind is put under its own offer first, read from the pass the store
-  holds, which is what covers a claim made before the record existed and one a session still
-  running the older code wrote. A claim written over before this shipped is in no record, and
-  its result is still refused.
+  takes back the job of each pass it takes back. What is taken back is noted as its write is
+  sent, so a job the store kept and could not read back is taken back too. A claimed pass about
+  to be written over by a pass of another offer or kind is put under its own offer first, marked
+  written over, read from the pass the store holds, which is what covers a claim made before the
+  record existed and one a session still running the older code wrote. Where the pass is then
+  not kept, or a failed cover puts the earlier pass back, the mark is taken off again and the
+  job stays: taking the job out could lose a claim whose pass was written over after all. A
+  claim written over before this shipped is in no record, and its result is still refused.
 - **Who reads it.** The result tool (`jobFor`) looks for a pass that names the offer first, then
-  for a job kept under the offer, then for the job an earlier result was written for. The
+  for a job kept under the offer, the branch of the call's path first and one that has not
+  merged before one that has, then for the job an earlier result was written for. The
   dispatch tool's check that an offer answered in another session already covers the issue reads
   the record where the issue's live pass now names another offer. The clearing out keeps an
   offer while a subject claimed under it still has a pass or its record does not read, and
@@ -9534,7 +9538,9 @@ pick of the bigger version"), which a merge could then wait on with nothing able
   that claimed the branch next. Such a pick is not sized at the merge and is not asked about a
   deleted file, which are judged against the pick the branch is built under now. A pick that
   shipped with its branch is not held again when the branch is claimed anew for a later pull
-  request: it is listed at each session start until its result is recorded.
+  request: it is listed at each session start until its result is recorded. Both of those are
+  his decisions as well: asked about each on 2026-12-05, he chose "1.1 Keep as built
+  (Recommended)" for each.
 - **The list at a session start reads the same picks.** A bigger pick a branch was claimed under
   before is written down as merged with no result from the end of the branch's pass, or from gh
   for a branch whose pass still stands, and its settled result is kept while the branch has a
@@ -9544,7 +9550,9 @@ pick of the bigger version"), which a merge could then wait on with nothing able
   not read, no settled result is removed and its offer is not cleared out.
 - **What the result tool tells the session.** A short result for a job found in a record is held
   for like any other while its branch holds a live pass. Where the branch holds none, the tool
-  says the guard holds no merge for Dan's answer.
+  says the guard holds no merge for Dan's answer. It says the same of a job found only through
+  its earlier result, which no pass and no record names: its branch holds no pass, or it is no
+  longer built under the offer.
 - **Not covered.** A claim under a pick of the version asked for is kept in the record and read
   by nothing but the refusal. The test world counts its store faults over one kind of record
   where a test names it (`faultsOn`), so the cover tests still fail the pass write they were

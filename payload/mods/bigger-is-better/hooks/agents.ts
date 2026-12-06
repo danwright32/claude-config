@@ -23,6 +23,7 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import { GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
+import { among, isCount, isTime } from './kept-values.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-3.ts'
@@ -44,7 +45,6 @@ import {
   SWEEP_EVERY_MS,
   TRIES,
   ago,
-  among,
   bare,
   base,
   claimLine,
@@ -52,8 +52,6 @@ import {
   deleteAt,
   exemptLine,
   heldAt,
-  isCount,
-  isTime,
   iso,
   issueSubject,
   keepPass,

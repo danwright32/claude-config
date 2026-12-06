@@ -3,13 +3,14 @@
 // which jobs were ever claimed under an offer. This record can: it is kept under the offer, one job
 // a subject, and no pass is written over it.
 //
-// Pure: the record, its reader, and the three changes made to it. The store calls are in passes.ts,
+// Pure: the record, its reader, and the changes made to it. The store calls are in passes.ts,
 // where every pass is written (keepPass), so this file imports nothing from there.
 //
 // A record names the format that wrote it (`v`) and is read by that format's reader and no other.
 // A caller can rely on: readClaimed giving a record whole or the reason it is none; one job a
 // subject; and a job with `over` having been read from a pass the store held.
 
+import { PICKS, among, isCount, isTime, isWords } from './kept-values.ts'
 import { KINDS_OF_WORK, OFFER_ID, WHAT_IT_IS_FOR, isFields, type StoredPick } from './offer-format-3.ts'
 
 export const CLAIMED_FORMAT = 1
@@ -39,25 +40,19 @@ export type Claimed = { v: 1; offer: string; jobs: ClaimedJob[] }
 /** What a claimed pass holds that its job is kept from. passes.ts hands its own pass over as this. */
 export type ClaimedPass = Omit<ClaimedJob, 'over' | 'ended'> & { offer: string; ended?: { at: string; pr?: number } }
 
-const PICKS: readonly StoredPick[] = ['asked', 'bigger', 'none-bigger-confirmed']
-const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
-const timed = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v))
-const counted = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
-const among = <T extends string>(list: readonly T[], v: unknown): v is T => list.some(x => x === v)
-
 const readJob = (x: unknown): ClaimedJob | undefined => {
   if (!isFields(x)) return undefined
-  if (!words(x.subject) || !timed(x.at) || !words(x.session) || (x.agent !== null && !words(x.agent)) || typeof x.lasting !== 'boolean') return undefined
+  if (!isWords(x.subject) || !isTime(x.at) || !isWords(x.session) || (x.agent !== null && !isWords(x.agent)) || typeof x.lasting !== 'boolean') return undefined
   if (!among(PICKS, x.picked) || !among(KINDS_OF_WORK, x.kindOfWork) || !among(WHAT_IT_IS_FOR, x.whatItIsFor)) return undefined
   const job: ClaimedJob = { subject: x.subject, at: x.at, session: x.session, agent: x.agent as string | null, lasting: x.lasting, picked: x.picked, kindOfWork: x.kindOfWork, whatItIsFor: x.whatItIsFor }
   if (x.over !== undefined) {
     const o = isFields(x.over) ? x.over : {}
-    if (!timed(o.at) || !words(o.kind) || (o.offer !== undefined && (typeof o.offer !== 'string' || !OFFER_ID.test(o.offer)))) return undefined
+    if (!isTime(o.at) || !isWords(o.kind) || (o.offer !== undefined && (typeof o.offer !== 'string' || !OFFER_ID.test(o.offer)))) return undefined
     job.over = { at: o.at, kind: o.kind, ...(o.offer !== undefined ? { offer: o.offer as string } : {}) }
   }
   if (x.ended !== undefined) {
     const e = isFields(x.ended) ? x.ended : {}
-    if (!timed(e.at) || (e.pr !== undefined && !counted(e.pr))) return undefined
+    if (!isTime(e.at) || (e.pr !== undefined && !isCount(e.pr))) return undefined
     job.ended = { at: e.at, ...(e.pr !== undefined ? { pr: e.pr as number } : {}) }
   }
   return job
@@ -79,8 +74,8 @@ export const readClaimed = (offer: string, kept: unknown): { claimed: Claimed } 
   return { claimed: { v: CLAIMED_FORMAT, offer, jobs } }
 }
 
-/** The job a claimed pass is kept as. */
-export const jobOf = (p: ClaimedPass): ClaimedJob => ({
+/** The job a claimed pass is kept as: what it holds, with no mark of being written over. */
+export const jobOf = (p: Omit<ClaimedJob, 'over'>): ClaimedJob => ({
   subject: p.subject,
   at: p.at,
   session: p.session,
@@ -108,4 +103,14 @@ export const writtenOver = (jobs: readonly ClaimedJob[], pass: ClaimedPass, by: 
 export const takenBack = (jobs: readonly ClaimedJob[], subject: string, at: string, was?: ClaimedJob): ClaimedJob[] | undefined => {
   if (!jobs.some(j => j.subject === subject && j.at === at && j.over === undefined)) return undefined
   return was !== undefined ? put(jobs, was) : jobs.filter(j => j.subject !== subject)
+}
+
+/**
+ * The jobs with the mark a pass written at `at` put on the job of `subject` taken off. The job
+ * stays, marked or not before: taking it out could lose a claim whose pass was written over after
+ * all. Undefined where no job marked then is there.
+ */
+export const unmarked = (jobs: readonly ClaimedJob[], subject: string, at: string): ClaimedJob[] | undefined => {
+  if (!jobs.some(j => j.subject === subject && j.over?.at === at)) return undefined
+  return jobs.map(j => (j.subject === subject ? jobOf(j) : j))
 }

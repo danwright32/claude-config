@@ -18,8 +18,9 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterSubjects } from '../types/index.d.ts'
-import { CLAIMED_FORMAT, CLAIMED_PREFIX, claimedKey, noted, readClaimed, takenBack, writtenOver, type Claimed, type ClaimedJob, type ClaimedPass } from './claimed.ts'
+import { CLAIMED_FORMAT, CLAIMED_PREFIX, claimedKey, noted, readClaimed, takenBack, unmarked, writtenOver, type Claimed, type ClaimedJob, type ClaimedPass } from './claimed.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
+import { PICKS, among, isCount, isTime } from './kept-values.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
@@ -102,7 +103,6 @@ export const URGENT_REASON = 'urgent patch'
 const PASS_REASONS = [...EXEMPT_REASONS, URGENT_REASON] as const
 const WRITERS = ['dan', 'tool'] as const
 const ENDINGS = ['merged'] as const
-const PICKS: readonly StoredPick[] = ['asked', 'bigger', 'none-bigger-confirmed']
 
 /** The format a pass is stored under now. A stored pass names the format that wrote it (`v`) and is read by that format's reader and no other. */
 export const PASS_FORMAT = 1
@@ -130,10 +130,6 @@ export type Pass = {
   exempt?: { reason: (typeof PASS_REASONS)[number]; why: string; files: string[]; lines: number; crossed?: string }
   ended?: { at: string; why: (typeof ENDINGS)[number]; pr?: number }
 }
-
-export const isTime = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v))
-export const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
-export const among = <T extends string>(list: readonly T[], v: unknown): v is T => list.some(x => x === v)
 
 type PassReader = (subject: string, kept: Fields) => { pass: Pass } | { unread: string }
 
@@ -648,6 +644,14 @@ export async function claimTakenBack($: EngineInterface, offer: string, subject:
   await claimedChanged($, offer, jobs => takenBack(jobs, subject, at, was))
 }
 
+/**
+ * Takes off the mark a pass written at `at` put on the job `subject` has under `offer`, the job
+ * staying. For a caller that puts back a pass keepPass wrote over. Throws when the store fails.
+ */
+export async function overTakenBack($: EngineInterface, offer: string, subject: string, at: string): Promise<void> {
+  await claimedChanged($, offer, jobs => unmarked(jobs, subject, at))
+}
+
 // A pass written over what the store held when it was read, and never over a live pass from Dan's
 // answer when the new one is a tool's. It answers the pass that stands in its way, or what it wrote
 // with what the key held before: `replaced` where that was a live pass, `before` live or ended.
@@ -656,16 +660,35 @@ export async function claimTakenBack($: EngineInterface, offer: string, subject:
 //
 // Every pass is written here, so the jobs claimed under each offer are kept here too, each before
 // the write that needs it: a claim's own job before its pass, and the job of a claim under another
-// offer before a pass is written over it, whichever code wrote that claim. A claim whose pass is
-// not kept has its job taken back, so no job stands for a claim that failed. `job` is what the
-// claim's subject had under its offer before, for a caller that undoes the pass.
+// offer, marked written over, before a pass is written over it, whichever code wrote that claim. A
+// pass that is not kept has both undone: the claim's job is taken back, so no job stands for a claim
+// that failed, and the mark is taken off the other offer's job. `job` is what the claim's subject
+// had under its offer before, for a caller that undoes the pass.
 export async function keepPass(
   $: EngineInterface,
   key: string,
   next: (was: Pass | undefined) => Pass,
   sending?: (held: Held) => void,
 ): Promise<{ kept: Pass; version: number; replaced?: Pass; before?: Pass; job?: { was?: ClaimedJob } } | { standing: Pass }> {
-  let mine: { claim: ClaimedPass; was?: ClaimedJob } | undefined
+  // Each is set as its write is about to be sent, so a write the store keeps and cannot read back is still undone.
+  const put: { job?: { claim: ClaimedPass; was?: ClaimedJob }; marks: { offer: string; subject: string; at: string }[] } = { marks: [] }
+  const unput = async (err: unknown): Promise<never> => {
+    const left: string[] = []
+    const job = put.job
+    if (job !== undefined)
+      try {
+        await claimTakenBack($, job.claim.offer, job.claim.subject, job.claim.at, job.was)
+      } catch (undo) {
+        left.push(`the job this claim had put under offer ${job.claim.offer} could not be taken back (${errorText(undo, MOD)}), so a result can still be recorded for it`)
+      }
+    for (const m of put.marks)
+      try {
+        await overTakenBack($, m.offer, m.subject, m.at)
+      } catch (undo) {
+        left.push(`the job kept under offer ${m.offer} is still marked written over (${errorText(undo, MOD)})`)
+      }
+    throw left.length ? new Error(`${errorText(err, MOD)}, and ${left.join(', and ')}`) : err
+  }
   try {
     for (let i = 0; i < TRIES; i++) {
       const held = await heldAt($, key, next(undefined).subject)
@@ -674,34 +697,33 @@ export async function keepPass(
       if (pass.from === 'tool' && was?.from === 'dan') return { standing: was }
       sending?.(held)
       const claim = claimOf(pass)
-      if (claim !== undefined && mine === undefined) {
-        const before = (await claimedChanged($, claim.offer, jobs => noted(jobs, claim))).find(j => j.subject === claim.subject)
-        mine = { claim, ...(before !== undefined ? { was: before } : {}) }
-      }
+      if (claim !== undefined && put.job === undefined)
+        await claimedChanged($, claim.offer, jobs => {
+          const before = jobs.find(j => j.subject === claim.subject)
+          put.job = { claim, ...(before !== undefined ? { was: before } : {}) }
+          return noted(jobs, claim)
+        })
       const under = claimOf(held.pass)
       if (under !== undefined && under.offer !== claim?.offer)
-        await claimedChanged($, under.offer, jobs => writtenOver(jobs, under, { at: pass.at, kind: pass.kind, ...(pass.offer !== undefined ? { offer: pass.offer } : {}) }))
+        await claimedChanged($, under.offer, jobs => {
+          if (!put.marks.some(m => m.offer === under.offer && m.at === pass.at)) put.marks.push({ offer: under.offer, subject: under.subject, at: pass.at })
+          return writtenOver(jobs, under, { at: pass.at, kind: pass.kind, ...(pass.offer !== undefined ? { offer: pass.offer } : {}) })
+        })
       if (!(await setAt($, key, pass, held.version))) continue
       const back = await heldAt($, key, pass.subject)
       if (back.pass === undefined || back.pass.at !== pass.at || back.pass.kind !== pass.kind) throw new Error('the store did not keep it')
+      const job = put.job
       return {
         kept: pass,
         version: back.version,
         ...(was !== undefined ? { replaced: was } : {}),
         ...(held.pass !== undefined ? { before: held.pass } : {}),
-        ...(mine !== undefined ? { job: mine.was !== undefined ? { was: mine.was } : {} } : {}),
+        ...(job !== undefined ? { job: job.was !== undefined ? { was: job.was } : {} } : {}),
       }
     }
     throw new Error('the pass was changed by another write each time it was tried')
   } catch (err) {
-    if (mine === undefined) throw err
-    const { claim, was } = mine
-    try {
-      await claimTakenBack($, claim.offer, claim.subject, claim.at, was)
-    } catch (undo) {
-      throw new Error(`${errorText(err, MOD)}, and the job this claim had put under offer ${claim.offer} could not be taken back (${errorText(undo, MOD)}), so a result can still be recorded for it`)
-    }
-    throw err
+    return unput(err)
   }
 }
 
@@ -1130,6 +1152,12 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
         const job = w.job
         if (undone && job !== undefined)
           await step($, `take back the job this cover put under offer ${id} for issue #${w.issue}`, 'a result can still be recorded for it under that offer', () => claimTakenBack($, id, w.subject, iso(now), job.was))
+        // The pass put back is a claim again, so its job is no longer one a pass was written over.
+        const under = claimOf(w.before)
+        if (undone && under !== undefined && under.offer !== id)
+          await step($, `take off the mark this cover put on the job issue #${w.issue} has under offer ${under.offer}`, 'that job stays marked as written over, though the pass the issue had before is back', () =>
+            overTakenBack($, under.offer, w.subject, iso(now)),
+          )
         if (w.before === undefined) {
           if (!undone) left.untaken.push(w.issue)
         } else (undone ? left.restored : left.unrestored).push(w.issue)

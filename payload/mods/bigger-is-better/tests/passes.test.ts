@@ -769,6 +769,59 @@ test('a claim whose job the store does not keep under its offer is refused, and 
   expect(jobsKept(w)).toMatchObject([{ offer: 'o1', jobs: [{ subject: BRANCH_SUBJECT }] }])
 })
 
+test('a claim whose job the store keeps under its offer and cannot read back is refused, and leaves neither the job nor a pass', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.faultsOn = 'claimed:'
+  w.tctl.readFailsAt = 2
+  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store could not be read)`)
+  expect(passesKept(w)).toEqual([])
+  expect(jobsKept(w)).toEqual([])
+})
+
+test('a claim that fails over a job of another offer leaves that job with no mark of being written over', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  const before = JSON.parse(JSON.stringify(jobsKept(w)))
+  await w.clock.advance(5000)
+  w.tctl.lost = 'pass:'
+  expect((await tool($, CLAIM, { offer: 'o2', path: FILE })).deny).toContain(`${FAILED}keep the pass for this claim (the store did not keep it)`)
+  expect(jobsKept(w)).toEqual(before)
+  expect(passesKept(w).map(p => p.offer)).toEqual(['o1'])
+})
+
+test('when the mark a failed claim put on a job of another offer cannot be taken off, the failure line says the job is still marked', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  await w.clock.advance(5000)
+  w.tctl.lost = 'pass:'
+  // The writes of a record of claimed jobs, in order: the claim's own job, the mark, and the mark taken off.
+  w.tctl.faultsOn = 'claimed:'
+  w.tctl.writeFailsAt = 3
+  const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store did not keep it, and the job kept under offer o1 is still marked written over (the store could not be written))`)
+  expect(jobsKept(w)).toMatchObject([{ offer: 'o1', jobs: [{ subject: BRANCH_SUBJECT, over: { kind: 'claimed', offer: 'o2' } }] }])
+  expect(passesKept(w).map(p => p.offer)).toEqual(['o1'])
+})
+
+test('a cover that fails part way takes the mark of being written over off the job of an issue whose earlier pass it put back', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: APP })).deny).toBeUndefined()
+  const before = JSON.parse(JSON.stringify(jobsKept(w)))
+  await w.clock.advance(5000)
+  w.tctl.lost = await passKey(`issue:${APP}#14`, true, 's1')
+  expect((await tool($, COVER, { offer: 'o2', issues: [12, 14], path: APP })).deny).toContain(`${FAILED}keep the passes for this cover (the store did not keep it)`)
+  expect(jobsKept(w)).toEqual(before)
+  expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[`issue:${APP}#12`, 'o1']])
+})
+
 test('a claim that fails over a job of the same offer puts that job back as it was', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1')
