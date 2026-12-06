@@ -15351,15 +15351,22 @@ answers are keep building until it meets it, ship it as it is, or ship what he a
 instead, and after it they are close the gap, keep it as shipped or roll it back. Words Dan
 types in place of choosing are never a choice: they are kept with the question in the mod's
 store on this Mac, the session replies through the same tool, and the next asking opens with
-both. They reach no issue, no record file and no night note. Once the job
-has shipped, closing the gap and rolling it back are each a new job: the session is told to make
+both. They reach no issue, no record file and no night note. Once he has answered, the mod
+shows them back to him itself: at a session start with him at the prompt, no more than once a
+week, it lists each result question he typed at with his words, the reply and how he answered,
+read from its store. The guard writes them to none of its logs, and they stay on this Mac:
+Claude Code keeps what a session start shows in that session's transcript file (#4402). Once the
+job has shipped, closing the gap and rolling it back are each a new job: the session is told to make
 an offer for it and ask him before its first change, and his answer writes no pass. A hook on
 Bash holds a merge before it runs, only for a command read as merging a pull request and only
 where the store holds a live pass under a bigger pick in the repository the command runs in.
 It holds with no result on record, with a short or uncompared result Dan has not answered at
 either step, where the mod cannot read or word the question such a result waits on, after he
 chose to keep building, and where the pull request deletes a file whose exact path the picked
-version did not list among the files it deletes (asked as allow the deletion or keep the files).
+version did not list among the files it deletes (asked as delete it or put it back, the files
+a row each, and since #4402 built from parts and asked only with the session's recommendation,
+like a result's question). Where the mod cannot keep, read or word that question the merge
+stays held and the refusal says why.
 A file of the same name in another folder is another file, and a sentence of what the version
 removes lists none. An offer is stored under format 2, which carries that list; one stored under
 format 1 holds none and still reads, so every file deleted under it is asked about (Dan, by picker
@@ -15385,7 +15392,8 @@ the day he decided and its issue, changed only by a pull request after his answe
 written by the mod. An entry with no day or no issue makes the whole file unread, and an unread
 file exempts nothing. `mcp__bigger-is-better__pairing`, for the main session only, builds a job
 of a listed pairing as asked, with a line to Dan each time, or keeps a question for him about
-exempting a pairing or switching one back; a pass under a pairing stops passing once its entry
+exempting a pairing or switching one back, built from parts and asked only with the session's
+recommendation since #4402; a pass under a pairing stops passing once its entry
 is gone. The review is a script, run by hand or by a session Dan asks:
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file:

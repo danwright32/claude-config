@@ -6,8 +6,8 @@ const FAILED = 'The bigger is better guard could not '
 
 const TOOLS = ['offer', 'dispatch', 'claim', 'cover', 'exempt', 'design']
 TOOLS.push('result')
-TOOLS.push('urgent', 'release', 'recommend')
 TOOLS.push('pairing')
+TOOLS.push('urgent', 'release', 'recommend')
 
 // Every tool but offer, claim and result, the ones UP_FRONT in hooks/feature.ts keeps in full.
 const LOADED_ON_DEMAND = ['dispatch', 'cover', 'exempt', 'design', 'urgent', 'release', 'recommend', 'pairing']

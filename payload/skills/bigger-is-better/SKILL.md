@@ -516,7 +516,11 @@ record beside that promise before it merges, and the guard holds the merge until
    keep building. Where it cannot read or word the question a result waits on, it holds the merge
    and says so, and never lets it through. It also holds a
    merge whose pull request deletes a file whose exact path the picked version did not list under
-   `removesPaths`, and hands you that question: allow the deletion, or keep the files. A file of
+   `removesPaths`, and shows you that question: delete the files, or put them back. It is asked
+   as step 3 says, only with your recommendation on it, and what he types at it is answered with
+   a `reply` the same way. Where the guard cannot keep, read or word that question, the merge
+   stays held and the refusal says so. After "Put it back", restore the files on the branch,
+   then send the merge again. A file of
    the same name in another folder is another file, and a sentence of what the version removes
    lists none. So when you make an offer, list every file its bigger version deletes, by its path
    from the root of the repository, under `removesPaths`. An offer Dan answered before offers
@@ -551,9 +555,12 @@ there.
   is refused too: carry on under the pick.
 - **Asking Dan about a pairing.** Call the same tool with `kindOfWork`, `whatItIsFor` and `asking`
   in place of `path`. `asking` is `exempt`, for whether its jobs stop getting an offer, or
-  `switch back`, for whether an exempt pairing gets its offer back. The tool hands you the
-  question in the guard's own words, with his picks for the pairing or the jobs it let through:
-  call AskUserQuestion with exactly that input and nothing beside it. His answer comes back with
+  `switch back`, for whether an exempt pairing gets its offer back. The tool shows you the
+  question as it stands, with his picks for the pairing or the jobs it let through, its id and
+  the answers it offers. He is asked only with your recommendation on it: give it as step 3 of
+  "The result" says, with the tool that step names, then call AskUserQuestion with exactly the
+  input it hands back and nothing beside it. What he types in place of choosing is answered
+  with a reply, the same way. His answer comes back with
   what to do next. A yes is a pull request that changes the list, never a change of your own to
   the file on this Mac.
 - **When to ask.** When Dan raises it, or when the review lists the pairing. Never ask to get a

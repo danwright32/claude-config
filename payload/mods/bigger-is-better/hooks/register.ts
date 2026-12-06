@@ -14,7 +14,7 @@ import { pairings } from './pairings.ts'
 import { passes, swept } from './passes.ts'
 import { published } from './published.ts'
 import { keepHeadless, opened } from './records.ts'
-import { results, resultsWaiting } from './results.ts'
+import { results, resultsWaiting, typedShown } from './results.ts'
 import { step } from './step.ts'
 import { watcher } from './watcher.ts'
 
@@ -39,10 +39,11 @@ export const register: Register = on => {
   design(on, tool)
   // Ahead of owed: of two hooks on one tool the engine asks the one registered first, and the
   // results hook on a question for Dan words it before the owed hook reads it and carries on from
-  // his answer once that hook has recorded it.
+  // his answer once that hook has recorded it. The pairings hook on such a question words one
+  // about a pairing before the owed hook reads it, so it stands ahead of owed too.
   results(on, tool)
-  owed(on, tool)
   pairings(on, tool)
+  owed(on, tool)
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -62,6 +63,8 @@ export const register: Register = on => {
         await swept($)
         await sweptDispatches($)
         await listed($, e.cwd, await resultsWaiting($, e.cwd))
+        // Last: it asks nothing of Dan, so what waits on him is said first.
+        await typedShown($)
       })()
     })
     return r

@@ -14,7 +14,8 @@
 // of it. For a held job GitHub is asked once, with its own time limit: no result, a short or
 // unjudged result Dan has not answered, his choice of Keep building until it meets it, and a file
 // the pull request deletes whose exact path the picked version did not list each hold the merge. A
-// result that waits on Dan holds it too where its question cannot be read or worded. A lookup that
+// result that waits on Dan holds it too where its question cannot be read or worded, and so does
+// such a deleted file where the question about it cannot be kept, read or worded. A lookup that
 // fails and a command that cannot be read pass the merge and say so to Dan, and so does a failure
 // of the guard's own anywhere else.
 //
@@ -23,14 +24,19 @@
 // included; one past GREW_TEST_BAR is written to the decisions file as grown. Nothing is held for
 // size.
 //
+// What Dan typed at a result's questions is kept beside the result, in the store alone, and shown
+// back to him at a session start, no more than once a week. The guard writes his words to none of
+// its logs; Claude Code keeps what a session start shows in that session's transcript.
+//
 // A caller can rely on: readResult giving a stored result whole or the reason it is none, by the
 // reader of the format that wrote it; resultsWaiting never throwing, and costing one read of the
-// store's keys where the store holds no pass and no result.
+// store's keys where the store holds no pass and no result; typedShown never throwing, and
+// costing one read of the store's keys where no record is kept beside a result.
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterResults } from '../types/index.d.ts'
 import { dispatchedUnder } from './agents.ts'
-import { asked, readAbout, readTyped, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
+import { READER_ROWS, asked, readAbout, readTyped, rowsFact, typedSaid, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
 import type { Claimed, ClaimedJob } from './claimed.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { among, isCount, isTime } from './kept-values.ts'
@@ -43,7 +49,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-3.ts'
 import { KINDS_OF_WORK, OfferUnread, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
-import { OFFER_FIRST, QuestionUnread, QuestionUnworded, askSaid, callFor, converted, dayOf, owe, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
+import { OFFER_FIRST, QuestionUnread, QuestionUnworded, absence, askSaid, converted, dayOf, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting } from './owed.ts'
 import {
   KEEP_DAYS,
   PASS_PREFIX,
@@ -468,7 +474,7 @@ const calledOf = (r: Result, step: Step): string =>
   step === 'judge' ? `the result for ${r.shown} the guard cannot judge` : r.verdict === 'short' ? `the short result for ${r.shown}` : `what happens to the result for ${r.shown}, judged partly or not met`
 
 // The words for the deleted files of one question, which differ for one file and for several.
-const fileWords = (count: number) => (count === 1 ? { noun: 'file', go: 'The file goes', them: 'it', these: 'this file' } : { noun: 'files', go: 'The files go', them: 'them', these: 'these files' })
+const fileWords = (count: number) => (count === 1 ? { noun: 'file', them: 'it', these: 'this file' } : { noun: 'files', them: 'them', these: 'these files' })
 
 /**
  * What the picked version lists for a deleted file to be matched against: the paths of the files
@@ -481,23 +487,35 @@ type Listed = { format: number; paths: readonly string[] | undefined; said: read
 // of the version Dan picked.
 const NO_PATHS = 'was offered before an offer listed the files it deletes by path'
 
-const removalQuestion = (shown: string, pr: number, files: readonly string[], listed: Listed): Worded => {
+// What a list calls the question about the files a pull request deletes.
+const removalCalled = (shown: string, pr: number): string => `what pull request #${pr} deletes for ${shown}`
+
+// The label of the answer that has the deleted files restored, which a hold then names.
+const putBack = (count: number): string => `Put ${fileWords(count).them} back`
+
+/**
+ * The question about files a pull request deletes that the picked version never listed. It opens
+ * as a result's question does, and one fact holds the files, a row each. Under an offer whose
+ * format holds no list of paths, a fact says so beside what the offer said it removes.
+ */
+const removalParts = (opening: Opening, files: readonly string[], listed: Listed): Parts => {
   const w = fileWords(files.length)
   const count = many(files.length, 'file')
-  const [first, lists] =
-    listed.paths === undefined
-      ? [`Pull request #${pr} for ${shown} deletes ${count}. The bigger version ${NO_PATHS}, so each is asked about:`,`It said it removes: ${listed.said.length ? some(listed.said.map(x => quoted(x, QUOTED_TIGHT))) : 'nothing'}.`]
-      : [`Pull request #${pr} for ${shown} deletes ${count} the bigger version did not list among the files it deletes:`, listed.paths.length ? `It lists: ${some(listed.paths.map(showable))}.` : 'It lists no file.']
+  const rows = rowsFact(files.map(showable))
   return {
-    about: `what pull request #${pr} deletes for ${shown}`,
-    lines: [first, ...files.slice(0, FILES_SAID).map(showable), ...(files.length > FILES_SAID ? [`and ${files.length - FILES_SAID} more`] : []), lists, `Allow the deletion, or keep the ${w.noun}?`],
     header: 'Removal',
-    options: [
-      { chose: 'delete', label: 'Allow the deletion', description: `${w.go} as the pull request has it. The merge is no longer held for ${w.them}.`, tells: `the guard no longer holds the merge for ${w.these}.` },
+    about: { kind: 'happened', what: opening.name, day: opening.day },
+    facts:
+      listed.paths === undefined
+        ? [opening.fact, `Its offer listed no file by path. It said it removes: ${listed.said.length ? some(listed.said.map(x => quoted(x, QUOTED_TIGHT))) : 'nothing'}.`, rows]
+        : [opening.fact, rows],
+    question: listed.paths === undefined ? `Let it delete ${count}?` : `Let it delete ${count} it never said it would remove?`,
+    answers: [
+      { chose: 'delete', label: `Delete ${w.them}`, does: `the merge is no longer held for ${w.them}`, tells: `the guard no longer holds the merge for ${w.these}.` },
       {
         chose: 'keep-files',
-        label: `Keep the ${w.noun}`,
-        description: `The session restores ${w.them} on the branch before the merge.`,
+        label: putBack(files.length),
+        does: `the session restores ${w.them} before the merge`,
         tells: `restore ${filesSaid(files)} on the branch before merging. The guard holds the merge while the pull request still deletes ${w.them}.`,
       },
     ],
@@ -671,8 +689,20 @@ async function besideAt($: EngineInterface, offer: string): Promise<Beside> {
   return { version: kept.version, asked: read.asked }
 }
 
+// Whether a judgment was given, or the question of a judge step written, before result `r` was
+// recorded. It is then of the result `r` replaced, whose record the store kept beside the offer:
+// the question of a result is owed only once that result is recorded, so neither the question nor
+// an answer to it is older than the result.
+const judgedBefore = (at: string, r: Result): boolean => Date.parse(at) < Date.parse(r.at)
+
+// The judge step the record beside a result names, where it is that result's own.
+const judgeOf = (beside: Beside, r: Result): NonNullable<ResultAsked['judge']> | undefined => {
+  const judge = beside.asked?.judge
+  return judge?.answer !== undefined && judgedBefore(judge.answer.at, r) ? undefined : judge
+}
+
 // What a result's questions open with, read from its offer where the store still holds it.
-const openingOf = (r: Result, stored: StoredTwo | undefined): Opening => {
+const openingOf =(r: Result, stored: StoredTwo | undefined): Opening => {
   const subject = stored !== undefined && 'subject' in stored.offer && words(stored.offer.subject) ? bare(stored.offer.subject) : undefined
   const picked = (stored as { picked?: { at?: unknown } } | undefined)?.picked?.at
   const name = subject !== undefined ? `The bigger version of ${subject}` : `The bigger version for ${r.shown}`
@@ -744,13 +774,13 @@ async function takenBack($: EngineInterface, id: string): Promise<void> {
 async function judgeSettled($: EngineInterface, callId: unknown, r: Result): Promise<{ result: Result; decide?: Owed }> {
   if (r.verdict !== 'unjudged' || r.answer !== undefined || r.question !== undefined) return { result: r }
   const beside = await besideAt($, r.offer)
-  const judge = beside.asked?.judge
+  const judge = judgeOf(beside, r)
   if (beside.asked === undefined || judge === undefined) return { result: r }
   const q = await questionAt($, judge.question)
   let answer = judge.answer
   if (answer === undefined) {
     const a = q?.answer
-    if (a === undefined) return { result: r }
+    if (q === undefined || a === undefined || judgedBefore(q.at, r)) return { result: r }
     // An answer of a question asked whole, before the judge step was its own, settles the result as it did then.
     if (a.chose !== 'met' && a.chose !== 'not-met') return { result: (await changedResult($, r.offer, was => (was.answer !== undefined ? undefined : { ...was, answer: { at: a.at, chose: a.chose } }))) ?? r }
     answer = { at: a.at, session: a.session, chose: a.chose, wording: a.wording ?? 0, ...(a.recommended === 'met' || a.recommended === 'not-met' ? { recommended: a.recommended } : {}) }
@@ -770,7 +800,7 @@ async function judgeSettled($: EngineInterface, callId: unknown, r: Result): Pro
  * Throws where the question cannot be read, worded or kept, and whatever `offer` throws.
  */
 async function openQuestion($: EngineInterface, callId: unknown, r: Result, place: Place, offer: () => Promise<StoredTwo | undefined>): Promise<{ result: Result; owed: Owed }> {
-  const judge = r.verdict === 'unjudged' ? (await besideAt($, r.offer)).asked?.judge : undefined
+  const judge = r.verdict === 'unjudged' ? judgeOf(await besideAt($, r.offer), r) : undefined
   if (r.question !== undefined) {
     const gone = r.question
     const q = await questionAt($, gone)
@@ -784,7 +814,10 @@ async function openQuestion($: EngineInterface, callId: unknown, r: Result, plac
     r = cleared
   } else if (judge !== undefined && judge.answer === undefined) {
     const q = await questionAt($, judge.question)
-    if (q !== undefined) return { result: r, owed: q }
+    if (q !== undefined && !judgedBefore(q.at, r)) return { result: r, owed: q }
+    // A question written before this result asks about the one it replaced. It is never asked of
+    // this one: the record beside the result is written over below, so its answer changes nothing.
+    if (q !== undefined && q.answer === undefined) await step($, `take back question ${q.id}, asked of the result this one replaced`, 'that question still stands, and its answer changes nothing', () => withdrawn($, q.id))
   }
   return oweStep($, callId, r, place, await offer(), judge?.answer?.chose === 'not-met' ? dayOf(Date.parse(judge.answer.at)) : undefined)
 }
@@ -799,15 +832,23 @@ async function resultConverted($: EngineInterface, id: string): Promise<void> {
   const q = await questionAt($, id)
   if (q === undefined || q.parts !== undefined || q.answer !== undefined || q.offer === undefined || q.kind !== 'worded') return
   const r = (await resultAt($, q.offer)).result
-  if (r === undefined || r.answer !== undefined || (r.verdict !== 'short' && r.verdict !== 'unjudged')) return
-  const stored = await offerFor($, r.offer)
-  const opening = openingOf(r, stored)
+  if (r === undefined) return
   // Parts that make no question leave it as it is stored, where it can still be asked and answered.
   const unworded = async (err: unknown): Promise<undefined> => {
     if (!(err instanceof QuestionUnworded)) throw err
     await fault($, `word the question on ${id} from its parts`, 'it is asked as it is stored', err)
     return undefined
   }
+  const removal = r.removal
+  if (removal?.question === id) {
+    // What the picked version lists is read from its offer, so with no offer it stays as it is stored.
+    const listing = removal.answer === undefined ? await offerFor($, r.offer) : undefined
+    if (listing !== undefined) await converted($, id, removalCalled(q.shown, removal.pr), removalParts(openingOf(r, listing), removal.files, listedBy(listing))).catch(unworded)
+    return
+  }
+  if (r.answer !== undefined || (r.verdict !== 'short' && r.verdict !== 'unjudged')) return
+  const stored = await offerFor($, r.offer)
+  const opening = openingOf(r, stored)
   if (r.verdict === 'short') {
     if (r.question === id) await converted($, id, calledOf(r, 'decide'), resultParts(r, 'decide', opening, stored?.offer.asked.what)).catch(unworded)
     return
@@ -833,8 +874,10 @@ async function resultConverted($: EngineInterface, id: string): Promise<void> {
 }
 
 // A result as it stands once what Dan chose on its questions is read: an older question worded
-// from parts, the judge step carried on, and each answer kept on the result.
-async function synced($: EngineInterface, r: Result, callId?: unknown): Promise<Result> {
+// from parts, the judge step carried on, and each answer kept on the result. Where `removalUnread`
+// is given, a deleted file question that does not read is handed to it and the rest is still read,
+// so the question of the result itself is asked whether or not that one reads.
+async function synced($: EngineInterface, r: Result, callId?: unknown, removalUnread?: (err: unknown) => void): Promise<Result> {
   if (r.question !== undefined && r.answer === undefined) {
     await resultConverted($, r.question)
     r = (await resultAt($, r.offer)).result ?? r
@@ -845,7 +888,14 @@ async function synced($: EngineInterface, r: Result, callId?: unknown): Promise<
   const answers = new Map<string, Chosen>()
   for (const id of open) {
     if (id === undefined) continue
-    const q = await questionAt($, id)
+    let q: Owed | undefined
+    try {
+      q = await questionAt($, id)
+    } catch (err) {
+      if (id === mine || removalUnread === undefined) throw err
+      removalUnread(err)
+      continue
+    }
     if (q?.answer === undefined) continue
     // Before his answer is kept on the result, after which this question is read no more.
     if (id === mine) await typedBeside($, r, q)
@@ -1277,8 +1327,7 @@ async function jobsOf($: EngineInterface, mine: readonly Standing[], main: strin
  */
 type Hold = { offer: string; pr: number; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null }
 
-const ASK = 'Ask him now with AskUserQuestion and exactly this input:'
-const SAFE_ASK = 'The session asks you the question, then sends the same merge again.'
+const SAFE_ASK ='The session asks you the question, then sends the same merge again.'
 
 // Whether the picked version lists a deleted file: its path, whole and to the character, is one
 // of the paths listed. A file of the same name elsewhere is another file, and no list is no file.
@@ -1286,16 +1335,35 @@ const listedUnder = (file: string, listed: Listed): boolean => listed.paths !== 
 const sameFiles = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n')
 
 // The files a pull request deletes that the picked version did not list, and Dan did not allow.
-async function removalJudged($: EngineInterface, callId: unknown, job: Standing, at: { branch: string | null; shown: string }, main: string, pull: Pull, r: Result, listed: Listed): Promise<Hold[]> {
-  const unlisted = pull.files
+const unlistedIn = (pull: Pull, r: Result, listed: Listed): string[] =>
+  pull.files
     .filter(f => f.deleted && !listedUnder(f.path, listed) && !(r.allowed ?? []).includes(f.path))
     .map(f => f.path)
     .slice(0, FILES_KEPT)
+
+/**
+ * The hold for the files in `unlisted`, with the question about them kept, converted in place where
+ * it waits in an older format, or owed. Throws where the question cannot be kept, read or worded,
+ * with no question left that the result does not name.
+ */
+async function removalJudged(
+  $: EngineInterface,
+  callId: unknown,
+  job: Standing,
+  at: { branch: string | null; shown: string },
+  main: string,
+  pull: Pull,
+  r: Result,
+  unlisted: readonly string[],
+  listed: Listed,
+  opening: Opening,
+): Promise<Hold[]> {
   const was = r.removal
   const same = was !== undefined && was.pr === pull.number && sameFiles(was.files, unlisted)
   if (was !== undefined && !same) {
-    // What it asked about is no longer what the pull request deletes.
-    if (was.answer === undefined) await withdrawn($, was.question)
+    // What it asked about is no longer what the pull request deletes. A question the store will not
+    // remove is said and left: the result lets go of it either way, so its answer changes nothing.
+    if (was.answer === undefined) await step($, `take back question ${was.question}, about files the pull request no longer deletes`, 'that question still stands, and its answer changes nothing', () => withdrawn($, was.question))
     await changedResult($, r.offer, x => {
       if (x.removal?.question !== was.question) return undefined
       const { removal: _gone, ...rest } = x
@@ -1310,16 +1378,25 @@ async function removalJudged($: EngineInterface, callId: unknown, job: Standing,
     return [
       hold(
         'removal-kept',
-        `Dan chose Keep the ${words.noun}, and the pull request still deletes ${filesSaid(unlisted)}. Restore ${words.them} on the branch.`,
-        `it still deletes ${count} you chose to keep, for ${at.shown}.`,
+        `Dan chose ${putBack(unlisted.length)}, and the pull request still deletes ${filesSaid(unlisted)}. Restore ${words.them} on the branch.`,
+        `it still deletes ${count} you chose to put back, for ${at.shown}.`,
         `The session restores the ${words.noun} on the branch, then sends the same merge again.`,
       ),
     ]
+  const parts = removalParts(opening, unlisted, listed)
+  const called = removalCalled(at.shown, pull.number)
   let q = was !== undefined && same ? await questionAt($, was.question) : undefined
+  if (q !== undefined && q.parts === undefined && q.answer === undefined) q = (await converted($, q.id, called, parts)) ?? (await questionAt($, q.id))
   if (q === undefined || q.answer !== undefined) {
-    const made = await owe($, { id: idOf(callId), subject: job.subject, main, branch: at.branch, lasting: job.lasting, shown: at.shown, offer: job.offer, worded: removalQuestion(at.shown, pull.number, unlisted, listed) })
+    const made = await oweAsked($, { id: idOf(callId), subject: job.subject, main, branch: at.branch, lasting: job.lasting, shown: at.shown, offer: job.offer, called, parts })
     q = made
-    await changedResult($, r.offer, x => ({ ...x, removal: { question: made.id, pr: pull.number, files: unlisted } }))
+    try {
+      const named = await changedResult($, r.offer, x => ({ ...x, removal: { question: made.id, pr: pull.number, files: [...unlisted] } }))
+      if (named === undefined) throw new Error('the result is no longer stored')
+    } catch (err) {
+      await takenBack($, made.id)
+      throw err
+    }
     await logged(
       $,
       DECISIONS,
@@ -1339,7 +1416,7 @@ async function removalJudged($: EngineInterface, callId: unknown, job: Standing,
           `It deletes ${count} the picked version did not list among the files it deletes (${filesSaid(unlisted)}), and Dan has not answered.`,
           `it deletes ${count} the bigger version for ${at.shown} did not list among the files it deletes, and you have not answered.`,
         ]
-  return [hold('removal-unanswered', `${said} ${ASK}\n${callFor(q)}\n`, card, SAFE_ASK)]
+  return [hold('removal-unanswered', `${said} ${askSaid(q)}\n`, card, SAFE_ASK)]
 }
 
 // One job under a bigger pick, judged for the merge of its pull request: every reason to hold it.
@@ -1378,16 +1455,26 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   let r = held.result
   let open: Owed | undefined
   let unasked: unknown
+  // The deleted file question waits on Dan the same way: where his answer to it could not be read,
+  // the files it asks about are still held for.
+  let removalUnread: unknown
+  let answersRead = false
+  const waits = (x: Result) => (x.verdict === 'short' || x.verdict === 'unjudged') && x.answer === undefined
   try {
-    r = await synced($, held.result, callId)
-    if ((r.verdict === 'short' || r.verdict === 'unjudged') && r.answer === undefined) {
+    r = await synced($, held.result, callId, err => {
+      removalUnread = err
+    })
+    answersRead = true
+    if (waits(r)) {
       const found = await openQuestion($, callId, r, { subject: job.subject, main, branch: at.branch, lasting: job.lasting, shown: at.shown }, offerRead)
       r = found.result
       open = found.owed
     }
   } catch (err) {
-    if ((r.verdict !== 'short' && r.verdict !== 'unjudged') || r.answer !== undefined) throw err
-    unasked = err
+    const removalOpen = !answersRead && r.removal !== undefined && r.removal.answer === undefined
+    if (!waits(r) && !removalOpen) throw err
+    if (waits(r)) unasked = err
+    if (removalOpen) removalUnread = err
   }
   const holds: Hold[] = []
   if (r.verdict === 'short' || r.verdict === 'unjudged') {
@@ -1430,7 +1517,35 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
     if (pull.files.some(f => f.deleted)) await fault($, `read the files offer ${job.offer} lists among those it deletes`, `the files pull request ${pull.number} deletes were not checked against it`, offerUnread)
     return holds
   }
-  holds.push(...(await removalJudged($, callId, job, at, main, pull, r, listedBy(stored))))
+  // A deletion Dan has not allowed holds the merge whether or not its question can be kept, read
+  // or worded: what fails there is a hold of its own, never a merge let through.
+  const listed = listedBy(stored)
+  const unlisted = unlistedIn(pull, r, listed)
+  let removalFailed = removalUnread
+  if (removalFailed === undefined) {
+    try {
+      holds.push(...(await removalJudged($, callId, job, at, main, pull, r, unlisted, listed, openingOf(r, stored))))
+    } catch (err) {
+      removalFailed = err
+    }
+  }
+  if (removalFailed === undefined) return holds
+  const words = fileWords(unlisted.length)
+  if (!unlisted.length) {
+    await fault($, `read the question about files the pull request for offer ${job.offer} no longer deletes`, 'that question may still stand, and its answer changes nothing', removalFailed)
+    return holds
+  }
+  const said = await fault($, `keep, read or word the question about ${words.them} for offer ${job.offer}`, 'its merge is held, and the question is worded again at the next merge', removalFailed)
+  await event($, 'merge-hold-unasked', { offer: job.offer, error: clip(readable(removalFailed)) })
+  const count = many(unlisted.length, 'file')
+  holds.push(
+    hold(
+      'question-unread',
+      `It deletes ${count}${listed.paths === undefined ? '' : ' the picked version did not list among the files it deletes'} (${filesSaid(unlisted)}). ${said} Tell Dan so in one line, and send the same merge again once the guard can ask him.`,
+      `it deletes ${count} you have not allowed, for ${at.shown}, and the guard could not keep, read or word the question about ${words.them}.`,
+      'The session tells you what failed, then sends the same merge again.',
+    ),
+  )
   return holds
 }
 
@@ -1635,9 +1750,145 @@ async function sized($: EngineInterface, after: readonly After[]): Promise<void>
 // changed and written back across awaits with no version check.
 let sizing: Promise<void> = Promise.resolve()
 
+// ---- What Dan typed, shown to him ----
+
+/** The days between two showings of what Dan typed at the questions of results. */
+export const TYPED_SHOWN_DAYS = 7
+/**
+ * The format of the record of those showings: when the last one was, and each typed entry Dan has
+ * been shown, named by its offer, its step and its moment. It holds none of his words. A stored
+ * one names the format that wrote it (`v`) and is read by that format's reader and no other.
+ */
+export const TYPED_SHOWN_FORMAT = 1
+/** The key the record of the showings is kept under. */
+export const TYPED_SHOWN_KEY = 'typedShown'
+// The most questions one showing lists. The rest stay unshown and are listed at the next.
+const TYPED_SHOWN_MAX = 6
+const ASKED_PREFIX = resultAskedKey('')
+
+type TypedShown = { v: 1; at: string; shown: string[] }
+type TypedShownReader = (kept: Fields) => { showings: TypedShown } | { unread: string }
+
+const readTypedShown1: TypedShownReader = x => {
+  if (!isTime(x.at)) return { unread: 'it does not say when the last showing was' }
+  if (!Array.isArray(x.shown) || !x.shown.every((s): s is string => typeof s === 'string')) return { unread: 'its list of the entries shown does not read' }
+  return { showings: { v: 1, at: x.at, shown: x.shown } }
+}
+
+const TYPED_SHOWN_READERS: ReadonlyMap<number, TypedShownReader> = new Map([[1, readTypedShown1]])
+
+// The record of the showings, or none yet. Throws where what is kept does not read: his words
+// would then be shown again as if never shown.
+async function showingsAt($: EngineInterface): Promise<{ version: number; showings?: TypedShown }> {
+  const kept = await storeRead($, TYPED_SHOWN_KEY)
+  if (kept.value === undefined || kept.value === null) return { version: kept.version }
+  const x: Fields = isFields(kept.value) ? kept.value : {}
+  const reader = typeof x.v === 'number' ? TYPED_SHOWN_READERS.get(x.v) : undefined
+  const read = reader === undefined ? { unread: `it names no format this version of the guard reads (${[...TYPED_SHOWN_READERS.keys()].join(', ')})` } : reader(x)
+  if ('unread' in read) throw new Error(`the record of what Dan was shown of his typed words does not read: ${read.unread}`)
+  return { version: kept.version, showings: read.showings }
+}
+
+const entryId = (offer: string, t: { step: Step; at: string }) => `${offer}:${t.step}:${t.at}`
+
+// Whether the record beside the result of `offer` holds words Dan typed that he has not been
+// shown. One that does not read holds none that can be shown.
+async function typedUnshown($: EngineInterface, offer: string, shown: ReadonlySet<string>): Promise<boolean> {
+  const read = readResultAsked(offer, (await storeRead($, resultAskedKey(offer))).value)
+  return 'asked' in read && read.asked.typed.some(t => !shown.has(entryId(offer, t)))
+}
+
+const STEP_ASKS: Record<Step, string> = { judge: 'did it meet what it promised?', decide: 'what now?' }
+
+// What a record beside a result names its job by. Every one written here says what happened.
+const jobNamed = (a: About): string => bare(a.kind === 'happened' ? a.what : a.kind === 'picked' ? a.sentence : a.subject)
+
+// How Dan answered one step, in a line. The judge step is said by what it recorded, since its
+// first label differs before and after the job ships; a decide answer is quoted by its label.
+const answeredLine = (step: Step, asked: ResultAsked, r: Result | undefined): string => {
+  const unread = 'How you answered it could not be read.'
+  if (step === 'judge') {
+    const a = asked.judge?.answer
+    return a === undefined ? unread : `You judged it ${a.chose === 'met' ? 'met' : 'partly or not met'} on ${dayOf(Date.parse(a.at))}.`
+  }
+  const a = r?.answer
+  if (r === undefined || a === undefined) return unread
+  const label = [...decideAnswers(r.shipped, undefined), ...decideAnswers(!r.shipped, undefined)].find(c => c.chose === a.chose)?.label
+  return label === undefined ? unread : `You chose "${label}" on ${dayOf(Date.parse(a.at))}.`
+}
+
+type TypedQuestion = { ids: string[]; first: number; lines: string[] }
+
+/**
+ * The guard's reader of what Dan typed at the questions of results. At a session start with him at
+ * the prompt, and no more than once in TYPED_SHOWN_DAYS, each question holding words he has not
+ * been shown is listed with those words, the reply to each and how he answered. His words go from
+ * the store to the session's screen and to no file: the line in the events file holds counts
+ * only. The showing is recorded before it is said, over the version read, so of two sessions
+ * starting together one shows them. Never throws.
+ */
+export async function typedShown($: EngineInterface): Promise<void> {
+  await step($, 'read what Dan typed at result questions', 'his words are not shown at this start', async () => {
+    const offers = (await $.store.keys()).filter(k => k.startsWith(ASKED_PREFIX)).map(k => k.slice(ASKED_PREFIX.length))
+    if (!offers.length) return
+    const who = await absence($)
+    if (who.absent !== null || who.headless !== false) return
+    const now = await $.clock.now()
+    const was = await showingsAt($)
+    if (was.showings !== undefined && now - Date.parse(was.showings.at) < TYPED_SHOWN_DAYS * DAY_MS) return
+    const shown = new Set(was.showings?.shown ?? [])
+    const present = new Set<string>()
+    const unread: string[] = []
+    let why = ''
+    const questions: TypedQuestion[] = []
+    for (const offer of offers) {
+      const read = OFFER_ID.test(offer) ? readResultAsked(offer, (await storeRead($, resultAskedKey(offer))).value) : { unread: 'it is kept under a key no result has' }
+      if ('unread' in read) {
+        unread.push(offer)
+        why ||= read.unread
+        continue
+      }
+      for (const t of read.asked.typed) present.add(entryId(offer, t))
+      let result: Result | undefined
+      for (const which of ['judge', 'decide'] as const) {
+        const fresh = read.asked.typed.filter(t => t.step === which && !shown.has(entryId(offer, t)))
+        if (!fresh.length) continue
+        if (which === 'decide' && result === undefined) {
+          const held = readResult(offer, (await storeRead($, keyOf(offer))).value)
+          result = 'result' in held ? held.result : undefined
+        }
+        questions.push({
+          ids: fresh.map(t => entryId(offer, t)),
+          first: Math.min(...fresh.map(t => Date.parse(t.at))),
+          lines: [`${jobNamed(read.asked.about)}: ${STEP_ASKS[which]}`, ...[...fresh.flatMap(t => typedSaid(t, READER_ROWS)), answeredLine(which, read.asked, result)].map(l => `  ${l}`)],
+        })
+      }
+    }
+    if (unread.length) await fault($, `read what Dan typed at the questions of ${many(unread.length, 'result')}`, 'those words are not shown at this start', new Error(why))
+    if (!questions.length) return
+    // The words that have waited longest first, so newer ones never keep them waiting past the next showing.
+    const listed = [...questions].sort((a, b) => a.first - b.first).slice(0, TYPED_SHOWN_MAX)
+    const later = questions.length - listed.length
+    const next: TypedShown = {
+      v: TYPED_SHOWN_FORMAT,
+      at: iso(now),
+      // An entry no longer kept beside a result is dropped from the list, and one of a record that does not read stays.
+      shown: [...[...shown].filter(id => present.has(id) || unread.some(offer => id.startsWith(`${offer}:`))), ...listed.flatMap(q => q.ids)],
+    }
+    const claimed = await step($, 'keep that it is showing Dan what he typed at result questions', 'his words are not shown at this start', () => storeWrite($, TYPED_SHOWN_KEY, next, was.version))
+    // A write another session got in first is that session's showing.
+    if ('said' in claimed || !claimed.value) return
+    await $.ui.log(
+      `${GUARD_SAID} shows what you typed at ${many(listed.length, 'result question')}, once a week. Your words stay on this Mac.${later > 0 ? ` ${many(later, 'more question')} ${later === 1 ? 'is' : 'are'} shown next time.` : ''}`,
+    )
+    for (const q of listed) for (const line of q.lines) await $.ui.log(line)
+    await event($, 'typed-shown', { questions: listed.length, entries: listed.reduce((n, q) => n + q.ids.length, 0), later })
+  })
+}
+
 // ---- A session start ----
 
-const settled = (r: Result): boolean => (r.verdict === 'met' || ((r.verdict === 'short' || r.verdict === 'unjudged') && r.answer !== undefined)) && (r.removal === undefined || r.removal.answer !== undefined)
+const settled =(r: Result): boolean => (r.verdict === 'met' || ((r.verdict === 'short' || r.verdict === 'unjudged') && r.answer !== undefined)) && (r.removal === undefined || r.removal.answer !== undefined)
 const lastAt = (r: Result): number => Math.max(Date.parse(r.at), Date.parse(r.answer?.at ?? r.at), Date.parse(r.removal?.answer?.at ?? r.at))
 
 /** One claim under a bigger pick, as a pass holds it or as its offer's record keeps it once the subject's pass named another offer. `ended` is there once it merged. */
@@ -1724,6 +1975,15 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
     const named = new Set([...kept.passes.flatMap(p => (p.offer !== undefined ? [p.offer] : [])), ...earlier.flatMap(e => (e.passing ? [e.offer] : []))])
     const here = (await subjectAt($, cwd))?.main ?? null
     const results: Result[] = []
+    // Read once, and only where a result is otherwise due to be removed. A record of the showings
+    // that cannot be read counts as nothing shown, so nothing Dan typed is removed unread; the
+    // reader says that failure at a start with him at the prompt.
+    let shownOnce: ReadonlySet<string> | undefined
+    const shownIds = async (): Promise<ReadonlySet<string>> =>
+      (shownOnce ??= await showingsAt($).then(
+        s => new Set(s.showings?.shown ?? []),
+        () => new Set<string>(),
+      ))
     for (const held of all.results) {
       const read = await step($, `read what Dan chose on the result of offer ${held.offer}`, 'that result is listed as it was', async () => {
         const s = await synced($, held)
@@ -1733,7 +1993,12 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
       })
       const r = 'said' in read ? held : read.value
       // A pass or a record of claimed jobs that cannot be read may name the offer, so nothing is removed while one cannot.
-      if (kept.unread === 0 && claimed.unread === 0 && settled(r) && now - lastAt(r) > KEEP_DAYS * DAY_MS && !named.has(r.offer)) {
+      const due = kept.unread === 0 && claimed.unread === 0 && settled(r) && now - lastAt(r) > KEEP_DAYS * DAY_MS && !named.has(r.offer)
+      // Nor is a result whose record beside it holds words Dan typed and has not been shown: the
+      // record goes with the result, and the reader shows them no more than once a week. A record
+      // that cannot be asked about keeps its result too.
+      const waits = due ? await step($, `read what Dan typed at the questions of the result of offer ${r.offer}`, 'that result is kept at this start', async () => typedUnshown($, r.offer, await shownIds())) : undefined
+      if (due && waits !== undefined && 'value' in waits && !waits.value) {
         const at = await resultAt($, r.offer)
         if (at.result !== undefined && (await storeRemove($, keyOf(r.offer), at.version))) {
           await event($, 'result-removed', { offer: r.offer, verdict: r.verdict, keepDays: KEEP_DAYS })
