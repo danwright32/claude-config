@@ -723,6 +723,43 @@ runbash "GIT_WORK_TREE=$FIX/dev /usr/bin/git checkout -- payload/LESSONS.md" "$F
 refused "#3947 control: and a setting before it is read"
 runbash "GIT_WORK_TREE=$FIX/elsewhere/git git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
 allowed "#3947 control: a setting ending in /git that names a folder at no risk is allowed"
+# Which words are settings is asked of lib/shell-words.py (command_settings). With that file
+# missing, every word before the subcommand is read for the settings among them, so a setting is
+# still read, one whose folder is called git included.
+mkdir -p "$FIX/noreader3947"
+cp "$HOOK" "$FIX/noreader3947/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/noreader3947/lib"
+rm -f "$FIX/noreader3947/lib/shell-words.py"
+HOOK_SAVED="$HOOK"; HOOK="$FIX/noreader3947/payload-write-gate.sh"
+runbash "GIT_WORK_TREE=$FIX/w3947/git git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 with no shared reader, a setting whose folder is called git is still read"
+says "#3947 and the refusal names the file's place in that checkout" "$FIX/w3947/git/payload"
+runbash "env GIT_WORK_TREE=$FIX/w3947/git /usr/bin/git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 and so is one behind env, before a program named by its path"
+runbash "GIT_WORK_TREE=$FIX/elsewhere/git git checkout -- payload" "$FIX/elsewhere"
+allowed "#3947 control: with no shared reader, a setting that names a folder at no risk is allowed"
+HOOK="$HOOK_SAVED"
+# With the reader there and its reading of the settings failing, the same words are read. A reading
+# that fails outright is refused only for a command holding payload/ (refuse_unread), which a
+# checkout of the bare word payload does not, so left to fail it let this write through.
+mkdir -p "$FIX/brokensettings3947"
+cp "$HOOK" "$FIX/brokensettings3947/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/brokensettings3947/lib"
+python3 - "$FIX/brokensettings3947/lib/shell-words.py" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+s = s.replace('def command_settings(words):\n', 'def command_settings(words):\n    raise RuntimeError("broken for the test")\n', 1)
+open(p, "w").write(s)
+PY
+grep -q 'broken for the test' "$FIX/brokensettings3947/lib/shell-words.py" && check "#3947 the reader whose reading of the settings fails is in place" ok || check "#3947 the reader whose reading of the settings fails is in place" "the replace matched nothing"
+HOOK="$FIX/brokensettings3947/payload-write-gate.sh"
+runbash "GIT_WORK_TREE=$FIX/w3947/git git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 with the reading of the settings failing, a setting whose folder is called git is still read"
+says "#3947 and the refusal names the file's place in that checkout" "$FIX/w3947/git/payload"
+runbash "GIT_WORK_TREE=$FIX/elsewhere/git git checkout -- payload" "$FIX/elsewhere"
+allowed "#3947 control: with that reading failing, a setting that names a folder at no risk is allowed"
+HOOK="$HOOK_SAVED"
 # A git folder named alone writes in the folder the command runs in, unless the git folder's own
 # core.worktree names a work tree. Only git reads that in full, so git is asked.
 git init -q "$FIX/gd3947" 2>/dev/null

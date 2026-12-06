@@ -1050,7 +1050,11 @@ Not read by this change: a work tree named with `-c core.worktree=`, and `GIT_DI
 `GIT_WORK_TREE` exported earlier in the command or already set in the session; and with
 `lib/shell-words.py` missing the options before the subcommand are not read at all, `-C` included,
 as before. The folders are read in the write gate alone, never in the shared reader, so the other
-gates that read a git command still take `-C` only.
+gates that read a git command still take `-C` only. Which words are settings the command gives git
+is asked of the shared reader all the same (`command_settings`), the reading that finds the program
+for every gate: looking for a word named git itself, the gate took a setting whose folder is called
+git (`GIT_WORK_TREE=/home/me/git`) for the program. With the reader missing, or that reading
+failing, every word before the subcommand is read for the settings among them.
 
 What counts toward the limit of 8 script files is a file the gate goes on to open, once for each
 directory it is run in (#3775). The gate opens a python, perl, ruby, node, php, deno or bun script,

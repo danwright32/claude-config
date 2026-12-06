@@ -536,14 +536,32 @@ try:
     _sw = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_sw)
     git_command, GIT_VALUED = _sw.git_command, _sw.GIT_VALUED
+    read_settings = _sw.command_settings
 except Exception:
     GIT_VALUED = {"-C"}
+    read_settings = None
     def git_command(words):
         names = [w.lstrip("({").split("/")[-1] for w in words]
         for k, w in enumerate(words):
             if "git" in names and w in GIT_WRITERS:  # gh-reader: the crude reading, when there is no other
                 return (w, [], words[k + 1:])
         return None
+
+def command_settings(words):
+    """The settings a command gives git, for the folders they name, asked of the reading that finds
+    git (lib/shell-words.py command_settings), so a setting is never taken for the program. With
+    that reading missing or failing, every word before the first subcommand that writes is given
+    for the settings among them: more words than the settings there are, never fewer. A reading
+    left to fail here would be refused only for a command holding payload/ (refuse_unread), so a
+    checkout of the bare word payload in a folder a setting names would go through."""
+    if read_settings:
+        try:
+            return read_settings(words)
+        except Exception:
+            pass
+    cut = next((k for k, w in enumerate(words) if w in GIT_WRITERS), len(words))
+    return list(words[:cut])
+
 cwd = os.environ.get("GATE_CWD") or os.getcwd()
 targets = []
 
@@ -908,8 +926,9 @@ def asked_tree(gitdir, base):
 def named_tree(front, before, base):
     """The work tree a git command names, read from base, the folder git runs in: (tree, None),
     (None, None) when it names none, or (None, (how it was named, why it could not be read, what
-    to do instead)). front is the options git itself takes before the subcommand, before the words
-    written before git. An option on the command is the one git takes over a setting written before it."""
+    to do instead)). front is the options git itself takes before the subcommand, before the
+    settings the command gives git (command_settings), or words holding them. An option on the
+    command is the one git takes over a setting written before it."""
     tree = gitdir = None
     for w in before:
         name, eq, value = w.lstrip("({").partition("=")
@@ -960,8 +979,8 @@ def within(folder, tree):
 def git_writes(found, base, before=()):
     """Each path a git command rewrites, with the directory it resolves in. found is what
     git_command read: the subcommand, the options before it and the words after it. before is
-    the words written before git on the command, for the folders they name. A command whose folder
-    cannot be read adds one entry behind UNREAD_FOLDER (above)."""
+    the settings the command gives git (command_settings), for the folders they name. A command
+    whose folder cannot be read adds one entry behind UNREAD_FOLDER (above)."""
     gbase, (sub, front, rest) = base, found
     # Past the options git itself takes to the subcommand: -C names the directory the paths
     # resolve against, and the others that take a value are not the subcommand.
@@ -1770,13 +1789,10 @@ for at, seg in in_turn():
     head, args = past_launchers(words[k:])
     found = git_command(words[k:])
     if found:
-        # The program is the first word named git that is no NAME=value setting: a setting whose
-        # folder is itself called git (GIT_WORK_TREE=/x/git) ends in the same letters. Where no
-        # word is found to be the program, every word is handed on, and only a setting is read.
-        named = [w.lstrip("({").strip("\"\x27") for w in words]
-        at = next((n for n, w in enumerate(named)
-                   if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w) and w.rsplit("/", 1)[-1] == "git"), len(words))
-        for w, gbase in git_writes(found, base, words[:at]):
+        # Which words are settings the command gives git is asked of the reading that found git
+        # (command_settings): a setting whose folder is itself called git (GIT_WORK_TREE=/x/git)
+        # ends in the name of the program, so the program is never looked for among the words here.
+        for w, gbase in git_writes(found, base, command_settings(words)):
             if w.startswith(UNREAD_FOLDER):
                 what, about, way = w[1:].split("\t")
                 for b in (base, gbase):
