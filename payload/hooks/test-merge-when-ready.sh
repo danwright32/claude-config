@@ -1376,8 +1376,8 @@ ANN_WORDING=$'@here\n**Handing a call back**\n\nYou can now hand a call back to 
 ANN_BODY=$'prose\n\n## Changelog\nAgents can now hand a call back to the queue.\n\n## Announcement\n'"$ANN_WORDING"$'\n\n## Testing\nran it'
 ANN_RECORD="$WORKDIR/announce-record"
 ann_fresh() { fresh "$OLD" 0 "$GREEN"; printf '%s' '[{"name":"changelog/announce"}]' > "$ST/labels"; printf '%s' "$ANN_BODY" > "$ST/body"; }
-# The gate gives the readability check (lib/picker-check.mjs, run under node) 3 seconds, which a
-# loaded runner's node start can use up (#4400). These rows are about the route through the helper,
+# The gate gives the readability check (lib/picker-check.mjs, run under node) a short time limit,
+# which a loaded runner's node start can use up (#4400). These rows are about the route through the helper,
 # not about that check, so a node in front of the real one answers it at once, as ANN_PICKER_CHECK
 # says: readable, the one picker read as written; none, an answer with no verdict in it, a check
 # that cannot answer. Every other node call goes to the real node. The check itself, a late one
