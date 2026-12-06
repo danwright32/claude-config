@@ -3900,7 +3900,14 @@ def headed_string(text):
     return found[0], found[1]
 
 
-def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
+def _behind_builtin(rest):
+    """Whether a command, past its assignments, begins with the word `builtin`, or with a word
+    that cannot be read."""
+    name = first_word(rest)[0]
+    return name is None or name.split("/")[-1] == "builtin"
+
+
+def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
     """(records, crude) for a command line: each record (dir, text, wrap, rest, assigns, field, depth), a
     wrapper's commands right after it (claude-config#1478). wrap is "" for a command that is no
     wrapper, the wrapper's name (`bash -c`, `eval`, ...) for one whose string was read, and that name
@@ -3915,7 +3922,11 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
     unheld, a list, is given (the command, past its assignments; whether the text is in a file the
     line writes before it) each time s hands a shell or a script file a text that is in no record:
     one made as the line runs, one deeper than the reading follows, or one only the crude cut can
-    read. A quote that never closes in s itself adds none (handed_unread())."""
+    read. A quote that never closes in s itself adds none (handed_unread()). feed=False leaves
+    out the commands of every text s hands a shell or a script file some other way than as a
+    string, and what that says of crude, for a caller that reads those texts its own way.
+    feed="builtin" leaves out all but the texts handed to a command whose first word is `builtin`,
+    for a caller whose own reading does not look behind that word."""
     # Where each command is and which heredoc bodies the reading skipped, asked for only of a text
     # that opens a heredoc, for the body a shell reads its commands from (claude-config#4497).
     parts, spans, bodies = ([], [], []) if "<<" in s else (None, None, None)
@@ -3943,7 +3954,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
                 # (glued_script), with the commands of a string it hands a shell read after it.
                 inner = []
                 if found is not None and depth < MAX_DEPTH:
-                    inner = _records(found[1], d, depth + 1, scripts, fields)[0]
+                    inner = _records(found[1], d, depth + 1, scripts, fields, feed=feed)[0]
                 out.append((d, t, "direct\x1d" + kept, rest, assigns, field, depth))
                 out.extend(inner)
                 continue
@@ -3961,7 +3972,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
             # wrapped() gives its other callers is not the record's.
             why = "" if depth < MAX_DEPTH else WHY_DEEP
             for start in () if why else starts:
-                inner.extend(_records(start, d, depth + 1, scripts, fields)[0])
+                inner.extend(_records(start, d, depth + 1, scripts, fields, feed=feed)[0])
             for _, _, _, rest2, _, _, _ in inner:
                 head, _ = first_word(rest2)
                 if head and head[0] in "$`":
@@ -3975,10 +3986,11 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
                 scripts.append(found_script)
                 at = len(scripts) - 1
                 # Its commands, never its reason: the script's record keeps WHY_FILE below.
-                inner, _ = _records(found_script[1], d, depth + 1, scripts, fields)
+                inner, _ = _records(found_script[1], d, depth + 1, scripts, fields, feed=feed)
                 if not inner:
                     del scripts[at]
-        if string is None and cut_whole and (wrapper in SHELLS or wrapper in ("source", "direct")):
+        if string is None and cut_whole and (wrapper in SHELLS or wrapper in ("source", "direct")) \
+                and (feed is True or (feed == "builtin" and _behind_builtin(rest))):
             # Its commands, never its reason: the record keeps the reason it has below. A text
             # only the crude cut can read is in no record's text, so the reading says so itself,
             # and says the same of a text deeper than it follows, which no record holds either,
@@ -3993,7 +4005,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
                 if depth >= MAX_DEPTH:
                     left_out = True
                     break
-                handed, handed_crude = _records(script, d, depth + 1, scripts, fields, unheld)
+                handed, handed_crude = _records(script, d, depth + 1, scripts, fields, unheld, feed)
                 inner.extend(handed)
                 left_out = left_out or handed_crude
             left_out = left_out or fed.doubt
@@ -4004,7 +4016,7 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
             if depth >= MAX_DEPTH:
                 why = why or WHY_DEEP
             else:
-                inner, inner_crude = _records(string, d, depth + 1, scripts, fields, unheld)
+                inner, inner_crude = _records(string, d, depth + 1, scripts, fields, unheld, feed)
                 if inner_crude:
                     why = why or WHY_QUOTE
                 for _, t2, _, rest2, _, _, _ in inner:
@@ -4020,16 +4032,21 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None):
     return out, crude
 
 
-def every_command(s, cwd="", scripts=None):
+def every_command(s, cwd="", scripts=None, feed=True):
     """Every command s runs, as (dir, text, wrapper, why, depth): the commands reading (commands(), or the
     crude cut when it cannot be trusted) with the commands each wrapper runs right after it (wrapped,
     claude-config#1478). wrapper is "" for a command that is none; why is "" unless the wrapper's
     string cannot be read, and then says why; depth is how many wrappers the command is inside.
     scripts, a list, reads each script file a command runs too, its commands right after the script's
     record one wrapper deeper, and is given (path, text) for each file read (claude-config#2301); a
-    relative script name is resolved only against an absolute cwd, so pass the session's directory."""
+    relative script name is resolved only against an absolute cwd, so pass the session's directory.
+    The commands of a text s hands a shell some other way than as a string (a pipe, a heredoc, a
+    file s writes and then runs) follow that shell's record too (claude-config#4507). feed=False
+    leaves those out, for a caller that reads what a shell is handed its own way and would judge
+    a script's lines as commands typed on the line; feed="builtin" leaves out all but those of a
+    command whose first word is `builtin`, for such a caller that does not look behind that word."""
     out = []
-    for d, t, wrap, _, _, _, depth in _records(s, cwd, 0, scripts, fields=False)[0]:
+    for d, t, wrap, _, _, _, depth in _records(s, cwd, 0, scripts, fields=False, feed=feed)[0]:
         wrapper, _, why = wrap.partition("\x1d")
         out.append((d, t, wrapper, why, depth))
     return out

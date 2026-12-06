@@ -6132,7 +6132,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             # it (headed_filled in lib/sh-walk-shapes.py, claude-config#3252), while the reader's
             # commands for that string, which that reading stands in for, are passed over.
             headed = None
-            for d, text, wrapper, why, wdepth in self.sw.every_command(s, cwd):
+            # What a shell is handed on its input, or in a file s writes, is read by this walk (fed,
+            # note_writes, script), with the rules of a script and not of a typed command. The walk
+            # does not look behind `builtin`, so the reader gives what such a command is handed.
+            for d, text, wrapper, why, wdepth in self.sw.every_command(s, cwd, feed="builtin"):
                 if headed is not None:
                     if wdepth > headed:
                         continue
@@ -7761,7 +7764,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             names |= found
         handed = re.compile(given)
         try:
-            records = self.sw.every_command(body, d)
+            records = self.sw.every_command(body, d, feed="builtin")
         except self.sw.Unreadable:  # as in script_body: any other error is a fault (#2573, #2593)
             return "could not be read as commands to see what it does with its arguments"
         flow = self.sh_flow(body, d, records)

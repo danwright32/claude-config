@@ -396,6 +396,15 @@ for runs in "cat ok.sh ok > made-4507.sh; bash made-4507.sh" "sed -n '1,3p' ok.s
   run_29 "$runs"
   allowed "#4507 a call that hands no shell behind builtin an unread text passes as before: $runs"
 done
+# What a shell with no builtin in front is handed is read by the walk as a script, never a second
+# time as commands typed on the line, where a script's `python3 -i x.py` would be taken to read
+# the pipe that feeds the shell.
+for runs in "echo 'python3 -i x.py' | bash" "$(printf "bash <<'EOF'\npython3 -i x.py\nEOF")" \
+  "$(printf "cat > made-4507b.sh <<'EOF'\npython3 -i x.py\nEOF\nbash made-4507b.sh")" \
+  "$(printf "cat > made-4507b.sh <<'EOF'\necho ok | sh\nEOF\nbash made-4507b.sh")"; do
+  run_29 "$runs"
+  allowed "#4507 a script a shell is handed is read once, as a script: $runs"
+done
 
 echo
 

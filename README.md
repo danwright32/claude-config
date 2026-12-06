@@ -4907,10 +4907,14 @@ they did, and since #4507 every command that runs, sources or feeds a shell a fi
 command wrote with such a text, which they used to read as the file on disk before the command
 ran (`handed_unread()` in the reader gives each command that hands a shell such a text, and says
 which read a file the line wrote). The Slack drafts gate judges what each shell is handed by its
-own walk, which reads more than the reader does (a file `cat` copies, a script on disk) and
-refuses a shell fed a text it cannot read. That walk sees no shell behind `builtin`, so there the
-gate asks the reader and refuses, and it judges a command behind `builtin` a second time with no
-wrapper named, as it did before the reader named one.
+own walk, which reads more than the reader does (a file `cat` copies, a script on disk), reads it
+with the rules of a script, and refuses a shell fed a text it cannot read. So it asks the reader
+for the reading without those texts (`every_command(..., feed="builtin")`). Given them, it judged
+a script's lines a second time as commands typed on the line, and refused 9 of the 39 real
+commands below, all of which it passes on main. That walk sees no shell behind `builtin`, so
+there, and only there, the gate takes the reader's records of what the shell is handed, refuses
+where the reader cannot read the text, and judges a command behind `builtin` a second time with
+no wrapper named, as it did before the reader named one.
 `temp-worktree-gate.sh` already judged it by its words, and since #4507 so do `no-verify-gate.sh`
 and `amend-force-push-gate.sh` (`lib/agent-overrides.py` exits 3 where it found nothing in such a
 reading), `db-write-ask.sh` (asks, and `read-only-query-allow.sh` approves none),
@@ -4918,8 +4922,9 @@ reading), `db-write-ask.sh` (asks, and `read-only-query-allow.sh` approves none)
 `stacked-branch-delete-gate.sh`. Over the 70,059 distinct Bash commands sessions ran in the week
 before, 20 are read that way (4 before the change), and no command lost a record. None of the 20
 names a skip, a rewrite, a database client or a branch delete; 6 name a payload path (1 before).
-The 13 commands found that week that hand a shell such a text get the answer from the Slack drafts
-gate that they got before.
+The 39 commands of that week whose reading the change touches (13 hand a shell such a text, 23
+gained a record, 16 are newly read that way, some in more than one group) get the answer from the
+Slack drafts gate that they got before.
 
 What keeps it true is a generator, `lib/shell-feed-shapes.py`. It combines 32 ways of feeding a
 shell, the shells `bash`, `sh`, `zsh` and `dash` behind nothing, `command`, `exec`, `env` and

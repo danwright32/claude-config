@@ -108,6 +108,29 @@ says "a quote that never closes is crude, with nothing handed unread" 'git statu
 says "words the line states, piped to a shell, are neither" "echo 'git status' | bash" "0"
 says "a filter whose output no shell runs is neither" "echo 'git status' | sed -e 's/a/b/'" "0"
 
+echo "a caller that reads what a shell is handed its own way can ask for the reading without it"
+feeds() {   # feeds <label> <command> <feed, as python writes it> <wanted: every_command()'s commands, a | between>
+  local got
+  got="$(printf '%s' "$2" | python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1])
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+feed = {"True": True, "False": False}.get(sys.argv[2], sys.argv[2])
+print(" | ".join(t.strip() for _, t, _, _, _ in sw.every_command(sys.stdin.read(), feed=feed)))
+' "$DIR/lib/shell-words.py" "$3" 2>&1)"
+  if [ "$got" = "$4" ]; then check "$1" ok; else check "$1" "got $got, wanted $4"; fi
+}
+feeds "asked for nothing, the piped words follow the shell" "echo 'git status' | bash" True "echo 'git status' | bash | git status"
+feeds "feed=False leaves the piped words out" "echo 'git status' | bash" False "echo 'git status' | bash"
+feeds "feed=False leaves out a file the line writes and runs" "echo 'git status' > f.sh; bash f.sh" False "echo 'git status' > f.sh | bash f.sh"
+feeds "feed=False still reads a string" "bash -c 'git status'" False "bash -c 'git status' | git status"
+feeds "feed=builtin leaves the piped words out of a shell with no builtin in front" "echo 'git status' | bash" builtin "echo 'git status' | bash"
+feeds "feed=builtin gives the words piped to a shell behind builtin" "echo 'git status' | builtin command bash" builtin "echo 'git status' | builtin command bash | git status"
+feeds "feed=builtin gives a process substitution a shell behind builtin reads" "A=1 builtin command sh < <(echo 'git status')" builtin "echo 'git status' | A=1 builtin command sh < <(echo 'git status') | git status"
+feeds "feed=builtin gives a file the line writes and then sources behind builtin" "echo 'git status' > f.sh; builtin source f.sh" builtin "echo 'git status' > f.sh | builtin source f.sh | git status"
+feeds "feed=builtin inside a string reads the same way" "bash -c \"echo 'git status' | builtin command bash; echo 'git log' | sh\"" builtin "bash -c \"echo 'git status' | builtin command bash; echo 'git log' | sh\" | echo 'git status' | builtin command bash | git status | echo 'git log' | sh"
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
