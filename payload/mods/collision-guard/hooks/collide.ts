@@ -38,9 +38,12 @@ export const watchedGit = (g: { sub: string | undefined; args: string[] }): stri
   }
 }
 
-// Other open sessions, never this one: a subagent of this session works as this session.
-export const othersEditing = <R extends Rec>(open: R[], selfId: string | null, path: string): R[] =>
-  open.filter(r => r.sessionId !== selfId && r.edits.includes(path))
+// Other open sessions, never this one: a subagent of this session works as this session. `mine` is
+// every id this session goes by; with none given, every open record counts as another's, this
+// session's own included, so a caller that could not learn an id must not name what comes back as
+// another session (#4383).
+export const othersEditing = <R extends Rec>(open: R[], mine: readonly string[], path: string): R[] =>
+  open.filter(r => !mine.includes(r.sessionId) && r.edits.includes(path))
 
 // Whether a path is the folder itself or anything under it.
 export const insideRoot = (path: string, root: string): boolean => root === '/' || path === root || path.startsWith(root + '/')
@@ -55,10 +58,10 @@ export const isScratch = (path: string, tmpdir: string | undefined): boolean => 
 
 // The files other open sessions edited inside a folder an rm -r takes away (#674), each once, in
 // the order first found, so each can be judged by othersEditing like a single write.
-export const editedUnder = <R extends Rec>(open: R[], selfId: string | null, folder: string): string[] => {
+export const editedUnder = <R extends Rec>(open: R[], mine: readonly string[], folder: string): string[] => {
   const out: string[] = []
   for (const r of open) {
-    if (r.sessionId === selfId) continue
+    if (mine.includes(r.sessionId)) continue
     for (const p of r.edits) if (insideRoot(p, folder) && !out.includes(p)) out.push(p)
   }
   return out
@@ -66,10 +69,10 @@ export const editedUnder = <R extends Rec>(open: R[], selfId: string | null, fol
 
 // A session whose repository could not be read when it started is matched by its folder, so a
 // failed lookup there cannot hide it from a branch switch here (the empty answer is not "elsewhere").
-export const othersInRepo = <R extends Rec>(open: R[], selfId: string | null, root: string | null): R[] =>
+export const othersInRepo = <R extends Rec>(open: R[], mine: readonly string[], root: string | null): R[] =>
   root === null
     ? []
-    : open.filter(r => r.sessionId !== selfId && (r.repoRoot === root || (r.repoRoot === null && (r.cwd === root || r.cwd.startsWith(root + '/')))))
+    : open.filter(r => !mine.includes(r.sessionId) && (r.repoRoot === root || (r.repoRoot === null && (r.cwd === root || r.cwd.startsWith(root + '/')))))
 
 // #3398: a folder a git command names (-C, --git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE) as git is
 // handed it once the shell has read the word: the home folder written out for a leading ~ or $HOME,

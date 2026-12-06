@@ -219,6 +219,53 @@ export const etWhen = (ms: number): string => {
 /** Where everything sleep keeps lives, this Mac only (never synced). */
 export const sleepDir = (home: string) => `${home.replace(/\/+$/, '')}/.claude/state/sleep`
 
+// ---- One session out of the night (#4437) ----
+// /wake-here, typed in a session, takes only that session out of sleep mode: the record stays where
+// it is, so every other session sleeps on and the night ends as it always did. What marks the
+// session is one small file named by the night and the session, so a mark stops counting the moment
+// the night ends and nothing has to clear it. Every reader that answers for one session asks
+// readingFor: the mod's own decisions, the noun other mods call, and, by the same cases
+// (tests/sleep-fixtures.ts, AWAKE_FIXTURES), the shell's sleep_state --session.
+
+/**
+ * What one session reads: the Mac's reading, but `awake-here` where the Mac is asleep and this
+ * session left the night. It carries the record, since the night goes on around it.
+ */
+export type SessionReading = SleepReading | { state: 'awake-here'; record: SleepRecord }
+
+// A name as it is spelled on disk. By code point, so a character outside the basic plane is one
+// underscore here as it is in the shell reader's python.
+const onDisk = (name: string) => name.replace(/[^\w.-]/gu, '_')
+
+/** The mark of a session that left a night: one file per night and session, beside the record. */
+export const awakeFileOf = (home: string, generation: string, session: string) => `${sleepDir(home)}/awake/${onDisk(generation)}/${onDisk(session)}.json`
+
+/**
+ * The Mac's reading as one session reads it. `session` and `exists` are the caller's own calls,
+ * since the noun reads through an engine handle no helper may be handed. Only an asleep Mac is
+ * looked at further, and a record naming no night can be left by nobody. A session that cannot say
+ * who it is, or a look for the mark that fails, leaves it asleep: quiet is what holds when nothing
+ * says otherwise, and the session can be asked again.
+ */
+export const readingFor = async (
+  reading: SleepReading,
+  at: { home: string; session: () => Promise<string>; exists: (path: string) => Promise<boolean> },
+): Promise<SessionReading> => {
+  if (reading.state !== 'asleep') return reading
+  const night = reading.record.generation
+  if (typeof night !== 'string' || !night) return reading
+  try {
+    const session = await at.session()
+    if (typeof session !== 'string' || !session) return reading
+    return (await at.exists(awakeFileOf(at.home, night, session))) ? { state: 'awake-here', record: reading.record } : reading
+  } catch {
+    return reading
+  }
+}
+
+/** The Mac's own reading beneath a session's: the night a session left is still the Mac's night. */
+export const macReading = (reading: SessionReading): SleepReading => (reading.state === 'awake-here' ? { state: 'asleep', record: reading.record } : reading)
+
 /**
  * The name a record takes in the ended folder when it is moved aside at the end of a sleep, by a wake
  * or by its noon end: when it moved, how, and the session that moved it. The one spelling.

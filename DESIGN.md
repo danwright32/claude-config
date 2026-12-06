@@ -1921,6 +1921,41 @@ unchanged (a body piped in is copied to a temporary file, judged, and handed on)
 refuses. Both modes take the guard off PATH at import, or the gate's own gh reads would start the
 gate again.
 
+The merge gates asked from the guard (#4485). A merge a program runs (make, a Python subprocess, a
+package script, a Monitor's shell) was handed to no merge gate, for the reason above: the gates are
+hooks on the Bash command. Reading each kind of file for a merge does not end (#4360 lists the
+programs), so the question is asked where the gh call passes. The guard writes the call as the
+command a session would have typed and hands it to each merge gate as a hook payload, the way
+`merge-when-ready.sh` already asks them, so every rule keeps its one implementation and the guard
+decides nothing itself. The choices inside that follow. The gates read the lessons review's read
+key and git's folders from a command's words, and a program's gh has those only in its
+environment, so the guard writes each one the environment holds in front of gh. An override word
+(`ALLOW_*`, `SKIP_*`) is the exception: the guard writes none and takes each out of the environment
+a gate runs in, so a program that exports one gets a merge judged without it. The first build
+carried them, so that a typed `ALLOW_RED_MERGE=1 gh pr merge` would not pass its hooks and then be
+refused by the guard; that was given up on purpose, because the guard cannot tell a word a session
+typed from one a program exported, and carrying both let any program override every gate. The cost
+is that a typed override no longer clears a merge that goes through the gh on PATH, and nothing
+built here gives it back: that would take a record a hook leaves for the guard when it reads an
+override on a typed command, which is a decision of its own. The gates run a second time for a
+typed
+merge and for the helper's own, because nothing a hook could leave behind to say "already judged"
+is worth more than a file any program can write. And the reader, which costs about half a second
+under load, is loaded only for a call both filters send on: the first filter every gate asks, then
+whether `merge` or `api` is an argument of its own, since gh takes a command's name only as a whole
+argument. A gate that ran out of its own time decided nothing, so the guard asks it again (4 asks
+in all, 30 seconds apart, both settings), as the helper does (#2558): asked once, under a heavy
+load the helper's merge would be refused by the guard on a gate the helper had just been allowed
+by. The helper keeps its own loop and its own named gates. Each gate has its own place in the
+helper's run and its own stop sentence, and the helper may not source what loads the reader
+(#3772), so the two share the gate files and the listing its suite holds it to, and not the asking
+code. What no guard on PATH can see (gh by its full path, curl to the merge
+API inside a program, a session elsewhere) is GitHub's to refuse, through a ruleset on main
+requiring the `suite` check (`tools/main-requires-ci.sh`). That rule also refuses a commit pushed
+straight to main, which is how `claude-sync` publishes (46 of the 348 commits on main in the two
+weeks to 2026-12-05), so who is on its bypass list decides what it stops, and applying it is
+Dan's decision.
+
 A session that started before the guard was installed has no guard in front, and the command hook
 cannot see its scripts' writes. Two ways were weighed: refuse every script that might make one, or
 keep that session's checks exactly as they were and tell it. Refusing would stop
@@ -3783,6 +3818,42 @@ owed and not notified, a busy Mac deferring, the watcher leaving it, a held clai
 dead one taken over, a second stopped run notifying once and then never running again, a rerun
 passing and one failing, and a record past the bound given up on.
 
+## The receive's suite keeps what each suite said, and its deadline starts at the slot (#4432)
+
+On the personal MacBook the receive's suite was stopped at its 1800 second limit on every run from
+2026-11-09 to 2026-12-04, with one pass near 2026-11-21, and the record it left held 50 lines of the
+runner's own source. Measured from 123 saved full runs on that Mac: the 288 installed suites sum to
+4,037 to 9,234 seconds a run, and wall is about that sum over its four lanes (the 2026-11-22 run
+predicted 2,262 seconds and took 2,317), so the suite outruns 1800 seconds on its own, and the wait
+for the full suite slot, up to 900 seconds, was counted inside the same 1800. The choices:
+
+- **The runner keeps each suite's result as the suite ends, in a folder the pull names**
+  (`HOOK_TESTS_RESULTS`, `.hook-tests-suites/` in the clone). Considered: claude-sync parsing the
+  runner's progress lines, and the runner writing a summary on TERM. The progress lines give a
+  cumulative time and an exit status, never a suite's own seconds or output, and a TERM handler
+  does not run for a lane killed outright. The suite's own wrapper already writes its output,
+  seconds and exit status into the work folder, so it copies them out the same way, exit status
+  last, which is what marks a result finished. The folder is emptied only once the slot is held,
+  so a run queued behind another never empties the results of the run ahead, and the variable is
+  taken out of the environment at once, so a suite starting a runner over a fixture cannot write
+  there.
+- **`.hook-tests` lists every suite from those results, before any of the runner's output.** The
+  per suite lines come from files, so nothing the runner prints can push one out. A stopped run's
+  tail keeps only the runner's own lines: bash quotes a killed lane's whole source in its notice,
+  and that was the source in the record.
+- **The deadline starts when the runner holds the slot, which it says by writing a file the pull
+  names** (`HOOK_TESTS_BEGUN_FILE`). Considered: reading the runner's "took this Mac's full suite
+  slot" line, and a longer deadline. The line is printed only after a wait and is a sentence, a
+  file is a fact; a longer deadline still spends the wait out of the suite's time. The slot wait
+  keeps its own bound (half the deadline, the runner refuses there), and until the file appears
+  the deadline counts from the start, so a runner that never writes it is bounded as before. The
+  cost: one pull may hold the slot for the wait and the whole deadline. It holds no lock: the
+  verdict runs after `report_when_lock_released`.
+
+The lever not pulled here (L308): running fewer suites, or more lanes. Either would let a receive
+finish inside its deadline without verifying everything or by competing
+harder with whatever else is running; phase 2 of #4432 makes a stopped receive resume instead.
+
 ## The watcher receives on a timer, and unverified config reaches the session (#3396)
 
 On 2026-11-21 on the personal MacBook two merges with green checks (#3381 at 7:54 AM ET, #3382 at
@@ -4438,3 +4509,37 @@ the old marker forward, so renaming a Mac still loses its history, it just stops
 A run killed by the deadline cannot release its lock, and nothing tries to on its behalf. The next
 run finds a process that is gone and takes over saying so, which is the same path a crash needs and
 is therefore the path worth having work.
+
+## A receive runs the suites what landed touches, and every suite runs each night (#4432)
+
+Phase 1 of #4432 made a stopped receive say what each suite said. It still could not finish: on the
+personal MacBook the 288 installed suites sum to 4,037 to 9,234 seconds a run over four lanes, and a
+whole run took 2,317 seconds of wall clock on 2026-11-22 against an 1800 second limit. Dan
+picked the bigger of two versions offered on #4432: run only the suites the pull's changed files
+touch at receive time, plus a full run each night with a missed run alert. The choices:
+
+- **The pick is the merge helper's rule, moved into `hooks/lib/touched-suites.sh` and read by both**
+  (L370). Considered: the send path's `send_suites_covering`, which greps suites for a hook's
+  basename. It sees only hooks, and two pickers would come to decide differently about one change.
+- **What landed is the apply's log, not a git diff.** It is what was written into `~/.claude`,
+  repairs of a drifted installed copy included, and it is there with no git at all. Its labeled
+  entries are left out but for the hooks section of settings.json, read as settings.hooks.json.
+- **Anything the rule cannot place runs every suite**, and so does a pick of more than half, which is
+  a full run and queues for the slot like one.
+- **A suite the last run did not pass runs again on every receive.** Considered: a run of some
+  suites replacing the record as it is. A subset pass would then hide a failure the nightly run
+  found, and clear an unfinished run's debt without running what it left. Carried from the record's
+  per suite lines, a stopped run is finished by the next receive. A last run that did not pass and
+  kept no such lines runs every suite.
+- **A run of some suites keeps its results beside its own output.** It does not take the full suite
+  slot, which is what keeps two runs out of `.hook-tests-suites/`.
+- **The nightly run is recheck with a three hour limit, at 3:30 in the morning**, following the
+  daily removal of leftovers for its record, its stuck records and its status line. Its record is
+  written by claude-sync, never the job, so a run that dies still leaves its outcome. Missed means no
+  verdict (passed or failed) for two days, since a run the slot kept from starting verified nothing.
+  It alerts by desktop notification and the session notice only when a run failed, could not finish
+  or was missed.
+
+The lever not pulled: `claude-sync recheck` still runs every suite at the receive's limit of `1800` seconds,
+which on the personal MacBook a whole run does not fit, and the give up notice still names it.
+

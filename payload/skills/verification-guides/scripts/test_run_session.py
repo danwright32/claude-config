@@ -308,6 +308,10 @@ class RunFixture(unittest.TestCase):
         env = dict(os.environ, VERIFICATION_HOME=self.home, FAKE_DIR=self.fake,
                    VERIFICATION_TIME_SCALE=scale, VERIFICATION_DEADLINE_SCALE=deadline, **self.extra_env)
         env.pop("VERIFICATION_LIFELINE_FD", None)
+        # A run whose sandbox or report stream is a stand in makes no real connection, so it may
+        # not write to this Mac's ledger of test connections, which real runs read (#3576).
+        if {"VERIFICATION_EGRESS_LOG", "VERIFICATION_EGRESS_SANDBOX"} & set(self.extra_env):
+            env.setdefault("VERIFICATION_EGRESS_LEDGER", os.path.join(self.home, "egress-ledger"))
         if self.tie:
             env["VERIFICATION_LIFELINE_FD"] = str(self.tie[0])
         return env
@@ -796,15 +800,23 @@ class EgressTests(RunFixture):
         """Whether this run's own receipt shows a report the monitor asked for that never arrived.
         That is the kind of Mac the run was on, read from the run itself and never assumed (L411)."""
         beats, canaries = egress["beats"], egress["canaries"]
+        drives, others = egress["ledger"]["drive_beats"], egress["ledger"]["other_runs"]
         self.assertIsNone(beats["failure"], egress)
-        # One before the first canary and one after serve was gone, at the least.
-        self.assertGreaterEqual(beats["fired"], 2, egress)
+        self.assertEqual((egress["ledger"]["failure"], drives["failure"], others["failure"]), (None, None, None), egress)
+        # One before the first canary, one each side of serve's start and one after serve was gone,
+        # at the least; and one each side of the one drive call every run here makes.
+        self.assertGreaterEqual(beats["fired"], 4, egress)
+        self.assertEqual((drives["fired"], drives["unmade"], drives["unclosed"]), (2, 0, 0), egress)
         self.assertGreaterEqual(egress["attach"]["seen"], 1, egress)
-        if beats["reported"] < beats["fired"] or canaries["seen"] < canaries["fired"]:
+        if (beats["reported"] < beats["fired"] or canaries["seen"] < canaries["fired"]
+                or drives["reported"] < drives["fired"] or others["unreported"]):
             # Said in the test's own output, so a run of the suite shows which arm each test took.
-            sys.stderr.write("[this Mac withheld %d of %d test connections and %d of %d canaries; the run read %s] "
+            sys.stderr.write("[this Mac withheld %d of %d test connections, %d of %d canaries, %d of %d test"
+                             " connections around the drive call and %d of other runs'; the run read %s] "
                              % (beats["fired"] - beats["reported"], beats["fired"],
-                                canaries["fired"] - canaries["seen"], canaries["fired"], egress["verdict"]))
+                                canaries["fired"] - canaries["seen"], canaries["fired"],
+                                drives["fired"] - drives["reported"], drives["fired"], others["unreported"],
+                                egress["verdict"]))
             return True
         return False
 
@@ -2383,6 +2395,63 @@ class CutOffTests(RunFixture):
         # And the supervisor read how serve ended off the handle it kept, and said it in its log.
         self.assertIn("serve (process %s) ended with 0" % rec["serve_pid"], self.said.getvalue())
 
+    def supervise_with(self, Monitor):
+        """A whole supervisor in this process, over a serve that exits at once, with `Monitor` as its
+        egress monitor. Returns what happened, in order: each start of a process, and whatever the
+        monitor adds."""
+        rdir = self.a_run_on_disk(serve_command="exit 0")
+        order = Monitor.order = []
+
+        class Popen(subprocess.Popen):
+            def __init__(inner, *args, **kwargs):
+                order.append("a process started")
+                super().__init__(*args, **kwargs)
+
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        for s in run_session.STOP_SIGNALS:
+            self.addCleanup(signal.signal, s, signal.getsignal(s))
+        with mock.patch.object(run_session.egress, "Monitor", Monitor), mock.patch.object(subprocess, "Popen", Popen):
+            self.assertEqual(run_session.supervise(rdir, -1, w), 0)
+        return rdir, order
+
+    def test_a_test_connection_is_made_right_before_serve_is_started_and_right_after(self):
+        # The heartbeat makes one about every second, and serve's first connections can all fall
+        # between two of them (claude-config#3576). Serve is the first process a supervisor starts.
+        class Stream:
+            pid, returncode = 4194303, 0  # a stream already collected: the stop has nothing of it to end
+
+        class Monitor(MonitorThatSaysClean):
+            proc, profile, ledger = Stream(), "/dev/null", "/the/macs/ledger/of/this/run"
+            sandbox = self.stand_in("sandbox-exec", FAKE_SANDBOX)
+
+            def __init__(inner, *args):
+                super().__init__()
+
+            def start(inner):
+                return None
+
+            def beat_now(inner):
+                inner.order.append("a test connection")
+
+        rdir, order = self.supervise_with(Monitor)
+        self.assertEqual(order[:3], ["a test connection", "a process started", "a test connection"])
+        self.assertEqual(order.count("a test connection"), 2)
+        rec = self.on_disk(rdir)
+        self.assertEqual((rec["stopped_by"], rec["serve_exit"]), ("serve_exited", 0), rec)
+        # And a drive call is told where this run's monitor reads the test connections made around it.
+        self.assertEqual(rec["egress_ledger"], "/the/macs/ledger/of/this/run")
+
+    def test_a_monitor_that_could_not_start_is_asked_for_no_test_connection(self):
+        class Monitor(MonitorThatCannotStart):
+            def beat_now(inner):
+                inner.order.append("a test connection")
+
+        rdir, order = self.supervise_with(Monitor)
+        self.assertEqual(order[:1], ["a process started"])
+        self.assertNotIn("a test connection", order)
+        self.assertIsNone(self.on_disk(rdir).get("egress_ledger"))
+
     def test_a_cut_off_after_the_stop_left_survivors_says_their_group_was_not_signalled(self):
         # The stop had dealt with serve's group, found processes that outlived its SIGKILL, collected
         # serve and then hung. The cut off lists them and must say it did not signal them again.
@@ -2866,6 +2935,67 @@ def wait_gone(pids, limit_s=30):
         if not left or time.monotonic() >= deadline:
             return left
         time.sleep(0.05)
+
+
+class DriveCallTests(unittest.TestCase):
+    """A drive call has a test connection made right before the helper starts and right after it ends
+    (claude-config#3576): the helper runs in a process the supervisor's heartbeat knows nothing of,
+    and its connections can all fall between two beats. The helper and the test connections are
+    stand ins that say when they ran; the real ones, under the real sandbox, are EgressTests."""
+
+    RID = "20260101T000000Z-0000000-abcdef"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.rdir = os.path.join(self.tmp.name, "receipts", self.RID)
+        os.makedirs(os.path.join(self.rdir, "worktree"))
+        with open(os.path.join(self.rdir, "areas.json"), "w") as f:
+            json.dump({"commands": {"drive": "true"}}, f)
+        self.order = []
+
+    def drive(self, **over):
+        rec = dict(receipt_id=self.RID, areas=["invoices"], worktree=os.path.join(self.rdir, "worktree"),
+                   stopped_at=None, egress_sandbox=["/stand/in/sandbox-exec", "-f", "/stand/in/egress.sb"],
+                   egress_ledger="/the/macs/ledger/of/this/run")
+        rec.update(over)
+
+        def helper(argv, **kwargs):
+            self.order.append("the helper")
+            return subprocess.CompletedProcess(argv, 0)
+
+        def beat(rdir, receipt_id, ledger, sandbox, call, side):
+            self.order.append((side, call, rdir, receipt_id, ledger, sandbox))
+
+        with mock.patch.dict(os.environ, VERIFICATION_HOME=self.tmp.name), \
+                mock.patch.object(v, "load_receipt", return_value=rec), \
+                mock.patch.object(run_session, "supervisor_alive", return_value=True), \
+                mock.patch.object(run_session.subprocess, "run", helper), \
+                mock.patch.object(run_session.egress, "drive_beat", beat):
+            self.assertEqual(run_session.drive(self.RID, "invoices", ["open", "/"]), 0)
+
+    def test_a_test_connection_is_made_right_before_the_helper_and_right_after(self):
+        self.drive()
+        before, helper, after = self.order
+        self.assertEqual(helper, "the helper")
+        self.assertEqual((before[0], after[0]), ("before", "after"))
+        self.assertEqual(before[1:], after[1:], "the two were not made for the same call, run, ledger and sandbox")
+        self.assertEqual(before[2:], (self.rdir, self.RID, "/the/macs/ledger/of/this/run", "/stand/in/sandbox-exec"))
+
+    def test_each_drive_call_names_its_own_test_connections(self):
+        self.drive()
+        self.drive()
+        self.assertNotEqual(self.order[0][1], self.order[3][1])
+
+    def test_a_run_whose_monitor_could_not_start_makes_none(self):
+        # Its verdict is unmeasured already, and there is no sandbox to make one under.
+        self.drive(egress_sandbox=None, egress_ledger=None)
+        self.assertEqual(self.order, ["the helper"])
+
+    def test_a_run_whose_supervisor_reads_no_ledger_makes_none(self):
+        # A supervisor from before the ledger would read nothing a drive call wrote there.
+        self.drive(egress_ledger=None)
+        self.assertEqual(self.order, ["the helper"])
 
 
 class SuiteStoppedAsAGroupTests(unittest.TestCase):

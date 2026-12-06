@@ -682,8 +682,9 @@ GIVEN_KEYS
   printf '%s\n' "$given"
 }
 
-# Echo the pending keys, other than the ones already named, whose first record names a cwd belonging to
-# this project. One line read per pending file, so the cost is a handful of reads.
+# Echo the pending keys, other than the ones already named, holding a record of this project's: one
+# stamped with its key, or one with no stamp whose cwd resolves to it. Each cwd resolved costs a git
+# call and a digest, so only records with no stamp are resolved.
 issue_spool_keys_written_from() { # keys-written-from <dir> [already-named...]
   local dir="${1:-$PWD}" root mine file key cwd named matched="" unstamped=()
   shift || true
@@ -714,6 +715,11 @@ issue_spool_keys_written_from() { # keys-written-from <dir> [already-named...]
   # file by ONE parser in one pass. Deduplicated per file, because a file holds one cwd repeated far
   # more often than it holds many, and each distinct one costs a digest.
   #
+  # A record stamped with ANOTHER project's key is not resolved at all (#4357). Its stamp came from
+  # issue_spool_key on this same folder when the record was written, so a lookup now can only agree
+  # with it or, once the folder has gone, be wrong where the stamp is right, and each lookup costs a
+  # git call and a shasum, which is what pushed the review past its time limit.
+  #
   # PARSED AS JSON, never pulled out with sed (#1020). The writers store a record with json.dumps, so
   # a path holding a character outside ASCII is on disk as an escape: the work MacBook's projects sit
   # under `Documents - Dan<U+2019>s MacBook Pro`, sed handed on the escape undecoded, and the path was
@@ -737,15 +743,19 @@ $(issue_spool_record_cwds "${unstamped[@]}")
 KEYS_FROM_CWDS
 }
 
-# "<key><TAB><cwd>" for each distinct `cwd` named by the records of each spool file given, decoded as
-# JSON. A line that does not parse is still asked for its cwd by pattern, and that string decoded as a
-# JSON string where it can be, because a damaged line still names the directory it came from. A cwd
+# "<key><TAB><cwd>" for each distinct `cwd` named by the records of each spool file given that carry
+# no project stamp, decoded as JSON. A record whose `project` is a key (twelve lowercase hex digits, as
+# issue_spool_sha12 makes one) is left out, since the caller has already matched every file holding
+# this project's stamp; a stamp of any other shape counts as none, so it can never hide a record. A
+# line that does not parse is still asked for its cwd by pattern, and that string decoded as a JSON
+# string where it can be, because a damaged line still names the directory it came from. A cwd
 # holding a tab or a newline cannot be carried on one line, so it is left out.
 issue_spool_record_cwds() { # record-cwds <spool file>...
   python3 - "$@" <<'PY'
 import json, os, re, sys
 
 RAW_CWD = re.compile(r'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"')
+PROJECT_KEY = re.compile(r"[0-9a-f]{12}\Z")
 
 
 def cwd_of(line):
@@ -754,6 +764,9 @@ def cwd_of(line):
     except ValueError:
         rec = None
     if isinstance(rec, dict):
+        project = rec.get("project")
+        if isinstance(project, str) and PROJECT_KEY.match(project):
+            return None
         cwd = rec.get("cwd")
         return cwd if isinstance(cwd, str) else None
     found = RAW_CWD.findall(line)
@@ -1169,6 +1182,10 @@ unparsed = []
 corrupt = 0
 already_seen = 0
 findings = []
+candidates = []
+# The finding texts of each "found" record, by its line in the collected file, so the stamp can tell
+# a record whose findings were all shown from one a review left unshown.
+found_texts = {}
 # WHICH KEY each collected line came from, from the ranges the collect wrote, so the records skipped
 # as already shown here can be taken off the SPOOL SOURCE count of the file they sit in (#1011).
 LINE_KEYS = []
@@ -1209,17 +1226,9 @@ for line_no, line in enumerate(open(sys.argv[1], encoding="utf-8", errors="repla
             seen_by_key[LINE_KEYS[line_no]] = seen_by_key.get(LINE_KEYS[line_no], 0) + 1
         continue
     if status == "found":
-        for f in rec.get("findings") or []:
-            # Exact repeats only. A fold that normalised case, punctuation and
-            # whitespace was tried and REMOVED: measured against one project's
-            # real spool it collapsed nothing at all (246 finding texts in, 246
-            # out), because genuine restatements by different agents share none
-            # of those differences. It bought no reduction and added a way to
-            # hide a finding, which is the one thing this must never do.
-            if f in seen:
-                continue
-            seen.add(f)
-            findings.append((where, rec.get("ts", "?"), f, rec.get("session") or ""))
+        found_texts[line_no] = list(rec.get("findings") or [])
+        for f in found_texts[line_no]:
+            candidates.append((where, rec.get("ts", "?"), f, rec.get("session") or ""))
     elif status == "error":
         # Deduped by REASON, and counted. A recurring fault (a subagent kind that
         # leaves no transcript fires every few minutes, measured 2026-08-16)
@@ -1243,8 +1252,30 @@ for line_no, line in enumerate(open(sys.argv[1], encoding="utf-8", errors="repla
         # other one (L173).
         unparsed.append((where, rec.get("ts", "?"), (rec.get("raw") or "")[:400]))
 
+# THE ORDER: the reviewing session's own agents' findings first, since only that session has the
+# context to judge them and a backlog from ended sessions would otherwise fill the whole budget ahead
+# of them; then everything else, oldest first. A timestamp that cannot be read sorts last in its group.
+def _order(item):
+    own = bool(READER_SESSION) and item[3] == READER_SESSION
+    t = spool_parse_ts(item[1])
+    return (0 if own else 1, 0 if t is not None else 1, t.timestamp() if t is not None else 0)
+
+
+candidates.sort(key=_order)
+for item in candidates:
+    # Exact repeats only, folded after ordering so the copy kept is the one shown first. A fold that
+    # normalised case, punctuation and whitespace was tried and REMOVED: measured against one
+    # project's real spool it collapsed nothing at all (246 finding texts in, 246 out), because
+    # genuine restatements by different agents share none of those differences. It bought no
+    # reduction and added a way to hide a finding, which is the one thing this must never do.
+    if item[2] in seen:
+        continue
+    seen.add(item[2])
+    findings.append(item)
+
 spent = 0
 printed = 0
+printed_texts = set()
 for where, ts, f, sess in findings[:MAX_FINDINGS]:
     age = age_words(ts)
     line = "FINDING (%s, %s%s): %s" % (where, ts, (", " + age) if age else "", f)
@@ -1281,12 +1312,27 @@ for where, ts, f, sess in findings[:MAX_FINDINGS]:
     print(line)
     spent += len(line)
     printed += 1
+    printed_texts.add(f)
     shown += 1
 if printed < len(findings):
     shown += 1
-    print("...and %d more findings not shown here. THEY ARE STILL FILED AWAY by the clear that "
-          "follows the picker, so say in your reply that this many went unread."
-          % (len(findings) - printed))
+    # The prefix "...and N more findings" is read by lib/review-reason.py to count what waits.
+    oldest = None
+    for _w, _ts, _f, _s in findings[printed:]:
+        _t = spool_parse_ts(_ts)
+        if _t is not None and (oldest is None or _t < oldest[0]):
+            oldest = (_t, _ts)
+    if oldest is not None:
+        _age = age_words(oldest[1])
+        when = "the oldest written %s%s" % (oldest[1], (", " + _age) if _age else "")
+    else:
+        when = "the oldest with no timestamp that can be read"
+    print("...and %d more findings not shown here are waiting, %s. They stay pending: a clear files only what is "
+          "shown above, so the next review shows them, after its own session's findings. Say in your reply "
+          "how many wait and how old the oldest is. If that number grows from one review to the "
+          "next, reviews are not keeping up, and the backlog needs Dan to choose between a one time "
+          "triage and archiving it with a count (claude-config#4323)."
+          % (len(findings) - printed, when))
 
 for reason, info in errors.items():
     shown += 1
@@ -1312,10 +1358,15 @@ if corrupt:
     print("UNREADABLE SPOOL RECORDS: %d line(s) in the spool are not valid records and were "
           "skipped. Something wrote to it that should not have." % corrupt)
 
-# THE STAMP (claude-config#381): every record this render READ, not only the ones it printed, per
-# key. Records past the budget and failures held back were read too, and a clear has always filed
-# those along with the rest; what it must not file is anything that was not in the spool at all when
-# this ran. Written only when something was shown, because only then does a clear line exist.
+# THE STAMP (claude-config#381): every record this render read, per key, as "<key> <identity>". A
+# clear files exactly those, so nothing harvested after this ran can be filed by it.
+#
+# A "found" record with a finding that was NOT printed (past the budget or the count cap) is written
+# as "<key> <identity> held" instead: read, but left pending for the next review, unmarked, and
+# counted by the clear apart from late arrivals. A record is held whole when only some of its
+# findings fit, since filing it would lose the rest; the ones shown come back with them. Failures,
+# held back failures and records with no findings are stamped as read, as before. A clear that
+# predates the third field skips those lines, which also leaves the record pending.
 #
 # A stamp that cannot be written is REMOVED rather than left partial, and the render goes on: losing
 # the stamp costs this review its clear line, and losing the review over it would cost far more.
@@ -1330,11 +1381,15 @@ if STAMP and shown:
         with open(sys.argv[1], encoding="utf-8", errors="replace") as src, \
              open(STAMP, "w", encoding="utf-8", errors="replace") as out:
             out.write(os.environ["CLAUDE_SPOOL_STAMP_HEADER"] + "\n")
+            stamp_line = 0
             for key, n in ranges:
                 for _ in range(n):
                     rline = src.readline()
+                    texts = found_texts.get(stamp_line)
+                    stamp_line += 1
                     if rline.strip():
-                        out.write("%s %s\n" % (key, record_identity(rline)))
+                        held = texts is not None and any(t not in printed_texts for t in texts)
+                        out.write("%s %s%s\n" % (key, record_identity(rline), " held" if held else ""))
     except Exception as exc:
         try:
             os.remove(STAMP)
@@ -1371,7 +1426,7 @@ PY
       if (n > 0) printf "%s%s (%d records)", (out++ ? ", " : ""), name, n }' \
     "$file.seen" "$file.sources" 2>/dev/null)"
   if [ "$rc" -eq 0 ] && [ -n "$src_list" ]; then
-    printf 'SPOOL SOURCE: %s, under %s. A clear files exactly these, and says how many it filed; if this list comes back after one, that is the fact to report.\n' \
+    printf 'SPOOL SOURCE: %s, under %s. A clear files those whose findings are shown above and leaves the rest pending, saying how many of each; if the same findings are shown again after one, that is the fact to report.\n' \
       "$src_list" "$(issue_spool_root)"
   fi
   issue_spool_collect_done "$file"
@@ -1546,8 +1601,9 @@ PY_MUTED
 # came back at the next review there was no way to tell a clear that had missed them from a
 # harvest that had written them again.
 #
-# WITH A STAMP it files only the records the render that wrote the stamp had read
-# (claude-config#381), and everything that arrived since stays pending for the next review. A stamp
+# WITH A STAMP it files only the records the render that wrote the stamp had read and shown
+# (claude-config#381, #4323), and everything that arrived since, or was read but not shown, stays
+# pending for the next review. A stamp
 # that is named and cannot be read is a REFUSAL, and nothing at all is filed: falling back to filing
 # the whole key is precisely the defect the stamp exists to stop, so it must not be one of the ways
 # this can fail (L173, L320). The findings then come back at the next review, which is the safe
@@ -1566,7 +1622,7 @@ PY_MUTED
 # and the other session's records it could not mark in the spool are marked in the SEEN LEDGER
 # beside the stamp instead, which the next render for this session reads.
 issue_spool_clear() { # clear <dir> [session-transcript] [stamp] -> file the pending records
-  local key rc=0 total=0 left_total=0 later_total=0 n nleft nlater pair keys="" keys_sp=" " stamp="${3:-}" ledger="" failed=0 taken=0 unreached="" read_keys
+  local key rc=0 total=0 left_total=0 later_total=0 unshown_total=0 n nleft nlater nunshown pair keys="" keys_sp=" " stamp="${3:-}" ledger="" failed=0 taken=0 unreached="" read_keys
   # Read before the loop, so a key that could not be made stops the clear with its own words rather
   # than reading as no keys, which said "nothing was pending" (claude-config#2639).
   read_keys="$(issue_spool_read_keys "${1:-$PWD}" "${2:-}")" || return
@@ -1582,12 +1638,13 @@ issue_spool_clear() { # clear <dir> [session-transcript] [stamp] -> file the pen
     keys="${keys:+$keys, }$key"
     keys_sp="$keys_sp$key "
     if pair="$(issue_spool_clear_key "$key" "$(issue_spool_session_id "${2:-}")" "$stamp" "$ledger")"; then
-      read -r n nleft nlater <<CLEAR_PAIR
+      read -r n nleft nlater nunshown <<CLEAR_PAIR
 $pair
 CLEAR_PAIR
       [ -n "$n" ] && [ "$n" -gt 0 ] 2>/dev/null && total=$(( total + n ))
       [ -n "$nleft" ] && [ "$nleft" -gt 0 ] 2>/dev/null && left_total=$(( left_total + nleft ))
       [ -n "$nlater" ] && [ "$nlater" -gt 0 ] 2>/dev/null && later_total=$(( later_total + nlater ))
+      [ -n "$nunshown" ] && [ "$nunshown" -gt 0 ] 2>/dev/null && unshown_total=$(( unshown_total + nunshown ))
     elif [ "$?" -eq 2 ]; then
       # TAKEN BY ANOTHER CLEAR in the instant before this one (#1011). It has said so itself; it is
       # not this run failing, and it is not an empty key either, so neither sentence below fits.
@@ -1596,11 +1653,12 @@ CLEAR_PAIR
       # The counts still matter on a failure: the records this could not file are named by the
       # message clear_key already printed, and the ones it LEFT for other sessions, or for the next
       # review, are separate facts that a failure elsewhere does not make untrue.
-      read -r n nleft nlater <<CLEAR_PAIR
+      read -r n nleft nlater nunshown <<CLEAR_PAIR
 ${pair:-0 0 0}
 CLEAR_PAIR
       [ -n "$nleft" ] && [ "$nleft" -gt 0 ] 2>/dev/null && left_total=$(( left_total + nleft ))
       [ -n "$nlater" ] && [ "$nlater" -gt 0 ] 2>/dev/null && later_total=$(( later_total + nlater ))
+      [ -n "$nunshown" ] && [ "$nunshown" -gt 0 ] 2>/dev/null && unshown_total=$(( unshown_total + nunshown ))
       failed=$(( failed + 1 ))
       rc=1
     fi
@@ -1645,12 +1703,18 @@ CLEAR_UNREACHED
   if [ "$later_total" -gt 0 ]; then
     echo "issue-spool: left $later_total record(s) that were harvested after the review that wrote this command was rendered. That review never showed them, so they stay pending, unmarked, for the next one."
   fi
-  if [ "$total" -eq 0 ] && [ "$rc" -eq 0 ] && [ "$later_total" -gt 0 ]; then
+  # WHAT THE REVIEW READ BUT DID NOT SHOW (#4323), past what one review carries. Left pending and
+  # unmarked like the late arrivals, and said apart from them, since the remedy differs: a count that
+  # grows from review to review is a backlog for Dan to decide on, not a clear to run again.
+  if [ "$unshown_total" -gt 0 ]; then
+    echo "issue-spool: left $unshown_total record(s) that the review which wrote this command read but did not show, because one review carries only so many. They stay pending, unmarked, and the next review shows them; nothing needs running."
+  fi
+  if [ "$total" -eq 0 ] && [ "$rc" -eq 0 ] && [ $(( later_total + unshown_total )) -gt 0 ]; then
     # Neither the empty key message nor #322's fits: the key is not empty, and not everything under
     # it is somebody else's. What is true is that nothing the review read was still here for this
     # session to file, most often because an earlier clear already filed it, and that the rest is
     # waiting for a review that has not happened yet. Nothing needs running (L111).
-    echo "issue-spool: nothing that review read was still pending for this session to file under the key(s) this project reads (${keys:-none}), so nothing was filed; an earlier clear most likely filed it already. What is under those key(s) now is described above and needs nothing run."
+    echo "issue-spool: nothing that review showed was still pending for this session to file under the key(s) this project reads (${keys:-none}), so nothing was filed; an earlier clear most likely filed it already. What is under those key(s) now is described above and needs nothing run."
   elif [ "$total" -eq 0 ] && [ "$rc" -eq 0 ] && [ "$left_total" -gt 0 ]; then
     # DISTINCT from "nothing was pending" (claude-config#322). Both used to read identically, and
     # the second told the reader to run the line the findings file names, which is exactly the line
@@ -1698,14 +1762,15 @@ CLEAR_UNREACHED
 # session had the same answer, and the advice given for the second was to run the command that had
 # just been run (claude-config#322).
 # And a THIRD, "<left because they arrived after the render>", which is only ever non-zero when a
-# stamp was given (claude-config#381).
+# stamp was given (claude-config#381), and a FOURTH, "<left because the render read them but did not
+# show them>" (#4323). Paths that print only three leave the fourth empty, which the caller reads as 0.
 #
 # A FOURTH argument, the seen ledger, is where the marks for other sessions' records go when this key
 # cannot be rewritten (#1011). Failures print their own sentence to stderr, naming the file and why,
 # and return 1; the counts still go to stdout so the caller can total them. A file another clear took
 # first returns 2: said, and not a failure of this run.
 issue_spool_clear_key() { # clear-key <key> [session id] [stamp] [seen-ledger]
-  local file archive staged count mine others sid="${2:-}" stamp="${3:-}" ledger="${4:-}" left=0 later=0 counts err marked
+  local file archive staged count mine others sid="${2:-}" stamp="${3:-}" ledger="${4:-}" left=0 later=0 unshown=0 counts err marked
   file="$(issue_spool_path_for_key "$1")"
   archive="$(issue_spool_archive_for_key "$1")"
   [ -s "$file" ] || { printf '0 0 0'; return 0; }
@@ -1777,14 +1842,17 @@ issue_spool_clear_key() { # clear-key <key> [session id] [stamp] [seen-ledger]
       printf '0 0 0'
       return 1
     fi
-    later="${counts:-0}"
+    read -r later unshown <<SPLIT_COUNTS
+${counts:-0 0}
+SPLIT_COUNTS
     case "$later" in ''|*[!0-9]*) later=0 ;; esac
+    case "$unshown" in ''|*[!0-9]*) unshown=0 ;; esac
     # Appended, never written over: a record that arrived while this was going created a NEW
     # pending file, and replacing it would destroy exactly what the rename was protecting.
     if [ -s "$others" ]; then
       left="$(grep -c . "$others" 2>/dev/null || true)"
       case "$left" in ''|*[!0-9]*) left=0 ;; esac
-      left=$(( left - later ))
+      left=$(( left - later - unshown ))
       [ "$left" -ge 0 ] || left=0
       cat "$others" >> "$file" 2>/dev/null || true
     fi
@@ -1796,7 +1864,7 @@ issue_spool_clear_key() { # clear-key <key> [session id] [stamp] [seen-ledger]
   case "$count" in ''|*[!0-9]*) count=0 ;; esac
   if [ "$count" -eq 0 ]; then
     rm -f "$staged" 2>/dev/null || true
-    printf '0 %s %s' "$left" "$later"
+    printf '0 %s %s %s' "$left" "$later" "$unshown"
     return 0
   fi
 
@@ -1808,12 +1876,12 @@ issue_spool_clear_key() { # clear-key <key> [session id] [stamp] [seen-ledger]
     # drain that failed in silence is how an archive stops being written to without anybody
     # noticing, which is half of what claude-config#260 reported (L98, L11).
     echo "issue-spool: could NOT append $count record(s) to $(basename "$archive"). They are not lost: they are in $staged, and nothing has been added to the archive. Move that file by hand once you know why." >&2
-    printf '0 %s %s' "$left" "$later"
+    printf '0 %s %s %s' "$left" "$later" "$unshown"
     return 1
   fi
 
   issue_spool_cap_archive "$archive"
-  printf '%s %s %s' "$count" "$left" "$later"
+  printf '%s %s %s %s' "$count" "$left" "$later" "$unshown"
   return 0
 }
 
@@ -1836,6 +1904,7 @@ exec(os.environ["CLAUDE_SPOOL_IDENTITY_PY"])
 exec(os.environ["CLAUDE_SPOOL_SEEN_PY"])
 mode, key, sid, stamp, src = sys.argv[1:6]
 read = None
+held = collections.Counter()
 if stamp:
     read = collections.Counter()
     # Strict (#1923): a stamp that is not UTF-8 is a damaged record of what was shown, and the clear
@@ -1846,7 +1915,10 @@ if stamp:
             parts = sl.split()
             if len(parts) == 2 and parts[0] == key:
                 read[parts[1]] += 1
+            elif len(parts) == 3 and parts[0] == key and parts[2] == "held":
+                held[parts[1]] += 1
 later = 0
+unshown = 0
 marks = []
 if mode == "split":
     m = open(sys.argv[6], "w", encoding="utf-8", errors="replace")
@@ -1862,7 +1934,13 @@ with open(src, encoding="utf-8", errors="replace") as fh:
             else:
                 if mode == "split":
                     o.write(line if line.endswith("\n") else line + "\n")
-                later += 1
+                # Read but not shown by the render (#4323) is a different fact from harvested
+                # after it, and the clear says each with its own count.
+                if held[ident] > 0:
+                    held[ident] -= 1
+                    unshown += 1
+                else:
+                    later += 1
                 continue
         try:
             rec = json.loads(line)
@@ -1893,7 +1971,7 @@ with open(src, encoding="utf-8", errors="replace") as fh:
 if mode == "split":
     m.close()
     o.close()
-    print(later)
+    print(later, unshown)
 else:
     # Read as a SET, so only marks it does not already hold are added: a clear retried against the
     # same unwritable spool at every review would otherwise grow it without bound. A ledger whose
