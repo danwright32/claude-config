@@ -143,7 +143,8 @@ export const pageOf = (offer: TwoVersions, at: string): string => {
   const title = pageTitle(offer)
   const risk = (which: (typeof VERSIONS)[number]): string =>
     el('p', 'r-line', `${text('span', 'r-breaks', offer[which].breaks)}${text('span', 'r-sep', ' / ')}${text('span', 'r-notices', `noticed by ${offer[which].noticedBy}`)}`)
-  // Every path, one a line: the picker names only the first of a long list.
+  // Every path, one a line: of a long list the picker names only the first paths (DELETES_NAMED in
+  // offer.ts) and counts the rest.
   const files = (which: (typeof VERSIONS)[number]): string => {
     const paths = offer[which].removesPaths
     return paths.length ? paths.map(path => text('p', 'f-path', path)).join('') : text('p', 'f-none', NO_FILE)
