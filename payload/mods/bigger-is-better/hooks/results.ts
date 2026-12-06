@@ -25,7 +25,8 @@
 // size.
 //
 // What Dan typed at a result's questions is kept beside the result, in the store alone, and shown
-// back to him at a session start, no more than once a week and written to no file.
+// back to him at a session start, no more than once a week. The guard writes his words to none of
+// its logs; Claude Code keeps what a session start shows in that session's transcript.
 //
 // A caller can rely on: readResult giving a stored result whole or the reason it is none, by the
 // reader of the format that wrote it; resultsWaiting never throwing, and costing one read of the
@@ -1696,7 +1697,7 @@ export async function typedShown($: EngineInterface): Promise<void> {
     // A write another session got in first is that session's showing.
     if ('said' in claimed || !claimed.value) return
     await $.ui.log(
-      `${GUARD_SAID} shows what you typed at ${many(listed.length, 'result question')}, once a week. Your words are kept in its store on this Mac and written to no file.${later > 0 ? ` ${many(later, 'more question')} ${later === 1 ? 'is' : 'are'} shown next time.` : ''}`,
+      `${GUARD_SAID} shows what you typed at ${many(listed.length, 'result question')}, once a week. Your words stay on this Mac.${later > 0 ? ` ${many(later, 'more question')} ${later === 1 ? 'is' : 'are'} shown next time.` : ''}`,
     )
     for (const q of listed) for (const line of q.lines) await $.ui.log(line)
     await event($, 'typed-shown', { questions: listed.length, entries: listed.reduce((n, q) => n + q.ids.length, 0), later })

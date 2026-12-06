@@ -560,6 +560,25 @@ test('R8: the question about every pairing, at its longest and asked again after
   expect(switchBackParts({ ...UPKEEP, decided: '2026-11-20', issue: 4300 }, 0).facts).toEqual(['Since you stopped it on 2026-11-20, none of these jobs was built as asked.'])
 })
 
+test('the two pairing questions of the settled design are what the guard draws for their samples, to the character', () => {
+  const AT = '2026-12-03T15:00:00.000Z'
+  const stop = settledQuestions.questions.exempt
+  const again = settledQuestions.questions.switchBack
+  const cases = [
+    [exemptParts(UPKEEP, { asked: 8, bigger: 1, noneBigger: 0 }, '2026-12-04'), 'exempt', stop],
+    [switchBackParts({ ...UPKEEP, decided: '2026-11-20', issue: 4300 }, 14), 'keep-exempt', again],
+  ] as const
+  for (const [parts, chose, sample] of cases) {
+    const made = asked({ ...parts, recommend: { chose, why: sample.reason, at: AT, session: 's1' } })
+    if ('fault' in made) throw new Error(made.fault)
+    expect(dialogText(made.asked)).toBe(sample.question)
+    expect(sample.question.split('\n\n')).toEqual([sample.sentence, ...sample.facts.map(f => f.join('\n')), `Recommended: ${sample.recommended}. ${sample.reason}`])
+    const picker = askedPicker(made.asked)
+    expect(picker.header).toBe(sample.header)
+    expect(picker.options.map(o => o.label)).toEqual([`${sample.recommended} (Recommended)`, ...sample.answers.filter(l => l !== sample.recommended)])
+  }
+})
+
 test('asking to exempt a pairing that is exempt, or to switch back one that is not, is refused with no question kept', KIT, async ($, on) => {
   const w = await app($, on, ENTRY)
   expect((await tool($, { ...UPKEEP, asking: 'exempt' })).deny).toBe(

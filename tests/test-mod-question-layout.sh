@@ -304,6 +304,32 @@ has "$RESULTS" 'What he typed, the reply and the recommendation take one row eac
 has "$RESULTS" 'Change it to one row (Recommended)' && check "and quotes the answer of Dan's that let that sentence change" ok || check "and quotes the answer of Dan's that let that sentence change" "it does not name his answer"
 has "$RESULTS" 'is not the one this frame draws' && check "and its builder draws no frame whose question is not the fixture's" ok || check "and its builder draws no frame whose question is not the fixture's" "the builder's refusal is not in the page"
 
+# 9. The settled design of the guard's other questions (claude-config#4402 and #4403) is in
+# docs/design as labeled lines too, held the way section 8 holds the result pickers' page. The mod's
+# tests hold the deleted file sample and both pairing samples to what the guard itself draws.
+QUESTIONS="$ROOT/docs/design/bigger-is-better-questions.html"
+QUESTIONS_FIXTURE="$ROOT/docs/design/bigger-is-better-questions.fixture.json"
+name="$(basename "$QUESTIONS")"
+if [ -f "$QUESTIONS" ] && [ -f "$QUESTIONS_FIXTURE" ]; then
+  check "$name and its fixture are in docs/design" ok
+  sealed="$(python3 "$SEALED" --sealed < "$QUESTIONS" 2>&1)" && check "$name is as make-settled.py sealed it" ok || check "$name is as make-settled.py sealed it" "$sealed"
+  has "$QUESTIONS" 'Redraw and add it (Recommended)' && check "$name quotes the answer of Dan's that let it change" ok || check "$name quotes the answer of Dan's that let it change" "it does not name his answer"
+  has "$QUESTIONS" '2026-12-06' && check "$name gives that answer's day" ok || check "$name gives that answer's day" "it names no 2026-12-06"
+  has "$QUESTIONS" 'claude-config#4402' && check "$name names the issue that records the answer" ok || check "$name names the issue that records the answer" "it names no claude-config#4402"
+  still="$(grep -cE '"decision": "[^"]*([Tt]able|box drawing|label column|16 spaces|two columns|first rule|then a rule|rule counted)' "$QUESTIONS")"
+  [ "$still" -eq 0 ] && check "no decision of $name still speaks of a table, a label column or a rule across the question" ok || check "no decision of $name still speaks of a table, a label column or a rule across the question" "$still decisions do"
+  has "$QUESTIONS" '"decision": "One blank line stands under the opening sentence' && check "and its decisions say a blank line stands between the parts" ok || check "and its decisions say a blank line stands between the parts" "no decision says so"
+  ruled="$(grep -c "$(printf '\342\224\200')" "$QUESTIONS_FIXTURE")"
+  [ "$ruled" -eq 0 ] && check "no line of the other questions' fixture holds a rule of box drawing" ok || check "no line of the other questions' fixture holds a rule of box drawing" "$ruled lines do"
+  padded="$(grep -cE '[^ ]  +[^ ]' "$QUESTIONS_FIXTURE")"
+  [ "$padded" -eq 0 ] && check "and none pads a label out to a column with spaces" ok || check "and none pads a label out to a column with spaces" "$padded lines do"
+  drawn="$(python3 -I "$TMP/carried-fixture.py" "$QUESTIONS" "$QUESTIONS_FIXTURE" 2>&1)" && check "the fixture $name's frames carry is docs/design's, value for value" ok || check "the fixture $name's frames carry is docs/design's, value for value" "$drawn"
+  has "$QUESTIONS" 'is not the one this frame draws' && check "and its builder draws no frame whose question is not the fixture's" ok || check "and its builder draws no frame whose question is not the fixture's" "the builder's refusal is not in the page"
+  has "$QUESTIONS_FIXTURE" 'The bigger version of making the report page faster: let it delete 2 files it never said it would remove?' && check "the deleted file sample opens as the guard words it, the job named first" ok || check "the deleted file sample opens as the guard words it, the job named first" "the fixture holds another sentence"
+else
+  check "$name and its fixture are in docs/design" "one of them is missing, so the settled design of #4402 and #4403 is not in the repository"
+fi
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

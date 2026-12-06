@@ -463,7 +463,7 @@ test('R7: typed, replied, asked again and answered, with the job naming one issu
 
 // What the weekly reader says first, written out here and never taken from the code under test.
 const READER_SAID = 'The bigger is better guard shows what you typed at '
-const READER_KEPT = 'once a week. Your words are kept in its store on this Mac and written to no file.'
+const READER_KEPT = 'once a week. Your words stay on this Mac.'
 /** The lines the weekly reader said, from its opening line on. */
 const readerLines = (w: TW) => {
   const from = w.logs.findIndex(l => l.startsWith(READER_SAID))
@@ -1693,6 +1693,20 @@ test('the question about deleted files is worded for several files where the pul
   expect(said(told)).toContain('restore src/legacy/query.ts, src/legacy/range.ts on the branch before merging. The guard holds the merge while the pull request still deletes them.')
   expect((await merge($, w)).deny).toContain('Dan chose Put them back, and the pull request still deletes src/legacy/query.ts, src/legacy/range.ts. Restore them on the branch.')
   expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: it still deletes 2 files you chose to put back, for ${SHOWN}.`, safeWay: 'The session restores the files on the branch, then sends the same merge again.' })
+})
+
+test('the deleted file question of the settled design is what the guard draws for its sample, to the character', KIT, async ($, on) => {
+  const sample = settledQuestions.questions.removal
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  const files = sample.facts.at(-1) ?? []
+  w.tctl.prs['34'] = pr({ changedFiles: files.length, files: files.map(deleted) })
+  const call = await recommended($, (await merge($, w)).deny, 'delete', sample.reason)
+  expect(textOf(call)).toBe(sample.question)
+  expect(sample.question.split('\n\n')).toEqual([sample.sentence, ...sample.facts.map(f => f.join('\n')), `Recommended: ${sample.recommended}. ${sample.reason}`])
+  expect(call.questions[0]?.header).toBe(sample.header)
+  expect(labelsOf(call)).toEqual([`${sample.recommended} (Recommended)`, ...sample.answers.filter(l => l !== sample.recommended)])
 })
 
 test('R8: a pull request deleting fifty unlisted files with long paths asks one question whose every row is in a window 24 rows tall, the list cut and marked, and the settled answers of the design stand', KIT, async ($, on) => {

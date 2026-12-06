@@ -168,8 +168,9 @@ else
     *) check "a result picker owed in handed words again fails" "a copy of results.ts owing a result question through owe( was answered with: ${said:0:200}" ;;
   esac
 fi
-# Each of the three questions #4402 moved, owed in handed words again. $1 = the file, $2 = the line
-# that owes it from parts, $3 = that line owing it through owe(, $4 = what the question is called.
+# A moved question owed in handed words again, at the line that owes it. $1 = the file, $2 = the
+# line that owes it from parts, $3 = that line owing it through owe(, $4 = what the question is
+# called.
 owed_again(){
   copy again
   sed "s/$2/$3/" "$HOOKS/$1" >"$TMP/again/$1"

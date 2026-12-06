@@ -10499,8 +10499,24 @@ constructor in `hooks/asked.ts`, kept in format 4 through `oweAsked`, asked only
 recommends, and answer what he typed at the next asking: the deleted file question
 (`removalParts` in `hooks/results.ts`) and the two pairing questions (`exemptParts` and
 `switchBackParts` in `hooks/pairings.ts`). Everything the section above says of a question built
-from parts holds for them. The reader for the words he typed is the last bullet here. The settled
-design page for these questions follows on #4402.
+from parts holds for them. The reader for the words he typed is the last bullet here.
+
+The settled design is `docs/design/bigger-is-better-questions.html`, with the seven sample
+questions it is drawn from in `docs/design/bigger-is-better-questions.fixture.json`: these three
+and the four #4403 builds (the deeper fix and the three on return questions). It was settled on
+2026-12-04 with rules across each question and a table on one, before #4501 merged, and was
+never copied into the repository. Dan chose "Redraw and add it (Recommended)" on 2026-12-06,
+which #4402 records, and no design round was run: the page draws each question as labeled lines,
+these three as the guard lays them out and #4403's four as settled. Each decision that changed
+(D4, D8, D9, D11 to D13 and D21 to D27) keeps what it said before in its reason, and the rest are
+as they were. The mod's copy of the fixture, `tests/bigger-is-better-questions.fixture.ts`, is
+the design's byte for byte (`tests/test-mods-fixtures.sh`). `tests/pairings.test.ts` and
+`tests/results.test.ts` hold the three samples built here to what the guard draws for them, to
+the character, and `tests/question-layout.test.ts` draws all seven from their parts.
+`tests/test-mod-question-layout.sh` holds the page to its seal, to his answer and its day, to
+decisions that name no table and no rule, and to carrying that fixture in its frames. The page's
+builder draws no frame whose question is not the fixture's, so `make-settled.py` writes no page
+whose frames and fixture disagree.
 
 - **The stored format is unchanged** (Dan, 2026-12-06: "Keep the format (Recommended)"). Each
   of the three reads "what: question", as a result question does: "Upkeep jobs on config and
@@ -10564,9 +10580,14 @@ design page for these questions follows on #4402.
   the reply (two rows each at most, cut with the mark), then how he answered. A judge step is
   said by what it recorded ("You judged it partly or not met on <day>"), since its first label
   differs before and after the job ships; a decide answer is quoted by its label. The lines go
-  through `$.ui.log` to the session's screen and to no file: the `typed-shown` events line holds
-  three counts. A showing lists at most 6 questions, the ones that waited longest first, and
-  says how many wait for the next.
+  through `$.ui.log` to the session's screen, and the guard writes them to none of its own
+  files: the `typed-shown` events line holds three counts. Claude Code keeps what a session
+  start shows in that session's transcript file, so the opening line claims only what is true
+  (Dan, 2026-12-06: "1.2 Say only what's true (Recommended)"): "The bigger is better guard
+  shows what you typed at N result questions, once a week. Your words stay on this Mac." It
+  said before that they were "kept in its store on this Mac and written to no file". A showing
+  lists at most 6 questions, the ones that waited longest first, and says how many wait for
+  the next.
   - **Its record.** `typedShown` in the store, under its own format 1: when the last showing
     was and the entries shown, each named `<offer>:<step>:<the entry's moment>`, with none of
     his words. It is written over the version read before a line is said, so of two sessions
