@@ -1019,6 +1019,15 @@ check "#4516 a registry record written in the last five minutes that cannot be r
   "keeping agent-unjudged [fix/902-unjudged]: where each open Claude Code session is working could not be read (s-broken.json in the session registry changed in the last five minutes and cannot be read" "$OUT"
 check_eq "#4516 and is still there" no "$(lgone agent-unjudged)"
 rm -f "$LREG/s-broken.json"
+# A live record that names no session is never taken for the asker's own and dropped: no session
+# asks here, so it reaches the check that refuses a record it cannot name.
+printf '{"v":1,"cwd":"%s","repoRoot":null,"startedAt":%s,"lastSeen":%s,"closedAt":null,"edits":[]}\n' \
+  "$LSTART" "$NOW_MS" "$NOW_MS" >"$LREG/s-noid.json"
+lrun --remove "$LREPO"
+check "#4516 a live registry record naming no session keeps a worktree no session is known to be in" \
+  "keeping agent-unjudged [fix/902-unjudged]: where each open Claude Code session is working could not be read (an open session's registry record names no session id this reader accepts" "$OUT"
+check_eq "#4516 and is still there" no "$(lgone agent-unjudged)"
+rm -f "$LREG/s-noid.json"
 chmod 000 "$LPROJ/$LFOLD/s-live.jsonl"
 if [ -r "$LPROJ/$LFOLD/s-live.jsonl" ]; then
   echo "SUITE-PART-UNMEASURED this user can read a file with no read permission, so a transcript that cannot be read cannot be made"

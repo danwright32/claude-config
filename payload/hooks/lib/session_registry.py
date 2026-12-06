@@ -119,7 +119,9 @@ class Registry:
                 except OSError:
                     pass
                 continue
-            if r.get("sessionId") == self_id or r.get("closedAt") is not None or self.now - r["lastSeen"] > DEAD_MS:
+            # With no asker (self_id None) nothing is the asker's own, so a record naming no session
+            # is kept for the caller to refuse rather than dropped as if it were this session's.
+            if (self_id is not None and r.get("sessionId") == self_id) or r.get("closedAt") is not None or self.now - r["lastSeen"] > DEAD_MS:
                 continue
             out.append(r)
         return out, damaged
