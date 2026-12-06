@@ -38,6 +38,9 @@
 # name itself, so that case is this folder.
 _PC_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PC_LIB" != "${BASH_SOURCE[0]}" ] || _PC_LIB=.
 . "$_PC_LIB/this-mac.sh" 2>/dev/null || this_mac_name() { return 1; }
+# What ps_set_apart's refusal says after its first line. It decides nothing, so without it a gate
+# judges as before, and that refusal keeps its first line and names the file.
+. "$_PC_LIB/merge-refusal-words.sh" 2>/dev/null || true
 
 # Never shown to a judge: generated, locked, minified or binary content, which says nothing about
 # the change and spends the budget. One list for every gate (it was two copies).
@@ -252,16 +255,14 @@ pc_base_judged() {   # $1 = the base's head  $2 = where the base's own range sta
 # lib/push-scope.sh, which the style and deferral gates read too (claude-config#3015): this only
 # turns that answer into PC_FROM, PC_MERGED and PC_MERGE_UNSPLIT. On 2026-11-01 four Pivot pull
 # requests (#607, #644, #619, #621) were refused for size alone, each for main's changes.
+#
+# Where a local git setting changes how this checkout merges, ps_set_apart refuses the push itself
+# and ends the hook, so this returns only with a start a gate can judge from (claude-config#3939).
+# A gate that reads its override after pc_resolve is refused before it reads it.
 pc__set_apart_merged() {
-  local ans rest
-  ans="$(ps_merged_apart "$PC_MB")"
-  case "$ans" in
-    "apart "*)
-      rest="${ans#apart }"
-      PC_FROM="${rest%% *}"; PC_MERGED="${rest#* }" ;;
-    "whole "*)
-      PC_MERGE_UNSPLIT="${ans#whole }" ;;
-  esac
+  ps_set_apart "$PC_MB"
+  if [ -n "$PS_APART_MERGED" ]; then PC_FROM="$PS_APART_FROM"; PC_MERGED="$PS_APART_MERGED"; fi
+  if [ -n "$PS_APART_WHOLE" ]; then PC_MERGE_UNSPLIT="$PS_APART_WHOLE"; fi
   return 0
 }
 

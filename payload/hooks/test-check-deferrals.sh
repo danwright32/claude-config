@@ -335,11 +335,11 @@ mk_repo() {  # mk_repo <name> -> prints the work tree; main pushed to a bare ori
 commit_file() {  # commit_file <work tree> <path> <content>
   ( cd "$1" && mkdir -p "$(dirname "$2")" && printf '%s' "$3" > "$2" && "${G[@]}" add "$2" && "${G[@]}" commit -qm "add $2" ) >/dev/null 2>&1
 }
-run_push() {  # run_push <cwd> <command> -> RC, MSG
-  local p
-  p="$(HK_CMD="$2" HK_CWD="$1" python3 -c 'import json,os,sys
+run_push() {  # run_push <cwd> <command> [<NAME=value>...] -> RC, MSG; the rest are variables for the gate's process
+  local p cwd="$1" cmd="$2"; shift 2
+  p="$(HK_CMD="$cmd" HK_CWD="$cwd" python3 -c 'import json,os,sys
 sys.stdout.write(json.dumps({"tool_name":"Bash","tool_input":{"command":os.environ["HK_CMD"]},"cwd":os.environ["HK_CWD"]}))')"
-  MSG="$(printf '%s' "$p" | bash "$PUSH_HOOK" 2>&1 >"$WORK/push-stdout")"; RC=$?
+  MSG="$(printf '%s' "$p" | env "$@" bash "$PUSH_HOOK" 2>&1 >"$WORK/push-stdout")"; RC=$?
   OUT="$(cat "$WORK/push-stdout")"
 }
 # want_notice <ERE> <desc>: an allowed push's notice is the systemMessage on stdout, the one place
@@ -519,7 +519,7 @@ want_rc 0 "push hook: a command that merely mentions a push is ignored"
 # copy of itself whose lib/ holds no detector.
 mkdir -p "$WORK/nolib/lib"
 cp "$PUSH_HOOK" "$WORK/nolib/check-deferrals.sh"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WORK/nolib/lib" push-scope.sh \
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WORK/nolib/lib" push-scope.sh merge-refusal-words.sh \
   || check "#2204 push-scope.sh could be installed into the copy with no detector" "the install refused"
 W="$(mk_repo p12)"
 commit_file "$W" src/a.ts $'// TODO wire the retry\n'
@@ -723,6 +723,340 @@ case "$MSG" in *guide/old.md*) check "#3015 main's line is not named beside it" 
 W="$(mk_merged_main m3 conflict "// plain resolution text")"
 run_push "$W" "git push"
 want_rc 0 "#3015 control: a conflict resolved with no deferral is allowed"
+
+# Nothing set in the checkout answers for git in that merge (claude-config#3908). The pushed commit
+# and main each changed src/shared.ts, the merge is clean, and the deferral is in a commit of the
+# branch's own that was never pushed. A merge driver in the repository's own settings that writes
+# the pushed file made the set apart merge already hold that line, so the gate read no line of the
+# branch's at all.
+W="$(mk_merged_main m3908 both "// the retry is good enough for now")"
+if mmf_built "$W" guide/old.md && grep -q "good enough for now" "$W/src/shared.ts" 2>/dev/null; then check "#3908 fixture builds" ok
+else check "#3908 fixture builds" "the branch's own line must be in src/shared.ts, which both sides changed, through one clean merge"; fi
+run_push "$W" "git push"
+want_rc 2 "#3908 control: a deferral in the branch's own unpushed commit, in a file both sides changed, is refused"
+want_says "src/shared.ts:3: for now:" "#3908 control: the refusal names the branch's own line"
+mmf_pushed_file_driver "$W" src/shared.ts
+if mmf_driver_answers "$W" src/shared.ts; then check "#3908 the merge driver answers git's plain merge" ok
+else check "#3908 the merge driver answers git's plain merge" "the driver did not make the plain merge hold the pushed file"; fi
+run_push "$W" "git push"
+want_rc 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting (claude-config#3939).
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
+want_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
+want_says "Files the two merges give differently: src/shared.ts" "#3939 and the file the two merges give differently"
+want_says "then push again" "#3939 and what to do"
+case "$MSG" in *"for now:"*) check "#3939 and judges no line from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 and judges no line from either merge" ok ;; esac
+case "$MSG" in *guide/old.md*) check "#3908 main's line is still set apart" "said: ${MSG:0:300}" ;; *) check "#3908 main's line is still set apart" ok ;; esac
+
+# The checkout is asked for its merge too, only to compare (claude-config#3939). A gate that judges
+# from the checkout's merge blames the branch, under a local merge driver that drops lines or
+# fails, for a line it did not write: one the first commit already held, or one of main's own. A
+# gate that asks git alone and nothing else allows those pushes. Where the two merges differ the
+# push is refused outright, with the setting named, and no line is judged from either.
+BASE_DEFERRAL="// the old lock is good enough for now"
+W="$(mmf_repo "$WORK/m3939d" both guide/new.md $'# New guide\n' src/shared.ts "$BASE_DEFERRAL" "$BASE_DEFERRAL")"
+if mmf_built "$W" guide/new.md && [ "$(sed -n 3p "$W/src/shared.ts" 2>/dev/null)" = "$BASE_DEFERRAL" ] \
+   && [ "$(git -C "$W" show '@{u}:src/shared.ts' 2>/dev/null | sed -n 3p)" = "$BASE_DEFERRAL" ]; then check "#3939 dropping driver fixture builds" ok
+else check "#3939 dropping driver fixture builds" "the pushed commit and HEAD must both hold the first commit's deferral in src/shared.ts, which both sides changed"; fi
+run_push "$W" "git push"
+want_rc 0 "#3939 control: a deferral the first commit already held, in a file both sides changed, is not this push's"
+mmf_dropping_driver "$W" src/shared.ts "good enough for now"
+DROPPED="$(mmf_checkout_merge_file "$W" src/shared.ts)"
+case "$DROPPED" in
+  *"good enough for now"*|"") check "#3939 the dropping driver answers git's plain merge" "the checkout's merge was meant to lack the deferral" ;;
+  *) check "#3939 the dropping driver answers git's plain merge" ok ;;
+esac
+run_push "$W" "git push"
+want_rc 2 "#3939 a merge driver that drops the line from the checkout's merge: the push is refused"
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 with the dropping driver the refusal says this checkout does not merge as the objects alone do"
+want_says "a merge driver (merge.dropping.driver)" "#3939 with the dropping driver the refusal names the merge driver"
+want_says "Files the two merges give differently: src/shared.ts" "#3939 with the dropping driver the refusal names the file"
+case "$MSG" in *"for now:"*) check "#3939 with the dropping driver no line is judged from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 with the dropping driver no line is judged from either merge" ok ;; esac
+mmf_index_hook "$W"; mmf_index_watcher "$W"
+if mmf_index_hook_answers "$W"; then check "#3939 dropping driver and index hook fixture builds" ok
+else check "#3939 dropping driver and index hook fixture builds" "the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 the dropping driver, a hook that rewrites every index and a watcher: the push is refused all the same"
+want_says "a merge driver (merge.dropping.driver)" "#3939 with the hook file there too the refusal is the same one"
+
+MAIN_NINE="// good enough for now, a line of main's own"
+W="$(mmf_repo "$WORK/m3939f" both guide/new.md $'# New guide\n' src/shared.ts "shared line 3" "shared line 3" "" "" "$MAIN_NINE")"
+if mmf_built "$W" guide/new.md && [ "$(sed -n 9p "$W/src/shared.ts" 2>/dev/null)" = "$MAIN_NINE" ] \
+   && [ "$(git -C "$W" show '@{u}:src/shared.ts' 2>/dev/null | sed -n 9p)" = "shared line 9" ]; then check "#3939 failing driver fixture builds" ok
+else check "#3939 failing driver fixture builds" "main's own edit of src/shared.ts, which both sides changed, must hold the deferral, and the pushed commit must not"; fi
+run_push "$W" "git push"
+want_rc 0 "#3939 control: a deferral in main's own edit of a file both sides changed is set apart"
+mmf_failing_driver "$W" src/shared.ts
+KEPT="$(mmf_checkout_merge_file "$W" src/shared.ts)"
+case "$KEPT" in
+  *"good enough for now"*|"") check "#3939 the failing driver answers git's plain merge" "the checkout's merge was meant to keep the pushed file, without main's line" ;;
+  *) check "#3939 the failing driver answers git's plain merge" ok ;;
+esac
+run_push "$W" "git push"
+want_rc 2 "#3939 a merge driver that fails: the push is refused"
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 with the failing driver the refusal says this checkout does not merge as the objects alone do"
+want_says "a merge driver (merge.failing.driver)" "#3939 with the failing driver the refusal names the merge driver"
+want_says "Files the two merges give differently: src/shared.ts" "#3939 with the failing driver the refusal names the file"
+case "$MSG" in *"for now:"*) check "#3939 with the failing driver no line is judged from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 with the failing driver no line is judged from either merge" ok ;; esac
+mmf_index_hook "$W"; mmf_index_watcher "$W"
+if mmf_index_hook_answers "$W"; then check "#3939 failing driver and index hook fixture builds" ok
+else check "#3939 failing driver and index hook fixture builds" "the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 the failing driver, a hook that rewrites every index and a watcher: the push is refused all the same"
+want_says "a merge driver (merge.failing.driver)" "#3939 with the hook file there too the refusal is the same one"
+
+# The merge asked alone answers and the checkout's cannot be asked. Nothing says the two agree, so
+# the push is refused in the same words, saying the two could not be compared.
+W="$(mk_merged_main m3939x clean)"
+mkdir -p "$WORK/here-fails"
+printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) ;; *) for a in "$@"; do [ "$a" = merge-tree ] && exit 128; done ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/here-fails/git"; chmod +x "$WORK/here-fails/git"
+if mmf_built "$W" guide/old.md; then check "#3939 checkout merge fails fixture builds" ok
+else check "#3939 checkout merge fails fixture builds" "the branch must hold main's guide through one merge"; fi
+run_push "$W" "git push"
+want_rc 0 "#3939 control: the push that only merged main is allowed where both merges can be asked"
+run_push "$W" "git push" "PATH=$WORK/here-fails:$PATH"
+want_rc 2 "#3939 the same push is refused where the checkout's merge cannot be asked, never read as no difference"
+want_says "could not be compared" "#3939 with the checkout's merge failing the refusal says the two merges could not be compared"
+want_says "asked in this checkout" "#3939 with the checkout's merge failing the refusal says which merge gave no tree"
+want_says "then push again" "#3939 with the checkout's merge failing the refusal says what to do"
+case "$MSG" in *"for now:"*) check "#3939 with the checkout's merge failing no line is judged" "said: ${MSG:0:300}" ;; *) check "#3939 with the checkout's merge failing no line is judged" ok ;; esac
+
+# Where git cannot be asked alone for that merge, judging the range whole is not enough. Main
+# takes a deferral out of old/keep.ts and the branch's merge commit puts
+# it back: the pushed commit held the line and so does HEAD, so no diff between those two has it,
+# and only the merge shows it. Every commit carries one time, so in the shallow clone the walk
+# asked alone always runs into the cut.
+mk_put_back() {  # mk_put_back <name> -> the work tree
+  local root="$WORK/$1" w="$WORK/$1/work" i
+  mkdir -p "$root"
+  (
+    export GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z'
+    "${G[@]}" init -q --bare "$root/origin.git" && "${G[@]}" init -q -b main "$w" && cd "$w" || exit 1
+    mkdir -p old notes
+    echo baseline > README.md
+    printf 'export const k = 1;\n// good enough for now, the legacy lock\n' > old/keep.ts
+    "${G[@]}" add README.md old && "${G[@]}" commit -qm first
+    for i in 2 3 4 5; do echo "$i" > n.txt; "${G[@]}" add n.txt; "${G[@]}" commit -qm "main $i"; done
+    "${G[@]}" remote add origin "$root/origin.git" && "${G[@]}" push -qu origin main
+    "${G[@]}" checkout -qb feat
+    echo 'Feature notes.' > notes/feat.txt; "${G[@]}" add notes && "${G[@]}" commit -qm feat && "${G[@]}" push -qu origin feat
+    echo 'export const o = 1;' > notes/own.ts; "${G[@]}" add notes && "${G[@]}" commit -qm "own, not pushed"
+    "${G[@]}" checkout -q main
+    echo other > other.txt; "${G[@]}" add other.txt && "${G[@]}" commit -qm "main moves"
+    printf 'export const k = 1;\n' > old/keep.ts; "${G[@]}" add old && "${G[@]}" commit -qm "main takes the line out" && "${G[@]}" push -q origin main
+    "${G[@]}" checkout -q feat
+    "${G[@]}" merge -q --no-commit origin/main
+    "${G[@]}" checkout -q origin/feat -- old/keep.ts
+    "${G[@]}" commit -q --no-edit
+  ) >/dev/null 2>&1
+  printf '%s' "$w"
+}
+W="$(mk_put_back pb)"
+PB_MAINS="$(git -C "$W" show origin/main:old/keep.ts 2>/dev/null)"
+if [ "$(git -C "$W" rev-list --merges --count '@{u}..HEAD' 2>/dev/null)" = 1 ] \
+   && [ -z "$(git -C "$W" diff '@{u}' HEAD -- old/keep.ts 2>/dev/null)" ] \
+   && [ "$PB_MAINS" = "export const k = 1;" ]; then check "#3939 put back fixture builds" ok
+else check "#3939 put back fixture builds" "the branch's merge of main must put back, unchanged from the pushed commit, a line main took out"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 control: a deferral main took out and the branch's merge put back is refused"
+want_says "old/keep.ts:2: for now:" "#3939 control: the refusal names the line put back"
+# Where git cannot be asked alone the push is refused outright, with the state named and what to
+# do: no start is built for the gate to judge the line from, and none it could misread.
+unasked_refused() {  # unasked_refused <what> <state's words> : the last run_push was refused for the state, and no line was judged
+  want_rc 2 "#3939 $1: the push is refused"
+  want_says "PUSH BLOCKED: This push merges" "#3939 $1: the refusal is the one for a merge git could not be asked alone for"
+  want_says "$2" "#3939 $1: the refusal names the state"
+  want_says "then push again" "#3939 $1: the refusal says what to do"
+  case "$MSG" in *"for now:"*|*"judged more strictly"*|*"every file the branch holds"*) check "#3939 $1: no line is judged, from no start standing in for the merge" "said: ${MSG:0:300}" ;; *) check "#3939 $1: no line is judged, from no start standing in for the merge" ok ;; esac
+}
+run_push "$W" "git push" "TMPDIR=$WORK/names-no-folder"
+unasked_refused "a line put back, TMPDIR naming no folder to ask git in" "a folder to ask git in could not be made"
+# A git that fails when asked alone has not said the range merges nothing.
+mkdir -p "$WORK/lone-fails"
+printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/lone-fails/git"; chmod +x "$WORK/lone-fails/git"
+run_push "$W" "git push" "PATH=$WORK/lone-fails:$PATH"
+unasked_refused "a line put back, git asked alone failing at every call" "git could not list the commits being pushed"
+SHW="$WORK/pb/shallow"
+if git clone -q --depth 4 --branch feat "file://$W" "$SHW" >/dev/null 2>&1 \
+   && git -C "$SHW" remote set-url origin "$WORK/pb/origin.git" \
+   && git -C "$SHW" update-ref refs/remotes/origin/feat "$(git -C "$W" rev-parse origin/feat)" \
+   && git -C "$SHW" update-ref refs/remotes/origin/main "$(git -C "$W" rev-parse origin/main)" \
+   && rm -rf "$SHW/.git/logs/refs/remotes" \
+   && git -C "$SHW" branch -q --set-upstream-to=origin/feat feat >/dev/null 2>&1 \
+   && [ -s "$SHW/.git/shallow" ]; then check "#3939 shallow put back fixture builds" ok
+else check "#3939 shallow put back fixture builds" "a clone four commits deep that tracks origin/feat and knows origin/main"; fi
+run_push "$SHW" "git push"
+unasked_refused "a line put back, in a shallow clone cut just below the fork" "git merge-tree could not work out the merge"
+want_says "git fetch --unshallow origin" "#3939 in the shallow clone the refusal says how to bring the history in"
+# A git that cannot say whether the pushed commit already held main's commit, asked alone or in
+# the checkout. The checkout has said the range holds a merge that reaches main, so the push is
+# refused: judged whole, the line put back is in no diff.
+mkdir -p "$WORK/no-ancestor"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = --is-ancestor ] && exit 128; done\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/no-ancestor/git"; chmod +x "$WORK/no-ancestor/git"
+run_push "$W" "git push" "PATH=$WORK/no-ancestor:$PATH"
+unasked_refused "a line put back, a git that cannot say whether the pushed commit held main's" "could not say whether the last pushed commit already held it"
+run_push "$W" "git push" "PATH=$WORK/no-ancestor:$PATH" "TMPDIR=$WORK/names-no-folder"
+unasked_refused "a line put back, that git and TMPDIR naming no folder" "a folder to ask git in could not be made"
+
+# What the checkout says of the history is compared with the objects' too. A graft that hides the
+# merge the branch made leaves the checkout seeing no merge, where git asked alone sets main
+# apart: two answers for what was merged, so the push is refused, and with the grafts file moved
+# away as the refusal says the gate judges the line again.
+cp -R "$WORK/pb" "$WORK/pbg"; PBG="$WORK/pbg/work"
+mkdir -p "$PBG/.git/info"
+printf '%s %s\n' "$(git -C "$PBG" rev-parse HEAD)" "$(git -C "$PBG" rev-parse 'HEAD^1')" > "$PBG/.git/info/grafts"
+if [ -z "$(git -C "$PBG" rev-list --merges -n 1 '@{u}..HEAD' 2>/dev/null)" ] \
+   && [ -n "$(git -C "$W" rev-list --merges -n 1 '@{u}..HEAD' 2>/dev/null)" ]; then check "#3939 hidden merge fixture builds" ok
+else check "#3939 hidden merge fixture builds" "the graft was meant to make git, asked plainly, see no merge where the branch made one"; fi
+run_push "$PBG" "git push"
+want_rc 2 "#3939 a graft that hides the merge of main: the push is refused"
+want_says "PUSH BLOCKED: This checkout does not read the history being pushed as the repository's objects alone give it" "#3939 and the refusal says the checkout reads the history differently"
+want_says "a graft (.git/info/grafts)" "#3939 and names the grafts file"
+want_says "Move the grafts file" "#3939 and says what to do"
+case "$MSG" in *"for now:"*) check "#3939 with the graft no line is judged" "said: ${MSG:0:300}" ;; *) check "#3939 with the graft no line is judged" ok ;; esac
+mv "$PBG/.git/info/grafts" "$WORK/pbg/grafts.aside"
+run_push "$PBG" "git push"
+want_rc 2 "#3939 with the grafts file moved away the gate judges the push again"
+want_says "old/keep.ts:2: for now:" "#3939 and refuses it for the line the branch put back"
+# Only exit 1 from the checkout's merge-base says the branch shares no commit with main; any other
+# failure has said nothing. A branch that never merged main, a graft claiming it did, and a git
+# whose merge-base of two commits fails when asked in the checkout: the push is refused, and with
+# the grafts file moved away it is allowed.
+W="$(mk_repo hmb)"
+"${G[@]}" -C "$W" checkout -qb feat >/dev/null 2>&1
+commit_file "$W" notes/feat.md $'Feature notes.\n'
+"${G[@]}" -C "$W" push -qu origin feat >/dev/null 2>&1
+"${G[@]}" -C "$W" checkout -q main >/dev/null 2>&1
+commit_file "$W" notes/main.md $'Main notes.\n'
+"${G[@]}" -C "$W" push -q origin main >/dev/null 2>&1
+"${G[@]}" -C "$W" checkout -q feat >/dev/null 2>&1
+commit_file "$W" notes/own.md $'Own notes, not pushed.\n'
+mkdir -p "$WORK/mb-fails-here"
+printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) ;; *) [ "$1" = merge-base ] && [ "$#" = 3 ] && [ "${#2}" = 40 ] && [ "${#3}" = 40 ] && exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/mb-fails-here/git"; chmod +x "$WORK/mb-fails-here/git"
+run_push "$W" "git push" "PATH=$WORK/mb-fails-here:$PATH"
+want_rc 0 "#3939 control: a branch that never merged main, with that git, is allowed"
+mkdir -p "$W/.git/info"
+printf '%s %s %s\n' "$(git -C "$W" rev-parse HEAD)" "$(git -C "$W" rev-parse '@{u}')" "$(git -C "$W" rev-parse origin/main)" > "$W/.git/info/grafts"
+if [ -n "$(git -C "$W" rev-list --merges -n 1 '@{u}..HEAD' 2>/dev/null)" ]; then check "#3939 claimed merge fixture builds" ok
+else check "#3939 claimed merge fixture builds" "the graft was meant to make git, asked plainly, see a merge of main the branch never made"; fi
+run_push "$W" "git push" "PATH=$WORK/mb-fails-here:$PATH"
+want_rc 2 "#3939 a graft claiming a merge of main and a merge-base that fails in the checkout: the push is refused"
+want_says "PUSH BLOCKED: This checkout does not read the history being pushed as the repository's objects alone give it" "#3939 and that refusal says the checkout reads the history differently"
+want_says "could not say which commit of" "#3939 and says the checkout could not say which commit of main the push merges"
+want_says "(exit 128)" "#3939 and gives git's exit"
+want_says "a graft (.git/info/grafts)" "#3939 and names the grafts file there"
+mv "$W/.git/info/grafts" "$WORK/hmb/grafts.aside"
+run_push "$W" "git push" "PATH=$WORK/mb-fails-here:$PATH"
+want_rc 0 "#3939 with that grafts file moved away the push is allowed again"
+# A replace ref that changes only whether the pushed commit held main's commit. The branch merged
+# main and pushed; the range merges another branch that holds the same commit of main; the replace
+# ref makes the old merge of main single parent. Asked here, git says the push merges main, and
+# asked alone it says the push merges nothing.
+W="$(mk_repo hrp)"
+"${G[@]}" -C "$W" checkout -qb feat >/dev/null 2>&1
+commit_file "$W" notes/feat.md $'Feature notes.\n'
+HRP_S0="$(git -C "$W" rev-parse HEAD)"
+"${G[@]}" -C "$W" checkout -q main >/dev/null 2>&1
+commit_file "$W" notes/main.md $'Main notes.\n'
+"${G[@]}" -C "$W" push -q origin main >/dev/null 2>&1
+"${G[@]}" -C "$W" checkout -qb other main >/dev/null 2>&1
+commit_file "$W" notes/other.md $'Other notes.\n'
+"${G[@]}" -C "$W" checkout -q feat >/dev/null 2>&1
+"${G[@]}" -C "$W" merge -q --no-edit origin/main >/dev/null 2>&1
+HRP_X0="$(git -C "$W" rev-parse HEAD)"
+commit_file "$W" notes/own.md $'Own notes.\n'
+"${G[@]}" -C "$W" push -qu origin feat >/dev/null 2>&1
+"${G[@]}" -C "$W" merge -q --no-ff --no-edit other >/dev/null 2>&1
+commit_file "$W" notes/more.md $'More notes, not pushed.\n'
+run_push "$W" "git push"
+want_rc 0 "#3939 control: another branch merged, main's commit already pushed, nothing set: allowed"
+"${G[@]}" -C "$W" replace --graft "$HRP_X0" "$HRP_S0" >/dev/null 2>&1
+if [ -n "$(git -C "$W" --no-replace-objects rev-parse --verify --quiet "$HRP_X0^2" 2>/dev/null)" ] && [ -n "$(git -C "$W" replace -l 2>/dev/null)" ] \
+   && ! git -C "$W" merge-base --is-ancestor origin/main '@{u}' 2>/dev/null \
+   && git -C "$W" --no-replace-objects merge-base --is-ancestor origin/main '@{u}' 2>/dev/null; then check "#3939 single parent merge fixture builds" ok
+else check "#3939 single parent merge fixture builds" "the replace ref was meant to make the pushed commit, asked plainly, lack main's commit it holds"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 a replace ref that makes the pushed merge of main single parent: the push is refused"
+want_says "PUSH BLOCKED: This checkout does not read the history being pushed as the repository's objects alone give it" "#3939 and the refusal says the checkout reads that history differently"
+want_says "Asked here, git says this push merges" "#3939 and says the checkout reads the push as merging main"
+want_says "a replace ref (git replace -l)" "#3939 and names the replace ref there"
+git -C "$W" replace -d "$HRP_X0" >/dev/null 2>&1
+run_push "$W" "git push"
+want_rc 0 "#3939 with that replace ref deleted the push is allowed again"
+
+# A replace ref that makes the pushed commit read as HEAD moved where the range starts, past the
+# branch's own unpushed commit, so its deferral was read by nothing. The start is found with
+# replace refs off.
+W="$(mk_merged_main m3939r both "// the retry is good enough for now")"
+git -C "$W" replace "$(git -C "$W" rev-parse '@{u}')" "$(git -C "$W" rev-parse HEAD)" >/dev/null 2>&1
+if mmf_built "$W" guide/old.md && [ -n "$(git -C "$W" for-each-ref refs/replace/ 2>/dev/null)" ] \
+   && [ "$(git -C "$W" merge-base '@{u}' HEAD 2>/dev/null)" != "$(git -C "$W" rev-parse '@{u}' 2>/dev/null)" ]; then check "#3939 replace ref fixture builds" ok
+else check "#3939 replace ref fixture builds" "the replace ref was meant to make git, asked plainly, start the range somewhere other than the pushed commit"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 a replace ref putting HEAD in place of the pushed commit: the push is refused"
+# The replace ref also makes the checkout's merge another one than the merge worked out alone, so
+# the push is refused outright with the replace ref named, and no line is judged from either.
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
+want_says "a replace ref (git replace -l)" "#3939 and the refusal names the replace ref"
+case "$MSG" in *"for now:"*) check "#3939 with the replace ref no line is judged from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 with the replace ref no line is judged from either merge" ok ;; esac
+W="$(mk_merged_main m3939s both "// the retry is good enough for now")"
+git -C "$W" update-ref "refs/alt/$(git -C "$W" rev-parse '@{u}')" "$(git -C "$W" rev-parse HEAD)" >/dev/null 2>&1
+run_push "$W" "git push" "GIT_REPLACE_REF_BASE=refs/alt/"
+want_rc 2 "#3939 the same replace ref under the namespace GIT_REPLACE_REF_BASE names: the push is refused"
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and that refusal says this checkout does not merge as the objects alone do"
+want_says "a replace ref (git replace -l)" "#3939 and that refusal names the replace ref"
+
+# A repository whose objects are SHA-256. Git asked alone reads no object there, so a push that
+# merges main is refused, with the object format named.
+W="$(GIT_DEFAULT_HASH=sha256 mk_merged_main m3939h clean)"
+if mmf_built "$W" guide/old.md && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then check "#3939 SHA-256 fixture builds" ok
+else check "#3939 SHA-256 fixture builds" "the repository was meant to hold SHA-256 objects and main's guide through one merge"; fi
+run_push "$W" "git push"
+unasked_refused "SHA-256, a push that only merged main" "git could not list the commits being pushed"
+want_says "git rev-parse --show-object-format" "#3939 SHA-256: the refusal says how to see the object format"
+
+# A post-index-change hook the checkout holds, which makes every index git writes there hold
+# HEAD's tree. A tree built through an index with git asked in the checkout comes out as HEAD's
+# own with this hook, so the diff is empty and a deferral in the branch's own unpushed commit is
+# read by nothing. Where git cannot be asked alone no tree is built: the push is refused.
+W="$(mk_merged_main m3939k both "// the retry is good enough for now")"
+mmf_index_hook "$W"
+if mmf_built "$W" guide/old.md && mmf_index_hook_answers "$W"; then check "#3939 index hook fixture builds" ok
+else check "#3939 index hook fixture builds" "the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+mmf_index_hook_forget "$W"
+run_push "$W" "git push" "TMPDIR=$WORK/names-no-folder"
+unasked_refused "a hook that rewrites every index, TMPDIR naming no folder" "a folder to ask git in could not be made"
+run_push "$W" "git push" "PATH=$WORK/lone-fails:$PATH"
+unasked_refused "a hook that rewrites every index, git failing when asked alone" "git could not list the commits being pushed"
+if [ "$(mmf_index_hook_runs "$W")" = 0 ]; then check "#3939 the hook that rewrites every index does not run for either refusal" ok
+else check "#3939 the hook that rewrites every index does not run for either refusal" "ran $(mmf_index_hook_runs "$W") times"; fi
+# A row per state, on the same push: the own deferral sits in a file both sides changed, the file
+# a start with files left out would leave out.
+for ua_state in $MMF_UNASKED_STATES; do
+  ua_bin="$(mmf_unasked_bin "$ua_state" "$WORK/unasked-bin")"
+  if [ -n "$ua_bin" ]; then check "#3939 $ua_state: the stand in for the state is made" ok; else check "#3939 $ua_state: the stand in for the state is made" "mmf_unasked_bin printed nothing"; fi
+  run_push "$W" "git push" "PATH=$ua_bin:$PATH"
+  unasked_refused "an own deferral in a file both sides changed, state $ua_state" "$(mmf_unasked_words "$ua_state")"
+done
+# The control: with git as installed the same push is refused by the gate itself, for the line.
+git -C "$W" config --unset core.hooksPath >/dev/null 2>&1; rm -f "$W/.git/hooks/post-index-change"
+run_push "$W" "git push"
+want_rc 2 "#3939 control: with git as installed the same push is refused for the branch's own line"
+want_says "src/shared.ts:3: for now:" "#3939 control: and the refusal names that line"
+case "$MSG" in *"PUSH BLOCKED: This push merges"*) check "#3939 control: and it is not the refusal for a state" "said: ${MSG:0:300}" ;; *) check "#3939 control: and it is not the refusal for a state" ok ;; esac
+W="$(mk_merged_main m3939kp both "// the retry is good enough for now")"
+mmf_index_hook "$W" "$WORK/m3939kp/hooks-elsewhere"
+if mmf_built "$W" guide/old.md && mmf_index_hook_answers "$W" && [ ! -e "$W/.git/hooks/post-index-change" ]; then check "#3939 index hook under core.hooksPath fixture builds" ok
+else check "#3939 index hook under core.hooksPath fixture builds" "the hook was meant to be found through core.hooksPath alone"; fi
+run_push "$W" "git push" "TMPDIR=$WORK/names-no-folder"
+unasked_refused "the same hook under core.hooksPath, TMPDIR naming no folder" "a folder to ask git in could not be made"
+W="$(GIT_DEFAULT_HASH=sha256 mk_merged_main m3939k256 both "// the retry is good enough for now")"
+mmf_index_hook "$W"
+if mmf_built "$W" guide/old.md && mmf_index_hook_answers "$W" && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then check "#3939 SHA-256 index hook fixture builds" ok
+else check "#3939 SHA-256 index hook fixture builds" "a SHA-256 repository holding the hook"; fi
+run_push "$W" "git push"
+unasked_refused "a hook that rewrites every index, in a SHA-256 repository (an own deferral in a file both sides changed)" "git could not list the commits being pushed"
 
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).

@@ -714,6 +714,102 @@ STUB_CLAUDE_ARGS="$ARGS_FILE" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git pus
 if grep -q '"symbol"' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #1722 the rubric does not ask an unused finding for its symbol"; fi
 if grep -qi 'lines the diff does not show' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #1722 the rubric does not tell the judge the diff is not the whole file"; fi
 
+# --- claude-config#3908: nothing set in the checkout answers for git in the merge that sets main apart
+# The pushed commit and main each changed lib/nine.js, the merge of main is clean, and the line to
+# judge is in a commit of the branch's own that was never pushed. A merge driver set in the
+# checkout that writes the pushed file must not change which lines the judge is shown: without it
+# the judge is shown the branch's own line, and with it the push is refused with the driver named
+# and the judge is not asked.
+. "$DIR/lib/merged-main-fixture.sh"
+OWN_SOURCE='export const own = 22; // OWN_SOURCE_MARK'
+JUDGE_IN="$TMPROOT/judge-stdin-3908"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_SOURCE"
+if mmf_both_built "$W" lib/nine.js "$OWN_SOURCE"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the branch's own line must be in lib/nine.js, which both sides changed, through one clean merge"; fi
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+want_code 2 "#3908 control: a finding in the branch's own unpushed commit, in a file both sides changed, is refused"
+if [ -f "$JUDGE_IN" ] && grep -q "OWN_SOURCE_MARK" "$JUDGE_IN"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control: the judge was not shown the branch's own line (or never asked)"; fi
+cp "$JUDGE_IN" "$JUDGE_IN.plain" 2>/dev/null
+mmf_pushed_file_driver "$W" lib/nine.js
+if mmf_driver_answers "$W" lib/nine.js; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting, and the judge is never asked (claude-config#3939).
+want_stderr "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
+want_stderr "a merge driver \(merge\.pushedfile\.driver\)" "#3939 and names the merge driver"
+want_stderr "Files the two merges give differently: lib/nine\.js" "#3939 and the file the two merges give differently"
+want_stderr "then push again" "#3939 and what to do"
+if [ ! -e "$JUDGE_IN" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the merge driver set the judge was asked, though the gate has no start to judge from"; fi
+# An override typed on the command does not lift this refusal: the gate reads the range before it
+# reads the override, and the range is where the refusal is.
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "SKIP_SIMPLIFY_CHECK=1 git push"
+want_code 2 "#3939 the merge driver, and the gate's override on the command: the push is refused all the same"
+want_stderr "a merge driver \(merge\.pushedfile\.driver\)" "#3939 with the override on the command the refusal is the same one"
+# Main's line is read from the repository the gate reads, so the absence below and the control
+# after it search for one text, and a fixture reworded later moves both.
+MAIN_LINE="$(sed -n 9p "$W/lib/nine.js" 2>/dev/null)"
+PUSHED_NINE="$(git -C "$W" show '@{u}:lib/nine.js' 2>/dev/null)"
+if [ -n "$MAIN_LINE" ] && [ -n "$PUSHED_NINE" ] && [ "$MAIN_LINE" != "$(sed -n 9p <<< "$PUSHED_NINE")" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: line 9 of lib/nine.js must be a line the merge of main brought, which the pushed commit does not hold"; fi
+# With nothing set, main's line is set apart: the judge of the first run above was not shown it.
+if [ -f "$JUDGE_IN.plain" ] && ! grep -qF "$MAIN_LINE" "$JUDGE_IN.plain"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 with nothing set the judge was shown main's line, which should be set apart (or the judge was never asked)"; fi
+# With the driver set the refusal quotes no line of main's as the branch's.
+if [ -n "$MAIN_LINE" ] && ! grep -qF "$MAIN_LINE" <<< "$ERR"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the merge driver set the refusal quoted main's line: [$ERR]"; fi
+# Where git cannot be asked alone for the merge, the same push with nothing set is refused
+# outright, in words that name the state, and the judge is never asked: no start standing in for
+# the merge is built for it to be shown lines from (claude-config#3939).
+unasked_simplify() {  # <state> : the last run_hook was refused for the state, and the judge not asked
+  want_code 2 "#3939 $1: the push is refused"
+  want_stderr "PUSH BLOCKED: This push merges" "#3939 $1: the refusal is the one for a merge git could not be asked alone for"
+  want_stderr "$(mmf_unasked_words "$1")" "#3939 $1: and it names the state"
+  want_stderr "then push again" "#3939 $1: and says what to do"
+  if [ ! -e "$JUDGE_IN" ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3939 $1: the judge was asked, though the gate has no start to judge from"; fi
+}
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_SOURCE"
+if mmf_both_built "$W" lib/nine.js "$OWN_SOURCE"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the history for the states where git cannot be asked alone must be built as the cases above build it"; fi
+for ua_state in $MMF_UNASKED_STATES; do
+  ua_bin="$(mmf_unasked_bin "$ua_state" "$TMPROOT/unasked-bin")"
+  if [ -n "$ua_bin" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3939 $ua_state fixture: the stand in for the state could not be made"; fi
+  rm -f "$JUDGE_IN"
+  STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push" "$ua_bin:$PATH_STUB"
+  unasked_simplify "$ua_state"
+done
+# The control: with git as installed the same push reaches the judge, and is refused on its finding.
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+want_code 2 "#3939 control: with git as installed the same push is judged, and refused on the finding"
+if [ -f "$JUDGE_IN" ] && grep -q "OWN_SOURCE_MARK" "$JUDGE_IN"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 control: with git as installed the judge was not shown the branch's own line (or never asked)"; fi
+W="$(GIT_DEFAULT_HASH=sha256 mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_SOURCE"
+if mmf_both_built "$W" lib/nine.js "$OWN_SOURCE" && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: a SHA-256 repository holding the same history"; fi
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+unasked_simplify sha256
+# The control for that absence: the same history with no default branch known, where main's
+# changes cannot be set apart, so the judge is shown main's line and the same search finds it.
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_SOURCE"
+if mmf_both_built "$W" lib/nine.js "$OWN_SOURCE"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control fixture: the history with no default branch must be built as the cases above build it"; fi
+( cd "$W" && git remote set-head origin -d; git update-ref -d refs/remotes/origin/main; git update-ref -d refs/remotes/origin/master ) >/dev/null 2>&1
+if git -C "$W" rev-parse --verify --quiet '@{u}' >/dev/null && ! git -C "$W" rev-parse --verify --quiet refs/remotes/origin/HEAD >/dev/null && ! git -C "$W" rev-parse --verify --quiet refs/remotes/origin/master >/dev/null && ! git -C "$W" rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control fixture: the no default branch case lost its upstream or kept a default branch"; fi
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+want_code 2 "#3908 control: with no default branch known the push is still judged"
+if [ -f "$JUDGE_IN" ] && [ -n "$MAIN_LINE" ] && grep -qF "$MAIN_LINE" "$JUDGE_IN"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control: main's line is not in what the judge is shown when main's changes are not set apart, so its absence above proves nothing"; fi
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

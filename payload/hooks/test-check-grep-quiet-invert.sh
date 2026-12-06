@@ -226,7 +226,7 @@ hook_not_says() {  # hook_not_says <needle> <description>
   case "$HOOK_MSG" in *"$1"*) fail=$((fail+1)); echo "FAIL: $2: wrongly said [$1]" ;; *) pass=$((pass+1)) ;; esac
 }
 QV_LINE="some_cmd | grep $QV 'pat'"
-mk_merged() {  # mk_merged <name> <clean|conflict> [line the resolution adds]
+mk_merged() {  # mk_merged <name> <clean|conflict|both> [line the resolution adds]
   mmf_repo "$WORKDIR/$1" "$2" scripts/old.sh "$QV_LINE
 " scripts/shared.sh "${3:-}${3:+
 }"
@@ -248,6 +248,28 @@ hook_not_says "scripts/old.sh" "#3015 and does not name main's line beside it"
 M="$(mk_merged mm3 conflict "plain resolution text")"
 hook_run "$M" "git push"
 want_hook 0 "#3015 control: a conflict resolved with clean text is allowed"
+
+# Nothing set in the checkout answers for git in that merge (claude-config#3908). The pushed commit
+# and main each changed scripts/shared.sh, the merge is clean, and the offending line is in a
+# commit of the branch's own that was never pushed. A merge driver in the repository's own settings
+# that writes the pushed file made the set apart merge already hold that line, so the gate read no
+# line of the branch's at all.
+M="$(mk_merged mm3908 both "$QV_LINE")"
+if mmf_built "$M" scripts/old.sh && grep -qF -- "$QV_LINE" "$M/scripts/shared.sh"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3908 the fixture did not build"; fi
+hook_run "$M" "git push"
+want_hook 2 "#3908 control: a line in the branch's own unpushed commit, in a file both sides changed, is refused"
+hook_says "scripts/shared.sh" "#3908 control: the refusal names the branch's own line"
+mmf_pushed_file_driver "$M" scripts/shared.sh
+if mmf_driver_answers "$M" scripts/shared.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+hook_run "$M" "git push"
+want_hook 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting (claude-config#3939).
+hook_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
+hook_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
+hook_says "Files the two merges give differently: scripts/shared.sh" "#3939 and the file the two merges give differently"
+hook_not_says "scripts/shared.sh:" "#3939 and judges no line from either merge"
+hook_not_says "scripts/old.sh" "#3908 and main's line is still set apart"
 
 M="$(mk_merged mm4 clean)"
 git -C "$M" update-ref -d refs/remotes/origin/main >/dev/null 2>&1

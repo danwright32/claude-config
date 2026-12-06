@@ -48,6 +48,8 @@
 #                  was exit 1, the non-blocking error, until "onFailure": "block" made exit 1 a
 #                  refusal. Reserved for a detector that wanted to decide and could not.
 #   findings       exit 2, the refusal on stderr, naming each file and what to do.
+#   the merge refusal
+#                  exit 2, ps_set_apart's words on stderr.
 #
 # Override: SKIP_ASSET_CHECK=1 git push ...  Explain to the user first, never skip silently.
 
@@ -68,6 +70,10 @@ did_not_run() {
 
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || did_not_run "shared push-scope library missing"
+# What ps_set_apart's refusal says after its first line. It decides nothing, so without it this
+# gate judges as before, and that refusal keeps its first line and names the file.
+# shellcheck source=lib/merge-refusal-words.sh
+. "$HOOK_DIR/lib/merge-refusal-words.sh" 2>/dev/null || true
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
@@ -104,16 +110,16 @@ mb="$(ps_merge_base "$base")"
 # pushed once merges main in, its upstream lacks every asset main gained since, so this gate refused
 # branches for files already on main that they never added. So the base is what merging that main
 # commit into the start gives, the shared answer the other push gates read (ps_merged_apart,
-# #3015), a tree id the detector takes as its base. When it cannot be set apart the start is the
-# base as before, and the refusal says why.
+# #3015), a tree id the detector takes as its base. Where that merge cannot be worked out from the
+# repository's objects alone, or this checkout answers differently from them, ps_set_apart refuses
+# the push itself: this gate reads its start as the state before the push, so no start is better
+# than one with files left out (claude-config#3939). The start is the base, and the refusal says
+# why, only where git cannot say whether the push merges the default branch (none is known, say).
 from="$mb"
 merge_unsplit=""
 if [ -n "$mb" ]; then
-  apart="$(ps_merged_apart "$mb")"
-  case "$apart" in
-    "apart "*) apart="${apart#apart }"; from="${apart%% *}" ;;
-    "whole "*) merge_unsplit="${apart#whole }" ;;
-  esac
+  ps_set_apart "$mb"
+  from="$PS_APART_FROM"; merge_unsplit="$PS_APART_WHOLE"
 fi
 
 out="$(python3 "$SCANNER" --repo "$repo_dir" --head HEAD --base "$from" 2>&1)"

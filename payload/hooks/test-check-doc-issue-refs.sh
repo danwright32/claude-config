@@ -719,6 +719,34 @@ want_code 2 "with no default branch known the merge is not set apart, so main's 
 want_says "docs/pii.md:2" "the whole range was read"
 want_says "could not be told from the branch's" "the refusal says part of what it judged came in through the merge"
 
+# ... and nothing set in the checkout answers for git in that merge (claude-config#3908). The
+# pushed commit and main each changed docs/shared.md, the merge is clean, and the stale claim is in
+# a commit of the branch's own that was never pushed. A merge driver in the repository's own
+# settings that writes the pushed file made the set apart merge already hold that line, so the doc
+# was in no list of the push's files and was never read.
+. "$DIR/lib/merged-main-fixture.sh"
+OWN_CLAIM="#77 is the issue for exporting the report."
+BIN="$(mk_bin)"; set_state "$BIN" 77 CLOSED "Export the report"
+R="$(mk_repo "$GH_URL")"
+git -C "$R" remote set-url origin "$(dirname "$R")/origin.git"
+mmf_both_in "$R" docs/shared.md "$OWN_CLAIM"
+git -C "$R" remote set-url origin "$GH_URL"
+if mmf_both_built "$R" docs/shared.md "$OWN_CLAIM"; then ok
+else bad "#3908 the fixture did not build: the branch's own claim must be in docs/shared.md, which both sides changed, through one clean merge"; fi
+run_hook "$BIN" "$R" "git push"
+want_code 2 "#3908 control: a stale claim in the branch's own unpushed commit, in a doc both sides changed, is refused"
+want_says "docs/shared.md:3" "#3908 control: the refusal names the branch's own line"
+mmf_pushed_file_driver "$R" docs/shared.md
+if mmf_driver_answers "$R" docs/shared.md; then ok; else bad "#3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+run_hook "$BIN" "$R" "git push"
+want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting (claude-config#3939).
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
+want_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
+want_says "Files the two merges give differently: docs/shared.md" "#3939 and the file the two merges give differently"
+case "$MSG" in *"docs/shared.md:3"*) bad "#3939 and judges no line from either merge: said [$MSG]" ;; *) ok ;; esac
+
 # ... and the same when the helper that sets the merge apart is missing beside the hook.
 NOPC="$WORKDIR/nopc"; mkdir -p "$NOPC"
 cp "$HOOK" "$NOPC/" && cp -R "$DIR/lib" "$NOPC/lib" && rm -f "$NOPC/lib/push-changes.sh"

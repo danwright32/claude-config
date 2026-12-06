@@ -185,9 +185,11 @@ fi
 # then merges main carries, from its upstream, every doc main gained since; those were judged on
 # main, and a stale claim in one refused every branch that brought main in. So the paths are read
 # from what the branch did beyond that merge. A doc the branch itself changes is still read whole,
-# main's lines in it included, because touching a file is when it is re-verified (above). When the
-# merge cannot be set apart (no default branch known, or git cannot work it out), the whole range
-# is judged as before and the refusal says why, never not at all (L93).
+# main's lines in it included, because touching a file is when it is re-verified (above). Where
+# that merge cannot be worked out from the repository's objects alone, or this checkout answers
+# differently from them, the helper refuses the push itself (ps_set_apart). The whole range is
+# judged, and the refusal says why, only where git cannot say whether the push merges the default
+# branch (none is known, say), never not at all (L93).
 from="$mb"
 merge_unsplit=""
 # shellcheck source=lib/push-changes.sh

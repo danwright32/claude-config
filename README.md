@@ -2047,7 +2047,10 @@ last pushed.
 
 ### The lessons advisory on every push
 
-`lessons-advisory.sh` runs before every `git push` in every project and never blocks one. It scans
+`lessons-advisory.sh` runs before every `git push` in every project to advise, not to refuse:
+it does not refuse a push through `ps_set_apart`, the function every push gate refuses from,
+and the one route by which it can still end with exit 2, `ps_both_readings` for a command whose
+second reading cannot be judged, is #4035. It scans
 only the lines the push ADDS (merge base to head, plus what a `git commit` in the same command is
 about to take), never whole files, so a pattern that already lived in a file is not raised again
 each time that file is touched. When one of its triggers matches it hands Claude a `LESSONS CHECK`
@@ -5888,7 +5891,8 @@ when the lock library or the folder for runs is missing.
 Every other PreToolUse gate that can refuse a call carries `onFailure: "block"` too (#1899), so a
 gate killed at its timeout, or one that crashes or cannot start, refuses the call instead of
 letting it through in silence. Claude Code counts any exit other than 0 or 2 as a failure, so the
-field is left off the hooks that never refuse (`rtk-rewrite.sh`, `lessons-advisory.sh`), where it
+field is left off the advisory hooks (`rtk-rewrite.sh`, which never refuses, and
+`lessons-advisory.sh`, which does not refuse a push but for the route in #4035), where it
 would turn slow advice into blocked work, and `hooks/test-gate-onfailure.sh` holds the list saying
 which hook is which and fails on a PreToolUse hook in neither. The four gates that used to say
 "could not judge, allowed" with exit 1 (`require-tests-before-push.sh`, `simplify-before-push.sh`,
@@ -6104,9 +6108,10 @@ commit gives (`git merge-tree`, which touches neither the index nor the working 
 main's commit subjects out of what the judge reads. What remains is the branch's own commits plus
 anything the merge commit holds that is in neither parent, so a conflict resolution, or an edit
 slipped into a merge, is still judged; a file that conflicted is always judged, however it was
-resolved. When no default branch is known (no `origin/HEAD`, `origin/main` or `origin/master`) or
-git cannot work out the merge (it needs 2.38 or later), the whole push is judged as before, never
-none of it, and a refusal says main's changes were in it and why.
+resolved. When no default branch is known (no `origin/HEAD`, `origin/main` or `origin/master`), the
+whole push is judged as before, never none of it, and a refusal says main's changes were in it and
+why. When git cannot work out the merge (it needs 2.38 or later), the push is refused, and the
+refusal says why and what to do (see "Where git cannot be asked alone" below).
 
 A commit can also reach main under another commit id, and then no merge brings it: a branch cut
 from another branch that main took as one squash commit still holds that branch's commits, and so
@@ -6161,8 +6166,222 @@ apart the same way (#3015), through the one answer every gate reads, `ps_merged_
 for two lines a guide on main holds byte for byte, which each branch only brought in by merging
 main. A line the branch writes, a conflict resolution's included, is still judged; a line already
 on main is not this push's, and is not reported anywhere else either. The duplication and public
-assets gates still read the whole range from the upstream. Each suite builds its case with
-`lib/merged-main-fixture.sh`.
+assets gates (`check-duplication.sh`, `check-public-assets.sh`) read the same answer (#3054). Each
+suite builds its case with `lib/merged-main-fixture.sh`.
+
+Git is asked for that merge alone (#3908). Asked in the checkout, as it was, git lets what is set
+there answer for it. A merge driver is a program named in git's settings, and one that writes the
+pushed file puts the branch's own change into the merged tree, so the change is in no diff a gate
+reads. So `ps_merged_apart` asks git inside a throwaway git folder that holds no settings,
+attributes, refs, grafts or shallow file, hands it none of the caller's variables, and has it
+read and write the repository's own objects. While git answers there, the history questions
+before the merge go the same way (whether the range holds a merge, which commit of main was merged,
+whether the pushed commit already held it), and
+what decides the answer from outside is the objects, the two names read in the checkout (HEAD and
+the default branch's remote tracking ref), and which git PATH finds. Where the range starts is
+found before any of that, in the checkout. Its first read, the commit the upstream and HEAD both
+come from, is asked with replace refs off, so a replace ref that stands HEAD in for the pushed
+commit cannot move the start past the branch's own commits. Its other reads still follow replace
+refs (#3942): on a branch rebased since its last push, one replace ref on main's newest commit
+moves the start past the branch's own commit.
+
+The checkout is then asked for the same merge once, only to compare (#3939). A local merge driver
+can also make the checkout's merge lack a line, by dropping it or by failing, and a gate that
+judges from that merge then refuses the branch for a line it did not write, where a gate that
+asks git alone and nothing else allows the push. So once the merge
+asked alone has answered, the throwaway folder is removed and
+`git merge-tree --write-tree --no-messages` is asked in the checkout with nothing held back. That
+call writes no index and no file of the working tree; the programs it can run are the merge
+drivers and filters the checkout names. Its answer is never the tree a gate judges from:
+
+- the same tree as the one asked alone, which is every push where nothing the checkout reads
+  changes the merge: the answer is the tree asked alone, once the history agrees too (below);
+- another tree: the push is refused outright. Every gate that reads the range says that this
+  checkout does not merge as git merges from the repository's objects alone, names what it found
+  that can do that (merge drivers, filters, merge and diff settings, an attributes file in any
+  place git reads one from, replace refs, a graft, a shallow file), lists the files the two
+  merges give differently, and says to remove or disable it for the push, with the commands to
+  look with and every place git reads attributes from. The refusal does not call the cause
+  local, because it need not be: a committed `.gitattributes` that names `merge=union`, or a
+  merge driver the repository's own installer registers, does this in every clone, and a
+  repository that commits such a rule has its pushes that merge main refused wherever the rule
+  changes the merge. A common setting does this too: with `merge.conflictStyle` set to `diff3`
+  or `zdiff3`, a file the merge leaves in conflict is written with other markers in the
+  checkout, so a push whose merge of main has a conflict is refused until the setting is off;
+- no tree (git fails there, prints something else first, or names a tree the objects lack):
+  nothing says the two merges agree, so the push is refused in the same way, saying the two
+  could not be compared. Never read as no difference.
+
+For a merge driver or a filter the refusal says exactly how to unset it for one push (#3908): one
+command to run before pushing again and one that puts it back. Each renames the section that
+holds it, in the one file git says it is set in, to a name git gives no meaning
+(`git config --file <file> --rename-section merge.<name> merge-off-for-one-push.<name>`), and
+back. Unsetting the keys does not serve: a driver's `name` left behind with no command makes
+git's merge die, and once every key is unset git drops the section and writes it again at the
+end of the file. The rename moves every key at once and shows no value, so a command line that
+holds a credential is never printed. For a settings file other repositories read too (the
+user's, the machine's, or a file under neither the repository's git folder nor its working
+tree), the refusal says before the first command that the driver or filter is off in every
+repository that reads the file until the second command is run. A command is printed only
+where it works as printed and
+leaves the file byte for byte as it was once undone. That needs every line that opens the
+section, and every line git's rename would take for its header, to be the line git itself
+writes, `[merge "<name>"]` alone on its line: git's rename
+does not find a header written with a capital (`[Merge "gen"]`) or one that follows another
+header on its line, and it writes any other spelling it does find (indented, `[merge.gen]`,
+more spaces, a key or a comment after it, a carriage return) again in git's own, so the file
+would not come back as it was. It also compares a line with the name it looks for only as far
+as the line's first `]`, so it takes the header of a second driver named `gen]x`, or a value's
+continued line that begins `[merge "gen]`, for the header of `gen`, and writes the rest of
+that line on a line of its own, which leaves a file git cannot read. The words file reads each
+line as the rename does, a character at a time, and tests the header by both readings, git's
+and the rename's. It changes nothing to do it: git is given the file's text on standard input
+as the first command would leave it. Where a header, or a line the rename would take for one,
+is written another way, where the name holds a
+`]` (git's rename reads a name only as far as the first one), where the keys are set
+on git's command line or in the variables the gates run with, in more than one place, in a file
+that cannot be found or written (for a link, the file it leads to and that file's folder, where
+git makes its lock file), in a file that is read only (git would replace it all the same, and
+the refusal says so), in a file whose path holds a character that does not paste on one
+line (shown as a question mark), in a file git reads more than once because it is included from
+two places, in a file that holds a null byte (git's rename cuts a line short at one and joins
+the next line to it), or beside a section set aside before and never put back, the
+refusal gives no command, says why, and names the keys and the place. Beside a section set
+aside before, it names the two sections to compare in that file and says git reads only the
+first: which one to keep is the person's to judge, so no command that deletes one is printed.
+A merge setting, an attributes file, a replace ref and a graft keep the words above.
+
+Commands are given only for the merge drivers and filters the differing files use. The words
+file asks `git check-attr merge filter` about the files the refusal lists, takes `merge.default`
+for a file with no merge attribute, and adds the driver that a named driver's `recursive` key
+hands the merge of two merge bases to. A filter such as git-lfs in the user's settings, which no
+differing file uses, is still named as found and gets no command, because setting it aside
+there would turn it off for every repository. `git check-attr` reads the index, and reading it
+runs the program `core.fsmonitor` names, so it is asked with `-c core.fsmonitor=false`; in a
+partial clone it fetches an attributes file the clone lacks, so there it is not asked. Where it
+is not asked, fails, would be handed a path git printed in quotes, or names none of the drivers
+and filters set here, every one found is covered as before, under a sentence saying that which
+one has to be unset is not known. One case of the last gets no command: where `git check-attr`
+gives the differing files one of git's own merge drivers (`merge=union`, `merge=binary`,
+`merge=text`, `merge` with no value, which hands the file to the text driver, or `-merge`,
+which hands it to the binary driver) and none set here,
+unsetting what is set here would change nothing. The refusal then says so in one sentence, with
+the attribute as git gave it and each line that holds it in an attributes file git reads for
+those files (at most five, then how many more), or that the rule was not found in a file where
+it comes from a tree. A line is matched as text, so it may be a rule for another file. Where a
+file has no merge attribute and `merge.default` names one of git's own drivers, the sentence
+names that setting, not an attribute, and says that unsetting a driver or a filter found here
+would change nothing.
+
+What a refusal says after its first line is in `lib/merge-refusal-words.sh`, which every gate
+that refuses through `ps_set_apart` loads after `lib/push-scope.sh`, and which
+`lib/push-changes.sh` loads for the gates that read the range through it. It decides nothing: the first line is printed
+before the file is asked for anything, so with it gone the push is refused all the same and the
+refusal names the file. What its functions write on standard error is dropped, so a damaged
+copy's complaints (bash's "command not found" for a function that is gone) never stand before
+the refusal's first line. So every one of them loads it as a file it carries on without: a gate
+that stopped for a missing file of words, or let a push through unjudged, would be switched off
+by it. It is a file of its own because the merge helper sources
+`lib/push-scope.sh` and never refuses a push, and the Slack drafts gate reads everything the
+helper sources inside a step budget.
+
+What the checkout says of the history is compared in the same way. A graft or a replace ref can
+make the checkout say a push merges a commit of main it never merged, or hide a merge it made,
+and a gate that reads the history in the checkout then judges another range than one that reads
+the objects alone. So once git asked alone has said what the push merges (nothing, or one commit
+of main), the checkout is asked the same questions, and where it answers anything else, or cannot
+answer, the push is refused: the refusal gives both answers, names the replace refs, grafts file
+or shallow file it found, and says how to take each away for the push (`git replace -d`, moving
+the grafts file to another name, `git fetch --unshallow origin`). Files inside the git folder are
+named where git keeps them, so in a linked worktree the path is the main checkout's.
+
+No tree is built for a refusal. A tree with the differing files left out judges more only for a
+gate that reads added lines, for which a file left out is a file read whole.
+`check-public-assets.sh` takes the tree as the state before the push, reads a file left out as a
+file that held nothing, and allows a push it refuses from the merge.
+
+The refusal comes from one function, `ps_set_apart` in `lib/push-scope.sh`. Every gate that reads
+the range calls it at its top level and reads the start from three variables; where the answer is
+the refusal, the function prints it and ends the hook with exit 2 itself, so no gate has a branch
+of its own to leave out. `test-merged-apart.sh` scans `payload/` and fails on a file that reads
+the shared answer any other way. The test and simplify gates read the range before they read
+their override, so an override typed on the command does not lift this refusal there.
+
+`lessons-advisory.sh` advises, and must not refuse a push here, so it alone hands the function
+a second word, `advice` (it can still end with exit 2 by another route, `ps_both_readings`,
+for a command whose second reading cannot be judged: #4035). Where the answer is the refusal the function then prints nothing and returns status 1,
+and the hook exits 0 after one line, `LESSONS ADVISORY DID NOT RUN`, saying it could not tell
+what the push merges of the default branch from what the branch itself changed and that the push
+gates say what to do. A second word can be handed over in ways no pattern for one reads (all
+the arguments, an array, the function's name in a variable, `eval`), so the same suite fails on
+any line under `payload/`, outside the suites, that names the function and is not the library's
+definition, that hook's one line, or a gate's call with its one quoted variable. It also runs
+every hook that names the function, however it does, on a push whose merge a driver changed,
+where each gate has to refuse, and fails where a gate known to read the range is not among
+them.
+
+Where git cannot be asked alone (no throwaway folder, git failing when asked there, or a commit
+the merge needs that the objects lack, as in a shallow clone cut just below it), judging the whole
+range is not the strict side by itself: a line the branch puts back that main took out is in no
+diff from the pushed commit, which already held it, and it shows only against what main holds. So
+no merge is asked for there at all, and none is stood in for. The checkout is asked about the
+history and nothing else: whether the range holds a merge, which commit of main was merged, and
+whether the pushed commit already held it. Where the answers say the push merges main, the push
+is refused outright (#3939), through `ps_set_apart` like the refusal above. Every gate says that
+the push merges main and that the merge could not be worked out from the repository's objects
+alone, names which state it is, and says what to do:
+
+- no throwaway folder (`TMPDIR` naming no folder, say): give `mktemp` a temporary folder it can
+  write in;
+- git cannot list the commits or read the history when asked there, as in a shallow clone cut
+  near the fork: `git fetch --unshallow origin`. A SHA-256 repository is always in this state,
+  because the throwaway folder says nothing of the object format, and there only a push that
+  merges nothing of the default branch gets through;
+- `git merge-tree` fails there or is missing, and the remedy is named by what the repository is.
+  A partial clone (blobless or treeless) holds every commit and lacks files until git first
+  reads them in the checkout, and git asked alone has no remote to fetch from, so
+  `git fetch --unshallow` has nothing to bring in there: the refusal gives the command
+  `git merge-tree <pushed commit> <main's commit>` with both ids filled in, which run once in the
+  checkout makes git fetch what that merge reads. A shallow clone: `git fetch --unshallow origin`.
+  Neither: a git older than 2.38 has no such merge, and the remedy is a newer git.
+
+A push that merges nothing is untouched in every one of those states. The cost is that a push
+which does merge main is refused from a shallow clone cut near the fork, with a git older than
+2.38, from a SHA-256 repository, from a partial clone until that merge has been asked once in the
+checkout, and while the temporary folder cannot be used.
+
+No tree is built in place of a merge that could not be worked out: neither the pushed commit's
+tree with each file both sides changed left out, nor the empty tree. A gate that reads added
+lines judges more from either. `check-public-assets.sh` takes its start as the state before the
+push, so a file left out reads as a file that held nothing, and a push whose own edit removes the
+last reference to a served image is allowed where that reference sits in a file both sides
+changed. `test-check-public-assets.sh` holds that push in each state. A tree built through an
+index in the checkout is also whatever the checkout's `post-index-change` hook leaves in that
+index: with such a hook the gates would judge an empty diff. So `test-push-changes.sh` fails on a
+line of `lib/push-scope.sh` that calls `read-tree`, `update-index`, `write-tree`, `mktree` or
+`hash-object` through `git` or `ps__alone`,
+the calls such a tree is built with. The scan reads those spellings and no other, and it does
+not keep every program of the checkout away from the gates. For a plain `git push` the gates run
+none. For a command that commits before it pushes, the library lists the new files that commit
+would take with `git ls-files --others`, which reads the index and runs the program
+`core.fsmonitor` names, and the checkout's `post-index-change` hook can run too.
+
+Where the checkout cannot say whether the range holds a merge or which commit of main was merged,
+or knows no default branch, the whole range is judged and the refusal says why; with no default
+branch known a line put back is still not seen. Where the checkout names the commit of main the
+range reaches and cannot say whether the pushed commit already held it, the push is refused like
+one it says merges main.
+
+No attribute is read for the merge asked alone, a committed `.gitattributes`
+included, so a file a repository merges with git's own union driver is merged the ordinary way
+there. The checkout's merge does read it, so the two can differ in that file when both sides
+changed it, and the push is then refused. In this repository the sync tool sets a `merge=ours`
+rule for the lesson index files in the clone it syncs from (`ensure_derived_file_merge_rule`), so
+in that clone a push made through these gates that merges main after both sides changed one of
+those files is refused until the rule is taken out of `.git/info/attributes`.
+Only the merge is asked alone: each
+gate's own `git diff` from that tree still runs in the checkout (#3925). `test-merged-apart.sh`
+holds one case per local thing, and each gate's suite holds the driver case.
 
 A merge of main can only be set apart once it is committed. In `git commit --no-edit && git push`
 with the merge still in progress, the merge commit does not exist when the gates run, so each of

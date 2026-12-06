@@ -884,6 +884,58 @@ W="$(mk_merged_main_repo conflict "plain resolution text")"
 run_style_hook "$E2E" "cd $W && git push"
 want_style_code 0 "#3015 a conflict resolved with clean text is allowed"
 
+# --- nothing set in the checkout answers for git in that merge (claude-config#3908) ---
+# The pushed commit and main each changed app/shared.ts, the merge is clean, and the forbidden
+# character is in a commit of the branch's own that was never pushed. A merge driver in the
+# repository's own settings that writes the pushed file made the set apart merge already hold that
+# line, so the gate read no line of the branch's at all and let the push go.
+W="$(mk_merged_main_repo both "$BAD")"
+if mmf_built "$W" guide/old.md && grep -qF -- "$BAD" "$W/app/shared.ts"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the branch's own line must be in app/shared.ts, which both sides changed, through one clean merge"; fi
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 2 "#3908 control: a forbidden character in the branch's own unpushed commit, in a file both sides changed, is refused"
+want_says "app/shared.ts" "#3908 control: the refusal names the branch's own line"
+mmf_pushed_file_driver "$W" app/shared.ts
+if mmf_driver_answers "$W" app/shared.ts; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting (claude-config#3939).
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
+want_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
+want_says "Files the two merges give differently: app/shared.ts" "#3939 and the file the two merges give differently"
+want_says "then push again" "#3939 and what to do"
+want_silent_on "app/shared.ts:" "#3939 and judges no line from either merge"
+want_silent_on "guide/old.md" "#3908 and main's line is still set apart"
+# With the driver gone the gate judges again, so the refusal above was the setting's doing.
+git -C "$W" config --unset merge.pushedfile.driver
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 2 "#3939 control: with the driver gone the branch's own line is judged again"
+want_says "app/shared.ts:" "#3939 control: and the refusal names the branch's own line"
+want_silent_on "This checkout does not merge as git merges" "#3939 control: and says nothing of the checkout merging differently"
+# Where git cannot be asked alone for the merge, the same push is refused outright, in words that
+# name the state, and no line is judged from a start standing in for the merge (claude-config#3939).
+unasked_style() {  # <state> : the last run_style_hook was refused for the state
+  want_style_code 2 "#3939 $1: the push is refused"
+  want_says "PUSH BLOCKED: This push merges" "#3939 $1: the refusal is the one for a merge git could not be asked alone for"
+  want_says "$(mmf_unasked_words "$1")" "#3939 $1: and it names the state"
+  want_says "then push again" "#3939 $1: and says what to do"
+  want_silent_on "app/shared.ts:" "#3939 $1: and judges no line"
+  want_silent_on "guide/old.md" "#3939 $1: and reads no line of main's as the branch's"
+}
+for ua_state in $MMF_UNASKED_STATES; do
+  ua_bin="$(mmf_unasked_bin "$ua_state" "$WORKDIR/unasked-bin")"
+  if [ -n "$ua_bin" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3939 $ua_state fixture: the stand in for the state could not be made"; fi
+  PATH="$ua_bin:$PATH" run_style_hook "$E2E" "cd $W && git push"
+  unasked_style "$ua_state"
+done
+W="$(GIT_DEFAULT_HASH=sha256 mk_merged_main_repo both "$BAD")"
+if mmf_built "$W" guide/old.md && grep -qF -- "$BAD" "$W/app/shared.ts" && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: a SHA-256 repository holding the branch's own line in app/shared.ts through one clean merge"; fi
+run_style_hook "$E2E" "cd $W && git push"
+unasked_style sha256
+
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).
 W="$(mk_merged_main_repo clean)"
