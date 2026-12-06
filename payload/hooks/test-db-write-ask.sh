@@ -327,6 +327,14 @@ expect_bash "--command= with a select, its output redirected and piped" none 'ps
 expect_bash "two -c, the second a write" ask 'psql -c "select 1" -c "truncate runs"'
 expect_bash "an assignment, cd and sudo in front" ask 'cd /srv && PGPASSWORD=x sudo -u postgres psql -c "drop table runs"'
 expect_bash "inside bash -c" ask "bash -c 'psql -c \"delete from runs\"'"
+# A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
+expect_bash "inside a quoted heredoc to bash" ask "bash <<'EOF'"$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside an unquoted heredoc to bash" ask 'bash <<EOF'$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside a quoted heredoc to sh" ask "sh <<'EOF'"$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside an unquoted heredoc to zsh" ask 'zsh <<EOF'$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside a quoted heredoc to cat piped to bash" ask "cat <<'EOF' | bash"$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside a heredoc to bash, a select" none "bash <<'EOF'"$'\npsql -c "select 1"\nEOF'
+expect_bash "inside a heredoc to cat alone, which runs nothing" none "cat <<'EOF'"$'\npsql -c "delete from runs"\nEOF'
 expect_bash "inside a substitution" ask 'n="$(psql -Atc "delete from runs returning 1")"'
 expect_bash "after then, in an if" ask 'if true; then psql -c "alter table runs add column x int"; fi'
 expect_bash "through docker exec, a write" ask 'docker exec -i supabase_db psql -U postgres -c "update runs set note = 1"'
