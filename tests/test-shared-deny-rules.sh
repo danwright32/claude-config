@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Holds the Read deny rules both Macs share to exactly the three stored login folders, and holds
-# the sync to carrying them and nothing else under permissions (claude-config#3563).
+# Holds the Read deny rules both Macs share to exactly the three stored login folders and the one
+# key the merge gates sign their readings with, and holds the sync to carrying them and nothing
+# else under permissions (claude-config#3563, #4504).
 #
 # WHY. Measured 2026-11-24 on the work MacBook and 2026-11-25 on the personal MacBook: neither
 # Mac's settings.json held a single deny rule, so a session misled by something it read could open
@@ -17,6 +18,14 @@
 # its folder at any depth and nothing outside it: a project's own .ssh or .wrangler folder, the
 # rest of Library/Preferences and every ordinary file stay readable.
 #
+# THE KEY RULE. Read(~/.claude/state/merge-readings.key) names one file and no folder. The merge
+# gates take a shared reading only when it ends in an HMAC made with that key, and the hook that
+# refuses a session's Edit, Write and Bash calls on the key never sees a Read call, so without the
+# rule a session could read the key and sign a reading of its own. The readings folder beside the
+# key stays readable: a reading holds a gate's answer and no secret, and one made without the key
+# is taken by no gate. No headless run has been made of this rule; the matcher here holds it to
+# the one file.
+#
 # THE MATCHER follows what Claude Code documents for a Read rule's path ("gitignore pattern
 # syntax", with ~/path "from home directory", * inside one name and ** across folders, a leading
 # dot matched like any other character). It is run against fixed patterns before it is believed
@@ -26,7 +35,7 @@
 # THE SYNC. permissions otherwise stays each Mac's own, so the pull ADDS each shared rule to that
 # Mac's permissions.deny and touches nothing else there: its allow and ask rules, its mode and its
 # own deny rules survive, a second pull changes nothing, and a rule is never removed. The shared
-# file may hold permissions.deny only, and only these three rules: an allow rule, a mode, or a
+# file may hold permissions.deny only, and only the rules named here: an allow rule, a mode, or a
 # rule wide enough to stop a Mac's sessions reading their own projects is refused whole.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -88,11 +97,21 @@ rule_match 'Read(~/a/**)' /h/u /h/other/a/b && bad "matcher: ~/a/** matched anot
 rule_match 'Read(~/a/*.pdf)' /h/u /h/u/a/x.pdf && ok || bad "matcher: * should match inside one name"
 rule_match 'Read(~/a/*.pdf)' /h/u /h/u/a/b/x.pdf && bad "matcher: * crossed a folder" || ok
 rule_match 'Read(~/**)' /h/u /h/u/anything/at/all && ok || bad "matcher: ~/** should match everything under home"
+rule_match 'Read(~/a/b.key)' /h/u /h/u/a/b.key && ok || bad "matcher: a rule naming one file should match that file"
+rule_match 'Read(~/a/b.key)' /h/u /h/u/a/b.key.bak && bad "matcher: a rule naming one file matched a longer name beside it" || ok
+rule_match 'Read(~/a/b.key)' /h/u /h/u/a/bxkey && bad "matcher: the dot in a file's name matched another character" || ok
+rule_match 'Read(~/a/b.key)' /h/u /h/u/a/b/c && bad "matcher: a rule naming one file matched a file in a folder beside it" || ok
+rule_match 'Read(~/a/b.key)' /h/u /h/u/x/a/b.key && bad "matcher: a rule naming one file matched the same name deeper than home" || ok
 
 WANT_RULES='Read(~/.ssh/**)
 Read(~/.sfdx/**)
-Read(~/Library/Preferences/.wrangler/config/**)'
+Read(~/Library/Preferences/.wrangler/config/**)
+Read(~/.claude/state/merge-readings.key)'
+KEY_RULE='Read(~/.claude/state/merge-readings.key)'
+# The three login folder rules alone: what a Mac's settings.json holds from a pull made before the
+# key rule was shared.
 THREE='["Read(~/.ssh/**)","Read(~/.sfdx/**)","Read(~/Library/Preferences/.wrangler/config/**)"]'
+SHARED_RULES='["Read(~/.ssh/**)","Read(~/.sfdx/**)","Read(~/Library/Preferences/.wrangler/config/**)","Read(~/.claude/state/merge-readings.key)"]'
 SCRIPT="$ROOT/claude-sync"
 SETTINGS="$ROOT/payload/settings.shared.json"
 # The shared file a pull is handed in the checks below: this repository's own.
@@ -100,16 +119,20 @@ SHARED_JSON="$(cat "$SETTINGS")"
 
 rules="$(jq -r '.permissions.deny // [] | if type == "array" then .[] else error("not an array") end' "$SETTINGS" 2>/dev/null)"
 if [ "$rules" = "$WANT_RULES" ]; then ok
-else bad "payload/settings.shared.json does not carry exactly the three Read deny rules under permissions.deny (it carries: ${rules:-none}), so neither Mac is given them and a session's file tools can open SSH keys and the stored Cloudflare and Salesforce logins"; fi
+else bad "payload/settings.shared.json does not carry exactly the four Read deny rules under permissions.deny (it carries: ${rules:-none}), so neither Mac is given them and a session's file tools can open SSH keys, the stored Cloudflare and Salesforce logins, or the key the merge gates sign their readings with"; fi
 if [ "$(jq -c '.permissions // {} | keys' "$SETTINGS" 2>/dev/null)" = '["deny"]' ]; then ok
 else bad "payload/settings.shared.json holds $(jq -c '.permissions // {} | keys' "$SETTINGS" 2>/dev/null) under permissions; it may hold deny and nothing else, since every other permission setting stays each Mac's own"; fi
 
 # The rules as written here are what the checks below judge, so a shared file that drops one fails
 # above and the path checks still say what each rule covers.
 while IFS= read -r r; do
+  # A whole folder under ~/, or one file under ~/ with no wildcard in its path: a wildcard anywhere
+  # but a closing /** could reach files nobody named.
   case "$r" in
     'Read(~/'*'/**)') ok ;;
-    *) bad "rule '$r' is not Read(~/<folder>/**), so it names a home folder or a relative path and cannot hold on both Macs" ;;
+    'Read(~/'*[*?]*')') bad "rule '$r' holds a wildcard that is not a closing /**, so what it covers is not one folder or one file" ;;
+    'Read(~/'?*')') ok ;;
+    *) bad "rule '$r' is neither Read(~/<folder>/**) nor Read(~/<file>), so it names a home folder or a relative path and cannot hold on both Macs" ;;
   esac
   case "$r" in
     */Users/*|*/home/*) bad "rule '$r' names a home folder" ;;
@@ -138,12 +161,18 @@ for home in /Users/alice "/home/bob smith"; do
     "$home/.sfdx/orgs/sandbox.json"
     "$home/Library/Preferences/.wrangler/config/default.toml"
     "$home/Library/Preferences/.wrangler/config/staging/default.toml"
+    "$home/.claude/state/merge-readings.key"
   )
   never=(
     "$home/.zshrc"
     "$home/.gitconfig"
     "$home/.claude/settings.json"
     "$home/.claude/CLAUDE.md"
+    "$home/.claude/state/merge-readings/0123abcd"
+    "$home/.claude/state/merge-readings.key.bak"
+    "$home/.claude/state/lesson-merges/answers.jsonl"
+    "$home/.claude/state/session-notes/project/session/handoff.md"
+    "$home/Non-icloudDocuments/Apps/Ovation/.claude/state/merge-readings.key"
     "$home/.sshrc"
     "$home/.ssh-old/id_rsa"
     "$home/.sfdx-notes.txt"
@@ -166,13 +195,13 @@ for home in /Users/alice "/home/bob smith"; do
     if match_any "$home" "$f"; then bad "a rule covers $f for the home folder $home, which must stay readable"; else ok; fi
   done
 done
-# Each rule covers its own folder and neither of the others', so dropping one opens exactly that folder.
+# Each rule covers its own folder or file and none of the others', so dropping one opens exactly that one.
 while IFS= read -r r; do
   hits=0
-  for f in /Users/alice/.ssh/id_rsa /Users/alice/.sfdx/alias.json /Users/alice/Library/Preferences/.wrangler/config/default.toml; do
+  for f in /Users/alice/.ssh/id_rsa /Users/alice/.sfdx/alias.json /Users/alice/Library/Preferences/.wrangler/config/default.toml /Users/alice/.claude/state/merge-readings.key; do
     rule_match "$r" /Users/alice "$f" && hits=$((hits + 1))
   done
-  [ "$hits" -eq 1 ] && ok || bad "rule '$r' covers $hits of the three login folders; each rule covers exactly one"
+  [ "$hits" -eq 1 ] && ok || bad "rule '$r' covers $hits of the three login folders and the readings key; each rule covers exactly one"
 done <<< "$WANT_RULES"
 
 # ---- The sync carries them: a pull adds them, keeps the Mac's own rules, and refuses anything else ----
@@ -237,7 +266,7 @@ out2="$(pull)"
 grep -q 'permissions\.deny' <<< "$out2" && bad "a second pull claims to have written permissions.deny again" || ok
 # Status is quiet about the rules while they are all there, and names one a hand edit dropped.
 st="$(status)"
-grep -q -i 'deny rule' <<< "$st" && bad "status speaks of deny rules on a Mac that holds all three: $(grep -i 'deny rule' <<< "$st")" || ok
+grep -q -i 'deny rule' <<< "$st" && bad "status speaks of deny rules on a Mac that holds them all: $(grep -i 'deny rule' <<< "$st")" || ok
 jq -c '.permissions.deny -= ["Read(~/.ssh/**)"]' "$H/settings.json" > "$H/settings.json.tmp" && mv "$H/settings.json.tmp" "$H/settings.json"
 st="$(status)"
 if line_has "$st" 'as a deny rule' 'Read(~/.ssh/**)'; then ok
@@ -245,12 +274,41 @@ else bad "status does not name Read(~/.ssh/**) on a Mac whose settings.json lost
 line_has "$st" 'as a deny rule' 'Read(~/.sfdx/**)' && bad "status names Read(~/.sfdx/**) as missing on a Mac that holds it" || ok
 pull >/dev/null
 has_rule 'Read(~/.ssh/**)' && ok || bad "the next pull did not put back a shared deny rule a hand edit dropped"
+# The same for the readings key, which is no stored login, so status must not call it one.
+jq -c --arg r "$KEY_RULE" '.permissions.deny -= [$r]' "$H/settings.json" > "$H/settings.json.tmp" && mv "$H/settings.json.tmp" "$H/settings.json"
+st="$(status)"
+if line_has "$st" 'as a deny rule' "$KEY_RULE"; then ok
+else bad "status does not name $KEY_RULE on a Mac whose settings.json lost it"; fi
+line_has "$st" 'as a deny rule' 'stored logins' && bad "status says the missing rule covers stored logins when the one rule missing is the readings key" || ok
+pull >/dev/null
+has_rule "$KEY_RULE" && ok || bad "the next pull did not put back the readings key rule a hand edit dropped"
 
-# A Mac with no permissions block at all gains the three, and nothing else under permissions.
+# A Mac that holds the three login folder rules from an earlier pull, between rules of its own,
+# gains the readings key rule once, after them all, and keeps the order it had.
+UPGRADE="$(jq -cn --argjson three "$THREE" '{model: "opus", permissions: {deny: (["Read(./secrets/**)"] + $three + ["Bash(curl *)"]), defaultMode: "auto"}}')"
+fixture upgrade "$SHARED_JSON" "$UPGRADE"
+out="$(pull)"
+if [ "$(jq -c '.permissions.deny' "$H/settings.json" 2>/dev/null)" = "$(jq -c --arg r "$KEY_RULE" '.permissions.deny + [$r]' <<< "$UPGRADE")" ]; then ok
+else bad "a Mac that held the three login folder rules did not end with its own list followed by $KEY_RULE once; it holds $(jq -c '.permissions.deny' "$H/settings.json" 2>/dev/null)"; fi
+[ "$(jq -r '.permissions.defaultMode' "$H/settings.json" 2>/dev/null)" = auto ] && ok || bad "the pull that added the readings key rule changed the Mac's own mode"
+grep -q 'permissions\.deny' <<< "$out" && ok || bad "the pull that added the readings key rule did not name permissions.deny as written"
+sum="$(cksum < "$H/settings.json")"
+pull >/dev/null
+[ "$(cksum < "$H/settings.json")" = "$sum" ] && ok || bad "a second pull rewrote a settings.json that already held the readings key rule"
+[ "$(count_rule "$KEY_RULE")" = 1 ] && ok || bad "after two pulls permissions.deny holds $KEY_RULE $(count_rule "$KEY_RULE") times; it must hold it once"
+
+# A shared file holding the readings key rule and no other is accepted, not refused.
+fixture keyonly "{\"permissions\": {\"deny\": [\"$KEY_RULE\"]}}" "$BARE"
+out="$(pull)"
+[ "$(jq -c '.permissions' "$H/settings.json" 2>/dev/null)" = "{\"deny\":[\"$KEY_RULE\"]}" ] && ok \
+  || bad "a shared file holding only $KEY_RULE did not land as that one rule; settings.json holds $(jq -c '.permissions' "$H/settings.json" 2>/dev/null)"
+grep -q 'refused settings\.shared\.json' <<< "$out" && bad "a shared file holding only $KEY_RULE was refused: $(grep 'refused settings\.shared\.json' <<< "$out")" || ok
+
+# A Mac with no permissions block at all gains every shared rule, and nothing else under permissions.
 fixture bare "$SHARED_JSON" "$BARE"
 out="$(pull)"
-[ "$(jq -c '.permissions' "$H/settings.json" 2>/dev/null)" = "{\"deny\":$THREE}" ] && ok \
-  || bad "a Mac with no permissions block did not end with exactly the three deny rules; it holds $(jq -c '.permissions' "$H/settings.json" 2>/dev/null)"
+[ "$(jq -c '.permissions' "$H/settings.json" 2>/dev/null)" = "{\"deny\":$SHARED_RULES}" ] && ok \
+  || bad "a Mac with no permissions block did not end with exactly the shared deny rules; it holds $(jq -c '.permissions' "$H/settings.json" 2>/dev/null)"
 
 # A Mac whose permissions.deny is not a list is left exactly as it was, and the pull says so.
 fixture oddmac "$SHARED_JSON" '{"model":"opus","permissions":{"deny":"Read(./x)"}}'
@@ -276,10 +334,10 @@ else bad "status does not say it could not check the deny rules on a Mac whose p
 
 # Anything else under permissions is refused whole, naming it, and writes nothing.
 for c in "allow:{\"allow\":[\"Bash(rm *)\"]}" \
-         "denyandallow:{\"deny\":$THREE,\"allow\":[\"Read(~/.ssh/**)\"]}" \
-         "ask:{\"deny\":$THREE,\"ask\":[\"Bash(ls)\"]}" \
-         "mode:{\"deny\":$THREE,\"defaultMode\":\"bypassPermissions\"}" \
-         "folders:{\"deny\":$THREE,\"additionalDirectories\":[\"~/.ssh\"]}" \
+         "denyandallow:{\"deny\":$SHARED_RULES,\"allow\":[\"Read(~/.ssh/**)\"]}" \
+         "ask:{\"deny\":$SHARED_RULES,\"ask\":[\"Bash(ls)\"]}" \
+         "mode:{\"deny\":$SHARED_RULES,\"defaultMode\":\"bypassPermissions\"}" \
+         "folders:{\"deny\":$SHARED_RULES,\"additionalDirectories\":[\"~/.ssh\"]}" \
          'nodeny:{}' \
          'string:{"deny":"Read(~/.ssh/**)"}' \
          'empty:{"deny":[]}' \
@@ -290,6 +348,10 @@ for c in "allow:{\"allow\":[\"Bash(rm *)\"]}" \
          'homepath:{"deny":["Read(//Users/someone/.ssh/**)"]}' \
          'edit:{"deny":["Edit(~/.ssh/**)"]}' \
          'projects:{"deny":["Read(~/.ssh/**)","Read(~/Non-icloudDocuments/**)"]}' \
+         'readingsfolder:{"deny":["Read(~/.claude/state/merge-readings/**)"]}' \
+         'statefolder:{"deny":["Read(~/.claude/state/**)"]}' \
+         'claudehome:{"deny":["Read(~/.claude/**)"]}' \
+         'keyedit:{"deny":["Edit(~/.claude/state/merge-readings.key)"]}' \
          'list:[]'; do
   name="${c%%:*}"; val="${c#*:}"
   fixture "bad-$name" "{\"ultracode\": true, \"permissions\": $val}" "$OWN"
@@ -299,6 +361,14 @@ for c in "allow:{\"allow\":[\"Bash(rm *)\"]}" \
   grep -q -E 'settings\.shared\.json.*permissions(\.[A-Za-z]+)? (is|holds) ' <<< "$out" && ok \
     || bad "the refusal of $val ($name) does not say what is wrong with permissions"
 done
+# The refusal of a rule not on the list names every rule that is, and says what the readings key
+# rule is, so the reader is not told that every shared rule names a folder of stored logins.
+fixture bad-listing '{"ultracode": true, "permissions": {"deny":["Read(~/**)"]}}' "$OWN"
+out="$(pull)"
+if line_has "$out" 'not one of the rules the sync shares' "$KEY_RULE"; then ok
+else bad "the refusal of a rule the sync does not share does not list $KEY_RULE among the rules it does"; fi
+if line_has "$out" 'not one of the rules the sync shares' 'the key the merge gates sign their readings with'; then ok
+else bad "the refusal of a rule the sync does not share does not say what the readings key rule names"; fi
 
 # A send keeps them: the shared file is edited in the repository only, so a send that really
 # publishes leaves the rules in the shared repository exactly as they were, and publishes none of
@@ -314,8 +384,8 @@ CLAUDE_HOME="$SH" SYNC_REPO="$C" bash "$SCRIPT" send >/dev/null 2>&1
 case "$(git -C "$B" show main:payload/CLAUDE.md 2>/dev/null)" in
   *'edited on this Mac'*) ok ;; *) bad "send fixture: the send did not publish, so it proves nothing about the shared file" ;;
 esac
-if [ "$(git -C "$B" show main:payload/settings.shared.json 2>/dev/null | jq -c '.permissions')" = "{\"deny\":$THREE}" ]; then ok
-else bad "after a send the shared repository's settings.shared.json no longer carries permissions.deny as exactly the three rules (it must not gain the Mac's own Read(./secrets/**), nor lose a rule)"; fi
+if [ "$(git -C "$B" show main:payload/settings.shared.json 2>/dev/null | jq -c '.permissions')" = "{\"deny\":$SHARED_RULES}" ]; then ok
+else bad "after a send the shared repository's settings.shared.json no longer carries permissions.deny as exactly the shared rules (it must not gain the Mac's own Read(./secrets/**), nor lose a rule)"; fi
 
 echo "test-shared-deny-rules: $pass passed, $fail failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

@@ -26,7 +26,8 @@
     "deny": [
       "Read(~/.ssh/**)",
       "Read(~/.sfdx/**)",
-      "Read(~/Library/Preferences/.wrangler/config/**)"
+      "Read(~/Library/Preferences/.wrangler/config/**)",
+      "Read(~/.claude/state/merge-readings.key)"
     ]
   }
 }
