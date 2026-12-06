@@ -364,11 +364,13 @@ export const spareRows = (picker: Picker): number => biggerSpareRows(`${BIGGER_I
 const NOT_AS_WRITTEN = 'The bigger is better guard refused this offer: its picker would not reach Dan as written.'
 const NOT_STORED = 'Nothing was stored. Send the whole offer again.'
 
-// Why the picker of two versions is too tall, or undefined when it is not: its first line is the
-// first fact's label, which is what a version takes away where either takes anything, and a
-// question whose top is above the window's edge is answered without that fact read. Every field
-// whose line takes more than a row is named with its rows, each line counted as the layout draws
-// it in a question this tall: with its label joined to it.
+// Why the picker of two versions is too tall, or undefined when it is not. Its first line opens
+// its first fact, which is what a version takes away where either takes anything: that fact's
+// label where the facts stand apart, and the label joined to the fact's first value where the
+// layout draws them joined, as it does any question that is too tall apart. A question whose top
+// is above the window's edge is answered without that fact read. Every field whose line takes
+// more than a row is named with its rows, each line counted as the layout draws it in a question
+// this tall: with its label joined to it.
 const twoVersionsTooTall = (offer: Two, picker: Picker): string | undefined => {
   const rows = pickerRows(picker)
   if (rows.hidden <= ROWS_ABOVE_QUESTION) return undefined

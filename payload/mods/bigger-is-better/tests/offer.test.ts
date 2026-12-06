@@ -412,7 +412,8 @@ test('a recommendation that runs to a second row is counted with the facts: the 
   // TWO is 14 rows, its recommendation two of them, with a blank line between each two facts.
   expect(questionRows(TWO)).toBe(14)
   // FIFTEEN_ROWS has each risk at three rows, so its facts are joined and closed up, and one more row does not fit.
-  expect(questionRows(FIFTEEN_ROWS)).toBe(15)
+  expect(TWO_VERSION_ROWS).toBe(15)
+  expect(questionRows(FIFTEEN_ROWS)).toBe(TWO_VERSION_ROWS)
   expect(pickerOf(readOffer(FIFTEEN_ROWS)).question.split('\n\n')).toHaveLength(2)
   expect(pickerFault(readOffer(FIFTEEN_ROWS))).toBeUndefined()
   expect(questionRows(SIXTEEN_ROWS)).toBe(16)
@@ -1372,7 +1373,7 @@ test('an offer format 2 stored with two versions is asked with every file it del
   ])
 })
 
-test('an offer format 1 stored is read by format 1 alone: it comes back as it was written, with no list of paths put on it, and its picker has no Deletes row', async () => {
+test('an offer format 1 stored is read by format 1 alone: it comes back as it was written, with no list of paths put on it, and its picker has no Deletes fact', async () => {
   const stored = engine({ 'offer:f1picked': FORMAT_1_PICKED })
   const read = await storedOffer(stored.$ as never, 'f1picked')
   expect(read).toEqual(FORMAT_1_PICKED)
