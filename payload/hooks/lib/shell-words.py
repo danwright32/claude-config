@@ -24,8 +24,10 @@ hook that slow is killed and the command goes unscreened.
       `env -S`, when it hands a string to a shell or eval, with 0x1d and why after it when that string
       cannot be read; `direct` or `source` with 0x1d and why, for a script file run by its path or
       sourced, which hands no string (claude-config#1623); else empty>" 0x1e, the commands a wrapper runs being records of their own right
-      after it (claude-config#1478). Exit 3 as commands; see read(), command_rest(), gh_path(),
-      git_path(), rtk_field() and wrapped().
+      after it (claude-config#1478), and so are the commands of a heredoc a shell reads its commands
+      from, after that shell's record, which keeps its reason (claude-config#4497). Exit 3 as
+      commands, and for such a body only the crude cut can read; see read(), command_rest(),
+      gh_path(), git_path(), rtk_field() and wrapped().
   shell-words.py read-each <how many>   stdin: that many whole commands, each ended by 0x1e
       each command's read reading, in one python start. Printed first, ended by 0x1e, is one word
       for each command, a space between: x where its reading raised, else "<exit code>:<pieces>",
@@ -3000,7 +3002,9 @@ def program_field(text):
 # shell reading its commands from its input (a pipe, a here string, a heredoc), wrapping past
 # MAX_DEPTH, or an eval that changes directory, since eval runs in the shell around it and every
 # directory read after it would be wrong. A mention (echo, a grep pattern, a commit message, a
-# heredoc body) is no command, so it is never a wrapper.
+# heredoc body no shell reads its commands from) is no command, so it is never a wrapper. A shell
+# reading its commands from a heredoc is reported the same, and its body's commands are records
+# all the same (claude-config#4497, below).
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 # A shell's long options that take the next word as their value.
 SHELL_VALUED = {"--rcfile", "--init-file"}
@@ -3122,7 +3126,25 @@ def wrapped(rest):
             kept.append(words[k])
             k += 1
         return ARGUMENT_RUNNERS[name](kept)
-    has_c, reads_input, operands, options = False, False, [], True
+    use = _shell_use(words)
+    if use is None:
+        return None
+    has_c, reads_input, operands, _ = use
+    if has_c:
+        return (name + " -c", operands[0], "") if operands else None
+    if operands and not reads_input:
+        # A script file: its commands are in the file, not the command, and no gate reads files.
+        return (name, None, WHY_FILE % operands[0])
+    return (name, None, WHY_INPUT)
+
+
+def _shell_use(words):
+    """(has_c, reads_input, operands, asks_input) for a shell's words, its name first, or None for
+    one that only prints its version or its help. has_c says it was given -c; reads_input that a
+    redirection gives it an input or it was given -s; operands are its words that are no option and
+    no redirection; asks_input that it was given -s, so its commands come from its input whatever
+    its operands are."""
+    has_c, reads_input, asks_input, operands, options = False, False, False, [], True
     k = 1
     while k < len(words):
         w = words[k]
@@ -3144,19 +3166,85 @@ def wrapped(rest):
             if w[0] == "-" and "c" in letters:
                 has_c = True
             if w[0] == "-" and "s" in letters:
-                reads_input = True
+                reads_input = asks_input = True
             k += 1 + letters.count("o") + letters.count("O")
             continue
         else:
             options = False
             operands.append(w)
         k += 1
-    if has_c:
-        return (name + " -c", operands[0], "") if operands else None
-    if operands and not reads_input:
-        # A script file: its commands are in the file, not the command, and no gate reads files.
-        return (name, None, WHY_FILE % operands[0])
-    return (name, None, WHY_INPUT)
+    return has_c, reads_input, operands, asks_input
+
+
+# ---- a heredoc a shell reads its commands from (claude-config#4497) ------------------------------
+# `bash <<'EOF'`, a line holding a command, `EOF` runs that command, and so does the same heredoc
+# given to `cat` with nothing else and piped to a shell. The body is in the command, so it is read:
+# its commands are records after the shell's own, one wrapper deeper, as a -c string's are. The
+# shell's record keeps WHY_INPUT, the reason it always had, so whoever refused a shell reading its
+# input still does, and a gate that judges each command now judges the body's as well.
+#
+# Read: every heredoc the shell's own command opens on its standard input, and every one a `cat`
+# or `cat -` holding no other word opens on its own while piped straight into the shell. Only where
+# the shell takes its commands from its input: no -c, and no script file unless -s is given. Where
+# more than one heredoc feeds it, bash reads the last and zsh reads them all one after another, and
+# zsh reads a heredoc beside any other input redirection or pipe too (test-shell-words-heredoc-
+# shell.sh runs each under both), so the bodies are read joined in order and the last alone as well.
+#
+# An unquoted body reaches the shell with the outer shell's work done on it. The backslashes the
+# outer shell removes (before a backslash, a dollar sign, a backquote and a line break) are taken
+# out here. What a variable or a substitution in it becomes is not known, so those are left as
+# written, as they are in a -c string in double quotes. A body that cannot be read to its end is
+# cut crudely, as any text is, and makes the whole reading a crude one, because the body is in no
+# record's text for a caller to search.
+#
+# Not read: a here string, a pipe from anything but that `cat`, a heredoc reaching the shell
+# through another program (`tee`, `sed`), and a file. Each leaves the shell's record with
+# WHY_INPUT and nothing after it.
+HEREDOC_LOOSE_ESCAPE = re.compile(r"\\([\\$`\n])")
+
+
+def _fed_bodies(s, part, spans, bodies, line_break):
+    """The body of each heredoc one command opens on its standard input, in the order they are
+    written, each as the command is handed it. part is the command's entry of commands()'s parts,
+    and spans and bodies what the same reading gave for spans and heredocs."""
+    out = []
+    for at, _ in part["openers"]:
+        j = at
+        while j > part["start"] and s[j - 1].isdigit():
+            j -= 1
+        if j < at and (j == part["start"] or s[j - 1] in " \t\n") and int(s[j:at]) != 0:
+            continue  # a heredoc on another descriptor
+        for k, (opener, _, _) in enumerate(spans):
+            if opener != at:
+                continue
+            quoted, _, body = bodies[k]
+            if s.startswith("<<-", at):
+                body = line_break.join(line.lstrip("\t") for line in body.split(line_break))
+            if not quoted:
+                body = HEREDOC_LOOSE_ESCAPE.sub(lambda m: "" if m.group(1) == "\n" else m.group(1), body)
+            out.append(body)
+    return out
+
+
+def _fed_scripts(s, parts, at, spans, bodies, rest):
+    """Each text to read as the commands a shell is fed by heredoc, [] when it is fed none. The
+    shell is the command at parts[at], rest its text from its own name on, which wrapped() gave
+    WHY_INPUT for, so its words split here as they did there."""
+    use = _shell_use(shell_split(join_continuations(rest)))
+    if use is None or use[0] or (use[2] and not use[3]):
+        return []
+    part = parts[at]
+    line_break = "\n" if "\n" in s else FLAT_BREAK
+    fed = []
+    for q in reversed(parts[:at]):
+        if q["how"] == "|" and q["scope"] == part["scope"] and s[q["end"]:part["start"]] in ("|", "|&"):
+            if tool_words(command_rest(s[q["start"]:q["end"]])[0]) in (["cat"], ["cat", "-"]):
+                fed = _fed_bodies(s, q, spans, bodies, line_break)
+            break
+    fed += _fed_bodies(s, part, spans, bodies, line_break)
+    if not fed:
+        return []
+    return [line_break.join(fed)] + ([fed[-1]] if len(fed) > 1 else [])
 
 
 def _options(words, values, longs, k=1):
@@ -3469,7 +3557,9 @@ def _records(s, cwd, depth, scripts=None, fields=True):
     wrapper's commands right after it (claude-config#1478). wrap is "" for a command that is no
     wrapper, the wrapper's name (`bash -c`, `eval`, ...) for one whose string was read, and that name
     0x1d the reason for one whose string cannot be read; depth is how many wrappers it is inside; crude
-    says s itself could only be read by the crude cut. scripts, a list, asks for the commands of each
+    says s itself, or the body of a heredoc a shell in it reads its commands from, could only be read
+    by the crude cut, or that such a body lies deeper than the reading follows. That body's commands follow the shell's record as a string's follow its
+    wrapper's, the shell's record keeping its reason (claude-config#4497). scripts, a list, asks for the commands of each
     script file a command runs as well, right after its record, and is given (path, text) for each
     one read (claude-config#2301). fields=False leaves each field "" for a caller that reads none: it
     is a reading of each command's words, and every_command, which drops it, asked for all 14,000 of
@@ -3478,8 +3568,21 @@ def _records(s, cwd, depth, scripts=None, fields=True):
         cut, crude = commands(s, cwd), False
     except Unreadable:
         cut, crude = crude_commands(s, cwd), True
+    # Where each command is and which heredoc bodies the reading skipped, for the body a shell
+    # reads its commands from (claude-config#4497). Read only once such a shell is met in a text
+    # that opens a heredoc, never for every text: a caller that keeps the plain reading of a large
+    # text cannot answer one asking for bodies from it, so that one reads the whole text afresh.
+    heredoc_reading, read_whole = [], not crude
+
+    def read_heredocs():
+        if not heredoc_reading:
+            parts, spans, bodies = [], [], []
+            commands(s, cwd, heredocs=bodies, parts=parts, spans=spans)
+            heredoc_reading.append((parts, spans, bodies))
+        return heredoc_reading[0]
+
     out = []
-    for d, t in cut:
+    for nth, (d, t) in enumerate(cut):
         if fields:
             rest, assigns, field = program_field(t)
         else:
@@ -3527,6 +3630,18 @@ def _records(s, cwd, depth, scripts=None, fields=True):
                 inner, _ = _records(found_script[1], d, depth + 1, scripts, fields)
                 if not inner:
                     del scripts[at]
+        if string is None and why == WHY_INPUT and wrapper in SHELLS and read_whole and "<<" in s:
+            # Its commands, never its reason: the shell's record keeps WHY_INPUT below. A body
+            # only the crude cut can read is in no record's text, so the reading says so itself,
+            # and says the same of a body deeper than it follows, which no record holds either.
+            parts, spans, bodies = read_heredocs()
+            for script in _fed_scripts(s, parts, nth, spans, bodies, rest):
+                if depth >= MAX_DEPTH:
+                    crude = True
+                    break
+                fed, fed_crude = _records(script, d, depth + 1, scripts, fields)
+                inner.extend(fed)
+                crude = crude or fed_crude
         if string is not None:
             if depth >= MAX_DEPTH:
                 why = why or WHY_DEEP

@@ -3614,7 +3614,17 @@ never ends, an eval that changes directory, wrapping past five deep) is reported
 naming it, and `check-wrapped-commands.sh` refuses any such command that names git, gh or rtk, once
 for every gate, with `SKIP_WRAPPED_CHECK=1` as its one command override. So `bash ./build.sh && git
 push` is refused, since what the script does is not in the command: run the script and the push as
-two commands. A script run by its path or sourced is the same script file (#1623): `./build.sh &&
+two commands. A shell fed its commands by a heredoc (`bash <<'EOF'`, or the heredoc given to a bare
+`cat` piped straight into the shell) is still reported as unreadable, so that refusal stands, and
+the heredoc's body is read as well (claude-config#4497): its commands are handed to every gate as
+commands of their own, one wrapper deeper, so a gate that judges each command (the temporary
+worktree gate, the database ask, the agent gates) judges those too, where it saw none of them
+before. An unquoted body is read with the backslashes the outer shell removes taken out, and a
+body that cannot be read to its end, or one nested past five deep, makes the whole reading a crude
+one, which every gate treats as a command it could not read. Not read: a command piped to a shell
+from `echo` or `printf`, a heredoc that reaches the shell through another program (`tee`, `sed`),
+and a heredoc written to a file a shell then runs. A script run by its path or sourced is the same
+script file (#1623): `./build.sh &&
 git push`, `scripts/x.sh; gh pr create`, `~/bin/x && rtk init` and `source ./env.sh && git push` are
 refused alike. A path is any command word holding a slash, judged from the word alone (no file is
 opened), except one named git, gh or rtk, which every gate reads by that name, and a program in the
@@ -13806,7 +13816,17 @@ adds it right after the line saying what waking did. A record that cannot be rea
 mute that cannot say when it ends never holds), `/sleep` leaves it and `/wake` clears it. Whether
 the Mac is asleep is one predicate read afresh at every decision, `readSleep` here and
 `sleep_active` in `hooks/lib/sleep.sh` for the shell, both held to one fixture set
-(`tests/sleep-fixtures.ts`). While asleep nothing pages Dan (#841) except the power change
+(`tests/sleep-fixtures.ts`). One session can be out of a night that is still running (#4437,
+`/wake-here`): its mark, `awake/<generation>/<session>.json` beside the record, has `readingFor`
+(`hooks/sleep.ts`) read that session as `awake-here`, which both of the mod's readers ask (its own
+decisions and the noun other mods call), and the shell reads the same from
+`sleep_active --session <id>` or `--payload <hook payload>`, by the same fixtures
+(`AWAKE_FIXTURES`). With no session named, or a mark that cannot be looked for, it is the Mac's
+reading, and what belongs to the Mac (the keep awake hold, the night's report, ending the night)
+asks `macReading`. What leaving does, and in what order, is `leaveNight` in `hooks/wakehere.ts`:
+the mark first, then a night worker's claims given back as free, the band and held card redrawn,
+and what the session held put to Dan once (`hereDelivered` keeps it out of that night's morning).
+While asleep nothing pages Dan (#841) except the power change
 notification above (#1545): a question (AskUserQuestion, or `switch_to_build`) is refused in every
 session and noted for his morning report in the night's notes, Claude told to leave what needs him
 and carry on; other mods ask through `$.scopeModes.isAsleep()` and note through
@@ -15856,6 +15876,20 @@ session with somebody at its prompt, in every project, shows one step on its man
 "When you are up, end sleep mode", and ending sleep, by any route, takes it off every card (the
 session that ended it at once, every other at its next minute), since ending sleep is the night's
 review (#1283).
+
+**Waking one session.** Type `/wake-here` in a session to take only that session out of sleep mode
+(#4437). It asks you questions and delivers to you again, its band shows AWAKE HERE, what it held
+overnight is put to you once in a turn of its own, and the "end sleep mode" step comes off its own
+card. If it was working the night's queue it stops and gives back the issue it had claimed, and the
+night's report says so. Every other session sleeps on and the Mac stays awake for them. The night
+still ends for everyone at noon ET, or with `/wake` or "I'm up" typed in any session, that one
+included, and only then does that session give its summary of the night and the night's proposals.
+It stays out until the night ends: `/sleep` typed in it says the night is running and changes
+nothing. Two hooks ask whether you are asleep before they have read which session they run in, so
+they keep to the Mac's answer there too: the merge quiz stays off, and a failure to record a usage
+limit message is noted for the morning instead of printed. What records it is one mark for that
+session and night under `~/.claude/state/sleep/awake/`, which counts for nothing once the night is
+over.
 
 **What it does overnight.** Each enrolled session works only toward its goal, never any other open
 issue. Sessions with a goal that are sitting idle at their prompt are told to start as sleep begins. A goal that names issues or a milestone is worked one of its issues at a time, each in a

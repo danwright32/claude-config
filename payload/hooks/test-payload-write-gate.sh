@@ -432,6 +432,20 @@ runbash "sh -s <<'EOF'
 $NOTE_BODY
 EOF" "$FIX/dev"
 refused "#2722 through sh -s too"
+# Every command of a heredoc a shell reads its commands from is judged, one behind an & on a line
+# of the body included (claude-config#4497).
+runbash "bash <<'EOF'
+echo a & cp $FIX/elsewhere/notes.md $FIX/dev/payload/hooks/new.sh
+EOF" "$FIX/dev"
+refused "#4497 a copy into payload behind an & on a line of a heredoc bash reads is refused"
+runbash "cat <<'EOF' | bash
+echo a & cp $FIX/elsewhere/notes.md $FIX/dev/payload/hooks/new.sh
+EOF" "$FIX/dev"
+refused "#4497 the same in a heredoc to cat piped to bash"
+runbash "bash <<'EOF'
+echo a & cp $FIX/elsewhere/notes.md $FIX/elsewhere/copy.md
+EOF" "$FIX/dev"
+allowed "#4497 control: a copy outside any clone on such a line is allowed"
 runbash "python3 - <<'EOF'
 $NOTE_BODY
 EOF" "$FIX/dev"
