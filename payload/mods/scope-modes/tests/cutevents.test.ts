@@ -125,12 +125,14 @@ test('#3655: where the mode cannot be read either, the turn end is refused once,
 
 test("#3655: overnight, a worker's turn end whose hook throws is refused once, in words that keep it on the night's work, and the next goes ahead", withDeps, async ($, on) => {
   const { w } = await session($ as never, on, worker)
-  // The driver's read of this session's id fails once at each turn end; the catch's read of it, after, answers.
+  // At each turn end the first two reads of this session's id fail: the look for its awake mark,
+  // which reads a failure as still asleep, then the driver's own read, which throws. The catch's
+  // reads of it, after, answer.
   let fails = 0
   Object.defineProperty(w, 'idThrows', { get: () => fails-- > 0 })
-  fails = 1
+  fails = 2
   expect((await stop($ as never)).block).toBe(OVERNIGHT)
-  fails = 1
+  fails = 2
   expect((await stop($ as never)).block).toBeUndefined()
   expect(unchecked(w)).toEqual([WENT_AHEAD])
 })
