@@ -583,6 +583,27 @@ export async function claimedUnder($: EngineInterface, offer: string): Promise<{
   return { jobs: read.claimed.jobs, version: r.version }
 }
 
+/**
+ * Every record of the jobs claimed under an offer that the store keeps and reads, among `keys`, with
+ * how many it keeps that do not read and why the first does not. Throws when the store fails.
+ */
+export async function claimedKept($: EngineInterface, keys: readonly string[]): Promise<{ records: Claimed[]; unread: number; why: string }> {
+  const records: Claimed[] = []
+  let unread = 0
+  let why = ''
+  for (const key of keys) {
+    if (!key.startsWith(CLAIMED_PREFIX)) continue
+    const r = await readAt($, key)
+    if (r.value === undefined || r.value === null) continue
+    const read = readClaimed(key.slice(CLAIMED_PREFIX.length), r.value)
+    if ('unread' in read) {
+      unread += 1
+      if (!why) why = read.unread
+    } else records.push(read.claimed)
+  }
+  return { records, unread, why }
+}
+
 // One change to the jobs kept under an offer, written over the version they were read at and read
 // back. `change` answers undefined where there is nothing to write. It answers the jobs as they
 // were before it. A record left with no job is removed.

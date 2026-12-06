@@ -31,7 +31,7 @@ import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterResults } from '../types/index.d.ts'
 import { dispatchedUnder } from './agents.ts'
 import { asked, readAbout, readTyped, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
-import type { ClaimedJob } from './claimed.ts'
+import type { Claimed, ClaimedJob } from './claimed.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
@@ -50,6 +50,7 @@ import {
   among,
   bare,
   base,
+  claimedKept,
   claimedUnder,
   clip,
   isCount,
@@ -874,7 +875,7 @@ async function typedBeside($: EngineInterface, r: Result, q: Owed): Promise<void
 const AGAIN = 'Send it again, and if it fails again tell Dan.'
 const idOf = (callId: unknown): string => (typeof callId === 'string' ? callId : '')
 
-// `unheld` is there for a job found in what is kept of its offer's jobs: its subject's pass is another's now, or gone, so no merge is held for it.
+// `unheld` is there for a job found in what is kept of its offer's jobs whose subject holds no live pass: a merge is held for a subject that has one.
 type Job = { subject: string; branch: string | null; shown: string; lasting: boolean; ended: boolean; kindOfWork?: Pass['kindOfWork']; whatItIsFor?: Pass['whatItIsFor']; unheld?: true }
 
 // The job a result of `offer` is for in the repository `main`: a pass claimed under a bigger pick
@@ -882,7 +883,8 @@ type Job = { subject: string; branch: string | null; shown: string; lasting: boo
 // one; then a job kept as claimed under that pick whose subject's pass another was written over;
 // or the job an earlier result was written for once its pass is gone.
 async function jobFor($: EngineInterface, offer: string, main: string, placedKey: string, prior: Result | undefined): Promise<Job | undefined> {
-  const kept = await passesKept($, await $.store.keys())
+  const keys = await $.store.keys()
+  const kept = await passesKept($, keys)
   const mine = kept.passes.flatMap(p => {
     const at = p.kind === 'claimed' && p.offer === offer && p.picked === 'bigger' ? placedIn(p.subject, main) : undefined
     return at === undefined ? [] : [{ p, at }]
@@ -896,9 +898,9 @@ async function jobFor($: EngineInterface, offer: string, main: string, placedKey
   const job = claimed.find(x => x.j.subject === placedKey) ?? claimed[0]
   if (job !== undefined) {
     const { j, at } = job
-    // Its subject merging is the job shipping, whichever offer the subject's pass named by then.
-    const merged = j.ended !== undefined || kept.passes.some(p => p.subject === j.subject && p.ended !== undefined && Date.parse(p.ended.at) >= Date.parse(j.at))
-    return { subject: j.subject, branch: at.branch, shown: at.shown, lasting: j.lasting, ended: merged, kindOfWork: j.kindOfWork, whatItIsFor: j.whatItIsFor, unheld: true }
+    const merged = endedSince(j, (await claimedKept($, keys)).records, kept.passes) !== undefined
+    const passing = kept.passes.some(p => p.subject === j.subject && live(p))
+    return { subject: j.subject, branch: at.branch, shown: at.shown, lasting: j.lasting, ended: merged, kindOfWork: j.kindOfWork, whatItIsFor: j.whatItIsFor, ...(passing ? {} : { unheld: true as const }) }
   }
   if (prior !== undefined) return { subject: prior.subject, branch: placedIn(prior.subject, main)?.branch ?? null, shown: prior.shown, lasting: true, ended: false, kindOfWork: prior.kindOfWork, whatItIsFor: prior.whatItIsFor }
   if (kept.unread) await fault($, `read ${kept.unread} of the passes it keeps`, 'a job built under one of them cannot be given a result', new Error('a stored pass no longer reads as one'))
@@ -1083,8 +1085,8 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
   )
   const where = `Recorded for ${job.shown} (offer ${offer})`
   const also = left === undefined ? '' : ` ${left}`
-  // The merge hold reads the passes that stand, and this job's subject holds another's now, or none.
-  const unheldSaid = `${job.shown} is no longer built under this offer, so the guard holds no merge`
+  // A merge is held for a subject that holds a live pass, and this job's subject holds none.
+  const unheldSaid = `${job.shown} holds no pass the guard keeps any more, so the guard holds no merge`
   if (asked !== undefined) {
     await logged(
       $,
@@ -1111,15 +1113,65 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
 
 // ---- A merge, before it runs ----
 
-/** A job the store holds a live pass for, with the offer it is built under. */
-type Standing = { offer: string; picked: StoredPick | 'released'; subject: string; lasting: boolean }
+/**
+ * A bigger pick a subject was claimed under before the pass it holds now, which names another offer
+ * or none: the job as its offer's record keeps it. `passing` says the subject still has a pass, and
+ * `live` a live one. `ended` is there once the job's own pass had ended, or its subject's pass has
+ * since the claim: the job shipped with that merge.
+ */
+type Earlier = { offer: string; job: ClaimedJob; passing: boolean; live: boolean; used?: string; ended?: { at: string; pr?: number } }
+
+// When a claimed job's subject merged, where it has since the claim: the end its own pass had, or
+// the end of a pass the subject holds, or the end a later claim of the subject was kept with once
+// its ended pass was written over. A subject merging is the job shipping, whichever offer its pass
+// named by then.
+const endedSince = (job: ClaimedJob, records: readonly Claimed[], passes: readonly Pass[]): { at: string; pr?: number } | undefined => {
+  const since = (e: { at: string } | undefined): boolean => e !== undefined && Date.parse(e.at) >= Date.parse(job.at)
+  return job.ended ?? passes.find(p => p.subject === job.subject && since(p.ended))?.ended ?? records.flatMap(r => r.jobs).find(j => j.subject === job.subject && since(j.ended))?.ended
+}
+
+// A branch holds one pass, so the pass says only which offer claimed it last. A result is owed for
+// every bigger pick it was claimed under, and the picks before the last are read here, for the merge
+// hold and for a session start's list alike. A job whose subject's pass names its offer is left to
+// that pass.
+const earlierPicks = (records: readonly Claimed[], passes: readonly Pass[]): Earlier[] =>
+  records.flatMap(record =>
+    record.jobs.flatMap((job): Earlier[] => {
+      const held = passes.filter(p => p.subject === job.subject)
+      if (job.picked !== 'bigger' || held.some(p => p.kind === 'claimed' && p.offer === record.offer)) return []
+      const current = held.find(live)
+      const ended = endedSince(job, records, passes)
+      return [
+        {
+          offer: record.offer,
+          job,
+          passing: held.length > 0,
+          live: current !== undefined,
+          ...(current !== undefined ? { used: current.used } : {}),
+          ...(ended !== undefined ? { ended: { at: ended.at, ...(ended.pr !== undefined ? { pr: ended.pr } : {}) } } : {}),
+        },
+      ]
+    }),
+  )
+
+/**
+ * A job the store holds a live pass for, with the offer it is built under. `earlier` marks a bigger
+ * pick the subject was claimed under before its pass named another offer, `by` that offer where the
+ * record says which: its merge waits for that pick's result too, and it is neither sized nor asked
+ * about a deleted file, which belong to the pick the branch is built under now.
+ */
+type Standing = { offer: string; picked: StoredPick | 'released'; subject: string; lasting: boolean; earlier?: true; by?: string }
+type Unread = { count: number; why: string }
 
 // A released job's pass names no offer, so its offer is read from the question its release left,
 // or, for an agent's branch, from the record its claim kept beside the pass (handed.ts). A record
 // that does not read leaves out only its own job, which is released and so never held, and is
-// counted in `handedUnread` with the first reason.
-async function standing($: EngineInterface): Promise<{ jobs: Standing[]; unread: number; handedUnread: { count: number; why: string } }> {
-  const kept = await passesKept($, await $.store.keys())
+// counted in `handedUnread` with the first reason. A record of an offer's claimed jobs that does
+// not read leaves out the picks it holds, and is counted in `claimedUnread`.
+async function standing($: EngineInterface): Promise<{ jobs: Standing[]; unread: number; handedUnread: Unread; claimedUnread: Unread }> {
+  const keys = await $.store.keys()
+  const kept = await passesKept($, keys)
+  const claimed = await claimedKept($, keys)
   const jobs: Standing[] = []
   const handedUnread = { count: 0, why: '' }
   let released: Map<string, string> | undefined
@@ -1142,7 +1194,12 @@ async function standing($: EngineInterface): Promise<{ jobs: Standing[]; unread:
       if (offer !== undefined) jobs.push({ offer, picked: 'released', subject: p.subject, lasting: p.lasting })
     }
   }
-  return { jobs, unread: kept.unread, handedUnread }
+  for (const e of earlierPicks(claimed.records, kept.passes)) {
+    if (!e.live || e.ended !== undefined) continue
+    const by = e.job.over?.offer
+    jobs.push({ offer: e.offer, picked: 'bigger', subject: e.job.subject, lasting: e.job.lasting, earlier: true, ...(by !== undefined ? { by } : {}) })
+  }
+  return { jobs, unread: kept.unread, handedUnread, claimedUnread: { count: claimed.unread, why: claimed.why } }
 }
 
 type Pull = { number: number; state: string; head: string; closes: number[]; additions: number; deletions: number; changedFiles: number; files: { path: string; deleted: boolean }[] }
@@ -1191,8 +1248,12 @@ async function jobsOf($: EngineInterface, mine: readonly Standing[], main: strin
   return mine.filter(j => subjects.has(j.subject)).sort((a, b) => Number(a.subject.startsWith('issue:')) - Number(b.subject.startsWith('issue:')))
 }
 
-/** One reason a merge is held: what the session is told, and what Dan reads on the card. */
-type Hold = { offer: string; pr: number; shown: string; why: string; said: string; card: string; safe: string }
+/**
+ * One reason a merge is held: what the session is told, and what Dan reads on the card. `earlier`
+ * is there for a pick the branch was claimed under before the one it is built under now: the offer
+ * that claimed it next, or null where the record does not say.
+ */
+type Hold = { offer: string; pr: number; shown: string; why: string; said: string; card: string; safe: string; earlier?: string | null }
 
 const ASK = 'Ask him now with AskUserQuestion and exactly this input:'
 const SAFE_ASK = 'The session asks you the question, then sends the same merge again.'
@@ -1262,7 +1323,7 @@ async function removalJudged($: EngineInterface, callId: unknown, job: Standing,
 // One job under a bigger pick, judged for the merge of its pull request: every reason to hold it.
 async function jobJudged($: EngineInterface, callId: unknown, job: Standing, main: string, pull: Pull): Promise<Hold[]> {
   const at = placedIn(job.subject, main) ?? { branch: null, shown: clip(job.subject) }
-  const hold = (why: string, said: string, card: string, safe: string): Hold => ({ offer: job.offer, pr: pull.number, shown: at.shown, why, said, card, safe })
+  const hold = (why: string, said: string, card: string, safe: string): Hold => ({ offer: job.offer, pr: pull.number, shown: at.shown, why, said, card, safe, ...(job.earlier ? { earlier: job.by ?? null } : {}) })
   // The result holds its own copy of the promise, so only the files the offer lists as deleted are lost with it.
   let stored: Awaited<ReturnType<typeof twoVersions>>
   let offerUnread: unknown
@@ -1334,6 +1395,8 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
       )
     }
   }
+  // A deleted file is asked about under the pick the branch is built under now.
+  if (job.earlier) return holds
   if (stored === undefined) {
     // With no list to read, a deleted file cannot be said to be missing from it.
     if (pull.files.some(f => f.deleted)) await fault($, `read the files offer ${job.offer} lists among those it deletes`, `the files pull request ${pull.number} deletes were not checked against it`, offerUnread)
@@ -1385,8 +1448,10 @@ async function mergeHeld($: EngineInterface, callId: unknown, gh: MergeCommand, 
   if (pull.state !== 'OPEN' && pull.state !== 'MERGED') return []
   const matched = await jobsOf($, mine, main, pull)
   if (!matched.length) return []
-  after.push({ root: at.root, main, gh, pr, jobs: matched, pull })
-  const judged = bigger(matched).filter((j, i, all) => all.findIndex(x => x.offer === j.offer) === i)
+  const built = matched.filter(j => !j.earlier)
+  if (built.length) after.push({ root: at.root, main, gh, pr, jobs: built, pull })
+  // Each offer once, as the job a pass names it for where there is one.
+  const judged = [...bigger(built), ...bigger(matched).filter(j => j.earlier)].filter((j, i, all) => all.findIndex(x => x.offer === j.offer) === i)
   if (pull.state !== 'OPEN' || !judged.length) return []
   if (pull.files.length < pull.changedFiles)
     await fault(
@@ -1411,7 +1476,11 @@ const heldSaid = (holds: readonly Hold[]): string => {
   for (const h of holds) {
     if (holds.findIndex(x => x.offer === h.offer && x.pr === h.pr) !== holds.indexOf(h)) continue
     const reasons = holds.filter(x => x.offer === h.offer && x.pr === h.pr).map(x => x.said)
-    blocks.push(`${GUARD_SAID} is holding this merge of pull request #${h.pr} (${h.shown}), a job built under Dan's pick of the bigger version (offer ${h.offer}). ${reasons.join(' ')}`)
+    const job =
+      h.earlier === undefined
+        ? `a job built under Dan's pick of the bigger version (offer ${h.offer}).`
+        : `a job claimed under Dan's pick of the bigger version (offer ${h.offer}) before its branch was claimed ${h.earlier === null ? 'again' : `under offer ${h.earlier}`}. A result is owed for every bigger pick a branch was claimed under.`
+    blocks.push(`${GUARD_SAID} is holding this merge of pull request #${h.pr} (${h.shown}), ${job} ${reasons.join(' ')}`)
   }
   return `${blocks.join(' ')} Then send the same merge again.`.replace(/\n /g, '\n')
 }
@@ -1423,8 +1492,8 @@ const heldSaid = (holds: readonly Hold[]): string => {
 async function mergeJudged($: EngineInterface, callId: unknown, command: string): Promise<{ deny?: string; after: After[] }> {
   const after: After[] = []
   const judged = await step($, 'judge a merge before it ran', 'the merge was not held', async (): Promise<{ deny?: string; after: After[] }> => {
-    const { jobs, unread, handedUnread } = await standing($)
-    if (!jobs.length && !unread && !handedUnread.count) return { after }
+    const { jobs, unread, handedUnread, claimedUnread } = await standing($)
+    if (!jobs.length && !unread && !handedUnread.count && !claimedUnread.count) return { after }
     const cwd = await $.session.cwd()
     const home = (await $.env.get('HOME')) ?? ''
     const holds: Hold[] = []
@@ -1436,6 +1505,8 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string)
       if (jobs.length) holds.push(...(await mergeHeld($, callId, gh, c.folder === undefined ? cwd : c.folder, jobs, after)))
     }
     if (merges && unread) await fault($, `read ${unread} of the passes it keeps before a merge`, 'a merge for a job built under one of them was not held', new Error('a stored pass no longer reads as one'))
+    if (merges && claimedUnread.count)
+      await fault($, `read ${claimedUnread.count} of the records it keeps of the jobs claimed under an offer before a merge`, 'a merge for a job claimed under one of them was not held', new Error(claimedUnread.why))
     if (merges && handedUnread.count)
       await fault(
         $,
@@ -1541,10 +1612,13 @@ let sizing: Promise<void> = Promise.resolve()
 const settled = (r: Result): boolean => (r.verdict === 'met' || ((r.verdict === 'short' || r.verdict === 'unjudged') && r.answer !== undefined)) && (r.removal === undefined || r.removal.answer !== undefined)
 const lastAt = (r: Result): number => Math.max(Date.parse(r.at), Date.parse(r.answer?.at ?? r.at), Date.parse(r.removal?.answer?.at ?? r.at))
 
+/** One claim under a bigger pick, as a pass holds it or as its offer's record keeps it once the subject's pass named another offer. `ended` is there once it merged. */
+type Picked = { offer: string; subject: string; at: string; used: string; kindOfWork: Pass['kindOfWork']; whatItIsFor: Pass['whatItIsFor']; ended?: { at: string; pr?: number } }
+
 // The record that a bigger pick merged with no result, written where the store holds none for its
 // offer. It answers the record, or undefined where none was written.
-async function unrecorded($: EngineInterface, p: Pass, main: string, pr: number | undefined, by: 'pass-ended' | 'github'): Promise<Result | undefined> {
-  const offer = p.offer ?? ''
+async function unrecorded($: EngineInterface, p: Picked, main: string, pr: number | undefined, by: 'pass-ended' | 'github'): Promise<Result | undefined> {
+  const offer = p.offer
   const at = placedIn(p.subject, main)
   if (at === undefined || !OFFER_ID.test(offer)) return undefined
   const s = await step($, `keep that the bigger pick of offer ${offer} merged with no result`, 'it is not listed at this start', async (): Promise<Result | undefined> => {
@@ -1610,7 +1684,12 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
     const all = await allResults($, keys)
     if (all.unread.length) await fault($, `read ${all.unread.length} of the results it keeps`, 'what could not be read is not listed', new Error(all.why))
     const kept = await passesKept($, keys)
-    const named = new Set(kept.passes.flatMap(p => (p.offer !== undefined ? [p.offer] : [])))
+    const claimed = await claimedKept($, keys)
+    if (claimed.unread)
+      await fault($, `read ${claimed.unread} of the records it keeps of the jobs claimed under an offer`, 'a pick claimed under one of them is not listed here, and no settled result is removed at this start', new Error(claimed.why))
+    const earlier = earlierPicks(claimed.records, kept.passes)
+    // A merge is held for an earlier pick while its subject has a live pass, so its result stays as long as a pass does.
+    const named = new Set([...kept.passes.flatMap(p => (p.offer !== undefined ? [p.offer] : [])), ...earlier.flatMap(e => (e.passing ? [e.offer] : []))])
     const here = (await subjectAt($, cwd))?.main ?? null
     const results: Result[] = []
     for (const held of all.results) {
@@ -1621,8 +1700,8 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
         return (await openQuestion($, undefined, s, placeOf(s), await offerFor($, s.offer))).result
       })
       const r = 'said' in read ? held : read.value
-      // A pass that cannot be read may name the offer, so nothing is removed while one cannot.
-      if (kept.unread === 0 && settled(r) && now - lastAt(r) > KEEP_DAYS * DAY_MS && !named.has(r.offer)) {
+      // A pass or a record of claimed jobs that cannot be read may name the offer, so nothing is removed while one cannot.
+      if (kept.unread === 0 && claimed.unread === 0 && settled(r) && now - lastAt(r) > KEEP_DAYS * DAY_MS && !named.has(r.offer)) {
         const at = await resultAt($, r.offer)
         if (at.result !== undefined && (await storeRemove($, keyOf(r.offer), at.version))) {
           await event($, 'result-removed', { offer: r.offer, verdict: r.verdict, keepDays: KEEP_DAYS })
@@ -1638,25 +1717,31 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
     }
     if (here === null) return none
     const have = new Set([...results.map(r => r.offer), ...all.unread])
-    const bigger = kept.passes.filter(p => p.kind === 'claimed' && p.picked === 'bigger' && p.offer !== undefined && placedIn(p.subject, here) !== undefined)
+    // Every bigger pick claimed in this repository: the one a pass names, and each its subject was claimed under before.
+    const bigger: Picked[] = [
+      ...kept.passes.flatMap(p => (p.kind === 'claimed' && p.picked === 'bigger' && p.offer !== undefined ? [{ offer: p.offer, subject: p.subject, at: p.at, used: p.used, kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, ...(p.ended !== undefined ? { ended: p.ended } : {}) }] : [])),
+      ...earlier.flatMap(e =>
+        e.ended !== undefined || e.live ? [{ offer: e.offer, subject: e.job.subject, at: e.job.at, used: e.used ?? e.job.at, kindOfWork: e.job.kindOfWork, whatItIsFor: e.job.whatItIsFor, ...(e.ended !== undefined ? { ended: e.ended } : {}) }] : [],
+      ),
+    ].filter(p => placedIn(p.subject, here) !== undefined)
     for (const p of bigger) {
-      if (p.ended === undefined || have.has(p.offer ?? '')) continue
+      if (p.ended === undefined || have.has(p.offer)) continue
       const r = await unrecorded($, p, here, p.ended.pr, 'pass-ended')
-      have.add(p.offer ?? '')
+      have.add(p.offer)
       if (r !== undefined) results.push(r)
     }
     // The branches worked on last are asked about first: one long idle is the least likely to have merged since.
     const sought = bigger
-      .filter(p => live(p) && !have.has(p.offer ?? '') && placedIn(p.subject, here)?.branch !== null)
+      .filter(p => p.ended === undefined && !have.has(p.offer) && placedIn(p.subject, here)?.branch !== null)
       .sort((a, b) => Date.parse(b.used) - Date.parse(a.used))
       .slice(0, SEEK_AT_ONCE)
     for (const p of sought) {
       const at = placedIn(p.subject, here)
-      if (at === undefined || at.branch === null || have.has(p.offer ?? '')) continue
+      if (at === undefined || at.branch === null || have.has(p.offer)) continue
       const pr = await mergedSince($, here, at.branch, Date.parse(p.at), at.shown)
       if (pr === undefined) continue
       const r = await unrecorded($, p, here, pr, 'github')
-      have.add(p.offer ?? '')
+      have.add(p.offer)
       if (r !== undefined) results.push(r)
     }
     const mine = results.filter(r => r.main === here)

@@ -318,16 +318,165 @@ test('a store written before the jobs claimed under an offer were kept still rea
   expect(kept(w)).toMatchObject([{ offer: 'o1', subject: SUBJECT, verdict: 'met' }])
 })
 
-test('a short result for a job whose branch another offer has claimed says the guard holds no merge for its answer', KIT, async ($, on) => {
+// ---- A merge waits for a result of every bigger pick its branch was claimed under ----
+
+const EARLIER = (offer: string, by: string) =>
+  `holding this merge of pull request #34 (${SHOWN}), a job claimed under Dan's pick of the bigger version (offer ${offer}) before its branch was claimed under offer ${by}. A result is owed for every bigger pick a branch was claimed under. `
+
+test('a merge of a branch claimed under offer o1 and then under offer o2 is held for o1 while a result is recorded for o2 only, and runs once each has one', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
-  const held = said(await result($, FORTY))
-  expect(held).toContain('The guard holds its merge until he answers.')
   await built($, w, HUNDRED, 'o2')
+  w.tctl.prs['34'] = pr()
+  const both = await merge($, w)
+  expect(both.deny).toContain(`${EARLIER('o1', 'o2')}No result is recorded for it.`)
+  expect(both.deny).toContain(`holding this merge of pull request #34 (${SHOWN}), a job built under Dan's pick of the bigger version (offer o2). No result is recorded for it.`)
+  expect((await result($, { ...ONE_TEN, offer: 'o2' }, 't2')).deny).toBeUndefined()
+  const held = await merge($, w)
+  expect(held.deny).toContain(`${EARLIER('o1', 'o2')}No result is recorded for it.`)
+  expect(held.deny).not.toContain('(offer o2).')
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['no-result'] })
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: no result is recorded for ${SHOWN}, built under your pick of the bigger version.` })
+  expect((await result($, ONE_TEN, 't3')).deny).toBeUndefined()
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 34, offers: ['o2', 'o1'] })
+})
+
+test('a branch claimed under a bigger pick and then under a pick of the version asked for is still held for the bigger pick, and its merge is sized against the pick it is built under now', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.mergesLand = true
+  await built($, w)
+  await built($, w, HUNDRED, 'o2', 'As asked')
+  w.tctl.prs['34'] = pr()
+  expect((await merge($, w)).deny).toContain(`${EARLIER('o1', 'o2')}No result is recorded for it.`)
+  expect(w.tctl.prs['34']).toMatchObject({ state: 'OPEN' })
+  expect((await result($, ONE_TEN)).deny).toBeUndefined()
+  expect(await merge($, w)).toEqual(RAN)
+  await w.clock.settle()
+  expect(of(w.events(), 'merge-size').map(e => e.offer)).toEqual(['o2'])
+})
+
+test('a short result for a bigger pick whose branch another offer has claimed holds the merge until Dan answers, and the result tool says so', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  w.tctl.prs['34'] = pr()
+  expect((await result($, { ...ONE_TEN, offer: 'o2' }, 't2')).deny).toBeUndefined()
+  const r = await result($, FORTY, 't3')
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('The guard holds its merge until he answers.')
+  const held = await merge($, w)
+  expect(held.deny).toContain(`${EARLIER('o1', 'o2')}Its result came in short of what was promised and Dan has not answered.`)
+  expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ offers: ['o1'], why: ['short-unanswered'] })
+})
+
+test('a file the pull request deletes is asked about under the pick its branch is built under now, never under one it was claimed under before', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  for (const id of ['o1', 'o2']) expect((await result($, { ...ONE_TEN, offer: id }, `t-${id}`)).deny).toBeUndefined()
+  w.tctl.prs['34'] = pr({ changedFiles: 2, files: [...pr().files, { path: 'src/old.ts', additions: 0, deletions: 9, changeType: 'DELETED' }] })
+  const held = await merge($, w)
+  expect(held.deny).toContain('(offer o2). It deletes 1 file')
+  expect(held.deny).not.toContain('(offer o1)')
+  expect(of(w.decisions(), 'removed').map(l => l.offer)).toEqual(['o2'])
+})
+
+test('a short result for a job whose branch holds no pass any more says the guard holds no merge for its answer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  // As a clearing out leaves it: the branch's pass gone, and what is kept of offer o1's jobs still there.
+  for (const key of Object.keys(w.store)) if (key.startsWith('pass:')) delete w.store[key]
   const r = await result($, FORTY, 't2')
   expect(r.deny).toBeUndefined()
-  expect(said(r)).toContain(`${SHOWN} is no longer built under this offer, so the guard holds no merge for his answer.`)
+  expect(said(r)).toContain(`${SHOWN} holds no pass the guard keeps any more, so the guard holds no merge for his answer.`)
   expect(said(r)).not.toContain('The guard holds its merge')
+})
+
+test('each bigger pick a branch was claimed under is listed at a session start once its pull request merged with no result', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  // Merged on GitHub's page: the session's merge command finds it done, and the guard sees the merge.
+  w.tctl.prs['34'] = pr({ state: 'MERGED' })
+  expect(await merge($, w)).toEqual(RAN)
+  await again($, w, 's2')
+  const line = w.logs.filter(l => l.includes('with no result recorded')).at(-1) ?? ''
+  expect(line).toContain('found 2 bigger picks in app whose pull request merged with no result recorded')
+  expect(line).toContain(`${SHOWN} (offer o1, pull request #34, promised the export writes 100 rows a second)`)
+  expect(line).toContain(`${SHOWN} (offer o2, pull request #34, promised the export writes 100 rows a second)`)
+  expect(kept(w).map(r => [r.offer, r.label, r.subject]).sort()).toEqual([
+    ['o1', 'unrecorded', SUBJECT],
+    ['o2', 'unrecorded', SUBJECT],
+  ])
+  expect(
+    of(w.events(), 'result-missing')
+      .map(e => [e.offer, e.by, e.pr])
+      .sort(),
+  ).toEqual([
+    ['o1', 'pass-ended', 34],
+    ['o2', 'pass-ended', 34],
+  ])
+})
+
+test('a bigger pick that shipped with its branch is listed with no result and never held again, though the branch is claimed anew for a later pull request', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  w.tctl.prs['34'] = pr({ state: 'MERGED' })
+  expect(await merge($, w)).toEqual(RAN)
+  await again($, w, 's2')
+  expect(kept(w).map(r => [r.offer, r.label]).sort()).toEqual([
+    ['o1', 'unrecorded'],
+    ['o2', 'unrecorded'],
+  ])
+  await w.clock.advance(HOUR)
+  await built($, w, HUNDRED, 'o3')
+  expect(w.kept('pass:').map(p => [p.offer, p.ended])).toEqual([['o3', undefined]])
+  expect((await result($, { ...ONE_TEN, offer: 'o3' }, 't3')).deny).toBeUndefined()
+  w.tctl.prs['35'] = pr({ number: 35 })
+  expect(await merge($, w, 'gh pr merge 35 --squash')).toEqual(RAN)
+  expect(of(w.events(), 'merge-passed').at(-1)).toMatchObject({ pr: 35, offers: ['o3'] })
+})
+
+test('a bigger pick a branch was claimed under before, merged where the session ran no merge, is found from GitHub at a session start', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  expect((await result($, { ...ONE_TEN, offer: 'o2' }, 't2')).deny).toBeUndefined()
+  await w.clock.advance(2 * HOUR)
+  w.tctl.lists[BRANCH] = [{ number: 34, mergedAt: iso(T0 + HOUR) }]
+  await again($, w, 's2')
+  expect(of(w.events(), 'result-missing')).toMatchObject([{ offer: 'o1', pr: 34, by: 'github', subject: SUBJECT }])
+  expect(w.logs.at(-1)).toContain(`${SHOWN} (offer o1, pull request #34, promised the export writes 100 rows a second)`)
+})
+
+test('a settled result of a bigger pick a branch was claimed under before is kept while the branch still has a pass, so its merge is not held for it again', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  for (const id of ['o1', 'o2']) expect((await result($, { ...ONE_TEN, offer: id }, `t-${id}`)).deny).toBeUndefined()
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  await again($, w, 's2')
+  expect(of(w.events(), 'result-removed')).toEqual([])
+  expect(kept(w).map(r => r.offer).sort()).toEqual(['o1', 'o2'])
+  w.tctl.prs['34'] = pr()
+  expect(await merge($, w)).toEqual(RAN)
+})
+
+test('R13: a record of the jobs claimed under an offer that cannot be read before a merge is said in a line, and the merge is still held for what reads', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  expect((await result($, { ...ONE_TEN, offer: 'o2' }, 't2')).deny).toBeUndefined()
+  w.store['claimed:o7'] = { v: 9, offer: 'o7', jobs: [] }
+  w.tctl.prs['34'] = pr()
+  w.logs.length = 0
+  expect((await merge($, w)).deny).toContain(`${EARLIER('o1', 'o2')}No result is recorded for it.`)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([
+    `${FAILED}read 1 of the records it keeps of the jobs claimed under an offer before a merge (it was written under format 9, and this version of the guard reads only format 1), so a merge for a job claimed under one of them was not held; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`,
+  ])
 })
 
 test('promised 100 and measured 110 is recorded as met, with the kind of work and what it is for (R11), and Dan is shown one line', KIT, async ($, on) => {
