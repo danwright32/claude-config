@@ -10428,13 +10428,19 @@ cannot judge (live, and not live yet) and a result short of its promise (live, a
 yet). The deleted file and pairing questions (#4402) and the deeper fix and on return questions
 (#4403) are still worded whole and stay on the check's list of pickers not moved yet. The
 settled design is `docs/design/bigger-is-better-results.html`, with the seven sample questions
-it is drawn from in `docs/design/bigger-is-better-results.fixture.json`. That page and its
-fixture draw each fact in the table #4364 made, with a rule between facts, as the design was
-settled before #4501 merged. What is built draws the same parts in the same order as labeled
-lines (below), and the seven samples as built are in `tests/bigger-is-better-results.fixture.ts`,
-which #4501 redrew: `tests/question-layout.test.ts` and `tests/asked.test.ts` draw each sample
-from its parts and compare it to the character. The page itself was not redrawn when the two
-changes were merged; whether it is redrawn is Dan's to say, as it was for the offer's page.
+it is drawn from in `docs/design/bigger-is-better-results.fixture.json`. The design was settled
+on 2026-12-04 as the table #4364 made, each fact a padded row with a rule between facts, before
+#4501 merged. What is built draws the same parts in the same order as labeled lines (below),
+and the page and its fixture were redrawn to match on Dan's answer: he chose "Redraw it
+(Recommended)" on 2026-12-06, which #4545 records. No design round was run. Each decision that
+changed (D7, D12 to D15, D19 and D20) keeps what it said before in its reason, and the rest are
+as they were. The mod's copy of the fixture, `tests/bigger-is-better-results.fixture.ts`, is the
+design's byte for byte (`tests/test-mods-fixtures.sh`); `tests/question-layout.test.ts` and
+`tests/asked.test.ts` draw each sample from its parts and compare it to the character; and
+`tests/test-mod-question-layout.sh` holds the page to its seal, to his answer and its day, to
+decisions that name no table and no rule, and to carrying that fixture in its frames. The page's
+builder draws no frame whose question is not the fixture's, so `make-settled.py` writes no page
+whose frames and fixture disagree.
 
 - **What Dan reads, top to bottom.** Where he typed at the last asking, his words and the
   session's reply, a row each. Then the sentence that asks, which names the job and says where
