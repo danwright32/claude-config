@@ -57,7 +57,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=17
+EXPECTED=18
 
 cat >"$TMP/run.mjs" <<'JS'
 import { existsSync, readFileSync } from 'node:fs'
@@ -323,6 +323,27 @@ const V = await import(passesPath.replace(/passes\.ts$/, 'review.ts'))
     '"A better idea found mid-build" sends a session to the offer tool, and writes as code nothing else',
     body !== '' && ticked.includes(O.OFFER_TOOL) && refused.length === 0,
     body === '' ? 'the skill has no "A better idea found mid-build" section' : `written as code and not the offer tool: ${JSON.stringify(refused)}; names the offer tool: ${ticked.includes(O.OFFER_TOOL)}`,
+  )
+}
+// "A session with no offer tool": a session whose process started before the mod was installed
+// runs none of the guard, so the skill is the only thing that tells it what to do (#4517). It still
+// offers the two versions, records the pick where no guard stores it, and names the step that
+// brings the guard back, with /reload-plugins named only to rule it out.
+{
+  n++
+  const body = section('A session with no offer tool')
+  const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([O.OFFER_TOOL, 'AskUserQuestion', 'claude --resume', '/reload-plugins'])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = [...taken].filter(t => !ticked.includes(t))
+  const flat = body.replace(/\s+/g, ' ')
+  const lacks = ['tool search', 'two versions', 'in his words', 'the plan', 'pull request description', 'new session', 'new process'].filter(w => !flat.includes(w))
+  // Every sentence that names the reload command rules it out: none sends a session to it.
+  const sent = flat.split(/(?<=[.!?])\s+/).filter(s => s.includes('/reload-plugins') && !/\bnever\b/.test(s))
+  say(
+    '"A session with no offer tool" still offers the two versions in a picker, records the pick in the plan and the pull request description, and names a new session or a resume, never /reload-plugins',
+    body !== '' && refused.length === 0 && unnamed.length === 0 && lacks.length === 0 && sent.length === 0,
+    body === '' ? 'the skill has no "A session with no offer tool" section' : `written as code and not expected: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; lacks: ${JSON.stringify(lacks)}; sends a session to /reload-plugins: ${JSON.stringify(sent)}`,
   )
 }
 // Every skill or rule file in the payload that names a tool of the mod that loads on demand says,
