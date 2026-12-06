@@ -2,9 +2,9 @@
 // of choosing one of its answers, a guard records no answer, and either records nothing of what he
 // typed or, with `kept`, keeps his words with its question. He must hear which, not only Claude:
 // Dan, 2026-10-13, on the design round guard's question, asked that a typed answer not be silently
-// ignored, and that it be said and asked again. The design round guard and ask before saving both
-// say it through `$.modkit.typedAnswer`, so the wording is one (L613). Pure: the toast itself is
-// shown where the member is answered, since `$.ui` is spelled only at its call site.
+// ignored, and that it be said and asked again. Every guard that tells of a typed answer says it
+// through `$.modkit.typedAnswer`, so the wording is one (L613). Pure: the toast itself is shown
+// where the member is answered, since `$.ui` is spelled only at its call site.
 
 /**
  * What a mod tells about a typed answer: whose question it was, his words, what stays as it was, and

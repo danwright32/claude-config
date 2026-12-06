@@ -4,7 +4,9 @@ import { asked, askedPicker, dialogText, recordText, type Parts } from '../hooks
 import { callFor, questionAt, readOwed, withdrawn } from '../hooks/owed.ts'
 import { readResultAsked } from '../hooks/results.ts'
 import { FORMAT_1_RESULT_ASKED, FORMAT_4_JUDGE } from './stored-format-4.ts'
-import { APP, KIT, RELEASE, ask, engine, onBranch, said, start, treeWorld, type T$ } from './world.ts'
+import { APP, KIT, RELEASE, ask, daysMeasured, engine, onBranch, said, start, treeWorld, type T$ } from './world.ts'
+
+daysMeasured()
 
 // A question built from parts (format 4) and the record beside a result, as a later version of the
 // guard writes them, read by this one: listed, asked, answered and taken back, with what Dan typed
