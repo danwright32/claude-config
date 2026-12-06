@@ -13803,6 +13803,11 @@ reading, and what belongs to the Mac (the keep awake hold, the night's report, e
 asks `macReading`. What leaving does, and in what order, is `leaveNight` in `hooks/wakehere.ts`:
 the mark first, then a night worker's claims given back as free, the band and held card redrawn,
 and what the session held put to Dan once (`hereDelivered` keeps it out of that night's morning).
+Only that command's own hook writes a mark (#4498): while the night runs, a tool call that would
+change anything under `awake/` is refused in every session, judged by where its changes land
+(`awakeMarkRefusal` in `hooks/overnight.ts`), and a session that reads as out of a night its own
+`/wake-here` wrote no mark for reports that once in the night's report and leaves the mark alone
+(`ownMarkFinding` in `hooks/wakehere.ts`).
 While asleep nothing pages Dan (#841) except the power change
 notification above (#1545): a question (AskUserQuestion, or `switch_to_build`) is refused in every
 session and noted for his morning report in the night's notes, Claude told to leave what needs him
@@ -15866,7 +15871,10 @@ nothing. Two hooks ask whether you are asleep before they have read which sessio
 they keep to the Mac's answer there too: the merge quiz stays off, and a failure to record a usage
 limit message is noted for the morning instead of printed. What records it is one mark for that
 session and night under `~/.claude/state/sleep/awake/`, which counts for nothing once the night is
-over.
+over. Only your typing `/wake-here` writes one (#4498): a session that tries to write, change or
+remove a mark itself, with the Write or Edit tool or a shell command, is refused for as long as the
+night runs. Should a mark get there some other way, the session it wakes says so once in the
+night's report, under Findings, and leaves the mark where it is: removing one is yours to decide.
 
 **What it does overnight.** Each enrolled session works only toward its goal, never any other open
 issue. Sessions with a goal that are sitting idle at their prompt are told to start as sleep begins. A goal that names issues or a milestone is worked one of its issues at a time, each in a

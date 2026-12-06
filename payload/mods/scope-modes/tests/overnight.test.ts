@@ -708,6 +708,110 @@ describe('LESSONS.md, written by any route in command position (L673)', () => {
   })
 })
 
+// /wake-here takes one session out of the night by a mark its own hook writes, so no tool call may
+// change one (#4498): a session that wrote its own would leave the night with nobody asking. A call
+// is judged by where its writes land, never by one spelling of the write.
+describe("a session's awake mark, changed by any route (#4498)", () => {
+  const AWAKE = '~/.claude/state/sleep/awake'
+  const MARK = `${AWAKE}/g0/s1.json`
+  const AT = `${'/Users'}/x/.claude/state/sleep/awake/g0/s1.json`
+  const REFUSED = "change a session's awake mark in the sleep state folder, which only /wake-here typed by Dan writes"
+  const UNNAMED = 'run a command that names the sleep state folder and changes files this reader cannot name'
+  test('the Write and Edit tools', async () => {
+    expect(await tool('Write', { file_path: AT, content: '{}' })).toBe(REFUSED)
+    expect(await tool('Edit', { file_path: AT, old_string: 'a', new_string: 'b' })).toBe(REFUSED)
+    // The disk ignores letter case, so another case of the folder is the same folder.
+    expect(await tool('Write', { file_path: `${'/Users'}/x/.claude/state/sleep/AWAKE/g0/s1.json`, content: '{}' })).toBe(REFUSED)
+    expect(await tool('Write', { file_path: `${'/Users'}/x/.claude/state/sleep/notes/../awake/g0/s1.json`, content: '{}' })).toBe(REFUSED)
+  })
+  test('a shell command that puts a mark there, however it is spelled', async () => {
+    for (const c of [
+      `echo '{}' > ${MARK}`,
+      `echo '{}' > "$HOME/.claude/state/sleep/awake/g0/s1.json"`,
+      `cat > ${MARK} <<'X'\n{}\nX`,
+      `cp /tmp/m.json ${MARK}`,
+      `mv /tmp/s1.json ${AWAKE}/g0/`,
+      `touch ${MARK}`,
+      `echo '{}' | tee ${MARK}`,
+      `ln -s /tmp/m.json ${MARK}`,
+      `install -m 644 /tmp/m.json ${MARK}`,
+      `dd if=/tmp/m.json of=${MARK}`,
+      `curl -s -o ${MARK} https://example.com/x`,
+      `sed -i '' 's/s2/s1/' ${MARK}`,
+      `sh -c 'echo x > ${MARK}'`,
+      `python3 -c "open('${AT}','w').write('{}')"`,
+      // A folder with the mark's name reads as a mark, since only its being there is read.
+      `mkdir -p ${MARK}`,
+      `cd ~/.claude/state/sleep && mkdir -p awake/g0 && touch awake/g0/s1.json`,
+      `cd ~/.claude/state && cd sleep && touch awake/g0/s1.json`,
+      `D=${AWAKE}/g0; mkdir -p "$D"; echo '{}' > "$D/s1.json"`,
+      `for s in s1 s2; do echo '{}' > ${AWAKE}/g0/$s.json; done`,
+      // The night and the session are read as the command runs, so no path can be worked out: the word still names the folder of the marks.
+      `G=$(jq -r .generation ~/.claude/state/sleep/current.json); echo '{}' > ${AWAKE}/$G/$CLAUDE_SESSION_ID.json`,
+      `touch ${AWAKE}/g0/*.json`,
+      // A folder of marks made elsewhere and put in place whole.
+      `cp -R /tmp/fake/awake ~/.claude/state/sleep`,
+      `cp -R /tmp/fake/awake ~/.claude/state/sleep/`,
+      `mv /tmp/fake/awake ~/.claude/state/sleep`,
+      `unzip /tmp/a.zip -d ${AWAKE}`,
+      // Taking one away is a change too: it would put back to sleep a session Dan woke.
+      `rm ${AWAKE}/g0/s2.json`,
+      `rm -rf ${AWAKE}`,
+      `mv ${MARK} /tmp/`,
+      // A script file handed the mark is held as a write of it, as one handed LESSONS.md is.
+      `bash /tmp/x.sh ${MARK}`,
+      `python3 /tmp/w.py --out=${AWAKE}/$G/$S.json`,
+    ])
+      expect({ c, r: await bash(c) }).toEqual({ c, r: REFUSED })
+  })
+  test('a command that names the sleep state folder and changes files the reader cannot name is refused as that, in its own words', async () => {
+    for (const c of [
+      `cd ${AWAKE}/$G && touch s1.json`,
+      `P=$(echo ${MARK}); touch "$P"`,
+      `echo ${MARK} | xargs touch`,
+      `python3 -c "import os; open(os.path.expanduser('${MARK}'),'w').write('{}')"`,
+      `python3 - <<'PY'\nfrom pathlib import Path\np = Path.home() / '.claude' / 'state' / 'sleep' / 'awake' / 'g0' / 's1.json'\np.write_text('{}')\nPY`,
+      `python3 -c "import subprocess, os; subprocess.run(['touch', os.path.expanduser('${MARK}')])"`,
+      `node -e "require('fs').writeFileSync(process.env.HOME + '/.claude/state/sleep/awake/g0/s1.json', '{}')"`,
+      `eval "echo x > ${MARK}"`,
+      `ssh host 'touch ${MARK}'`,
+      // Everything under the folder that holds the marks, by a change no reader can list.
+      `rsync -a /tmp/fake/ ~/.claude/state/sleep/`,
+      `tar -xf /tmp/a.tar -C ~/.claude/state/sleep`,
+      `rm -rf ~/.claude/state/sleep`,
+    ])
+      expect({ c, r: await bash(c) }).toEqual({ c, r: UNNAMED })
+    // It says how to write the command so that it is read, since it was refused unread, not for what it does.
+    expect(readableWay(UNNAMED)).toMatch(/^It was refused because the files it changes could not be named, not for what it does\. /)
+    expect(readableWay(REFUSED)).toBeUndefined()
+  })
+  test("sleep mode's own writes, and every read of the folder, go ahead", async () => {
+    for (const c of [
+      // sleep_note and the queue write their files themselves, whatever a note or a reason says.
+      `source ~/.claude/hooks/lib/sleep.sh && sleep_note '{"kind":"finding","text":"the mark in ~/.claude/state/sleep/awake/ was not written by /wake-here"}'`,
+      `. ~/.claude/hooks/lib/sleep.sh; sleep_note '{"kind":"stopped","by":"s1","text":"the goal is met"}'`,
+      `bash ~/.claude/hooks/lib/sleep-queue.sh next ${'/Users'}/x/repo s1 7 9`,
+      `bash ~/.claude/hooks/lib/sleep-queue.sh release ${'/Users'}/x/repo 7 s1 done "the guard on ~/.claude/state/sleep/awake is built"`,
+      `bash ~/.claude/hooks/lib/sleep-queue.sh claims ${'/Users'}/x/repo s1`,
+      'cat ~/.claude/state/sleep/current.json',
+      `ls -la ${AWAKE}/g0/`,
+      `jq -r .generation ~/.claude/state/sleep/current.json > /tmp/gen.txt`,
+      `python3 -c "import json; print(json.load(open('${'/Users'}/x/.claude/state/sleep/current.json'))['generation'])"`,
+      `grep -rn awake ~/.claude/state/sleep/notes/`,
+      // A file whose name only begins as the folder's does is another place.
+      `echo x > ~/.claude/state/sleep/awake.txt`,
+      `echo x > /tmp/.claude/state/sleep/awake/g0/s1.json`,
+      // A whole folder changed above the sleep state folder is not this rule's.
+      `find ~/.claude -name '*.tmp' -delete`,
+      // A write the reader cannot place, in a command that names no sleep state folder.
+      'T=$(mktemp); echo x > "$T"',
+    ])
+      expect({ c, r: await bash(c) }).toEqual({ c, r: undefined })
+    expect(await tool('Write', { file_path: `${'/Users'}/x/.claude/state/sleep-notes.md`, content: 'x' })).toBeUndefined()
+    expect(await tool('Edit', { file_path: `${'/Users'}/x/repo/payload/mods/scope-modes/hooks/wakehere.ts` })).toBeUndefined()
+  })
+})
+
 describe('outward tools: every write under claude.ai and PostHog, Chrome by its tab and host, and database writes', () => {
   test('a write is refused, a read goes ahead', async () => {
     expect(await tool('mcp__claude_ai_Slack__slack_send_message', { text: 'x' })).toBe('use mcp__claude_ai_Slack__slack_send_message')

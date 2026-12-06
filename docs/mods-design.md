@@ -1723,6 +1723,24 @@ What the plan settled is in #840; what the build decided, each open to Dan chang
   cannot be looked for, stays asleep. What belongs to the Mac (the keep awake hold, the night's
   report, the reminder's current night, ending the night) asks `macReading`, which reads such a
   session as asleep again.
+- The mark is `/wake-here`'s alone (#4498). The command's own hook writes it (`placeMark`), so no
+  tool call ever needs to, and none may: while the night runs, a call that would change anything
+  under `awake/` is refused, in a sleeping session by the overnight rules and in a session that
+  left the night by the same judge on its own (`awakeMarkRefusal` in `hooks/overnight.ts`). It is
+  judged by where the call's changes land as mod-kit's write reader finds them (the Write and Edit
+  tools by their path), never by a spelling of the write, and a removal counts, since it would put
+  back to sleep a session Dan woke. A call that names the sleep state folder and holds a change no
+  path can be given for, or changes that whole folder at once, is refused in words of its own that
+  say how to write it so that it is read. Only the marks are held: the record, the notes, the
+  queue's claims and every other file there are written by sleep mode's own scripts, which a call
+  runs and does not spell. Awake, nothing is judged, since a mark counts only for the night its
+  folder names and a night's generation cannot be known before `/sleep` makes it.
+- What a script file writes is read by nobody before it runs, so a mark can still get there unseen.
+  The session it marks finds it: `/wake-here` records the night it writes a mark for before writing
+  it (`markedHere` in the session's state), and each minute a session that reads as out of a night
+  that record does not name puts one finding in the night's report and tells Dan, once a night
+  (`ownMarkFinding` in `hooks/wakehere.ts`). The mark is left where it is and still reads as a mark:
+  whether to remove one is left to Dan, and is never done by a session or the mod.
 - Only asleep is asleep. Past `until`, from another boot, or a record that cannot be read (not JSON,
   no version, no end or boot) reads as awake: a mute that cannot say when it ends must not hold
   (L523), and a stray page is better than a silence nobody sees. When this boot's start cannot be
@@ -10121,9 +10139,9 @@ every guard's picker, a scan, and renders of the phone.
   bigger version keeps its wording (his decision of 2026-12-05, on #4364): it pads nothing and
   draws no rule, and its facts begin with a two space indent.
 - **The settled designs were redrawn to match, on Dan's answer.** Dan chose "1.1 Update the design
-  pages" on 2026-12-05, in the main session's picker "Which of these should I act on?", under the
-  line "the settled design pages for the offer picker (docs/design/bigger-is-better-offer.html and
-  the explainer) get redrawn to the labeled lines #4501 ships, replacing the table". No design
+  pages" on 2026-12-05, in the main session's picker "Which of these should I act on?", under a
+  line saying the settled design pages for the offer picker (docs/design/bigger-is-better-offer.html
+  and the explainer) are redrawn as the labeled lines #4501 shipped, replacing the table. No design
   round was run. `docs/design/bigger-is-better-offer.html` now draws its one frame as labeled
   lines, and D4 to D11, D14 and D17 are reworded, each keeping what it said before in its reason;
   D17 is proved by mod-kit's tests and the scan. `docs/design/bigger-is-better-explainer.html`
