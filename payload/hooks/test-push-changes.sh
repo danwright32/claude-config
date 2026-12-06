@@ -665,15 +665,51 @@ printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$PASS_TO/timeout"; chmod +x 
 # A PATH with no timeout command whatever the machine has (Linux has /usr/bin/timeout, a Mac with
 # coreutils has gtimeout): only the tools pc_judge and the stand in use, linked from PATH_BASE.
 NOTO="$TMPROOT/notimeout"; mkdir -p "$NOTO"
-for t in bash cat mktemp date rm python3; do
+for t in bash cat mktemp date rm python3 sleep; do
   p="$(PATH="$PATH_BASE" command -v "$t" 2>/dev/null)" && ln -s "$p" "$NOTO/$t"
 done
+# With no timeout command the judge runs under lib/run-with-limit.sh, which inside a session
+# records the group it starts in that session's own folder. No case here writes into it.
+unset CLAUDE_CODE_SESSION_ID
 for judge_path in "$PASS_TO:$CACHE_STUB:$NOTO" "$CACHE_STUB:$NOTO"; do
   rm -f "$TMPROOT/ttl"
   PATH="$judge_path" pc_judge sonnet 7 "rubric" "input" >/dev/null 2>&1
   case "$judge_path" in "$PASS_TO"*) how="through a timeout command" ;; *) how="with no timeout command" ;; esac
   if [ "$(cat "$TMPROOT/ttl" 2>/dev/null)" = 5m ]; then ok; else no "the judge launched $how ran with CLAUDE_CODE_PROMPT_CACHE_TTL=[$(cat "$TMPROOT/ttl" 2>/dev/null || echo 'not reached')], want 5m (#1600)"; fi
 done
+# With no timeout command the judge still has its limit (#4528): a claude that never answers is
+# stopped at it and named as timed out. The stand in ends by itself after HANG_CEILING seconds, so a
+# judge given no limit comes back too and the case fails where it would otherwise hang the suite.
+# What is read is never the wall clock: the stand in records its process id when it starts and
+# writes a second file only when nothing stopped it, so stopped means it started, did not reach
+# that second file, and is no longer running.
+HANG_CEILING=15
+HANG_STUB="$TMPROOT/hangstub"; mkdir -p "$HANG_STUB"
+printf '#!/usr/bin/env bash\ncat >/dev/null\nprintf "%%s" "$$" > "%s/hang-started"\nsleep %s\n: > "%s/hang-ran-out"\n' "$TMPROOT" "$HANG_CEILING" "$TMPROOT" > "$HANG_STUB/claude"
+chmod +x "$HANG_STUB/claude"
+PATH="$HANG_STUB:$NOTO" pc_judge sonnet 1 "rubric" "input" >/dev/null 2>&1; rc=$?
+if [ "$rc" = 1 ] && [ "$PC_JUDGE_ERR" = "judge timed out after 1s" ]; then ok
+else no "#4528 a judge that never answers, with no timeout command on PATH, should come back as timed out after 1s, got rc $rc [$PC_JUDGE_ERR]"; fi
+hang_pid="$(cat "$TMPROOT/hang-started" 2>/dev/null)"
+case "$hang_pid" in ''|*[!0-9]*) hang_pid="" ;; esac
+if [ -n "$hang_pid" ] && [ ! -f "$TMPROOT/hang-ran-out" ] && ! kill -0 "$hang_pid" 2>/dev/null; then ok
+else no "#4528 the stand in should have started and been stopped at the limit: started as process [$hang_pid], ran its whole $HANG_CEILING seconds $([ -f "$TMPROOT/hang-ran-out" ] && echo yes || echo no), still running $([ -n "$hang_pid" ] && kill -0 "$hang_pid" 2>/dev/null && echo yes || echo no)"; fi
+# The same PATH has to hold no timeout command for those two to mean anything.
+if PATH="$HANG_STUB:$NOTO" command -v timeout >/dev/null 2>&1 || PATH="$HANG_STUB:$NOTO" command -v gtimeout >/dev/null 2>&1; then
+  no "#4528 the no timeout command case found one on its PATH, so it proved nothing"; else ok; fi
+# A limit the runner refuses starts no judge. GNU timeout reads 0 as no limit at all, and the
+# judge is never run with none: nothing is launched, and no call is counted.
+rm -f "$TMPROOT/ttl"
+PATH="$CACHE_STUB:$NOTO" pc_judge sonnet 0 "rubric" "input" >/dev/null 2>&1; rc=$?
+if [ "$rc" = 1 ] && grep -q '^judge could not start: the time limit runner ran nothing' <<< "$PC_JUDGE_ERR" && [ ! -e "$TMPROOT/ttl" ] && [ -z "$PC_JUDGE_MODEL" ]; then ok
+else no "#4528 a limit of 0 with no timeout command should start no judge and count no call, got rc $rc [$PC_JUDGE_ERR], claude $([ -e "$TMPROOT/ttl" ] && echo ran || echo 'not run'), model [$PC_JUDGE_MODEL]"; fi
+# The runner missing beside the library (a partial install) starts no judge either.
+LONE="$TMPROOT/lonelib"; mkdir -p "$LONE"
+cp "$LIB" "$LONE/push-changes.sh"
+rm -f "$TMPROOT/ttl"
+lone="$( . "$LONE/push-changes.sh"; PATH="$CACHE_STUB:$NOTO" pc_judge sonnet 7 "rubric" "input" >/dev/null 2>&1; printf '%s|%s|%s' "$?" "$PC_JUDGE_ERR" "$PC_JUDGE_MODEL" )"
+if grep -q '^1|judge could not start: no timeout command on PATH and .*run-with-limit\.sh is missing, [^|]*|$' <<< "$lone" && [ ! -e "$TMPROOT/ttl" ]; then ok
+else no "#4528 with no timeout command and no runner beside the library the judge should not start, got [$lone], claude $([ -e "$TMPROOT/ttl" ] && echo ran || echo 'not run')"; fi
 judge_case "no CLI" "$PATH_BASE" 1 'no claude CLI'
 if [ -z "$PC_JUDGE_MODEL" ]; then ok; else no "a judge that never launched still names a model ($PC_JUDGE_MODEL), so it would be counted as a call"; fi
 # The CLI on PATH below has to be absent for that case to mean anything.
