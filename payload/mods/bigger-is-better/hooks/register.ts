@@ -14,7 +14,7 @@ import { pairings } from './pairings.ts'
 import { passes, swept } from './passes.ts'
 import { published } from './published.ts'
 import { keepHeadless, opened } from './records.ts'
-import { results, resultsWaiting } from './results.ts'
+import { results, resultsWaiting, typedShown } from './results.ts'
 import { step } from './step.ts'
 import { watcher } from './watcher.ts'
 
@@ -63,6 +63,8 @@ export const register: Register = on => {
         await swept($)
         await sweptDispatches($)
         await listed($, e.cwd, await resultsWaiting($, e.cwd))
+        // Last: it asks nothing of Dan, so what waits on him is said first.
+        await typedShown($)
       })()
     })
     return r

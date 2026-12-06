@@ -461,6 +461,167 @@ test('R7: typed, replied, asked again and answered, with the job naming one issu
   expect(JSON.stringify(w.store['resultAsked:o1'])).toContain(TYPED)
 })
 
+// What the weekly reader says first, written out here and never taken from the code under test.
+const READER_SAID = 'The bigger is better guard shows what you typed at '
+const READER_KEPT = 'once a week. Your words are kept in its store on this Mac and written to no file.'
+/** The lines the weekly reader said, from its opening line on. */
+const readerLines = (w: TW) => {
+  const from = w.logs.findIndex(l => l.startsWith(READER_SAID))
+  return from < 0 ? [] : w.logs.slice(from)
+}
+/** A result whose judge step and decide step Dan each typed at before he answered, as the R6 test walks it. */
+const typedAtBoth = async ($: T$, w: TW, judgeWords = 'which load was slow') => {
+  await built($, w, WORDS_ONLY)
+  const r = await result($, WORDY)
+  const judge = await recommended($, said(r), 'not-met', 'One load showed a wait.')
+  const first = await typedAt($, w, judge, judgeWords)
+  const told = await chose($, w, await recommended($, first, 'not-met', 'One load showed a wait.', 'The third, right after a deploy.'), 'Partly or no, ask me what next (Recommended)')
+  const decide = await recommended($, said(told), 'ship', 'One slow load in ten.')
+  const second = await typedAt($, w, decide, 'can it ship behind a switch')
+  await chose($, w, await recommended($, second, 'ship', 'One slow load in ten.', 'Yes, off until you turn it on.'), 'Ship it as it is (Recommended)')
+}
+/** Everything the guard wrote anywhere but the store and the lines Dan reads: its files, its debug log, its notes, its pages and every command it ran. */
+const elsewhere = (w: TW) => JSON.stringify([w.appended, w.debug, w.tctl.notes, w.pages, w.ran, w.counts.gh])
+
+test('R7 reader: a session start shows Dan what he typed at each question of a result, with the reply he was given and the answer he chose, and long words cut with the mark', KIT, async ($, on) => {
+  const w = await app($, on)
+  const LONG = `which load was slow ${'and was it the one after the deploy '.repeat(8)}`.trim()
+  await typedAtBoth($, w, LONG)
+  expect(readerLines(w)).toEqual([])
+  w.logs.length = 0
+  await again($, w, 's2')
+  const lines = readerLines(w)
+  expect(lines[0]).toBe(`${READER_SAID}2 result questions, ${READER_KEPT}`)
+  expect(lines[1]).toBe(`${NAME}: did it meet what it promised?`)
+  expect(lines[2]?.startsWith('  You typed on 2026-12-02: "which load was slow and was it the one after the deploy')).toBe(true)
+  expect(lines[2]?.endsWith(' (cut)"')).toBe(true)
+  expect(lines[2]).not.toContain(LONG)
+  expect(lines.slice(3)).toEqual([
+    '  Reply: The third, right after a deploy.',
+    '  You judged it partly or not met on 2026-12-02.',
+    `${NAME}: what now?`,
+    '  You typed on 2026-12-02: "can it ship behind a switch"',
+    '  Reply: Yes, off until you turn it on.',
+    '  You chose "Ship it as it is" on 2026-12-02.',
+  ])
+  for (const line of lines) expect(line.split('\n')).toHaveLength(1)
+  expect(of(w.events(), 'typed-shown')).toMatchObject([{ questions: 2, entries: 2, later: 0 }])
+})
+
+test('R7 reader: nothing of the words it shows, or of the replies, reaches a record file, the debug log, a note, a page or a command the guard runs', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await typedAtBoth($, w)
+  await again($, w, 's2')
+  const WORDS = ['which load was slow', 'right after a deploy', 'behind a switch', 'off until you turn it on']
+  // The control: the reader ran, Dan was shown each of them, and the files were read.
+  for (const words of WORDS) expect(readerLines(w).join('\n')).toContain(words)
+  expect(elsewhere(w)).toContain('typed-shown')
+  for (const words of WORDS) expect(elsewhere(w)).not.toContain(words)
+  // What it keeps of a showing names each entry by its offer, its step and its moment, and holds none of his words.
+  expect(JSON.stringify(w.store.typedShown)).toContain('o1:judge:')
+  for (const words of WORDS) expect(JSON.stringify(w.store.typedShown)).not.toContain(words)
+  // A record beside a result that does not read is said without a word of it.
+  w.store['resultAsked:o1'] = { v: 7, typed: [{ words: 'a secret thing he typed' }] }
+  delete w.store.typedShown
+  w.logs.length = 0
+  await again($, w, 's3')
+  expect(w.logs.some(l => l.startsWith(`${FAILED}read what Dan typed at the questions of 1 result (it was written under format 7, and this version of the guard reads only format 1), so those words are not shown at this start`))).toBe(true)
+  expect(`${elsewhere(w)}${w.logs.join('\n')}`).not.toContain('a secret thing he typed')
+  expect(readerLines(w)).toEqual([])
+})
+
+test('R7 reader: his words are shown no more than once a week, each entry once, and only at a start with Dan at the prompt', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await typedAtBoth($, w)
+  // Nobody at the prompt, away, or asleep: nothing is shown, and the week is not used up.
+  for (const absent of [() => again($, w, 'h1', false), () => ((w.tctl.place = 'away'), again($, w, 'a1')), () => ((w.tctl.asleep = true), again($, w, 'z1'))]) {
+    w.logs.length = 0
+    await absent()
+    w.tctl.place = undefined
+    w.tctl.asleep = false
+    expect(readerLines(w)).toEqual([])
+    expect(w.store.typedShown).toBeUndefined()
+  }
+  expect(JSON.stringify(w.tctl.notes)).not.toContain('which load was slow')
+  await again($, w, 's2')
+  // The opening line, then four for each of the two questions.
+  expect(readerLines(w)).toHaveLength(9)
+  const first = w.store.typedShown
+  // A second start the same hour, and one a day short of the week, show nothing.
+  for (const wait of [HOUR, 6 * DAY - 2 * HOUR]) {
+    await w.clock.advance(wait)
+    w.logs.length = 0
+    await again($, w, `s-${wait}`)
+    expect(readerLines(w)).toEqual([])
+    expect(w.store.typedShown).toEqual(first)
+  }
+  // A week on, what was shown already is not shown again, so with nothing new nothing is said.
+  await w.clock.advance(DAY + 2 * HOUR)
+  w.logs.length = 0
+  await again($, w, 's4')
+  expect(readerLines(w)).toEqual([])
+  expect(of(w.events(), 'typed-shown')).toHaveLength(1)
+})
+
+test('R7 reader: with more questions typed at than one showing lists, the ones that waited longest are shown, the rest are said to wait, and the next showing a week on lists only those', KIT, async ($, on) => {
+  const w = await app($, on)
+  // Eight results whose judge step he typed at, an hour apart, o1 the first.
+  for (let i = 1; i <= 8; i++) {
+    const at = iso(T0 + i * HOUR)
+    w.store[`resultAsked:o${i}`] = {
+      v: 1, offer: `o${i}`, about: { kind: 'happened', what: `The bigger version of job ${i}`, day: '2026-12-02' },
+      judge: { question: `q${i}`, answer: { at, session: 's1', chose: i % 2 ? 'met' : 'not-met', wording: 1 } },
+      typed: [{ at, day: '2026-12-02', words: `what I typed at job ${i}`, step: 'judge' }],
+    }
+  }
+  await w.clock.advance(DAY)
+  w.logs.length = 0
+  await again($, w, 's2')
+  const first = readerLines(w)
+  expect(first[0]).toBe(`${READER_SAID}6 result questions, ${READER_KEPT} 2 more questions are shown next time.`)
+  expect(first.filter(l => l.includes('what I typed at job')).map(l => l.trim())).toEqual([1, 2, 3, 4, 5, 6].map(i => `You typed on 2026-12-02: "what I typed at job ${i}"`))
+  expect(first.slice(1, 4)).toEqual(['The bigger version of job 1: did it meet what it promised?', '  You typed on 2026-12-02: "what I typed at job 1"', '  You judged it met on 2026-12-02.'])
+  expect(of(w.events(), 'typed-shown')).toMatchObject([{ questions: 6, entries: 6, later: 2 }])
+  // The two that wait are not shown at a start inside the week, an hour short of it included.
+  for (const wait of [HOUR, 7 * DAY - 2 * HOUR]) {
+    await w.clock.advance(wait)
+    w.logs.length = 0
+    await again($, w, `early-${wait}`)
+    expect(readerLines(w)).toEqual([])
+  }
+  await w.clock.advance(2 * HOUR)
+  w.logs.length = 0
+  await again($, w, 's3')
+  const second = readerLines(w)
+  expect(second[0]).toBe(`${READER_SAID}2 result questions, ${READER_KEPT}`)
+  expect(second.filter(l => l.includes('what I typed at job')).map(l => l.trim())).toEqual([7, 8].map(i => `You typed on 2026-12-02: "what I typed at job ${i}"`))
+})
+
+test('R7 reader: of two sessions starting at once only the one whose record of the showing is kept shows his words, and a store that refuses that record shows nothing', KIT, async ($, on) => {
+  const w = await app($, on)
+  await typedAtBoth($, w)
+  // Another session keeps its record of a showing between this one's read and its write.
+  w.tctl.race = { key: 'typedShown', value: { v: 1, at: iso(T0), shown: [] } }
+  w.logs.length = 0
+  await again($, w, 's2')
+  expect(readerLines(w)).toEqual([])
+  expect(w.logs.join('\n')).not.toContain('which load was slow')
+  expect(of(w.events(), 'typed-shown')).toEqual([])
+  // A week on from that session's showing the store refuses the record, so nothing is shown and the failure is said.
+  await w.clock.advance(7 * DAY + HOUR)
+  w.tctl.writesLeft = 0
+  w.logs.length = 0
+  await again($, w, 's3')
+  expect(readerLines(w)).toEqual([])
+  expect(w.logs.some(l => l.startsWith(`${FAILED}keep that it is showing Dan what he typed at result questions (the store could not be written), so his words are not shown at this start`))).toBe(true)
+  // Once the store keeps it, they are shown.
+  w.tctl.writesLeft = undefined
+  w.logs.length = 0
+  await again($, w, 's4')
+  // The opening line, then four for each of the two questions.
+  expect(readerLines(w)).toHaveLength(9)
+})
+
 test('R11: an answer to a wording another session replaced while the dialog was open is not recorded, and the session is handed the question as it now stands', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
@@ -1899,6 +2060,8 @@ test('a record beside a removed result that another write changed first is said 
   const beside = { v: 1, offer: 'o5', about: { kind: 'happened', what: 'The bigger version for 7-old-report in app', day: '2026-12-02' }, typed: [{ at: iso(T0), day: '2026-12-02', words: 'was the cache cold', step: 'decide' }] }
   const theirs = { ...beside, typed: [...beside.typed, { at: iso(T0 + HOUR), day: '2026-12-02', words: 'and on which copy', step: 'decide' }] }
   w.store['resultAsked:o5'] = beside
+  // Dan has been shown what he typed there, so nothing of it keeps the result.
+  w.store.typedShown = { v: 1, at: iso(T0), shown: [`o5:decide:${iso(T0)}`] }
   w.tctl.raceAtDelete = { key: 'resultAsked:o5', value: theirs }
   await w.clock.advance(KEEP_DAYS * DAY + HOUR)
   await again($, w, 's2')
@@ -1906,6 +2069,35 @@ test('a record beside a removed result that another write changed first is said 
   expect(of(w.events(), 'result-removed').map(e => e.offer)).toEqual(['o5'])
   expect(w.store['resultAsked:o5']).toEqual(theirs)
   expect(w.logs).toContain(`${FAILED}remove the record kept beside the result of offer o5 (another write got there first), so it stays in the store, read by nothing; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`)
+})
+
+test('R7 reader: a settled result past its keep days stays, with the record beside it, until Dan has been shown what he typed at its questions', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.store['result:o5'] = {
+    v: 1, offer: 'o5', subject: `${APP}@7-old-report`, main: APP, shown: '7-old-report in app', at: iso(T0), session: 's1', headless: false,
+    kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', promised: { text: 'the report loads in 2 seconds', number: 2, unit: 'seconds', direction: 'lower' },
+    label: 'measured', verdict: 'short', shipped: false, basis: 'timed over 20 loads', measured: { text: 'it loads in 2.6 seconds', number: 2.6 }, question: 'q5', answer: { at: iso(T0), chose: 'ship' },
+  }
+  w.store['resultAsked:o5'] = { v: 1, offer: 'o5', about: { kind: 'happened', what: 'The bigger version for 7-old-report in app', day: '2026-12-02' }, typed: [{ at: iso(T0), day: '2026-12-02', words: 'was the cache cold', step: 'decide' }] }
+  await w.clock.advance(KEEP_DAYS * DAY + HOUR)
+  // Nobody at the prompt: his words cannot be shown, so nothing is removed.
+  await again($, w, 'h1', false)
+  expect(kept(w).map(r => r.offer)).toEqual(['o5'])
+  expect(w.store['resultAsked:o5']).toBeDefined()
+  expect(of(w.events(), 'result-removed')).toEqual([])
+  // With him there they are shown, and the start after that removes both.
+  w.logs.length = 0
+  await again($, w, 's2')
+  expect(readerLines(w)).toEqual([
+    `${READER_SAID}1 result question, ${READER_KEPT}`,
+    'The bigger version for 7-old-report in app: what now?',
+    '  You typed on 2026-12-02: "was the cache cold"',
+    '  You chose "Ship it as it is" on 2026-12-02.',
+  ])
+  expect(kept(w)).toHaveLength(1)
+  await again($, w, 's3')
+  expect(kept(w)).toEqual([])
+  expect(w.store['resultAsked:o5']).toBeUndefined()
 })
 
 // ---- Results beside an urgent patch whose checkout has no GitHub remote ----

@@ -305,12 +305,24 @@ const sentenceOf = (a: Asked, rows?: number): string => {
 // The longest ending of what happened that a cut keeps whole.
 const STATE_MAX = 48
 
-const typedLine = (t: Typed): string => {
+const typedLine = (t: Typed, rows: number): string => {
   const head = `You typed on ${t.day}: `
   const text = t.words === undefined ? '' : flat(t.words)
   if (text === '') return `${head}${NOT_SHOWN}.`
-  return shownOr(cutTo(`${head}"`, text, '"', ASKED_ROWS.typed), `${head}${NOT_SHOWN}.`)
+  return shownOr(cutTo(`${head}"`, text, '"', rows), `${head}${NOT_SHOWN}.`)
 }
+
+/** The rows the guard's own reader of what Dan typed gives his words and the reply to them. */
+export const READER_ROWS = { typed: 2, reply: 2 } as const
+
+/**
+ * What Dan typed and the reply he was given, a line each, cut to `rows` with CUT_MARK: the lines a
+ * question opens with at its next asking, and the ones the guard's reader shows him.
+ */
+export const typedSaid = (t: Typed, rows: { typed: number; reply: number }): string[] => [
+  typedLine(t, rows.typed),
+  ...(t.reply === undefined ? [] : [cutTo(replyLine(''), t.reply.text, '', rows.reply)]),
+]
 
 // A fact as the dialog draws it whole, a line for each of its rows, and the rows that takes.
 type FactLine = { lines: string[]; rows: number }
@@ -398,7 +410,7 @@ const drawn = (way: Way, l: Lines): string => partsText(way(l).map(part => part.
 
 const laid = (a: Asked): Laid => {
   const newest = a.typed.at(-1)
-  const lead = newest === undefined ? [] : [typedLine(newest), ...(newest.reply === undefined ? [] : [cutTo(replyLine(''), newest.reply.text, '', ASKED_ROWS.reply)])]
+  const lead = newest === undefined ? [] : typedSaid(newest, ASKED_ROWS)
   const sentence = sentenceOf(a, ASKED_ROWS.sentence)
   const opening = a.about.kind === 'happened' ? [] : [aboutFact(a.about, ASKED_ROWS.about)]
   const whole = a.facts.map(factLine)

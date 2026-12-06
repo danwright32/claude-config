@@ -24,13 +24,17 @@
 // included; one past GREW_TEST_BAR is written to the decisions file as grown. Nothing is held for
 // size.
 //
+// What Dan typed at a result's questions is kept beside the result, in the store alone, and shown
+// back to him at a session start, no more than once a week and written to no file.
+//
 // A caller can rely on: readResult giving a stored result whole or the reason it is none, by the
 // reader of the format that wrote it; resultsWaiting never throwing, and costing one read of the
-// store's keys where the store holds no pass and no result.
+// store's keys where the store holds no pass and no result; typedShown never throwing, and
+// costing one read of the store's keys where no record is kept beside a result.
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterResults } from '../types/index.d.ts'
-import { asked, readAbout, readTyped, rowsFact, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
+import { READER_ROWS, asked, readAbout, readTyped, rowsFact, typedSaid, type About, type Answer as Choice, type Parts, type Step, type Typed } from './asked.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { askAnyAccount, type GhRunner } from './mod-kit/ghaccounts.ts'
@@ -41,7 +45,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-3.ts'
 import { KINDS_OF_WORK, OfferUnread, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
-import { OFFER_FIRST, QuestionUnread, QuestionUnworded, askSaid, converted, dayOf, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting } from './owed.ts'
+import { OFFER_FIRST, QuestionUnread, QuestionUnworded, absence, askSaid, converted, dayOf, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting } from './owed.ts'
 import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, unkept, type Answer, type Pass } from './passes.ts'
 import { FolderGone } from './programs.ts'
 import { DECISIONS, event, headlessOf, logged } from './records.ts'
@@ -1342,22 +1346,22 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   // or worded: what fails there is a hold of its own, never a merge let through.
   const listed = listedBy(stored)
   const unlisted = unlistedIn(pull, r, listed)
-  let unkept = removalUnread
-  if (unkept === undefined) {
+  let removalFailed = removalUnread
+  if (removalFailed === undefined) {
     try {
       holds.push(...(await removalJudged($, callId, job, at, main, pull, r, unlisted, listed, openingOf(r, stored))))
     } catch (err) {
-      unkept = err
+      removalFailed = err
     }
   }
-  if (unkept === undefined) return holds
+  if (removalFailed === undefined) return holds
   const words = fileWords(unlisted.length)
   if (!unlisted.length) {
-    await fault($, `read the question about files the pull request for offer ${job.offer} no longer deletes`, 'that question may still stand, and its answer changes nothing', unkept)
+    await fault($, `read the question about files the pull request for offer ${job.offer} no longer deletes`, 'that question may still stand, and its answer changes nothing', removalFailed)
     return holds
   }
-  const said = await fault($, `keep, read or word the question about ${words.them} for offer ${job.offer}`, 'its merge is held, and the question is worded again at the next merge', unkept)
-  await event($, 'merge-hold-unasked', { offer: job.offer, error: clip(readable(unkept)) })
+  const said = await fault($, `keep, read or word the question about ${words.them} for offer ${job.offer}`, 'its merge is held, and the question is worded again at the next merge', removalFailed)
+  await event($, 'merge-hold-unasked', { offer: job.offer, error: clip(readable(removalFailed)) })
   const count = many(unlisted.length, 'file')
   holds.push(
     hold(
@@ -1563,9 +1567,145 @@ async function sized($: EngineInterface, after: readonly After[]): Promise<void>
 // changed and written back across awaits with no version check.
 let sizing: Promise<void> = Promise.resolve()
 
+// ---- What Dan typed, shown to him ----
+
+/** The days between two showings of what Dan typed at the questions of results. */
+export const TYPED_SHOWN_DAYS = 7
+/**
+ * The format of the record of those showings: when the last one was, and each typed entry Dan has
+ * been shown, named by its offer, its step and its moment. It holds none of his words. A stored
+ * one names the format that wrote it (`v`) and is read by that format's reader and no other.
+ */
+export const TYPED_SHOWN_FORMAT = 1
+/** The key the record of the showings is kept under. */
+export const TYPED_SHOWN_KEY = 'typedShown'
+// The most questions one showing lists. The rest stay unshown and are listed at the next.
+const TYPED_SHOWN_MAX = 6
+const ASKED_PREFIX = resultAskedKey('')
+
+type TypedShown = { v: 1; at: string; shown: string[] }
+type TypedShownReader = (kept: Fields) => { showings: TypedShown } | { unread: string }
+
+const readTypedShown1: TypedShownReader = x => {
+  if (!isTime(x.at)) return { unread: 'it does not say when the last showing was' }
+  if (!Array.isArray(x.shown) || !x.shown.every((s): s is string => typeof s === 'string')) return { unread: 'its list of the entries shown does not read' }
+  return { showings: { v: 1, at: x.at, shown: x.shown } }
+}
+
+const TYPED_SHOWN_READERS: ReadonlyMap<number, TypedShownReader> = new Map([[1, readTypedShown1]])
+
+// The record of the showings, or none yet. Throws where what is kept does not read: his words
+// would then be shown again as if never shown.
+async function showingsAt($: EngineInterface): Promise<{ version: number; showings?: TypedShown }> {
+  const kept = await storeRead($, TYPED_SHOWN_KEY)
+  if (kept.value === undefined || kept.value === null) return { version: kept.version }
+  const x: Fields = isFields(kept.value) ? kept.value : {}
+  const reader = typeof x.v === 'number' ? TYPED_SHOWN_READERS.get(x.v) : undefined
+  const read = reader === undefined ? { unread: `it names no format this version of the guard reads (${[...TYPED_SHOWN_READERS.keys()].join(', ')})` } : reader(x)
+  if ('unread' in read) throw new Error(`the record of what Dan was shown of his typed words does not read: ${read.unread}`)
+  return { version: kept.version, showings: read.showings }
+}
+
+const entryId = (offer: string, t: { step: Step; at: string }) => `${offer}:${t.step}:${t.at}`
+
+// Whether the record beside the result of `offer` holds words Dan typed that he has not been
+// shown. One that does not read holds none that can be shown.
+async function typedUnshown($: EngineInterface, offer: string, shown: ReadonlySet<string>): Promise<boolean> {
+  const read = readResultAsked(offer, (await storeRead($, resultAskedKey(offer))).value)
+  return 'asked' in read && read.asked.typed.some(t => !shown.has(entryId(offer, t)))
+}
+
+const STEP_ASKS: Record<Step, string> = { judge: 'did it meet what it promised?', decide: 'what now?' }
+
+// What a record beside a result names its job by. Every one written here says what happened.
+const jobNamed = (a: About): string => bare(a.kind === 'happened' ? a.what : a.kind === 'picked' ? a.sentence : a.subject)
+
+// How Dan answered one step, in a line. The judge step is said by what it recorded, since its
+// first label differs before and after the job ships; a decide answer is quoted by its label.
+const answeredLine = (step: Step, asked: ResultAsked, r: Result | undefined): string => {
+  const unread = 'How you answered it could not be read.'
+  if (step === 'judge') {
+    const a = asked.judge?.answer
+    return a === undefined ? unread : `You judged it ${a.chose === 'met' ? 'met' : 'partly or not met'} on ${dayOf(Date.parse(a.at))}.`
+  }
+  const a = r?.answer
+  if (r === undefined || a === undefined) return unread
+  const label = [...decideAnswers(r.shipped, undefined), ...decideAnswers(!r.shipped, undefined)].find(c => c.chose === a.chose)?.label
+  return label === undefined ? unread : `You chose "${label}" on ${dayOf(Date.parse(a.at))}.`
+}
+
+type TypedQuestion = { ids: string[]; first: number; lines: string[] }
+
+/**
+ * The guard's reader of what Dan typed at the questions of results. At a session start with him at
+ * the prompt, and no more than once in TYPED_SHOWN_DAYS, each question holding words he has not
+ * been shown is listed with those words, the reply to each and how he answered. His words go from
+ * the store to the session's screen and to no file: the line in the events file holds counts
+ * only. The showing is recorded before it is said, over the version read, so of two sessions
+ * starting together one shows them. Never throws.
+ */
+export async function typedShown($: EngineInterface): Promise<void> {
+  await step($, 'read what Dan typed at result questions', 'his words are not shown at this start', async () => {
+    const offers = (await $.store.keys()).filter(k => k.startsWith(ASKED_PREFIX)).map(k => k.slice(ASKED_PREFIX.length))
+    if (!offers.length) return
+    const who = await absence($)
+    if (who.absent !== null || who.headless !== false) return
+    const now = await $.clock.now()
+    const was = await showingsAt($)
+    if (was.showings !== undefined && now - Date.parse(was.showings.at) < TYPED_SHOWN_DAYS * DAY_MS) return
+    const shown = new Set(was.showings?.shown ?? [])
+    const present = new Set<string>()
+    const unread: string[] = []
+    let why = ''
+    const questions: TypedQuestion[] = []
+    for (const offer of offers) {
+      const read = OFFER_ID.test(offer) ? readResultAsked(offer, (await storeRead($, resultAskedKey(offer))).value) : { unread: 'it is kept under a key no result has' }
+      if ('unread' in read) {
+        unread.push(offer)
+        why ||= read.unread
+        continue
+      }
+      for (const t of read.asked.typed) present.add(entryId(offer, t))
+      let result: Result | undefined
+      for (const which of ['judge', 'decide'] as const) {
+        const fresh = read.asked.typed.filter(t => t.step === which && !shown.has(entryId(offer, t)))
+        if (!fresh.length) continue
+        if (which === 'decide' && result === undefined) {
+          const held = readResult(offer, (await storeRead($, keyOf(offer))).value)
+          result = 'result' in held ? held.result : undefined
+        }
+        questions.push({
+          ids: fresh.map(t => entryId(offer, t)),
+          first: Math.min(...fresh.map(t => Date.parse(t.at))),
+          lines: [`${jobNamed(read.asked.about)}: ${STEP_ASKS[which]}`, ...[...fresh.flatMap(t => typedSaid(t, READER_ROWS)), answeredLine(which, read.asked, result)].map(l => `  ${l}`)],
+        })
+      }
+    }
+    if (unread.length) await fault($, `read what Dan typed at the questions of ${many(unread.length, 'result')}`, 'those words are not shown at this start', new Error(why))
+    if (!questions.length) return
+    // The words that have waited longest first, so newer ones never keep them waiting past the next showing.
+    const listed = [...questions].sort((a, b) => a.first - b.first).slice(0, TYPED_SHOWN_MAX)
+    const later = questions.length - listed.length
+    const next: TypedShown = {
+      v: TYPED_SHOWN_FORMAT,
+      at: iso(now),
+      // An entry no longer kept beside a result is dropped from the list, and one of a record that does not read stays.
+      shown: [...[...shown].filter(id => present.has(id) || unread.some(offer => id.startsWith(`${offer}:`))), ...listed.flatMap(q => q.ids)],
+    }
+    const claimed = await step($, 'keep that it is showing Dan what he typed at result questions', 'his words are not shown at this start', () => storeWrite($, TYPED_SHOWN_KEY, next, was.version))
+    // A write another session got in first is that session's showing.
+    if ('said' in claimed || !claimed.value) return
+    await $.ui.log(
+      `${GUARD_SAID} shows what you typed at ${many(listed.length, 'result question')}, once a week. Your words are kept in its store on this Mac and written to no file.${later > 0 ? ` ${many(later, 'more question')} ${later === 1 ? 'is' : 'are'} shown next time.` : ''}`,
+    )
+    for (const q of listed) for (const line of q.lines) await $.ui.log(line)
+    await event($, 'typed-shown', { questions: listed.length, entries: listed.reduce((n, q) => n + q.ids.length, 0), later })
+  })
+}
+
 // ---- A session start ----
 
-const settled = (r: Result): boolean => (r.verdict === 'met' || ((r.verdict === 'short' || r.verdict === 'unjudged') && r.answer !== undefined)) && (r.removal === undefined || r.removal.answer !== undefined)
+const settled =(r: Result): boolean => (r.verdict === 'met' || ((r.verdict === 'short' || r.verdict === 'unjudged') && r.answer !== undefined)) && (r.removal === undefined || r.removal.answer !== undefined)
 const lastAt = (r: Result): number => Math.max(Date.parse(r.at), Date.parse(r.answer?.at ?? r.at), Date.parse(r.removal?.answer?.at ?? r.at))
 
 // The record that a bigger pick merged with no result, written where the store holds none for its
@@ -1640,6 +1780,15 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
     const named = new Set(kept.passes.flatMap(p => (p.offer !== undefined ? [p.offer] : [])))
     const here = (await subjectAt($, cwd))?.main ?? null
     const results: Result[] = []
+    // Read once, and only where a result is otherwise due to be removed. A record of the showings
+    // that cannot be read counts as nothing shown, so nothing Dan typed is removed unread; the
+    // reader says that failure at a start with him at the prompt.
+    let shownOnce: ReadonlySet<string> | undefined
+    const shownIds = async (): Promise<ReadonlySet<string>> =>
+      (shownOnce ??= await showingsAt($).then(
+        s => new Set(s.showings?.shown ?? []),
+        () => new Set<string>(),
+      ))
     for (const held of all.results) {
       const read = await step($, `read what Dan chose on the result of offer ${held.offer}`, 'that result is listed as it was', async () => {
         const s = await synced($, held)
@@ -1648,8 +1797,10 @@ export async function resultsWaiting($: EngineInterface, cwd: string): Promise<W
         return (await openQuestion($, undefined, s, placeOf(s), () => offerFor($, s.offer))).result
       })
       const r = 'said' in read ? held : read.value
-      // A pass that cannot be read may name the offer, so nothing is removed while one cannot.
-      if (kept.unread === 0 && settled(r) && now - lastAt(r) > KEEP_DAYS * DAY_MS && !named.has(r.offer)) {
+      // A pass that cannot be read may name the offer, so nothing is removed while one cannot. Nor
+      // is a result whose record beside it holds words Dan typed and has not been shown: the
+      // record goes with the result, and the reader shows them no more than once a week.
+      if (kept.unread === 0 && settled(r) && now - lastAt(r) > KEEP_DAYS * DAY_MS && !named.has(r.offer) && !(await typedUnshown($, r.offer, await shownIds()))) {
         const at = await resultAt($, r.offer)
         if (at.result !== undefined && (await storeRemove($, keyOf(r.offer), at.version))) {
           await event($, 'result-removed', { offer: r.offer, verdict: r.verdict, keepDays: KEEP_DAYS })

@@ -322,7 +322,8 @@ export const pairings = (on: On, tool: OffersTool) => {
   tool({ name: 'pairing', description: PAIRING_DESCRIPTION, inputSchema: PAIRING_SCHEMA })
 
   // Registered ahead of the hook that asks a question the guard owes, so this one is asked first
-  // and that hook reads the question as rewritten. It refuses nothing of its own and asks nothing.
+  // and that hook reads the question as rewritten. It asks nothing, and refuses the call only where
+  // the question cannot be read or rewritten, when nothing is asked.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const id = owedIn(e)
     if (id === undefined || e.agentId !== undefined || !OFFER_ID.test(id)) return next(e)

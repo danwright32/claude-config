@@ -15318,7 +15318,10 @@ answers are keep building until it meets it, ship it as it is, or ship what he a
 instead, and after it they are close the gap, keep it as shipped or roll it back. Words Dan
 types in place of choosing are never a choice: they are kept with the question in the mod's
 store on this Mac, the session replies through the same tool, and the next asking opens with
-both. They reach no issue, no record file and no night note. Once the job
+both. They reach no issue, no record file and no night note. Once he has answered, the mod
+shows them back to him itself: at a session start with him at the prompt, no more than once a
+week, it lists each result question he typed at with his words, the reply and how he answered,
+read from its store and written to no file (#4402). Once the job
 has shipped, closing the gap and rolling it back are each a new job: the session is told to make
 an offer for it and ask him before its first change, and his answer writes no pass. A hook on
 Bash holds a merge before it runs, only for a command read as merging a pull request and only

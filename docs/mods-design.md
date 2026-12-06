@@ -10430,8 +10430,9 @@ whose frames and fixture disagree.
   They are written to no record file: the decisions line for typing (`owed-typed`) says only
   which question and which step, the answered line counts the entries, the night note and the
   decisions line take the record text, and picker manners writes nothing for the owed source.
-  The store is this Mac's own. Nothing shows the copy kept beside a result yet: the weekly
-  review reads record files and never the store, so it counts the times he typed. The line he
+  The store is this Mac's own. The copy kept beside a result is shown to him by the guard's own
+  reader at a session start (#4402, "The reader of what he typed" below); the weekly review
+  reads record files and never the store, so it counts the times he typed. The line he
   is shown when he types comes from mod-kit's `typedAnswer` with `kept` set, the one option
   added there: it says what he typed is kept with the question and counts as no choice. Every
   other guard leaves the option out and still says a typed answer was not recorded.
@@ -10498,8 +10499,8 @@ constructor in `hooks/asked.ts`, kept in format 4 through `oweAsked`, asked only
 recommends, and answer what he typed at the next asking: the deleted file question
 (`removalParts` in `hooks/results.ts`) and the two pairing questions (`exemptParts` and
 `switchBackParts` in `hooks/pairings.ts`). Everything the section above says of a question built
-from parts holds for them. This stage does not build the reader for the words he typed, or the
-settled design page for these questions; both follow on #4402.
+from parts holds for them. The reader for the words he typed is the last bullet here. The settled
+design page for these questions follows on #4402.
 
 - **The stored format is unchanged** (Dan, 2026-12-06: "Keep the format (Recommended)"). Each
   of the three reads "what: question", as a result question does: "Upkeep jobs on config and
@@ -10555,6 +10556,29 @@ settled design page for these questions; both follow on #4402.
   every run sees a copy fail that owes the deleted file question or a pairing question through
   `owe` again. `owe` itself has no caller left in the mod; its entry on the list names #4403,
   which takes it out.
+- **The reader of what he typed** (R7; Dan, 2026-12-06: "A reader inside the mod
+  (Recommended)"). `typedShown` in `hooks/results.ts` runs last at a session start. With Dan at
+  the prompt (`absence`, the reading the start's list uses: not headless, not away, not asleep)
+  and no showing in the last 7 days, it lists each question of a result that holds words he has
+  not been shown: the job's name and the step's question, then for each entry what he typed and
+  the reply (two rows each at most, cut with the mark), then how he answered. A judge step is
+  said by what it recorded ("You judged it partly or not met on <day>"), since its first label
+  differs before and after the job ships; a decide answer is quoted by its label. The lines go
+  through `$.ui.log` to the session's screen and to no file: the `typed-shown` events line holds
+  three counts. A showing lists at most 6 questions, the ones that waited longest first, and
+  says how many wait for the next.
+  - **Its record.** `typedShown` in the store, under its own format 1: when the last showing
+    was and the entries shown, each named `<offer>:<step>:<the entry's moment>`, with none of
+    his words. It is written over the version read before a line is said, so of two sessions
+    starting together one shows them, and a write the store refuses shows nothing and is said.
+    Names of entries no longer kept beside a result are dropped at the next showing.
+  - **Nothing he typed is removed unshown.** A settled result is removed with the record beside
+    it once it is 14 days old, and a showing can be a week or more away, so the sweep leaves a
+    result whose record still holds an entry he has not been shown. A record of the showings
+    that cannot be read counts there as nothing shown.
+  - **What it does not show**: words at a question he has not answered yet, which stand with
+    the question and open its next asking, and words at the deleted file and pairing questions,
+    which are kept with the question only and go when it is removed.
 
 ### One step helper and one program runner (#4344, with #4407's deeper fix), built 2026-12-04
 
