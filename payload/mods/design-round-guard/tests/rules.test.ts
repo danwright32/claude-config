@@ -2778,10 +2778,15 @@ test('#2727: a failure that timed out says so and that it is no refusal; any oth
 // #2948: mentionedLookFiles found names with one pattern whose run of name characters, tried from
 // every place in a long run holding no dot and letters, went to its end and back each time: about 1.2
 // s for 40,000 such characters, inside the hooks worker's heartbeat, for a large patch or heredoc.
-// Judged by growth between two sizes, the median of seven rounds as #2223's test is (#2790): four
-// times the text took about sixteen times as long; in step with size it is about four. And what it
+// Judged against the same characters read as sixteen texts a sixteenth as long, so both sides do the
+// same work and take about as long as each other, and a busy machine stretches both alike. Each
+// side's fastest of fifteen interleaved rounds is taken, since load only ever adds time (#4494).
+// Measured 2026-12-05 on the personal MacBook, the one long text took 0.44 to 0.96 times as long as
+// the sixteen short ones in 133 runs at load 80 to 141, and with the one pattern put back 16 to 24
+// times; at seven rounds the same load reached 2.8. The work cannot be counted instead: the slow
+// reading happened inside the pattern engine, which reports nothing a test can count. And what it
 // finds is the same as the one pattern found, on text shaped every way it reads.
-test('#2948: mentionedLookFiles reads four times the text in under six times as long, and finds what the one pattern found', () => {
+test('#2948: mentionedLookFiles reads one text in under four times as long as the same characters in sixteen short texts, and finds what the one pattern found', () => {
   const ONE_PATTERN = /[\w./~@+*[\]()-]+\.[A-Za-z]+\b/g
   for (const text of [
     "open('app/page.tsx','w') and src/app/(shop)/[...slug]/page.tsx, x.css2 y.css",
@@ -2794,21 +2799,22 @@ test('#2948: mentionedLookFiles reads four times the text in under six times as 
     for (const m of text.matchAll(ONE_PATTERN)) for (const w of mentionedLookFiles(m[0])) expected.add(w)
     expect([text, mentionedLookFiles(text)]).toEqual([text, [...expected]])
   }
-  const timed = (n: number) => {
+  const timed = (n: number, copies: number) => {
     const text = `${'a/b_c-d'.repeat(n)} app/page.tsx`
     const start = performance.now()
-    expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
+    for (let c = 0; c < copies; c++) expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
     return performance.now() - start
   }
-  timed(100)
-  const ratios: number[] = []
-  for (let round = 0; round < 7; round++) {
-    const small = timed(1500)
-    const large = timed(6000)
-    ratios.push(large / Math.max(small, 0.05))
+  timed(375, 16)
+  timed(6000, 1)
+  let short = Infinity
+  let long = Infinity
+  for (let round = 0; round < 15; round++) {
+    short = Math.min(short, timed(375, 16))
+    long = Math.min(long, timed(6000, 1))
   }
-  const middle = [...ratios].sort((a, b) => a - b)[3] ?? Infinity
-  expect({ ratio: Math.round(middle * 10) / 10, under: middle < 6 }).toEqual({ ratio: expect.any(Number), under: true })
+  const ratio = long / Math.max(short, 0.05)
+  expect({ ratio: Math.round(ratio * 10) / 10, under: ratio < 4 }).toEqual({ ratio: expect.any(Number), under: true })
 })
 
 // #2948, measured 2026-11-14 on Claude Code 2.1.325: a design round's captured page (capture-chrome.js)
@@ -2817,8 +2823,8 @@ test('#2948: mentionedLookFiles reads four times the text in under six times as 
 // own log named the design round guard. mentionedModHookFiles kept the same shape of pattern, so a
 // program carrying such a run (a heredoc writing a capture) still read it for minutes: 80,000
 // characters took 4 to 5 s. And each reader kept its names in a list it searched once per name, so
-// 40,000 distinct names took 2.9 s. Judged by growth between two sizes, the median of seven rounds,
-// as the test above is: four times the input took about sixteen times as long.
+// 40,000 distinct names took 2.9 s. Judged by growth between two sizes, the median of seven rounds:
+// four times the input took about sixteen times as long.
 const base64Run = (n: number): string => {
   let seed = 2948
   let s = ''
