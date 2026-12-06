@@ -15326,7 +15326,10 @@ where the store holds a live pass under a bigger pick in the repository the comm
 It holds with no result on record, with a short or uncompared result Dan has not answered at
 either step, where the mod cannot read or word the question such a result waits on, after he
 chose to keep building, and where the pull request deletes a file whose exact path the picked
-version did not list among the files it deletes (asked as allow the deletion or keep the files).
+version did not list among the files it deletes (asked as delete it or put it back, the files
+a row each, and since #4402 built from parts and asked only with the session's recommendation,
+like a result's question). Where the mod cannot keep, read or word that question the merge
+stays held and the refusal says why.
 A file of the same name in another folder is another file, and a sentence of what the version
 removes lists none. An offer is stored under format 2, which carries that list; one stored under
 format 1 holds none and still reads, so every file deleted under it is asked about (Dan, by picker
@@ -15345,7 +15348,8 @@ the day he decided and its issue, changed only by a pull request after his answe
 written by the mod. An entry with no day or no issue makes the whole file unread, and an unread
 file exempts nothing. `mcp__bigger-is-better__pairing`, for the main session only, builds a job
 of a listed pairing as asked, with a line to Dan each time, or keeps a question for him about
-exempting a pairing or switching one back; a pass under a pairing stops passing once its entry
+exempting a pairing or switching one back, built from parts and asked only with the session's
+recommendation since #4402; a pass under a pairing stops passing once its entry
 is gone. The review is a script, run by hand or by a session Dan asks:
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file:

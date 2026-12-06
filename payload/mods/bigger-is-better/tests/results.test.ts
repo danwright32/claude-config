@@ -1272,8 +1272,21 @@ test('R6, R11: words typed at the deleted file question are no choice, the next 
   expect(await merge($, w)).toEqual(RAN)
 })
 
+test('R14: a deleted file question left a day shows in the weekly review as unanswered for over a day, and no longer once he answers it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = DELETES
+  expect(reviewed(w, T0 + DAY + HOUR).owed).toEqual({ unanswered: 0, overdue: 0, notDue: 0 })
+  const held = await merge($, w)
+  expect(reviewed(w, T0 + HOUR).owed).toEqual({ unanswered: 1, overdue: 0, notDue: 0 })
+  expect(reviewed(w, T0 + DAY + HOUR).owed).toEqual({ unanswered: 1, overdue: 1, notDue: 0 })
+  await chose($, w, await recommended($, held.deny, 'delete', 'Nothing imports it.'), 'Delete it (Recommended)')
+  expect(reviewed(w, T0 + DAY + HOUR).owed).toEqual({ unanswered: 0, overdue: 0, notDue: 0 })
+})
+
 /** A question built from parts put back as the older format stored it: the same id and place, its words a list of lines and its answers each with a description. */
-const asOlderRemoval = (fresh: unknown) => {
+const asOlderRemoval =(fresh: unknown) => {
   const { v: _v, called: _called, parts: _parts, ...rest } = fresh as Record<string, unknown>
   return {
     ...rest,
@@ -1370,11 +1383,16 @@ test('R13: a merge that deletes an unlisted file is held, never let through, whe
   w.store[`owed:${alone}`] = { ...(w.store[`owed:${alone}`] as object), v: 99 }
   expect((await merge($, w)).deny).toContain('The bigger is better guard could not keep, read or word the question about it for offer o1')
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['question-unread'] })
+  expect(w.drawn.at(-1)).toMatchObject({
+    reason: `This merge of pull request #34 is held: it deletes 1 file you have not allowed, for ${SHOWN}, and the guard could not keep, read or word the question about it.`,
+    safeWay: 'The session tells you what failed, then sends the same merge again.',
+  })
   expect(w.reached.filter(t => t === 'Bash')).toEqual([])
   // Still possible: once the pull request deletes no unlisted file, a question that does not read holds nothing, and the failure is said.
   w.tctl.prs['34'] = pr()
   expect(await merge($, w)).toEqual(RAN)
-  expect(w.logs.at(-1)).toContain(`${FAILED}`)
+  expect(w.logs.at(-1)).toContain(`${FAILED}read the question about files the pull request for offer o1 no longer deletes`)
+  expect(w.logs.at(-1)).toContain('so that question may still stand, and its answer changes nothing')
 })
 
 const deleted = (path: string) => ({ path, additions: 0, deletions: 120, changeType: 'DELETED' })

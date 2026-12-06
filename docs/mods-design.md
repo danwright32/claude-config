@@ -9503,7 +9503,8 @@ for such a job is held until it has. What ran in real sessions is under
   result is short or not judged and Dan has not answered, at either of its two steps; the guard
   could not read or word the question such a result waits on; he chose to keep building and no
   new result is recorded; the pull request deletes a file whose exact path the picked version
-  did not list among the files it deletes and he has not answered, or chose to keep the files.
+  did not list among the files it deletes and he has not answered, or chose to put them back;
+  the guard could not keep, read or word the question about such a file (#4402).
   A result due after shipping, a met one, and one he answered by shipping it as it is, shipping
   what he asked for or judging it met hold nothing.
 - **A held merge** is refused before it runs, with every reason and, where a question waits,
@@ -9518,7 +9519,8 @@ for such a job is held until it has. What ran in real sessions is under
   one every deleted file is asked about, in words that say the version was offered before an
   offer listed files by path (Dan, by picker on 2026-12-04, recorded on #4334: "Ask about each
   deleted file"). Every deleted file that is not listed is
-  asked about in one question (allow the deletion, or keep the files), kept on the result with
+  asked about in one question (delete them, or put them back; worded as "The deleted file and
+  pairing questions, asked from parts" below says since #4402), kept on the result with
   the pull request and the files it asked about. Allowed files are kept on the result and not
   asked about again; a different set of files is a new question. The check runs once a result
   is on record, since the question is kept on the result. The `removed` line of
@@ -9649,9 +9651,11 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
   not there is refused, and one that is gets a pass of kind `pairing` for the branch, a line to
   Dan naming the pairing, the day and the issue, and a `paired` line in `decisions.jsonl`. A
   branch already under Dan's pick is refused, since an exemption never replaces his answer.
-  With `asking` (`exempt` or `switch back`) it keeps a question for Dan through `owe` in
-  `hooks/owed.ts`, worded by the mod with his picks for the pairing or the jobs it let through,
-  and hands the session the call that asks him. One question a pairing and an ask stands at a
+  With `asking` (`exempt` or `switch back`) it keeps a question for Dan through `oweAsked` in
+  `hooks/owed.ts`, built from parts with his picks for the pairing or the jobs it let through
+  (since #4402; "The deleted file and pairing questions, asked from parts" below), and hands
+  the session the call that gives its recommendation, which hands back the call that asks him.
+  One question a pairing and an ask stands at a
   time, kept by a pointer written over the version it was read at. His answer tells the session
   to open the pull request, or that nothing changes. A list that cannot be read refuses both
   uses and says to make the offer.
@@ -10340,8 +10344,9 @@ installed on both Macs. What is live after this part:
 
 The second part turns the writers on for the four questions a result asks: a result the guard
 cannot judge (live, and not live yet) and a result short of its promise (live, and not live
-yet). The deleted file and pairing questions (#4402) and the deeper fix and on return questions
-(#4403) are still worded whole and stay on the check's list of pickers not moved yet. The
+yet). The deleted file and pairing questions moved after it, under #4402 (the section after
+this one). The deeper fix and on return questions (#4403) are still worded whole and stay on
+the check's list of pickers not moved yet. The
 settled design is `docs/design/bigger-is-better-results.html`, with the seven sample questions
 it is drawn from in `docs/design/bigger-is-better-results.fixture.json`. The design was settled
 on 2026-12-04 as the table #4364 made, each fact a padded row with a rule between facts, before
@@ -10484,6 +10489,72 @@ whose frames and fixture disagree.
   many he chose as recommended, with the judge step's two answers apart, and the times he
   typed. A question built from parts is dated from the moment it is kept, like every worded
   question, so one left a day prints as unanswered for over a day.
+
+### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
+
+The second change of the plan on #4375, under the version Dan picked there on 2026-12-04,
+"Bigger: every guard picker (Recommended)". Three more questions are built by the one
+constructor in `hooks/asked.ts`, kept in format 4 through `oweAsked`, asked only once the session
+recommends, and answer what he typed at the next asking: the deleted file question
+(`removalParts` in `hooks/results.ts`) and the two pairing questions (`exemptParts` and
+`switchBackParts` in `hooks/pairings.ts`). Everything the section above says of a question built
+from parts holds for them. This stage does not build the reader for the words he typed, or the
+settled design page for these questions; both follow on #4402.
+
+- **The stored format is unchanged** (Dan, 2026-12-06: "Keep the format (Recommended)"). Each
+  of the three reads "what: question", as a result question does: "Upkeep jobs on config and
+  tooling: stop asking you to pick a version for them?", "The bigger version of <the offer's
+  subject>: let it delete 2 files it never said it would remove?". A session that has not
+  reloaded reads and asks the same stored question.
+- **One fact with a row per file** (Dan, 2026-12-06: "Change the builder (Recommended)").
+  `rowsFact` in `hooks/asked.ts` joins the rows of one fact inside the fact's own text, a line
+  separator and a line break between two rows, so no field is added and code that knows no
+  such fact draws it on one line. The constructor draws each row on a line of its own with no
+  blank line between two rows, cuts a list to the rows the window leaves and ends a cut list
+  "(N more cut)", and the record text keeps every row.
+- **The deleted file question.** It opens as a result's question does, with the offer's
+  subject (the branch and project where the offer holds none) and the day he picked. Its facts
+  are that day and the files, a row each. It asks "Let it delete N files it never said it would
+  remove?", and the answers are "Delete it" or "Delete them" and "Put it back" or "Put them
+  back". Under an offer of format 1, which lists no file by path, it asks "Let it delete N
+  files?" and a fact says the offer listed no file by path and what it said it removes.
+- **The pairing questions.** A pairing is about no job, so each opens with the pairing in words
+  ("New feature jobs on customer screen"). The exempt question says his picks for those jobs up
+  to today, or that he has picked no version for them, and asks "Stop asking you to pick a
+  version for them?" ("Stop asking, build as asked", "Keep asking each time"). The switch back
+  question carries the day he decided and how many of the jobs were built as asked since, and
+  asks "Ask you to pick a version for them again?" ("Ask again each time", "Keep building as
+  asked"). His answer is written to no issue: the guard's own record is enough (Dan,
+  2026-12-04, "1.1 Its own record is enough (Recommended)").
+- **Converted in place** (R9). A deleted file question waiting in format 2 is rewritten under
+  the same id at the next merge and before the dialog opens; a pairing question when the
+  pairing tool finds it waiting and before the dialog opens. Neither is rewritten at a session
+  start. One he already answered in its older words settles as it did then. A pairing question
+  whose pairing no longer stands as it asks is left as it is stored. `pairings` is registered
+  ahead of `owed` so its hook on AskUserQuestion converts before owed's reads the question.
+- **The merge hold fails closed for a deleted file** (R13). `removalJudged` used to run
+  outside `jobJudged`'s handling, so a failure there let the merge through and dropped every
+  other hold of the job. Now whatever fails while the guard keeps, reads, converts or words
+  that question is a hold of its own (`question-unread`, with a `merge-hold-unasked` events
+  line) while the pull request still deletes a file he has not allowed, and the job's other
+  holds stand. A deleted file question that does not read leaves the result's own question
+  asked. A question kept that its result then cannot name is taken back. Where the pull
+  request deletes no such file, the failure is said and nothing is held.
+- **A judge step counts only for the result it was written for.** A judgment given, or a judge
+  question written, before the result that stands was recorded is of the result it replaced
+  (`judgedBefore`). This closes the case where the store refuses both the removal of the record
+  beside a replaced result and the new result's question: the next merge asks the new result's
+  own judge step, never the decide step of a judgment about the old one, and never the old
+  result's unanswered judge question, which is taken back.
+- **A removal the store refuses is said.** `withdrawn` reads a question again when another
+  write changed it between its read and its removal, and throws when writes keep changing it.
+  Every caller runs it through `step`, so a question left standing is said with what that
+  means (its answer changes nothing, or Dan may be asked it a second time).
+- **The check's list.** `tests/test-bigger-is-better-asked.sh` lists the parts of the three
+  as PARTS, fails on a list that names a picker not yet moved under #4375 or #4402, and in
+  every run sees a copy fail that owes the deleted file question or a pairing question through
+  `owe` again. `owe` itself has no caller left in the mod; its entry on the list names #4403,
+  which takes it out.
 
 ### One step helper and one program runner (#4344, with #4407's deeper fix), built 2026-12-04
 

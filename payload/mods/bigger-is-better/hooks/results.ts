@@ -1362,7 +1362,7 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
     hold(
       'question-unread',
       `It deletes ${count}${listed.paths === undefined ? '' : ' the picked version did not list among the files it deletes'} (${filesSaid(unlisted)}). ${said} Tell Dan so in one line, and send the same merge again once the guard can ask him.`,
-      `it deletes ${count} for ${at.shown} you have not allowed, and the guard could not keep, read or word its question.`,
+      `it deletes ${count} you have not allowed, for ${at.shown}, and the guard could not keep, read or word the question about ${words.them}.`,
       'The session tells you what failed, then sends the same merge again.',
     ),
   )

@@ -7,7 +7,7 @@ import { OWED_SOURCE, callFor, readOwed } from '../hooks/owed.ts'
 import { pairingStands, pairingsPath } from '../hooks/pairings-file.ts'
 import { PAIRINGS_FILE, PAIRINGS_FORMAT, readPairings } from '../hooks/pairings-format-1.ts'
 import { ASKS, ASK_FORMAT, PAIRINGS_IN_REPO, PAIRING_SCHEMA, askKey, askedIn, exemptParts, pairingInput, switchBackParts } from '../hooks/pairings.ts'
-import { PAIRING_TOOL } from '../hooks/review.ts'
+import { PAIRING_TOOL, tally } from '../hooks/review.ts'
 import settledQuestions from './bigger-is-better-questions.fixture.ts'
 import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
@@ -373,6 +373,23 @@ test('R12: his answer is recorded as his and tells the session to open the pull 
   expect(passesKept(w)).toEqual([])
   w.tctl.pairings = fileOf({ ...FEATURE, decided: '2026-12-02', issue: 4301 })
   expect((await tool($, { ...FEATURE, path: FILE }, {}, 't3')).deny).toBeUndefined()
+})
+
+test('R14: a pairing question of either kind left a day shows in the weekly review as unanswered for over a day, and no longer once he answers it', KIT, async ($, on) => {
+  const w = await app($, on, ENTRY)
+  const HOUR = 60 * MIN
+  const owedAt = (now: number) => {
+    const read = (kept: Record<string, unknown>[]) => ({ state: 'read' as const, texts: [`${kept.map(l => JSON.stringify(l)).join('\n')}\n`] })
+    return tally({ decisions: read(w.decisions()), events: read(w.events()), errors: read(w.errors()) }, { pairings: [] }, { now }).owed
+  }
+  const exempt = await tool($, { ...FEATURE, asking: 'exempt' })
+  const back = await tool($, { ...UPKEEP, asking: 'switch back' }, {}, 't2')
+  expect(owedAt(T0 + HOUR)).toEqual({ unanswered: 2, overdue: 0, notDue: 0 })
+  expect(owedAt(T0 + 25 * HOUR)).toEqual({ unanswered: 2, overdue: 2, notDue: 0 })
+  await chose($, w, await recommended($, said(exempt), 'keep-offering', 'Too few picks to tell.'), 'Keep asking each time (Recommended)')
+  expect(owedAt(T0 + 25 * HOUR)).toEqual({ unanswered: 1, overdue: 1, notDue: 0 })
+  await chose($, w, await recommended($, said(back), 'keep-exempt', 'No job needed redoing.'), 'Keep building as asked (Recommended)')
+  expect(owedAt(T0 + 25 * HOUR)).toEqual({ unanswered: 0, overdue: 0, notDue: 0 })
 })
 
 test('once he has answered, asking again keeps a new question', KIT, async ($, on) => {

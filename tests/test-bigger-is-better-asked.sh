@@ -48,10 +48,8 @@ OFFER|offer.ts|^return \{ question: twoVersionsQuestion\(offer\), header: 'Two v
 PARTS|results.ts|header: 'Result'|3|#4375|the parts of the four result pickers, which hooks/asked.ts builds each question from
 PARTS|owed.ts|^v: ASKED_FORMAT,$|1|#4375|oweAsked keeps a question the constructor built from parts
 PARTS|owed.ts|^return \{ \.\.\.rest, v: ASKED_FORMAT, called, parts: made\.asked \}$|1|#4375|converted rewrites an older question in place as one the constructor built from parts
-NOT YET MOVED|results.ts|^header: 'Removal',$|1|#4402|the deleted file question
-NOT YET MOVED|results.ts|worded: removalQuestion\(|1|#4402|the deleted file question owed by the merge hold
-NOT YET MOVED|pairings.ts|^header: 'Pairing',$|2|#4402|the two pairing questions
-NOT YET MOVED|pairings.ts|^const asked = await owe\(|1|#4402|the two pairing questions
+PARTS|results.ts|^header: 'Removal',$|1|#4402|the parts of the deleted file question, which hooks/asked.ts builds it from
+PARTS|pairings.ts|^header: 'Pairing',$|2|#4402|the parts of the two pairing questions, which hooks/asked.ts builds each from
 NOT YET MOVED|owed.ts|^v: WORDED_FORMAT,$|1|#4403|owe keeps every question above in format 2, and goes once the last of them moves
 NOT YET MOVED|owed.ts|^header: 'Deeper fix',$|1|#4403|the deeper fix question
 NOT YET MOVED|owed.ts|^header: 'On return',$|2|#4403|the two on return questions
@@ -110,17 +108,20 @@ judged(){   # $1 = the hooks folder
   if [ -z "$out" ]; then echo ok; else echo "${out# }"; fi
 }
 
-# "ok" where no entry of a named list is a picker NOT YET MOVED under #4375, or the file and
-# expression of each that is. The four result pickers moved under #4375 and stay off the list.
-none_for_4375(){   # $1 = a named list
+# "ok" where no entry of a named list is a picker NOT YET MOVED under an issue that has moved its
+# pickers, or the issue, file and expression of each that is. The four result pickers moved under
+# #4375, the deleted file question and the two pairing questions under #4402, and all seven stay
+# off the list.
+MOVED_UNDER='#4375 #4402'
+none_for_moved(){   # $1 = a named list
   local named
-  named="$(printf '%s\n' "$1" | awk -F'|' '$1 == "NOT YET MOVED" && $5 == "#4375" { printf " %s %s;", $2, $3 }')"
-  if [ -z "$named" ]; then echo ok; else echo "the list names a picker NOT YET MOVED under #4375, which moved the four result pickers:$named"; fi
+  named="$(printf '%s\n' "$1" | awk -F'|' -v moved="$MOVED_UNDER" 'BEGIN { n = split(moved, m, " "); for (i = 1; i <= n; i++) done[m[i]] = 1 } $1 == "NOT YET MOVED" && ($5 in done) { printf " %s %s %s;", $5, $2, $3 }')"
+  if [ -z "$named" ]; then echo ok; else echo "the list names a picker NOT YET MOVED under an issue that moved its pickers ($MOVED_UNDER):$named"; fi
 }
 
 expected=3
 check "every question writer and every header in the guard's hooks is on the named list, once" "$(judged "$HOOKS")"
-check "no picker waits on #4375 to be moved" "$(none_for_4375 "$LIST")"
+check "no picker waits on #4375 or #4402 to be moved" "$(none_for_moved "$LIST")"
 entries="$(printf '%s\n' "$LIST" | grep -c .)"
 moved="$(printf '%s\n' "$LIST" | grep -c '^NOT YET MOVED|.*|#4[0-9]\{3\}|')"
 not_moved="$(printf '%s\n' "$LIST" | grep -c '^NOT YET MOVED|')"
@@ -146,7 +147,7 @@ if cmp -s "$TMP/gone/results.ts" "$HOOKS/results.ts"; then
 else
   said="$(judged "$TMP/gone")"
   case "$said" in
-    *"#4402: the deleted file question\" covers 1 line(s) of hooks/results.ts and 0 were found"*) check "a listed picker that is gone fails" ok ;;
+    *"#4402: the parts of the deleted file question, which hooks/asked.ts builds it from\" covers 1 line(s) of hooks/results.ts and 0 were found"*) check "a listed picker that is gone fails" ok ;;
     *) check "a listed picker that is gone fails" "a copy with the deleted file question's header taken out was answered with: ${said:0:200}" ;;
   esac
 fi
@@ -168,6 +169,23 @@ else
     *) check "a result picker owed in handed words again fails" "a copy of results.ts owing a result question through owe( was answered with: ${said:0:200}" ;;
   esac
 fi
+# Each of the three questions #4402 moved, owed in handed words again. $1 = the file, $2 = the line
+# that owes it from parts, $3 = that line owing it through owe(, $4 = what the question is called.
+owed_again(){
+  copy again
+  sed "s/$2/$3/" "$HOOKS/$1" >"$TMP/again/$1"
+  if cmp -s "$TMP/again/$1" "$HOOKS/$1"; then
+    check "$4 owed in handed words again fails" "the edit this check makes matched nothing in hooks/$1, so nothing was proved"
+    return
+  fi
+  said="$(judged "$TMP/again")"
+  case "$said" in
+    *"hooks/$1:"*"is not on the list"*) check "$4 owed in handed words again fails" ok ;;
+    *) check "$4 owed in handed words again fails" "a copy of $1 owing it through owe( was answered with: ${said:0:200}" ;;
+  esac
+}
+owed_again results.ts 'const made = await oweAsked(' 'const made = await owe(' "the deleted file question"
+owed_again pairings.ts 'const asked = await oweAsked(' 'const asked = await owe(' "a pairing question"
 copy dispatched
 printf '\nexport const tiedAgain = (was: never) => ({ ...was, v: DISPATCHED_FORMAT, remoteless: null })\n' >>"$TMP/dispatched/results.ts"
 said="$(judged "$TMP/dispatched")"
@@ -176,13 +194,19 @@ case "$said" in
   *) check "a format 5 write built by hand outside the one listed fails" "a copy of results.ts writing format 5 was answered with: ${said:0:200}" ;;
 esac
 # judged reads the list as given, so a list that relists a result picker as not moved passes it.
-said="$(none_for_4375 "$LIST
+said="$(none_for_moved "$LIST
 NOT YET MOVED|results.ts|^const owed = await owe\(|1|#4375|a result picker owed in handed words again")"
 case "$said" in
-  *"results.ts ^const owed = await owe"*) check "a list naming a picker NOT YET MOVED under #4375 fails" ok ;;
+  *"#4375 results.ts ^const owed = await owe"*) check "a list naming a picker NOT YET MOVED under #4375 fails" ok ;;
   *) check "a list naming a picker NOT YET MOVED under #4375 fails" "a copy of the list relisting a result picker under #4375 was answered with: ${said:0:200}" ;;
 esac
-expected=$((expected + 6))
+said="$(none_for_moved "$LIST
+NOT YET MOVED|pairings.ts|^const asked = await owe\(|1|#4402|the two pairing questions")"
+case "$said" in
+  *"#4402 pairings.ts ^const asked = await owe"*) check "a list naming a picker NOT YET MOVED under #4402 fails" ok ;;
+  *) check "a list naming a picker NOT YET MOVED under #4402 fails" "a copy of the list relisting a pairing question under #4402 was answered with: ${said:0:200}" ;;
+esac
+expected=$((expected + 9))
 
 # Judged by the count run against the count expected, so a check that never ran is a failure.
 ran=$((pass + fail))
