@@ -337,7 +337,7 @@ const V = await import(passesPath.replace(/passes\.ts$/, 'review.ts'))
   const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
   const unnamed = [...taken].filter(t => !ticked.includes(t))
   const flat = body.replace(/\s+/g, ' ')
-  const lacks = ['tool search', 'two versions', 'in his words', 'the plan', 'pull request description', 'new session', 'new process'].filter(w => !flat.includes(w))
+  const lacks = ['tool search', 'two versions', 'in his words', 'the plan', 'pull request description', "guard's other tools are missing", 'new session', 'new process'].filter(w => !flat.includes(w))
   // Every sentence that names the reload command rules it out: none sends a session to it.
   const sent = flat.split(/(?<=[.!?])\s+/).filter(s => s.includes('/reload-plugins') && !/\bnever\b/.test(s))
   say(

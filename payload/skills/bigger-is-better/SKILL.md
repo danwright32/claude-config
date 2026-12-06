@@ -322,7 +322,8 @@ this Mac. Offer the two versions anyway, as an ordinary `AskUserQuestion` picker
 gives each version the same facts "Write the two versions" lists and marks the one you recommend
 with its reason. This is the one case where you write the picker yourself. No guard stores his
 answer here, so record which version Dan picked, in his words, in the plan and in the pull request
-description. In the same turn tell Dan in one line that the guard is not loaded in this session,
+description. The guard's other tools are missing with the offer tool, so every later step of this
+skill that calls one is left out, and the pull request description says so. In the same turn tell Dan in one line that the guard is not loaded in this session,
 because the session predates the mod or the mod is not loaded, and that a new session, or quitting
 and resuming this one in a new process (`claude --resume`), is what brings the guard back, never
 `/reload-plugins`, which loads nothing for a mod the process did not name when it started.
