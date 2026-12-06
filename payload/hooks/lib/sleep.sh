@@ -9,7 +9,7 @@
 #
 #   . "$HOME/.claude/hooks/lib/sleep.sh"
 #   if sleep_active; then ...stay quiet...; fi
-#   state="$(sleep_state)"        # asleep, none, expired, other-boot or unreadable
+#   state="$(sleep_state)"        # asleep, awake-here, none, expired, other-boot or unreadable
 #   why="$(sleep_why)"            # why it reads as unreadable; empty otherwise
 #
 # Only asleep is asleep. A record past its `until` (noon ET the day after the night) or written in

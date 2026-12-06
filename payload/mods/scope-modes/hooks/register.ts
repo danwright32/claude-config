@@ -3380,9 +3380,11 @@ const unpinHere = async ($: EngineInterface, record: SleepRecord) => {
 // Each minute, in every session (#1283). Asleep, the night's step is pinned on this session's card
 // once, the night noted as waiting first so something always takes it off. Every pending night but
 // the one asleep now has ended, however it ended (a session that died mid wake included), so it is
-// noted ended; a sleep record that cannot be read may still be asleep, so then nothing is. And a
-// night ended anywhere has its step taken off here. A record of the nights that cannot be read
-// changes nothing on a guess (L215).
+// noted ended; a sleep record that cannot be read may still be asleep, so then nothing is. A session
+// that left the night (awake-here) pins nothing: its own step is taken off the card instead
+// (unpinHere), while the night stays pending for the sessions still asleep. And a night ended
+// anywhere has its step taken off here. A record of the nights that cannot be read changes nothing
+// on a guess (L215).
 const reminderMinute =async ($: EngineInterface, here: SessionReading) => {
   let all = await readReviews($)
   if (!Array.isArray(all)) {
@@ -3533,8 +3535,10 @@ const showModes = async ($: EngineInterface) => {
   }
 }
 
-// The held card shows only at home, where Dan can press it, and never while the Mac sleeps (#840):
-// nobody is at it, and what was held waits for wake.
+// The held card shows only at home, where Dan can press it, and never in a session that is asleep
+// (#840): nobody is at it, and what was held waits for wake. A session that left the night
+// (awake-here) is not asleep, so its card is shown; /wake-here redraws it, and so does the minute
+// check when the session's night band changes.
 const showHeld = async ($: EngineInterface) => {
   const card = (await placeOf($)) === 'home' && !(await isAsleep($)) ? heldCard(await heldOf($)) : undefined
   try {
