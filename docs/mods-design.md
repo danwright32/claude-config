@@ -9002,8 +9002,9 @@ measured and set by #4186.
 - **What ends a stored offer, so the store cannot fill.** At a session start, when the store
   holds an offer or a pass and no sweep has finished in the last day, `swept` removes a pass
   `KEEP_DAYS` days after it ended, a pass that does not last that many days after its last use,
-  and then an offer last touched longer ago than that which no remaining pass names. The number
-  of days is spelled in `KEEP_DAYS` and nowhere else. The day's marker is written once the store
+  and then an offer last touched longer ago than that which no remaining pass names and under
+  which no subject that still has a pass was claimed, with what is kept of the jobs claimed
+  under it (#4500). The number of days is spelled in `KEEP_DAYS` and nowhere else. The day's marker is written once the store
   has been gone through, so a sweep that fails part way runs again at the next start. Nothing is
   lost with the stored copy: `decisions.jsonl` keeps every offer whole. Each sweep writes a
   `swept` line with what it removed, what it kept, the bytes kept and the days it keeps.
@@ -9016,7 +9017,14 @@ measured and set by #4186.
   lasting pass whose merge the
   mod never saw, with the offer it names, 1.5 to 2.9 KB together: the room left holds about 860
   to 2,190 of them, which at 5 a day is 6 to 14 months (5 a day is a guess; no rate is
-  measured). Once the store holds more than 3 MiB the sweep says so to Dan in a line.
+  measured). Those sizes were measured before the guard kept the jobs claimed under each offer
+  (#4500). Each claim now also stores a job: about 195 bytes with a short path, about 315 with
+  a real one and about 385 once it is marked written over, with 40 bytes more for each offer's
+  record. These four are worked out from the stored shape and were not measured in a run. With
+  one claim an offer they put the level at about 1.1 to 2.1 MB, and a lasting pass left behind
+  at 1.8 to 3.3 KB with its offer and its job, so the room left holds about 630 to 1,720 of
+  them, which at 5 a day is 4 to 11 months. Once the store holds more than 3 MiB the sweep says
+  so to Dan in a line.
   The keep time is Dan's decision. Asked by picker on 2026-12-02 "How long should the bigger is
   better guard keep a stored offer or pass in its working store after its last use?", he chose
   "1.1 14 days (Recommended)", which is the value `KEEP_DAYS` holds.
@@ -9104,7 +9112,8 @@ change on, and #4182 adds the hold on a merge that grew past the version picked.
   subagent's session id is its parent's ("A mod's session id is the one Bash calls carry
   (#1575)" above), so the builder's claim compares the two directly. An offer Dan answered in
   another session is dispatched only where the issue already carries a live cover pass naming
-  that offer, so a milestone's later phases are dispatched under the one pick in any session.
+  that offer, or was covered under it before another offer claimed the issue (#4500), so a
+  milestone's later phases are dispatched under the one pick in any session.
   Every other offer is held to the rule a claim holds it to: answered in this session, with a
   version picked.
 - **His answer outranks a tool here too.** An exemption is never dispatched over a record this
@@ -9458,7 +9467,8 @@ for such a job is held until it has. What ran in real sessions is under
 - **`mcp__bigger-is-better__result`** takes `offer`, `path`, `label` (measured, estimated or
   after-ship), `basis`, and `measured` with an optional `number`, or with after-ship the `date`
   it can be measured and no measurement. Only the main session calls it, and only for an offer a
-  pass was claimed under as a bigger pick in the repository `path` is in. The promise is read
+  job was claimed under as a bigger pick in the repository `path` is in, whatever claimed its
+  branch since ("The jobs claimed under each offer" below). The promise is read
   from the stored offer, never from the call. Where the promise and the result both carry a
   number the mod works out the verdict, `met` or `short`, by the promise's direction; otherwise
   the verdict is `unjudged`, and with after-ship `pending`. Dan is shown one line for every
@@ -9506,7 +9516,9 @@ for such a job is held until it has. What ran in real sessions is under
   did not list among the files it deletes and he has not answered, or chose to put them back;
   the guard could not keep, read or word the question about such a file (#4402).
   A result due after shipping, a met one, and one he answered by shipping it as it is, shipping
-  what he asked for or judging it met hold nothing.
+  what he asked for or judging it met hold nothing. Since #4500 the same is asked of every
+  bigger pick the branch was claimed under before the one its pass names, except the deleted
+  files ("The jobs claimed under each offer" below).
 - **A held merge** is refused before it runs, with every reason and, where a question waits,
   the exact call that asks it. mod-kit's blocked card is drawn under the held call's id, with
   the first reason in Dan's words.
@@ -9551,9 +9563,11 @@ for such a job is held until it has. What ran in real sessions is under
   each bigger pick whose pull request merged with no result, until a result is recorded. A pick
   is written down as merged with no result (`unrecorded`, event `result-missing`) from a pass
   that ended as merged, or, for a branch whose pass still stands, from gh listing a pull request
-  of the branch as merged since the pass began. That asks gh about at most three branches a
-  start, the ones used last first, and ends no pass. A pass kept only for an issue has no
-  branch to ask about and is found once its pass ends.
+  of the branch as merged since the pick was claimed. That asks gh about at most three branches a
+  start, the ones used last first, and ends no pass. The three are counted in branches, not
+  picks: a branch claimed under several bigger picks is asked once, from its earliest claim, and
+  each of its picks takes the first merge listed since its own claim. A pass kept only for an
+  issue has no branch to ask about and is found once its pass ends.
 - **The results lines come before the list's line on patches with no GitHub remote.** That is
   Dan's decision: asked by picker on 2026-12-03 which comes first at a session start that has
   both, he chose "Results first, no remote last (Recommended)", because the results lines are
@@ -9562,8 +9576,9 @@ for such a job is held until it has. What ran in real sessions is under
   merge, then the results lines, then the line naming the patches whose checkout has no GitHub
   remote, and its `owed-listed` record holds `remoteless` beside the two results counts.
 - **What a result is removed by.** A settled result (met, or answered) is removed at a session
-  start once it is `KEEP_DAYS` old and no stored pass names its offer. One still waiting on a
-  measurement or an answer is never removed, and nothing is removed while a pass cannot be read.
+  start once it is `KEEP_DAYS` old, no stored pass names its offer and no subject claimed under
+  its offer still has a pass. One still waiting on a measurement or an answer is never removed,
+  and nothing is removed while a pass or a record of an offer's claimed jobs cannot be read.
 - **Two lookups a held job's merge.** The hold's read ahead of the merge and the watcher's read
   after it are separate calls: one asks before the merge has run and the other once it has. A
   merge run from inside a script mod-kit reads as running nothing is seen by neither.
@@ -9573,6 +9588,78 @@ for such a job is held until it has. What ran in real sessions is under
   `storeRemove`. The `folder` of a command in mod-kit's `pipeline` and `$.modkit.blocked` are
   typed in mod-kit's own type file, and both ran in
   [what was measured](#what-was-measured-of-results-and-the-merge-hold).
+
+### The jobs claimed under each offer (#4500), built 2026-12-05
+
+`hooks/claimed.ts`, with its store calls in `hooks/passes.ts`. A subject holds one pass, and a
+later claim under Dan's pick is written over an earlier one whatever its offer, so the pass says
+only which offer claimed a branch last. The result tool read the pass, and refused the result of
+any offer a branch had been claimed under before ("No job in claude-config is built under Dan's
+pick of the bigger version"), which a merge could then wait on with nothing able to record it.
+
+- **The record.** `claimed:<offer id>` holds `{ v: 1, offer, jobs }`, one job a subject: the
+  subject, when and by whom it was claimed, the pick, the kind of work and what it is for. A job
+  another pass was written over also holds `over` (when, that pass's kind, and its offer where it
+  was a claim), and `ended` where its own pass had ended by then. It is read by `readClaimed`,
+  whole or not at all, and no pass format changed: a store that holds no such record still reads.
+- **Every new pass is written in `keepPass`, so the record is kept there**, whichever tool made
+  the claim (an agent's claim, the main session's, a cover, a settled design); a pass already
+  kept is changed in place only in its last use, an exemption's count and its end. A claim's job
+  is put
+  under its offer before its pass is written, and a claim whose job cannot be kept is refused
+  with no pass. A claim whose pass is then not kept has its job taken back, and a failed cover
+  takes back the job of each pass it takes back. What is taken back is noted as its write is
+  sent, so a job the store kept and could not read back is taken back too. A claimed pass about
+  to be written over by a pass of another offer or kind is put under its own offer first, marked
+  written over, read from the pass the store holds, which is what covers a claim made before the
+  record existed and one a session still running the older code wrote. Where the pass is then
+  not kept, or a failed cover puts the earlier pass back, the mark is taken off again and the
+  job stays: taking the job out could lose a claim whose pass was written over after all. A
+  claim written over before this shipped is in no record, and its result is still refused.
+- **Who reads it.** The result tool (`jobFor`) looks for a pass that names the offer first, then
+  for a job kept under the offer, the branch of the call's path first and one that has not
+  merged before one that has, then for the job an earlier result was written for. The
+  dispatch tool's check that an offer answered in another session already covers the issue reads
+  the record where the issue's live pass now names another offer. The clearing out keeps an
+  offer while a subject claimed under it still has a pass or its record does not read, and
+  removes the record with the offer (`jobs` in the `swept` line). A claim's and a cover's
+  decisions lines name the offer of each pass they replaced (`replacedOffer`, and `offer` in a
+  cover's `replaced` list) beside its kind.
+- **A refused result says what the guard found**, in the refusal and in its `result-refused`
+  event (`stored`, `picked`, `dispatched`, `claimed`, `here`): whether the offer is stored and
+  which version Dan picked, each dispatch still kept that names it, and each claim under it with
+  the offer or the kind of pass written over it, and whether it is in the repository of the path
+  given.
+- **A merge waits for a result of every bigger pick its branch was claimed under.** That is Dan's
+  decision: asked on 2026-12-05 whether a branch claimed under one bigger pick and then under
+  another offer should hold its merge for both, he chose "1.1 Wait for both (Recommended)". So
+  the merge hold also reads each record (`earlierPicks`): a bigger pick whose subject still
+  holds a live pass that names another offer is judged with the jobs that pass names, and the
+  merge is held while it has no result, or a result that waits on Dan. The hold names the offer
+  that claimed the branch next. Such a pick is not sized at the merge and is not asked about a
+  deleted file, which are judged against the pick the branch is built under now. A pick that
+  shipped with its branch is not held again when the branch is claimed anew for a later pull
+  request: it is listed at each session start until its result is recorded. Both of those are
+  his decisions as well: asked about each on 2026-12-05, he chose "1.1 Keep as built
+  (Recommended)" for each.
+- **The list at a session start reads the same picks.** A bigger pick a branch was claimed under
+  before is written down as merged with no result from the end of the branch's pass, or from gh
+  for a branch whose pass still stands, and its settled result is kept while the branch has a
+  pass, so the merge is not held for it a second time.
+- **A record that does not read** is said in a failure line at each merge command and at each
+  session start, leaves out the picks it holds, and stops no merge by itself. While one does
+  not read, no settled result is removed and its offer is not cleared out.
+- **What the result tool tells the session.** A short result for a job found in a record is held
+  for like any other while its branch holds a live pass. Where the branch holds none, the tool
+  says the guard holds no merge for Dan's answer. It says the same of a job found only through
+  its earlier result, which no pass and no record names: its branch holds no pass, or it is no
+  longer built under the offer.
+- **Not covered.** A claim under a pick of the version asked for is kept in the record too. The
+  result tool and the merge hold read only the bigger picks in it; the refusal, the dispatch
+  tool's check and the clearing out read every job. The test world counts its store faults over
+  one kind of record
+  where a test names it (`faultsOn`), so the cover tests still fail the pass write they were
+  written to fail.
 
 ### What was measured of results and the merge hold
 

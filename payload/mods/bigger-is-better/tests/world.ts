@@ -505,6 +505,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     plainUnread?: string[]
     // Another writer's value, landing once on the key of the next conditional write the store keeps, right after that write.
     over?: { value: unknown }
+    // The keys the store's faults above are counted over and land on (writesLeft, writeFailsAt,
+    // deleteFails, readFailsAt, readsLeft, over): those that start with this, or every key where it
+    // is not set. A test that fails the nth write of one kind of record names that kind here, so a
+    // write of another kind made between them does not move which write fails.
+    faultsOn?: string
     // What the design rounds skill's reader answers for a settled design, by the file's path; a path
     // not listed holds no file. And every run of that reader, whole. The real reader is proved
     // against real settled designs by tests/test-bigger-is-better-design-rounds.sh.
@@ -627,18 +632,19 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     }
     return { deny: `ENOENT: no such file or directory, open '${e.path}'` } as never
   })
+  const faulted = (key: string) => tctl.faultsOn === undefined || key.startsWith(tctl.faultsOn)
   const storeGet = (e: { key: string; isVersioned?: true }) => {
     counts.storeGets += 1
     if (!e.isVersioned) return tctl.plainUnread?.includes(e.key) ? { deny: 'the store could not be read' } : undefined
     counts.atVersion += 1
-    if (tctl.readFailsAt !== undefined) {
+    if (tctl.readFailsAt !== undefined && faulted(e.key)) {
       tctl.readFailsAt -= 1
       if (tctl.readFailsAt === 0) {
         tctl.readFailsAt = undefined
         return { deny: 'the store could not be read' }
       }
     }
-    if (tctl.readsLeft !== undefined) {
+    if (tctl.readsLeft !== undefined && faulted(e.key)) {
       if (tctl.readsLeft === 0) return { deny: 'the store could not be read' }
       tctl.readsLeft -= 1
     }
@@ -651,14 +657,14 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       return undefined
     }
     counts.atVersion += 1
-    if (tctl.writeFailsAt !== undefined) {
+    if (tctl.writeFailsAt !== undefined && faulted(e.key)) {
       tctl.writeFailsAt -= 1
       if (tctl.writeFailsAt === 0) {
         tctl.writeFailsAt = undefined
         return { deny: 'the store could not be written' }
       }
     }
-    if (tctl.writesLeft !== undefined) {
+    if (tctl.writesLeft !== undefined && faulted(e.key)) {
       if (tctl.writesLeft === 0) return { deny: 'the store could not be written' }
       tctl.writesLeft -= 1
     }
@@ -676,7 +682,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     const before = ver(e.key)
     if (!ctl?.setLost) store[e.key] = copy(e.value)
     versions[e.key] = before + 1
-    if (tctl.over !== undefined) {
+    if (tctl.over !== undefined && faulted(e.key)) {
       store[e.key] = copy(tctl.over.value)
       versions[e.key] = before + 2
       tctl.over = undefined
@@ -686,7 +692,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const storeDelete = (e: { key: string; ifVersion?: number }) => {
     if (e.ifVersion === undefined) return undefined
     counts.atVersion += 1
-    if (tctl.deleteFails) return { deny: 'the store could not remove the entry' }
+    if (tctl.deleteFails && faulted(e.key)) return { deny: 'the store could not remove the entry' }
     if (tctl.raceAtDelete !== undefined && tctl.raceAtDelete.key === e.key) {
       const first = ver(e.key)
       store[e.key] = copy(tctl.raceAtDelete.value)
