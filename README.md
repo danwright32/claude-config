@@ -3295,9 +3295,12 @@ sections are no entry's change and are never asked about. The refusal names one 
 question must hold: a line saying how many entries are added, changed, removed and moved, with
 their numbers, then each added or changed entry's rule and SHORT line word for word, whenever the
 question those lines make reaches him as written (claude-config#3583). Whether it does is the
-shared picker check's answer (`lib/picker-check.mjs`, mod-kit's own row count and limits, asked
-with a closing line of the session's own counted in), and no row of the dialog is counted in the
-gate. The count and summary question (the count line and a line starting "The change: " in the
+shared picker check's answer (`lib/picker-check.mjs`, mod-kit's own row count and limits, asked of
+those lines by themselves, claude-config#3959), and no row of the dialog is counted in the gate.
+The same check says whether a closing line of the session's own fits beside them: where it does the
+refusal says how many rows the session may add, and where the lines fill the question (six plain
+added entries take all 20 rows) it says to add none, so the lines and the two answers are the whole
+question. The count and summary question (the count line and a line starting "The change: " in the
 session's words) is asked only for a sweep whose full question is past the dialog's size, a sweep
 being what #3343 counted as one: more than 15 rows of 72 characters of count line, rules and SHORT
 lines. A question past the dialog's size for fewer lines than that, one entry in letters two
@@ -14325,13 +14328,22 @@ repository of the saving session, or the one the save names in `repository` when
 none, in `~/.claude/state/handoff/github/<owner>/<name>/` on this Mac (never synced), one file per
 saving session, so a save replaces only that session's earlier handoff and never another line of
 work's. At the next new interactive session start in that repository (never a compaction, a resume
-or a reload), the band shows the newest one, `Handoff saved 3h ago: <title>`, with Use and Dismiss,
-after re-reading from GitHub every issue, PR and milestone it names: each one closed, merged or
-changed since gets a grey line of its own (`changed since: #615 closed`), and one GitHub cannot be
-asked about says so. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
+or a reload), the band lists every one saved, newest first, each as `Handoff saved 3h ago: <title>`
+with Use, Hide and Dismiss, after re-reading from GitHub every issue, PR and milestone it names:
+each one closed, merged or changed since gets a grey line of its own (`changed since: #615 closed`),
+and one GitHub cannot be asked about says so. The band draws three handoffs at once and counts the
+rest in one line (`+9 more: type /handoff list to see all`), and two changed lines for each handoff
+with the rest counted (`+3 more changed`, capped 2026-12-05), so it is 16 terminal lines at most;
+one saved after the
+start is never added. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
 or Dismiss moves it into `archive/` in one step, so two sessions cannot both take it, and nothing is
-ever deleted. The save asks mod-kit's screen first, so a handoff carrying a secret is never written.
-One saved before #4330, in `~/.claude/state/handoff/<folder>/current.json`, is still offered there.
+ever deleted. Hide takes it off this session's band only: it stays saved, other sessions are still
+offered it, and a resume or a compaction of the same session keeps it hidden (kept in the mod's
+store under the session's id). `/handoff list` names every saved handoff and where it stands in
+this session, and `/handoff unhide <number>` puts a hidden one back on the band (`/handoff unhide`
+every hidden one).
+The save asks mod-kit's screen first, so a handoff carrying a secret is never written. One saved
+before #4330, in `~/.claude/state/handoff/<folder>/current.json`, is still offered there.
 
 </td><td>
 
