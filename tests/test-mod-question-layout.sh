@@ -50,9 +50,6 @@ named(){ printf '%s\n' "$out" | grep -F "check-mod-question-layout: $1's "; }
 fails_with(){   # $1 = mod  $2 = words its line must carry  $3 = the case's name
   named "$1" | grep -qF -- "$2" && check "$3" ok || check "$3" "wanted '$2' on $1's line, got: $(named "$1") | whole run: $out"
 }
-passes(){   # $1 = mod  $2 = the case's name
-  [ -z "$(named "$1")" ] && check "$2" ok || check "$2" "$(named "$1")"
-}
 
 [ -f "$LAYOUT" ] && check "mod-kit's hooks/questionlayout.ts is where the fixtures copy the layout from" ok || check "mod-kit's hooks/questionlayout.ts is where the fixtures copy the layout from" "no $LAYOUT"
 [ -f "$OLD_TABLE" ] && check "the table as it stood before this check is kept as a fixture" ok || check "the table as it stood before this check is kept as a fixture" "no $OLD_TABLE"

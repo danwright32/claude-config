@@ -30,9 +30,11 @@ different characters in turn.
 As a command:
   question_layout.py <mods dir>
       Prints one line for each place named, as `<mod>'s <file>:<line> <what>`, each faulty entry of
-      the list, and always a last line giving how many mods and files were read and how many lines
-      the list excused. Exit 0 when nothing is named, 1 when something is, or when a file or the
-      narrow limit cannot be read.
+      the list, and a last line giving how many mods and files were read and how many lines the
+      list excused. Exit 0 when nothing is named, 1 when something is or a mod's file cannot be
+      read. Where the narrow limit cannot be read (mod-kit's layout file is missing, or exports no
+      NARROW_RULE written as a number) nothing is checked: it prints why, with no line of counts,
+      and exits 1. Handed anything but one argument, it prints its usage and exits 2.
 """
 import itertools
 import os
