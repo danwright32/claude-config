@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, dayOf, fieldsDropped, owed as owedFeature, readOwed, remotelessSaid } from '../hooks/owed.ts'
+import { asked } from '../hooks/asked.ts'
+import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, dayOf, fieldsDropped, owed as owedFeature, readOwed, remotelessSaid, urgentParts, type Owed } from '../hooks/owed.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, issueSubject, readPass } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
@@ -46,31 +47,55 @@ const merged = async ($: T$, w: TW, branch = 'hotfix-signin', pr = 31) => {
 }
 /** The call the guard hands over for one question it owes, read out of what it said. */
 const callIn = (text: string, id: string): { questions: Record<string, unknown>[]; metadata: { source: string } } => {
-  const line = text.split('\n').find(l => l.startsWith('{') && l.includes(`"${OWED_SOURCE}:${id}"`))
+  const line = text
+    .replace('exactly this input: ', 'exactly this input:\n')
+    .split('\n')
+    .find(l => l.startsWith('{') && l.includes(`"${OWED_SOURCE}:${id}"`))
   if (line === undefined) throw new Error(`no call for ${id} in: ${text}`)
   return JSON.parse(line)
 }
+const RECOMMEND = 'mcp__bigger-is-better__recommend'
+const NEEDS = 'It is not asked yet: it needs your recommendation first.'
+/** The session's recommendation on question `id`, and the call the guard then hands over. */
+const recommended = async ($: T$, id: string, chose: string, why: string) => {
+  const r = (await $.tool.call({ tool: RECOMMEND, tool_use_id: `rec-${id}`, question: id, why, recommend: chose } as never)) as R
+  expect(r.deny).toBeUndefined()
+  return callIn(said(r), id)
+}
 
 // The questions as Dan reads them, written out here and never taken from the code under test.
+// Each is drawn with the recommendation the tests below give it.
+const PATCH_WHY = 'The patch covers it.'
 const MERGED_QUESTION = [
-  'The urgent patch for hotfix-signin in app has merged (pull request #31).',
-  'What was broken: Sign in fails for every agent since the 2 PM deploy.',
-  'Build the deeper fix, or leave it at the patch?',
+  'The urgent patch for hotfix-signin in app: build the deeper fix, now that it is merged?',
+  '',
+  `The patch merged on ${T0_DAY}, as pull request #31.`,
+  '',
+  'What broke: Sign in fails for every agent since the 2 PM deploy.',
+  '',
+  `Recommended: Keep the patch, skip the deeper fix. ${PATCH_WHY}`,
 ].join('\n')
 const PATCH_OPTIONS = [
-  { label: 'Leave it at the patch', description: 'Nothing more is built. The question is closed.' },
-  { label: 'Build the deeper fix', description: 'A new job: the session works out the fix and offers you its two versions.' },
+  { label: 'Keep the patch, skip the deeper fix (Recommended)', description: '' },
+  { label: 'Start the deeper fix', description: '' },
 ]
+const KEEP_WHY = 'Ten minutes is fresh enough.'
 const RETURN_QUESTION = [
-  'Built as asked while you were away, for 12-faster-report in app:',
-  'Cache the report query for ten minutes.',
-  'The bigger version was not built: Precompute the report nightly and serve it from a table.',
-  'It promises: the page loads in 0.4 seconds.',
-  'Keep what was built, or build the bigger one next?',
+  'The bigger version of making the report page faster: build it as well?',
+  '',
+  `What you asked for was built on ${T0_DAY}, while you were away.`,
+  '',
+  "Risk: a failed nightly run leaves yesterday's figures",
+  '',
+  'Recurring cost: one scheduled job a night',
+  '',
+  'You get: the page loads in 0.4 seconds',
+  '',
+  `Recommended: Stop at what was built. ${KEEP_WHY}`,
 ].join('\n')
 const RETURN_OPTIONS = [
-  { label: 'Keep what was built', description: 'The bigger version is not built. The question is closed.' },
-  { label: 'Build the bigger one next', description: 'A new job: the session offers it to you before its first change.' },
+  { label: 'Stop at what was built (Recommended)', description: '' },
+  { label: 'Build the bigger version too', description: '' },
 ]
 
 // ---- The tools ----
@@ -218,7 +243,8 @@ test('R8: once the guard sees the patch merge, the turn end is held with the que
   expect(r.block).toContain('The bigger is better guard owes Dan 1 question before this turn ends.')
   expect(owedKept(w)[0]).toMatchObject({ due: { by: 'merged', pr: 31 } })
   expect(w.decisions().find(l => l.kind === 'owed-due')).toMatchObject({ owed: 't1', by: 'merged', pr: 31 })
-  const call = callIn(r.block ?? '', 't1')
+  expect(r.block).toContain(NEEDS)
+  const call = await recommended($, 't1', 'patch', PATCH_WHY)
   expect(call.questions).toEqual([{ question: MERGED_QUESTION, header: 'Deeper fix', options: PATCH_OPTIONS, multiSelect: false }])
   expect(call.metadata).toEqual({ source: 'bigger-is-better-owed:t1' })
 })
@@ -267,8 +293,8 @@ test('while Dan is asleep a due question is noted for the morning report, once, 
   expect((await end($, w)).block).toBeUndefined()
   expect((await end($, w)).block).toBeUndefined()
   expect(w.tctl.notes).toHaveLength(1)
-  expect(w.tctl.notes[0]).toMatchObject({ kind: 'question', cwd: APP, options: ['Leave it at the patch', 'Build the deeper fix'] })
-  expect(String(w.tctl.notes[0]?.text)).toContain('The urgent patch for hotfix-signin in app has merged (pull request #31).')
+  expect(w.tctl.notes[0]).toMatchObject({ kind: 'question', cwd: APP, options: ['Start the deeper fix', 'Keep the patch, skip the deeper fix'] })
+  expect(String(w.tctl.notes[0]?.text)).toContain(`The patch merged on ${T0_DAY}, as pull request #31.`)
   expect(w.events().filter(e => e.kind === 'owed-noted')).toHaveLength(1)
   w.tctl.asleep = false
   expect((await end($, w)).block).toContain('owes Dan 1 question')
@@ -425,7 +451,8 @@ test('a patch whose pull request is open comes due when is it live says it is li
   expect((await end($, w)).block).toBeUndefined()
   expect(owedKept(w)[0]).toMatchObject({ due: { by: 'live', pr: 31 } })
   const block = (await end($, w)).block ?? ''
-  expect(JSON.stringify(callIn(block, 't1').questions)).toContain('The urgent patch for hotfix-signin in app is live (pull request #31), by its is it live card.')
+  expect(block).toContain(NEEDS)
+  expect(JSON.stringify((await recommended($, 't1', 'patch', PATCH_WHY)).questions)).toContain(`The patch was live on ${T0_DAY}, as pull request #31, by its is it live card.`)
 })
 
 test('with is it live not loaded an open pull request is not yet live', KIT, async ($, on) => {
@@ -620,17 +647,26 @@ test("no rewrite drops a field another format holds: format 5 drops a question's
   expect(fieldsDropped('t1', { ...urgent, v: 4, called: fromParts.called, parts: fromParts.parts, dispatched: tie } as never)).toEqual(['dispatched'])
   expect(fieldsDropped('t1', { ...urgent, v: 5, dispatched: tie } as never)).toEqual([])
   expect(fieldsDropped('t1', { ...fromParts, remoteless: { at: iso(T0), why: 'no-remote' } } as never)).toEqual([])
+  // The format that holds both drops neither.
+  expect(fieldsDropped('t1', { ...fromParts, v: 6, dispatched: tie } as never)).toEqual([])
+  expect(fieldsDropped('t1', { ...fromParts, v: 3, remoteless: { at: iso(T0), why: 'no-remote' } } as never)).toEqual(['called', 'parts'])
 })
 
-test('an urgent question built from parts, marked as having no remote, is left as it was rather than rewritten under format 3, which drops its parts, and the failure is said', KIT, async ($, on) => {
+test('an urgent question built from parts, marked as having no remote, keeps its parts and its format with the mark beside them, and is never rewritten under format 3, which drops its parts', KIT, async ($, on) => {
   const w = await app($, on)
   await tool($, URGENT, PATCH)
   const fromParts = { ...owedKept(w)[0], v: 4, called: 'the deeper fix for hotfix-signin in app', parts: FORMAT_4_JUDGE.parts }
   w.store['owed:t1'] = fromParts
   remoteIs(w, null, GH_NO_REMOTES)
   await again($, w, 's2')
+  expect(owedKept(w)[0]).toEqual({ ...fromParts, remoteless: { at: (owedKept(w)[0]?.remoteless as { at: string }).at, why: 'no-remote' } })
+  expect(w.errors().filter(e => e.doing === 'keep on question t1 that it said its checkout has no GitHub remote')).toEqual([])
+  // GitHub answering again takes the mark off and leaves the rest as it was.
+  remoteIs(w, 'git@github.com:sam/app.git', '')
+  w.tctl.lists['hotfix-signin'] = []
+  await w.clock.advance(HOUR)
+  await again($, w, 's3')
   expect(owedKept(w)[0]).toEqual(fromParts)
-  expect(w.errors().filter(e => e.doing === 'keep on question t1 that it said its checkout has no GitHub remote').map(e => e.error)).toEqual(['format 3 would drop called, parts from question t1'])
 })
 
 test('a line that could not be shown is not recorded as said: the question is left as it was, nothing is written to the store, and the failure is kept', async () => {
@@ -712,7 +748,8 @@ test('once GitHub answers for the patch again the question is an ordinary waitin
   w.tctl.lists['hotfix-signin'] = [{ number: 31, state: 'MERGED', mergedAt: iso(T0 + 2 * HOUR), url: 'https://github.com/sam/app/pull/31' }]
   await w.clock.advance(2 * HOUR)
   await again($, w, 's4')
-  expect(owedKept(w)[0]).toMatchObject({ v: 1, due: { by: 'merged', pr: 31 } })
+  // Coming due, it is put into words in the same write, under the format that holds them.
+  expect(owedKept(w)[0]).toMatchObject({ v: 4, due: { by: 'merged', pr: 31 } })
 })
 
 test('a question tied to the issue its patch was dispatched for keeps the tie, under format 5, when its checkout is found to have no remote and when GitHub answers again', KIT, async ($, on) => {
@@ -742,7 +779,7 @@ test('a merge the guard saw makes a question marked as having no remote due, and
   w.trees[APP] = onBranch('hotfix-signin')
   await merged($, w)
   expect((await end($, w)).block).toContain('owes Dan 1 question')
-  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' }, due: { by: 'merged', pr: 31 } })
+  expect(owedKept(w)[0]).toMatchObject({ v: 4, remoteless: { why: 'no-remote' }, due: { by: 'merged', pr: 31 } })
   await again($, w, 's2')
   expect(w.logs.at(-1)).toContain('has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-signin in app')
 })
@@ -753,10 +790,12 @@ test('the question of a patch whose checkout has no remote is still Dan’s to s
   remoteIs(w, null, GH_NO_REMOTES)
   await again($, w, 's2')
   const r = await ask($, { questions: [{ question: 'Which?', header: 'Which', options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }], multiSelect: false }], metadata: { source: 'bigger-is-better-owed:' } })
-  const call = callIn(r.deny ?? '', 't1')
-  w.ctl.answer = 'Build the deeper fix'
+  expect(r.deny).toContain(NEEDS)
+  expect(r.deny).toContain('The urgent patch for hotfix-signin in app: build the deeper fix, before the guard has seen it merge?')
+  const call = await recommended($, 't1', 'deeper', 'Sign in broke twice this month.')
+  w.ctl.answer = 'Start the deeper fix (Recommended)'
   expect((await ask($, call)).deny).toBeUndefined()
-  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' }, answer: { chose: 'deeper', session: 's2' } })
+  expect(owedKept(w)[0]).toMatchObject({ v: 4, remoteless: { why: 'no-remote' }, answer: { chose: 'deeper', session: 's2' } })
   const logged = w.logs.length
   await again($, w, 's3')
   expect(w.logs).toHaveLength(logged)
@@ -808,35 +847,39 @@ test('a question GitHub cannot be asked about is stored under a format of its ow
 
 // ---- The guard's own question ----
 
-/** An urgent patch, merged, with the turn end held: the call to ask with. */
+/** An urgent patch, merged, with the turn end held and the session's recommendation given: the call to ask with. */
 const due = async ($: T$, w: TW) => {
   await tool($, URGENT, PATCH)
   await merged($, w)
-  return callIn((await end($, w)).block ?? '', 't1')
+  expect((await end($, w)).block).toContain(NEEDS)
+  return recommended($, 't1', 'patch', PATCH_WHY)
 }
+const KEEP_PATCH = 'Keep the patch, skip the deeper fix (Recommended)'
+const DEEPER = 'Start the deeper fix'
 
 test('R8: Dan leaving it at the patch is recorded as his answer, and the question is not held, listed or asked again', KIT, async ($, on) => {
   const w = await app($, on)
   const call = await due($, w)
-  w.ctl.answer = 'Leave it at the patch'
+  w.ctl.answer = KEEP_PATCH
   const r = await ask($, call)
   expect(w.asked.at(-1)?.questions).toEqual([{ question: MERGED_QUESTION, header: 'Deeper fix', options: PATCH_OPTIONS, multiSelect: false }])
-  expect(said(r)).toContain('Dan chose Leave it at the patch: nothing more is built for it. Recorded on t1.')
+  expect(said(r)).toContain('Dan chose Keep the patch, skip the deeper fix: nothing more is built for it. Recorded on t1.')
   expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'patch', session: 's1' } })
-  expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'urgent', chose: 'patch', label: 'Leave it at the patch', question: MERGED_QUESTION })
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'urgent', chose: 'patch', recommended: 'patch' })
   expect((await end($, w)).block).toBeUndefined()
   const logged = w.logs.length
   await again($, w, 's2')
   expect(w.logs).toHaveLength(logged)
-  expect((await ask($, call)).deny).toContain('was already answered: Dan chose Leave it at the patch. It is not asked again.')
+  expect((await ask($, call)).deny).toContain('was already answered: Dan chose Keep the patch, skip the deeper fix')
+  expect((await ask($, call)).deny).toContain('It is not asked again.')
 })
 
 test('R8: Dan choosing the deeper fix is recorded, and the session is told it is a new job that gets its own offer', KIT, async ($, on) => {
   const w = await app($, on)
   const call = await due($, w)
-  w.ctl.answer = 'Build the deeper fix'
+  w.ctl.answer = DEEPER
   const r = await ask($, call)
-  expect(said(r)).toContain('Dan chose Build the deeper fix. It is a new job: work out the fix under the patch, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change. Recorded on t1.')
+  expect(said(r)).toContain('Dan chose Start the deeper fix: it is a new job: work out the fix under the patch, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change. Recorded on t1.')
   expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'deeper' } })
   expect(kinds(w.decisions())).not.toContain('picked')
 })
@@ -850,7 +893,7 @@ test('under the guard’s source only its own words are asked: other text, a sec
   expect(refused.deny).toContain('This is not the question the bigger is better guard worded for t1.')
   expect(JSON.parse((refused.deny ?? '').slice((refused.deny ?? '').indexOf(HANDED) + HANDED.length))).toEqual(call)
   expect((await ask($, { ...call, questions: [...call.questions, ...call.questions] })).deny).toContain('This is not the question')
-  expect((await ask($, { ...call, answers: { [MERGED_QUESTION]: 'Build the deeper fix' } })).deny).toContain('without answers already filled in')
+  expect((await ask($, { ...call, answers: { [MERGED_QUESTION]: DEEPER } })).deny).toContain('without answers already filled in')
   expect((await ask($, call, { agentId: 'a1' })).deny).toContain('Only the main session asks Dan')
   expect(w.asked).toHaveLength(before)
   expect(owedKept(w)[0]?.answer).toBeUndefined()
@@ -860,22 +903,23 @@ test('under the guard’s source only its own words are asked: other text, a sec
 test('words Dan typed, a dialog that closed by itself and an empty answer record nothing, and the question is still owed', KIT, async ($, on) => {
   const w = await app($, on)
   const call = await due($, w)
-  w.ctl.answer = 'do the deeper one but next week'
-  expect(said(await ask($, call))).toContain('Dan typed "do the deeper one but next week" instead of choosing an answer')
   w.ctl.answer = 'afk'
   expect(said(await ask($, call))).toContain('Dan did not answer: the dialog closed by itself')
   w.ctl.answer = undefined
   expect(said(await ask($, call))).toContain('Dan gave no answer, so nothing is recorded')
+  // What he types is kept with the question, so it comes last here: the next asking opens with a reply to it.
+  w.ctl.answer = 'do the deeper one but next week'
+  expect(said(await ask($, call))).toContain('Dan typed "do the deeper one but next week" instead of choosing an answer')
   expect(owedKept(w)[0]?.answer).toBeUndefined()
   expect(kinds(w.decisions())).not.toContain('owed-answered')
-  expect(w.events().filter(e => e.kind === 'owed-unanswered').map(e => e.why)).toEqual(['typed', 'closed-by-itself', 'empty'])
+  expect(w.events().filter(e => e.kind === 'owed-unanswered').map(e => e.why)).toEqual(['closed-by-itself', 'empty', 'typed'])
   expect((await end($, w)).block).toContain('owes Dan 1 question')
 })
 
 test('the dialog answering for other words than the guard sent records nothing and says so', KIT, async ($, on) => {
   const w = await app($, on)
   const call = await due($, w)
-  w.ctl.answer = 'Build the deeper fix'
+  w.ctl.answer = DEEPER
   w.ctl.drawnAs = 'Build it?'
   const r = await ask($, call)
   expect(said(r)).toContain(`${FAILED}record Dan's answer on t1`)
@@ -886,11 +930,11 @@ test('an answer the store took and did not keep is read back, said as not record
   const w = await app($, on)
   const call = await due($, w)
   const before = w.decisions().length
-  w.ctl.answer = 'Build the deeper fix'
+  w.ctl.answer = DEEPER
   w.ctl.setLost = true
   const r = await ask($, call)
-  expect(said(r)).toContain(`${FAILED}record Dan's answer on t1 (the store did not keep it: read back, the question holds no such answer), so his choice of Build the deeper fix is not recorded`)
-  expect(said(r)).toContain('Dan chose Build the deeper fix, and it is not recorded.')
+  expect(said(r)).toContain(`${FAILED}record Dan's answer on t1 (the store did not keep it: read back, the question holds no such answer), so his choice of Start the deeper fix is not recorded`)
+  expect(said(r)).toContain('Dan chose Start the deeper fix, and it is not recorded.')
   expect(w.decisions().length).toBe(before)
   w.ctl.setLost = false
   expect((await ask($, call)).deny).toBeUndefined()
@@ -902,10 +946,11 @@ test('a source that names no question the guard owes is refused with the questio
   await tool($, URGENT, PATCH)
   const r = await ask($, { questions: [{ question: 'Which?', header: 'Which', options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }], multiSelect: false }], metadata: { source: 'bigger-is-better-owed:' } })
   expect(r.deny).toContain('This source names no question the bigger is better guard owes Dan.')
-  const call = callIn(r.deny ?? '', 't1')
-  expect(JSON.stringify(call.questions)).toContain('The guard has not seen the urgent patch for hotfix-signin in app merge.')
+  expect(r.deny).toContain(NEEDS)
+  const call = await recommended($, 't1', 'patch', PATCH_WHY)
+  expect(JSON.stringify(call.questions)).toContain(`The patch was declared on ${T0_DAY}, and the guard has not seen it merge.`)
   // A waiting question is Dan's to settle early: asked, his answer closes it.
-  w.ctl.answer = 'Leave it at the patch'
+  w.ctl.answer = KEEP_PATCH
   expect((await ask($, call)).deny).toBeUndefined()
   expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'patch' } })
   expect((await ask($, { ...call, metadata: { source: 'bigger-is-better-owed:nothing-here' } })).deny).toContain('No question waits on Dan in this repository.')
@@ -930,6 +975,8 @@ const awayWith = async ($: T$, on: Parameters<typeof treeWorld>[1], input: objec
   expect((await offer($, input, 'o1')).deny).toBeUndefined()
   return w
 }
+/** A commit on the released job's branch, made as it was released: what was asked for was built. */
+const wasBuilt = (w: TW) => void (w.trees[APP] = onBranch('12-faster-report', [12], { commits: [iso(T0)] }))
 
 test('a release with no stored offer is refused, and nothing is written', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await app($, on, '12-faster-report', [12])
@@ -1018,6 +1065,7 @@ test('a release whose question cannot be kept passes nothing: the stored questio
 test('R9: a stored offer from an ended session is listed at the next session start once Dan is back, and not while he is away or nobody is at the prompt', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await awayWith($, on)
   await tool($, RELEASE, { offer: 'o1', path: FILE })
+  wasBuilt(w)
   const logged = w.logs.length
   await w.clock.advance(9 * HOUR)
   await again($, w, 's2')
@@ -1030,19 +1078,22 @@ test('R9: a stored offer from an ended session is listed at the next session sta
     'The bigger is better guard has 1 question waiting on you in app: what was built as asked while you were away for 12-faster-report in app (made 9 hours ago). The session asks at the end of its first turn.',
   ])
   expect(w.events().filter(e => e.kind === 'owed-listed').map(e => [e.due, e.waiting, e.said])).toEqual([[1, 0, false], [1, 0, false], [1, 0, true]])
-  const call = callIn((await end($, w)).block ?? '', 't1')
+  expect((await end($, w)).block).toContain(NEEDS)
+  const call = await recommended($, 't1', 'keep', KEEP_WHY)
   expect(call.questions).toEqual([{ question: RETURN_QUESTION, header: 'On return', options: RETURN_OPTIONS, multiSelect: false }])
 })
 
 test('R9: on his return Dan keeping what was built, or choosing the bigger one next, is its own kind of record and never a pick', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await awayWith($, on)
   await tool($, RELEASE, { offer: 'o1', path: FILE })
+  wasBuilt(w)
   w.tctl.place = undefined
-  const call = callIn((await end($, w)).block ?? '', 't1')
-  w.ctl.answer = 'Build the bigger one next'
+  await end($, w)
+  const call = await recommended($, 't1', 'keep', KEEP_WHY)
+  w.ctl.answer = 'Build the bigger version too'
   const r = await ask($, call)
   expect(said(r)).toContain(
-    'Dan chose Build the bigger one next (Precompute the report nightly and serve it from a table). It is a new job, and this answer is no pick the claim tool reads: make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change. Recorded on t1.',
+    'Dan chose Build the bigger version too: it is a new job, and this answer is no pick the claim tool reads: make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change. The bigger version: Precompute the report nightly and serve it from a table. Recorded on t1.',
   )
   expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'bigger' } })
   expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owedKind: 'released', chose: 'bigger', offer: 'o1' })
@@ -1054,10 +1105,12 @@ test('R9: on his return Dan keeping what was built, or choosing the bigger one n
 test('keeping what was built closes the question', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await awayWith($, on)
   await tool($, RELEASE, { offer: 'o1', path: FILE })
+  wasBuilt(w)
   w.tctl.place = undefined
-  w.ctl.answer = 'Keep what was built'
-  const r = await ask($, callIn((await end($, w)).block ?? '', 't1'))
-  expect(said(r)).toContain('Dan chose Keep what was built: the bigger version is not built. Recorded on t1.')
+  await end($, w)
+  w.ctl.answer = 'Stop at what was built (Recommended)'
+  const r = await ask($, await recommended($, 't1', 'keep', KEEP_WHY))
+  expect(said(r)).toContain('Dan chose Stop at what was built: the bigger version is not built. Recorded on t1.')
   expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'keep' } })
   expect(kinds(w.decisions())).not.toContain('picked')
 })
@@ -1065,20 +1118,25 @@ test('keeping what was built closes the question', KIT_SCOPE_LIVE, async ($, on)
 test('a released offer of no bigger version asks whether to keep it or look for a bigger one', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await awayWith($, on, NONE)
   await tool($, RELEASE, { offer: 'o1', path: FILE })
+  wasBuilt(w)
   w.tctl.place = undefined
-  const call = callIn((await end($, w)).block ?? '', 't1')
+  await end($, w)
+  const call = await recommended($, 't1', 'keep', 'One retry has covered every refusal.')
   expect(call.questions).toEqual([
     {
       question: [
-        'Built as asked while you were away, for 12-faster-report in app:',
-        'Retry the nightly export once when the file server refuses it.',
-        'No bigger version was offered: one retry covers every refusal in 90 days of the export log, all of which cleared within a minute.',
-        'Keep what was built, or look for a bigger version?',
+        'The job on 12-faster-report in app: look for a bigger version of it?',
+        '',
+        `It was built as you asked on ${T0_DAY}, while you were away: Retry the nightly export once when the file server refuses it.`,
+        '',
+        'No bigger version was offered then: one retry covers every refusal in 90 days of the export log, all of which cleared within a minute.',
+        '',
+        'Recommended: Leave it as built. One retry has covered every refusal.',
       ].join('\n'),
       header: 'On return',
       options: [
-        { label: 'Keep what was built', description: 'Nothing more is built. The question is closed.' },
-        { label: 'Look for a bigger version', description: 'A new job: the session works one out and offers it to you.' },
+        { label: 'Leave it as built (Recommended)', description: '' },
+        { label: 'Look for a bigger version', description: '' },
       ],
       multiSelect: false,
     },
@@ -1096,9 +1154,11 @@ test('an answered question is removed from the store once it is as old as the st
   await w.clock.advance((KEEP_DAYS + 30) * DAY)
   await again($, w, 's2')
   expect(owedKept(w)).toHaveLength(1)
+  wasBuilt(w)
   w.tctl.place = undefined
-  w.ctl.answer = 'Keep what was built'
-  await ask($, callIn((await end($, w)).block ?? '', 't1'))
+  await end($, w)
+  w.ctl.answer = 'Stop at what was built (Recommended)'
+  await ask($, await recommended($, 't1', 'keep', KEEP_WHY))
   await w.clock.advance((KEEP_DAYS - 1) * DAY)
   await again($, w, 's3')
   expect(owedKept(w)).toHaveLength(1)
@@ -1114,8 +1174,10 @@ test('a stored question is read by the format that wrote it, field by field, and
   await tool($, URGENT, PATCH)
   await merged($, w)
   await end($, w)
-  const good = owedKept(w)[0] as Record<string, unknown>
-  expect(readOwed('t1', good)).toMatchObject({ owed: { id: 't1', kind: 'urgent' } })
+  // The question as the first format held it, before it was put into words.
+  const { called: _called, parts: _parts, ...first } = owedKept(w)[0] as Record<string, unknown>
+  const good: Record<string, unknown> = { ...first, v: 1 }
+  expect(readOwed('t1', good)).toMatchObject({ owed: { id: 't1', kind: 'urgent', v: 1 } })
   for (const [change, why] of [
     [{ v: 4 }, 'it does not say what a list calls it'],
     [{ v: 2 }, 'it is not a question another feature of the guard worded, the one kind this format holds'],
@@ -1123,7 +1185,8 @@ test('a stored question is read by the format that wrote it, field by field, and
     [{ v: 5, dispatched: { issue: 0, subject: issueSubject(APP, 18), at: good.at } }, 'it does not say which issue its patch was dispatched for'],
     [{ v: 5, kind: 'released' }, 'it is not an urgent patch, the one kind this format holds'],
     [{ v: 5, dispatched: { issue: 18, subject: issueSubject(APP, 18), at: good.at }, remoteless: { at: good.at } }, 'it does not say when and why GitHub could not be asked about it'],
-    [{ v: 6 }, 'it was written under format 6, and this version of the guard reads only format 1, 2, 3, 4, 5'],
+    [{ v: 6, kind: 'released' }, 'it is not an urgent patch, the one kind this format holds'],
+    [{ v: 7 }, 'it was written under format 7, and this version of the guard reads only format 1, 2, 3, 4, 5, 6'],
     [{ v: undefined }, 'it names no format it was written under'],
     [{ id: 't9' }, 'it is kept under another id than its own'],
     [{ kind: 'pick' }, 'its kind is none a question has'],
@@ -1210,6 +1273,12 @@ const cutNext = (called: boolean, settled?: unknown, kind = 'error') => {
 }
 const AT = iso(T0)
 const DUE = { v: 1, id: 't1', kind: 'urgent', subject: `${APP}@hotfix-signin`, main: APP, branch: 'hotfix-signin', lasting: false, shown: 'hotfix-signin in app', at: AT, session: 's1', headless: false, broken: BROKEN, due: { at: AT, by: 'merged', pr: 31 } }
+// The same question once it is put into words, with the session's recommendation on it: what the store holds while Dan is asked.
+const WORDED = (() => {
+  const made = asked({ ...urgentParts(DUE as Owed, AT), recommend: { chose: 'patch', why: PATCH_WHY, at: AT, session: 's1' } })
+  if ('fault' in made) throw new Error(made.fault)
+  return { ...DUE, v: 4, called: 'the deeper fix after the urgent patch for hotfix-signin in app', parts: made.asked }
+})()
 const OWN = { tool: 'AskUserQuestion', tool_use_id: 'q1', questions: [{ question: MERGED_QUESTION, header: 'Deeper fix', options: PATCH_OPTIONS, multiSelect: false }], metadata: { source: 'bigger-is-better-owed:t1' } }
 const dialogSaid = (label: string) => ({ result: { questions: [{ question: MERGED_QUESTION }], answers: { [MERGED_QUESTION]: label } } })
 const context = (r: unknown) => ((r as { context?: string[] }).context ?? []).join(' ')
@@ -1234,32 +1303,42 @@ test("the guard's own question, whose hook was cut before it passed the call on,
 })
 
 test('R13: a hook cut after Dan answered and before his answer was stored says it is not recorded, to him and to the session, and to ask again', async () => {
-  const w = engine({ 'owed:t1': DUE })
-  const r = await askCatch()(w.$, OWN, cutNext(true, dialogSaid('Build the deeper fix'), 'timeout'))
-  expect((r as { result: unknown }).result).toEqual(dialogSaid('Build the deeper fix').result)
+  const w = engine({ 'owed:t1': WORDED })
+  const r = await askCatch()(w.$, OWN, cutNext(true, dialogSaid(DEEPER), 'timeout'))
+  expect((r as { result: unknown }).result).toEqual(dialogSaid(DEEPER).result)
   expect(w.logs).toHaveLength(1)
   expect(w.logs[0]).toContain(`${FAILED}record Dan's answer on t1 (it ran out of time), so his answer is not recorded`)
   expect(context(r)).toContain('Start nothing on the strength of this answer. Tell Dan so in one line, then ask him again with the same call.')
   expect(w.events().map(e => [e.kind, e.why])).toEqual([['owed-unanswered', 'hook-cut']])
-  expect(w.store['owed:t1']).toEqual(DUE)
+  expect(w.store['owed:t1']).toEqual(WORDED)
 })
 
 test('R15: a hook cut after his answer was stored says the answer stands, and one that disagrees with the store names both', async () => {
-  const stored = { ...DUE, answer: { at: AT, session: 's1', chose: 'deeper' } }
+  const stored = { ...WORDED, answer: { at: AT, session: 's1', chose: 'deeper', wording: WORDED.parts.wording, recommended: 'patch' } }
   const w = engine({ 'owed:t1': stored })
   // The cut can land between the store and the decisions file, so a line the stored answer lacks is written here, once.
-  const same = await askCatch()(w.$, OWN, cutNext(true, dialogSaid('Build the deeper fix')))
+  const same = await askCatch()(w.$, OWN, cutNext(true, dialogSaid(DEEPER)))
   expect(context(same)).toContain("his answer stands in the guard's store and its decisions.jsonl line, which was missing, is now written")
-  expect(context(same)).toContain('Dan chose Build the deeper fix.')
+  expect(context(same)).toContain('Dan chose Start the deeper fix: it is a new job: work out the fix under the patch')
   expect(w.decisions().map(l => [l.kind, l.owed, l.chose])).toEqual([['owed-answered', 't1', 'deeper']])
-  const again = await askCatch()(w.$, OWN, cutNext(true, dialogSaid('Build the deeper fix')))
+  const again = await askCatch()(w.$, OWN, cutNext(true, dialogSaid(DEEPER)))
   expect(context(again)).toContain('his answer was recorded before that')
   expect(w.decisions()).toHaveLength(1)
-  const other = await askCatch()(w.$, OWN, cutNext(true, dialogSaid('Leave it at the patch')))
-  expect(context(other)).toContain('the store holds Build the deeper fix for t1, and this dialog answered Leave it at the patch')
+  const other = await askCatch()(w.$, OWN, cutNext(true, dialogSaid(KEEP_PATCH)))
+  expect(context(other)).toContain('the store holds Start the deeper fix for t1, and this dialog answered Keep the patch, skip the deeper fix (Recommended)')
   w.ctl.getFails = true
-  const unread = await askCatch()(w.$, OWN, cutNext(true, dialogSaid('Build the deeper fix')))
+  const unread = await askCatch()(w.$, OWN, cutNext(true, dialogSaid(DEEPER)))
   expect(context(unread)).toContain('whether his answer is recorded is not known')
+})
+
+test('a question answered under a version that kept no words of it still has its missing decisions line written after a cut, by the labels that version drew', async () => {
+  const stored = { ...DUE, answer: { at: AT, session: 's1', chose: 'deeper' } }
+  const w = engine({ 'owed:t1': stored })
+  const said = (label: string) => ({ result: { questions: [{ question: 'Build the deeper fix, or leave it at the patch?' }], answers: { 'Build the deeper fix, or leave it at the patch?': label } } })
+  const same = await askCatch()(w.$, OWN, cutNext(true, said('Build the deeper fix')))
+  expect(context(same)).toContain("his answer stands in the guard's store and its decisions.jsonl line, which was missing, is now written")
+  expect(w.decisions()).toMatchObject([{ kind: 'owed-answered', owed: 't1', chose: 'deeper', label: 'Build the deeper fix' }])
+  expect(w.decisions()[0]?.question).toBeUndefined()
 })
 
 // ---- A turn end that fails, and a folder that is gone ----

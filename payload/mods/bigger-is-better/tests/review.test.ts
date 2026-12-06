@@ -247,7 +247,8 @@ test('a pairings file that does not read is said, and no pairing is printed as e
 test('changes seen afterwards, questions owed, merges with no result, judgement time and errors each print their count', () => {
   const out = printed()
   expect(out).toContain('  Changes seen only afterwards: 2 times, 7 files.')
-  expect(out).toContain('  Questions owed to Dan and unanswered: 3 (2 for over a day), and 2 not yet due.')
+  // The released job's question counts from the day it was kept: nothing else marks it due.
+  expect(out).toContain('  Questions owed to Dan and unanswered: 4 (3 for over a day), and 1 not yet due.')
   expect(out).toContain('  Merges of a bigger pick with no result: 1.')
   expect(out).toContain('  Judgement time: 9 timed calls, median 20 ms, 9 in 10 within 300 ms, longest 300 ms. A call is timed only where it wrote a would have held line or a change seen afterwards.')
   expect(out).toContain("  Errors of the mod's own: 2.")
@@ -384,7 +385,7 @@ test('a source handed over as lines already read counts as its text does', () =>
 
 test('the weekly line counts errors, questions unanswered for over a day, merges with no result and exemptions over their bar', () => {
   expect(weeklyLine(RECORDS, NOW)).toBe(
-    `${HEAD}2 errors of its own, kept in ~/.claude-bigger-is-better/errors.jsonl; 2 questions it owes you unanswered for over a day; 1 merge of a bigger pick with no result recorded; 1 exemption that grew past its bar.${TAIL}`,
+    `${HEAD}2 errors of its own, kept in ~/.claude-bigger-is-better/errors.jsonl; 3 questions it owes you unanswered for over a day; 1 merge of a bigger pick with no result recorded; 1 exemption that grew past its bar.${TAIL}`,
   )
 })
 

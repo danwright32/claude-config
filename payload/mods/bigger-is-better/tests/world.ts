@@ -445,8 +445,8 @@ export const engine = (store: Record<string, unknown> = {}) => {
 // mod-kit's readers of a command, and a store whose writes are versioned. Each is answered ahead of
 // the world above, which is handed whatever is not asked of these.
 
-/** A checkout as the tests keep it. `gitdir` is set for a linked worktree, whose `.git` is a file. */
-export type Tree = { main: string; head: string; gitdir?: string; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null }
+/** A checkout as the tests keep it. `gitdir` is set for a linked worktree, whose `.git` is a file. `commits` holds when each commit on its branch was made. */
+export type Tree = { main: string; head: string; gitdir?: string; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[] }
 
 export const APP = '/w/app'
 /** A checkout of an invented app on a branch naming issue 12. */
@@ -550,6 +550,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     bashFinds?: Record<string, string>
     // The checkouts whose git status fails, by their root.
     statusFailsIn?: string[]
+    // git failing to list a repository's checkouts, and its reading of a branch's commits still running at its time limit.
+    worktreesFail?: boolean
+    revListOutOfTime?: boolean
     // A merge command that runs merges the pull request it names; without this one leaves it as it was, as a merge that failed does.
     mergesLand?: boolean
     // Folders a merge command removes as it runs, as a merge helper that cleans up its worktree does.
@@ -576,7 +579,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   // The tool of each call that got past every hook of the mod, in order.
   const reached: string[] = []
   // `atVersion` counts the store's versioned reads and its writes and deletes sent on a condition.
-  const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0, atVersion: 0, found: [] as string[], byPath: [] as string[] }
+  const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, revList: 0, gh: [] as string[][], storeGets: 0, atVersion: 0, found: [] as string[], byPath: [] as string[] }
   // What the write reader was asked about a command's program, by that program, and each git status as it was run.
   const reads = { asked: [] as string[], status: [] as string[][] }
   // What the reader answers when asked about one command handed a path: the program no reader
@@ -775,6 +778,22 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       }
       if (argv.includes('get-url')) return t.remote === null ? answer({ exitCode: 2, stdout: '', stderr: "error: No such remote 'origin'" }) : answer(ok(`${t.remote}\n`))
       if (argv[argv.length - 1] === 'remote') return tctl.remotesFail ? answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the config file' }) : answer(ok(t.remote === null ? '' : 'origin\n'))
+      // Every checkout of the repository, as `git worktree list --porcelain` prints them.
+      const beside = Object.entries(trees).filter(([, o]) => o.main === t.main)
+      if (argv.includes('worktree') && argv.includes('list')) {
+        if (tctl.worktreesFail) return answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the worktree list' })
+        return answer(ok(beside.map(([root, o]) => `worktree ${root}\nHEAD 0000000000000000000000000000000000000000\n${o.head.startsWith('ref: ') ? `branch ${o.head.slice(5).trim()}` : 'detached'}\n`).join('\n')))
+      }
+      // The newest commit of a branch made since a time, as `git rev-list -n 1 --since=<time> <ref> --` prints it.
+      if (argv.includes('rev-list')) {
+        counts.revList += 1
+        if (tctl.revListOutOfTime === true) throw new Error('$.process.run(git) aborted: still running after 10000ms')
+        const ref = argv[argv.indexOf('--') - 1] as string
+        const since = Date.parse((argv.find(a => a.startsWith('--since=')) ?? '').slice('--since='.length))
+        const on = beside.find(([, o]) => o.head.trim() === `ref: ${ref}`)
+        if (on === undefined || Number.isNaN(since)) return answer({ exitCode: 128, stdout: '', stderr: `fatal: bad revision '${ref}'` })
+        return answer(ok((on[1].commits ?? []).some(at => Date.parse(at) >= since) ? '1111111111111111111111111111111111111111\n' : ''))
+      }
       throw new Error(`unexpected git: ${argv.join(' ')}`)
     }
     if (argv[0] === '__scope') {

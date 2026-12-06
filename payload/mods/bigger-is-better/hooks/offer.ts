@@ -305,6 +305,19 @@ const versionFacts = (offer: Two): VersionFact[] => {
   ]
 }
 
+const SAID_ELSEWHERE = { 'asked.risk': 'risk', 'asked.recurringCost': 'recurringCost', 'asked.gets': 'gets' } as const
+
+/**
+ * What an offer of two versions says of Risk, Recurring cost and You get, each by its field, under
+ * the label and in the words the picker gives it. For a question outside the offer that names the
+ * same facts.
+ */
+export const versionsSaid = (offer: Two): { field: 'risk' | 'recurringCost' | 'gets'; label: string; asked: string; bigger: string }[] =>
+  versionFacts(offer).flatMap(f => {
+    const field = (SAID_ELSEWHERE as Record<string, 'risk' | 'recurringCost' | 'gets' | undefined>)[f.asked.path]
+    return field === undefined ? [] : [{ field, label: f.label, asked: f.asked.value, bigger: f.bigger.value }]
+  })
+
 // The two versions of a fact as the shared layout takes them, each under its name.
 const sidesOf = (f: VersionFact) => [{ name: ASKED_NAME, value: f.asked.value }, { name: BIGGER_NAME, value: f.bigger.value }] as const
 
