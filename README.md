@@ -12026,7 +12026,8 @@ letters wide, where a column drifts and a rule of 76 characters wraps into six r
 `tools/check-mod-question-layout.sh` (run by `tests/test-mod-question-layout.sh`) fails a mod
 whose hooks pad text into columns or draw a rule of more than 12 characters, outside a short list
 of files that pad something that is no question, each with its reason.
-The scan of shared parts fails a mod whose hooks name `AskUserQuestion` and read the dialog's `answers`
+The scan of shared parts fails a mod whose hooks name `AskUserQuestion` and read the dialog's
+`answers`
 without calling `askFault`. A question a mod asks Dan itself through `$.ui.ask` (scope modes'
 before bed round and leave open questions, the keystroke guard's) is not held to the check yet
 (Dan, 2026-11-21: "Record, then decide"). `recordedAsk` in `hooks/asked.ts`, kept at
@@ -15079,7 +15080,8 @@ that one file's path from the root of the repository, a field the offer has no p
 for, a field holding a line break or anything Dan could not see, and an offer whose picker would
 be taller than it may be (mod-kit's `askFault`). A picker of two versions is held to 15 question
 rows, so its first line stays in a 24 row window, and the refusal names each
-field whose line runs past one row. The picker of no bigger version keeps the allowance of 2026-12-02:
+field whose line runs past one row. The picker of no bigger version keeps the allowance of
+2026-12-02:
 the second row of the line saying why it is already at its ceiling is not counted against the 20
 every other picker is held to.
 Nothing of a refused offer is stored.
@@ -15090,15 +15092,17 @@ compared a fact at a time, laid out by mod-kit's shared layout (`hooks/mod-kit/q
 `hooks/asked.ts` takes its recommendation line, its answer labels and the blank line between its
 parts from there, and words its own lines): "Takes away"
 where either takes something away, "Deletes" where either lists a file it deletes, "Risk",
-"Recurring cost" and "You get", each the fact's label on a line of its own, then a line "As asked:
-..." and a line "Bigger: ...", or one line "Both: ..." where the two read the same, then the
+"Recurring cost" and "You get", each the fact's label on a line of its own, then a line
+"As asked: ..." and a line "Bigger: ...", or one line "Both: ..." where the two read the same,
+then the
 recommendation. Nothing is set in columns and no rule is drawn, so the picker reads the same in
 the terminal and in the phone app, which shows it in a proportional font about 30 letters wide
 (#4501; until then it was a table). Where the facts would take more than the 15 rows, each label
 is joined to its lines ("Risk, as asked: ..."), and then the blank lines between facts go. The
 "Deletes" fact gives each version's count of files and its first two by path ("5 files: a, b and
 3 more", or "no file"), so a longer list adds no path to the line, and a version that deletes
-files shows them before Dan can pick it; the page lists every one. Its answers are "As asked", "Bigger" and
+files shows them before Dan can pick it; the page lists every one. Its answers are "As asked",
+"Bigger" and
 "Explain in a page", the recommended one first. "Explain in a page" is no pick: the guard writes
 a page explaining the two versions from the stored offer to `pages/<offer id>.html` in its
 records folder, with a part "Files deleted" naming every file of each version where either
