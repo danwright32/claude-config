@@ -73,8 +73,12 @@ case "$*" in
   "pr view"*) echo "no pull requests found for branch" >&2; exit 1 ;;
   "pr list"*)
     # The open pull requests the nudge asks for: FAKE_GH_LIST is the answer, FAKE_GH_LIST_FAIL
-    # makes gh fail as a lapsed login does, FAKE_GH_LIST_SLEEP makes it slow.
-    [ -n "${FAKE_GH_LIST_SLEEP:-}" ] && /bin/sleep "$FAKE_GH_LIST_SLEEP"
+    # makes gh fail as a lapsed login does, FAKE_GH_LIST_HOLD makes it hang while that file is
+    # there, up to the hang ceiling.
+    if [ -n "${FAKE_GH_LIST_HOLD:-}" ]; then
+      t0=$SECONDS
+      while [ -e "$FAKE_GH_LIST_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
+    fi
     [ -n "${FAKE_GH_LIST_FAIL:-}" ] && { echo "HTTP 401: Bad credentials (https://api.github.com/graphql)" >&2; exit 1; }
     printf '%s\n' "${FAKE_GH_LIST:-[]}"; exit 0 ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 3 ;;
@@ -607,7 +611,7 @@ COLON_INSIDE
 # sentence, and asks it of each name and of a branch it does not name. A colon after a name that
 # is not the last is the one mark that stays inside, and on the label's line that list is unclear
 # for every branch.
-python3 - "$AGENTS" > "$WORKDIR/sweep.txt" 2>&1 <<'PY'
+python3 -B - "$AGENTS" > "$WORKDIR/sweep.txt" 2>&1 <<'PY'
 import importlib.util, itertools, sys
 spec = importlib.util.spec_from_file_location("review_agents", sys.argv[1])
 ra = importlib.util.module_from_spec(spec)
@@ -1489,11 +1493,11 @@ new_tx
 payload_of "$REPO" "$CREATE" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "R5 with lib/pr-review.sh missing the opening is refused" "2" "$rc"
 check "R5 naming the file" "lib/pr-review.sh is missing" "$(cat "$ERR")"
-cp "$DIR/lib/pr-review.sh" "$MISSING/lib/"; rm -f "$MISSING/lib/review-agents.py"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$MISSING/lib" pr-review.sh >/dev/null || bad "lib/install-hook-libs.py could not put lib/pr-review.sh back"; rm -f "$MISSING/lib/review-agents.py"
 payload_of "$REPO" "$CREATE" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "R5 with lib/review-agents.py missing the opening is refused" "2" "$rc"
 check "R5 naming the file" "lib/review-agents.py is missing" "$(cat "$ERR")"
-cp "$DIR/lib/review-agents.py" "$MISSING/lib/"; rm -f "$MISSING/lib/pr-opening.sh"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$MISSING/lib" review-agents.py >/dev/null || bad "lib/install-hook-libs.py could not put lib/review-agents.py back"; rm -f "$MISSING/lib/pr-opening.sh"
 payload_of "$REPO" "$CREATE" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "R5 with lib/pr-opening.sh missing the opening is refused" "2" "$rc"
 check "R5 naming the file" "lib/pr-opening.sh is missing" "$(cat "$ERR")"
@@ -1574,7 +1578,7 @@ case "/$WORKDIR/" in
   *[!A-Za-z0-9_]gh[!A-Za-z0-9_]*)
     # This run's own scratch folder has a folder named gh in its path, which no payload of a real
     # session holds, so the early leave cannot be measured from it.
-    echo "UNMEASURED: F1 the early leave, because this run's scratch folder $WORKDIR holds gh as a word of its own" ;;
+    echo "SUITE-PART-UNMEASURED F1 the early leave: unmeasured because this run's scratch folder $WORKDIR holds gh as a word of its own" ;;
   *)
     for c in "echo hello" "ls -la" "git push origin feat/sync" "$HOME_SHAPE/claude-config-sync/claude-sync pull"; do
       rm -f "$WORKDIR/loaded"
@@ -1949,19 +1953,25 @@ if [ -f "$NUDGE" ]; then
   check_eq "R24 gh failing: says nothing, so nothing false" "" "$out$err"
   FAKE_GH_LIST='not json' nudge "$REPO" "$BRIEF"
   check_eq "R24 gh answering what is not JSON: says nothing" "" "$out$err"
+  # gh hangs until the hold file goes, which nothing here removes before the nudge returns, so
+  # only the nudge's own bound can end the wait before the hang ceiling.
+  : > "$WORKDIR/gh-hold"
   t0=$SECONDS
-  FAKE_GH_LIST="$OPEN_PR" FAKE_GH_LIST_SLEEP=6 REVIEW_AFTER_PR_GH_SECONDS=1 nudge "$REPO" "$BRIEF"
+  FAKE_GH_LIST="$OPEN_PR" FAKE_GH_LIST_HOLD="$WORKDIR/gh-hold" REVIEW_AFTER_PR_GH_SECONDS=1 nudge "$REPO" "$BRIEF"
   took=$((SECONDS - t0))
+  rm -f "$WORKDIR/gh-hold"
   check_eq "R24 gh hanging: exit 0" "0" "$rc"
   check_eq "R24 gh hanging: says nothing" "" "$out$err"
-  [ "$took" -lt 6 ] && ok || bad "R24 gh hanging: the nudge waited ${took}s, past its own bound of 1s"
+  [ "$took" -lt "$HANG_S" ] && ok || bad "R24 gh hanging: the nudge waited ${took}s, to the hang ceiling, past its own bound of 1s"
   FAKE_GH_LIST="$OPEN_PR" nudge "$WORKDIR" "$BRIEF"
   check_eq "R24 a folder that is no checkout: says nothing" "" "$out$err"
   check_eq "R24 a folder that is no checkout: GitHub is not asked" "" "$gh_asked"
 else
   bad "R24 review-after-pr-nudge.sh is not beside this suite"
 fi
-SETTINGS_FILE="$DIR/../settings.hooks.json"
+SETTINGS_FILE=""
+. "$DIR/lib/settings-file.sh" 2>/dev/null && SETTINGS_FILE="$(hook_settings_file "$DIR/..")"
+[ -n "$SETTINGS_FILE" ] || bad "R24 no settings file was found beside this suite through lib/settings-file.sh, so the nudge's registration was not read"
 nudge_reg="$(python3 -c 'import json,sys
 d=json.load(open(sys.argv[1]))
 for g in d["hooks"].get("PreToolUse",[]):

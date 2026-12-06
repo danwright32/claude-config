@@ -239,6 +239,7 @@ cat > "$PRBIN/gh" <<'EOS'
 # 11 merged an hour after it opened, a commit dated after the opening; 12 merged after 20 minutes,
 # every commit dated before; 13 still open; 14 GitHub will not answer for; 15 opened before the
 # window; 17, from a subagent's record, merged after 30 minutes with no later commit.
+# Invented answers, not measured.
 printf '%s\n' "$*" >> "$PR_GH_LOG"
 case "$*" in
   "pr view 11 --repo acme/widget"*) echo '{"state":"MERGED","createdAt":"2026-12-08T15:00:00Z","mergedAt":"2026-12-08T16:00:00Z","commits":[{"committedDate":"2026-12-08T14:50:00Z"},{"committedDate":"2026-12-08T15:30:00Z"}]}' ;;
@@ -294,7 +295,7 @@ EMPTY="$WORK/hooks-empty"; mkdir -p "$EMPTY/lib"
 out="$(python3 -I "$TOOL" --hooks "$EMPTY" --records "$REC" 2>&1)"; rc=$?
 check_eq "without the guard's reader it exits 2" "2" "$rc"
 check "naming the file" "lib/review-agents.py is missing" "$out"
-cp "$HOOKS/lib/review-agents.py" "$EMPTY/lib/"
+python3 "$HOOKS/lib/install-hook-libs.py" "$HOOKS/lib" "$EMPTY/lib" review-agents.py >/dev/null || bad "lib/install-hook-libs.py could not install lib/review-agents.py"
 out="$(python3 -I "$TOOL" --hooks "$EMPTY" --records "$REC" 2>&1)"; rc=$?
 check_eq "without the guard's parser it exits 2" "2" "$rc"
 check "saying the parser could not be loaded" "the guard's parser could not be loaded" "$out"

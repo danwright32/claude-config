@@ -4749,7 +4749,8 @@ that the review should have come before the pull request opened, since a fix pus
 finds starts every check again. It covers the openings the gate never saw: a pull request opened
 by hand, from another session, or before the gate was installed. The repository is the one the
 session's folder is a checkout of, found by `po_checkout_slug` in `lib/pr-opening.sh`, the gate's
-own lookup, and the open pull requests come from `gh pr list --state open`, bounded at 8 seconds.
+own lookup, and the open pull requests come from `gh pr list --state open`, bounded at 8 seconds
+(that bound and the 15 second hook limit are set in the code, not measured).
 It says nothing wherever it cannot tell: no such line, a folder that is no checkout of a GitHub
 repository, gh failing, slow or answering in another shape, a merged or closed pull request, or an
 open one from a fork's branch of the same name. Silence never claims the branch has no pull
@@ -4764,7 +4765,7 @@ opened, with its n, and the median minutes from opened to merged, with its n. Ea
 state, times and commit dates come from `gh pr view`, read only. A push after opening is a commit
 whose commit date is after the opening; a second share leaves out merges that bring the base branch
 in, which come from the base moving. A commit made before the opening and pushed after it is not
-seen. The issue's own baseline (26%, 41 minutes) came from a count over session records whose
+seen. The issue's own baseline (26%, 41 minutes, measured over 2026-11-26 to 2026-12-03) came from a count over session records whose
 script was not kept, so the figures are compared against the same tool run over the week before
 the change, not against those numbers.
 
