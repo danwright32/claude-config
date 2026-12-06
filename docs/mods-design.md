@@ -10349,7 +10349,10 @@ on 2026-12-04 as the table #4364 made, each fact a padded row with a rule betwee
 and the page and its fixture were redrawn to match on Dan's answer: he chose "Redraw it
 (Recommended)" on 2026-12-06, which #4545 records. No design round was run. Each decision that
 changed (D7, D12 to D15, D19 and D20) keeps what it said before in its reason, and the rest are
-as they were. The mod's copy of the fixture, `tests/bigger-is-better-results.fixture.ts`, is the
+as they were. Its idiom on rows now says what he typed, the reply and the recommendation take
+one row each, as he decided on 2026-12-05, where it gave the plan's older limits: he chose
+"Change it to one row (Recommended)" on 2026-12-06, and the idiom keeps what it said before.
+The mod's copy of the fixture, `tests/bigger-is-better-results.fixture.ts`, is the
 design's byte for byte (`tests/test-mods-fixtures.sh`); `tests/question-layout.test.ts` and
 `tests/asked.test.ts` draw each sample from its parts and compare it to the character; and
 `tests/test-mod-question-layout.sh` holds the page to its seal, to his answer and its day, to

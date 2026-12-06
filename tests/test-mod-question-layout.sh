@@ -300,6 +300,8 @@ if carried != json.load(open(sys.argv[2], encoding="utf-8")):
     sys.exit("the fixture the page's frames carry is not docs/design's")
 PY
 drawn="$(python3 -I "$TMP/carried-fixture.py" "$RESULTS" "$RESULTS_FIXTURE" 2>&1)" && check "the fixture $name's frames carry is docs/design's, value for value" ok || check "the fixture $name's frames carry is docs/design's, value for value" "$drawn"
+has "$RESULTS" 'What he typed, the reply and the recommendation take one row each' && check "$name says what he typed, the reply and the recommendation take one row each" ok || check "$name says what he typed, the reply and the recommendation take one row each" "its idioms do not say so"
+has "$RESULTS" 'Change it to one row (Recommended)' && check "and quotes the answer of Dan's that let that sentence change" ok || check "and quotes the answer of Dan's that let that sentence change" "it does not name his answer"
 has "$RESULTS" 'is not the one this frame draws' && check "and its builder draws no frame whose question is not the fixture's" ok || check "and its builder draws no frame whose question is not the fixture's" "the builder's refusal is not in the page"
 
 echo "passed: $pass, failed: $fail"
