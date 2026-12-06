@@ -10835,8 +10835,13 @@ session's last run (`STALE_WT_RERUN_MINUTES`), `hooks/stale-worktree-nudge.sh` s
 `hooks/check-stale-worktrees.sh --remove` in the background. The sweep judges every worktree
 `git worktree list` names, wherever its folder is (a sibling folder, a scratchpad, a name a session
 chose), and never the main checkout (#2309). It removes one only when its work is kept somewhere
-else, nothing in it is uncommitted, nothing changed in the last six hours, and no running process is
-working in it. Its work counts as kept elsewhere when its PR merged holding every commit, or when
+else, nothing in it is uncommitted, nothing changed in the last six hours, no running process is
+working in it, and no open Claude Code session has it, or a folder inside it, as its working folder
+(#4516). That last rule is asked by the removal at a merge too. A session that runs `cd` into a
+worktree keeps that folder between Bash calls while no process stands in it, and its registry record
+names only where it started, so where each open session is now is read from its transcript
+(`hooks/lib/session_registry.py places`); a reading that fails keeps the worktree and says why.
+Its work counts as kept elsewhere when its PR merged holding every commit, or when
 every commit on its branch is also on another branch, local or remote (which covers work shipped in
 a combined batch branch, or pushed with no PR), or, for a worktree on no branch, when its HEAD is on
 the default branch. The sweep also keeps a worktree whose branch has an open pull request, and,

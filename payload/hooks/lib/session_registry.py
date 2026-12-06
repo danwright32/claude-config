@@ -29,7 +29,20 @@ As a command:
                       short name no record in the registry hashes to is gone when a record in the
                       archive beside it (sessions-archive) does, and unknown when none does. The
                       reasons never name a session id.
+
+  places NOW_MS       prints the working folders of every open session, one line each, as the
+                      session id, a tab and an absolute path: the folder its record says it started
+                      in, and the folder its transcript says it is in now, each also by its real
+                      path where that differs. The record's folder alone is not enough: a session
+                      that runs `cd` into a worktree carries that folder from one Bash call to the
+                      next, and neither its record nor any process's working directory shows it
+                      (claude-config#4516). Exits 1 with why on stderr, printing nothing, when the
+                      registry, a record that may be live, or a transcript cannot be read, so a
+                      caller removing folders keeps every one rather than read that as "nowhere".
+                      The transcripts folder is CLAUDE_PROJECTS_DIR when set, else
+                      ~/.claude/projects.
 """
+import glob
 import hashlib
 import json
 import os
@@ -172,7 +185,106 @@ def claims(registry, self_id, shorts):
     return out
 
 
+def projects_path():
+    return os.environ.get("CLAUDE_PROJECTS_DIR") or os.path.expanduser("~/.claude/projects")
+
+
+TAIL_STEP = 256 * 1024
+
+
+def usable(place):
+    """A place that can be matched against a folder and printed on one line."""
+    return isinstance(place, str) and place.startswith("/") and "\n" not in place and "\t" not in place
+
+
+def last_cwd(path):
+    """The working folder of the last main thread entry of a transcript that records one, or None.
+
+    Read backwards from the end, so a transcript of tens of megabytes costs its last few entries.
+    Raises OSError when the file cannot be read."""
+    with open(path, "rb") as fh:
+        fh.seek(0, 2)
+        pos = fh.tell()
+        head = b""
+        while pos > 0:
+            step = min(TAIL_STEP, pos)
+            pos -= step
+            fh.seek(pos)
+            lines = (fh.read(step) + head).split(b"\n")
+            # The first piece may be the tail of a line that starts further back.
+            head = lines.pop(0) if pos > 0 else b""
+            for line in reversed(lines):
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and r.get("isSidechain") is not True and isinstance(r.get("cwd"), str):
+                    return r["cwd"]
+    return None
+
+
+def transcript_of(record, projects):
+    """The session's transcript: the path its record names, else where Claude Code keeps it, or None."""
+    named = record.get("transcriptPath")
+    if usable(named) and os.path.isfile(named):
+        return named
+    sid = record["sessionId"]
+    own = os.path.join(projects, re.sub(r"[^A-Za-z0-9]", "-", record["cwd"]), sid + ".jsonl")
+    if os.path.isfile(own):
+        return own
+    found = sorted(glob.glob(os.path.join(glob.escape(projects), "*", glob.escape(sid) + ".jsonl")))
+    return found[-1] if found else None
+
+
+def places(registry, projects):
+    """[(session id, folder)] for every open session, and why when they cannot all be told."""
+    if registry.missing:
+        return [], registry.missing
+    if not os.path.isdir(projects):
+        return [], "the transcripts folder %s could not be read, so where a session has moved to cannot be told" % projects
+    records, damaged = registry.open_records(None)
+    if damaged:
+        return [], "%s in the session registry changed in the last five minutes and cannot be read, so a live session may be missing" % ", ".join(damaged)
+    out = []
+    for r in records:
+        sid, cwd = r.get("sessionId"), r.get("cwd")
+        if not (isinstance(sid, str) and SESSION_ID.match(sid)):
+            return [], "an open session's registry record names no session id this reader accepts"
+        if not usable(cwd):
+            return [], "session %s's registry record holds no folder this reader can use" % sid
+        found = [cwd]
+        # No transcript anywhere is a session that has sent nothing yet, and so has run no command
+        # that could have moved it from where it started.
+        t = transcript_of(r, projects)
+        if t:
+            try:
+                now = last_cwd(t)
+            except OSError as e:
+                return [], "session %s's transcript %s could not be read (%s)" % (sid, t, e.strerror or e)
+            if now is not None:
+                if not usable(now):
+                    return [], "session %s's transcript records a working folder this reader cannot use" % sid
+                found.append(now)
+        for p in found:
+            for q in dict.fromkeys([p, os.path.realpath(p)]):
+                out.append((sid, q))
+    return out, ""
+
+
 def main(argv):
+    if len(argv) == 3 and argv[1] == "places":
+        try:
+            now = int(argv[2])
+        except ValueError:
+            print("session_registry.py: NOW_MS must be a whole number of milliseconds, got %r" % argv[2], file=sys.stderr)
+            return 2
+        out, why = places(Registry(default_path(), now), projects_path())
+        if why:
+            print(why, file=sys.stderr)
+            return 1
+        for sid, p in dict.fromkeys(out):
+            print("%s\t%s" % (sid, p))
+        return 0
     if len(argv) == 4 and argv[1] == "claims":
         try:
             now = int(argv[2])
@@ -196,7 +308,7 @@ def main(argv):
         for s in out:
             print(s)
         return 0
-    print("usage: session_registry.py ended|claims NOW_MS SELF  (session ids, or claim short names, on standard input)", file=sys.stderr)
+    print("usage: session_registry.py ended|claims NOW_MS SELF  (session ids, or claim short names, on standard input), or places NOW_MS", file=sys.stderr)
     return 2
 
 
