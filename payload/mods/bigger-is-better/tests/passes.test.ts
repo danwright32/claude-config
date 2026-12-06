@@ -809,6 +809,21 @@ test('when the mark a failed claim put on a job of another offer cannot be taken
   expect(passesKept(w).map(p => p.offer)).toEqual(['o1'])
 })
 
+test('an exemption refused for a claim that landed while it was being written leaves no mark of its own on the job of the ended claim it had read', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  const [key, claim] = Object.entries(w.store).find(([k]) => k.startsWith('pass:')) as [string, object]
+  w.store[key] = { ...claim, ended: { at: '2026-12-02T16:00:00.000Z', why: 'merged', pr: 5 } }
+  await w.clock.advance(2 * 60 * 60 * 1000)
+  w.tctl.race = { key, value: claim }
+  expect((await tool($, EXEMPT, SMALL)).deny).toContain("already being built under Dan's pick (offer o1)")
+  expect(w.store[key]).toEqual(claim)
+  const job = (jobsKept(w)[0]?.jobs as Record<string, unknown>[])[0]
+  expect(job).toMatchObject({ subject: BRANCH_SUBJECT })
+  expect(job?.over).toBeUndefined()
+})
+
 test('a cover that fails part way takes the mark of being written over off the job of an issue whose earlier pass it put back', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1')

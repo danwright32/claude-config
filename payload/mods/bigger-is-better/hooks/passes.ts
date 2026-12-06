@@ -661,9 +661,10 @@ export async function overTakenBack($: EngineInterface, offer: string, subject: 
 // Every pass is written here, so the jobs claimed under each offer are kept here too, each before
 // the write that needs it: a claim's own job before its pass, and the job of a claim under another
 // offer, marked written over, before a pass is written over it, whichever code wrote that claim. A
-// pass that is not kept has both undone: the claim's job is taken back, so no job stands for a claim
-// that failed, and the mark is taken off the other offer's job. `job` is what the claim's subject
-// had under its offer before, for a caller that undoes the pass.
+// pass that is not kept, for a failure or for a pass standing in its way, has both undone: the
+// claim's job is taken back, so no job stands for a claim that failed, and the mark is taken off the
+// other offer's job. `job` is what the claim's subject had under its offer before, for a caller
+// that undoes the pass.
 export async function keepPass(
   $: EngineInterface,
   key: string,
@@ -672,7 +673,8 @@ export async function keepPass(
 ): Promise<{ kept: Pass; version: number; replaced?: Pass; before?: Pass; job?: { was?: ClaimedJob } } | { standing: Pass }> {
   // Each is set as its write is about to be sent, so a write the store keeps and cannot read back is still undone.
   const put: { job?: { claim: ClaimedPass; was?: ClaimedJob }; marks: { offer: string; subject: string; at: string }[] } = { marks: [] }
-  const unput = async (err: unknown): Promise<never> => {
+  // Undoes both, and answers what it could not undo. Taking back what is not there writes nothing.
+  const unput = async (): Promise<string[]> => {
     const left: string[] = []
     const job = put.job
     if (job !== undefined)
@@ -687,14 +689,18 @@ export async function keepPass(
       } catch (undo) {
         left.push(`the job kept under offer ${m.offer} is still marked written over (${errorText(undo, MOD)})`)
       }
-    throw left.length ? new Error(`${errorText(err, MOD)}, and ${left.join(', and ')}`) : err
+    return left
   }
+  let standing: Pass | undefined
   try {
     for (let i = 0; i < TRIES; i++) {
       const held = await heldAt($, key, next(undefined).subject)
       const was = live(held.pass) ? held.pass : undefined
       const pass = next(was)
-      if (pass.from === 'tool' && was?.from === 'dan') return { standing: was }
+      if (pass.from === 'tool' && was?.from === 'dan') {
+        standing = was
+        break
+      }
       sending?.(held)
       const claim = claimOf(pass)
       if (claim !== undefined && put.job === undefined)
@@ -721,10 +727,15 @@ export async function keepPass(
         ...(job !== undefined ? { job: job.was !== undefined ? { was: job.was } : {} } : {}),
       }
     }
-    throw new Error('the pass was changed by another write each time it was tried')
+    if (standing === undefined) throw new Error('the pass was changed by another write each time it was tried')
   } catch (err) {
-    return unput(err)
+    const left = await unput()
+    throw left.length ? new Error(`${errorText(err, MOD)}, and ${left.join(', and ')}`) : err
   }
+  // A pass that landed between two tries stands in the way: what an earlier try put is undone as for a failure.
+  const left = await unput()
+  if (left.length) throw new Error(`a pass from Dan's answer stands in its place, and ${left.join(', and ')}`)
+  return { standing }
 }
 
 // One write of a cover, listed before it is sent: the key, the issue's subject, and what the key

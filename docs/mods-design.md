@@ -8927,7 +8927,14 @@ measured and set by #4186.
   lasting pass whose merge the
   mod never saw, with the offer it names, 1.5 to 2.9 KB together: the room left holds about 860
   to 2,190 of them, which at 5 a day is 6 to 14 months (5 a day is a guess; no rate is
-  measured). Once the store holds more than 3 MiB the sweep says so to Dan in a line.
+  measured). Those sizes were measured before the guard kept the jobs claimed under each offer
+  (#4500). Each claim now also stores a job: about 195 bytes with a short path, about 315 with
+  a real one and about 385 once it is marked written over, with 40 bytes more for each offer's
+  record. These four are worked out from the stored shape and were not measured in a run. With
+  one claim an offer they put the level at about 1.1 to 2.1 MB, and a lasting pass left behind
+  at 1.8 to 3.3 KB with its offer and its job, so the room left holds about 630 to 1,720 of
+  them, which at 5 a day is 4 to 11 months. Once the store holds more than 3 MiB the sweep says
+  so to Dan in a line.
   The keep time is Dan's decision. Asked by picker on 2026-12-02 "How long should the bigger is
   better guard keep a stored offer or pass in its working store after its last use?", he chose
   "1.1 14 days (Recommended)", which is the value `KEEP_DAYS` holds.
@@ -9553,8 +9560,10 @@ pick of the bigger version"), which a merge could then wait on with nothing able
   says the guard holds no merge for Dan's answer. It says the same of a job found only through
   its earlier result, which no pass and no record names: its branch holds no pass, or it is no
   longer built under the offer.
-- **Not covered.** A claim under a pick of the version asked for is kept in the record and read
-  by nothing but the refusal. The test world counts its store faults over one kind of record
+- **Not covered.** A claim under a pick of the version asked for is kept in the record too. The
+  result tool and the merge hold read only the bigger picks in it; the refusal, the dispatch
+  tool's check and the clearing out read every job. The test world counts its store faults over
+  one kind of record
   where a test names it (`faultsOn`), so the cover tests still fail the pass write they were
   written to fail.
 
