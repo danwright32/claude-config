@@ -1,9 +1,10 @@
+import { update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { cutOwn } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld, type Held } from './mod-kit/held.ts'
-import type { HandoffShown } from '../types/index.d.ts'
-import { ageOf, bandLines, changesOf, keyOf, namesIn, readingOf, slashOf } from './handoff.ts'
+import type { HandoffOffered } from '../types/index.d.ts'
+import { ageOf, BAND_MAX, bandOf, changesOf, keyOf, MOD, namesIn, onBand, readingOf, slashOf } from './handoff.ts'
 import type { Name, Reading } from './handoff.ts'
 
 // The handoff (#613), settled with Dan on 2026-10-03 and in the design rounds of 2026-10-04
@@ -16,23 +17,63 @@ import type { Name, Reading } from './handoff.ts'
 //   the save names when that session is in none, and never read from the prompt's words (#4319).
 //   Each saving session is a line of work with a file of its own, so a save replaces only that
 //   session's earlier handoff, never another line's (#4330).
-// - Only a new start of an interactive session offers one: a compaction, a resume or a reload of
-//   the mod does not (#4330). The band shows "Handoff saved 3h ago: <title>" with Use
-//   and Dismiss, and each issue, PR or milestone it names that closed, merged or changed since gets
-//   a grey line of its own, re-read from GitHub first so a handoff never reads as current when it
-//   is not (L61).
+// - Only a new start of an interactive session offers any: a compaction, a resume or a reload of
+//   the mod does not (#4330). The band lists every handoff saved then, newest first, each as
+//   "Handoff saved 3h ago: <title>" with Use, Hide and Dismiss; it draws three at once and counts
+//   the rest in one line, and one saved after the start is never added (#4441). Each issue, PR or
+//   milestone a handoff names that closed, merged or changed since gets a grey line of its own,
+//   re-read from GitHub before it is drawn so a handoff never reads as current when it is not (L61).
 // - Use sends it as Dan's prompt, or runs the slash command it starts with (#4319); Use or Dismiss
 //   archives it, never deletes it, and the archive is claimed with one atomic move, so two sessions
-//   cannot both pick it up.
+//   cannot both pick it up. Hide takes it off this session's band and touches nothing saved (#4441).
+// - /handoff list names every saved handoff and where it stands in this session, and
+//   /handoff unhide puts a hidden one back on the band (#4441).
 //
 // Kept per Mac (never synced) in ~/.claude/state/handoff/github/<owner>/<name>/: line-<session>.json
 // for each line of work, and every handoff it replaced, used or dismissed under archive/. A handoff
 // saved before #4330 sits in ~/.claude/state/handoff/<folder>/current.json, keyed on the saving
 // session's folder, and is still read and offered there.
 
-const MOD = 'handoff'
+const offeredRef = { plugin: 'handoff', key: 'offered' } as const
 const shownRef = { plugin: 'handoff', key: 'shown' } as const
 const armedRef = { plugin: 'handoff', key: 'armed' } as const
+
+// What a session hid (#4441) is kept in $.store, which outlives the process, under the session's id:
+// a resume or a compaction keeps the id, so the handoff stays hidden there, while every other
+// session, a fork and /clear among them, has an id of its own and is offered it. One key for each
+// session and handoff, so two presses never write over one another. `n` is the handoff's number on
+// that session's band, which /handoff unhide names. A record is forgotten, with the session starts,
+// once its handoff is no longer saved.
+const HIDDEN = 'hidden:'
+type Hidden = { n: number; file: string; savedAt: number; title: string; at: number }
+const isHidden = (v: unknown): v is Hidden => {
+  const o = v as Record<string, unknown> | null
+  return !!o && typeof o === 'object' && typeof o.n === 'number' && typeof o.file === 'string' && typeof o.savedAt === 'number' && typeof o.title === 'string'
+}
+const hiddenKey = (session: string, file: string) => `${HIDDEN}${session}:${keyOf(file)}`
+const hiddenIn = async ($: EngineInterface): Promise<Hidden[]> => {
+  const prefix = `${HIDDEN}${await $.session.id()}:`
+  const found: Hidden[] = []
+  for (const k of await $.store.keys()) {
+    if (!k.startsWith(prefix)) continue
+    const v = await $.store.get(k)
+    if (isHidden(v)) found.push(v)
+  }
+  return found.sort((a, b) => a.n - b.n)
+}
+// A handoff is the file it is saved in and when: a later save by the same line is another handoff.
+type Saving = { file: string; savedAt: number }
+const isSame = (a: Saving, b: Saving) => a.file === b.file && a.savedAt === b.savedAt
+// Whether that handoff is still the one saved in its file. A file that cannot be read now is taken
+// as still saved, so nothing kept about it is dropped on a passing fault.
+const isSaved = async ($: EngineInterface, h: Saving): Promise<boolean> => {
+  if (!(await $.fs.exists(h.file))) return false
+  try {
+    return (JSON.parse(await $.fs.read(h.file)) as { savedAt?: unknown } | null)?.savedAt === h.savedAt
+  } catch {
+    return true
+  }
+}
 
 // Only a new start offers a handoff (#4330), and a new start is a session id this Mac has not
 // started before: a compaction, a resume and a reload of the mod keep the id, while /clear and a fork
@@ -40,7 +81,8 @@ const armedRef = { plugin: 'handoff', key: 'armed' } as const
 // process is still known, for STARTED_KEEP_MS: a resume older than that offers again. The id is kept
 // before the offer runs, so an offer that fails is said in the transcript and never tried again in
 // this session; the handoff stays saved for the next new start. Ids past it are
-// swept at most once a day, in the background.
+// swept at most once a day, in the background, and with them what a session hid of a handoff that
+// is no longer saved.
 const DAY_MS = 24 * 60 * 60_000
 const STARTED_KEEP_MS = 14 * DAY_MS
 const STARTED = 'started:'
@@ -59,6 +101,11 @@ const isNewStart = async ($: EngineInterface): Promise<boolean> => {
 const sweepStarted = async ($: EngineInterface, now: number) => {
   await $.store.set(SWEPT, now)
   for (const k of await $.store.keys()) {
+    if (k.startsWith(HIDDEN)) {
+      const h = await $.store.get(k)
+      if (!isHidden(h) || !(await isSaved($, h))) await $.store.delete(k)
+      continue
+    }
     if (!k.startsWith(STARTED)) continue
     const at = await $.store.get(k)
     if (typeof at !== 'number' || now - at > STARTED_KEEP_MS) await $.store.delete(k)
@@ -180,24 +227,24 @@ const restore = async ($: EngineInterface, from: string, current: string): Promi
   return mv.exitCode === 0 && !(await $.fs.exists(from))
 }
 
-const clearBand = async ($: EngineInterface) => {
-  await $.state.set(shownRef, null)
-  await $.modkit.clearBandRow({ mod: MOD, id: 'handoff' })
-}
-
-// One slot's handoff, or nothing when its file is not there; one that cannot be read is said in
-// one dim line and never taken for none.
-const readSlot = async ($: EngineInterface, slot: Slot, w: Where): Promise<Saved | undefined> => {
-  if (!(await $.fs.exists(slot.file))) return undefined
+// What one slot holds: its handoff, nothing (its file is not there), or a file that is there and
+// cannot be read or trusted, with why. The last is never taken for nothing.
+type InSlot = { rec: Saved } | { absent: true } | { unreadable: string }
+const look = async ($: EngineInterface, slot: Slot, w: Where): Promise<InSlot> => {
+  if (!(await $.fs.exists(slot.file))) return { absent: true }
   const read = await $.fs.read(slot.file).then(
     t => parse(t, slot, w),
     err => `unreadable (${message(err)})`,
   )
-  if (typeof read === 'string') {
-    $.ui.log(`The saved handoff could not be read (${slot.file}): ${read}.`)
-    return undefined
-  }
-  return read
+  return typeof read === 'string' ? { unreadable: read } : { rec: read }
+}
+
+// One slot's handoff for a list of what is saved, or nothing when its file is not there; one that
+// cannot be read is said in one dim line and left out of the list.
+const readSlot = async ($: EngineInterface, slot: Slot, w: Where): Promise<Saved | undefined> => {
+  const held = await look($, slot, w)
+  if ('unreadable' in held) $.ui.log(`The saved handoff could not be read (${slot.file}): ${held.unreadable}.`)
+  return 'rec' in held ? held.rec : undefined
 }
 
 // Every handoff saved for where this session stands: the one per folder file of before #4330, and
@@ -220,40 +267,130 @@ const savedFor = async ($: EngineInterface, w: Where): Promise<{ slot: Slot; rec
   return found
 }
 
-// The band for one handoff, with what changed since, once GitHub has answered.
-const show = async ($: EngineInterface, w: Where, slot: Slot, rec: Saved) => {
-  const now = await readAll($, githubOf(rec, w), namesIn(`${rec.title}\n${rec.prompt}`))
-  const lines = bandLines({ age: ageOf((await $.clock.now()) - rec.savedAt), title: rec.title, changes: changesOf(rec.baseline, now) })
-  await $.modkit.bandRow({ mod: MOD, id: 'handoff', slot: 'handoff', lines } as never)
-  await $.state.set(shownRef, { key: keyOf(w.root), savedAt: rec.savedAt, file: slot.file } satisfies HandoffShown)
+// The handoffs still on offer in this session, newest first. A band drawn before #4441 left the
+// one handoff it showed under `shown`, and its Use and Dismiss carry no number: it is taken up as
+// number 1 (one drawn before #4330 named no file, having shown the one per folder handoff).
+const offeredIn = async ($: EngineInterface): Promise<HandoffOffered[]> => {
+  const offered = (await $.state.get(offeredRef)).value
+  if (offered) return [...offered].sort((a, b) => a.n - b.n)
+  const shown = (await $.state.get(shownRef)).value
+  if (!shown) return []
+  const list: HandoffOffered[] = [{ n: 1, file: shown.file ?? legacySlot(await where($)).file, savedAt: shown.savedAt }]
+  await $.state.set(offeredRef, list)
+  await $.state.set(shownRef, null)
+  return list
 }
 
-// The band at a new session start: the newest handoff saved for where the session stands. The band
-// draws one handoff, so an older line's waits for a later start once the newest is used or
-// dismissed; listing each with its own buttons waits on a design round (#4441).
+// Every change to that list goes through here, applied to the list as it stands when it is written,
+// so two presses close together both land.
+const change = async ($: EngineInterface, fn: (list: HandoffOffered[]) => HandoffOffered[]) => {
+  await offeredIn($)
+  await update($, offeredRef, list => fn(list ?? []))
+}
+const drop = ($: EngineInterface, n: number) => change($, list => list.filter(o => o.n !== n))
+
+// What the band draws now: the handoffs on offer that this session has not hidden, three at most,
+// and how many more it counts.
+const drawnIn = async ($: EngineInterface): Promise<{ shown: HandoffOffered[]; more: number }> => {
+  const hidden = await hiddenIn($)
+  return onBand((await offeredIn($)).filter(o => !hidden.some(h => isSame(h, o))))
+}
+
+// Reads a handoff the band is about to draw for the first time: its title, and what changed since
+// it was saved, asked of GitHub only now, so one waiting behind the three costs nothing until it is
+// drawn. One no longer saved leaves the offer; one its line has saved again since takes its place,
+// as it does when a button finds it replaced. One whose file is there and cannot be read is not
+// gone: it keeps its place, marked with why, and is read again at the next draw.
+const fill = async ($: EngineInterface, w: Where, o: HandoffOffered) => {
+  const held = await look($, slotOf(o.file), w)
+  if ('absent' in held) return drop($, o.n)
+  if ('unreadable' in held) return change($, list => list.map(x => (x.n === o.n && x.file === o.file ? unreadOf(x, held.unreadable) : x)))
+  const rec = held.rec
+  const changes = changesOf(rec.baseline, await readAll($, githubOf(rec, w), namesIn(`${rec.title}\n${rec.prompt}`)))
+  await change($, list => list.map(x => (x.n === o.n && x.file === o.file ? { n: x.n, file: x.file, savedAt: rec.savedAt, title: rec.title, changes } : x)))
+}
+// An offered handoff as one whose file could not be read: what was known of it, and why.
+const unreadOf = (o: HandoffOffered, why: string): HandoffOffered => ({ n: o.n, file: o.file, savedAt: o.savedAt, ...(o.title === undefined ? {} : { title: o.title }), unread: why })
+
+const drawNow = async ($: EngineInterface) => {
+  const w = await where($)
+  // Each handoff with nothing read yet is read once in this draw: one that still cannot be read is
+  // drawn saying so, with its buttons, rather than read for ever or left off.
+  const tried = new Set<number>()
+  for (;;) {
+    const { shown, more } = await drawnIn($)
+    const unread = shown.find(o => o.changes === undefined && !tried.has(o.n))
+    if (unread) {
+      tried.add(unread.n)
+      await fill($, w, unread)
+      continue
+    }
+    const now = await $.clock.now()
+    const lines = bandOf(
+      shown.map(o => ({ n: o.n, age: ageOf(now - o.savedAt), title: o.title ?? 'its title could not be read', changes: o.changes ?? [`could not be read: ${o.unread ?? 'its file was not read'}`] })),
+      more,
+    )
+    if (lines.length) await $.modkit.bandRow({ mod: MOD, id: 'handoff', slot: 'handoff', lines } as never)
+    else await $.modkit.clearBandRow({ mod: MOD, id: 'handoff' })
+    return
+  }
+}
+
+// The band, drawn again from what is on offer. One draw runs at a time, each reading the offer as
+// it stands when its turn comes, so a slow one (GitHub answering) never publishes what it read
+// earlier over a later one.
+let drawing: Promise<void> = Promise.resolve()
+const draw = ($: EngineInterface): Promise<void> => {
+  const mine = drawing.then(() => drawNow($))
+  drawing = mine.catch(() => undefined)
+  return mine
+}
+
+// The band at a new session start: every handoff saved for where the session stands, numbered
+// newest first. The list is fixed here, so one saved later is never added to this session's band.
 const offer = async ($: EngineInterface) => {
   const w = await where($)
-  const newest = (await savedFor($, w)).sort((a, b) => b.rec.savedAt - a.rec.savedAt)[0]
-  if (newest) await show($, w, newest.slot, newest.rec)
+  const saved = (await savedFor($, w)).sort((a, b) => b.rec.savedAt - a.rec.savedAt)
+  if (!saved.length) return
+  const offered: HandoffOffered[] = saved.map((s, i) => ({ n: i + 1, file: s.slot.file, savedAt: s.rec.savedAt, title: s.rec.title }))
+  // This session hid some before only when its start has since been forgotten: each takes the
+  // number its handoff has now, and one whose handoff is no longer saved is forgotten. One whose
+  // file could not be read just now is not in the list and stays hidden: it is not known to be gone.
+  const session = await $.session.id()
+  for (const h of await hiddenIn($)) {
+    const now = offered.find(o => isSame(o, h))
+    if (now && now.n !== h.n) await $.store.set(hiddenKey(session, h.file), { ...h, n: now.n } satisfies Hidden)
+    else if (!now && !(await isSaved($, h))) await $.store.delete(hiddenKey(session, h.file))
+  }
+  await $.state.set(offeredRef, offered)
+  await $.state.set(shownRef, null)
+  await draw($)
 }
 
 // An error as words: a call to another mod's noun that failed for a member its loaded copy lacks is
 // said as the two mods out of step, never as the raw TypeError (#1299, mod-kit's hooks/skew.ts).
 const message = (err: unknown) => errorText(err, MOD)
 
-// Use and Dismiss each claim the handoff on the band by moving it into the archive. A claim that
-// finds nothing (another session took it) or a different handoff (its line saved again since)
-// acts on nothing and says so; the replacement is put back and shown instead.
-const claim = async ($: EngineInterface, reason: 'used' | 'dismissed'): Promise<{ rec: Saved; back: () => Promise<boolean> } | undefined> => {
-  const shown = (await $.state.get(shownRef)).value
-  if (!shown) return undefined
+const NOT_ON_BAND = 'That handoff is not on the band. Type /handoff list to see every saved one.'
+
+// Use and Dismiss each claim the handoff drawn under their number by moving it into the archive,
+// and it leaves the offer as it is claimed. A claim that finds nothing (another session took it) or
+// a different handoff (its line saved again since) acts on nothing and says so; the replacement is
+// put back and shown instead. A number the band no longer draws, which a press can carry when the
+// band was drawn again just before it landed, acts on nothing.
+const claim = async ($: EngineInterface, n: number, reason: 'used' | 'dismissed'): Promise<{ rec: Saved; entry: HandoffOffered; back: () => Promise<boolean> } | undefined> => {
+  const entry = (await drawnIn($)).shown.find(o => o.n === n)
+  if (!entry) {
+    $.ui.toast(NOT_ON_BAND)
+    return undefined
+  }
   const w = await where($)
-  // A band drawn before #4330 named no file: it showed the one per folder handoff.
-  const slot = shown.file ? slotOf(shown.file) : legacySlot(w)
+  const slot = slotOf(entry.file)
   const moved = await archive($, slot, reason)
   if ('error' in moved) {
     $.ui.toast('This handoff was already used or dismissed in another session.')
-    await clearBand($)
+    await drop($, n)
+    await draw($)
     return undefined
   }
   const taken = moved.to
@@ -262,20 +399,99 @@ const claim = async ($: EngineInterface, reason: 'used' | 'dismissed'): Promise<
     t => parse(t, slot, w),
     err => `unreadable (${message(err)})`,
   )
-  if (typeof rec === 'string' || rec.savedAt !== shown.savedAt) {
-    await back()
-    await clearBand($)
-    const now = await readSlot($, slot, w)
-    if (now) await show($, w, slot, now)
-    if (typeof rec !== 'string') $.ui.toast('The handoff was replaced since this session started; the band now shows the new one.')
+  if (typeof rec === 'string') {
+    // What was claimed cannot be read. Dismiss still takes it away: it is in the archive, like any
+    // other dismissed. Use sent nothing, so it goes back where it was and stays on the band, saying why.
+    if (reason === 'used') {
+      const isBack = await back()
+      await change($, list => list.map(o => (o.n === n ? unreadOf(o, rec) : o)))
+      $.ui.toast(`This handoff could not be read (${rec}), so it was not sent. ${isBack ? 'It is still saved.' : 'A newer one was saved meanwhile, so this one stays in the archive.'}`)
+    } else await drop($, n)
+    await draw($)
     return undefined
   }
-  return { rec, back }
+  if (rec.savedAt !== entry.savedAt) {
+    await back()
+    const now = await look($, slot, w)
+    await change($, list => list.flatMap(o => (o.n !== n ? [o] : 'rec' in now ? [{ n, file: o.file, savedAt: now.rec.savedAt, title: now.rec.title }] : 'unreadable' in now ? [unreadOf(o, now.unreadable)] : [])))
+    await draw($)
+    $.ui.toast('The handoff was replaced since this session started; the band now shows the new one.')
+    return undefined
+  }
+  await drop($, n)
+  return { rec, entry, back }
+}
+
+// Hide takes a handoff off this session's band and nothing else: it stays saved where it is, for
+// every other session and for /handoff unhide here.
+const pressHide = async ($: EngineInterface, n: number) => {
+  const entry = (await drawnIn($)).shown.find(o => o.n === n)
+  if (!entry) return $.ui.toast(NOT_ON_BAND)
+  await $.store.set(hiddenKey(await $.session.id(), entry.file), { n, file: entry.file, savedAt: entry.savedAt, title: entry.title ?? '', at: await $.clock.now() } satisfies Hidden)
+  await draw($)
+  $.ui.toast('Hidden in this session only.')
+}
+
+// /handoff list: every handoff saved for where the session stands, newest first, each with where it
+// stands in this session. Read from the files themselves, so one saved after the start, one hidden
+// and one waiting behind the three are all there.
+const listText = async ($: EngineInterface): Promise<string> => {
+  const w = await where($)
+  const place = w.github ?? w.root
+  const saved = (await savedFor($, w)).sort((a, b) => b.rec.savedAt - a.rec.savedAt)
+  if (!saved.length) return `No handoff is saved for ${place}.`
+  const hidden = await hiddenIn($)
+  const offered = await offeredIn($)
+  const { shown } = await drawnIn($)
+  const now = await $.clock.now()
+  const standing = (at: Saving): string => {
+    const h = hidden.find(x => isSame(x, at))
+    if (h) return `Hidden in this session: /handoff unhide ${h.n} offers it here again.`
+    if (shown.some(o => isSame(o, at))) return 'On the band above the prompt.'
+    if (offered.some(o => isSame(o, at))) return `Offered in this session, behind the ${BAND_MAX} on the band.`
+    return 'Not offered in this session: a new session offers it.'
+  }
+  return [
+    `Saved handoffs for ${place}, newest first:`,
+    ...saved.map(s => `  ${firstLine(s.rec.title)} (saved ${ageOf(now - s.rec.savedAt)}). ${standing({ file: s.slot.file, savedAt: s.rec.savedAt })}`),
+  ].join('\n')
+}
+
+// /handoff unhide: the hidden handoff of that number, or every hidden one when no number is given,
+// goes back on the band under the number it had. After a resume in a new process the list offered
+// at the start is gone with the session's state, so the handoff is put back on offer by itself.
+const unhide = async ($: EngineInterface, which: string): Promise<string> => {
+  const hidden = await hiddenIn($)
+  if (!hidden.length) return 'No handoff is hidden in this session.'
+  const chosen = which ? hidden.filter(h => String(h.n) === which) : hidden
+  if (!chosen.length) return `No handoff numbered ${which} is hidden in this session. /handoff list shows each hidden one with its number.`
+  const session = await $.session.id()
+  const said = new Map<Hidden, string>()
+  for (const h of chosen) {
+    await $.store.delete(hiddenKey(session, h.file))
+    if (await isSaved($, h)) {
+      await change($, list => (list.some(o => isSame(o, h)) ? list : [...list.filter(o => o.n !== h.n), { n: h.n, file: h.file, savedAt: h.savedAt, title: h.title }]))
+      continue
+    }
+    await change($, list => list.filter(o => !isSame(o, h)))
+    said.set(h, `${h.title} is no longer saved: it was used, dismissed or replaced since it was hidden.`)
+  }
+  await draw($)
+  const offered = await offeredIn($)
+  const { shown } = await drawnIn($)
+  return chosen
+    .map(h => {
+      if (said.has(h)) return said.get(h) as string
+      if (shown.some(o => isSame(o, h))) return `Offered on the band again: ${h.title}.`
+      if (offered.some(o => isSame(o, h))) return `Offered again, behind the ${BAND_MAX} on the band: ${h.title}.`
+      return `${h.title} could not be put back on the band: its saved file could not be read.`
+    })
+    .join('\n')
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'handoff', description: "Writes the next session's opening prompt for this project.", argumentHint: '[notes]' })
+    await $.command.register({ name: 'handoff', description: "Writes the next session's opening prompt for this project. /handoff list shows every saved one.", argumentHint: '[notes | list | unhide <number>]' })
     await $.tool.register({
       name: 'save',
       description: "Saves the next session's opening prompt for this repository. Only after Dan runs /handoff.",
@@ -305,6 +521,14 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'handoff' }, async ($, e) => {
+    // Listing and unhiding ask Claude for nothing and leave the save tool as it was: only asking
+    // for a handoff lets one be written.
+    const args = e.args.trim()
+    const un = /^unhide(?:\s+(\S+))?$/.exec(args)
+    if (args === 'list' || un) {
+      const text = await (un ? unhide($, un[1] ?? '') : listText($)).catch(err => `/handoff ${args} did not finish: ${message(err)}`)
+      return { text }
+    }
     await $.state.set(armedRef, true)
     // One whose repository cannot be read asks for none here; the save then says what it lacks.
     const w = await where($).catch(() => null)
@@ -361,19 +585,27 @@ export const register: Register = on => {
     }
     const mv = await run($, ['mv', tmp, slot.file])
     if (mv.exitCode !== 0) return { deny: `The handoff could not be saved: ${firstLine(mv.stderr) || `mv exited ${mv.exitCode}`}` }
-    // A band showing the handoff this one replaced would offer a handoff that is no longer saved.
-    if ((await $.state.get(shownRef)).value?.file === slot.file) await clearBand($)
+    // A band still offering the handoff this one replaced would offer one that is no longer saved.
+    if ((await offeredIn($)).some(o => o.file === slot.file)) {
+      await change($, list => list.filter(o => o.file !== slot.file))
+      await draw($)
+    }
     return { result: `Saved. The next session started in ${github} offers it above the prompt.\n\n${prompt}` }
   }).catch(($, e, next) => cutOwn('the handoff mod', next))
 
-  // Use and Dismiss, pressed by a click or by /press (#939): mod-kit raises both as modkit.press.
+  // Use, Hide and Dismiss, pressed by a click or by /press (#939): mod-kit raises each as
+  // modkit.press, the button's id ending in its handoff's number. A band drawn before #4441 shows
+  // one handoff, which is number 1, under buttons with no number.
   on('modkit.press', ($, e, next) => {
-    if (e.element !== 'handoff:use' && e.element !== 'handoff:dismiss') return next(e)
+    const pressed = /^handoff:(use|hide|dismiss)(?::(\d+))?$/.exec(e.element)
+    if (!pressed) return next(e)
+    const n = Number(pressed[2] ?? 1)
     // Taken at once and done just after: a noun's call is cut off at 10 s (#744).
     $.clock.after(0, () => {
       void (async () => {
-        if (e.element === 'handoff:use') return pressUse($)
-        if (await claim($, 'dismissed')) await clearBand($)
+        if (pressed[1] === 'use') return pressUse($, n)
+        if (pressed[1] === 'hide') return pressHide($, n)
+        if (await claim($, n, 'dismissed')) await draw($)
       })().catch(err => $.ui.toast(`The handoff button did not finish: ${message(err)}`))
     })
     return { value: { isAnswered: true } }
@@ -392,25 +624,26 @@ const held = ($: EngineInterface, id: string, what: string): Held => ({
   log: line => $.ui.log(line, { to: 'debug' }),
 })
 
-const pressUse = async ($: EngineInterface) => {
-  const got = await claim($, 'used')
+const pressUse = async ($: EngineInterface, n: number) => {
+  const got = await claim($, n, 'used')
   if (!got) return
   const slash = slashOf(got.rec.prompt)
   try {
+    // Off the band before it is sent: the prompt can wait a while on a busy session, and its
+    // buttons would press a handoff already taken.
+    await draw($)
     await whileHeld(held($, 'use', 'the handoff Use sent'), async () => {
       // Claude Code refuses a submitted prompt that starts with a slash: it is run as the command.
       if (slash) await $.command.run({ command: slash.command, args: slash.args })
       else await $.prompt.submit({ text: got.rec.prompt, asUser: true })
     })
   } catch (err) {
-    // Not sent, so not used: it goes back to being the saved handoff, still on the band, unless a
-    // newer one was saved meanwhile, which it must not overwrite.
-    if (await got.back()) $.ui.toast(`Use did not send the handoff: ${message(err)}`)
-    else {
-      $.ui.toast(`Use did not send the handoff: ${message(err)}. A newer one was saved meanwhile, so this one stays in the archive.`)
-      await clearBand($)
-    }
-    return
+    // Not sent, so not used: it goes back to being the saved handoff, on the band under its
+    // number, unless a newer one was saved meanwhile, which it must not overwrite.
+    if (await got.back()) {
+      $.ui.toast(`Use did not send the handoff: ${message(err)}`)
+      await change($, list => [...list.filter(o => o.n !== n), got.entry])
+    } else $.ui.toast(`Use did not send the handoff: ${message(err)}. A newer one was saved meanwhile, so this one stays in the archive.`)
+    await draw($)
   }
-  await clearBand($)
 }

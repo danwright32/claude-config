@@ -15,17 +15,28 @@
 #     and the 19 shells of 2026-11-24 were bash and zsh;
 #   - the working folder is the project's, the same for every session in the repository;
 #   - the command's own output file is inherited only by a child that redirects nothing.
-# No variable in a Bash call's environment names the AGENT, so which agent's command it was is
-# read from the agent's own transcript, by time (lib/agent-leftovers.py).
+# No variable in a Bash call's environment names the AGENT or the call (57 variables read in a
+# subagent's shell under Claude Code 2.1.337, none holding the agent's id or the call's), and the
+# agent's transcript records nothing of the shell that ran a call. What both hold is the COMMAND:
+# the shell was started with it and the transcript records it. Two agents of one session run Bash
+# at the same time, so the time a shell started cannot say whose it was (claude-config#4004). So
+# the marker holds the string the shell was started with, and lib/agent-leftovers.py matches the
+# command in it to the agent's own calls.
 #
 # HOW. Claude Code sources the session's env file before every Bash command, its subagents'
 # included (gh-guard-path.sh, measured 2026-11-03), each line a statement of its own (the text after
 # them begins a new list, read off a live shell's start line on 2026-11-25). The line this writes
-# makes an empty file named for the shell's process id in the session's marker folder: one builtin
-# redirection, no process started, nothing printed, and a failure (the folder gone) is silent and
-# leaves the command to run (both measured in bash 3.2.57 and zsh 5.9). A file made again by a later
-# shell with the same number takes the new time (measured: its modification time moves, its size
-# stays 0).
+# makes a file named for the shell's process id in the session's marker folder, holding the string
+# the shell was started with (the shell's own variable for it: ZSH_EXECUTION_STRING in zsh,
+# BASH_EXECUTION_STRING in bash): one builtin and one redirection, no process started, nothing
+# printed, and a failure (the folder gone) is silent and leaves the command to run (test-agent-
+# leftovers.sh runs it in bash and in zsh). A file made again by a later shell with the same number
+# takes the new time and the new shell's string. The folder is made for this user alone, since a
+# command can hold what its author would not publish.
+#
+# A session whose env file was written before commands were recorded keeps the older line beside
+# this one (SessionStart adds this line when it next fires); a shell that ran only the older line
+# left an empty marker, which the reader says it cannot place.
 #
 # The folder is under TMPDIR, which macOS empties of what nobody has touched for about three and a
 # half days, so nothing here needs sweeping; a marker that old belongs to no agent still running.
@@ -35,9 +46,10 @@
 #
 # THE SEAM FOR A TIME LIMIT RUNNER (claude-config#3578). A runner that puts what it starts in a
 # process group of its own takes it out of the shell's group, where this record cannot follow. Such
-# a runner makes the same empty file, named for the new group's id, in the folder
+# a runner makes an empty file, named for the new group's id, in the folder
 # `python3 hooks/lib/agent-leftovers.py dir "$CLAUDE_CODE_SESSION_ID"` prints, and the reader then
-# ties that group as it ties a shell's.
+# ties that group to the session as it ties a shell's. The file holds no command, so what such a
+# group leaves is said as a process the reader could not place, never as one agent's.
 
 set -uo pipefail
 
@@ -88,8 +100,10 @@ esac
 
 dir="$root/$session"
 ( umask 077; mkdir -p "$dir" ) 2>/dev/null || unrecorded "the marker folder $dir could not be made"
+# mkdir leaves a folder that was already there as it found it, and each marker holds a command.
+chmod 700 "$dir" 2>/dev/null || unrecorded "the marker folder $dir could not be kept to this user alone"
 
-line="{ : >| '$dir/'\$\$; } 2>/dev/null"
+line="{ \\builtin printf '%s' \"\${ZSH_EXECUTION_STRING-}\${BASH_EXECUTION_STRING-}\" >| '$dir/'\$\$; } 2>/dev/null"
 # SessionStart fires again at a resume, a clear and a compaction, and the env file is the same
 # file: the line is written once.
 if grep -qxF -- "$line" "$CLAUDE_ENV_FILE" 2>/dev/null; then exit 0; fi

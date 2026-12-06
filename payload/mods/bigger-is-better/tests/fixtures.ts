@@ -91,26 +91,48 @@ export const NONE = {
   noBigger: { basis: 'one retry covers every refusal in 90 days of the export log, all of which cleared within a minute' },
 }
 
-// One row of the table of two versions, as the settled design sets its columns: the label in 16,
-// the version asked for in 26 with a gap of 2, and the bigger one in what is left.
-const tableRow = (label: string, asked: string, bigger: string): string => `${label.padEnd(16)}${asked.padEnd(28)}${bigger}`.trimEnd()
-const TABLE_RULE = '\u2500'.repeat(76)
-
-/** The picker the mod words for TWO, written out here as Dan reads it, never taken from the code under test. */
+/**
+ * The picker the mod words for TWO, written out here as Dan reads it, never taken from the code
+ * under test. Four facts with each label on a line of its own would take 18 rows, so each label is
+ * joined to its lines.
+ */
 export const TWO_QUESTION = [
-  tableRow('', 'As asked', 'Bigger'),
-  tableRow('Takes away', 'nothing', 'the live query path'),
-  TABLE_RULE,
-  tableRow('Risk', 'a stale figure for up to', 'a failed nightly run leaves'),
-  tableRow('', 'ten minutes', "yesterday's figures"),
-  TABLE_RULE,
-  tableRow('Recurring cost', 'none', 'one scheduled job a night'),
-  TABLE_RULE,
-  tableRow('You get', 'Loads in 3.1 s', 'the page loads in 0.4 seconds'),
-  tableRow('(now 3.4 s)', '9% faster', '88% faster'),
-  TABLE_RULE,
+  'Takes away, as asked: nothing',
+  'Takes away, bigger: the live query path',
+  '',
+  'Risk, as asked: a stale figure for up to ten minutes',
+  "Risk, bigger: a failed nightly run leaves yesterday's figures",
+  '',
+  'Recurring cost, as asked: none',
+  'Recurring cost, bigger: one scheduled job a night',
+  '',
+  'You get (now 3.4 s), as asked: Loads in 3.1 s (9% faster)',
+  'You get (now 3.4 s), bigger: the page loads in 0.4 seconds (88% faster)',
   '',
   'Recommended: Bigger. The cache only hides the slow query, and the nightly table removes it.',
+].join('\n')
+
+/**
+ * Two versions that take nothing away, so the picker has three facts, each with its label on a
+ * line of its own.
+ */
+export const TWO_APART = { ...TWO, bigger: { ...BIGGER, removes: [] as string[] }, reason: 'The nightly table removes the slow query.' }
+
+/** The picker the mod words for TWO_APART, written out here as Dan reads it. */
+export const TWO_APART_QUESTION = [
+  'Risk',
+  'As asked: a stale figure for up to ten minutes',
+  "Bigger: a failed nightly run leaves yesterday's figures",
+  '',
+  'Recurring cost',
+  'As asked: none',
+  'Bigger: one scheduled job a night',
+  '',
+  'You get (now 3.4 s)',
+  'As asked: Loads in 3.1 s (9% faster)',
+  'Bigger: the page loads in 0.4 seconds (88% faster)',
+  '',
+  'Recommended: Bigger. The nightly table removes the slow query.',
 ].join('\n')
 
 /** The answers of that picker, in the order the dialog lists them. */
@@ -127,10 +149,7 @@ export const NONE_QUESTION = [
   'Already at its ceiling: one retry covers every refusal in 90 days of the export log, all of which cleared within a minute',
 ].join('\n')
 
-/**
- * Two versions whose bigger one deletes two files and lists each by its path. Each risk and the
- * reason keep to a row, which leaves the table the rows its Deletes row takes.
- */
+/** Two versions whose bigger one deletes two files and lists each by its path: five facts. */
 export const TWO_DELETES = {
   ...TWO,
   asked: { ...ASKED, risk: 'a stale figure' },
@@ -138,21 +157,21 @@ export const TWO_DELETES = {
   reason: 'The nightly table removes the slow query.',
 }
 
-/** The picker the mod words for TWO_DELETES, written out here as Dan reads it, never taken from the code under test. */
+/**
+ * The picker the mod words for TWO_DELETES, written out here as Dan reads it, never taken from the
+ * code under test. Five facts fit the rows of two versions only joined and closed up.
+ */
 export const TWO_DELETES_QUESTION = [
-  tableRow('', 'As asked', 'Bigger'),
-  tableRow('Takes away', 'nothing', 'the live query path'),
-  TABLE_RULE,
-  tableRow('Deletes', 'no file', '2 files: src/legacy/query.ts,'),
-  tableRow('', '', 'src/legacy/range.ts'),
-  TABLE_RULE,
-  tableRow('Risk', 'a stale figure', 'a failed nightly run'),
-  TABLE_RULE,
-  tableRow('Recurring cost', 'none', 'one scheduled job a night'),
-  TABLE_RULE,
-  tableRow('You get', 'Loads in 3.1 s', 'the page loads in 0.4 seconds'),
-  tableRow('(now 3.4 s)', '9% faster', '88% faster'),
-  TABLE_RULE,
+  'Takes away, as asked: nothing',
+  'Takes away, bigger: the live query path',
+  'Deletes, as asked: no file',
+  'Deletes, bigger: 2 files: src/legacy/query.ts, src/legacy/range.ts',
+  'Risk, as asked: a stale figure',
+  'Risk, bigger: a failed nightly run',
+  'Recurring cost, as asked: none',
+  'Recurring cost, bigger: one scheduled job a night',
+  'You get (now 3.4 s), as asked: Loads in 3.1 s (9% faster)',
+  'You get (now 3.4 s), bigger: the page loads in 0.4 seconds (88% faster)',
   '',
   'Recommended: Bigger. The nightly table removes the slow query.',
 ].join('\n')
