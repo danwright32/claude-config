@@ -1770,7 +1770,12 @@ for at, seg in in_turn():
     head, args = past_launchers(words[k:])
     found = git_command(words[k:])
     if found:
-        at = next((n for n, w in enumerate(words) if w.lstrip("({").rsplit("/", 1)[-1] == "git"), 0)
+        # The program is the first word named git that is no NAME=value setting: a setting whose
+        # folder is itself called git (GIT_WORK_TREE=/x/git) ends in the same letters. Where no
+        # word is found to be the program, every word is handed on, and only a setting is read.
+        named = [w.lstrip("({").strip("\"\x27") for w in words]
+        at = next((n for n, w in enumerate(named)
+                   if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w) and w.rsplit("/", 1)[-1] == "git"), len(words))
         for w, gbase in git_writes(found, base, words[:at]):
             if w.startswith(UNREAD_FOLDER):
                 what, about, way = w[1:].split("\t")

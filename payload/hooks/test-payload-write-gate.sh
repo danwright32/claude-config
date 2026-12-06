@@ -684,6 +684,31 @@ runbash "GIT_WORK_TREE=$FIX/elsewhere git --work-tree=$FIX/dev checkout -- paylo
 refused "#3947 --work-tree on the command is the one git takes over GIT_WORK_TREE"
 runbash "GIT_WORK_TREE=$FIX/dev git --work-tree=$FIX/elsewhere checkout -- payload/LESSONS.md" "$FIX/elsewhere"
 allowed "#3947 control: and where that one names a folder at no risk, the write is allowed"
+# A setting whose folder is itself named git is a setting, never the program: taken for the
+# program, everything written before it went unread and the write was judged where the session is.
+mkdir -p "$FIX/w3947/git/payload"
+: > "$FIX/w3947/git/claude-sync"
+: > "$FIX/w3947/git/payload/LESSONS.md"
+git init -q "$FIX/w3947/git" 2>/dev/null
+runbash "GIT_WORK_TREE=$FIX/w3947/git git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 GIT_WORK_TREE naming a checkout whose folder is called git is read as the setting it is"
+says "#3947 and the refusal names the file's place in that checkout" "$FIX/w3947/git/payload"
+runbash "env GIT_WORK_TREE=$FIX/w3947/git git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 and so is the same setting behind env"
+runbash "GIT_WORK_TREE=$FIX/w3947/git /usr/bin/git checkout -- payload" "$FIX/elsewhere"
+refused "#3947 and before a program named by its path"
+runbash "GIT_WORK_TREE=\$D/git git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 a GIT_WORK_TREE ending in /git that only the shell can work out is refused"
+says "#3947 in the words for a folder that could not be read" "could not read the folder"
+runbash "GIT_DIR=$FIX/nosuch3947/git git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 a GIT_DIR ending in /git that git cannot answer for is refused"
+says "#3947 naming the setting" "GIT_DIR=$FIX/nosuch3947/git"
+runbash "/usr/bin/git --work-tree=$FIX/dev checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 control: a program named by its path, /usr/bin/git, is the program"
+runbash "GIT_WORK_TREE=$FIX/dev /usr/bin/git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+refused "#3947 control: and a setting before it is read"
+runbash "GIT_WORK_TREE=$FIX/elsewhere/git git checkout -- payload/LESSONS.md" "$FIX/elsewhere"
+allowed "#3947 control: a setting ending in /git that names a folder at no risk is allowed"
 # A git folder named alone writes in the folder the command runs in, unless the git folder's own
 # core.worktree names a work tree. Only git reads that in full, so git is asked.
 git init -q "$FIX/gd3947" 2>/dev/null
