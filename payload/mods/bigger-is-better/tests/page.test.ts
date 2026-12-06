@@ -146,10 +146,11 @@ test('P7: the recommendation stands in a bordered box after the parts, naming th
   expect(texts(page(asked), 'p-rec')).toEqual(['Recommended: As asked. It makes the page as fast as it can go, at no new cost.'])
 })
 
-test('P8: the page has no way to answer, and its last line says the question is waiting in the terminal', () => {
+test('P8: the page has no way to answer, and its last line says the question is waiting in the session that asked it, which may be on the phone', () => {
   const html = page()
   for (const tag of ['<button', '<input', '<form', '<a ', '<script', '<textarea', '<select']) expect(html).not.toContain(tag)
-  expect(PAGE_WAITING).toBe('The question is waiting in the terminal.')
+  expect(PAGE_WAITING).toBe('The question is waiting in the Claude session that asked it.')
+  expect(PAGE_WAITING).not.toMatch(/terminal/i)
   expect(html.trimEnd().endsWith(`<p class="p-foot">${PAGE_WAITING}</p>\n</main>`)).toBe(true)
 })
 
