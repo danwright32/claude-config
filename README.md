@@ -11474,7 +11474,8 @@ a new session or a resume in a new process, with /reload-plugins ruled out in wo
 at each later pull and at the first prompt after a compaction, which cuts the earlier notice out of
 the session's context. A loaded mod removed: a new session. A late mod removed again: nothing to do.
 A session with no such record (started before it was kept, or its temp folder cleared) is not
-guessed at: a replacement there is said with what is not known, how the session can tell (whether
+guessed at: a replacement there, or a mod that appears (one that arrived late, or a loaded one put
+back, which nothing tells apart), is said with what is not known, how the session can tell (whether
 the mod's tools are in it), and the step that works either way. That a reload never loads a mod
 folder that appeared after the process started is inferred from two sessions that ran it a dozen
 times and stayed without the mod, not read from Claude Code.

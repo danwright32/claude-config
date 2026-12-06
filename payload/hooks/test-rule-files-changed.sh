@@ -629,6 +629,19 @@ never "#4517 no record: and the session is not sent to /reload-plugins as if it 
 [ ! -e "$(loaded_record truth-unrecorded)" ] \
   && check "#4517 no record: and that notice writes none" ok \
   || check "#4517 no record: and that notice writes none" "record: $(cat "$(loaded_record truth-unrecorded)" 2>&1)"
+# A mod that appears with no record is one that arrived late or one the process loaded that was
+# removed and put back, and nothing says which. So it is not said to have arrived, and
+# /reload-plugins is ruled out only for the case where its tools are not in the session.
+rm -rf "$TRUTH/mods/steady-mod"
+PROC=7003 tev truth-unrecorded UserPromptSubmit >/dev/null
+tmod steady-mod
+tu2="$(PROC=7003 tev truth-unrecorded UserPromptSubmit)"
+says "#4517 no record: a mod removed and put back is named with what is not known, how to tell and the step that works either way" "$tu2" "steady-mod" "no record" "If their tools are in this session" "new session" "resume" "either way"
+never "#4517 no record: and it is not said as fact to have arrived after the start, nor is the session sent to /reload-plugins" "$tu2" "arrived on disk after this session started" "and this session has not loaded them" "$RUN_RELOAD"
+tmod fresh-mod
+tu3="$(PROC=7003 tev truth-unrecorded UserPromptSubmit)"
+says "#4517 no record: a mod that appears for the first time is named the same way" "$tu3" "fresh-mod" "no record" "not loaded" "new session" "resume" "either way"
+never "#4517 no record: and neither case is stated as the fact" "$tu3" "arrived on disk after this session started" "$RUN_RELOAD"
 
 # Wired: the hook is in BOTH events of the hooks block that ships, or the start
 # record above is never written on a real Mac and only the fallback runs (L3).

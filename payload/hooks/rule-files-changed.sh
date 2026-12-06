@@ -80,8 +80,9 @@
 #   a loaded mod removed                                             a new session
 #   a mod that arrived after the start and was removed again         nothing to do
 # A session with no such record (started before it was kept, or its temp folder cleared) is not
-# guessed at: an arrival still needs no record, and a replacement is said with what is not known,
-# how the session can tell, and the step that works either way. That a reload never loads a mod
+# guessed at: a mod that appears there may have arrived late or be a loaded one put back, and a
+# replaced one may or may not be running, so each is said with what is not known, how the session
+# can tell, and the step that works either way. That a reload never loads a mod
 # folder that appeared after the process started is inferred from sessions that ran it and stayed
 # without the mod, not read from Claude Code. A compaction cuts an earlier notice out of the
 # session's context while the mod is still not loaded, so the first prompt after one says it again.
@@ -389,15 +390,16 @@ loaded_known=""
 [ -s "$MODS_LOADED" ] && loaded_known=1
 
 # Each mod the difference names, by the state it is in. A name new to the snapshot is back when the
-# process loaded it and has arrived otherwise, so with no record it reads as arrived, whose remedy
-# works for both. A stamp that is new on a mod that is not itself new is a pull replacing it: a mod
+# process loaded it and has arrived otherwise; with no record it is one or the other and nothing
+# says which, so it is said as not known. A stamp that is new on a mod that is not itself new is a
+# pull replacing it: a mod
 # the process loaded, one that arrived after it started, or, with no record, not known which. A mod
 # that arrived in the same pull is named as arrived only. A replaced mod since removed has no stamp
 # line (the reader skips it), so it is said as removed only.
 #
 # Both lists below are captured whole and then read, never read from a process substitution: that
 # is a child the shell does not wait for, and bash 3.2 can drop what is printed after it exits.
-arrived="" back="" removed="" removed_unloaded="" replaced="" arrived_replaced="" replaced_unknown=""
+arrived="" back="" removed="" removed_unloaded="" replaced="" arrived_replaced="" replaced_unknown="" appeared_unknown=""
 if [ -n "$mods_diff" ]; then
   classified="$(printf '%s\n' "$mods_diff" | awk -F '\t' -v known="${loaded_known:-0}" '
     src == "loaded" { L[$0] = 1; next }
@@ -406,7 +408,7 @@ if [ -n "$mods_diff" ]; then
     $1 == "new" { a[$2] = 1; next }
     $1 == "gone" { g[$2] = 1 }
     END {
-      for (n in a) print ((known == 1 && (n in L)) ? "back" : "arrived") "\t" n
+      for (n in a) print (known != 1 ? "appeared-unknown" : ((n in L) ? "back" : "arrived")) "\t" n
       for (n in g) print ((known == 1 && !(n in L)) ? "removed-unloaded" : "removed") "\t" n
       for (n in r) if (!(n in a)) print (known != 1 ? "replaced-unknown" : ((n in L) ? "replaced" : "arrived-replaced")) "\t" n
     }' ${loaded_known:+src=loaded "$MODS_LOADED"} src=diff - | sort)"
@@ -419,6 +421,7 @@ if [ -n "$mods_diff" ]; then
       replaced) replaced="${replaced:+$replaced }$name" ;;
       arrived-replaced) arrived_replaced="${arrived_replaced:+$arrived_replaced }$name" ;;
       replaced-unknown) replaced_unknown="${replaced_unknown:+$replaced_unknown }$name" ;;
+      appeared-unknown) appeared_unknown="${appeared_unknown:+$appeared_unknown }$name" ;;
     esac
   done <<< "$classified"
 fi
@@ -443,6 +446,7 @@ NOT_HERE="A session names its mods when its process starts, so their tools, comm
 [ -z "$back" ] || echo "claude-sync: these mods, which this session loaded when it started, were removed from disk and are on disk again: ${back}. This session may still be running the copy it loaded. Run /reload-plugins to load the copy now on disk, or start a new session."
 [ -z "$replaced" ] || echo "claude-sync: a pull replaced these mods after this session loaded them: ${replaced}. Unless Claude Code has said it reloaded them, this session is still running the earlier version: Claude Code does not reload a changed mod in a headless session, and in an interactive one it can hold or pause the reload. Run /reload-plugins to load the new version, or start a new session."
 [ -z "$replaced_unknown" ] || echo "claude-sync: a pull replaced these mods, and this session has no record of which mods it loaded when it started, so whether they are running here is not known: ${replaced_unknown}. If their tools are in this session, it loaded them, and /reload-plugins loads the new version. If their tools are not here, they came after it started, and /reload-plugins will not load them. Starting a new session, or quitting and resuming this one in a new process (claude --resume), loads the new version either way."
+[ -z "$appeared_unknown" ] || echo "claude-sync: these mods are on disk now and were not when this session last looked, and this session has no record of which mods it loaded when it started, so whether it ever loaded them is not known: ${appeared_unknown}. If their tools are in this session, it loaded them before they were taken off disk, and /reload-plugins loads the copy now on disk. If their tools are not here, it has not loaded them, and /reload-plugins will not load them. Starting a new session, or quitting and resuming this one in a new process (claude --resume), loads them either way."
 [ -z "$removed" ] || echo "claude-sync: these mods were removed from disk after this session started: ${removed}. A new session runs without them; this one may still be running what it loaded."
 [ -z "$removed_unloaded" ] || echo "claude-sync: these mods, which arrived after this session started and which it never loaded, were removed from disk again: ${removed_unloaded}. Nothing of them was running here, so there is nothing to do."
 exit 0
