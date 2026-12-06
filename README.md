@@ -11459,10 +11459,27 @@ are the sync's; any other folder named there by hand is kept. With none left, th
 The change reaches **new** sessions only: a running session keeps the plugins it loaded.
 `hooks/rule-files-changed.sh`, the same per prompt check that names a rule file changed under a
 running session, says this too, once: which mods arrived on disk after the session started (not
-loaded in it until a new session) and which were removed (#1535). It compares the set of mod folders
-holding a manifest, from one glob, so it starts no process however many mods there are. It also
-says, once per replacement, when a pull REPLACED a mod the session already loaded, and to run
-/reload-plugins (#2514). Claude Code does not always reload such a mod by itself. Measured on
+loaded in it until a new session, or a resume in a new process) and which were removed (#1535). It
+compares the set of mod folders holding a manifest, from one glob, so it starts no process however
+many mods there are. It also says, once per replacement, when a pull REPLACED a mod the session
+already loaded, and to run /reload-plugins (#2514). Which mods the session's process loaded is a
+record of its own (`claude-mods-<session>.loaded` beside the baseline), written only at a start that
+takes the baseline and at a resume in a new process, never by a notice (#4517). The baseline moves
+to what is on disk after each notice, so it cannot say what was loaded: a mod that arrived late sat
+in it from its notice on, a later pull read as replacing a loaded mod, and the session was sent to
+/reload-plugins, which loads nothing for a mod its process never named. Each notice now names the
+step that works in the state it reports. A loaded mod a pull replaced, or one removed and on disk
+again: /reload-plugins, or a new session. A mod that arrived after the start, replaced since or not:
+a new session or a resume in a new process, with /reload-plugins ruled out in words, and said again
+at each later pull and at the first prompt after a compaction, which cuts the earlier notice out of
+the session's context. A loaded mod removed: a new session. A late mod removed again: nothing to do.
+A session with no such record (started before it was kept, or its temp folder cleared) is not
+guessed at: a replacement there, or a mod that appears (one that arrived late, or a loaded one put
+back, which nothing tells apart), is said with what is not known, how the session can tell (whether
+the mod's tools are in it), and the step that works either way. That a reload never loads a mod
+folder that appeared after the process started is inferred from two sessions that ran it a dozen
+times and stayed without the mod, not read from Claude Code.
+Claude Code does not always reload a replaced mod by itself. Measured on
 2.1.322 on 2026-11-10 with a probe mod in a headless session and the scripted stand-in model: a
 `claude -p` session (and an SDK host) watches no mod folder unless CLAUDE_CODE_PLUGIN_DIR_WATCH is
 set, so neither an install by rename (a new inode, how the sync installs) nor a write in place
