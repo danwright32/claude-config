@@ -109,8 +109,8 @@ spec.loader.exec_module(sw)
 print(",".join(sw.command_settings(sys.argv[2].split())))' "$SW" "$1" 2>&1 | tail -1
 }
 check_eq "#3947 a setting written before the program is the command's" "GIT_DIR=/a/.git" "$(settings "GIT_DIR=/a/.git $G checkout -- payload")"
-check_eq "#3947 a setting whose folder is called git is a setting, never the program" "GIT_WORK_TREE=/home/me/git" "$(settings "GIT_WORK_TREE=/home/me/git $G checkout -- payload")"
-check_eq "#3947 and so it is before a program named by its path" "GIT_WORK_TREE=/home/me/git" "$(settings "GIT_WORK_TREE=/home/me/git /usr/bin/$G checkout -- payload")"
+check_eq "#3947 a setting whose folder is called git is a setting, never the program" "GIT_WORK_TREE=/srv/repo/git" "$(settings "GIT_WORK_TREE=/srv/repo/git $G checkout -- payload")"
+check_eq "#3947 and so it is before a program named by its path" "GIT_WORK_TREE=/srv/repo/git" "$(settings "GIT_WORK_TREE=/srv/repo/git /usr/bin/$G checkout -- payload")"
 check_eq "#3947 the settings env gives are the command's, after its own options" "GIT_DIR=/a/git,GIT_WORK_TREE=/b" "$(settings "env -u X GIT_DIR=/a/git GIT_WORK_TREE=/b $G checkout -- payload")"
 check_eq "#3947 one written first and one sudo gives, in the order written" "A=1,GIT_WORK_TREE=/b/git" "$(settings "A=1 sudo -u dan GIT_WORK_TREE=/b/git $G restore payload")"
 check_eq "#3947 past a reserved word and a redirection" "GIT_DIR=/a" "$(settings "then GIT_DIR=/a 2>/dev/null rtk $G checkout -- p")"

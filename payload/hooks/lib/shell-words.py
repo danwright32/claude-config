@@ -2820,7 +2820,7 @@ def command_settings(words):
     those written before it and those env or sudo gives it, read by command_rest from the text
     tool_command reads, so what is a setting and where the program stands are one reading. A caller
     that looked for the program's name among its own words took a setting whose folder has that
-    name, `GIT_WORK_TREE=/home/me/git git checkout`, for the program (claude-config#3947). Each is
+    name, `GIT_WORK_TREE=/srv/repo/git git checkout`, for the program (claude-config#3947). Each is
     given as the caller's word was, and they are cut where command_rest joins them, at a line
     break, so a value holding one is cut there too."""
     text = rejoin(words)
