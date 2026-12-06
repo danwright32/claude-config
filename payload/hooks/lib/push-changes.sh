@@ -38,6 +38,10 @@
 # name itself, so that case is this folder.
 _PC_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PC_LIB" != "${BASH_SOURCE[0]}" ] || _PC_LIB=.
 . "$_PC_LIB/this-mac.sh" 2>/dev/null || this_mac_name() { return 1; }
+# The time limit runner beside this file, by a path from the root: pc_judge starts its call from a
+# scratch folder of its own, where a path that starts at the folder this was sourced in names
+# nothing.
+case "$_PC_LIB" in /*) _PC_RUNNER="$_PC_LIB/run-with-limit.sh" ;; *) _PC_RUNNER="$PWD/$_PC_LIB/run-with-limit.sh" ;; esac
 
 # Never shown to a judge: generated, locked, minified or binary content, which says nothing about
 # the change and spends the budget. One list for every gate (it was two copies).
@@ -558,14 +562,15 @@ pc_messages() {
 # command. A launch that names no tools is offered Claude Code's default set, a shell included.
 #
 # Sets PC_JUDGE_OBJ to the JSON object the judge answered, compact, and returns 0. On any failure
-# returns 1 with PC_JUDGE_ERR naming which one, in words a fail open notice can carry: no CLI, timed
-# out (GNU timeout's 124, which is "too slow" rather than "down", and they have different fixes),
-# returned nothing, an error envelope, or an answer that is not a JSON object. Never a verdict: the
-# gate reads its own fields from the object. Also sets PC_JUDGE_MODEL, PC_JUDGE_START and
-# PC_JUDGE_END (epoch seconds around the call), PC_JUDGE_MS and PC_JUDGE_COST (the envelope's own
-# duration_ms and total_cost_usd, empty when it carried none) and PC_JUDGE_BYTES (the input's size).
+# returns 1 with PC_JUDGE_ERR naming which one, in words a fail open notice can carry: no CLI, no way
+# to keep the time limit, timed out (124, which is "too slow" rather than "down", and they have
+# different fixes), returned nothing, an error envelope, or an answer that is not a JSON object.
+# Never a verdict: the gate reads its own fields from the object. Also sets PC_JUDGE_MODEL,
+# PC_JUDGE_START and PC_JUDGE_END (epoch seconds around the call), PC_JUDGE_MS and PC_JUDGE_COST
+# (the envelope's own duration_ms and total_cost_usd, empty when it carried none) and
+# PC_JUDGE_BYTES (the input's size).
 pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubric)  $4 = the input
-  local tbin jtmp envelope status parsed
+  local tbin jtmp jerr line unstarted envelope status parsed
   PC_JUDGE_OBJ=""; PC_JUDGE_ERR=""; PC_JUDGE_MS=""; PC_JUDGE_COST=""
   # The model is named only once a call is launched, so a failure before that is never recorded as
   # a judge call (the report counts calls by it).
@@ -573,8 +578,14 @@ pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubri
   if ! command -v claude >/dev/null 2>&1; then
     PC_JUDGE_ERR="judge unavailable: no claude CLI on PATH"; return 1
   fi
-  # GNU `timeout` is absent on stock macOS (it ships as `gtimeout` via coreutils).
+  # GNU `timeout` is absent on stock macOS (it ships as `gtimeout` via coreutils). With neither, the
+  # call runs under lib/run-with-limit.sh, which gives the same 124 at the limit. It is never
+  # started with no limit: a claude that does not answer would hold the hook until Claude Code
+  # stops it, and the push would be refused with no reason given.
   tbin="$(command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true)"
+  if [ -z "$tbin" ] && [ ! -f "$_PC_RUNNER" ]; then
+    PC_JUDGE_ERR="judge could not start: no timeout command on PATH and $_PC_RUNNER is missing, so nothing could keep its time limit"; return 1
+  fi
   jtmp="$(mktemp -d)" || { PC_JUDGE_ERR="judge could not start: no scratch directory"; return 1; }
   PC_JUDGE_START="$(date +%s)"; PC_JUDGE_MODEL="$1"
   # The FIVE MINUTE prompt cache (claude-config#1600). On a subscription a headless run otherwise
@@ -587,13 +598,30 @@ pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubri
       claude -p --model "$1" --output-format json --tools "" \
         --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>/dev/null )"
   else
-    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; cd "$jtmp" && \
+    # What the runner says is kept, outside the folder the call runs in, which stays empty.
+    jerr="$(mktemp 2>/dev/null)" || jerr=/dev/null
+    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; cd "$jtmp" && "${BASH:-bash}" "$_PC_RUNNER" "$2" \
       claude -p --model "$1" --output-format json --tools "" \
-        --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>/dev/null )"
+        --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>"$jerr" )"
   fi
   status=$?
   PC_JUDGE_END="$(date +%s)"
   rm -rf "$jtmp"
+  if [ -z "$tbin" ]; then
+    # 125 is the runner's code for having started nothing, and a code claude can exit with too, so
+    # the runner's own line is what says which. A call that never started is not counted as one.
+    unstarted=0
+    if [ "$status" -eq 125 ] && [ -f "$jerr" ]; then
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in "run-with-limit: nothing was run"*) unstarted=1 ;; esac
+      done < "$jerr"
+    fi
+    [ ! -f "$jerr" ] || rm -f "$jerr"
+    if [ "$unstarted" -eq 1 ]; then
+      PC_JUDGE_MODEL=""; PC_JUDGE_START=""; PC_JUDGE_END=""
+      PC_JUDGE_ERR="judge could not start: the time limit runner ran nothing (lib/run-with-limit.sh, exit 125)"; return 1
+    fi
+  fi
   if [ -z "$envelope" ]; then
     if [ "$status" -eq 124 ]; then PC_JUDGE_ERR="judge timed out after ${2}s"
     else PC_JUDGE_ERR="judge unreachable: returned nothing (exit $status)"; fi

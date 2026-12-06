@@ -6028,6 +6028,25 @@ that subdirectory, so it went through unjudged. `test-push-changes.sh` fails if 
 its own copy again. Only the test gate asks the library to start a stacked branch's range at its
 base (`pc_resolve "$cmd" stacked`, the section above, #3444); the simplify gate does not.
 
+The judge call always has a time limit (#4528). `pc_judge` runs `claude -p` under `timeout` or
+`gtimeout` for the seconds its gate hands it, and where neither is installed, under
+`hooks/lib/run-with-limit.sh` ("A time limit that ends the whole process group", above), which
+comes back with the same 124 at the limit. Stock macOS ships neither command, and until this the
+call then ran with no limit at all: on the personal MacBook, which had neither on 2026-12-06, a
+judge that never answered held the hook until Claude Code stopped it at the 120 seconds of its
+registration. A call the limit ends is named as timed out, and each gate does with that what it
+does on a Mac that has `timeout`: the simplify gate and a full length first reading of the test
+gate allow the push unjudged and say so, and a shortened first reading or a further reading
+refuses as could not judge. So on a Mac with neither command, a judge that hangs past its 90
+seconds now ends as that notice or that refusal, where the hook's own stop at 120 used to refuse
+the push. The runner sends KILL 2 seconds after its TERM, so a call can end up to 2 seconds past
+its limit, still inside the 110 the test gate keeps to. The judge is never started with no
+limit: with no `timeout` command and no runner beside the library, or with a runner that starts
+nothing (a limit that is not a whole number of seconds from 1, no usable `python3`), the error
+names which, and no call is counted. One real haiku call through the runner answered in 3
+seconds and one given a limit of 1 second came back as timed out after 2 (2026-12-06, one run
+each).
+
 The simplify judge is shown the diff's hunks, never whole files, so it cannot see a use on an
 unchanged line away from them. On 2026-10-25 it blocked a work project's push calling an import unused
 because the diff replaced one of its uses, while an unchanged line further down still used it
