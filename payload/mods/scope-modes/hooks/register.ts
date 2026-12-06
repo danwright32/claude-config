@@ -37,6 +37,8 @@ import {
   dirsOf,
   type Place,
   nightRepos,
+  noCheckoutSaid,
+  postRefusal,
   QUESTION_MS,
   readRepoLists,
   REPO_LIST_FILE,
@@ -1404,12 +1406,26 @@ const overnightCheck = async ($: EngineInterface, record: SleepRecord | null, re
 }
 
 // What the overnight rules ask of the disk (#834): the one GitHub repository a folder's remotes
-// name, and whether a folder is a primary checkout. A read that fails is null, which refuses.
+// name, whether a folder is a primary checkout, and what stands at a path (#4382): nothing, a file,
+// or a folder, which is in a checkout or in none by mod-kit's walk. The walk climbs from a path
+// asking only for a .git entry, so it answers none for a path with nothing at it too, and is asked
+// only once a folder is seen there. A read that fails, or a path that is neither a file nor a
+// folder, is null, which refuses.
 const lookOf = ($: EngineInterface): Look => ({
   repoOf: dir => folderRepo($, dir),
   isPrimary: async dir => {
     const r = await run($, ['git', '-C', dir, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'])
     return r.exitCode === 0 ? primaryFrom(r.stdout) : null
+  },
+  standing: async dir => {
+    try {
+      if (!(await $.fs.exists(dir))) return 'missing'
+      const { kind } = await $.fs.stat(dir)
+      if (kind !== 'dir') return kind === 'file' ? 'file' : null
+      return (await $.modkit.workingTree({ path: dir })) === null ? 'none' : 'checkout'
+    } catch {
+      return null
+    }
   },
 })
 
@@ -1537,6 +1553,17 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
   // that cannot be read, which refuses every write naming none itself (L42).
   const spelling = (await $.env.get('GH_REPO')) || undefined
   const ghRepo = spelling === undefined ? undefined : await $.modkit.ghRepo({ spelling }).catch(() => null)
+  // GH_HOST as the session's own environment sets it (#4382): gh sends every call naming no host
+  // there, so the rules refuse a write while it names another host than github.com.
+  const ghHost = (await $.env.get('GH_HOST')) || undefined
+  // A comment or a new issue from a folder that is no checkout (#4382) is judged by the lists the
+  // sleep record carries and by whether this session is one of its workers, in mergedeploy.ts. A
+  // record that is no night's, or cannot be read, refuses.
+  const nightPost = async (repo: string) => {
+    const reading = await sleepNow($)
+    if (reading.state !== 'asleep') return reading.state === 'unreadable' ? reading.why : 'the sleep record no longer holds a night'
+    return postRefusal(reading.record.repos, reading.record.workers?.includes(await $.session.id()) === true, repo)
+  }
   // An admin merge (#2125) is judged by the lists the sleep record carries (none when it is not
   // asleep or cannot be read, which refuses) and GitHub's answers, all in adminmerge.ts.
   const adminMerge = async (g: ModKitGh, repo: string) => {
@@ -1550,7 +1577,7 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
   const requiredLabel = (g: ModKitGh, repo: string) =>
     judgeRequiredLabel(g, repo, gateOf(argv => run($, argv), home), openedFrom(async () => (await $.state.get(openedRef)).value), link => $.modkit.linkRepo({ link }), note)
   return overnightRefusal(
-    { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...(ghRepo !== undefined ? { ghRepo } : {}), read: text => readCommands($, text), adminMerge, requiredLabel },
+    { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...(ghRepo !== undefined ? { ghRepo } : {}), ...(ghHost !== undefined ? { ghHost } : {}), read: text => readCommands($, text), adminMerge, requiredLabel, nightPost },
     lookOf($),
   )
 }
@@ -2022,7 +2049,10 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   let s = `Sleep mode is on until ${endSaid(record.until, now)}.${unstarted ? ` ${unstarted}` : ''} Enrolled to work overnight: ${enrolled}.`
   if (e.left) s += ` Not enrolled: ${e.left} session${e.left === 1 ? '' : 's'} that ${e.left === 1 ? 'is' : 'are'} not interactive or ${e.left === 1 ? 'has' : 'have'} not said.`
   if (e.unknown) s += ` Other sessions may be missing: ${e.unknown}.`
-  s += goals.said + startSaid + closedSentence(repos) + issues.said + unnoted + tookOver
+  // A worker with a goal that stands in no checkout (#4382) can write to GitHub only as the overnight
+  // rules let a post from there, so where it can is said before Dan sleeps.
+  const rootless = e.seats.filter(seat => seat.root === null && Object.hasOwn(goals.goals, seat.id)).map(seat => goals.names[seat.id] ?? 'another session')
+  s += goals.said + startSaid + closedSentence(repos) + noCheckoutSaid(rootless, repos) + issues.said + unnoted + tookOver
   // This session's report, when it works tonight (#1287), is named before the start renders it, so
   // it exists from the first minute, header first, and a night that ends badly still has one (#835, L10).
   const works = e.workers.includes(self)
