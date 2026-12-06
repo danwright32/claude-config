@@ -3564,16 +3564,23 @@ def _records(s, cwd, depth, scripts=None, fields=True):
     one read (claude-config#2301). fields=False leaves each field "" for a caller that reads none: it
     is a reading of each command's words, and every_command, which drops it, asked for all 14,000 of
     claude-sync's on every claude-sync line the Slack drafts gate judged (claude-config#2918)."""
-    # Where each command is and which heredoc bodies the reading skipped, asked for only of a text
-    # that opens a heredoc, for the body a shell reads its commands from (claude-config#4497).
-    parts, spans, bodies = ([], [], []) if "<<" in s else (None, None, None)
     try:
-        if parts is None:
-            cut, crude = commands(s, cwd), False
-        else:
-            cut, crude = commands(s, cwd, heredocs=bodies, parts=parts, spans=spans), False
+        cut, crude = commands(s, cwd), False
     except Unreadable:
-        cut, crude, parts = crude_commands(s, cwd), True, None
+        cut, crude = crude_commands(s, cwd), True
+    # Where each command is and which heredoc bodies the reading skipped, for the body a shell
+    # reads its commands from (claude-config#4497). Read only once such a shell is met in a text
+    # that opens a heredoc, never for every text: a caller that keeps the plain reading of a large
+    # text cannot answer one asking for bodies from it, so that one reads the whole text afresh.
+    heredoc_reading, read_whole = [], not crude
+
+    def read_heredocs():
+        if not heredoc_reading:
+            parts, spans, bodies = [], [], []
+            commands(s, cwd, heredocs=bodies, parts=parts, spans=spans)
+            heredoc_reading.append((parts, spans, bodies))
+        return heredoc_reading[0]
+
     out = []
     for nth, (d, t) in enumerate(cut):
         if fields:
@@ -3623,10 +3630,11 @@ def _records(s, cwd, depth, scripts=None, fields=True):
                 inner, _ = _records(found_script[1], d, depth + 1, scripts, fields)
                 if not inner:
                     del scripts[at]
-        if string is None and why == WHY_INPUT and wrapper in SHELLS and parts is not None:
+        if string is None and why == WHY_INPUT and wrapper in SHELLS and read_whole and "<<" in s:
             # Its commands, never its reason: the shell's record keeps WHY_INPUT below. A body
             # only the crude cut can read is in no record's text, so the reading says so itself,
             # and says the same of a body deeper than it follows, which no record holds either.
+            parts, spans, bodies = read_heredocs()
             for script in _fed_scripts(s, parts, nth, spans, bodies, rest):
                 if depth >= MAX_DEPTH:
                     crude = True
