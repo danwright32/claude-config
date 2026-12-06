@@ -4917,20 +4917,24 @@ Three gates close the three parts of that, all reading commands through one libr
   call, as `bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>`. Every
   push and every commit typed into a Monitor is still refused, the default branch or not. A
   payload that cannot be read (python3 missing, a payload that is no call) is refused when it
-  names a merge, a push, a commit or graphql, or may run a script file. What the guard does not
+  names a merge, a push, a commit or graphql, or may run a script file. So is a command the
+  first filter sends on that `lib/shell-words.py` could not cut into words, the file missing or
+  failing: without it the reader finds a script run only where the command begins with one, and
+  `until bash land.sh; do sleep 60; done` passed unread. What the guard does not
   see is what the shared reader leaves unread from Bash as well: a script named through a
   variable (`bash $F`), a script file that is not there when the Monitor starts, one over 256 KiB,
   a program that is no shell script (a Python file, a Makefile target, a package script), and a
   merge whose word is never written whole (`A=mer; B=ge`). Nor does it refuse a script file that
   commits or pushes a branch other than the default one, which typed into the Monitor it does.
-  Counted on the personal MacBook on 2026-12-05 over the 804 Monitor calls its transcripts held
-  (since 2026-10-27, 754 distinct pairs of a command and its folder, 273 of them sent on to the
-  reader by the first filter), the guard before and after this change each refused none. For 163
+  Counted on the personal MacBook on 2026-12-06 over the 812 Monitor calls its transcripts held
+  (since 2026-10-27, 762 distinct pairs of a command and its folder, 276 of them sent on to the
+  reader by the first filter), the guard before and after this change each refused none. For 164
   of those pairs the folder is gone, and a script run from one reads as not there, so that count
   cannot see a Monitor that ran a merging script from a worktree since removed. Read by the
-  reader, a Monitor's check took 183 to 276 ms on 2026-12-05 against 6 to 10 ms before, and one
-  that leaves at the first filter 9 to 12 ms against 6 to 7 ms (18 runs of each guard for each,
-  on the personal MacBook with other sessions working, load average 15).
+  reader, a Monitor's check took 192 to 382 ms on 2026-12-06 (the middle run of two commands 197
+  and 252 ms) against 7 ms before, and one that leaves at the first filter 8 to 26 ms (middle
+  run 9 ms) against 7 ms (18 runs of each guard for each, on the personal MacBook with other
+  sessions working, load average 22).
   The rows are in `hooks/test-agent-bypass-gates.sh`.
 - `handback-claims-gate.sh` (PreToolUse, SubagentHandback) compares a hand-back's claims ("no
   `--no-verify`", "no overrides", "nothing was bypassed", "I never used SKIP_X") with the commands the

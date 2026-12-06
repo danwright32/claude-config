@@ -39,9 +39,10 @@
 # payload naming a push or a commit beside it, which this guard refuses and the filter does not
 # send on. A Monitor naming none of that leaves before the reader loads.
 #
-# A command this cannot read (a library or python3 missing, a payload that is no call) is refused
-# when the payload names a merge, a push, a commit or graphql, or may run a script file, since
-# letting one through unread is the route this closes (L42, L490).
+# A command this cannot read (a library or python3 missing, a payload that is no call, a command
+# lib/shell-words.py could not cut into words) is refused when the payload names a merge, a push,
+# a commit or graphql, or may run a script file, since letting one through unread is the route
+# this closes (L42, L490).
 
 set -uo pipefail
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
@@ -91,6 +92,20 @@ parsed="$(ps_parse_payload "$payload" raw 2>/dev/null)" \
 cmd="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 [ -n "$cmd" ] || exit 0
+
+# What the reader answers below holds only for a command it could cut into words. Without that
+# it finds a script run only where the command begins with one, so a script run inside a loop
+# would pass unread. 3 is a reading from the crude cut of a command whose quote never closed,
+# which still holds every command.
+ps__read "$cmd"
+case $? in
+  0|3) ;;
+  *)
+    if [ -f "$PS_SHELL_WORDS" ]; then
+      refuse "REFUSED (monitor-action-gate.sh): $PS_SHELL_WORDS could not read the Monitor's command, so whether it merges, pushes or commits, or runs a script file that does, was not read, and $WHY. $DO"
+    fi
+    refuse "REFUSED (monitor-action-gate.sh): $PS_SHELL_WORDS, the reader of the command, is missing, so this gate could not read the Monitor's command: whether it merges, pushes or commits, or runs a script file that does. Install the hooks again with claude-sync pull, which restores the file. Until then, $WHY. $DO" ;;
+esac
 
 # The helper typed into the command is asked about first and by its name, so it is refused in one
 # sentence whichever copy of it the command names and whatever the reader below makes of that file.

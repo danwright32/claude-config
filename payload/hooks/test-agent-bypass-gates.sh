@@ -729,6 +729,43 @@ refused "#4327 a Monitor payload that runs a script and cannot be parsed is refu
 run_hook "$MON_GATE" '{"tool_name":"Monitor","tool_input":{"command":"tail -f /tmp/x/build.log"'
 allowed "#4327 control: a Monitor payload that cannot be parsed and names nothing to run is allowed"
 
+# With nothing to cut the command into words the reader finds a script run only where the command
+# begins with it, so a script run inside a loop would pass unread. The guard is copied beside a lib
+# without lib/shell-words.py: the folder is made here and the library's files copied into it, so
+# the file taken away is the copy's.
+MONNW="$WORK/mon-nowords"
+mkdir -p "$MONNW/lib"
+cp -R "$DIR/lib/." "$MONNW/lib/"
+rm -f "$MONNW/lib/shell-words.py"
+cp "$MON_GATE" "$MONNW/monitor-action-gate.sh"
+mon_nw() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 run_hook "$MONNW/monitor-action-gate.sh" "$(mon_payload_in "$1")"; }
+if [ -f "$DIR/lib/shell-words.py" ] && [ ! -e "$MONNW/lib/shell-words.py" ] && [ -f "$MONNW/lib/merge-target.sh" ]; then
+  check "#4327 control: the copy lacks lib/shell-words.py and nothing else, and the real one is still there" ok
+else
+  check "#4327 control: the copy lacks lib/shell-words.py and nothing else, and the real one is still there" "the copy was not made as meant"
+fi
+mon_nw 'until bash land.sh; do sleep 60; done'
+refused "#4327 with lib/shell-words.py missing, a script run in a Monitor's loop is refused unread"
+says "#4327 and the refusal names the missing file" "shell-words.py"
+mon_nw 'bash land.sh'
+refused "#4327 with lib/shell-words.py missing, a script that merges handed to bash is refused"
+mon_nw 'until bash look.sh | grep -q MERGED; do sleep 30; done'
+refused "#4327 with lib/shell-words.py missing, a script that only looks cannot be told from one that merges, and is refused"
+mon_nw 'tail -n +1 -f /tmp/x/build.log | grep --line-buffered -E "error|done"'
+allowed "#4327 control: with lib/shell-words.py missing, a Monitor tailing a log still goes through"
+mon_nw 'gh pr checks 7 --watch'
+allowed "#4327 control: with lib/shell-words.py missing, a Monitor watching checks still goes through"
+# The same with the file there and failing.
+MONWC="$WORK/mon-wordcrash"; mkdir -p "$MONWC"
+printf '#!/bin/bash\ncase "$*" in *shell-words.py*) echo "Traceback: boom" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v python3)" > "$MONWC/python3"
+chmod +x "$MONWC/python3"
+mon_wc() { PATH="$MONWC:$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 run_hook "$MON_GATE" "$(mon_payload_in "$1")"; }
+mon_wc 'until bash land.sh; do sleep 60; done'
+refused "#4327 with the word reader failing, a script run in a Monitor's loop is refused unread"
+says "#4327 and the refusal says the command could not be read" "could not read the Monitor's command"
+mon_wc 'tail -n +1 -f /tmp/x/build.log'
+allowed "#4327 control: with the word reader failing, a Monitor tailing a log still goes through"
+
 # ---------------------------------------------------------------------------------------------
 echo "handback-claims-gate.sh: a report's 'no overrides' against the agent's own commands"
 
