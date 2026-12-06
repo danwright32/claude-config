@@ -283,12 +283,7 @@ snapshot() {
             printf "%s  %s\n", v, n }'
 }
 
-# The mod folders that hold a manifest, by name, under a header line that never changes, so a Mac
-# with no mods at all still takes a baseline and a first mod arriving later is reported.
-#
-# Then one "@replaced<TAB><mod><TAB><stamp>" line per mod a pull replaced on this Mac, from the
-# record claude-sync writes (lib/mods-replaced.sh, claude-config#2514), so a stamp that moves after
-# the baseline is a mod replaced under this session. Read with builtins, so still no process.
+# The mod folders that hold a manifest, one name a line, from one glob and builtins, so no process.
 mod_names() {
   local m n
   for m in "$RULES_DIR"/mods/*/.claude-plugin/plugin.json; do
@@ -297,6 +292,13 @@ mod_names() {
     printf '%s\n' "${n##*/}"
   done
 }
+
+# Those names under a header line that never changes, so a Mac with no mods at all still takes a
+# baseline and a first mod arriving later is reported.
+#
+# Then one "@replaced<TAB><mod><TAB><stamp>" line per mod a pull replaced on this Mac, from the
+# record claude-sync writes (lib/mods-replaced.sh, claude-config#2514), so a stamp that moves after
+# the baseline is a mod replaced under this session. Read with builtins, so still no process.
 mod_snapshot() {
   [ -d "$RULES_DIR/mods" ] || return 0
   printf '#mods\n'
@@ -392,8 +394,22 @@ loaded_known=""
 # the process loaded, one that arrived after it started, or, with no record, not known which. A mod
 # that arrived in the same pull is named as arrived only. A replaced mod since removed has no stamp
 # line (the reader skips it), so it is said as removed only.
+#
+# Both lists below are captured whole and then read, never read from a process substitution: that
+# is a child the shell does not wait for, and bash 3.2 can drop what is printed after it exits.
 arrived="" back="" removed="" removed_unloaded="" replaced="" arrived_replaced="" replaced_unknown=""
 if [ -n "$mods_diff" ]; then
+  classified="$(printf '%s\n' "$mods_diff" | awk -F '\t' -v known="${loaded_known:-0}" '
+    src == "loaded" { L[$0] = 1; next }
+    $2 == "#mods" { next }
+    $2 == "@replaced" { if ($1 == "new") r[$3] = 1; next }
+    $1 == "new" { a[$2] = 1; next }
+    $1 == "gone" { g[$2] = 1 }
+    END {
+      for (n in a) print ((known == 1 && (n in L)) ? "back" : "arrived") "\t" n
+      for (n in g) print ((known == 1 && !(n in L)) ? "removed-unloaded" : "removed") "\t" n
+      for (n in r) if (!(n in a)) print (known != 1 ? "replaced-unknown" : ((n in L) ? "replaced" : "arrived-replaced")) "\t" n
+    }' ${loaded_known:+src=loaded "$MODS_LOADED"} src=diff - | sort)"
   while IFS=$'\t' read -r kind name; do
     case "$kind" in
       arrived) arrived="${arrived:+$arrived }$name" ;;
@@ -404,26 +420,18 @@ if [ -n "$mods_diff" ]; then
       arrived-replaced) arrived_replaced="${arrived_replaced:+$arrived_replaced }$name" ;;
       replaced-unknown) replaced_unknown="${replaced_unknown:+$replaced_unknown }$name" ;;
     esac
-  done < <(printf '%s\n' "$mods_diff" | awk -F '\t' -v known="${loaded_known:-0}" '
-    src == "loaded" { L[$0] = 1; next }
-    $2 == "#mods" { next }
-    $2 == "@replaced" { if ($1 == "new") r[$3] = 1; next }
-    $1 == "new" { a[$2] = 1; next }
-    $1 == "gone" { g[$2] = 1 }
-    END {
-      for (n in a) print ((known == 1 && (n in L)) ? "back" : "arrived") "\t" n
-      for (n in g) print ((known == 1 && !(n in L)) ? "removed-unloaded" : "removed") "\t" n
-      for (n in r) if (!(n in a)) print (known != 1 ? "replaced-unknown" : ((n in L) ? "replaced" : "arrived-replaced")) "\t" n
-    }' ${loaded_known:+src=loaded "$MODS_LOADED"} src=diff - | sort)
+  done <<< "$classified"
 fi
 
 # After a compaction: the mods on disk the process did not load, less any this prompt names anyway.
 still=""
 if [ -n "$restate" ] && [ -n "$loaded_known" ]; then
+  unloaded="$(mod_names | awk 'src == "loaded" { L[$0] = 1; next } !($0 in L)' src=loaded "$MODS_LOADED" src=disk -)"
   while IFS= read -r name; do
+    [ -n "$name" ] || continue
     case " $arrived $arrived_replaced " in *" $name "*) continue ;; esac
     still="${still:+$still }$name"
-  done < <(mod_names | awk 'src == "loaded" { L[$0] = 1; next } !($0 in L)' src=loaded "$MODS_LOADED" src=disk -)
+  done <<< "$unloaded"
 fi
 
 # What a mod the process never named is missing, and the step that loads it: the same words in every
