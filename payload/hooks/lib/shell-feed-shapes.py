@@ -61,6 +61,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -241,8 +242,9 @@ class Oracle:
         for name, shell in self.outer:
             if not shell:
                 continue
-            folder = os.path.join(self.runs, "%s-%s" % (tag, name))
-            os.makedirs(folder, exist_ok=True)
+            # A folder of its own for each run, so a call asked again neither finds the files an
+            # earlier run left nor reads that run's stand in lines as its own.
+            folder = tempfile.mkdtemp(prefix="%s-%s-" % (tag, name), dir=self.runs)
             log = os.path.join(folder, ".feed-shapes-log")
             env = {"HOME": self.home, "PATH": self.path, "FEED_SHAPES_LOG": log, "LANG": "C"}
             p = subprocess.Popen([shell, "-c", command], cwd=folder, env=env, stdin=subprocess.DEVNULL,

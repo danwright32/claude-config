@@ -1893,5 +1893,9 @@ UNTOLD = ("a database client is named in a command only a crude cut can read, wh
 def read_crudely(command, sw, cwd):
     """Whether the reading of command may leave out a command it runs (the reader's read_crudely(),
     claude-config#4507). bash_findings() is only asked of a command naming a client, so such a
-    command is asked about whatever its records hold, and cli_read_approval() approves none."""
-    return sw.read_crudely(command, cwd if isinstance(cwd, str) else "")
+    command is asked about whatever its records hold, and cli_read_approval() approves none. A
+    reading that fails is not one that read every command (L11)."""
+    try:
+        return bool(sw.read_crudely(command, cwd if isinstance(cwd, str) else ""))
+    except Exception:
+        return True

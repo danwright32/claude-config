@@ -3915,7 +3915,8 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
     says s itself, or the body of a heredoc a shell in it reads its commands from, could only be read
     by the crude cut, or that such a body lies deeper than the reading follows, or that s hands a
     shell or a script file a text that cannot be told before it runs (a filter's output, a file
-    written twice, an echo holding a backslash). That body's commands follow the shell's record as a string's follow its
+    written twice, an echo holding a backslash), or that the same is true of a string a wrapper in
+    s hands a shell or eval. That body's commands follow the shell's record as a string's follow its
     wrapper's, the shell's record keeping its reason (claude-config#4497). scripts, a list, asks for the commands of each
     script file a command runs as well, right after its record, and is given (path, text) for each
     one read (claude-config#2301). fields=False leaves each field "" for a caller that reads none: it
@@ -4016,6 +4017,9 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True):
                 why = why or WHY_DEEP
             else:
                 inner, inner_crude = _records(string, d, depth + 1, scripts, fields, unheld, feed)
+                # The string's commands are the line's, so a reading of it that may leave one out
+                # is one of the line that may.
+                crude = crude or inner_crude
                 if inner_crude:
                     why = why or WHY_QUOTE
                 for _, t2, _, rest2, _, _, _ in inner:

@@ -107,6 +107,45 @@ says "a script on disk the line does not write hands nothing unread" "sed 's/a/b
 says "a quote that never closes is crude, with nothing handed unread" 'git status "x' "1"
 says "words the line states, piped to a shell, are neither" "echo 'git status' | bash" "0"
 says "a filter whose output no shell runs is neither" "echo 'git status' | sed -e 's/a/b/'" "0"
+# What a -c string's own reading says reaches the line's: the string's commands are commands the
+# line runs.
+says "a filter's output a shell runs inside a -c string is crude, and that shell is handed it unread" \
+  "$(printf "bash -c \"sed -e 's/^#//' <<EOF | sh\n#true\nEOF\"")" "1[sh]"
+says "a quote that never closes inside a -c string is crude, with nothing handed unread" "bash -c \"git status 'x\"" "1"
+says "a -c string the reader reads whole is neither" "bash -c 'git status; echo ok'" "0"
+read_exit() {   # read_exit <label> <command> <wanted exit code of the read mode>
+  local code
+  printf '%s' "$2" | python3 -B "$DIR/lib/shell-words.py" read >/dev/null 2>&1
+  code=$?
+  if [ "$code" = "$3" ]; then check "$1" ok; else check "$1" "exited $code, wanted $3"; fi
+}
+read_exit "the read mode exits 3 for a filter's output a shell runs inside a -c string" \
+  "$(printf "bash -c \"sed -e 's/^#//' <<EOF | sh\n#true\nEOF\"")" 3
+read_exit "the read mode exits 0 for a -c string it reads whole" "bash -c 'git status; echo ok'" 0
+
+# The same call asked twice is run afresh each time: the second run neither sees the first's files
+# nor reads its stand ins' lines.
+oracle_work="$(mktemp -d "${TMPDIR:-/tmp}/feed-oracle.XXXXXX")"
+repeat="$(python3 -B - "$DIR/lib/shell-feed-shapes.py" "$oracle_work" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("feed_shapes_repeat", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+oracle = m.Oracle(sys.argv[2])
+call = "[ -e ran-once ] || git push; touch ran-once"
+first, _ = oracle.ran(call, "git push")
+call2 = "[ -e ran-once ] && git push; touch ran-once"
+second, _ = oracle.ran(call2, "git push")
+third, _ = oracle.ran(call2, "git push")
+again, _ = oracle.ran(call, "git push")
+print("%d %d %d %d" % (len(first), len(second), len(third), len(again)))
+PY
+)"
+rm -rf "$oracle_work"
+outer=0
+for s in bash zsh; do [ -x "/bin/$s" ] || [ -x "/usr/bin/$s" ] && outer=$((outer + 1)); done
+if [ "$repeat" = "$outer 0 0 $outer" ]; then check "the stand in oracle runs a repeated call afresh" ok
+else check "the stand in oracle runs a repeated call afresh" "got $repeat, wanted $outer 0 0 $outer"; fi
 
 echo "a caller that reads what a shell is handed its own way can ask for the reading without it"
 feeds() {   # feeds <label> <command> <feed, as python writes it> <wanted: every_command()'s commands, a | between>

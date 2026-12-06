@@ -761,6 +761,24 @@ PY
 )"
 [ -z "$unscreened" ] && check "every client, tool and key the classifier knows holds a screen word" ok || check "every client, tool and key the classifier knows holds a screen word" "not screened: $unscreened"
 
+# A reader whose read_crudely() fails has not read every command, so the call is taken as one it
+# may have left a command out of (claude-config#4507), as lib/agent-overrides.py takes it.
+failed_read="$(python3 -I -B - "$DIR/lib/db-write-calls.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("db_write_calls_shared", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+class Failing:
+    def read_crudely(self, s, cwd=""):
+        raise RuntimeError("stand in")
+try:
+    print(m.read_crudely("psql -c 'select 1'", Failing(), ""))
+except Exception as e:
+    print("raised " + type(e).__name__)
+PY
+)"
+[ "$failed_read" = True ] && check "a reader whose read_crudely() fails counts as one that may leave a command out" ok || check "a reader whose read_crudely() fails counts as one that may leave a command out" "got $failed_read"
+
 # --- one Apply covers one migration (claude-config#2763) -----------------------------------------
 # Applying one migration through /db-apply was a dry run, a push and a read back, each asked about
 # after Dan had already answered the skill's own Apply or Cancel picker. Now: a dry run and a read
