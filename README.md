@@ -3591,7 +3591,17 @@ never ends, an eval that changes directory, wrapping past five deep) is reported
 naming it, and `check-wrapped-commands.sh` refuses any such command that names git, gh or rtk, once
 for every gate, with `SKIP_WRAPPED_CHECK=1` as its one command override. So `bash ./build.sh && git
 push` is refused, since what the script does is not in the command: run the script and the push as
-two commands. A script run by its path or sourced is the same script file (#1623): `./build.sh &&
+two commands. A shell fed its commands by a heredoc (`bash <<'EOF'`, or the heredoc given to a bare
+`cat` piped straight into the shell) is still reported as unreadable, so that refusal stands, and
+the heredoc's body is read as well (claude-config#4497): its commands are handed to every gate as
+commands of their own, one wrapper deeper, so a gate that judges each command (the temporary
+worktree gate, the database ask, the agent gates) judges those too, where it saw none of them
+before. An unquoted body is read with the backslashes the outer shell removes taken out, and a
+body that cannot be read to its end, or one nested past five deep, makes the whole reading a crude
+one, which every gate treats as a command it could not read. Not read: a command piped to a shell
+from `echo` or `printf`, a heredoc that reaches the shell through another program (`tee`, `sed`),
+and a heredoc written to a file a shell then runs. A script run by its path or sourced is the same
+script file (#1623): `./build.sh &&
 git push`, `scripts/x.sh; gh pr create`, `~/bin/x && rtk init` and `source ./env.sh && git push` are
 refused alike. A path is any command word holding a slash, judged from the word alone (no file is
 opened), except one named git, gh or rtk, which every gate reads by that name, and a program in the
