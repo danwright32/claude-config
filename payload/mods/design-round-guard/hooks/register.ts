@@ -214,7 +214,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { patchedPaths, readPatch } from './mod-kit/patch.ts'
 import { freshTemp, leadingVariable } from './mod-kit/scriptvars.ts'
 import { guardAsks } from './mod-kit/designquestions.ts'
-import { askFault } from './mod-kit/shown.ts'
+import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 
 // Design round guard (claude-config#978). Dan, 2026-10-08: "claude should never design something
 // without my input. If we can make this something that can't be ignored rather than just a memory,
@@ -3601,8 +3601,11 @@ export const register: Register = on => {
     // holding what he cannot see, markup a surface hides, or more than the dialog shows whole is
     // refused before he is asked, and nothing is recorded. `yours` says which part of the question
     // the session wrote and can reword.
-    const asked = async (question: string, options: { label: string; description: string }[], yours: string): Promise<{ r: Awaited<ReturnType<typeof next>>; chosen?: string; none?: string }> => {
-      const sent = { ...e, questions: [{ question, header: HEADER, options, multiSelect: false }] } as typeof e
+    const asked = async (worded: string, options: { label: string; description: string }[], yours: string): Promise<{ r: Awaited<ReturnType<typeof next>>; chosen?: string; none?: string }> => {
+      // Asked as labeled lines where a part of it was set in columns (#4512), which is the text
+      // the check below judges and the one his answer comes back under.
+      const question = drawnQuestion(worded)
+      const sent ={ ...e, questions: [{ question, header: HEADER, options, multiSelect: false }] } as typeof e
       const unread = askFault(sent as unknown as Record<string, unknown>)
       if (unread !== undefined)
         return {

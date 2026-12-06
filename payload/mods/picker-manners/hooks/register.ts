@@ -6,7 +6,7 @@ import { asksQuiet, heldToReadable, issuesNamedIn, leftOffIssues, owedLeftOff, o
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
-import { askFault } from './mod-kit/shown.ts'
+import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 import { biggerOffer, biggerOwed, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { isOwnDialog } from './mod-kit/asked.ts'
 
@@ -190,7 +190,8 @@ export const register: Register = on => {
       source: (e.metadata as { source?: string } | undefined)?.source,
     })
     if (why) return { deny: why }
-    const question = String(e.questions?.[0]?.question ?? '')
+    let question = String(e.questions?.[0]?.question ?? '')
+    let sent = e
     // #3321: a checked box on an issue reads as settled by Dan, and his answer covers a question
     // only because he read it. So a picker whose answer would be written onto an issue, and which
     // he could not read as written by the one check of text a person approves in a picker
@@ -217,9 +218,20 @@ export const register: Register = on => {
       if (unread !== undefined) {
         if (!(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unreadRefusal(unread, question, source) }
         ownUnread = true
+      } else if (typeof source !== 'string') {
+        // #4512: a session's own picker set in columns is asked as labeled lines, which is what
+        // the check above judged, and that text is the question from here on: the one his answer
+        // comes back under and the one written onto the issue. A picker under a guard's source is
+        // worded by that guard, and a mod's own dialog is asked as the mod asks it.
+        const drawn = drawnQuestion(question)
+        const [first, ...rest] = e.questions ?? []
+        if (drawn !== question && first !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
+          sent = { ...e, questions: [{ ...first, question: drawn }, ...rest] } as typeof e
+          question = drawn
+        }
       }
     }
-    const r = await next(e)
+    const r = await next(sent)
     // #1279: a question about an issue goes into that issue's Open questions.
     const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
     // A multi-select answer arrives as a list, and is an answer all the same (lessons review).

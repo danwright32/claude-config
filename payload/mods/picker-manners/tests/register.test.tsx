@@ -435,6 +435,32 @@ test('a question naming an issue that Dan could not read as written is refused b
   expect(w.edits.map(x => x.body)).toEqual(['The bug.\n\n## Open questions\n\n- [x] How long should issue #12 keep a record? (answered 1969-12-31 ET: 7 days)'])
 })
 
+// #4512: a question set in columns by runs of spaces reads as one block in the phone app, so one
+// whose answer is written onto an issue is asked as labeled lines (Dan, 2026-12-05: "Redraw it,
+// refuse if it can't"). The world answers under the question the dialog was handed, so an answer
+// found, and the labeled lines on the issue, show the redrawn text is what was asked.
+test('a question naming an issue that is set in columns is asked as labeled lines, and one that cannot be redrawn is refused (#4512)', { plugins: [kitWithRepo] }, async ($, on) => {
+  const w = issueWorld(on, '7 days', { 12: SECTION })
+  const ask = async (question: string) =>
+    (await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q9', questions: [{ question, header: 'Keep', multiSelect: false, options: [{ label: '1 day', description: 'x' }, { label: '7 days', description: 'y' }] }] } as never)) as { deny?: string; text?: string }
+  const ragged = await ask(`How long should issue #12 keep a record?\n${'Kind'.padEnd(12)}${'Now'.padEnd(10)}After\n${'Logs'.padEnd(12)}1 day\n${'Records'.padEnd(12)}${'7 days'.padEnd(10)}30 days`)
+  await w.settle()
+  expect(ragged.text).toBeUndefined()
+  expect(ragged.deny).toContain('The question would not reach Dan as written: lines 2 to 4 of it set text in columns by runs of spaces')
+  expect(ragged.deny).toContain('so it cannot be redrawn as labeled lines')
+  expect(w.edits).toEqual([])
+  const columns = await ask(`How long should issue #12 keep a record?\n${'Logs'.padEnd(12)}1 day\n${'Records'.padEnd(12)}7 days`)
+  await w.settle()
+  expect(columns.deny).toBeUndefined()
+  expect(columns.text).toBe('answered')
+  expect(w.edits.length).toBe(1)
+  expect(w.edits[0]?.body).toContain('Logs: 1 day')
+  expect(w.edits[0]?.body).toContain('Records: 7 days')
+  expect(w.edits[0]?.body).toContain('- [x] How long should issue #12 keep a record?')
+  expect(w.edits[0]?.body).toContain('(answered 1969-12-31 ET: 7 days)')
+  expect(w.edits[0]?.body).not.toContain('Logs  ')
+})
+
 // #3321: the refusal covers only a picker whose answer this mod would write onto an issue. One
 // naming no issue is no approval this mod records, so it is asked as before, whatever it holds;
 // a guard that acts on its answer judges it for itself.

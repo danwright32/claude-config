@@ -88,7 +88,7 @@ import {
 import { currentText } from './mod-kit/inputs.ts'
 import { withoutOwnFolder } from './mod-kit/scriptvars.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { askFault } from './mod-kit/shown.ts'
+import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 import { declinedNote, engineFacts, namedReaders, type Named } from './named.ts'
 
 // The area check (claude-config#1506), phase 2 (#1509): the HOLD. Dan, 2026-10-22: sessions build
@@ -1440,7 +1440,10 @@ export const register: Register = on => {
     // fails is refused before he is asked, and nothing is recorded. The hook words the question,
     // so what a session can change is a field it sent; a name the question shows that is itself
     // at fault cannot be asked about, which is said and never hidden (L111).
-    const sent = { ...e, questions: [{ question: q.question, header: HEADER, options: q.options, multiSelect: false }] } as typeof e
+    // Asked as labeled lines where a name the question shows set it in columns (#4512), which is
+    // the text the check below judges and the one his answer comes back under.
+    const asked = drawnQuestion(q.question)
+    const sent = { ...e, questions: [{ question: asked, header: HEADER, options: q.options, multiSelect: false }] } as typeof e
     const unread = askFault(sent as unknown as Record<string, unknown>)
     if (unread !== undefined)
       return {
@@ -1451,8 +1454,8 @@ export const register: Register = on => {
     const say = (text: string) => ({ ...r, context: [...(r.context ?? []), text] })
     const out = (r.result ?? {}) as AskResult
     if (out.afkTimeoutMs !== undefined) return say(`Dan did not answer: the dialog closed by itself while he was away, so nothing is recorded and ${heldNames(h)} ${h.more?.length ? 'stay' : 'stays'} held. Ask him again when he is back.`)
-    const shown = typeof out.questions?.[0]?.question === 'string' ? (out.questions[0].question as string) : q.question
-    const chosen = out.answers?.[shown] ?? out.answers?.[q.question]
+    const shown = typeof out.questions?.[0]?.question === 'string' ? (out.questions[0].question as string) : asked
+    const chosen = out.answers?.[shown] ?? out.answers?.[asked]
     if (typeof chosen !== 'string' || !chosen.trim()) return say(`Dan gave no answer, so nothing is recorded and ${heldNames(h)} ${h.more?.length ? 'stay' : 'stays'} held. Ask him again, or leave it.`)
     if (!q.options.some(o => o.label === chosen)) {
       const parts = { still: `${heldNames(h)} ${h.more?.length ? 'stay' : 'stays'} held`, again: `ask him again: ${asking(h)}` }

@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
-import { MAX_QUESTION, MAX_QUESTION_ROWS, MAX_SPARE_ROWS, QUESTION_COLUMNS, askFault, columnsIn, rowsAt, shownFault, unindented, unseenIn } from '../hooks/shown.ts'
+import { MAX_QUESTION, MAX_QUESTION_ROWS, MAX_SPARE_ROWS, NARROW_RULE, QUESTION_COLUMNS, askFault, columnsIn, drawnQuestion, laidOut, relaid, rowsAt, shownFault, unindented, unseenIn } from '../hooks/shown.ts'
 
 // Text a person approves in a picker (#3321): the one check every guard that records a picker's
 // answer runs its call through, moved here from the lesson picker (#3295), whose own suite still
@@ -152,4 +152,107 @@ test('a call with no question to read is judged as holding none, never thrown on
   expect(askFault({ questions: 'not a list' })?.what ?? 'none').toBe('none')
   expect(askFault({ questions: [null] })).toBeUndefined()
   expect(askFault({ questions: [{ question: 7 }] })).toBeUndefined()
+})
+
+// A question laid out for a fixed width font (#4512): the phone app shows the same text in a
+// proportional font, so text set in columns by runs of spaces is redrawn as labeled lines when it
+// is asked, and only one that cannot be redrawn is refused. tools/check-mod-question-layout.sh
+// names the same texts in a mod's source through laidOut, the one reading of the rule.
+
+const row = (...cells: string[]) => cells.map((c, k) => (k < cells.length - 1 ? c.padEnd(k === 0 ? 12 : 20) : c)).join('')
+const PAIRS = ['Which should I build?', row('Size', '2 files'), row('Risk', 'low'), 'Pick one.'].join('\n')
+const TABLE = ['Which option?', row('Option', 'Cost', 'Risk'), row('Keep it', '$0', 'stale data'), row('Rebuild', '2 days', 'new bugs'), 'Pick one.'].join('\n')
+const LABELED = ['Which option?', '', 'Keep it', 'Cost: $0', 'Risk: stale data', '', 'Rebuild', 'Cost: 2 days', 'Risk: new bugs', '', 'Pick one.'].join('\n')
+const CANNOT = 'so it cannot be redrawn as labeled lines: write each fact as a label, a colon and its value on a line of its own, since the phone app shows a question in a font where spaces line nothing up and a long rule wraps'
+
+test('text set apart by a run of spaces, and a rule past the narrow limit, are each named by their line', () => {
+  expect(NARROW_RULE).toBe(12)
+  expect(laidOut(PAIRS)).toEqual({ what: 'columns', line: 2 })
+  expect(laidOut(`One.\n${at(0x2500).repeat(13)}\nTwo.`)).toEqual({ what: 'rule', line: 2, length: 13 })
+  expect(laidOut(`Risk ${'='.repeat(20)} low`)).toEqual({ what: 'rule', line: 1, length: 20 })
+  // What is no column and no rule: labeled lines, a line set in from the left, a rule at the limit.
+  expect(laidOut(LABELED)).toBeUndefined()
+  expect(laidOut('Facts:\n  Size: 2 files\n  Risk: low')).toBeUndefined()
+  expect(laidOut(`One.\n${'-'.repeat(12)}\nTwo.`)).toBeUndefined()
+  expect(laidOut('')).toBeUndefined()
+  // A name the caller shows is its own to show: spaces inside it set nothing in columns.
+  expect(laidOut('Save notes  final.md now?')).toEqual({ what: 'columns', line: 1 })
+  expect(laidOut('Save notes  final.md now?', ['notes  final.md'])).toBeUndefined()
+})
+
+test('rows of a label and a value are redrawn as a label, a colon and the value', () => {
+  expect(relaid(PAIRS)).toEqual({ text: 'Which should I build?\nSize: 2 files\nRisk: low\nPick one.' })
+  // A label that already ends in a colon keeps the one.
+  expect(relaid(`${row('Size:', '2 files')}\n${row('Risk:', 'low')}`)).toEqual({ text: 'Size: 2 files\nRisk: low' })
+})
+
+test('rows under a line that names their columns are redrawn as a label and a named line for each value', () => {
+  expect(relaid(TABLE)).toEqual({ text: LABELED })
+  // The names set in from the left over the values alone, a rule under them, and a value carried
+  // on to a second line: the table the bigger is better guard drew before #4501.
+  const old = [`${' '.repeat(12)}${'As asked'.padEnd(20)}Bigger`,at(0x2500).repeat(48), row('Size', '2 files, 40 lines', '5 files'), row('Risk', 'low', 'a wider change'), `${' '.repeat(32)}to review`].join('\n')
+  expect(relaid(old)).toEqual({ text: 'Size\nAs asked: 2 files, 40 lines\nBigger: 5 files\n\nRisk\nAs asked: low\nBigger: a wider change to review' })
+})
+
+test('a rule past the limit on a line of its own is taken out, with one blank line where it stood', () => {
+  const rule = at(0x2500).repeat(40)
+  expect(relaid(`One.\n${rule}\nTwo.`)).toEqual({ text: 'One.\n\nTwo.' })
+  expect(relaid(`One.\n\n${rule}\n\nTwo.`)).toEqual({ text: 'One.\n\nTwo.' })
+  expect(relaid(`${rule}\nOne.\n${rule}`)).toEqual({ text: 'One.' })
+})
+
+test('a run of spaces that sets no column is drawn as one space, and no colon is put into prose', () => {
+  expect(relaid('One sentence.  Another one.')).toEqual({ text: 'One sentence. Another one.' })
+  expect(relaid('1.  First\n2.  Second')).toEqual({ text: '1. First\n2. Second' })
+  expect(relaid('-  First\n-  Second')).toEqual({ text: '- First\n- Second' })
+  // A line standing alone is no row of a table, whatever the run's length.
+  expect(relaid('Use the      old one.')).toEqual({ text: 'Use the old one.' })
+  // A line set in from the left keeps its place.
+  expect(relaid('Facts:\n  One.  Two.')).toEqual({ text: 'Facts:\n  One. Two.' })
+})
+
+test('text already in labeled lines is handed back as it is, and a redrawn text is redrawn no further', () => {
+  for (const text of [LABELED, 'Let this edit go ahead without a round?', 'Facts:\n  Size: 2 files\n  Risk: low', '']) {
+    const again = relaid(text)
+    expect('text' in again && again.text === text).toBe(true)
+    expect(drawnQuestion(text)).toBe(text)
+  }
+  expect(relaid(LABELED)).toEqual({ text: LABELED })
+  expect(drawnQuestion(TABLE)).toBe(LABELED)
+  expect(drawnQuestion(drawnQuestion(TABLE))).toBe(LABELED)
+  expect(laidOut(drawnQuestion(TABLE))).toBeUndefined()
+  expect(laidOut(drawnQuestion(PAIRS))).toBeUndefined()
+})
+
+test('a question that cannot be redrawn is refused with why, and handed back as it was', () => {
+  const ragged = [row('Option', 'Cost', 'Risk'), row('Keep it', '$0'), row('Rebuild', '2 days', 'new bugs')].join('\n')
+  expect(relaid(ragged)).toEqual({ fault: `lines 1 to 3 of it set text in columns by runs of spaces, and those rows do not each hold as many texts as the first, which names them, ${CANNOT}` })
+  const beside = `Risk ${at(0x2500).repeat(16)} low`
+  expect(relaid(beside)).toEqual({ fault: `line 1 of it holds a rule of 16 characters beside words, and a rule is at most ${NARROW_RULE}, ${CANNOT}` })
+  const adrift = [row('Size', '2 files'), row('Risk', 'low'), `${' '.repeat(15)}and more`].join('\n')
+  expect(relaid(adrift)).toEqual({ fault: `line 3 of it is set in under a row of columns at a place where none of the row's texts starts, so which text it carries on cannot be told, ${CANNOT}` })
+  for (const text of [ragged, beside, adrift]) expect(drawnQuestion(text)).toBe(text)
+})
+
+test('a picker whose question can be redrawn is not refused, and one that cannot is refused as the question', () => {
+  expect(askFault(call({}, { question: TABLE }))).toBeUndefined()
+  expect(askFault(call({}, { question: PAIRS }))).toBeUndefined()
+  expect(askFault(call({}, { question: LABELED }))).toBeUndefined()
+  const ragged = [row('Option', 'Cost', 'Risk'), row('Keep it', '$0'), row('Rebuild', '2 days', 'new bugs')].join('\n')
+  expect(askFault(call({}, { question: ragged }))).toEqual({ what: 'The question', fault: `lines 1 to 3 of it set text in columns by runs of spaces, and those rows do not each hold as many texts as the first, which names them, ${CANNOT}` })
+  // A file's own name is the mod's to show, so spaces in it are no column of the question's.
+  expect(askFault(call({}, { question: `Save this?\n${row('notes', 'final.md')}\n${row('old', 'draft.md')}` }), [row('notes', 'final.md'), row('old', 'draft.md')])).toBeUndefined()
+})
+
+test('a question is held to its rows as it is redrawn, since that is what is asked', () => {
+  const rows = (n: number) => [row('Option', 'Cost', 'Risk'), ...Array.from({ length: n }, (_, k) => row(`Way ${k + 1}`, `${k} days`, 'low'))].join('\n')
+  // Four rows of three texts are a label and two lines each, with a blank line between: 15 rows.
+  expect(rowsAt(drawnQuestion(rows(4)))).toBe(15)
+  expect(askFault(call({}, { question: rows(4) }))).toBeUndefined()
+  // Six are 23 rows, past the 20 a question is asked up to, though the columns took 7.
+  expect(rowsAt(rows(6))).toBe(7)
+  expect(askFault(call({}, { question: rows(6) }))).toEqual({
+    what: 'The question',
+    fault: `once drawn as labeled lines, it takes 23 rows in a window ${QUESTION_COLUMNS} columns wide, and text is asked only up to ${MAX_QUESTION_ROWS} rows, so that no part of it is far above the answers`,
+  })
 })

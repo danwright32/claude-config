@@ -10115,11 +10115,46 @@ every guard's picker, a scan, and renders of the phone.
   1,406 were drawn with them and 1,510 closed up, and the tallest drawn with them took 16 rows.
   None of the grid is refused either way, and this Mac held no stored question of this kind to
   replay. What a record keeps of a question has no blank line.
-- **Not held.** The scan reads source, so text a mod is handed at run time and passes through
-  as lines is not seen, and `shownFault` refuses no column or rule at run time: that would change
-  what every guard's picker is refused for, and was left for Dan to decide. The picker of no
-  bigger version keeps its wording (his decision of 2026-12-05, on #4364): it pads nothing and
-  draws no rule, and its facts begin with a two space indent.
+- **Held when a question is asked, too (#4512).** The scan reads source, so text a mod is handed
+  at run time (a model's words, a stored record) was not seen. Dan decided on 2026-12-05, by
+  picker, "Redraw it, refuse if it can't (Recommended)". So `askFault` in `hooks/shown.ts` judges
+  a question as `relaid` redraws it, and refuses one that cannot be redrawn, with its line and the
+  reason. What a column and a rule are is one function, `laidOut`, in that file: a line with a
+  run of two or more spaces between two characters that are not spaces, or one character that is
+  no letter, digit or space more than `NARROW_RULE` times running (the constant moved there from
+  the layout, which hands it on). The scan no longer keeps a reading of its own: its Python
+  reader hands every text a mod writes out, and every text a repeat draws, to `laidOut` through
+  `tools/lib/question-text.mjs`, the way `hooks/lib/picker-check.mjs` runs `askFault` for the
+  hooks that are not mods, so the two give one verdict on one text and section 8 of
+  `tests/test-mod-question-layout.sh` holds that. Measured before the scan was widened to
+  columns typed out as spaces, 2026-12-06: of the 33,156 texts in the 23 mods' own code none
+  holds such a line and none a rule past the limit, so the list of excused lines did not grow.
+  Counting a run of spaces between two values a template inserts would have named one line, the
+  goals pane's, which draws no question, so the scan still does not see that.
+  - **What is redrawn.** Rows of two texts become "Label: value". Rows of three or more under a
+    first row naming them become the row's first text on a line of its own and a "Name: value"
+    line for each of the others, a blank line between rows, as the layout draws a compared fact.
+    A line set in to where one of a row's texts starts carries that text on. A line of marks
+    alone holding a long rule, or standing between two rows, is taken out. A run of spaces after
+    the end of a sentence or clause, after a list's mark, or in a line no row stands beside
+    becomes one space, so no colon is ever put into prose. Spaces at the start of a line are
+    left: the picker of no bigger version keeps its two space indent (Dan, 2026-12-05, #4364).
+  - **What is refused.** Rows that do not each hold as many texts as the row naming them, a
+    long rule beside words, a line set in under a row where none of its texts starts, and a
+    question past its rows once redrawn. The first row of a table is read as its names: a table
+    of three or more columns with no such row is redrawn with its first row's texts as names.
+  - **Who redraws.** A guard that sends the call on puts the question through `drawnQuestion`
+    first: the area check, the design round guard, and picker manners for a session's own
+    picker whose answer goes onto an issue (never a picker under a guard's source or a mod's own
+    dialog). Ask before saving, sleep mode's morning pickers and the bigger is better guard each
+    hold the question word for word against something Dan approves (a rule and its SHORT line,
+    the numbers offered, the guard's stored picker), so where the redraw goes there is a
+    decision for each and they are not wired: a question that can be redrawn is asked as written
+    there, as before, and one that cannot is refused. A mod's own dialog (`recordedAsk`) is still
+    only recorded, and its record now counts one that cannot be redrawn as refused.
+  - **A name the caller shows is left alone.** `askFault` hands its `files` on, and nothing
+    inside one is read as a column or a rule, so a file whose name holds two spaces can still
+    be asked about.
 - **The settled designs were redrawn to match, on Dan's answer.** Dan chose "1.1 Update the design
   pages" on 2026-12-05, in the main session's picker "Which of these should I act on?", under the
   line "the settled design pages for the offer picker (docs/design/bigger-is-better-offer.html and
