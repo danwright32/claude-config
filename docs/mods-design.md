@@ -388,6 +388,9 @@ and settles its own surfaces in rounds of its own before it is built.
      a call the permission check refused overnight is not run again because the hook was cut.
      Awake, or with a sleep record that cannot be read (which the hook reads as awake too), their
      answer is left as it is. Where the hooks beneath cannot be asked it answers with no retry.
+     It asks them inside the catch's own 1,000 ms, so it starts through `withinGrace`: with less
+     than half of that left it asks nothing beneath and answers with no retry, awake or asleep,
+     since a catch cut in its turn would leave the retry standing.
      None of these four catches has been cut in a live session: each is read in the test engine,
      or by asking the catch on its registration directly.
 

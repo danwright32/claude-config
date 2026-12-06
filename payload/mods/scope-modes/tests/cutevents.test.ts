@@ -29,14 +29,14 @@ const registered = (event: string) => {
   return found
 }
 // What a catch is handed as `next`: whether the hook had asked the hooks beneath, why it failed,
-// and the hooks beneath themselves, counted.
+// how much of the catch's own time is left, and the hooks beneath themselves, counted.
 const nextOf = (called: boolean, beneath: () => object, kind = 'timeout') => {
   const next = Object.assign(
     async () => {
       next.asked += 1
       return beneath()
     },
-    { called, asked: 0, error: { kind } },
+    { called, asked: 0, error: { kind }, budget: { remainingMs: 1000 } },
   )
   return next
 }
@@ -318,6 +318,18 @@ test('#3655: where the hooks beneath cannot be asked, the catch at a refused per
     throw new Error('beneath failed')
   })
   expect(answer).toEqual({})
+})
+
+test('#3655: a catch at a refused permission that starts with too little of its own time left asks nothing beneath and answers with no retry, since a catch cut in its turn would leave the retry standing', async () => {
+  const { caught } = registered('classic.PermissionDenied')
+  const next = nextOf(false, BENEATH)
+  next.budget.remainingMs = 499
+  expect(await caught!(engine().$, REFUSED, next)).toEqual({})
+  expect(next.asked).toBe(0)
+  // With the time it reserves still left, the same catch asks them.
+  next.budget.remainingMs = 500
+  expect(await caught!(engine().$, REFUSED, next)).toEqual({ systemMessage: 'kept' })
+  expect(next.asked).toBe(1)
 })
 
 closingChecks({ holds: [] })

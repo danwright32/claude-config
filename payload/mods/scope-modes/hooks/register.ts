@@ -1,5 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { cutCall, cutWhy, neverThrows, type Cut } from './mod-kit/hold.ts'
+import { cutCall, cutWhy, neverThrows, withinGrace, type Cut } from './mod-kit/hold.ts'
 import { cutStops, promptCutRefusal, stopCutRefusal, stopCutWentAhead, type CutStopStore, type StopRun, type TurnEndHeld } from './cutstops.ts'
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { ghApiOf, judgeAdminMerge } from './adminmerge.ts'
@@ -6603,7 +6603,7 @@ export const register: Register = on => {
     }
     const { retry: _retry, ...rest } = await next(e)
     return rest
-  }).catch(($, e, next) => neverThrows(() => deniedCut($, e, next), () => ({}), {}))
+  }).catch(($, e, next) => neverThrows(() => withinGrace(next.budget, () => deniedCut($, e, next), () => ({})), () => ({}), {}))
 
   // Winding down refuses the turn end until finished; Claude keeps watching CI and the deploy.
   on('classic.Stop', async ($, e, next) => {

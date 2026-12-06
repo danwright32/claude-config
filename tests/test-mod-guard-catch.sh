@@ -536,10 +536,10 @@ if [ -d "$ROOT/payload/mods" ]; then
   sed 's/^  })\.catch(() => cutPasses(.*$/  })/' "$ROOT/payload/mods/is-it-live/hooks/register.ts" > "$BARE/is-it-live/hooks/register.ts"
   sed -e 's/^  })\.catch((\$, e, next) => next\.called ? next(e) : neverThrows(() => stopCut(.*$/  })/' \
     -e 's/^  })\.catch((\$, e, next) => next\.called ? next(e) : neverThrows(() => promptCut(.*$/  })/' \
-    -e 's/^  })\.catch((\$, e, next) => neverThrows(() => deniedCut(.*$/  })/' "$ROOT/payload/mods/scope-modes/hooks/register.ts" > "$BARE/scope-modes/hooks/register.ts"
+    -e 's/^  })\.catch((\$, e, next) => neverThrows(() => withinGrace(next\.budget, () => deniedCut(.*$/  })/' "$ROOT/payload/mods/scope-modes/hooks/register.ts" > "$BARE/scope-modes/hooks/register.ts"
   sed 's/^  })\.catch(() => cutPasses(.*$/  })/' "$ROOT/payload/mods/manual-steps/hooks/register.tsx" > "$BARE/manual-steps/hooks/register.tsx"
   taken=ok
-  for catch in 'neverThrows(() => stopCut($, next.error)' 'neverThrows(() => promptCut($, e, next.error)' 'neverThrows(() => deniedCut($, e, next)'; do
+  for catch in 'neverThrows(() => stopCut($, next.error)' 'neverThrows(() => promptCut($, e, next.error)' 'neverThrows(() => withinGrace(next.budget, () => deniedCut($, e, next)'; do
     [ "$(grep -cF -- "$catch" "$ROOT/payload/mods/scope-modes/hooks/register.ts")" -eq 1 ] && ! grep -qF -- "$catch" "$BARE/scope-modes/hooks/register.ts" || taken="$catch was not found once, or is still there"
   done
   [ "$(grep -c '\.catch(() => cutPasses(' "$ROOT/payload/mods/manual-steps/hooks/register.tsx")" -eq 1 ] && ! grep -qF '.catch(() => cutPasses(' "$BARE/manual-steps/hooks/register.tsx" || taken="manual steps' declared pass was not found once, or is still there"
