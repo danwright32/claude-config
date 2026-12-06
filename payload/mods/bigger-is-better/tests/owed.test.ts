@@ -73,10 +73,10 @@ const MERGED_QUESTION = [
   '',
   'What broke: Sign in fails for every agent since the 2 PM deploy.',
   '',
-  `Recommended: Keep the patch, skip the deeper fix. ${PATCH_WHY}`,
+  `Recommended: Keep the patch. ${PATCH_WHY}`,
 ].join('\n')
 const PATCH_OPTIONS = [
-  { label: 'Keep the patch, skip the deeper fix (Recommended)', description: '' },
+  { label: 'Keep the patch (Recommended)', description: '' },
   { label: 'Start the deeper fix', description: '' },
 ]
 const KEEP_WHY = 'Ten minutes is fresh enough.'
@@ -293,7 +293,7 @@ test('while Dan is asleep a due question is noted for the morning report, once, 
   expect((await end($, w)).block).toBeUndefined()
   expect((await end($, w)).block).toBeUndefined()
   expect(w.tctl.notes).toHaveLength(1)
-  expect(w.tctl.notes[0]).toMatchObject({ kind: 'question', cwd: APP, options: ['Start the deeper fix', 'Keep the patch, skip the deeper fix'] })
+  expect(w.tctl.notes[0]).toMatchObject({ kind: 'question', cwd: APP, options: ['Start the deeper fix', 'Keep the patch'] })
   expect(String(w.tctl.notes[0]?.text)).toContain(`The patch merged on ${T0_DAY}, as pull request #31.`)
   expect(w.events().filter(e => e.kind === 'owed-noted')).toHaveLength(1)
   w.tctl.asleep = false
@@ -854,7 +854,7 @@ const due = async ($: T$, w: TW) => {
   expect((await end($, w)).block).toContain(NEEDS)
   return recommended($, 't1', 'patch', PATCH_WHY)
 }
-const KEEP_PATCH = 'Keep the patch, skip the deeper fix (Recommended)'
+const KEEP_PATCH = 'Keep the patch (Recommended)'
 const DEEPER = 'Start the deeper fix'
 
 test('R8: Dan leaving it at the patch is recorded as his answer, and the question is not held, listed or asked again', KIT, async ($, on) => {
@@ -863,14 +863,14 @@ test('R8: Dan leaving it at the patch is recorded as his answer, and the questio
   w.ctl.answer = KEEP_PATCH
   const r = await ask($, call)
   expect(w.asked.at(-1)?.questions).toEqual([{ question: MERGED_QUESTION, header: 'Deeper fix', options: PATCH_OPTIONS, multiSelect: false }])
-  expect(said(r)).toContain('Dan chose Keep the patch, skip the deeper fix: nothing more is built for it. Recorded on t1.')
+  expect(said(r)).toContain('Dan chose Keep the patch: nothing more is built for it. Recorded on t1.')
   expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'patch', session: 's1' } })
   expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'urgent', chose: 'patch', recommended: 'patch' })
   expect((await end($, w)).block).toBeUndefined()
   const logged = w.logs.length
   await again($, w, 's2')
   expect(w.logs).toHaveLength(logged)
-  expect((await ask($, call)).deny).toContain('was already answered: Dan chose Keep the patch, skip the deeper fix')
+  expect((await ask($, call)).deny).toContain('was already answered: Dan chose Keep the patch')
   expect((await ask($, call)).deny).toContain('It is not asked again.')
 })
 
@@ -1325,7 +1325,7 @@ test('R15: a hook cut after his answer was stored says the answer stands, and on
   expect(context(again)).toContain('his answer was recorded before that')
   expect(w.decisions()).toHaveLength(1)
   const other = await askCatch()(w.$, OWN, cutNext(true, dialogSaid(KEEP_PATCH)))
-  expect(context(other)).toContain('the store holds Start the deeper fix for t1, and this dialog answered Keep the patch, skip the deeper fix (Recommended)')
+  expect(context(other)).toContain('the store holds Start the deeper fix for t1, and this dialog answered Keep the patch (Recommended)')
   w.ctl.getFails = true
   const unread = await askCatch()(w.$, OWN, cutNext(true, dialogSaid(DEEPER)))
   expect(context(unread)).toContain('whether his answer is recorded is not known')

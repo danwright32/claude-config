@@ -315,7 +315,9 @@ const SAID_ELSEWHERE = { 'asked.risk': 'risk', 'asked.recurringCost': 'recurring
 export const versionsSaid = (offer: Two): { field: 'risk' | 'recurringCost' | 'gets'; label: string; asked: string; bigger: string }[] =>
   versionFacts(offer).flatMap(f => {
     const field = (SAID_ELSEWHERE as Record<string, 'risk' | 'recurringCost' | 'gets' | undefined>)[f.asked.path]
-    return field === undefined ? [] : [{ field, label: f.label, asked: f.asked.value, bigger: f.bigger.value }]
+    const { value: asked } = f.asked
+    const { value: bigger } = f.bigger
+    return field === undefined || typeof asked !== 'string' || typeof bigger !== 'string' ? [] : [{ field, label: f.label, asked, bigger }]
   })
 
 // The two versions of a fact as the shared layout takes them, each under its name.

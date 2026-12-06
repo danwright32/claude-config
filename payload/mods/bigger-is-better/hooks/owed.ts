@@ -440,7 +440,7 @@ export const urgentParts = (o: Owed, mergedAt?: string): Parts => {
     question: `Build the deeper fix, ${since}?`,
     answers: [
       { chose: 'deeper', label: 'Start the deeper fix', does: 'a new job, offered to you as two versions', tells: `it is a new job: work out the fix under the patch, ${OFFER_FIRST}.` },
-      { chose: 'patch', label: 'Keep the patch, skip the deeper fix', does: 'nothing more is built', tells: 'nothing more is built for it.' },
+      { chose: 'patch', label: 'Keep the patch', does: 'nothing more is built', tells: 'nothing more is built for it.' },
     ],
   }
 }
@@ -488,6 +488,8 @@ export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }):
       facts: [`It was offered ${when}`, ...(each ?? [whatItIs, labeled('You get', bare(o.promises ?? ''))])],
       question: 'Build which?',
       answers: [{ chose: 'bigger', label: 'Build the bigger version', does: 'offered to you again first, for your pick', tells: again }, asAsked],
+      // Both versions' facts make it the tallest of these questions: closed, the dialog's chip stays in a 24 row window.
+      closed: true,
     }
   }
   // Of the bigger version alone: its risk and its cost in the offer's words, and what it promises as the record holds it.
@@ -531,7 +533,8 @@ const named = (o: Owed, nowMs: number): string => {
   const made = `made ${ago(Date.parse(o.at), nowMs)}`
   if (o.called !== undefined) return `${o.called} (${o.kind === 'urgent' && o.due !== undefined ? `${o.due.by === 'live' ? 'live' : 'merged'}, ` : ''}${made})`
   if (o.worded !== undefined) return `${o.worded.about} (${made})`
-  if (o.kind === 'released') return `what was built as asked ${ABSENT_THEN[o.absent ?? 'away']} for ${o.shown} (${made})`
+  // A release with no words yet was never measured, so it is not said to be built.
+  if (o.kind === 'released') return `${releasedCalled(o, 'unknown')} (${made})`
   if (o.due === undefined) return `the patch for ${o.shown} (${made})`
   return `the deeper fix after the urgent patch for ${o.shown} (${o.due.by === 'live' ? 'live' : 'merged'}, ${made})`
 }
@@ -714,7 +717,7 @@ async function keepOwed($: EngineInterface, o: Owed): Promise<number> {
 /**
  * Each field `o` holds that the reader of the format it names would not read back, in key order.
  * Formats 4 and 5 each hold a field the other's reader drops (`parts` and `called`, `dispatched`),
- * so a rewrite from one to the other would lose it silently.
+ * so a rewrite from one to the other would lose it silently. Format 6 holds them all.
  */
 export function fieldsDropped(id: string, o: Owed): string[] {
   const read = readOwed(id, o)
@@ -951,7 +954,7 @@ export async function absence($: EngineInterface): Promise<{ absent: Absent | nu
 // its own branch since, or a checkout of that branch holding a changed file. `unknown` where git
 // does not answer or the branch is gone. A reading that throws is said. Never throws.
 async function builtUnder($: EngineInterface, o: Owed): Promise<Built> {
-  try {
+  const read = await step($, `read whether anything was built for ${clip(o.shown)}`, 'its question says the guard could not tell', async (): Promise<Built> => {
     if (o.offer !== undefined && (await handedReleased($, o.offer)).handed.length > 0) return 'built'
     if (o.branch === null) return 'unknown'
     const git = (...args: string[]) => ran($, ['git', '--no-optional-locks', '-C', o.main, ...args], { timeoutMs: GIT_MS })
@@ -971,10 +974,8 @@ async function builtUnder($: EngineInterface, o: Owed): Promise<Built> {
       if (statusFiles(status.stdout).length > 0) return 'built'
     }
     return 'nothing'
-  } catch (err) {
-    await fault($, `read whether anything was built for ${clip(o.shown)}`, 'its question says the guard could not tell', err)
-    return 'unknown'
-  }
+  })
+  return 'said' in read ? 'unknown' : read.value
 }
 
 // What a release's question takes from its offer, where the store still holds one that reads.
@@ -999,7 +1000,8 @@ async function wordsNow($: EngineInterface, o: Owed): Promise<{ called: string; 
   return { called: releasedCalled(o, built), parts: releasedParts(o, { built, ...(offer !== undefined ? { offer } : {}) }) }
 }
 
-const sameWords = (a: Asked, b: Asked): boolean => JSON.stringify([a.header, a.about, a.facts, a.question, a.answers]) === JSON.stringify([b.header, b.about, b.facts, b.question, b.answers])
+const sameWords = (a: Asked, b: Asked): boolean =>
+  JSON.stringify([a.header, a.about, a.facts, a.question, a.answers, a.closed === true]) === JSON.stringify([b.header, b.about, b.facts, b.question, b.answers, b.closed === true])
 
 // `was` asking in `parts`, under the format that holds parts beside whatever else it holds, or
 // undefined where it asks in those words already. A question worded again keeps what Dan typed at
@@ -1347,7 +1349,11 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
       for (const o of due) await noted($, o)
     } else if ((await headlessOf($)) === false && (await scopeSays($, 'isAway')) !== true) {
       const repo = base(here ?? '')
-      if (due.length) await $.ui.log(`${GUARD_SAID} has ${many(due.length, 'question')} waiting on you in ${repo}: ${some(due.map(o => named(o, now)))}. The session asks at the end of its first turn.`)
+      // A release is named by whether anything was built under it, so each one the list will name
+      // is measured and put into words first.
+      const listed: Owed[] = []
+      for (const [i, o] of due.entries()) listed.push(o.kind === 'released' && i < LISTED_MAX ? await wordedOr($, o) : o)
+      if (listed.length) await $.ui.log(`${GUARD_SAID} has ${many(listed.length, 'question')} waiting on you in ${repo}: ${some(listed.map(o => named(o, now)))}. The session asks at the end of its first turn.`)
       if (waiting.length)
         await $.ui.log(
           `${GUARD_SAID} is waiting to see ${many(waiting.length, 'urgent patch', 'urgent patches')} merge in ${repo}: ${some(waiting.map(o => named(o, now)))}. The deeper fix is offered once it does. To settle one now, tell the session to ask you about it.`,

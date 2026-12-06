@@ -1,5 +1,5 @@
 export default {
-  "about":"The seven invented sample questions the settled design of claude-config#4402 and #4403 is drawn from. The builder holds the same values as text; the build's preview renders each question from these fields. In \"facts\" each fact is a list of its lines as drawn, and a blank line stands between facts; \"question\" is the whole text handed to the dialog, laid out by mod-kit's hooks/questionlayout.ts with no column and no rule (claude-config#4501). Every question is worded as the guard draws it: what the question is about, a colon, then the question (claude-config#4402 for the deleted file question and the two pairing questions, claude-config#4403 for the deeper fix question and the three on return questions).",
+  "about": "The seven invented sample questions the settled design of claude-config#4402 and #4403 is drawn from. The builder holds the same values as text; the build's preview renders each question from these fields. In \"facts\" each fact is a list of its lines as drawn, and a blank line stands between facts, except in a question marked \"closed\", which is drawn with no blank line anywhere (the nothing built question, claude-config#4403); \"question\" is the whole text handed to the dialog, laid out by mod-kit's hooks/questionlayout.ts with no column and no rule (claude-config#4501). Every question is worded as the guard draws it: what the question is about, a colon, then the question (claude-config#4402 for the deleted file question and the two pairing questions, claude-config#4403 for the deeper fix question and the three on return questions).",
   "questions": {
     "removal": {
       "name": "deleted file",
@@ -72,7 +72,7 @@ export default {
       "reason": "The patch only moved the limit to 5,000.",
       "answers": [
         "Start the deeper fix",
-        "Keep the patch, skip the deeper fix"
+        "Keep the patch"
       ],
       "question": "The urgent patch for fix-export in app: build the deeper fix, now that it is merged?\n\nThe patch merged on 2026-12-04.\n\nWhat broke: the export dropped every row past 1,000.\n\nRecommended: Start the deeper fix. The patch only moved the limit to 5,000."
     },
@@ -151,7 +151,8 @@ export default {
         "Build the bigger version",
         "Build it as asked"
       ],
-      "question": "No version of the faster report page was built: build which?\n\nIt was offered on 2026-12-03, while you slept.\n\nRisk\nAs asked: a stale figure for up to a minute\nBigger: the new query may get a figure wrong (checked against the old page)\n\nRecurring cost\nBoth: none\n\nYou get (now 4.1 s)\nAs asked: Loads in 3.7 s (10% faster)\nBigger: Loads in 0.6 s (85% faster)\n\nRecommended: Build the bigger version. As fast as it can go, at no new cost."
+      "question": "No version of the faster report page was built: build which?\nIt was offered on 2026-12-03, while you slept.\nRisk\nAs asked: a stale figure for up to a minute\nBigger: the new query may get a figure wrong (checked against the old page)\nRecurring cost\nBoth: none\nYou get (now 4.1 s)\nAs asked: Loads in 3.7 s (10% faster)\nBigger: Loads in 0.6 s (85% faster)\nRecommended: Build the bigger version. As fast as it can go, at no new cost.",
+      "closed": true
     }
   }
 }

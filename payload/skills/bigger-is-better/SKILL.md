@@ -455,8 +455,11 @@ picker, and the job still goes ahead as it was asked for.
    offer still waits, and nothing built under a release counts as his choice of a version. Say in
    your report that the bigger version waits as the guard's question.
 4. On his return the guard lists the question at the next session start in that repository, and
-   stops that session's turn end with the question to ask, in its own words: keep what was built,
-   or build the bigger one next. Building the bigger one next is a new job with an offer of its own.
+   stops that session's turn end with the question to ask, in its own words: stop at what was
+   built, or build the bigger version too. It is asked once you have recommended an answer, and
+   the hold says how. Building the bigger version is a new job with an offer of its own. Where
+   git shows nothing was built under the release, the question offers both versions again and his
+   answer is no pick: make the offer again and ask him, before the first change.
 
 ## The result
 

@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { CUT_MARK, asked, askedPicker, dialogText } from '../hooks/asked.ts'
-import { askFault } from '../hooks/mod-kit/shown.ts'
+import { askFault, rowsAt } from '../hooks/mod-kit/shown.ts'
 import { ROWS_ABOVE_QUESTION, pickerRows } from '../hooks/offer.ts'
 import { OWED_SOURCE, releasedParts, urgentParts, type Owed } from '../hooks/owed.ts'
 import { tally } from '../hooks/review.ts'
@@ -72,7 +72,7 @@ const pick = async ($: T$, w: TW, call: object, label: string) => {
   return r
 }
 /** A call for question `id` that the guard never handed over. */
-const unhanded = (id: string) => ({ questions: [{ question: 'Build it?', header: 'Deeper fix', options: [{ label: 'Start the deeper fix', description: '' }, { label: 'Keep the patch, skip the deeper fix', description: '' }], multiSelect: false }], metadata: { source: `${OWED_SOURCE}:${id}` } })
+const unhanded = (id: string) => ({ questions: [{ question: 'Build it?', header: 'Deeper fix', options: [{ label: 'Start the deeper fix', description: '' }, { label: 'Keep the patch', description: '' }], multiSelect: false }], metadata: { source: `${OWED_SOURCE}:${id}` } })
 const lines = (w: TW, kind: string) => w.events().filter(l => l.kind === kind)
 const kept = (w: TW, id: string) => w.store[`owed:${id}`] as Record<string, unknown> & { parts: { wording: number; facts: string[]; recommend?: object; answers: { chose: string }[] } }
 /** Everything the guard wrote to a record file. */
@@ -110,15 +110,15 @@ test('R1, R2, R3, R4: once the guard sees the patch merge, the deeper fix questi
     header: 'Deeper fix',
     options: [
       { label: 'Start the deeper fix (Recommended)', description: '' },
-      { label: 'Keep the patch, skip the deeper fix', description: '' },
+      { label: 'Keep the patch', description: '' },
     ],
     multiSelect: false,
   })
   // R2: one question, and nothing in it words a decision of his.
   expect(textOf(call).match(/\?/g)).toHaveLength(1)
   expect(textOf(call)).not.toMatch(/you (picked|chose|decided)/i)
-  const told = await pick($, w, call, 'Keep the patch, skip the deeper fix')
-  expect(said(told)).toContain('Dan chose Keep the patch, skip the deeper fix: nothing more is built for it. Recorded on t1.')
+  const told = await pick($, w, call, 'Keep the patch')
+  expect(said(told)).toContain('Dan chose Keep the patch: nothing more is built for it. Recorded on t1.')
   expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'urgent', chose: 'patch', recommended: 'deeper' })
   expect((await end($, w)).block).toBeUndefined()
 })
@@ -302,6 +302,54 @@ for (const [why, set] of UNREADABLE)
     expect(w.logs.filter(l => l.startsWith(`${FAILED}read whether anything was built`)).length > 0).toBe(why.startsWith('the reading ran out of time'))
   })
 
+// ---- The list at a session start ----
+
+/** A later session in the same checkout and the same store, and what its start logged. */
+const startedAgain = async ($: T$, w: TW, session: string) => {
+  const logged = w.logs.length
+  w.tctl.session = session
+  await start($, w)
+  return w.logs.slice(logged)
+}
+const WAITING = 'The bigger is better guard has 1 question waiting on you in app: '
+const ASKS = ' The session asks at the end of its first turn.'
+
+test('at a session start a release not yet put into words is measured before the list names it: with nothing built the list never says it was built, and it is measured once', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO)
+  await w.clock.advance(9 * HOUR)
+  const measured = w.counts.revList
+  expect(await startedAgain($, w, 's2')).toEqual([`${WAITING}what was to be built as asked while you were away for 12-faster-report in app (made 9 hours ago).${ASKS}`])
+  expect(w.counts.revList).toBe(measured + 1)
+  expect(kept(w, 't1')).toMatchObject({ v: 4, called: 'what was to be built as asked while you were away for 12-faster-report in app' })
+  expect(kept(w, 't1').parts.facts[0]).toBe(`It was offered on ${T0_DAY}, while you were away.`)
+  expect(lines(w, 'owed-converted')).toMatchObject([{ owed: 't1', from: 1, to: 4 }])
+})
+
+test('at a session start a release with work built on its branch is named as what was built, and one worded while nothing was built is measured again at the next start', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO)
+  expect((await startedAgain($, w, 's2'))[0]).toContain('what was to be built as asked')
+  w.trees[APP] = onBranch('12-faster-report', [12], { commits: [iso(T0 + HOUR)] })
+  expect(await startedAgain($, w, 's3')).toEqual([`${WAITING}what was built as asked while you were away for 12-faster-report in app (made just now).${ASKS}`])
+  expect(kept(w, 't1').parts.wording).toBe(1)
+})
+
+for (const [why, set] of UNREADABLE)
+  test(`at a session start a release the guard cannot measure is never listed as built: ${why}`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await released($, on, TWO)
+    set(w)
+    const said = (await startedAgain($, w, 's2')).filter(l => l.startsWith(WAITING))
+    expect(`${why}: ${said}`).toBe(`${why}: ${WAITING}what was to be built as asked while you were away for 12-faster-report in app (made just now).${ASKS}`)
+  })
+
+test('at a session start a release whose words the store does not keep is listed without saying it was built, and the failure is said', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO, BUILT)
+  w.tctl.lost = 'owed:'
+  const said = await startedAgain($, w, 's2')
+  expect(said.filter(l => l.startsWith(WAITING))).toEqual([`${WAITING}what was to be built as asked while you were away for 12-faster-report in app (made just now).${ASKS}`])
+  expect(said.some(l => l.startsWith(`${FAILED}word the question on t1 from its record`))).toBe(true)
+  expect(kept(w, 't1').parts).toBeUndefined()
+})
+
 test('where the guard cannot read whether anything was built and no bigger version was offered, the question says it could not tell and asks whether to look for one', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await released($, on, NONE)
   w.tctl.worktreesFail = true
@@ -369,7 +417,7 @@ test('R9: a question waiting, due, in each older format is rewritten in place un
   expect(kept(w, 'r1')).toMatchObject({ v: 4, kind: 'released', offer: 'o9', bigger: 'Precompute the report nightly.' })
   expect(kept(w, 'r1').parts.facts).toContain('The bigger version: Precompute the report nightly.')
   for (const id of ['a1', 'a3', 'a5']) {
-    await pick($, w, await recommended($, id, 'patch', 'The patch covers it.'), 'Keep the patch, skip the deeper fix (Recommended)')
+    await pick($, w, await recommended($, id, 'patch', 'The patch covers it.'), 'Keep the patch (Recommended)')
     expect(kept(w, id)).toMatchObject({ answer: { chose: 'patch', recommended: 'patch' } })
   }
   await pick($, w, await recommended($, 'r1', 'asked', 'It is still slow.'), 'Build the bigger version')
@@ -457,7 +505,7 @@ test('R7: a question that comes due while the Mac is asleep is put into words fo
   expect((await end($, w)).block).toBeUndefined()
   expect((await end($, w)).block).toBeUndefined()
   expect(w.tctl.notes).toHaveLength(1)
-  expect(w.tctl.notes[0]).toMatchObject({ kind: 'question', cwd: APP, options: ['Start the deeper fix', 'Keep the patch, skip the deeper fix'] })
+  expect(w.tctl.notes[0]).toMatchObject({ kind: 'question', cwd: APP, options: ['Start the deeper fix', 'Keep the patch'] })
   expect(String(w.tctl.notes[0]?.text)).toContain('The urgent patch for hotfix-signin in app: build the deeper fix, now that it is merged?')
   expect(String(w.tctl.notes[0]?.text)).not.toContain('Recommended')
 })
@@ -537,8 +585,10 @@ test('R12, R14: a deeper fix question is not yet due in the weekly review until 
 
 // ---- The settled design ----
 
-test('the deeper fix question and the three on return questions of the settled design are what the guard draws for their samples, to the character', () => {
-  const at = '2026-12-03T15:00:00.000Z'
+const SETTLED_AT = '2026-12-03T15:00:00.000Z'
+
+/** The parts the guard builds for each of the four samples, the answer its sample recommends, and the sample. */
+const settledCases = () => {
   const q = settledQuestions.questions
   const offer = {
     subject: 'the faster report page',
@@ -550,20 +600,65 @@ test('the deeper fix question and the three on return questions of the settled d
   }
   const two: Owed = { ...RELEASED, bigger: 'Read the report from a nightly table.', promises: 'Loads in 0.6 s, down from 3.7 s now' }
   const none: Owed = { ...RELEASED, shown: 'rename-export in app', absent: 'away', asked: 'Rename the export button to Download.', basis: 'the label is set in one place' }
-  const cases = [
+  return [
     [urgentParts(URGENT_DUE, URGENT_DUE.due?.at), 'deeper', q.deeper],
     [releasedParts(two, { built: 'built', offer }), 'bigger', q.returnBigger],
     [releasedParts(none, { built: 'built' }), 'look-again', q.returnNone],
     [releasedParts(two, { built: 'nothing', offer }), 'bigger', q.returnNothing],
   ] as const
-  for (const [parts, chose, sample] of cases) {
-    const made = asked({ ...parts, recommend: { chose, why: sample.reason, at, session: 's1' } })
-    if ('fault' in made) throw new Error(made.fault)
-    expect(dialogText(made.asked)).toBe(sample.question)
-    expect(sample.question.split('\n\n')).toEqual([sample.sentence, ...sample.facts.map(f => f.join('\n')), `Recommended: ${sample.recommended}. ${sample.reason}`])
-    const picker = askedPicker(made.asked)
+}
+
+const settledAsked = (parts: ReturnType<typeof urgentParts>, chose: string, why: string) => {
+  const made = asked({ ...parts, recommend: { chose, why, at: SETTLED_AT, session: 's1' } })
+  if ('fault' in made) throw new Error(made.fault)
+  return made.asked
+}
+
+test('the deeper fix question and the three on return questions of the settled design are what the guard draws for their samples, to the character', () => {
+  for (const [parts, chose, sample] of settledCases()) {
+    const made = settledAsked(parts, chose, sample.reason)
+    expect(dialogText(made)).toBe(sample.question)
+    // A sample marked closed is drawn with no blank line; every other holds one between each two parts.
+    const between = 'closed' in sample && sample.closed ? '\n' : '\n\n'
+    expect(sample.question).toBe([sample.sentence, ...sample.facts.map(f => f.join('\n')), `Recommended: ${sample.recommended}. ${sample.reason}`].join(between))
+    const picker = askedPicker(made)
     expect(picker.header).toBe(sample.header)
     expect(picker.options.map(o => o.label)).toEqual([`${sample.recommended} (Recommended)`, ...sample.answers.filter(l => l !== sample.recommended)])
     expect(parts.answers.map(a => a.label)).toEqual(sample.answers)
   }
+})
+
+test('the nothing built question is drawn with no blank line between its parts, so its chip stays in view in a window 24 rows tall, and the other three questions keep a blank line between theirs', () => {
+  for (const [parts, chose, sample] of settledCases()) {
+    const made = settledAsked(parts, chose, sample.reason)
+    const text = dialogText(made)
+    const lines = 2 + sample.facts.flat().length
+    if (sample.name !== 'on return, nothing built') {
+      expect(`${sample.name}: ${text.split('\n\n').length}`).toBe(`${sample.name}: ${2 + sample.facts.length}`)
+      continue
+    }
+    expect(text).not.toContain('\n\n')
+    expect(text.split('\n')).toHaveLength(lines)
+    expect(rowsAt(text)).toBe(11)
+    expect(pickerRows(askedPicker(made)).hidden).toBe(0)
+    // The stored record holds how it is drawn: read back from the store it is drawn the same.
+    const again = asked(JSON.parse(JSON.stringify(made)))
+    if ('fault' in again) throw new Error(again.fault)
+    expect(dialogText(again.asked)).toBe(text)
+  }
+  // With its offer gone it is the same question, drawn the same way; the question of a job with no
+  // bigger version that was not built is another, and keeps its blank lines.
+  const two: Owed = { ...RELEASED, bigger: 'Read the report from a nightly table.', promises: 'Loads in 0.6 s, down from 3.7 s now' }
+  expect(dialogText(settledAsked(releasedParts(two, { built: 'nothing' }), 'bigger', 'As fast as it can go.'))).not.toContain('\n\n')
+  expect(dialogText(settledAsked(releasedParts({ ...RELEASED, basis: 'the label is set in one place' }, { built: 'nothing' }), 'asked', 'It is one line.')).split('\n\n')).toHaveLength(4)
+})
+
+test('the deeper fix question offers Keep the patch as its second answer, short enough that a reason of 45 characters for recommending it is shown whole on its row', () => {
+  const why = 'The limit of 5,000 covers every export today.'
+  expect(why).toHaveLength(45)
+  const parts = urgentParts(URGENT_DUE, URGENT_DUE.due?.at)
+  expect(parts.answers.map(a => a.label)).toEqual(['Start the deeper fix', 'Keep the patch'])
+  const made = settledAsked(parts, 'patch', why)
+  expect(dialogText(made).split('\n').at(-1)).toBe(`Recommended: Keep the patch. ${why}`)
+  expect(askedPicker(made).options.map(o => o.label)).toEqual(['Keep the patch (Recommended)', 'Start the deeper fix'])
 })
