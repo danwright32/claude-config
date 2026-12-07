@@ -275,5 +275,40 @@ run_failure 'not json' "$BARE/limit-messages.py"
 check "17 no predicate: the failure is printed" "was not JSON" "$FERR"
 if [ "$FRC" -ne 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: 17 no predicate exits non zero (exit $FRC)"; fi
 
+# 18. The wait for a line not yet in the transcript is the shared reader's (lib/session_record.py).
+# With that library missing beside the hook, or of a version with no wait, the wait is lost and
+# the record is not: the message is recorded from the hook's own wording, and the failure says
+# what was not done. A line already in the transcript needs no wait, so no library either.
+LATE_PAYLOAD="$(printf '{"session_id":"sess-a","transcript_path":"%s","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You have hit your weekly limit"}' "$EMPTY")"
+records_of() { grep -c . "$FH/.claude/state/limit-messages/records.jsonl" 2>/dev/null || true; }
+source_of() { python3 -c 'import json,sys
+print(json.loads(open(sys.argv[1]).readline()).get("source"))' "$FH/.claude/state/limit-messages/records.jsonl" 2>/dev/null; }
+OLDER="$WORK/older"; mkdir -p "$OLDER/lib"; cp "$TOOL" "$OLDER/limit-messages.py"
+printf 'WAITS = (0.1,)\n' > "$OLDER/lib/session_record.py"
+for world in bare older; do
+  case "$world" in bare) copy="$BARE/limit-messages.py" ;; *) copy="$OLDER/limit-messages.py" ;; esac
+  failure_world "no-reader-$world" awake
+  LIMIT_MESSAGES_RETRY_DELAYS="0,0.01" run_failure "$LATE_PAYLOAD" "$copy"
+  same "18 $world: the message is still recorded" "1" "$(records_of)"
+  same "18 $world: from the hook's own wording" "hook message" "$(source_of)"
+  check "18 $world: the failure names the library" "lib/session_record.py" "$FERR"
+  check "18 $world: and says the wait was not made" "without waiting for its line" "$FERR"
+  absent "18 $world: in one line, never a traceback" "Traceback" "$FERR"
+  if [ "$FRC" -ne 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: 18 $world exits non zero (exit $FRC)"; fi
+  check "18 $world: and the failure is kept" "without waiting for its line" "$(failures_of)"
+  failure_world "no-reader-$world-there" awake
+  LIMIT_MESSAGES_RETRY_DELAYS="0,0.01" run_failure "$STOP_PAYLOAD" "$copy"
+  same "18 $world: a line already in the transcript is recorded" "1" "$(records_of)"
+  same "18 $world: in silence, since no wait was needed" "" "$FOUT$FERR"
+  same "18 $world: exit 0" "0" "$FRC"
+done
+# With the library there, the wait is made through it and the hook's own wording stands in after.
+failure_world reader awake
+LIMIT_MESSAGES_RETRY_DELAYS="0,0.01" run_failure "$LATE_PAYLOAD"
+same "18 with the reader: the message is recorded after the wait" "1" "$(records_of)"
+same "18 with the reader: from the hook's own wording" "hook message" "$(source_of)"
+same "18 with the reader: in silence" "" "$FOUT$FERR"
+same "18 with the reader: exit 0" "0" "$FRC"
+
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

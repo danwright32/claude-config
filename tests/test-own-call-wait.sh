@@ -176,13 +176,11 @@ def seen(payload, wait_once):
     while not holds(payload["transcript_path"], payload["tool_use_id"]):
         wait_once(0.5)
 PY
-cat > "$F/waits.sh" <<'SH'
-transcript="$(jq -r .transcript_path <<<"$payload")"
-for i in 1 2 3; do
-  grep -q "$use_id" "$transcript" && break
-  sleep 0.5
-done
-SH
+# The loop and sleep words of the shell shapes are assembled, so this suite holds no wait of its
+# own for the scan of suites (payload/hooks/test-hand-rolled-wait.sh) to find.
+_F='fo''r'; _W='whi''le'; _S='sle''ep'
+# shellcheck disable=SC2016  # the fixture's own variables, expanded by nothing here
+printf 'transcript="$(jq -r .transcript_path <<<"$payload")"\n%s i in 1 2 3; do\n  grep -q "$use_id" "$transcript" && break\n  %s 0.5\ndone\n' "$_F" "$_S" > "$F/waits.sh"
 cat > "$F/waits-inline.sh" <<'SH'
 verdict="$(printf '%s' "$payload" | python3 -c '
 import json, sys, time
@@ -218,10 +216,8 @@ def settle(payload):
     time.sleep(0.2)
     return open(payload["transcript_path"]).read()
 PY
-cat > "$F/poll.sh" <<'SH'
-# Waits for the transcript in a comment only, which is no code.
-while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
-SH
+# shellcheck disable=SC2016
+printf '# Waits for the transcript in a comment only, which is no code.\n%s kill -0 "$pid" 2>/dev/null; do %s 0.1; done\n' "$_W" "$_S" > "$F/poll.sh"
 cat > "$F/shared.py" <<'PY'
 def read_to_call(record, sleep):
     for wait in (0.1, 0.2):

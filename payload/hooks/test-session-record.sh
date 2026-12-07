@@ -186,7 +186,8 @@ record = sr.Record(never, SID, CALL)
 check("call: a call never written is answered False, and nothing is raised", answer(lambda: sr.read_to_call(record, sleep=sleep)), False)
 check("call: after every wait, each once", made, list(sr.WAITS))
 check("call: and the record is still the session's", record.tied)
-# The waits cover the latest a call was measured to arrive while its hook still ran, 1.118 s.
+# The waits cover the latest a call was measured to arrive while its hook still ran, 1.118 s
+# (measured 2026-12-07).
 check("call: the waits add up to more than the latest arrival measured while a hook ran", sum(sr.WAITS) > 1.118)
 check("call: and to less than the two seconds a person would feel on every opening", sum(sr.WAITS) < 2)
 

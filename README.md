@@ -4983,11 +4983,11 @@ sessions through `--settings` (23 calls; the probe logged when it started and en
 the transcript for the call's id every 5 ms):
 
 - When a call's PreToolUse hook started, the transcript held the call in 0 of 23.
-- In the terminal interface, with a hook holding the call for 2 to 4 seconds (13 calls), the
-  line arrived while the hook still ran in 5, between 0.06 and 1.12 seconds after it started,
-  and only once every PreToolUse hook of the call had ended in 8, about 0.12 seconds after. All
-  5 calls that followed a tool result in the same turn were in the second group. So a hook that
-  waits for its own call, however long, does not see it for those.
+- In the terminal interface (2026-12-07), with a hook holding the call for 2 to 4 seconds (13
+  calls), the line arrived while the hook still ran in 5, between 0.06 and 1.12 seconds after
+  it started, and only once every PreToolUse hook of the call had ended in 8, about 0.12
+  seconds after. All 5 calls that followed a tool result in the same turn were in the second
+  group. So a hook that waits for its own call, however long, does not see it for those.
 - Headless (`claude -p`), the line arrived 0.05 to 0.23 seconds after the hook started, whether
   or not the hook was still running (4 calls).
 - The size of the transcript file changed nothing: 12.7 MB read the same as 0.5 MB. A session
@@ -5024,7 +5024,8 @@ what it does when its own line is not there:
   before.
 - `limit-messages.py` (StopFailure): its own waits (0, 1, 2 and 4 seconds, not measured here)
   for the limit message of its event. Without it the hook's own wording is recorded in its
-  place, as before.
+  place, as before. The library is asked only when there is a wait to make; where it is
+  missing, the message is recorded without the wait and the failure says so.
 
 A transcript that cannot be tied to the session is refused by the review gate (RECORD NOT READ)
 and let through with a notice by the builder model gate, as each did before for a transcript it
