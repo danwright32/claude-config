@@ -2,6 +2,7 @@ import { mock } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
+import { PROCESS_SCRIPT } from '../hooks/asking.ts'
 import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
@@ -125,6 +126,25 @@ export const OLD_RELEASE = '2.1.328'
 export const HANDED = 'exactly this input: '
 
 export type Run = { exitCode: number; stdout: string; stderr: string }
+/** The process a world's session runs in unless a test names another, as ps words one: its number and when it started. */
+export const OWN_PROCESS = { pid: 4100, started: 'Wed Dec 2 14:00:00 2026' }
+/**
+ * What ps answers the guard's look at one process (hooks/asking.ts): the process, or exit 1 with
+ * no start for one that is not running. `own` is the session's process, which is always running;
+ * `running` are the others, by number, with when each started.
+ */
+const processLook = (argv: string[], own: { pid: number; started: string }, running: Record<number, string>, fails?: string): Run => {
+  const pid = argv[4] === undefined ? own.pid : Number(argv[4])
+  if (fails !== undefined) return { exitCode: 2, stdout: `${pid}\n`, stderr: fails }
+  const started = pid === own.pid ? own.started : running[pid]
+  // ps pads the start it prints, as the real one does.
+  return started === undefined ? { exitCode: 1, stdout: `${pid}\n`, stderr: '' } : { exitCode: 0, stdout: `${pid}\n${started.replace(/ (\d) /, '  $1 ')}    \n`, stderr: '' }
+}
+/** A stored question or offer as the write that answers it leaves it: with no record of a dialog open on it, under the format it rests in. */
+export const atRest = <T,>(kept: T): T => {
+  const { asking: _asking, under, ...rest } = kept as Record<string, unknown>
+  return (typeof under === 'number' ? { ...rest, v: under } : rest) as T
+}
 /** The bytes the engine keeps of what one process prints; a longer print comes back cut and marked. */
 export const ENGINE_KEEPS = 4_194_304
 /** `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. */
@@ -170,6 +190,16 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     drawnAs?: string
     // What another session does while the dialog is open, before Dan answers it.
     whileOpen?: () => void
+    // The same, for what another session does through calls of its own, which take time.
+    whileOpenAsync?: () => Promise<void>
+    // The session the calls come from and the folder it works in, where they are not the world's own.
+    session?: string
+    cwd?: string
+    // The process the session runs in, where it is not OWN_PROCESS; the other processes running,
+    // by number, with when each started; and ps failing, with these words on stderr.
+    process?: { pid: number; started: string }
+    running: Record<number, string>
+    psFails?: string
     // The store failing: every read, or every write from now on.
     getFails?: boolean
     setFails?: boolean
@@ -210,11 +240,13 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     // The Claude Code this world says it is: left unset, one whose store answers with versions;
     // null, one that cannot say which it is.
     release?: string | null
-  } = { appendFails: [], rotated: {} }
+  } = { appendFails: [], rotated: {}, running: {} }
+  // Every process the guard asked ps about, by number.
+  const looked: number[] = []
   const clock = mock.clock(on, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : undefined }) as never)
-  on('session.id', () => ({ value: ahead.session?.() ?? 's1' }) as never)
-  on('session.cwd', () => ({ value: '/w/app' }) as never)
+  on('session.id', () => ({ value: ahead.session?.() ?? ctl.session ?? 's1' }) as never)
+  on('session.cwd', () => ({ value: ctl.cwd ?? '/w/app' }) as never)
   on('session.version', () => (ctl.release === null ? { deny: 'the release could not be read' } : { value: { version: ctl.release ?? RELEASE } }) as never)
   // The version each key is held at, as the engine's store counts it: 0 for a key that holds
   // nothing, 1 once it holds something, and one more with each write after.
@@ -301,6 +333,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     sentWhole.push(JSON.parse(JSON.stringify(e)) as Record<string, unknown>)
     if (ctl.askDenied !== undefined) return { deny: ctl.askDenied } as never
     ctl.whileOpen?.()
+    await ctl.whileOpenAsync?.()
     const first = (sent.questions ?? [])[0]
     const q = first && ctl.drawnAs !== undefined ? { ...first, question: ctl.drawnAs } : first
     if (ctl.answer === 'afk') return { result: { questions: [q], answers: {}, afkTimeoutMs: 60_000 } } as never
@@ -322,6 +355,11 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
         const recorded = input.kept === true ? 'no answer was recorded' : 'it was not recorded'
         return answer(ok(JSON.stringify(`Dan typed "${String(input.typed)}" instead of choosing an answer, so ${recorded}, and ${String(input.still)}. Then ${String(input.again)}.`)))
       }
+    }
+    if (argv[0] === '/bin/sh' && argv[2] === PROCESS_SCRIPT) {
+      const own = ctl.process ?? OWN_PROCESS
+      looked.push(argv[4] === undefined ? own.pid : Number(argv[4]))
+      return answer(processLook(argv, own, ctl.running, ctl.psFails))
     }
     ran.push(argv)
     if (argv[0] === '/bin/sh' && argv[2] === APPEND_SCRIPT) {
@@ -386,7 +424,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, versions, land, logs, debug, appended, pages, ran, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
+  return { clock, ctl, store, versions, land, logs, debug, appended, pages, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
@@ -444,7 +482,7 @@ export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string
 export const engine = (store: Record<string, unknown> = {}) => {
   const logs: string[] = []
   const files: Record<string, string> = {}
-  const ctl: { readFails?: boolean; appendFails: string[]; getFails?: boolean } = { appendFails: [] }
+  const ctl: { readFails?: boolean; appendFails: string[]; getFails?: boolean; process?: { pid: number; started: string }; running: Record<number, string>; psFails?: string } = { appendFails: [], running: {} }
   const run = (r: Partial<Run>) => ({ exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...r })
   // The version each key is held at, counted as the world's store counts it.
   const versions: Record<string, number> = {}
@@ -479,6 +517,7 @@ export const engine = (store: Record<string, unknown> = {}) => {
           return run({})
         }
         if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) return ctl.readFails ? run({ exitCode: 1, stderr: 'Permission denied' }) : run({ stdout: files[argv[4] as string] ?? '' })
+        if (argv[0] === '/bin/sh' && argv[2] === PROCESS_SCRIPT) return run(processLook(argv, ctl.process ?? OWN_PROCESS, ctl.running, ctl.psFails))
         throw new Error(`unexpected run: ${argv.join(' ')}`)
       },
     },
