@@ -25,8 +25,9 @@ describe('refusal', () => {
   })
 })
 
-// #3321: the one rule of which pickers this mod writes onto an issue, read by the hook and by the
-// count of past pickers (tools/picker-check-count.ts), so the number is the code's own (L107).
+// #3321: the one rule of which pickers this mod writes onto an issue, read by the count of past
+// pickers (tools/picker-check-count.ts), so the number is the code's own (L107). The hook refuses
+// by heldToReadable, which adds an owed question that names an issue.
 describe('writtenOnIssue', () => {
   test('a question naming an issue is written onto it, by either spelling', () => {
     expect(writtenOnIssue('Keep the old flag for issue #12?', undefined)).toBe(true)

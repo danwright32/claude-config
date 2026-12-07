@@ -21,9 +21,11 @@
 // Kept here once and copied byte for byte into each mod that asks
 // (hooks/mod-kit/questionlayout.ts, which tools/check-mod-shared-parts.sh holds to this one),
 // since a mod cannot import another mod's files. tools/check-mod-question-layout.sh fails a mod
-// that pads text into columns or draws a rule wider than NARROW_RULE itself.
+// that pads text into columns or draws a rule wider than NARROW_RULE itself, and a question that
+// reaches a picker laid out that way is redrawn into these lines when it is asked (relaid in
+// shown.ts, which holds the one reading of what a column and a rule are).
 
-import { rowsAt } from './shown.ts'
+import { NARROW_RULE, labeled, rowsAt } from './shown.ts'
 
 /**
  * The letters a row of the narrowest surface shows, which every word the layout adds must fit: the
@@ -33,12 +35,10 @@ import { rowsAt } from './shown.ts'
 export const NARROW_COLUMNS = 30
 
 /**
- * The most characters a line drawn only to separate may hold on that surface. A rule's character
- * is drawn about twice as wide as a letter there: 15 box drawing characters filled the row that
- * held 31 letters (measured on 2026-12-05 from the same screenshot, #4501), and 12 leaves room for
- * a larger text size. The layout draws none.
+ * The most characters a line drawn only to separate may hold on that surface, kept in shown.ts
+ * beside the reading of a rule and handed on here for the layout's callers. The layout draws none.
  */
-export const NARROW_RULE = 12
+export { NARROW_RULE }
 
 /** What the label of the recommended answer ends with, so a pick of it is recognized by its label. */
 export const RECOMMENDED_MARK = ' (Recommended)'
@@ -71,7 +71,7 @@ const said = (value: Value): string =>
         .map(flat)
         .filter(entry => entry !== '')
         .join(LIST_GAP)
-const named = (name: string, value: string): string => `${flat(name)}: ${value}`
+const named = (name: string, value: string): string => labeled(flat(name), value)
 
 /** A fact with one value: its label, a colon and the value, on one line. */
 export const labeledFact = (label: string, value: Value): Lines => [named(label, said(value))]

@@ -2819,6 +2819,18 @@ def tool_command(words):
     return tool_read(tool_words(rest))
 
 
+def command_settings(words):
+    """The NAME=value settings one command's words give the program it runs, in the order written:
+    those written before it and those env or sudo gives it, read by command_rest from the text
+    tool_command reads, so what is a setting and where the program stands are one reading. A caller
+    that looked for the program's name among its own words took a setting whose folder has that
+    name, `GIT_WORK_TREE=/srv/repo/git git checkout`, for the program (claude-config#3947). Each is
+    given as the caller's word was, and they are cut where command_rest joins them, at a line
+    break, so a value holding one is cut there too."""
+    text = rejoin(words)
+    return [a for a in command_rest(text)[1].split("\n") if a] if text else []
+
+
 def rejoin(words):
     """One command's words as a caller split them, written back as the shell would read the same
     words, or "" for none. A subshell or group opener glued to the first is the crude cut's and is

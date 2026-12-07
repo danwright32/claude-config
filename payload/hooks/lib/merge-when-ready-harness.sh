@@ -6,10 +6,10 @@
 # test-merge-when-ready.sh held every check of the helper, 1,600 of them, until it ran past
 # run-all-tests.sh's 1,200 second wall limit on GitHub's runners on 2026-11-24 (exit 124), which
 # stopped the config sync between the two Macs: one piece held against a fixed deadline had grown to
-# most of it (L315). Its sections are now six suites, each dealt to a part by its own measured cost:
-# test-merge-when-ready.sh (the documentation checks and sections 1 to 10), -heads (11 to 21),
-# -turn (22 to 26b), -line (27 to 30), -untested (31 to 33) and -bypass (the bypass merge and sleep
-# mode, once section 34). Every suite runs the helper in the same world, so that world is here, once,
+# most of it (L315). Its sections are now seven suites, each dealt to a part by its own measured cost
+# (claude-config#3572, #4519): test-merge-when-ready.sh (the documentation checks and sections 1 to
+# 9b), -ci (9c to 10), -heads (11 to 21), -turn (22 to 26b), -line (27 to 30), -untested (31 to 33)
+# and -bypass (the bypass merge and sleep mode, once section 34). Every suite runs the helper in the same world, so that world is here, once,
 # and no suite holds a copy of it (L613): a second copy of the fake gh would let them drift apart
 # until a check in one passed against a GitHub the others no longer described.
 #
@@ -698,5 +698,11 @@ fake_in(){
     MWR_DESIGN_GATE="$DECOY" MWR_VERIFY_GATE="$DECOY" MWR_CLOSING_GATE="$DECOY" MWR_WORK_NAMES_GATE="$DECOY" \
     MWR_REVIEW_LIB="$DECOY" MWR_WORKTREE_CHECK="$DECOY" MWR_SLEEP="$DECOY_SLEEP" MWR_NOW="$DECOY_NOW" \
     MWR_LESSONS_GATE="$DECOY" PATH="$CLOCKBIN:$PATH" "$@" 2>&1)
+}
+# The checks gate's words for a head with no checks, and the head's one tests run (sections 9b and 9c).
+NO_CHECKS='PR has NO checks at all.'
+fs_runs(){ # fs_runs <id> <status> <conclusion> <attempt>: the head's one tests run
+  jq -nc --argjson id "$1" --arg s "$2" --arg c "$3" --argjson a "$4" \
+    '{total_count:1,workflow_runs:[{id:$id,name:"tests",status:$s,conclusion:(if $c == "" then null else $c end),run_attempt:$a}]}'
 }
 }

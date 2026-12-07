@@ -95,6 +95,33 @@ check_eq "and does behind env and sudo" "/tmp/x" "$(gitdir "env A=1 sudo $G -C /
 check_eq "two -C compose as git composes them" "/tmp/x/y" "$(gitdir "$G -C /tmp/x -C y push")"
 check_eq "a -c value is not a directory" "" "$(gitdir "$G -c core.x=y push")"
 
+# --- the settings a command gives its program come from the same reading (claude-config#3947) ----
+# The payload write gate reads GIT_DIR and GIT_WORK_TREE from the settings written before git.
+# Which words those are is asked of command_settings, the reading that finds the program for every
+# gate: found in the gate by looking for a word named git, a setting whose folder is itself called
+# git was taken for the program.
+settings(){ # settings <command>: the settings of the command's words, as a caller's own split gives them
+  python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1])
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+print(",".join(sw.command_settings(sys.argv[2].split())))' "$SW" "$1" 2>&1 | tail -1
+}
+check_eq "#3947 a setting written before the program is the command's" "GIT_DIR=/a/.git" "$(settings "GIT_DIR=/a/.git $G checkout -- payload")"
+check_eq "#3947 a setting whose folder is called git is a setting, never the program" "GIT_WORK_TREE=/srv/repo/git" "$(settings "GIT_WORK_TREE=/srv/repo/git $G checkout -- payload")"
+check_eq "#3947 and so it is before a program named by its path" "GIT_WORK_TREE=/srv/repo/git" "$(settings "GIT_WORK_TREE=/srv/repo/git /usr/bin/$G checkout -- payload")"
+check_eq "#3947 the settings env gives are the command's, after its own options" "GIT_DIR=/a/git,GIT_WORK_TREE=/b" "$(settings "env -u X GIT_DIR=/a/git GIT_WORK_TREE=/b $G checkout -- payload")"
+check_eq "#3947 one written first and one sudo gives, in the order written" "A=1,GIT_WORK_TREE=/b/git" "$(settings "A=1 sudo -u dan GIT_WORK_TREE=/b/git $G restore payload")"
+check_eq "#3947 past a reserved word and a redirection" "GIT_DIR=/a" "$(settings "then GIT_DIR=/a 2>/dev/null rtk $G checkout -- p")"
+check_eq "#3947 an opener glued to the first setting is the crude cut's" "GIT_DIR=/a" "$(settings "(GIT_DIR=/a $G checkout -- p")"
+check_eq "#3947 a value only the shell knows is kept as it was written" 'GIT_WORK_TREE=$D/git' "$(settings "GIT_WORK_TREE=\$D/git $G checkout -- p")"
+check_eq "#3947 a value a caller's split left in its quotes keeps them" 'GIT_WORK_TREE="$D"' "$(settings "GIT_WORK_TREE=\"\$D\" $G checkout -- p")"
+check_eq "#3947 control: a runner's option value that looks like a setting is none" "" "$(settings "sudo -p GIT_DIR=/x $G checkout -- p")"
+check_eq "#3947 control: a word after the program that looks like a setting is none" "" "$(settings "$G checkout -- GIT_DIR=/x")"
+check_eq "#3947 control: a command with no setting has none" "" "$(settings "$G -C /tmp/x checkout -- p")"
+check_eq "#3947 control: no words, no settings" "" "$(settings "")"
+
 # --- ps_runs_gh and ps_runs_git, the bash entry -------------------------------------------------
 asks(){ # asks <predicate words...> -- <command> : prints yes or no
   local cmd="${*: -1}"; local -a q=("${@:1:$#-2}")
