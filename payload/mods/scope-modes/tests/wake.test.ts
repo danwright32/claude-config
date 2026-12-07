@@ -253,6 +253,20 @@ describe('morningPrompt in every session: its own questions and approvals as pic
     expect(alone).toContain('1 of the night\'s questions is the bigger is better guard\'s own')
     expect(alone).toContain('with "rows" as an empty list and that "beside"')
   })
+  test('a guard question a closed session noted where this session cannot ask it is told to Dan as waiting there, never asked and never dropped (#4561)', () => {
+    const one = morningPrompt({ worker: true, offers: true, issues: [], lessons: [], guardWaits: ['/gone'] })
+    expect(one).toContain(
+      '1 keep or build bigger question of the bigger is better guard was noted by a session that has closed, in the folder numbered 12.n in the block below. The guard records an answer only from its own picker and asks it in a session working there, so never ask it here: tell Dan in one line of your summary that it waits there.',
+    )
+    expect(one).toContain('\n12.1 /gone: 1 question\n')
+    expect(one).toContain("the folders where the bigger is better guard's questions wait (12.n)")
+    expect(one).toContain('told to Dan in one line as waiting for a session there (12.n), never asked or put in a picker')
+    expect(one).not.toContain('mcp__bigger-is-better__batch')
+    const three = morningPrompt({ worker: true, offers: true, issues: [], lessons: [], guardWaits: ['/gone', null, '/gone'] })
+    expect(three).toContain('3 keep or build bigger questions of the bigger is better guard were noted by a session that has closed, in the folders numbered 12.n in the block below. The guard records an answer only from its own picker and asks each in a session working there, so never ask one here: tell Dan in one line of your summary that they wait there.')
+    expect(three).toContain('\n12.1 /gone: 2 questions\n12.2 a folder the note does not name: 1 question\n')
+    expect(morningPrompt({ worker: true, offers: true, issues: [], lessons: [] })).not.toContain('noted by a session that has closed')
+  })
   test('a row a fact settled is told to Dan in one line with the fact, under 11.n, and never asked (#4561)', () => {
     const s = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], merges: [merge], settled: ['merge a pull request: not asked, since #4575 is closed or merged'] })
     expect(s).toContain('Rows a fact settled since they were noted, numbered 11.n in the block below, each with the fact: tell Dan each in one line of your summary, and never ask one or put it in a picker.')

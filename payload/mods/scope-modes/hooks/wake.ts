@@ -38,13 +38,13 @@ export type ProposedIssue = {
 const str = (x: unknown): string | null => (typeof x === 'string' && x.trim() ? x.trim() : null)
 const flat = (x: unknown): string => (typeof x === 'string' ? x.split(/\s+/).filter(Boolean).join(' ') : '')
 
+/** A question another guard noted as its own (#4561): the guard, the question's id there, the session that noted it, and the repository and folder it is about. */
+export type GuardedQuestion = { guard: string; id: string; by: string | null; repo: string | null; cwd: string | null }
+
 /**
  * The proposed issues and lessons in the night's notes, in the order written. A line that is not a
  * note, or a lesson with no text, is counted in `bad` (L215: never dropped as though absent).
  */
-/** A question another guard noted as its own (#4561): the guard, the question's id there, and the session that noted it. */
-export type GuardedQuestion = { guard: string; id: string; by: string | null }
-
 export const proposalsIn = (notes: string): { issues: ProposedIssue[]; lessons: string[]; questions: NightQuestion[]; skipped: NightQuestion[]; bad: number; guarded?: GuardedQuestion[] } => {
   const guarded: GuardedQuestion[] = []
   const issues: ProposedIssue[] = []
@@ -87,7 +87,7 @@ export const proposalsIn = (notes: string): { issues: ProposedIssue[]; lessons: 
       // One another guard noted as its own is asked through that guard, which records the answer only from its own picker (#4561).
       const guard = str(n.guard)
       if (guard !== null && str(n.owed) !== null) {
-        guarded.push({ guard, id: str(n.owed) as string, by: str(n.by) })
+        guarded.push({ guard, id: str(n.owed) as string, by: where.by, repo: where.repo, cwd: where.cwd })
         continue
       }
       for (const text of asked) questions.push({ ...where, text, ...(options.length ? { options } : {}), ...skipped })
@@ -318,6 +318,11 @@ export const morningPrompt = (o: {
   settled?: readonly string[]
   /** How many of the night's questions are the bigger is better guard's own, asked through its batch tool (#4561). */
   guardOwed?: number
+  /**
+   * The folder of each of that guard's questions a closed session noted where this session cannot
+   * ask it (#4561), null where the note names none: said as waiting there, never asked.
+   */
+  guardWaits?: readonly (string | null)[]
   /** Why the rows the report says need Dan could not be read, and whether this session hands over Needs a look (#1665). */
   needsUnread?: { why: string; withLook: boolean }
   /** The rows handed over were written before the wake render, so Needs a look may lack the end of the night (#1665). */
@@ -399,6 +404,21 @@ export const morningPrompt = (o: {
     out.push('Rows a fact settled since they were noted, numbered 11.n in the block below, each with the fact: tell Dan each in one line of your summary, and never ask one or put it in a picker.')
     data.push(...settled.map((s, k) => `11.${k + 1} ${s}`))
   }
+  // The guard asks its own question only in a session working where the question is about, so one
+  // a closed session noted elsewhere is said as waiting, with the folder, and not asked (#4561).
+  const waitsIn = new Map<string, number>()
+  for (const folder of o.guardWaits ?? []) {
+    const at = folder ?? 'a folder the note does not name'
+    waitsIn.set(at, (waitsIn.get(at) ?? 0) + 1)
+  }
+  const waits = o.guardWaits?.length ?? 0
+  if (waits) {
+    const one = waits === 1
+    out.push(
+      `${waits} keep or build bigger question${one ? '' : 's'} of the bigger is better guard ${one ? 'was' : 'were'} noted by a session that has closed, in the folder${waitsIn.size === 1 ? '' : 's'} numbered 12.n in the block below. The guard records an answer only from its own picker and asks ${one ? 'it' : 'each'} in a session working there, so never ask ${one ? 'it' : 'one'} here: tell Dan in one line of your summary that ${one ? 'it waits' : 'they wait'} there.`,
+    )
+    data.push(...[...waitsIn].map(([at, n], k) => `12.${k + 1} ${at}: ${n} question${n === 1 ? '' : 's'}`))
+  }
   // Every row that needs Dan is asked in one call, which the tool builds (#4561).
   if (rowsAsked || guardOwed > 0)
     out.push(
@@ -441,11 +461,12 @@ export const morningPrompt = (o: {
             banned.length ? 'the actions sleep mode refused in this session as banned while Dan slept (9.n)' : '',
             skipped.length ? 'the questions Dan skipped at bedtime (10.n)' : '',
             settled.length ? 'the rows a fact settled (11.n)' : '',
+            waits ? "the folders where the bigger is better guard's questions wait (12.n)" : '',
             offered ? "the night's proposed issues (1.n) and lessons (2.n)" : '',
             filed.length ? 'the proposed issues already filed (5.n)' : '',
             declined.length ? 'the proposed issues Dan declined before (6.n)' : '',
           ].filter(Boolean).join(', '),
-          offer: [asksAny ? ASKS : '', offered ? PICKERS : '', filed.length ? FILED_SAID : '', declined.length ? DECLINED_SAID : '', skipped.length ? SKIPPED_SAID : '', settled.length ? 'told to Dan in one line each as settled by a fact (11.n), never asked or put in a picker' : ''].filter(Boolean).join('; and '),
+          offer: [asksAny ? ASKS : '', offered ? PICKERS : '', filed.length ? FILED_SAID : '', declined.length ? DECLINED_SAID : '', skipped.length ? SKIPPED_SAID : '', settled.length ? 'told to Dan in one line each as settled by a fact (11.n), never asked or put in a picker' : '', waits ? 'told to Dan in one line as waiting for a session there (12.n), never asked or put in a picker' : ''].filter(Boolean).join('; and '),
           lines: data,
         }),
       )

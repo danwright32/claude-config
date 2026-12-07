@@ -129,6 +129,7 @@ import {
   withoutQuiet,
   type FiledProposal,
   type NightNeeds,
+  type GuardedQuestion,
   type NightQuestion,
   type ProposedIssue,
 } from './wake.ts'
@@ -2269,14 +2270,15 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   // A parked row the report itself marked settled is said, never asked (#4561).
   const parkedAll = needs !== null && !('unread' in needs) ? needs.parked : []
   const parkedRows = parkedAll.filter(r => r.settled === undefined)
-  // The rows this morning asks, kept for the morning picker tool, with what a fact settled and the other guard's questions.
-  const rowsSaid = (questions: readonly NightQuestion[]) => {
+  // The rows this morning asks, kept for the morning picker tool, with what a fact settled and the
+  // other guard's questions this session's morning carries.
+  const rowsSaid = (questions: readonly NightQuestion[], guard: { owed: number; waits: (string | null)[] } = { owed: 0, waits: [] }) => {
     setMorningRows({ questions, merges: merges.length, look: needsSaid().look ?? [], parked, banned: banned.length })
-    const guardOwed = 'unread' in read ? 0 : (read.guarded ?? []).filter(g => g.by === self).length
-    return { ...(settled.length ? { settled } : {}), ...(guardOwed ? { guardOwed } : {}) }
+    return { ...(settled.length ? { settled } : {}), ...(guard.owed ? { guardOwed: guard.owed } : {}), ...(guard.waits.length ? { guardWaits: guard.waits } : {}) }
   }
   let open: Set<string> | null = null
-  const othersAsk = !('unread' in read) && read.questions.some(q => q.by !== null && q.by !== self)
+  const fromOthers = (by: string | null) => by !== null && by !== self
+  const othersAsk = !('unread' in read) && (read.questions.some(q => fromOthers(q.by)) || (read.guarded ?? []).some(g => fromOthers(g.by)))
   if (othersAsk || (night.offers && parkedRows.some(r => r.by !== null && r.by !== self))) {
     try {
       open = new Set((await $.sessions.list()).open.map(o => o.sessionId))
@@ -2310,9 +2312,24 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
     if (!orphaned(q.by)) continue
     orphans.push({ q, key: repoKey(q.repo ?? (q.cwd ? await folderRepo($, q.cwd) : null)) })
   }
+  // The other guard's own questions that no open session will ask are claimed by key like any other
+  // question (#4561), so one session counts each and none is dropped.
+  const guardOrphans: { g: GuardedQuestion; key: string }[] = []
+  for (const g of read.guarded ?? []) {
+    if (!orphaned(g.by)) continue
+    guardOrphans.push({ g, key: repoKey(g.repo ?? (g.cwd ? await folderRepo($, g.cwd) : null)) })
+  }
   const has = (key: string) => (key === LESSONS_KEY ? read.lessons.length > 0 : read.issues.some(i => repoKey(i.repo) === key) || orphans.some(o => o.key === key))
   const claimed = new Set<string>()
-  if (night.generation !== null) for (const key of keys) if (has(key) && (await claimOffer($, night.generation, key))) claimed.add(key)
+  if (night.generation !== null) for (const key of keys) if ((has(key) || guardOrphans.some(o => o.key === key)) && (await claimOffer($, night.generation, key))) claimed.add(key)
+  // That guard finds a question for its batch by this session or this repository, so a claimed one
+  // about this repository is asked through it here. One about anywhere else it asks only in a
+  // session working there, so it is said as waiting, with the folder.
+  const guardClaimed = guardOrphans.filter(o => claimed.has(o.key))
+  const guard = {
+    owed: (read.guarded ?? []).filter(g => g.by === self).length + guardClaimed.filter(o => o.key === mine).length,
+    waits: guardClaimed.filter(o => o.key !== mine).map(o => o.g.cwd),
+  }
   // Each claimed issue is sorted before it is offered (#1389): one already filed is said, one another
   // open session claimed is left to it, and the rest are claimed one by one for this session.
   const sorted = await sortProposals(
@@ -2326,7 +2343,7 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   const asked = await stillOpen($, [...read.questions.filter(q => q.by === self), ...orphans.filter(o => claimed.has(o.key)).map(o => o.q)], settled)
   rememberAsked(asked)
   const questions = asked.map(a => a.q)
-  const rows = rowsSaid(questions)
+  const rows = rowsSaid(questions, guard)
   // What Dan skipped at this night's bedtime is named, never asked, by the session asking the rest
   // of its questions (#4377): his next /sleep asks it again.
   const skipped = read.skipped.filter(q => q.by === self || (orphaned(q.by) && claimed.has(repoKey(q.repo))))
@@ -2358,7 +2375,7 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
     }),
     // A needs file that cannot be read starts a turn only where Needs a look would have been handed
     // over; elsewhere it is said in a morning the session has anyway (a worker always has one).
-    anything: night.worker || offers || held.length > 0 || questions.length > 0 || skipped.length > 0 || parked.length > 0 || (said.look?.length ?? 0) > 0 || (night.offers && said.needsUnread !== undefined) || settled.length > 0 || (rows.guardOwed ?? 0) > 0,
+    anything: night.worker || offers || held.length > 0 || questions.length > 0 || skipped.length > 0 || parked.length > 0 || (said.look?.length ?? 0) > 0 || (night.offers && said.needsUnread !== undefined) || settled.length > 0 || (rows.guardOwed ?? 0) > 0 || guard.waits.length > 0,
   }
 }
 
@@ -6647,8 +6664,6 @@ export const register: Register = on => {
     // recorded filed once gh made it. The words are a cheap first look; the reader decides.
     let filing: { dir: string } | null = null
     const go = async (cleanups: readonly ScopeModesCleanup[] = [], said: readonly string[] = []) => {
-      // A picker whose answer is recorded below is asked only in words Dan can read (#3321, unread.ts);
-      // a refused one never reached him and counts neither way, as any other refusal.
       // The morning picker this mod built (#4561), told to the letter by what its own state keeps:
       // its rows are read from it, and never by the numbers in a label.
       let ownMorning: KeptMorning | undefined
@@ -6658,6 +6673,8 @@ export const register: Register = on => {
         if (ownMorning === undefined && morningId((input.metadata as { source?: unknown } | undefined)?.source) !== undefined)
           return { deny: `This is not the morning picker scope modes built, to the letter, or that picker was already answered, so nothing was asked. Call ${MORNING_TOOL} again and ask with exactly the input it hands back.` } as Awaited<ReturnType<typeof next>>
       }
+      // A picker whose answer is recorded below is asked only in words Dan can read (#3321, unread.ts);
+      // a refused one never reached him and counts neither way, as any other refusal.
       const unreadPicker = tool === 'AskUserQuestion' ? unreadMorningPicker(input, new Set(askedByNumber.keys()), new Set(offeredByNumber.keys())) : undefined
       if (unreadPicker !== undefined) return { deny: unreadPicker } as Awaited<ReturnType<typeof next>>
       // A stash a pop takes back is gone once it runs, so what it holds is read first (#1123).
