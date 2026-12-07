@@ -2216,7 +2216,7 @@ async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: 
   if (unread !== undefined) return refuse('unreadable', `${unread.what} would not reach Dan as written: ${unread.fault}. Nothing was asked and nothing is recorded. Tell Dan that the guard's question could not be drawn.`)
   // A stated answer names only the first rows, so every row is put on his screen in the guard's own words first.
   if (b.rows.length > LISTED_ROWS)
-    await step($, `name the rows of batch ${b.id} to Dan`, 'the rows past those the question lists are not named on his screen', () =>
+    await step($, `name the rows of batch ${b.id} to Dan`, 'the rows past those the question lists are not named on his screen', async () =>
       $.ui.log(`${GUARD_SAID}: the ${b.rows.length} jobs its question is about: ${pageRows(b).map((p, i) => `${i + 1}. ${p.label}`).join('; ')}`),
     )
   const r = await next(e as never)
