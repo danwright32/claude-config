@@ -16501,6 +16501,11 @@ If it keeps happening, tell Dan." Seen live that day on scratch copies of the st
 area check with one line added to make the hook slow: refused 3 of 3 each, where the code before
 this change let the call run 3 of 3. The cost is that a guard slow for an honest reason refuses a
 call that used to run unjudged; how often that happens has not been measured on either Mac.
+Where the cut was a missed heartbeat, the refusal says in place of "it ran out of time" that
+"Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause"
+(#4591): that restart fails every hook in flight, so the guard whose catch answers is not the one
+that ran long, and is never said to have run out of time. The design round guard's own words for a
+call it could not check say the same.
 One call is let through when its guard is cut: scope modes' catch answers nothing for a `TaskStop`,
 so the stop runs as it did before, by Dan's decision on #1495 that a stop is never refused because
 scope modes' own check of it failed (read in the test engine, not in a live session).

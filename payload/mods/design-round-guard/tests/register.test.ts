@@ -7348,12 +7348,15 @@ test('#2726: a shell command a lost hooks worker left unjudged is held naming th
   expect(w.ran.map(x => x.input.command)).toEqual([command])
 })
 
-// #2727: a held call that a hook timing out left unjudged says it timed out and is no refusal, so
-// it is told apart from one that will be refused again; any other failure keeps its own words.
-test('#2727: a call a lost hooks worker left unjudged is said to have timed out, not to be refused', withStalls(1), async ($, on) => {
+// #2727: a held call that a lost hooks worker left unjudged says it is no refusal, so it is told
+// apart from one that will be refused again; any other failure keeps its own words. Since #4591 it
+// says the worker every mod shares was restarted, and never that this guard timed out: the restart
+// fails every hook in flight, whichever mod's hook held the worker.
+test('#2727, #4591: a call a lost hooks worker left unjudged is said to have met a restarted worker, never to have timed out, and not to be refused', withStalls(1), async ($, on) => {
   world($, on)
   const r = refusalOf(await call($, { tool: 'Bash', command: "echo 'x' > /w/slate/app/__tests__/Header.tsx" }))
-  expect([r.includes('timed out'), r.includes('not a refusal'), r.includes('try the same call again')]).toEqual([true, true, true])
+  expect([r.includes('Claude Code restarted the hooks worker every mod shares'), r.includes('not a refusal'), r.includes('try the same call again')]).toEqual([true, true, true])
+  expect(r.replace(WEDGED_WORDS, '')).not.toMatch(/timed out|timing out|out of time/)
 })
 
 // #2727: an inline script that only reads and prints changes no screen. On 2026-11-10 a node script
