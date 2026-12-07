@@ -798,23 +798,33 @@ def last_morning(path, record):
             before = r
     if before is None:
         return None
-    counts = os.path.join(sleep_dir, "morning-pickers", re.sub(r"[^A-Za-z0-9._-]", "_", before["generation"]) + ".jsonl")
+    # One count file a session, since each session's mod writes only its own.
+    folder = os.path.join(sleep_dir, "morning-pickers", re.sub(r"[^A-Za-z0-9._-]", "_", before["generation"]))
     try:
-        with open(counts, encoding="utf-8") as f:
-            lines = [l for l in f.read().split("\n") if l.strip()]
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".jsonl"))
     except FileNotFoundError:
         return None
     except OSError as e:
         return {"unread": e.strerror or str(e)}
     by = {}
-    for k, line in enumerate(lines, 1):
+    for name in names:
+        kept = short(name[: -len(".jsonl")])
         try:
-            c = json.loads(line)
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                lines = [l for l in f.read().split("\n") if l.strip()]
+        except OSError as e:
+            return {"unread": "the count %s kept: %s" % (kept, e.strerror or e)}
         except ValueError:
-            c = None
-        if not isinstance(c, dict) or not isinstance(c.get("by"), str) or isinstance(c.get("asked"), bool) or not isinstance(c.get("asked"), int) or c["asked"] < 0:
-            return {"unread": "line %d of its count is not a count" % k}
-        by[c["by"]] = by.get(c["by"], 0) + c["asked"]
+            # Bytes that are not UTF-8 raise a ValueError, never an OSError.
+            return {"unread": "the count %s kept is not text" % kept}
+        for k, line in enumerate(lines, 1):
+            try:
+                c = json.loads(line)
+            except ValueError:
+                c = None
+            if not isinstance(c, dict) or not isinstance(c.get("by"), str) or isinstance(c.get("asked"), bool) or not isinstance(c.get("asked"), int) or c["asked"] < 0:
+                return {"unread": "line %d of the count %s kept is not a count" % (k, kept)}
+            by[c["by"]] = by.get(c["by"], 0) + c["asked"]
     if not by:
         return None
     top = max(sorted(by), key=lambda s: by[s])

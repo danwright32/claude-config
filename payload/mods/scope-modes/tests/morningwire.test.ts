@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { heldSettled, githubSettles, type MorningIo } from '../hooks/morningwire.ts'
+import { heldSettled, githubSettles, noteMorningCount, type MorningIo } from '../hooks/morningwire.ts'
 
 const ROOT = '/w/apps/config'
 const TREE = `${ROOT}/.claude/worktrees/fix-4605`
@@ -146,4 +146,62 @@ test('a row saying GitHub could not be read is settled only by the same read ans
   expect(await githubSettles(io(() => true), 'Done overnight, check it: Milestone touched overnight: o/r "Ungrouped"')).toBeNull()
   expect(asked).toEqual([])
   expect(await githubSettles({ gh: async () => Promise.reject(new Error('spawn failed')) } as unknown as MorningIo, login)).toBeNull()
+})
+
+// Every open session keeps its morning's count in the same minute, and the only write there is
+// replaces a whole file. `between` runs in the gap between one writer's read and its write.
+const counting = (files: Record<string, string>, session: string, between?: () => Promise<void>) => {
+  const io = {
+    sleepDir: async () => '/sleep',
+    writeWhole: async (path: string, text: string) => {
+      files[path] = text
+      return null
+    },
+  } as unknown as MorningIo
+  const $ = {
+    fs: {
+      exists: async (p: string) => p in files,
+      read: async (p: string) => {
+        const had = files[p] as string
+        await between?.()
+        return had
+      },
+    },
+    clock: { now: async () => 1000 },
+    session: { id: async () => session },
+    ui: { log: () => undefined },
+  }
+  return { $: $ as never, io }
+}
+const countsIn = (files: Record<string, string>) =>
+  Object.values(files)
+    .flatMap(text => text.trim().split('\n'))
+    .map(l => JSON.parse(l) as { by: string; asked: number })
+    .map(c => `${c.by}:${c.asked}`)
+    .sort()
+
+test('two sessions keeping their morning counts in the same moment lose neither: each writes a file of its own for the night', async () => {
+  const files: Record<string, string> = {}
+  const b = counting(files, 'sb')
+  await noteMorningCount(b.$, b.io, 'g/1', 1)
+  const first = counting(files, 'sa')
+  await noteMorningCount(first.$, first.io, 'g/1', 1)
+  // Session sa has read what is kept when sb, another process, adds a line to the file it keeps
+  // its count in, and sa writes after it.
+  const theirs = Object.keys(files).find(p => files[p]?.includes('"sb"')) as string
+  const a = counting(files, 'sa', async () => {
+    files[theirs] += `${JSON.stringify({ at: 1000, by: 'sb', asked: 2 })}\n`
+  })
+  await noteMorningCount(a.$, a.io, 'g/1', 3)
+  expect(countsIn(files)).toEqual(['sa:1', 'sa:3', 'sb:1', 'sb:2'])
+  expect(Object.keys(files).sort()).toEqual(['/sleep/morning-pickers/g_1/sa.jsonl', '/sleep/morning-pickers/g_1/sb.jsonl'])
+})
+
+test('one session keeping two counts at once keeps both, and a night with no generation keeps none', async () => {
+  const files: Record<string, string> = {}
+  const a = counting(files, 'sa')
+  await Promise.all([noteMorningCount(a.$, a.io, 'g1', 1), noteMorningCount(a.$, a.io, 'g1', 2)])
+  expect(countsIn(files)).toEqual(['sa:1', 'sa:2'])
+  await noteMorningCount(a.$, a.io, null, 5)
+  expect(countsIn(files)).toEqual(['sa:1', 'sa:2'])
 })

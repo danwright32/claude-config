@@ -2469,7 +2469,8 @@ morning offers what the night proposed, filing nothing he has not picked.
   no answer record nothing and are asked again. A merge row says which control it changes and
   whether it also needs the work MacBook count. A 3.n row shows its two noted choices word for word:
   a tick records one and no tick the other, each recorded and posted as a single answer is
-  (`questionAnswered`). A 3.n question with more or fewer than two choices is still its own picker,
+  (`questionAnswered`). A 3.n question with more or fewer than two choices, one noted with none included, is refused as
+  a row and is still its own picker,
   as are the proposed issues and lessons (1.n, 2.n) and the paths taken when the notes or the needs
   file cannot be read. Rows past the four questions go on a page the tool writes at
   `~/.claude/state/sleep/morning/<id>.html`, opened in Chrome as the bigger is better explain page
@@ -2479,7 +2480,10 @@ morning offers what the night proposed, filing nothing he has not picked.
   four questions, a subagent cannot ask it, a changed copy is refused and an answered one is spent.
   The keep or build bigger questions the bigger is better guard noted (`guard` and `owed` on the
   note) are not 3.n rows: the morning sends the session to that guard's `batch` tool and carries its
-  question as one of the four, so they are asked once and recorded by that guard alone. Before a row
+  question as one of the four, so they are asked once and recorded by that guard alone. One a closed
+  session noted is claimed by key as any other question is: about this repository it is counted
+  with the session's own, since that guard's batch finds it there, and about anywhere else it is
+  told to Dan as waiting in that folder (12.n), where that guard asks it. Before a row
   is asked it is checked (`heldSettled`, `githubSettles`, `stillOpen`, the report's `settled` mark).
   Settled are: a held or refused call whose worktree is gone, or whose every named pull request and
   issue is closed or merged, or, only for a call whose effect could not be told and whose words
@@ -2491,10 +2495,11 @@ morning offers what the night proposed, filing nothing he has not picked.
   merge helper run names, in the repository that command names (`mergeRunOf`), and the issues the
   branch of a standing worktree of this repository names (`$.modkit.branch`). A command whose number
   or repository cannot be told, or a line that changes folder first, settles nothing. Each
-  morning turn's picker count, and each later ask of the morning picker, is appended to
-  `~/.claude/state/sleep/morning-pickers/<generation>.jsonl`, and the next night's report says the
-  count, as a Needs a look row when one session asked more than two (`last_morning` in
-  `hooks/lib/sleep-report.py`). `tests/morningpicker.test.tsx` replays a morning of that shape and
+  morning turn's picker count, and each later ask of the morning picker, is a line in
+  `~/.claude/state/sleep/morning-pickers/<generation>/<session>.jsonl`, one file a session because
+  every session writes in the same minute and a write replaces the whole file. The next night's
+  report sums the files and says the count, as a Needs a look row when one session asked more than
+  two or a file cannot be read (`last_morning` in `hooks/lib/sleep-report.py`). `tests/morningpicker.test.tsx` replays a morning of that shape and
   counts 2 pickers.
 - Its own morning turn (`morningPrompt` in `hooks/wake.ts`) is a turn of its own after `/wake`,
   started with `$.prompt.submit` once the command is done, or the turn "I'm up" starts: its summary,

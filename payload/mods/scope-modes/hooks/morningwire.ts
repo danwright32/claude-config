@@ -263,19 +263,28 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
   return said
 }
 
-// How many pickers this session's morning asked (#4561), kept by the night for the next report: one line a morning turn.
-const morningCountPath = (dir: string, generation: string) => `${dir}/morning-pickers/${generation.replace(/[^A-Za-z0-9._-]/g, '_')}.jsonl`
+// How many pickers this session's morning asked (#4561), kept by the night for the next report: one
+// line a morning turn, in a file of this session's own. Every open session keeps its count in the
+// same minute, and the only write there is replaces a whole file, so two sessions writing one file
+// would each drop the other's line. A session's own counts are kept one after another.
+const fileSafe = (name: string) => name.replace(/[^A-Za-z0-9._-]/g, '_')
+const morningCountPath = (dir: string, generation: string, session: string) => `${dir}/morning-pickers/${fileSafe(generation)}/${fileSafe(session)}.jsonl`
+let countKept: Promise<void> = Promise.resolve()
 export async function noteMorningCount($: EngineInterface, io: MorningIo, generation: string | null, asked: number): Promise<void> {
   if (generation === null) return
-  try {
-    const dir = await io.sleepDir()
-    const path = morningCountPath(dir, generation)
-    const had = (await $.fs.exists(path)) ? await $.fs.read(path) : ''
-    const failed = await io.writeWhole(path, `${had}${JSON.stringify({ at: await $.clock.now(), by: await $.session.id(), asked })}\n`)
-    if (failed) $.ui.log(`scope-modes: how many pickers this morning asked could not be kept (${failed}), so the next night's report cannot count them`, { to: 'debug' })
-  } catch (err) {
-    $.ui.log(`scope-modes: how many pickers this morning asked could not be kept (${err instanceof Error ? err.message : String(err)}), so the next night's report cannot count them`, { to: 'debug' })
+  const keep = async (): Promise<void> => {
+    try {
+      const by = await $.session.id()
+      const path = morningCountPath(await io.sleepDir(), generation, by)
+      const had = (await $.fs.exists(path)) ? await $.fs.read(path) : ''
+      const failed = await io.writeWhole(path, `${had}${JSON.stringify({ at: await $.clock.now(), by, asked })}\n`)
+      if (failed) $.ui.log(`scope-modes: how many pickers this morning asked could not be kept (${failed}), so the next night's report cannot count them`, { to: 'debug' })
+    } catch (err) {
+      $.ui.log(`scope-modes: how many pickers this morning asked could not be kept (${err instanceof Error ? err.message : String(err)}), so the next night's report cannot count them`, { to: 'debug' })
+    }
   }
+  countKept = countKept.then(keep)
+  return countKept
 }
 
 /** The morning picker a call is, to the letter, where this mod's own state keeps one: nothing a session can set. */

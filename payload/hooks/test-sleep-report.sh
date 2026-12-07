@@ -1155,9 +1155,13 @@ night_after(){   # $1 = generation, $2 = days after the suite's night it began: 
   NOW=$((SINCE + 180000)) py render --record "$SLEEPDIR/ended/$1.json" --final >/dev/null 2>&1
   SINCE=$S0
 }
-asked(){ printf '{"at":%s,"by":"%s","asked":%s}\n' "$((S0 + 86400000 * $1 + 36000000))" "$2" "$3"; }   # $1 = the day, $2 = the session, $3 = how many
+# One count a session and night, since each session writes only its own file. $1 = the night, $2 = the day, $3 = the session, $4 = how many.
+asked(){
+  mkdir -p "$PICKERS/$1"
+  printf '{"at":%s,"by":"%s","asked":%s}\n' "$((S0 + 86400000 * $2 + 36000000))" "$3" "$4" >> "$PICKERS/$1/$3.jsonl"
+}
 # Night g60, then its morning: one session asked the one picker and the read back of its page, another asked one.
-{ asked 1 aaaa1111 1; asked 1 aaaa1111 1; asked 1 bbbb2222 1; } > "$PICKERS/g60.jsonl"
+asked g60 1 aaaa1111 1; asked g60 1 aaaa1111 1; asked g60 1 bbbb2222 1
 night_after g60 1
 night_after g61 2
 r="$(report_of g61)"
@@ -1167,7 +1171,7 @@ has "a morning within two a session is a sentence, never a row put to Dan (#4561
 check_eq "and hands the morning no row (#4561)" "" "$(needs_rows "$SLEEPDIR/notes/g61.needs.json")"
 lacks "the night that morning followed says nothing of its own morning, which had not happened (#4561)" "The morning before this night" "$(report_of g60)"
 # Night g62 follows a morning shaped like 2026-12-06: one session asked 35.
-{ asked 2 aaaa1111 33; asked 2 aaaa1111 2; asked 2 bbbb2222 1; } > "$PICKERS/g61.jsonl"
+asked g61 2 aaaa1111 33; asked g61 2 aaaa1111 2; asked g61 2 bbbb2222 1
 night_after g62 3
 r="$(report_of g62)"
 has "a morning where one session asked more than two is a Needs a look row, with the count (#4561)" \
@@ -1178,20 +1182,27 @@ lacks "the morning two nights back is never said again (#4561)" "asked 3 pickers
 night_after g63 4
 lacks "a morning that kept no count is not reported, nor is an older one in its place (#4561)" "The morning before this night" "$(report_of g63)"
 # A count that cannot be read is said, never read as a morning that asked nothing.
-{ asked 4 aaaa1111 1; echo 'not json'; } > "$PICKERS/g63.jsonl"
+asked g63 4 bbbb2222 1; asked g63 4 aaaa1111 1; echo 'not json' >> "$PICKERS/g63/aaaa1111.jsonl"
 night_after g64 5
 has "a count with a line that cannot be read is a Needs a look row saying so (#4561)" \
-  "How many pickers the morning before this night asked could not be read (line 2 of its count is not a count)." "$(section_rows "$(report_of g64)" 'Needs a look')"
+  "How many pickers the morning before this night asked could not be read (line 2 of the count aaaa1111 kept is not a count)." "$(section_rows "$(report_of g64)" 'Needs a look')"
 lacks "and no number is made of the lines that could be read (#4561)" "The morning before this night asked" "$(report_of g64)"
+# A count that is not text is said the same way, and the night's report is still written.
+mkdir -p "$PICKERS/g64"
+printf '\377\376{"at":1,"by":"aaaa1111","asked":1}\n' > "$PICKERS/g64/aaaa1111.jsonl"
+night_after g65 6
+has "a count that is not text is a Needs a look row, and the report is still written (#4561)" \
+  "How many pickers the morning before this night asked could not be read (the count aaaa1111 kept is not text)." "$(section_rows "$(report_of g65)" 'Needs a look')"
+has "and the rest of that night's report is there (#4561)" "# Sleep report, night of" "$(report_of g65)"
 
 # ---- where the writes landed ----
 # The stamp is proved present in what this suite wrote before its absence from the real Downloads is
 # read as evidence (L375): a stamp that had stopped reaching the report would pass the check below.
-check_eq "every report this suite wrote carries its stamp" 26 "$(grep -l -F -- "$STAMP" "$DL"/* 2>/dev/null | wc -l | tr -d ' ')"
+check_eq "every report this suite wrote carries its stamp" 27 "$(grep -l -F -- "$STAMP" "$DL"/* 2>/dev/null | wc -l | tr -d ' ')"
 leaked="$(find "$REAL_DOWNLOADS" -maxdepth 1 -type f -newer "$WORK/began" -size -1024k -exec grep -l -F -- "$STAMP" {} + 2>/dev/null)"
 check_eq "the real Downloads gained nothing this suite wrote" "" "$leaked"
 # Named "Sleep report <night>.md" (Dan, decision 4), a space in the name, so listed one a line.
-check_eq "every report landed in the suite's own Downloads" "Sleep report g1.md|Sleep report g11.md|Sleep report g12.md|Sleep report g13.md|Sleep report g14.md|Sleep report g15.md|Sleep report g2.md|Sleep report g3.md|Sleep report g31.md|Sleep report g32.md|Sleep report g33.md|Sleep report g34.md|Sleep report g35.md|Sleep report g36.md|Sleep report g37.md|Sleep report g5.md|Sleep report g50.md|Sleep report g6.md|Sleep report g60.md|Sleep report g61.md|Sleep report g62.md|Sleep report g63.md|Sleep report g64.md|Sleep report g7.md|Sleep report g8.md|Sleep report g9.md" "$(ls "$DL" | tr '\n' '|' | sed 's/|$//')"
+check_eq "every report landed in the suite's own Downloads" "Sleep report g1.md|Sleep report g11.md|Sleep report g12.md|Sleep report g13.md|Sleep report g14.md|Sleep report g15.md|Sleep report g2.md|Sleep report g3.md|Sleep report g31.md|Sleep report g32.md|Sleep report g33.md|Sleep report g34.md|Sleep report g35.md|Sleep report g36.md|Sleep report g37.md|Sleep report g5.md|Sleep report g50.md|Sleep report g6.md|Sleep report g60.md|Sleep report g61.md|Sleep report g62.md|Sleep report g63.md|Sleep report g64.md|Sleep report g65.md|Sleep report g7.md|Sleep report g8.md|Sleep report g9.md" "$(ls "$DL" | tr '\n' '|' | sed 's/|$//')"
 
 echo
 echo "passed: $pass, failed: $fail"

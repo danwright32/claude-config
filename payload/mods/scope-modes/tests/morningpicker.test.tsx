@@ -146,8 +146,25 @@ test('a morning shaped like 2026-12-06, which asked 35 pickers, asks 2: the one 
   // Thirty five pickers on the morning this replays; two here, with the two refused calls never reaching him.
   expect(w.asked).toHaveLength(2)
   // Kept for the next night's report: the morning turn's one, then the read back asked after it.
-  const counted = String(w.files[`${SLEEP}/morning-pickers/g0.jsonl`] ?? '').trim().split('\n').map(l => JSON.parse(l) as { asked: number; by: string })
+  const counted = String(w.files[`${SLEEP}/morning-pickers/g0/s1.jsonl`] ?? '').trim().split('\n').map(l => JSON.parse(l) as { asked: number; by: string })
   expect(counted.map(c => [c.by, c.asked])).toEqual([['s1', 1], ['s1', 1]])
+})
+
+test("the guard's own question noted by a session that has closed is counted like any other question of one: asked through the guard here when it is this repository's, said as waiting when it is no open session's, and left to an open session that noted it (#4561)", withDeps, async ($, on) => {
+  const guardNote = (n: Record<string, unknown>) => noted4561({ text: `The bigger version of job ${String(n.owed)}: build it as well?`, options: ['Build the bigger version too', 'Stop at what was built'], guard: 'bigger-is-better', ...n })
+  const notes = [guardNote({ by: 's5', cwd: '/repo', owed: 't1' }), guardNote({ by: 's5', cwd: '/gone', owed: 't2' }), guardNote({ by: 's2', cwd: '/repo', owed: 't3' })]
+  const { w, clock } = world(on, {
+    open: [{ sessionId: 's2', extra: { 'scope-modes': { isInteractive: true } } }] as never,
+    files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${notes.join('\n')}\n` },
+  })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).toContain("1 of the night's questions is the bigger is better guard's own")
+  expect(m).toContain('1 keep or build bigger question of the bigger is better guard was noted by a session that has closed, in the folder numbered 12.n in the block below.')
+  expect(m).toContain('\n12.1 /gone: 1 question\n')
+  expect(m).not.toContain('build it as well?')
 })
 
 test('a subagent, a picker of several questions this mod did not build, and a row with no plain words never reach Dan as the morning picker (#4561)', withDeps, async ($, on) => {
