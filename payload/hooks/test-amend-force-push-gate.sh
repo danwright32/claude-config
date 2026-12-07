@@ -124,6 +124,19 @@ agent_refused "push --force after a --no-force" 'git push --no-force --force ori
 # there is read and judged; a quoted marker keeps the body text (claude-config#2053).
 agent_refused "#2053 push --force in a substitution in an unquoted heredoc body" $'cat <<EOF\n$(git push --force origin feature)\nEOF'
 agent_allowed "#2053 control: the same in a quoted heredoc body is text" $'cat <<\'EOF\'\n$(git push --force origin feature)\nEOF'
+# bash runs the push behind `builtin command`, and zsh behind each of its precommand modifiers,
+# so the word in front is not the command's name (claude-config#4526).
+agent_refused "#4526 push --force behind builtin command" 'builtin command git push --force origin main'
+agent_refused "#4526 push --force behind noglob" 'noglob git push --force origin main'
+agent_refused "#4526 push --force behind nocorrect" 'nocorrect git push --force origin main'
+agent_refused "#4526 push --force behind zsh's -" '- git push --force origin main'
+agent_refused "#4526 push --force behind command -p" 'command -p git push --force origin main'
+agent_refused "#4526 push --force behind two modifiers" 'nocorrect noglob git push --force origin main'
+agent_refused "#4526 push --force behind a quoted modifier, which zsh reads with its quotes off" '"noglob" git push --force origin main'
+agent_refused "#4526 push --force behind a modifier and a runner" 'noglob env GIT_TRACE=0 git push --force origin main'
+agent_refused "#4526 commit --amend behind noglob after a cd" 'cd /tmp/repo && noglob git commit --amend --no-edit'
+agent_refused "#4526 commit --amend in a string a shell behind nocorrect runs" "nocorrect bash -c 'git commit --amend --no-edit'"
+agent_refused "#4526 commit --amend in a string eval behind noglob runs" "noglob eval 'git commit --amend --no-edit'"
 
 # ---------------------------------------------------------------------------------------------
 echo "a subagent's plain commit and push go through, and so does a mention of the flags"
@@ -144,6 +157,10 @@ agent_allowed "push --follow-tags" 'git push --follow-tags origin feature'
 agent_allowed "push -o with a value of f" 'git push -o f origin feature'
 agent_allowed "commit --fixup makes a new commit" 'git commit --fixup HEAD'
 agent_allowed "a command that is not git" 'ls -la'
+agent_allowed "#4526 a plain push behind builtin command" 'builtin command git push origin feature'
+agent_allowed "#4526 a plain push behind noglob" 'noglob git push origin feature'
+agent_allowed "#4526 an echo of a force push behind noglob" 'noglob echo "never git push --force"'
+agent_allowed "#4526 a lookup of git behind builtin command" 'builtin command -v git'
 
 # ---------------------------------------------------------------------------------------------
 echo "the main session is not judged"
