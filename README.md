@@ -1029,6 +1029,33 @@ pipeline and changes folder is followed one way, where bash and zsh differ. Goin
 anything follows the link's name: in `ln -s payload/hooks ../l5 2>/dev/null` the redirect is taken
 for the name.
 
+A git command is judged in the work tree it names, however it names it (#3947). The gate read the
+folder from `-C` alone, so `git --git-dir=<checkout>/.git --work-tree=<checkout> checkout --
+payload`, typed outside every checkout, was judged where the session was and went through with no
+words. It now reads `--work-tree` and `--git-dir`, glued to their folder with `=` or with the
+folder as the next word, and `GIT_WORK_TREE` and `GIT_DIR` written before `git` on the command,
+after `env` included, each from the folder `-C` leaves git in; an option is taken over a setting
+written before it, as git takes it. Git reads a path from the folder the command runs in when that
+folder is inside the work tree, and from the top of the work tree otherwise, so a path is judged in
+the work tree only in the second case, and beside the reading that was there: nothing refused
+before is let through. A git folder named with no work tree writes in the folder the command runs
+in, unless that git folder's own `core.worktree` names another, which only git reads in full, so
+the gate asks git (`rev-parse --show-toplevel`, which reads no index). A folder the gate cannot
+read is refused in words of its own that name what named it and what to do instead: one written as
+a value only the shell knows, and a git folder git cannot answer for (one that is not there, or a
+bare one). Like every reading this gate cannot tell, that is refused only when the command names a
+`payload/` path or runs inside one. A command that only reads (`status`, `log`, `diff`, `show`),
+and a `checkout` that names a branch and no path, is allowed whatever folder it names, as before.
+Not read by this change: a work tree named with `-c core.worktree=`, and `GIT_DIR` or
+`GIT_WORK_TREE` exported earlier in the command or already set in the session; and with
+`lib/shell-words.py` missing the options before the subcommand are not read at all, `-C` included,
+as before. The folders are read in the write gate alone, never in the shared reader, so the other
+gates that read a git command still take `-C` only. Which words are settings the command gives git
+is asked of the shared reader all the same (`command_settings`), the reading that finds the program
+for every gate: looking for a word named git itself, the gate took a setting whose folder is called
+git (`GIT_WORK_TREE=/home/me/git`) for the program. With the reader missing, or that reading
+failing, every word before the subcommand is read for the settings among them.
+
 What counts toward the limit of 8 script files is a file the gate goes on to open, once for each
 directory it is run in (#3775). The gate opens a python, perl, ruby, node, php, deno or bun script,
 a file run by its path whose first line names no shell, and a shell script too large for
@@ -7366,6 +7393,15 @@ variable or a substitution whose value it cannot work out, a build or git comman
 disk or a package script, and an endpoint assembled from pieces on purpose. The threat it answers is
 a session that means well choosing the quickest way to post. It fails closed: a python that is
 missing or crashes, or a payload it cannot read that names a send route, is refused with the reason.
+So is a call the wrapper cannot place because one of its own patterns does not compile
+(claude-config#4048). The wrapper starts the rule only for a call that one of its own patterns in
+`slack-drafts-only-gate.sh` names, and bash answers 2 for a pattern it cannot compile, which the wrapper read as no match: an edit that left one invalid passed, in
+silence, every call only that pattern names. Now each match is read three ways, a match, a miss or
+a pattern that does not compile, and the last refuses the call, naming the pattern and the file to
+repair. With a pattern broken that is every call that reaches it, the ordinary ones included, on
+purpose: starting the rule for every call instead would hide the broken line behind a slower gate.
+`test-gates-fail-closed.sh` runs the wrapper with each pattern broken two ways, and holds that no
+match in the wrapper is read any other way.
 A file sourced through a path it cannot work out is refused too, unread, since claude-config#2538:
 the refusal names the script, the line and what it could not follow, so the path can be written
 plainly (a file run through such a path stays unread and allowed, behind the #2683 switch).
@@ -10835,8 +10871,13 @@ session's last run (`STALE_WT_RERUN_MINUTES`), `hooks/stale-worktree-nudge.sh` s
 `hooks/check-stale-worktrees.sh --remove` in the background. The sweep judges every worktree
 `git worktree list` names, wherever its folder is (a sibling folder, a scratchpad, a name a session
 chose), and never the main checkout (#2309). It removes one only when its work is kept somewhere
-else, nothing in it is uncommitted, nothing changed in the last six hours, and no running process is
-working in it. Its work counts as kept elsewhere when its PR merged holding every commit, or when
+else, nothing in it is uncommitted, nothing changed in the last six hours, no running process is
+working in it, and no open Claude Code session has it, or a folder inside it, as its working folder
+(#4516). That last rule is asked by the removal at a merge too. A session that runs `cd` into a
+worktree keeps that folder between Bash calls while no process stands in it, and its registry record
+names only where it started, so where each open session is now is read from its transcript
+(`hooks/lib/session_registry.py places`); a reading that fails keeps the worktree and says why.
+Its work counts as kept elsewhere when its PR merged holding every commit, or when
 every commit on its branch is also on another branch, local or remote (which covers work shipped in
 a combined batch branch, or pushed with no PR), or, for a worktree on no branch, when its HEAD is on
 the default branch. The sweep also keeps a worktree whose branch has an open pull request, and,
@@ -10850,8 +10891,9 @@ after one merged), since a builder hands back a pushed branch and the PR is ofte
 (#2988); a branch whose PR was closed
 unmerged, or whose remote copy is gone, is judged as before. The `--just-merged`
 removal at a merge still judges only an agent worktree under `.claude/worktrees`, by its merged PR
-alone, and asks none of these questions. Anything it cannot read (the folder, git's
-status, a file's age, or an lsof that lists no process at all) keeps the worktree and says why.
+alone, and asks none of these questions but whether an open session is working in it (#4516).
+Anything it cannot read (the folder, git's status, a file's age, or an lsof that lists no process
+at all) keeps the worktree and says why.
 Its branch is never deleted. A locked worktree is kept, with one exception:
 a lock left by a Claude agent that is no longer running (#1282). Claude Code locks an agent's
 worktree with the reason `claude agent <name> (pid <pid> start <time>)` and lifts the lock when the
@@ -11453,10 +11495,27 @@ are the sync's; any other folder named there by hand is kept. With none left, th
 The change reaches **new** sessions only: a running session keeps the plugins it loaded.
 `hooks/rule-files-changed.sh`, the same per prompt check that names a rule file changed under a
 running session, says this too, once: which mods arrived on disk after the session started (not
-loaded in it until a new session) and which were removed (#1535). It compares the set of mod folders
-holding a manifest, from one glob, so it starts no process however many mods there are. It also
-says, once per replacement, when a pull REPLACED a mod the session already loaded, and to run
-/reload-plugins (#2514). Claude Code does not always reload such a mod by itself. Measured on
+loaded in it until a new session, or a resume in a new process) and which were removed (#1535). It
+compares the set of mod folders holding a manifest, from one glob, so it starts no process however
+many mods there are. It also says, once per replacement, when a pull REPLACED a mod the session
+already loaded, and to run /reload-plugins (#2514). Which mods the session's process loaded is a
+record of its own (`claude-mods-<session>.loaded` beside the baseline), written only at a start that
+takes the baseline and at a resume in a new process, never by a notice (#4517). The baseline moves
+to what is on disk after each notice, so it cannot say what was loaded: a mod that arrived late sat
+in it from its notice on, a later pull read as replacing a loaded mod, and the session was sent to
+/reload-plugins, which loads nothing for a mod its process never named. Each notice now names the
+step that works in the state it reports. A loaded mod a pull replaced, or one removed and on disk
+again: /reload-plugins, or a new session. A mod that arrived after the start, replaced since or not:
+a new session or a resume in a new process, with /reload-plugins ruled out in words, and said again
+at each later pull and at the first prompt after a compaction, which cuts the earlier notice out of
+the session's context. A loaded mod removed: a new session. A late mod removed again: nothing to do.
+A session with no such record (started before it was kept, or its temp folder cleared) is not
+guessed at: a replacement there, or a mod that appears (one that arrived late, or a loaded one put
+back, which nothing tells apart), is said with what is not known, how the session can tell (whether
+the mod's tools are in it), and the step that works either way. That a reload never loads a mod
+folder that appeared after the process started is inferred from two sessions that ran it a dozen
+times and stayed without the mod, not read from Claude Code.
+Claude Code does not always reload a replaced mod by itself. Measured on
 2.1.322 on 2026-11-10 with a probe mod in a headless session and the scripted stand-in model: a
 `claude -p` session (and an SDK host) watches no mod folder unless CLAUDE_CODE_PLUGIN_DIR_WATCH is
 set, so neither an install by rename (a new inode, how the sync installs) nor a write in place
@@ -11879,7 +11938,9 @@ from his phone through Remote Control, never a handoff's opening prompt or any o
 by every mod that needs it), of what Dan and Claude are told when he types an answer to a mod's
 question instead of choosing one (`$.modkit.typedAnswer({ guard, typed, still, again })`, #1145: a
 toast saying it was not recorded, and Claude told to say so, answer what he said and ask the same
-question again, used by the design round guard and ask before saving), of git commands
+question again, used by the design round guard and ask before saving; with `kept: true`, which the
+bigger is better guard passes for a question it keeps his typed words with, both say his words are
+kept and count as no choice, #4375), of git commands
 (`$.modkit.git({ words, env })`: the subcommand, its arguments, the folder `-C` names and, since
 #3337, the repository and the working folder the command names apart from that folder, by
 `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`, each as written, the two variables read
@@ -13900,7 +13961,16 @@ session the ban
 list in `hooks/overnight.ts` is refused by effect (issue, label and milestone writes, with one label
 on a PR excepted since #3439, below; every gh write
 but a comment, opening, readying, retitling or merging a PR on the checkout's own repository, any
-write whose repository cannot be resolved, whatever `rtk proxy` runs judged as the same command
+write whose repository cannot be told, each refused in the words of its own cause (#4382: a `GH_`
+variable set in the line, a sourced file, a flag gh's reader does not know, a folder the line does
+not spell out, a checkout whose remotes name no one repository, and so on, where one sentence, "the
+repository it reaches could not be resolved", used to stand for all of them), every write while
+`GH_HOST` in the session's own environment names another host than github.com, since gh sends
+`-R owner/name` there, and from a folder that is no checkout every write but a comment or a new
+issue, which a night worker may post to the repository the command itself names (`--repo`, a link
+or the endpoint, never `GH_REPO` alone) where the night's lists hold that repository open, since a
+session started in the home folder for a read only job could otherwise post nothing all night,
+whatever `rtk proxy` runs judged as the same command
 written plainly (mod-kit's reader reads it so for every mod since #2983, and a single word the shell
 expands, which rtk splits into a command, is refused as unread), since #3021 every other command
 mod-kit marks unread, refused with its reason (`eval`, a command a value names such as `"$@"` or
@@ -15320,15 +15390,33 @@ bigger version came to, for the main session only: `label` (measured, estimated 
 `measured`, `number`, `basis`, and with after-ship the `date` it can be measured. The mod reads
 what was promised from the stored offer, shows Dan one line with the two, and where both carry
 a number works out whether the promise was met. A short result, and one it cannot compare, is
-a question it owes him, asked in the mod's own words like the others: ship as is, keep going
-or fall back before the job ships, and keep it, keep going or roll it back after. Once the job
-has shipped, keeping going and rolling it back are each a new job: the session is told to make
+a question it owes him, asked in the mod's own words like the others. Since #4375 these four
+questions are built from parts and can be answered from what they say: each names the job, the
+day, what was promised and what was measured, each answer's label says what it does, and each
+is asked only with the session's recommendation and one line of why, given through
+`mcp__bigger-is-better__recommend` (`question`, `why`, `reply`, `recommend`), a tool that loads
+on demand. A result the mod cannot compare is asked in two steps: whether it met what it
+promised, then, only where Dan says partly or no, what happens to it. Before the job ships the
+answers are keep building until it meets it, ship it as it is, or ship what he asked for
+instead, and after it they are close the gap, keep it as shipped or roll it back. Words Dan
+types in place of choosing are never a choice: they are kept with the question in the mod's
+store on this Mac, the session replies through the same tool, and the next asking opens with
+both. They reach no issue, no record file and no night note. Once he has answered, the mod
+shows them back to him itself: at a session start with him at the prompt, no more than once a
+week, it lists each result question he typed at with his words, the reply and how he answered,
+read from its store. The guard writes them to none of its logs, and they stay on this Mac:
+Claude Code keeps what a session start shows in that session's transcript file (#4402). Once the
+job has shipped, closing the gap and rolling it back are each a new job: the session is told to make
 an offer for it and ask him before its first change, and his answer writes no pass. A hook on
 Bash holds a merge before it runs, only for a command read as merging a pull request and only
 where the store holds a live pass under a bigger pick in the repository the command runs in.
-It holds with no result on record, with a short or uncompared result Dan has not answered,
-after he chose Keep going, and where the pull request deletes a file whose exact path the picked
-version did not list among the files it deletes (asked as allow the deletion or keep the files).
+It holds with no result on record, with a short or uncompared result Dan has not answered at
+either step, where the mod cannot read or word the question such a result waits on, after he
+chose to keep building, and where the pull request deletes a file whose exact path the picked
+version did not list among the files it deletes (asked as delete it or put it back, the files
+a row each, and since #4402 built from parts and asked only with the session's recommendation,
+like a result's question). Where the mod cannot keep, read or word that question the merge
+stays held and the refusal says why.
 A file of the same name in another folder is another file, and a sentence of what the version
 removes lists none. An offer is stored under format 2, which carries that list; one stored under
 format 1 holds none and still reads, so every file deleted under it is asked about (Dan, by picker
@@ -15341,13 +15429,21 @@ asked too. One past `GREW_TEST_BAR` (three times its lines or its files) is a `g
 `decisions.jsonl`, and nothing is held for size until #4186 sets the bar. Each session start
 in a repository lists the results due after shipping whose day has passed and the bigger picks
 whose pull request merged with no result, until one is recorded (`docs/mods-design.md`,
-"Results and the merge hold").
+"Results and the merge hold"). Since #4500 the mod keeps the jobs claimed under each offer in a
+record of the offer's own, beside the passes: a branch holds one pass, which names only the offer
+that claimed it last, so a result is recorded for a job whatever claimed its branch since, a
+refused result says what the mod found (the offer and its pick, each dispatch that names it, each
+claim under it and what replaced that claim), and a merge is held until every bigger pick its
+branch was claimed under has a result (Dan, 2026-12-05: "1.1 Wait for both (Recommended)"), each
+of them listed at a session start if the branch merged without one (`docs/mods-design.md`, "The
+jobs claimed under each offer").
 Since #4184 the pairings Dan exempted are a list in the mod, `pairings.json`, each entry with
 the day he decided and its issue, changed only by a pull request after his answer and never
 written by the mod. An entry with no day or no issue makes the whole file unread, and an unread
 file exempts nothing. `mcp__bigger-is-better__pairing`, for the main session only, builds a job
 of a listed pairing as asked, with a line to Dan each time, or keeps a question for him about
-exempting a pairing or switching one back; a pass under a pairing stops passing once its entry
+exempting a pairing or switching one back, built from parts and asked only with the session's
+recommendation since #4402; a pass under a pairing stops passing once its entry
 is gone. The review is a script, run by hand or by a session Dan asks:
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file:

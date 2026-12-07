@@ -1376,7 +1376,32 @@ ANN_WORDING=$'@here\n**Handing a call back**\n\nYou can now hand a call back to 
 ANN_BODY=$'prose\n\n## Changelog\nAgents can now hand a call back to the queue.\n\n## Announcement\n'"$ANN_WORDING"$'\n\n## Testing\nran it'
 ANN_RECORD="$WORKDIR/announce-record"
 ann_fresh() { fresh "$OLD" 0 "$GREEN"; printf '%s' '[{"name":"changelog/announce"}]' > "$ST/labels"; printf '%s' "$ANN_BODY" > "$ST/body"; }
-ann_run() { CHANGELOG_REGISTRY="$REG_ANN" ANNOUNCE_APPROVALS_DIR="$ANN_RECORD" MWR_CHANGELOG_GATE="$DIR/require-changelog-tag.sh" run 7 --repo acme/widget --squash; }
+# The gate gives the readability check (lib/picker-check.mjs, run under node) a short time limit,
+# which a loaded runner's node start can use up (#4400). These rows are about the route through the helper,
+# not about that check, so a node in front of the real one answers it at once, as ANN_PICKER_CHECK
+# says: readable, the one picker read as written; none, an answer with no verdict in it, a check
+# that cannot answer. Every other node call goes to the real node. The check itself, a late one
+# included, is test-db-approval-picker-check.sh's. A verdict for other than one picker is refused
+# by the gate as unreadable, so a change in how many it asks about fails these rows rather than
+# passing them.
+ANN_NODE="$WORKDIR/node-picker-check"; mkdir -p "$ANN_NODE"
+ANN_REAL_NODE="$(command -v node)"
+cat > "$ANN_NODE/node" <<'SH'
+#!/bin/bash
+case " $* " in
+  *"/picker-check.mjs "*)
+    cat >/dev/null
+    case "${ANN_PICKER_CHECK:-}" in
+      readable) printf '{"faults": [null]}\n'; exit 0 ;;
+      none) exit 0 ;;
+      *) echo "the stand in node was given no ANN_PICKER_CHECK" >&2; exit 9 ;;
+    esac ;;
+esac
+exec "$ANN_REAL_NODE" "$@"
+SH
+chmod +x "$ANN_NODE/node"
+ann_run() { CHANGELOG_REGISTRY="$REG_ANN" ANNOUNCE_APPROVALS_DIR="$ANN_RECORD" MWR_CHANGELOG_GATE="$DIR/require-changelog-tag.sh" \
+  ANN_PICKER_CHECK="${ANN_PICKER_CHECK:-readable}" ANN_REAL_NODE="$ANN_REAL_NODE" PATH="$ANN_NODE:$PATH" run 7 --repo acme/widget --squash; }
 if . "$DIR/lib/announce-approval-fixture.sh" 2>/dev/null && declare -F aaf_shown >/dev/null; then ok
 else bad "#3742 lib/announce-approval-fixture.sh is missing beside this suite, so no session could be built"; aaf_shown() { :; }; aaf_talk() { :; }; fi
 ann_fresh
@@ -1391,6 +1416,14 @@ ann_picker="$(aaf_talk "$WORKDIR/announce-talk.jsonl" put acme/widget "$ann_file
 noted="$(aaf_talk "$WORKDIR/announce-talk.jsonl" payload "$ann_picker" acme/widget "$ann_file" | ANNOUNCE_APPROVALS_DIR="$ANN_RECORD" bash "$DIR/announce-answer-note.sh" 2>&1)"; rc=$?
 check_eq "#3742 the hook that notes his answer runs clean and says nothing" "0|" "$rc|$noted"
 aaf_talk "$WORKDIR/announce-talk.jsonl" answer "$ann_picker" acme/widget "$ann_file"
+# His answer is not taken while whether he could read the picker cannot be checked: the same session
+# and the same Approve as the merge below, with only the check's answer gone (#4400 item 4).
+ann_fresh
+out="$(ANN_PICKER_CHECK=none ann_run)"; rc=$?
+check_eq "#4400 a readability check that cannot answer keeps his Approve from being taken through the helper" "1" "$rc"
+check "#4400 in the gate's words" "whether Dan could read the picker he answered" "$out"
+check_eq "#4400 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
+check_eq "#4400 and no approval of his is written to the record" "" "$(grep '"kind": "approved"' "$ANN_RECORD/record.jsonl" 2>/dev/null)"
 ann_fresh
 out="$(ann_run)"; rc=$?
 check_eq "#3742 R2 still possible: an announcement he approved in the session merges through the helper, which names no session ($(printf '%s' "$out" | tr '\n' ' ' | cut -c1-900))" "0" "$rc"

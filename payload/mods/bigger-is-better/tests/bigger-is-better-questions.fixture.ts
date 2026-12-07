@@ -1,13 +1,13 @@
 export default {
-  "about": "The seven invented sample questions the settled design of claude-config#4402 and #4403 is drawn from. The builder holds the same values as text; the build's preview renders each question from these fields. In \"facts\" each fact is a list of its lines as drawn, and a blank line stands between facts; \"question\" is the whole text handed to the dialog, laid out by mod-kit's hooks/questionlayout.ts with no column and no rule (claude-config#4501).",
+  "about": "The seven invented sample questions the settled design of claude-config#4402 and #4403 is drawn from. The builder holds the same values as text; the build's preview renders each question from these fields. In \"facts\" each fact is a list of its lines as drawn, and a blank line stands between facts; \"question\" is the whole text handed to the dialog, laid out by mod-kit's hooks/questionlayout.ts with no column and no rule (claude-config#4501). The deleted file question and the two pairing questions are worded as the guard draws them: what the question is about, a colon, then the question (claude-config#4402).",
   "questions": {
     "removal": {
       "name": "deleted file",
       "header": "Removal",
-      "sentence": "Let the faster report page delete 2 files it never said it would remove?",
+      "sentence": "The bigger version of making the report page faster: let it delete 2 files it never said it would remove?",
       "facts": [
         [
-          "You picked its bigger version on 2026-12-04."
+          "You picked its bigger version on 2026-12-02."
         ],
         [
           "src/report/query-loader.ts",
@@ -20,12 +20,12 @@ export default {
         "Delete them",
         "Put them back"
       ],
-      "question": "Let the faster report page delete 2 files it never said it would remove?\n\nYou picked its bigger version on 2026-12-04.\n\nsrc/report/query-loader.ts\nsrc/report/query-loader.test.ts\n\nRecommended: Delete them. Nothing uses either file after this change."
+      "question": "The bigger version of making the report page faster: let it delete 2 files it never said it would remove?\n\nYou picked its bigger version on 2026-12-02.\n\nsrc/report/query-loader.ts\nsrc/report/query-loader.test.ts\n\nRecommended: Delete them. Nothing uses either file after this change."
     },
     "exempt": {
       "name": "pairing, stop asking",
       "header": "Pairing",
-      "sentence": "Stop asking you to pick a version for upkeep jobs on config and tooling?",
+      "sentence": "Upkeep jobs on config and tooling: stop asking you to pick a version for them?",
       "facts": [
         [
           "Your picks for these jobs up to 2026-12-04: as asked 8 times, bigger once."
@@ -37,12 +37,12 @@ export default {
         "Stop asking, build as asked",
         "Keep asking each time"
       ],
-      "question": "Stop asking you to pick a version for upkeep jobs on config and tooling?\n\nYour picks for these jobs up to 2026-12-04: as asked 8 times, bigger once.\n\nRecommended: Stop asking, build as asked. You rarely pick bigger for these."
+      "question": "Upkeep jobs on config and tooling: stop asking you to pick a version for them?\n\nYour picks for these jobs up to 2026-12-04: as asked 8 times, bigger once.\n\nRecommended: Stop asking, build as asked. You rarely pick bigger for these."
     },
     "switchBack": {
       "name": "pairing, ask again",
       "header": "Pairing",
-      "sentence": "Ask you to pick a version again for upkeep jobs on config and tooling?",
+      "sentence": "Upkeep jobs on config and tooling: ask you to pick a version for them again?",
       "facts": [
         [
           "Since you stopped it on 2026-11-20, 14 of these jobs were built as asked."
@@ -54,7 +54,7 @@ export default {
         "Keep building as asked",
         "Ask again each time"
       ],
-      "question": "Ask you to pick a version again for upkeep jobs on config and tooling?\n\nSince you stopped it on 2026-11-20, 14 of these jobs were built as asked.\n\nRecommended: Keep building as asked. None of the 14 needed redoing."
+      "question": "Upkeep jobs on config and tooling: ask you to pick a version for them again?\n\nSince you stopped it on 2026-11-20, 14 of these jobs were built as asked.\n\nRecommended: Keep building as asked. None of the 14 needed redoing."
     },
     "deeper": {
       "name": "deeper fix",
