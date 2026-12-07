@@ -185,6 +185,7 @@ const ROOT = '/repo'
 // terminal, else 120, a laptop. `root` is where the session runs, `repoRoot` the repository's root
 // (the main checkout's for a worktree), null outside one.
 // `placesNoPanes` is a session whose attached surfaces place no panes at all, asked or not.
+// `rootGone` is a session whose working folder has been removed under it (#4516).
 // `opened` is how /usr/bin/open answers a press of Open: its exit code and what it printed, or an
 // Error the engine raises in its place.
 // `turn` is what the transcript reader prints for the turn (#1608): its records, or the reason the
@@ -194,9 +195,9 @@ const ROOT = '/repo'
 // at any width once asked for (#1752); `$.ui.panes()` lists them so, unless `panesFail`.
 // `files` is the disk the mod reads a published page from (#1811); a path not in it is missing. The
 // Artifact tool beneath publishes any page, and refuses one whose path holds REFUSED.
-type World = { opened: { exitCode: number; stderr: string } | Error; wide: boolean; columns?: number; copied: boolean; submitFails: boolean; storeFails: boolean; root: string; repoRoot: string | null; repoFails: boolean; isAsking: boolean; placesNoPanes: boolean; panesFail: boolean; turn: string | { fails: string } | 'truncated'; files: Record<string, string>; held: string[]; holdFails: string; sessionFails: boolean }
+type World = { opened: { exitCode: number; stderr: string } | Error; rootGone: boolean; wide: boolean; columns?: number; copied: boolean; submitFails: boolean; storeFails: boolean; root: string; repoRoot: string | null; repoFails: boolean; isAsking: boolean; placesNoPanes: boolean; panesFail: boolean; turn: string | { fails: string } | 'truncated'; files: Record<string, string>; held: string[]; holdFails: string; sessionFails: boolean }
 const world =(on: On, init: Partial<World> = {}, store: Record<string, unknown> = {}, env: Record<string, string> = {}) => {
-  const w: World = { opened: { exitCode: 0, stderr: '' }, wide: false, copied: true, submitFails: false, storeFails: false, root: ROOT, repoRoot: ROOT, repoFails: false, isAsking: false, placesNoPanes: false, panesFail: false, turn: '', files: {}, held: [], holdFails: '', sessionFails: false, ...init }
+  const w: World = { opened: { exitCode: 0, stderr: '' }, rootGone: false, wide: false, copied: true, submitFails: false, storeFails: false, root: ROOT, repoRoot: ROOT, repoFails: false, isAsking: false, placesNoPanes: false, panesFail: false, turn: '', files: {}, held: [], holdFails: '', sessionFails: false, ...init }
   const mem: Record<string, unknown> = { ...store }
   const asked = new Set<string>()
   // Each open pane, and whether it was opened asked, which Claude Code places at any width.
@@ -210,7 +211,7 @@ const world =(on: On, init: Partial<World> = {}, store: Record<string, unknown> 
   const prompts: string[] = []
   const toasts: string[] = []
   const copies: string[] = []
-  const runs: { argv: readonly string[]; timeoutMs?: number }[] = []
+  const runs: { argv: readonly string[]; timeoutMs?: number; cwd?: string }[] = []
   const tools: string[] = []
   const commands: string[] = []
   const logs: string[] = []
@@ -284,7 +285,11 @@ const world =(on: On, init: Partial<World> = {}, store: Record<string, unknown> 
       w.held.push(`${e.argv[1]} ${e.argv[2]}`)
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
     }
-    runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
+    runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs, cwd: e.init?.cwd })
+    // A process started from a folder that is gone fails before it runs, as Node's spawn does
+    // (ENOENT, naming the program); with no cwd the engine starts it from the session's folder.
+    const from = e.init?.cwd ?? w.root
+    if (w.rootGone && (from === w.root || from.startsWith(`${w.root}/`) || !from.startsWith('/'))) throw new Error(`spawn ${e.argv[0]} ENOENT`)
     if (e.argv[0] === 'perl' && e.argv[4] === '--') {
       const t = w.turn
       if (t === 'truncated') return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: true, isStderrTruncated: false } } as never
@@ -650,6 +655,28 @@ test('Open says why when the link could not be opened, never that it was', withK
   await press($, 'open-link-1')
   expect(w.toasts[2]).toMatch(/^Could not open the link for step 1 \(.+\)\. Copy link still has it\.$/)
   expect(w.toasts.some(t => t.startsWith('Opened'))).toBe(false)
+})
+
+// #4516: the session's working folder was a worktree the sweep removed, and every press of Open
+// failed, since a process cannot be started from a folder that is gone. open is started from the
+// home folder, which always exists.
+test('Open still opens the link when the session\'s working folder has been removed', withKit, async ($, on) => {
+  const w = world(on, { rootGone: true }, {}, { HOME: '/fixture/home' })
+  await start($)
+  await hand($, [step({ url: 'https://dash.cloudflare.com/cache' })])
+  await press($, 'open-link-1')
+  expect(w.runs.map(r => r.argv)).toEqual([['/usr/bin/open', 'https://dash.cloudflare.com/cache']])
+  expect(w.runs[0]?.cwd).toBe('/fixture/home')
+  expect(w.toasts).toEqual(['Opened the link for step 1 in your browser.'])
+})
+
+test('Open starts from / when the home folder cannot be read, never the session\'s folder', withKit, async ($, on) => {
+  const w = world(on, { rootGone: true })
+  await start($)
+  await hand($, [step({ url: 'https://dash.cloudflare.com/cache' })])
+  await press($, 'open-link-1')
+  expect(w.runs[0]?.cwd).toBe('/')
+  expect(w.toasts).toEqual(['Opened the link for step 1 in your browser.'])
 })
 
 test('a step with no link shows no Open, and nothing is run', withKit, async ($, on) => {

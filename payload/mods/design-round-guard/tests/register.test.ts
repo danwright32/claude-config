@@ -3878,6 +3878,34 @@ test('#1138: a real look change: the question leads with what changes on screen,
   expect(questionOf(w).startsWith(`Links on every page turn blue. ${SKIP_QUESTION}`)).toBe(true)
 })
 
+// #4512: the sentence the skip question leads with is the session's, so it can set facts in columns
+// by runs of spaces. The phone app shows a question in a font where spaces line nothing up, so it is
+// asked as labeled lines, and his answer comes back under the question the dialog was handed.
+test('#4512: a skip question whose sentence sets facts in columns is asked as labeled lines, and Skip them is recorded', withKit, async ($, on) => {
+  const w = world($, on)
+  const why = refusalOf(await call($, PAGE))
+  const shows = `The Save button on the invoice screen changes:\n${'Color'.padEnd(9)}blue\n${'Size'.padEnd(9)}larger`
+  await askSkip($, w, why, SKIP_YES, {}, { onScreen: shows })
+  expect(w.asked.length).toBe(1)
+  const q = questionOf(w)
+  const lead = `The Save button on the invoice screen changes:\nColor: blue\nSize: larger. ${SKIP_QUESTION}`
+  expect(q.slice(0, lead.length)).toBe(lead)
+  expect(q).toContain('app/page.tsx')
+  expect(q).not.toContain('Color  ')
+  expect(w.store['record:/w/slate|issue:978']).toMatchObject({ kind: 'skipped' })
+  expect(refusalOf(await call($, PAGE))).toBe('')
+})
+
+test('#4512: a skip question about a file whose name holds a run of spaces names that file exactly, never closed up', withKit, async ($, on) => {
+  const w = world($, on)
+  const spaced = { ...PAGE, file_path: '/w/slate/app/my  page.tsx' }
+  const why = refusalOf(await call($, spaced))
+  await askSkip($, w, why, SKIP_YES, {}, { onScreen: 'The Save button on the invoice screen turns blue.' })
+  expect(w.asked.length).toBe(1)
+  expect(questionOf(w)).toContain('app/my  page.tsx')
+  expect(w.store['record:/w/slate|issue:978']).toMatchObject({ kind: 'skipped' })
+})
+
 test('#1138: a no visible change edit: the question leads with that, and Not a look change keeps the sentence with his word', withKit, async ($, on) => {
   const w = world($, on, { files: { [RESULT]: RESULT_TEXT } })
   const edit = { tool: 'Edit', file_path: RESULT, old_string: 'variant={plain}', new_string: 'variant={lead.variant}' }
@@ -6362,8 +6390,8 @@ test('#3416: a shell script whose own text hands a screen file to a program the 
     'var.sh': 'PAGE=/w/slate/app/page.tsx\nmystery "$PAGE"\n',
     'cd.sh': 'cd /w/slate\nmystery app/globals.css\n',
     'here.sh': 'mystery app/globals.css\n',
-    // The same test as `[`, on no list Dan signed off, held as it is typed whole (#3323).
-    'test.sh': '[[ -f /w/slate/app/page.tsx ]] || exit 1\n',
+    // `[[` only reads (#3602), so what holds this one is the program its test lets run.
+    'test.sh': '[[ -f /w/slate/app/page.tsx ]] && mystery /w/slate/app/page.tsx\n',
     // A program that only reads, in a form of it that runs a program.
     'pre.sh': 'rg --pre ./tool x /w/slate/app/page.tsx\n',
     // In a script that script runs, and in a file it reads in.
@@ -7164,8 +7192,9 @@ test('#3323: a program the write reader does not know, handed a screen file, is 
   for (const command of [
     'prettier --write /w/slate/app/page.tsx',
     'cd /w/slate && mystery app/globals.css',
-    // The same test as `[`, and on no list Dan signed off, so it is held until he adds it.
-    '[[ -f /w/slate/app/page.tsx ]]',
+    // `[[` only reads (#3602): a line with one in it is held for the write beside the test.
+    '[[ -f /w/slate/app/page.tsx ]] && mystery /w/slate/app/page.tsx',
+    '[[ -f /w/slate/app/page.tsx ]] > /w/slate/app/page.tsx',
     // A program that only reads, in a form of it that runs a program or writes a file.
     'rg --pre ./tool x /w/slate/app/page.tsx',
     'cd /w/slate && file -C -m app/page.tsx',
@@ -7190,6 +7219,7 @@ test('#3323: a program on the list of those that only read, and an unknown one h
     'rg main /w/slate/app/page.tsx',
     '[ -f /w/slate/app/page.tsx ]',
     'test -f /w/slate/app/page.tsx',
+    '[[ -f /w/slate/app/page.tsx ]] && echo yes',
     'wc -l /w/slate/app/globals.css',
     'jq . /w/slate/data.json',
     // Not on the list, and handed no look changing file: a test, a file of no look kind, no file.

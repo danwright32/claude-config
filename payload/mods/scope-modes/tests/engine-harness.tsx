@@ -357,6 +357,8 @@ export type Opts = {
   homeGoneAfterNote?: boolean
   /** The session's GH_REPO, unset by default (#961). */
   ghRepoEnv?: string
+  /** The session's GH_HOST, unset by default (#4382). */
+  ghHostEnv?: string
   /** What this session's usage reads, or a read that throws. */
   usage?: { cost?: { usd: number }; rateLimits: { kind: string; percentUsed: number; resetsAt?: string }[] } | { throws: string }
   /** /repo is a linked worktree rather than a primary checkout (#834). */
@@ -627,7 +629,7 @@ export const world = (on: On, o: Opts = {}) => {
   // HOME, gone once `homeGoneAfterNote` has seen a note written: the only way left for the final render to throw.
   on('env.get', ($, e) => {
     const name = (e as unknown as { name: string }).name
-    return { value: name === 'HOME' && !w.homeGone ? `${'/Users'}/x` : name === 'GH_REPO' ? w.o.ghRepoEnv : undefined } as never
+    return { value: name === 'HOME' && !w.homeGone ? `${'/Users'}/x` : name === 'GH_REPO' ? w.o.ghRepoEnv : name === 'GH_HOST' ? w.o.ghHostEnv : undefined } as never
   })
   // The Mac's files, in memory, for the sleep record (#840). Every move and link is one step, as
   // rename and link are on the disk, so of two sessions moving one record exactly one succeeds.

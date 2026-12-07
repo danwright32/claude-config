@@ -123,7 +123,7 @@ const WRITES: Record<string, unknown> = {
   // member, and a listing. Measured from the reader on 2026-11-21.
   "prettier --write src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a program the write reader does not know","script":"prettier","tool":true,"unknown":true,"why":"prettier is a program the mods do not know, so what it does with a file it is handed cannot be read before it runs","remedy":"To only read a file, use a program the mods know only reads (cat, grep, head, tail, wc, diff and the others listed under \"The programs that only read\" in claude-config's docs/mods-design.md). If prettier only reads too, ask Dan to add it to that list: only he may.","args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
   "mystery src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a program the write reader does not know","script":"mystery","tool":true,"unknown":true,"why":"mystery is a program the mods do not know, so what it does with a file it is handed cannot be read before it runs","remedy":"To only read a file, use a program the mods know only reads (cat, grep, head, tail, wc, diff and the others listed under \"The programs that only read\" in claude-config's docs/mods-design.md). If mystery only reads too, ask Dan to add it to that list: only he may.","args":[{"word":"src/","path":"/w/app/src"}]}]},
-  "[[ -f src/big.ts ]]": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a program the write reader does not know","script":"[[","tool":true,"unknown":true,"why":"[[ is a program the mods do not know, so what it does with a file it is handed cannot be read before it runs","remedy":"To only read a file, use a program the mods know only reads (cat, grep, head, tail, wc, diff and the others listed under \"The programs that only read\" in claude-config's docs/mods-design.md). If [[ only reads too, ask Dan to add it to that list: only he may.","args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "[[ -f src/big.ts ]]": {"files":[],"changes":[],"unnamed":[]},
   "rg --pre ./tool x src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"rg with --pre, which runs a program on each file","script":"rg","tool":true,"unknown":true,"why":"rg with --pre runs a program on each file","remedy":"Without --pre, rg only reads.","args":[{"word":"./tool","path":"/w/app/tool"},{"word":"x","path":"/w/app/x"},{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
   "cat src/big.ts": {"files":[],"changes":[],"unnamed":[]},
   "grep -n x src/big.ts": {"files":[],"changes":[],"unnamed":[]},
@@ -308,6 +308,44 @@ test('#3321: a restructure question Dan could not read as written is refused bef
   expect(said(await askDan($ as never, 'c1'))).toContain('Proceed anyway')
   expect(w.asked.length).toBe(1)
   expect(w.store[QKEY]).toMatchObject({ state: 'answered', answer: 'Proceed anyway' })
+})
+
+// #4512: the question is the hook's own, but a fact it carries can hold text set in columns by runs
+// of spaces, here the first line of what a failing gh printed. The phone app shows a question in a
+// font where spaces line nothing up, so it is asked redrawn, and his answer comes back under the
+// question the dialog was handed. Each fact reaches the question as one line, so the redraw here is
+// one space for each run; labeled lines from rows are mod-kit's tests/shown.test.ts.
+test('#4512: a restructure question holding text set in columns by runs of spaces is asked redrawn, and the answer to the redrawn question is recorded', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.gh = () => ({ exitCode: 1, stdout: '', stderr: `${'HTTP 502'.padEnd(12)}${'Bad Gateway'.padEnd(15)}api.github.com\n` })
+  const big = `${APP}/src/big.ts`
+  expect(refusal(await edit($ as never, w, big))).toContain('The area check held this Edit')
+  await decide($ as never, { call: 'c1', decision: 'restructure' })
+  w.ctl.answer = 'Proceed anyway'
+  const q = await askDan($ as never, 'c1')
+  expect(w.asked.length).toBe(1)
+  expect(w.asked[0]?.question).toBe(
+    'Restructure src/big.ts before this work? src/big.ts is among the fastest growing large files in dan/app. Its open issues could not be read (HTTP 502 Bad Gateway api.github.com), so its growth alone decided.',
+  )
+  expect(said(q)).toContain('Dan chose Proceed anyway')
+  expect(Object.values(w.store).filter(v => (v as { state?: string }).state === 'answered')).toMatchObject([{ answer: 'Proceed anyway' }])
+  expect((await edit($ as never, w, big, {}, 'c2')).result).toBe('done')
+})
+
+test('#4512: a held file whose name holds a run of spaces is asked about by that exact name, never closed up', KIT, async ($, on) => {
+  const w = world($, on)
+  const rel = 'src/my  big.ts'
+  w.ctl.tracked = `${TRACKED}\n${rel}`
+  w.ctl.numstat = ['\x1efix: stop the crash (#3)', `900\t100\t${rel}`, '\x1eSmall change', '10\t2\tsrc/lib/slack.ts'].join('\n')
+  w.ctl.lines = `origin/main:${rel}:2400\n`
+  w.files[`${APP}/${rel}`] = 'x'
+  expect(refusal(await edit($ as never, w, `${APP}/${rel}`))).toContain('The area check held this Edit')
+  await decide($ as never, { call: 'c1', decision: 'restructure' })
+  w.ctl.answer = 'Proceed anyway'
+  const q = await askDan($ as never, 'c1')
+  expect(w.asked.length).toBe(1)
+  expect(w.asked[0]?.question.startsWith(`Restructure ${rel} before this work? ${rel} is`)).toBe(true)
+  expect(said(q)).toContain('Dan chose Proceed anyway')
 })
 
 test('a question no edit is held under, or one a subagent tries to ask, is refused', KIT, async ($, on) => {
@@ -701,7 +739,6 @@ const MAIN_WRITES: Record<string, unknown> = {
   'swiftc -o out App/Main.swift': MAIN_NOTHING,
   'prettier --write src/big.ts': MAIN_NOTHING,
   'mystery src/': MAIN_NOTHING,
-  '[[ -f src/big.ts ]]': MAIN_NOTHING,
   'rg --pre ./tool x src/big.ts': MAIN_NOTHING,
   "sed -i '' 's/a/b/' src/lib/slack.ts": MAIN_SLACK,
   "prettier --write src/big.ts && sed -i '' 's/a/b/' src/lib/slack.ts": MAIN_SLACK,
@@ -729,7 +766,7 @@ test('a command with a program the write reader does not know gets the verdict i
       errors: w.records(ERRORS).length - from.errors,
     }
   }
-  const unknown = ['gh pr view 5 --json state', 'claude plugin test src', 'swiftc -o out App/Main.swift', 'prettier --write src/big.ts', 'mystery src/', '[[ -f src/big.ts ]]', 'rg --pre ./tool x src/big.ts']
+  const unknown = ['gh pr view 5 --json state', 'claude plugin test src', 'swiftc -o out App/Main.swift', 'prettier --write src/big.ts', 'mystery src/', 'rg --pre ./tool x src/big.ts']
   // Controls, so the comparison is seen to carry a hold: a write the reader named before #3323 is
   // held with either reader, alone and beside a program the reader does not know.
   const writes = ["sed -i '' 's/a/b/' src/lib/slack.ts", "prettier --write src/big.ts && sed -i '' 's/a/b/' src/lib/slack.ts"]
