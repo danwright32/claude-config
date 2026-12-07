@@ -33,6 +33,14 @@
 # record drifted 11 KB behind Slate's main and a branch changing no client code read +2.7%). What
 # that gives up is judging creep made of several small steps as a whole.
 #
+# A push typed in a folder below the top is weighed twice, the build in that folder and the build at
+# the top, each against a record of its own (claude-config#4050). The top's is the file above. A
+# folder below it has
+#     $HOME/.claude/state/bundle-budget/<sha256 of the origin remote URL>.part-<16 hex>.txt
+# where the 16 hex digits start the sha256 of the folder's path from the top. Until that file
+# exists the folder is judged against the repository's one record, where a push typed there was
+# recorded before, and the first total that passes or is accepted is written to its own.
+#
 # A REPOSITORY THAT COMMITS ITS OWN RECORD is not judged here at all (claude-config#586). Slate
 # keeps .githooks/bundle-budget.txt and judges growth against the copy at the merge base
 # (slate PR #2834), which is the stronger design; a global record beside it would be a

@@ -600,6 +600,18 @@ W="$(mk_pending_repo "$CLEAN" "$BAD" baseline)"
 run_style_hook "$W/app" "git add copy.ts && git commit -qm copy && git push"
 want_style_code 0 "#4050 an untracked file the add from a subfolder does not name must not block"
 
+# 2d. The folder the command was typed in cannot be entered when the add's paths are read there, so
+#     what the commit takes was never read. That is refused: read as a commit taking nothing beyond
+#     the index, the push went through unjudged with nothing said. The stand in for git takes the
+#     folder away once the hook has asked for the top.
+. "$DIR/lib/test_vanishing_folder_git.sh" || { fail=$((fail+1)); echo "FAIL: #4050 lib/test_vanishing_folder_git.sh is missing"; }
+W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
+vanishing_folder_git "$WORKDIR/vanish-git" "$W/app" || { fail=$((fail+1)); echo "FAIL: #4050 the stand in for git could not be written"; }
+PATH="$WORKDIR/vanish-git:$PATH" run_style_hook "$W/app" "git add copy.ts && git commit -qm copy && git push"
+want_style_code 2 "#4050 a typed folder that cannot be entered when the add is read refuses the push"
+want_says "/app, the folder this command was typed in" "#4050 and the refusal names the folder"
+[ -d "$W/app.gone" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: #4050 the stand in never took the folder away, so the row above measured nothing"; }
+
 # 3. The same fault on a TRACKED file: modified, not named, so the commit will not take
 #    it. The incident showed only the untracked half; this is the other half (L30).
 W="$(mk_pending_repo "$CLEAN" "$CLEAN" "$BAD")"

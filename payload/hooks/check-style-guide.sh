@@ -197,7 +197,15 @@ if [ "$commit_in_chain" -eq 1 ]; then
   # What the commit will take beyond the index, from the one reader every push hook shares
   # (claude-config#442, #457). This hook turned the add's scope into files itself, and so did two
   # others, each its own way; one of them read the whole working tree (L613).
-  pending_list="$(cd "$run_dir" 2>/dev/null && ps_pending_files "$cmd")"
+  pending_list="$(ps_pending_files_in "$run_dir" "$cmd")"
+  # Its first line is always a verdict, so an empty answer is a reading that did not happen: the
+  # folder could not be entered. Taken for a commit that carries nothing beyond the index, it let
+  # the push through unjudged.
+  [ -n "$pending_list" ] || {
+    echo "PUSH BLOCKED: check-style-guide.sh could not go back to $run_dir, the folder this command was typed in, so the files its git add names were not read and what the commit carries was not judged for an em dash, en dash or emoji. A push it cannot judge is not let through as clean." >&2
+    echo "Nothing here is a finding about your change. Run the command again from a folder that still exists, or, for this one command: SKIP_STYLE_CHECK=1 <your original git push command>" >&2
+    exit 2
+  }
   # WIDENED: the add could not be read (or names a path that is not there), so the list is the
   # whole working tree, and the refusal says so (L98, L11).
   [ "${pending_list%%$'\n'*}" = "WIDENED" ] && scope_unknown=1

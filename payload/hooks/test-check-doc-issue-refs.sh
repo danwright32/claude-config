@@ -607,6 +607,19 @@ want_says "docs/pii.md:2" "#4050 and the refusal names it from the top of the re
 ( cd "$R" && printf '%s\n' "Unrelated." > docs/mine.md ) >/dev/null 2>&1
 run_hook "$BIN" "$R/docs" "git add mine.md && git commit -qm mine && git push"
 want_code 0 "#4050 an untracked doc the add from a subfolder does not name is not judged"
+# The folder the command was typed in cannot be entered when the add's paths are read there, so the
+# docs the commit takes were never listed. That is refused: read as a commit taking nothing beyond
+# the index, the pending doc went unread with nothing said. The stand in for git takes the folder
+# away once the hook has asked for the top.
+. "$DIR/lib/test_vanishing_folder_git.sh" || bad "#4050 lib/test_vanishing_folder_git.sh is missing"
+BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"
+R="$(mk_repo "$GH_URL")"
+( cd "$R" && printf '%s\n' "$PENDING_DOC" > docs/pii.md ) >/dev/null 2>&1
+vanishing_folder_git "$WORKDIR/vanish-git" "$R/docs" || bad "#4050 the stand in for git could not be written"
+run_hook "$BIN" "$R/docs" "git add pii.md && git commit -qm pii && git push" "$WORKDIR/vanish-git:$BIN:$PATH"
+want_code 2 "#4050 a typed folder that cannot be entered when the add is read refuses the push"
+want_says "/docs, the folder this command was typed in" "#4050 and the refusal names the folder"
+[ -d "$R/docs.gone" ] && ok || bad "#4050 the stand in never took the folder away, so the row above measured nothing"
 # And a commit then push on a branch level with its upstream answers for its own commit, not for
 # the last one already on the remote (the plain push range re-read it).
 BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"

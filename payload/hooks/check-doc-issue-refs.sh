@@ -219,7 +219,16 @@ pending_paths=""
 pending_widened=0
 if [ "$commit_in_chain" -eq 1 ]; then
   pending_paths="$(git diff --cached --name-only --diff-filter=AMR 2>/dev/null)"
-  pending_list="$(cd "$run_dir" 2>/dev/null && ps_pending_files "$cmd")"
+  pending_list="$(ps_pending_files_in "$run_dir" "$cmd")"
+  # Its first line is always a verdict, so an empty answer is a reading that did not happen: the
+  # folder could not be entered. Taken for a commit that carries nothing beyond the index, it left
+  # the docs the commit takes unread.
+  [ -n "$pending_list" ] || {
+    echo "PUSH BLOCKED: check-doc-issue-refs.sh could not go back to $run_dir, the folder this command was typed in, so the docs its git add names were not listed and their claims about issues were not checked against GitHub. A push it cannot judge is not let through as clean." >&2
+    echo "Nothing here is a finding about your change. Run the command again from a folder that still exists." >&2
+    echo "OVERRIDE, this one push: SKIP_DOC_REFS_CHECK=1 <your original git push command>" >&2
+    exit 2
+  }
   [ "${pending_list%%$'\n'*}" = "WIDENED" ] && pending_widened=1
   pending_paths="${pending_paths}
 $(printf '%s\n' "$pending_list" | tail -n +2)"

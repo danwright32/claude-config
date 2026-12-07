@@ -222,7 +222,7 @@ if [ "$commit_in_chain" -eq 1 ]; then
   # What the commit will take beyond the index, from the one reader every push hook shares
   # (claude-config#442, #457). This hook turned the add's scope into files itself, and so did two
   # others, each its own way; one of them read the whole working tree (L370, L613).
-  pending_list="$(cd "$run_dir" 2>/dev/null && ps_pending_files "$cmd")"
+  pending_list="$(ps_pending_files_in "$run_dir" "$cmd")"
   # WIDENED: the add could not be read (or names a path that is not there), so the list is the
   # whole working tree, and the refusal says so (L98, L11). Its first line is always a verdict, so
   # an empty answer is a reading that did not happen.

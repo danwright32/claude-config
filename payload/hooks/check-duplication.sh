@@ -223,7 +223,7 @@ pending_widened=0
 loop_input=""
 if [ "$from_worktree" -eq 1 ]; then
   # Its first line is always a verdict, so an empty answer is a reading that did not happen.
-  pending_list="$(cd "$run_dir" 2>/dev/null && ps_pending_files "$cmd")"
+  pending_list="$(ps_pending_files_in "$run_dir" "$cmd")"
   [ -n "$pending_list" ] || skip "what the commit will carry could not be read from $run_dir, so nothing was compared."
   [ "${pending_list%%$'\n'*}" = "WIDENED" ] && pending_widened=1
   loop_input="$(printf '%s\n' "$pending_list" | tail -n +2)" || true

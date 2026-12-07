@@ -15,6 +15,10 @@
 #
 #   - Fires in every repo, on every push, and works out the repo's shape itself: `public/`,
 #     `static/` or `assets/` at the root. No opt in file, nothing to remember to run.
+#   - A push typed in a folder below the root is read twice (claude-config#4050): those folders at
+#     the root, and the same three names in the folder the push was typed in, where an app in a
+#     subfolder keeps them. A finding in either refuses, and each is printed under the folder its
+#     paths are written from.
 #   - Compares the pushed tree (HEAD) with its merge-base (or, when the branch merges the default
 #     branch in, the tree of that merge-base with the default branch merged into it, #3054), not a
 #     stored baseline, so a push fails only on what IT did: adding an unreferenced asset, removing the last reference to one, or
@@ -30,7 +34,9 @@
 #
 # Allowlist: `.claude/hygiene-allow.txt` in the repo, one path or glob per line, a reason after a
 # `#` (required). For an asset only loaded from outside the repo (a widget a partner page embeds, a
-# file fetched by name) or an image that genuinely has to be that large.
+# file fetched by name) or an image that genuinely has to be that large. The reading of the folder
+# a push was typed in takes its allowlist from that folder's own `.claude/hygiene-allow.txt`, and
+# the refusal names that file for a finding listed under the folder.
 #
 # A chained `git commit && git push` is judged on the commits that exist when the hook runs, so an
 # asset added by THAT commit is judged on the next push. A push on its own is the ordinary case.

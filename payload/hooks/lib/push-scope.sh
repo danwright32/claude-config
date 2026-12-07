@@ -2501,6 +2501,15 @@ LOOP_INPUT
   } | awk 'NF && !seen[$0]++'
 }
 
+# ps_pending_files read in the folder the command runs in, for a hook that stands somewhere else
+# (the top of the repository): the paths a git add names are written from that folder. Prints
+# nothing and fails when the folder cannot be entered. ps_pending_files always prints its verdict
+# line, so an empty answer is a reading that did not happen, and the caller refuses or says it
+# skipped, never taking it for a commit that carries nothing beyond the index.
+ps_pending_files_in() {   # $1 = the folder the command runs in  $2 = command
+  ( cd "$1" 2>/dev/null && ps_pending_files "$2" )
+}
+
 # ---- where a push's range starts: the contract (claude-config#441) ----
 # A push hook meets three situations, and each needs a different answer when the merge base with the
 # base ref comes back as HEAD itself. One helper with one fallback served the first and was wrong
