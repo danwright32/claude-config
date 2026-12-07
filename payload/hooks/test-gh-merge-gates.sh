@@ -54,16 +54,26 @@ git -C "$FEAT" remote set-url origin https://github.com/acme/widget.git
 
 # The gh the guard finds past itself: it records each call, saves what a merge read on standard
 # input, exits FAKE_MERGE_RC for a merge, and answers every read as the harness's stand in does.
+# It lists the aliases in ALIAS_FILE as gh alias list prints them, failing as gh does when that
+# file is gone, and a GraphQL call whose document is in a file or on standard input is recorded
+# as sent, with what standard input held saved.
 mkdir -p "$WORK/real"
-CALLS="$WORK/gh-calls"; STDIN_SEEN="$WORK/gh-stdin"
+CALLS="$WORK/gh-calls"; STDIN_SEEN="$WORK/gh-stdin"; ALIAS_FILE="$WORK/aliases"
 cat > "$WORK/real/gh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$CALLS"
 case "\$*" in
+  "alias list")
+    [ -f "$ALIAS_FILE" ] || { echo "failed to read the config file" >&2; exit 1; }
+    cat "$ALIAS_FILE"; exit 0 ;;
   *"pr merge"*|*"/merge"*|*mergePullRequest*)
     case " \$* " in *" - "*|*" -") cat > "$STDIN_SEEN" ;; esac
     echo "the stand in gh merged: \$*"
     exit "\${FAKE_MERGE_RC:-0}" ;;
+  *"api graphql"*"@"*|*"api graphql"*"--input"*)
+    case " \$* " in *" - "*|*"=@- "*) cat > "$STDIN_SEEN" ;; esac
+    echo "the stand in gh sent a document: \$*"
+    exit 0 ;;
 esac
 exec "$WORK/bin/gh" "\$@"
 EOF
@@ -140,6 +150,100 @@ api_row "gh's flags in front of pr merge" "merge 7" sh -c 'gh -R acme/widget pr 
 api_row "gh's flags between pr and merge" "merge 7" sh -c 'gh pr -R acme/widget merge 7 --squash'
 api_row "the REST merge endpoint" "pulls/7/merge" sh -c 'gh api -X PUT repos/acme/widget/pulls/7/merge'
 api_row "a GraphQL merge" "mergePullRequest" sh -c 'gh api graphql -f query="mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"'
+
+# ---- a merge the call's own words do not name (#4360) ----
+echo "gh-merge-gates: a merge in a file, on standard input or behind a gh alias is refused (#4360)"
+
+# gh api sends GraphQL a document it reads from a file or from standard input, and a gh alias
+# runs whatever it expands to, so none of these calls names a merge. The reader reads the file,
+# the guard keeps standard input and hands the gates what it held, and an alias is judged as the
+# command it runs.
+printf 'mutation { mergePullRequest(input: {pullRequestId: "PR_x"}) { clientMutationId } }\n' > "$FEAT/land.graphql"
+printf 'query { repository(owner: "acme", name: "widget") { pullRequest(number: 7) { mergeStateStatus mergeable } } }\n' > "$FEAT/look.graphql"
+printf '%s\n' '{"query": "mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"}' > "$FEAT/body.json"
+printf '%s\n' '{"query": "query { viewer { login } }"}' > "$FEAT/look.json"
+
+# Typed, where the hook reads the command: every merge gate refuses a file that merges and a file
+# it cannot read, and none refuses a file that only reads.
+n_gates="$(printf '%s\n' "$merge_gates" | grep -c .)"
+if [ "$n_gates" -ge 6 ]; then pass; else fail "control: only $n_gates merge gates are listed, so the typed rows below were asked of few gates or none: [$merge_gates]"; fi
+for g in $merge_gates; do
+  for c in 'gh api graphql -F query=@land.graphql' 'gh api graphql --input body.json' 'gh api graphql -F query=@gone.graphql' 'gh api graphql --input gone.json'; do
+    out="$(gate "$g" "$FEAT" "$c")"
+    if refused "$out"; then pass; else fail "$g did not refuse the typed call [$c], whose merge is in a file or whose file cannot be read: $out"; fi
+  done
+  for c in 'gh api graphql -F query=@look.graphql' 'gh api graphql --input look.json'; do
+    out="$(gate "$g" "$FEAT" "$c")"
+    if refused "$out"; then fail "$g refused the typed call [$c], whose file only reads: $out"; else pass; fi
+  done
+done
+out="$(gate block-red-merge.sh "$FEAT" 'gh api graphql -F query=@land.graphql')"
+if holds "$out" "land.graphql" && holds "$out" "merges a pull request"; then pass; else fail "the typed refusal does not name the file and say it merges a pull request: $out"; fi
+out="$(gate block-red-merge.sh "$FEAT" 'gh api graphql -F query=@gone.graphql')"
+if holds "$out" "gone.graphql" && holds "$out" "could not be read"; then pass; else fail "the typed refusal does not name the file that could not be read: $out"; fi
+
+# Through the guard, where a program runs the call.
+doc_row() {  # $1 = what, $2 = words of the call that must not reach gh, $3 = a word the refusal must hold, the rest = the command
+  local what="$1" word="$2" says="$3" out; shift 3
+  : > "$CALLS"
+  out="$(through "$@")"
+  if holds "$out" "exit=0"; then fail "$what: the call was not refused: $out"; return; fi
+  if called "$word"; then fail "$what: the call reached gh: $(cat "$CALLS")"; else pass; fi
+  if holds "$out" "was not sent to GitHub"; then pass; else fail "$what: the refusal does not say the call was not sent: $out"; fi
+  if holds "$out" "$says"; then pass; else fail "$what: the refusal does not say [$says]: $out"; fi
+}
+doc_row "a document from a file" "query=@land.graphql" "land.graphql" sh -c 'gh api graphql -F query=@land.graphql'
+doc_row "a request body from a file" "--input body.json" "body.json" sh -c 'gh api graphql --input body.json'
+doc_row "a document file that does not exist" "query=@gone.graphql" "gone.graphql" sh -c 'gh api graphql -F query=@gone.graphql'
+doc_row "a request body on standard input" "--input -" "standard input" sh -c 'gh api graphql --input - < body.json'
+doc_row "a document on standard input" "query=@-" "standard input" sh -c 'gh api graphql -F query=@- < land.graphql'
+printf 'land-doc:\n\tgh api graphql -F query=@land.graphql\n' >> "$FEAT/Makefile"
+doc_row "make, whose recipe sends a file" "query=@land.graphql" "land.graphql" make -s land-doc
+cat > "$FEAT/land_doc.py" <<'PY'
+import subprocess, sys
+body = open("body.json", "rb").read()
+sys.exit(subprocess.run(["gh", "api", "graphql", "--input", "-"], input=body).returncode)
+PY
+doc_row "a python subprocess that writes the body to gh" "--input -" "standard input" python3 land_doc.py
+out="$(through sh -c 'gh api graphql --input - < body.json')"
+if holds "$out" "gh-guard-stdin"; then fail "the refusal names the file the guard kept standard input in, which is gone by the time it is read: $out"; else pass; fi
+# The harmless side, with the real reader: a file that only reads is no merge to the guard.
+: > "$CALLS"
+out="$(through sh -c 'gh api graphql -F query=@look.graphql')"
+if holds "$out" "was not sent to GitHub"; then fail "control: a document that only reads was refused as a merge: $out"; else pass; fi
+
+# gh aliases, as gh alias list prints them.
+printf '%s\n' 'land: pr merge --squash' "shland: '!gh pr merge \"\$1\" --squash'" 'lv: run list' \
+  'bydoc: api graphql -F query=@land.graphql' 'bypipe: api graphql --input -' > "$ALIAS_FILE"
+typed_alias="$(gate block-red-merge.sh "$FEAT" 'gh pr merge --squash 7' | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)"
+if [ "${#typed_alias}" -ge 40 ] && holds "$typed_alias" "FAILURE"; then pass; else fail "control: the typed refusal of what the alias runs was not read, so the row below compares with nothing: [$typed_alias]"; fi
+: > "$CALLS"
+out="$(through gh land 7)"
+if ! holds "$out" "exit=0" && ! called "land 7"; then pass; else fail "a gh alias that merges: the call was not refused, or reached gh: $out [$(cat "$CALLS")]"; fi
+if holds "$out" "block-red-merge.sh" && holds "$out" "$typed_alias"; then pass; else fail "a gh alias that merges: the refusal is not the red checks gate's own message for the command the alias runs [$typed_alias]: $out"; fi
+if holds "$out" "the gh alias land"; then pass; else fail "a gh alias that merges: the refusal does not say which alias the call went through: $out"; fi
+doc_row "a shell alias that merges" "shland 7" "the gh alias shland" gh shland 7
+doc_row "an alias that sends a document file" "bydoc" "land.graphql" gh bydoc
+doc_row "an alias that sends GraphQL what is on standard input" "bypipe" "standard input" sh -c 'gh bypipe < body.json'
+doc_row "an alias run by make" "land 7" "the gh alias land" sh -c 'printf "viaalias:\n\tgh land 7\n" > alias.mk && make -s -f alias.mk viaalias'
+: > "$CALLS"
+out="$(through gh lv)"
+if holds "$out" "was not sent to GitHub"; then fail "control: an alias that only lists runs was refused as a merge: $out"; else pass; fi
+out="$(through gh notely 7)"
+if holds "$out" "was not sent to GitHub"; then fail "control: a first word that is no alias was refused as a merge: $out"; else pass; fi
+# An alias written behind a flag is not read by the merge question. The work names judge refuses
+# one whatever it runs, which is what keeps this merge from gh, so the row holds the two together.
+: > "$CALLS"
+out="$(through gh -R acme/widget land 7)"
+if ! holds "$out" "exit=0" && ! called "land 7"; then pass; else fail "a gh alias that merges, written behind a flag: the call was not refused, or reached gh: $out [$(cat "$CALLS")]"; fi
+# With the aliases unreadable, a first word that is not one of gh's own may be an alias that
+# merges, so it is refused, and gh's own commands run as before.
+mv "$ALIAS_FILE" "$ALIAS_FILE.gone"
+doc_row "a possible alias, with the aliases unreadable" "land 7" "could not be read" gh land 7
+: > "$CALLS"
+out="$(through gh run list)"
+if holds "$out" "exit=0" && called "run list"; then pass; else fail "control: with the aliases unreadable gh run list did not reach gh: $out"; fi
+mv "$ALIAS_FILE.gone" "$ALIAS_FILE"
 
 # The harmless side: a call that is no merge reaches gh, whether or not it names one.
 : > "$CALLS"
@@ -335,6 +439,51 @@ if asked exits-two.sh; then fail "a read naming the word merge was put to a merg
 out="$(copy gh run list)"
 if holds "$out" "exit=0" && called "run list"; then pass; else fail "gh run list did not reach gh: $out"; fi
 
+# A GraphQL document in a file or on standard input that merges nothing (#4360): no gate is asked,
+# and gh runs with its arguments and with standard input byte for byte as it was, although the
+# guard read it first.
+tree_gates exits-two.sh
+out="$(copy gh api graphql -F query=@look.graphql)"
+if holds "$out" "exit=0" && called "api graphql -F query=@look.graphql"; then pass; else fail "a document file that only reads did not reach gh: $out"; fi
+out="$(copy gh api graphql --input look.json)"
+if holds "$out" "exit=0" && called "api graphql --input look.json"; then pass; else fail "a request body file that only reads did not reach gh: $out"; fi
+if asked exits-two.sh; then fail "a document that only reads was put to a merge gate"; else pass; fi
+printf '{"query": "query { viewer { login } }"}\n\000\001 and bytes no text holds, with no newline at the end' > "$TREE/sent"
+if [ "$(wc -c < "$TREE/sent" | tr -d ' ')" -ge 60 ]; then pass; else fail "control: the bytes to send on standard input were not written: $(wc -c < "$TREE/sent")"; fi
+for form in "--input -" "-F query=@-"; do
+  tree_gates exits-two.sh
+  # shellcheck disable=SC2086 # the form is two words by design
+  out="$(copy gh api graphql $form < "$TREE/sent")"
+  if holds "$out" "exit=0" && called "api graphql $form"; then pass; else fail "standard input that only reads ($form) did not reach gh: $out"; fi
+  if cmp -s "$TREE/sent" "$STDIN_SEEN"; then pass; else fail "standard input ($form) did not reach gh byte for byte as it was sent: $(wc -c < "$STDIN_SEEN" 2>/dev/null) bytes of $(wc -c < "$TREE/sent")"; fi
+  if asked exits-two.sh; then fail "standard input that only reads ($form) was put to a merge gate"; else pass; fi
+done
+# One that merges is put to the gates as a call naming a file that holds what standard input
+# held, and when every gate allows it gh runs with the call as it was made and the same bytes.
+mkdir -p "$TREE/tmp"
+tree_gates allows.sh
+out="$(TMPDIR="$TREE/tmp" copy gh api graphql --input - < "$FEAT/body.json")"
+if holds "$out" "exit=0" && called "api graphql --input -"; then pass; else fail "a merge on standard input that every gate allowed did not reach gh as it was made: $out [$(cat "$CALLS")]"; fi
+if cmp -s "$FEAT/body.json" "$STDIN_SEEN"; then pass; else fail "a merge on standard input that every gate allowed did not reach gh with the bytes it was sent"; fi
+seen="$(jq -r '.tool_input.command' "$ASKED/allows.sh" 2>/dev/null)"
+case "$seen" in
+  "gh api graphql --input $TREE/tmp/"*) pass ;;
+  *) fail "the gate was not handed the call with a file in the place of standard input: [$seen]" ;;
+esac
+if [ -z "$(ls -A "$TREE/tmp")" ]; then pass; else fail "the file the guard kept standard input in was left behind: $(ls -A "$TREE/tmp")"; fi
+tree_gates denies.sh
+out="$(TMPDIR="$TREE/tmp" copy gh api graphql --input - < "$FEAT/body.json")"
+if ! holds "$out" "exit=0" && ! called "api graphql --input -" && [ -z "$(ls -A "$TREE/tmp")" ]; then pass; else fail "a merge on standard input that a gate refused reached gh, or left the kept file behind: $out [$(ls -A "$TREE/tmp")]"; fi
+# Standard input the guard cannot keep is refused, saying so: it is not a call with nothing on it.
+tree_gates allows.sh
+out="$(TMPDIR="$TREE/no-such-folder" copy gh api graphql --input - < "$FEAT/look.json")"
+if ! holds "$out" "exit=0" && ! called "api graphql --input -"; then pass; else fail "standard input the guard could not keep: the call was not refused: $out"; fi
+if holds "$out" "could not keep" && holds "$out" "standard input"; then pass; else fail "standard input the guard could not keep: the refusal does not say so: $out"; fi
+# A call that reads standard input and sends GraphQL nothing is not read, so it waits on nothing.
+tree_gates exits-two.sh
+out="$(copy gh pr view 7 --json mergeable --template - < /dev/null)"
+if holds "$out" "exit=0" && called "pr view 7 --json mergeable --template -"; then pass; else fail "control: a read with a - among its words did not reach gh: $out"; fi
+
 # A guard that cannot ask refuses a merge, and still runs what is no merge.
 tree_gates allows.sh
 mv "$T_HOOKS/lib/merge-target.sh" "$T_HOOKS/lib/merge-target.sh.gone"
@@ -355,7 +504,36 @@ out="$(copy gh pr merge 7 --squash)"
 if ! holds "$out" "exit=0" && ! called "pr merge" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh gone a merge was not refused for it: $out"; fi
 out="$(copy gh run list)"
 if holds "$out" "exit=0" && called "run list"; then pass; else fail "with lib/merge-gates.sh gone gh run list did not reach gh: $out"; fi
+# A GraphQL document from a file or standard input names no merge and may hold one (#4360), so
+# with nothing to read it the call is refused too.
+for form in "-F query=@look.graphql" "--input look.json" "--input -"; do
+  : > "$CALLS"
+  # shellcheck disable=SC2086 # the form is two words by design
+  out="$(copy gh api graphql $form < /dev/null)"
+  if ! holds "$out" "exit=0" && ! called "api graphql" && holds "$out" "could not load"; then pass; else fail "with lib/merge-gates.sh gone a GraphQL document from a file or standard input ($form) was not refused for it: $out"; fi
+done
+out="$(copy gh api graphql -f query='query { viewer { login } }')"
+if holds "$out" "exit=0"; then pass; else fail "control: with lib/merge-gates.sh gone a GraphQL document written in the call, naming no merge, did not run: $out"; fi
 mv "$T_HOOKS/lib/merge-gates.sh.gone" "$T_HOOKS/lib/merge-gates.sh"
+
+# gh's own commands, as the guard lists them to skip the alias reader (#4360): each must be one
+# the alias reader itself holds as gh's own, or a word gh lets an alias take would never be asked
+# about. The commands every session runs must be among them, or each would start the reader.
+own="$(bash -c '. "$1" && printf "%s" "$MG_GH_OWN"' _ "$HOOK_DIR/lib/merge-gates.sh" 2>&1)"
+# Read from the words written in the reader's source, which are fewer than it holds once loaded:
+# it adds each group's other names, and a word the guard lists must be among the written ones.
+builtin_words="$(sed -n '/^BUILTIN = frozenset("""/,/""".split())/p' "$HOOK_DIR/work_names_publish_gate.py" | sed -e 's/^BUILTIN = frozenset("""//' -e 's/""".split()).*$//' | tr '\n' ' ')"
+if [ "$(printf '%s\n' $builtin_words | grep -c .)" -ge 30 ] && holds " $builtin_words " " pr " && holds " $builtin_words " " api "; then pass
+else fail "control: the alias reader's list of gh's own commands was not read, so the rows below compare with nothing: [$builtin_words]"; fi
+n_own=0
+for w in $own; do
+  n_own=$((n_own + 1))
+  if holds " $builtin_words " " $w "; then pass; else fail "the guard lists [$w] as one of gh's own commands, and the alias reader (BUILTIN in work_names_publish_gate.py) does not, so an alias of that name would never be read"; fi
+done
+if [ "$n_own" -ge 30 ]; then pass; else fail "control: the guard's list of gh's own commands holds $n_own words, so the rows above held few of them: [$own]"; fi
+for w in pr issue api repo run release; do
+  if holds " $own " " $w "; then pass; else fail "the guard's list of gh's own commands lacks [$w], so every such call would start the alias reader"; fi
+done
 
 # ---- 3. the words the real gates read from a command ----
 echo "gh-merge-gates: every word a real gate reads from a command's text is written there (#4485)"

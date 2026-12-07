@@ -2981,6 +2981,38 @@ rule on GitHub. Applied with `--bypass admin`, the rule lets that role past it, 
 the bypass box beside the merge button on the pull request's page. That was not measured, because
 the rule has not been applied.
 
+A merge the call's own words do not name is read too (claude-config#4360). `gh api graphql` takes
+its document from a file (`-F query=@file`, or the whole request with `--input file`) or from
+standard input (`--input -`, `-F query=@-`), and a gh alias runs whatever it expands to, so none of
+those calls says merge. Three readings close that:
+
+- A file. The reader (`lib/merge-target.sh`, with `lib/merge-selector.py`) reads the file for a
+  command that names graphql and a file and names no merge, typed or run by a program. A file
+  that names `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` anywhere in
+  its text is a merge no gate can judge, and every gate refuses it, whatever state the pull
+  request is in: write the mutation into the command, or use `gh pr merge`. A file that cannot be
+  read (it is not there, it is a folder, or its folder cannot be told from the command) is
+  refused by its name. A file that only reads (`mergeable`, `mergeStateStatus`) passes. `-f` sends
+  its text as it is and reads no file, so it is not read as one. A relative name is read in the
+  session's folder, or the one a `cd` in the command moved to. A command that names a merge
+  anywhere and sends a document from a file is refused without the file being read, as it was
+  before.
+- Standard input, in the guard only: a typed command's standard input is not there to read. For a
+  `gh api` call that names graphql, the guard keeps standard input in a file only this user reads,
+  hands the gates the call with that file in its place, removes the file, and gh then reads the
+  same bytes. Input it cannot keep is refused. No other call's standard input is read.
+- A gh alias, in the guard only. A first word that is not one of gh's own commands is asked of
+  `work_names_publish_gate.py --alias`, the one reader of `gh alias list`, and the alias is judged
+  as the command it runs: gh and its words for a plain alias, `sh -c` with its text and arguments
+  for a shell alias. When the aliases cannot be read, such a word is refused, since it may be an
+  alias that merges. A plain alias that sends GraphQL what is on standard input is refused. An
+  alias written behind a flag is not read here: the work names judge refuses one whatever it runs.
+
+What stays unread from a session's side is what was unread before: gh run by its full path, a
+program that takes the guard's folder off its PATH, and the merge API called with curl or another
+client. A script file's own `gh api` call is read where it runs, by the guard, and not when the
+command that runs the script is typed.
+
 Every merge gate judges a merge however it is made (claude-config#1181): `gh pr merge`, a repo's own
 merge tool, the GitHub API's merge endpoint (`gh api -X PUT repos/<owner>/<name>/pulls/<n>/merge`,
 any method but GET, any spelling), and a GraphQL mutation that merges a pull request

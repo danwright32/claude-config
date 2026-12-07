@@ -1956,6 +1956,19 @@ straight to main, which is how `claude-sync` publishes (46 of the 348 commits on
 weeks to 2026-12-05), so who is on its bypass list decides what it stops, and applying it is
 Dan's decision.
 
+A merge the call's words do not name (#4360). The issue's own routes (a Makefile, a Python file, a
+package script) were closed by the guard, wherever gh is found by name. What was left through gh
+was a document `gh api graphql` reads from a file or standard input, and a gh alias. Reading each
+is the same choice as before: the question is asked where the call passes, and the gates keep
+their one implementation. Three choices inside it. A document read from a file that merges a pull
+request is refused, never judged on the pull request's state, because what a gate read from a
+file is not held to what gh sends when the command runs, and a merge can always be written into
+the command. A command that names a merge and sends a document from a file is still refused
+unread, as before: reading it could only let through what is refused today, which is a loosening
+and Dan's to decide. And the aliases are read by the reader the work names judge already had
+(`expand_alias`), asked through a second mode of the same file, so there is one reader of `gh
+alias list` and the guard's own list of gh's commands only saves starting it.
+
 A session that started before the guard was installed has no guard in front, and the command hook
 cannot see its scripts' writes. Two ways were weighed: refuse every script that might make one, or
 keep that session's checks exactly as they were and tell it. Refusing would stop

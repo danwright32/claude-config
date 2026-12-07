@@ -15,7 +15,9 @@
 #   pin     the commit the merge is pinned to (--match-head-commit, sha=, expectedHeadOid), or empty
 #   why     for untold, which part could not be read: doc, spread, noid, many, endpoint, or for a
 #             repository flag gh cannot read, repo (a value that is not [HOST/]OWNER/REPO) and norepo
-#             (no value at all), claude-config#1186
+#             (no value at all), claude-config#1186; and for a GraphQL document read from a file
+#             (claude-config#4360), filedoc (it merges a pull request) and nofile (the file could
+#             not be read)
 #   detail  for untold, the words concerned (the endpoint, the file), for the sentence a gate says
 #
 # One reader for both routes, because gh takes the repository and the number from the one command
@@ -34,6 +36,7 @@
 # that view. A newline starts a new command the way a semicolon does, and the walk stops at the first
 # token it cannot read.
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -374,6 +377,72 @@ def read_api(front, after):
     return found
 
 
+# ---- a document gh reads from a file -------------------------------------------------------------
+# gh api reads the request's GraphQL document from a file when told to (-F query=@file, or the whole
+# request body with --input file), and the command then names no merge (claude-config#4360).
+# merge-target.sh asks for the file to be read (MT_DOC_FILES=1) only for a command that names no
+# merge anywhere: one that does was refused before any file was read, and still is, so reading a
+# file lets through nothing that was refused without it. MT_DOC_DIR is the folder a relative name
+# is read from, empty when the command's gh api calls stand in more than one folder or in one that
+# cannot be told. -f sends the text after the equals sign as it is, so it names no file.
+READ_DOCS = os.environ.get("MT_DOC_FILES") == "1"
+DOC_DIR = os.environ.get("MT_DOC_DIR", "")
+# Matched as text anywhere in what the file holds, comments and strings included: a fragment a
+# mutation spreads is written in the same document, so a merge reached through one is found
+# without following it, and a read of mergeable or mergeStateStatus is not one of these names.
+NAMES_PR_MERGE = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b")
+
+
+def file_document(name, body):
+    """What a GraphQL document in the file `name` makes of the call: None when it merges no pull
+    request, else an untold merge, `filedoc` for a document that merges one and `nofile` for a file
+    that could not be read. `body` is true for --input, whose file is the whole request: JSON whose
+    query is the document, read as JSON spells it and as the file's own text."""
+    path = name
+    if body and name.startswith("~/"):
+        # A word a typed command starts with a tilde is one the shell fills in before gh sees it.
+        path = os.path.expanduser(name)
+    if not os.path.isabs(path):
+        if not DOC_DIR:
+            return {"route": "untold", "why": "nofile",
+                    "detail": "%s: the folder it is read from cannot be told from the command" % name}
+        path = os.path.join(DOC_DIR, path)
+    try:
+        with open(path, "rb") as f:
+            text = f.read().decode("utf-8", "replace")
+    except OSError as e:
+        return {"route": "untold", "why": "nofile", "detail": "%s: %s" % (path, e.strerror or "it could not be opened")}
+    texts = [text]
+    if body:
+        try:
+            sent = json.loads(text)
+        except ValueError:
+            sent = None
+        if isinstance(sent, dict) and isinstance(sent.get("query"), str):
+            texts.append(sent["query"])
+    for t in texts:
+        m = NAMES_PR_MERGE.search(t)
+        if m:
+            return {"route": "untold", "why": "filedoc", "detail": "%s: %s" % (path, m.group(1))}
+    return None
+
+
+def named_document(flags, fields, has_input):
+    """The answer for a GraphQL call whose document is not written in the command, when files are
+    read: file_document's for the file it names, and None for a call that names none or reads
+    standard input, which is not here to read. The guard on gh reads standard input where the call
+    runs and names the file it kept it in (lib/merge-gates.sh)."""
+    if has_input:
+        names = [v for k, v in flags if k == "--input" and isinstance(v, str)]
+        name, body = (names[-1] if names else ""), True
+    else:
+        q = [v for k, v in fields if v.startswith("query=")]
+        name, body = (q[-1][len("query=@"):] if q else ""), False
+    if name in ("", "-"):
+        return None
+    return file_document(name, body)
+
+
 def read_api_route(args, named):
     flags, plain = api_flags(args)
     endpoint = plain[0] if plain else ""
@@ -402,6 +471,8 @@ def read_api_route(args, named):
                 v = v[len("query="):]
                 query = None if (k in ("-F", "--field") and v.startswith("@")) else v
         if query is None:
+            if READ_DOCS:
+                return named_document(flags, fields, has_input)
             detail = ""
             for k, v in fields:
                 if v.startswith("query="):

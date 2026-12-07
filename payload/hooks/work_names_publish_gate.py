@@ -2329,7 +2329,43 @@ def gh_main(real, args):
     os.execve(real, [real] + list(args), env)
 
 
+def alias_main(args):
+    """What gh's arguments run when their first word is a gh alias, for the merge question the guard
+    on gh asks before this judge (lib/merge-gates.sh, claude-config#4360), read by expand_alias so
+    that aliases have one reader. Prints three lines and then the command, which runs to the end:
+
+      plain, shell, none (the first word is no alias) or cannot (it may be one, and the aliases
+        could not be read)
+      the alias's name, or for cannot why the aliases could not be read
+      stdin when a plain alias's own words read standard input (a word of -, a field of =@-), else -
+      the command the alias runs, as a shell would be typed it: gh and the expansion's words for a
+        plain alias, and for a shell alias sh -c with the alias's text and then the arguments,
+        which is how gh starts one, so they are the text's $1, $2 and never more words of it.
+
+    It always exits 0: the first line is the answer, and no output at all is a reader that did not
+    run."""
+    try:
+        got = expand_alias(list(args))
+        if got is None:
+            out = ["none", "", "-", ""]
+        elif got[2] is None:
+            body = expand_alias(list(args[:1]))[1]
+            rest = list(args[1:])
+            out = ["shell", got[0], "-", shlex.join(["sh", "-c", body] + (["--"] + rest if rest else []))]
+        else:
+            reads = any(w == "-" or w.endswith("=@-") for w in got[2])
+            out = ["plain", got[0], "stdin" if reads else "-", got[1]]
+    except CannotTell as e:
+        out = ["cannot", " ".join(str(e).split()), "-", ""]
+    except Exception as e:  # noqa: BLE001  a reader that broke could not tell: it is not one that found no alias
+        out = ["cannot", "the reader of gh aliases failed (%s)" % type(e).__name__, "-", ""]
+    sys.stdout.write("\n".join(out))
+    return 0
+
+
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--alias" and sys.argv[2] == "--":
+        return alias_main(sys.argv[3:])
     if len(sys.argv) >= 4 and sys.argv[1] == "--gh" and sys.argv[3] == "--":
         try:
             return gh_main(sys.argv[2], sys.argv[4:])
