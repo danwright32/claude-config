@@ -48,12 +48,12 @@ As a command:
       subagent's end, a permission prompt or a refused permission whose own lines can refuse is
       named the same way when it ends in neither a catch through
       neverThrows nor the declared pass of mod-kit's hooks/cutpass.ts. One the owed list
-      (CATCH_OWED) excuses is printed as `owed<TAB><event><TAB><issue>`, a fault of that list as
-      `list<TAB><why>`, and before the last line always
-      `other<TAB>own=N pass=N owed=N none=N`, those hooks by what each ends in.
+      (CATCH_OWED, which holds no entry) would excuse is printed as
+      `owed<TAB><event><TAB><issue>`, a fault of that list as `list<TAB><why>`, and before the
+      last line always `other<TAB>own=N pass=N owed=N none=N`, those hooks by what each ends in.
   ts_source.py owed-list
       Prints CATCH_OWED whole, one entry per line as <mod><TAB><event><TAB><issue>, whichever mods
-      exist.
+      exist, then always a last line `entries<TAB>N`, how many it printed.
   ts_source.py uncounted-patterns <mod dir>
       Prints, one per line as <file>:<line><TAB><what>, each pattern run without counted() in a
       file of the mod that imports it (#3924), then always a last line `counted<TAB><files>`, the
@@ -932,17 +932,13 @@ _PRE_TOOL_KEY = r"(?:block|decision|retry|preventContinuation|deny|ask)"
 PRE_TOOL_REFUSES = re.compile(r"\b%s\s*:|[{,]\s*%s\s*[,}]" % (_PRE_TOOL_KEY, _PRE_TOOL_KEY))
 CATCH_OWN = re.compile(r"\s*(?:async\s+)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*(?:next\s*\.\s*called\s*\?\s*next\s*\(\s*e\s*\)\s*:\s*)?neverThrows\s*\(")
 CATCH_PASS = re.compile(r"\s*\(\s*\)\s*=>\s*cutPasses\s*(\()")
-# The hooks owed such a catch: (mod, event, issue). Each excuses ONE hook of that mod on that event
-# that can refuse and has no catch. An entry whose hook ends in a catch, or that names no such hook,
-# fails the mod, so this can only shrink. tests/test-mod-guard-catch.sh holds both, and holds which
-# entries the list may carry (the ones it was written with, each naming a mod in the mods folder),
-# which a run cannot: it reads the list one mod at a time.
-CATCH_OWED = (
-    ("manual-steps", "classic.Stop", "#3655"),
-    ("scope-modes", "classic.PermissionDenied", "#3655"),
-    ("scope-modes", "classic.PermissionRequest", "#3655"),
-    ("scope-modes", "classic.Stop", "#3655"),
-)
+# The hooks owed such a catch: (mod, event, issue). It holds none, and
+# tests/test-mod-guard-catch.sh holds it empty: an entry is an exemption from the rule above, so a
+# new one is Dan's to sign off there first. An entry excuses ONE hook of that mod on that event that
+# can refuse and has no catch; one whose hook ends in a catch, or that names no such hook, fails the
+# mod. That suite holds both on a copy of this file with entries planted in the line below, which
+# it finds by its exact text.
+CATCH_OWED = ()
 
 
 def _same_bytes(a, b):
@@ -1243,8 +1239,12 @@ if __name__ == "__main__":
         sys.exit(1 if found else 0)
     if len(sys.argv) == 2 and sys.argv[1] == "owed-list":
         # The whole list, whichever mods are in the folder a run reads: `mod<TAB>event<TAB>issue`.
-        # tests/test-mod-guard-catch.sh holds which entries it may carry.
-        print("\n".join(f"{name}\t{event}\t{issue}" for name, event, issue in CATCH_OWED))
+        # tests/test-mod-guard-catch.sh holds that it carries none. An empty list prints nothing,
+        # and the last line says how many entries were printed, so nothing printed is never read
+        # as an empty list (`entries<TAB>0`).
+        for name, event, issue in CATCH_OWED:
+            print(f"{name}\t{event}\t{issue}")
+        print(f"entries\t{len(CATCH_OWED)}")
         sys.exit(0)
     if len(sys.argv) == 4 and sys.argv[1] == "strip-hooks":
         sys.exit(strip_hooks(sys.argv[2], sys.argv[3]))
