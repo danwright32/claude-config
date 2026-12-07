@@ -8925,7 +8925,11 @@ milestone.
   both, so picks can be counted per pairing.
 - **The store holds the offer; the picker is worded from it when Dan is asked.** An accepted offer
   is kept as `offer:<id>`, pending, under its own call's id, and read back before the tool
-  answers. The answer hands the session the exact AskUserQuestion input, under `metadata.source`
+  answers. A read back that finds no offer is refused as a store that did not keep it. One that
+  finds Dan's answer on the offer, landed after the write, is refused as an offer he answered,
+  naming his answer by its label and saying he is not asked again (#4592): the store took the
+  write and holds his answer, so nothing is said as a failure. An offer that still waits is answered with the exact
+  AskUserQuestion input for the session to send, under `metadata.source`
   `bigger-is-better:<id>`. At the ask the hook reads the stored offer again, words the picker from
   it, and refuses a call whose questions are not that picker to the character (another wording,
   a description on an answer, a preview, a second question) or that sends any field beside the

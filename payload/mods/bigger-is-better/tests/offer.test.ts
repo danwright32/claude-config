@@ -1228,7 +1228,83 @@ test('#4581: an offer sent again that loses to another write on every try is giv
   expect(w.logs).toHaveLength(1)
 })
 
-const TOO_OLD = tooOldLine(OLD_RELEASE, STORE_VERSIONS_SINCE, 'the error is kept in ~/.claude-bigger-is-better/errors.jsonl')
+// ---- What the offer tool's read back finds under the id it just wrote (#4592) ----
+
+// A world where another writer gets to offer o1 between the offer tool's write of it and the read
+// back of that write, once `seen.armed` is set. `lands` is handed what the tool's write left there
+// and answers what that writer leaves, undefined for an offer it takes away.
+const readBackAfter = ($: unknown, on: Parameters<typeof world>[1], lands: (stored: unknown) => unknown) => {
+  const seen = { armed: false, wrote: false, landed: 0, over: undefined as unknown, after: undefined as unknown }
+  const held: { w?: W } = {}
+  const w = world($, on, {}, {
+    storeSet: e => {
+      if (e.key === 'offer:o1' && seen.armed && (e.value as { state?: string } | undefined)?.state === 'pending') seen.wrote = true
+      return undefined
+    },
+    storeGet: e => {
+      if (e.key !== 'offer:o1' || !seen.wrote || seen.landed > 0 || held.w === undefined) return undefined
+      seen.landed += 1
+      seen.over = held.w.store['offer:o1']
+      seen.after = lands(seen.over)
+      held.w.land('offer:o1', seen.after)
+      return undefined
+    },
+  })
+  held.w = w
+  return { w, seen }
+}
+const NOT_ASKED_AGAIN = 'The store took the offer sent, and read back it holds his answer, so he is not asked again'
+
+for (const [what, first, again, lands, told] of [
+  ['the same offer sent again', TWO, TWO, pickedBetween('bigger', 'bigger'), `Offer o1 was already answered: Dan chose Bigger (Recommended). ${NOT_ASKED_AGAIN}. A new job gets a new offer.`],
+  ['the offer sent again in other words', TWO, withPath(TWO, 'recommended', 'asked'), pickedBetween('bigger', 'asked'), `Offer o1 was already answered: Dan chose Bigger. ${NOT_ASKED_AGAIN}. A new job gets a new offer.`],
+  ['the first offer under its id', undefined, TWO, pickedBetween('asked', 'bigger'), `Offer o1 was already answered: Dan chose As asked. ${NOT_ASKED_AGAIN}. A new job gets a new offer.`],
+  ['an offer of one version', NONE, NONE, pickedBetween('none-bigger-confirmed', 'none-bigger'), `Offer o1 was already answered: Dan chose Go ahead as asked. ${NOT_ASKED_AGAIN}. A new job gets a new offer.`],
+  ['an offer of one version he closed', NONE, NONE, declinedBetween, `Offer o1 was already answered: Dan chose Look for a bigger version. ${NOT_ASKED_AGAIN}: he does not accept that there is no bigger version, so offer o1 is closed with no pick and nothing is built on it.`],
+] as const)
+  test(`#4592 R1: Dan's answer that lands on ${what} between its write and the read back of that write is never reported as a store that failed: the session is told the offer was answered, and his answer by its label`, KIT, async ($, on) => {
+    const { w, seen } = readBackAfter($, on, lands)
+    await start($, w)
+    if (first !== undefined) await offered($, first)
+    const before = kinds(w.decisions())
+    seen.armed = true
+    const r = await offer($, again)
+    expect(seen.landed).toBe(1)
+    // His answer landed on the offer this call wrote, and stands as it was made.
+    expect(seen.over).toMatchObject({ state: 'pending', offer: readOffer(again) })
+    expect(w.store['offer:o1']).toEqual(seen.after)
+    expect(r.deny).toContain(told)
+    expect(r.result).toBeUndefined()
+    expect(said(r)).not.toMatch(/did not keep|could not|nothing was stored|Send the offer again|tell Dan|is stored and waits|Ask him now/)
+    // Nothing failed, so nothing is said to Dan as a failure or kept as one.
+    expect(w.logs).toEqual([])
+    expect(w.errors()).toEqual([])
+    // No line says this call put an offer to him.
+    expect(kinds(w.decisions())).toEqual(before)
+  })
+
+for (const [what, lost] of [
+  ['an offer another writer took away between its write and the read back', false],
+  ['an offer the store took and did not keep', true],
+] as const)
+  test(`#4592 R2: a read back that finds no offer, for ${what}, is still reported as not kept, and never as answered`, KIT, async ($, on) => {
+    const { w, seen } = readBackAfter($, on, () => undefined)
+    await start($, w)
+    if (lost) w.ctl.setLost = true
+    seen.armed = true
+    const r = await offer($, TWO)
+    expect(seen.landed).toBe(1)
+    expect(w.store['offer:o1']).toBeUndefined()
+    expect(r.deny).toContain(`${FAILED}store the offer (the store did not keep it), so nothing was stored`)
+    expect(r.deny).toContain('Send the offer again, and if it fails again tell Dan.')
+    expect(r.deny).not.toMatch(/was already answered|Dan chose|not asked again/)
+    expect(r.result).toBeUndefined()
+    expect(w.logs).toHaveLength(1)
+    expect(w.errors().map(l => l.doing)).toEqual(['store the offer'])
+    expect(w.decisions()).toEqual([])
+  })
+
+const TOO_OLD =tooOldLine(OLD_RELEASE, STORE_VERSIONS_SINCE, 'the error is kept in ~/.claude-bigger-is-better/errors.jsonl')
 
 test('#4581 R1: on a Claude Code whose store takes no write over a version, an offer is refused in the one line Dan is shown and nothing is stored, so he is never asked for a choice nothing could keep', KIT, async ($, on) => {
   const w = world($, on)
