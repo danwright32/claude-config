@@ -37,12 +37,14 @@ HISTORY="$COUNT_DIR/history"
 [ -e "$WARNING" ] || [ -s "$HISTORY" ] || exit 0
 
 IFS= read -r -d '' input || true
+# Under a UTF-8 locale =~ stops at a byte that is not UTF-8, so the C locale is tried as well.
+payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
 session=""
 re_sid='"session_id"[[:space:]]*:[[:space:]]*"([^"]+)"'
 re_event='"hook_event_name"[[:space:]]*:[[:space:]]*"([A-Za-z]+)"'
-[[ $input =~ $re_sid ]] && session="${BASH_REMATCH[1]}"
+payload_match "$input" "$re_sid" && session="${BASH_REMATCH[1]}"
 event=""
-[[ $input =~ $re_event ]] && event="${BASH_REMATCH[1]}"
+payload_match "$input" "$re_event" && event="${BASH_REMATCH[1]}"
 key="${session//[^A-Za-z0-9_-]/_}"
 [ "${#key}" -le 120 ] || key="${key: -120}"
 STATE_DIR="${CLAUDE_PROCESS_NOTICE_STATE_DIR:-${TMPDIR:-/tmp}}"

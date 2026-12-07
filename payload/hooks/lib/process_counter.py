@@ -218,10 +218,10 @@ def group(rows):
     for pid, start, prog, args in rows:
         if args is None:
             unreadable += 1
-            key, first = UNREADABLE + prog.encode(), "-"
+            key, first = UNREADABLE + prog.encode(errors="surrogatepass"), "-"
         else:
             key = b" ".join(args)
-            first = args[1].decode() if len(args) > 1 and FIRST_WORD.fullmatch(args[1]) else "-"
+            first = args[1].decode(errors="replace") if len(args) > 1 and FIRST_WORD.fullmatch(args[1]) else "-"
         g = groups.get(key)
         if g is None:
             groups[key] = [1, start, pid, prog, first]
@@ -260,7 +260,7 @@ def load_secret(folder, create):
 
 def write_whole(path, text):
     tmp = "%s.%d.new" % (path, os.getpid())
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8", errors="replace") as f:
         f.write(text)
     os.replace(tmp, path)
 
@@ -278,7 +278,7 @@ def write_heartbeat(folder, now, outcome, top=0, prog="-", total=0, limit=0, unr
 
 def load_state(folder):
     try:
-        with open(os.path.join(folder, "state.json")) as f:
+        with open(os.path.join(folder, "state.json"), encoding="utf-8", errors="replace") as f:
             state = json.load(f)
         if isinstance(state, dict):
             return state
@@ -298,7 +298,7 @@ def write_hour_row(folder, hour, now):
     oldest = now - KEEP_HOURS_DAYS * 86400
     kept = []
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
                     when = time.mktime(time.strptime(line.split("\t", 1)[0], "%Y-%m-%dT%H"))
@@ -400,7 +400,7 @@ def poll(folder, system, now):
         episode["quiet"] = episode["quiet"] + 1 if quiet else 0
         if episode["quiet"] >= QUIET_POLLS_TO_END:
             filled = "yes" if limit and episode["peak_total"] >= limit - FILLED_MARGIN else "no"
-            with open(os.path.join(folder, "history"), "a") as f:
+            with open(os.path.join(folder, "history"), "a", encoding="utf-8", errors="replace") as f:
                 f.write(tsv(episode["start"], int(now), episode["peak"], episode["prog"], episode["first"],
                             episode["lineid"], episode["peak_total"], limit, filled))
             try:
@@ -432,7 +432,7 @@ def poll(folder, system, now):
 
 def take_lock(folder, wait):
     os.makedirs(folder, exist_ok=True)
-    handle = open(os.path.join(folder, "lock"), "a")
+    handle = open(os.path.join(folder, "lock"), "a", encoding="utf-8", errors="replace")
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
     except BlockingIOError:
@@ -538,6 +538,8 @@ def cmd_top(folder, n):
 
 
 def main(argv):
+    sys.stdout.reconfigure(errors="replace")
+    sys.stderr.reconfigure(errors="replace")
     folder = state_dir()
     command = argv[1] if len(argv) > 1 else ""
     if command == "run":
