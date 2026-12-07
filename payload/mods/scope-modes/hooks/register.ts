@@ -2206,8 +2206,9 @@ const morningIo = ($: EngineInterface): MorningIo => ({
 
 // Phase 9 (#837), every session since #1285: a session's own morning, from the night's notes: its
 // summary if it worked, what it held, the questions it noted and the merges the night held in it,
-// each a picker, and its own repository's proposed issues once claimed (#1286), with the lessons and
-// what names no repository in the session that ended sleep. A read that
+// each a row of the one morning picker (#4561) unless a fact settled it since, which is only said
+// and never asked, and its own repository's proposed issues once claimed (#1286), with the lessons
+// and what names no repository in the session that ended sleep. A read that
 // fails is said in the prompt, never read as a night with nothing proposed (L215). `anything` is
 // whether there is anything to put to Dan at all, so a session with nothing of its own starts no turn.
 const morningOf = async ($: EngineInterface, night: Night, self: string, held: readonly HeldItem[]): Promise<{ prompt: string; anything: boolean }> => {

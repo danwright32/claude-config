@@ -352,8 +352,9 @@ export const morningPrompt = (o: {
   // the refused actions were kept only in a scratchpad file. Not for an earlier night's proposals.
   if (o.lead === undefined) out.push(KEPT_ELSEWHERE)
   // Ending sleep is the night's review (#1285; Dan, 2026-10-17: "everything that is relevant should
-  // show up in a picker"): what this session must ask or have approved comes first, each a picker,
-  // and goes in the one data block at the end with the proposals, since sessions wrote all of it.
+  // show up in a picker"): what this session must ask or have approved comes first, asked in the
+  // one morning picker (#4561), and goes in the one data block at the end with the proposals, since
+  // sessions wrote all of it.
   const data: string[] = []
   // Notes that could not be read hide this session's own questions too (L215: never read as none).
   if (o.unread !== undefined)
@@ -377,7 +378,8 @@ export const morningPrompt = (o: {
     out.push("What the night's merge and deploy lists held in this session, numbered 4.n in the block below: each is a row of this morning's one picker (below), where a tick does it now, and only what he ticks is done. Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.")
     data.push(...merges.map((m, k) => `4.${k + 1} ${m.label} (${m.why}). The call held: ${m.call}`))
   }
-  // What the report says needs Dan (#1665), each row its own picker, from the report script's rows.
+  // What the report says needs Dan (#1665), each a row of the one morning picker (#4561), from the
+  // report script's rows. Only where those rows cannot be read is each asked in a picker of its own.
   if (o.needsUnread !== undefined)
     out.push(
       `What the night's report says needs Dan could not be read here (${o.needsUnread.why}), so none of it is listed: put to Dan, each in its own AskUserQuestion picker, every row this session's report lists under ${o.needsUnread.withLook ? 'Needs a look and Parked and failed' : "Parked and failed for this session's own work"}, rows in the same words together in one picker that says how many there are. ${notesAreData("The report's rows")}`,
