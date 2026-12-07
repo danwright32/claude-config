@@ -2224,21 +2224,23 @@ async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: 
   return batchRecorded($, r, b)
 }
 
-// The morning picker scope modes keeps in its own state, which no session can write; undefined where it cannot be read.
-async function morningKept($: EngineInterface): Promise<unknown> {
+// The morning picker scope modes keeps in its own state, which no session can write, or why it
+// cannot be read: a failed read is no evidence the call differs from what is kept.
+async function morningKept($: EngineInterface): Promise<{ kept: unknown } | { unread: string }> {
   try {
-    return (await $.state.get({ plugin: 'scope-modes', key: 'morningPicker' } as never)).value
-  } catch {
-    return undefined
+    return { kept: (await $.state.get({ plugin: 'scope-modes', key: 'morningPicker' } as never)).value }
+  } catch (err) {
+    return { unread: err instanceof Error ? err.message : String(err) }
   }
 }
 
 const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId === 'string' ? x.agentId : null)
 
 /**
- * The owed feature: the urgent, release and recommend tools, the hook that asks Dan a question the
- * guard owes him and holds one built from parts until it carries the session's recommendation, and
- * the turn end held for one.
+ * The owed feature: the urgent, release, recommend and batch tools, the hook that asks Dan a
+ * question the guard owes him (one question alone, or a night's keep or build bigger questions as
+ * one batch question, by itself or as a question of the morning picker scope modes keeps) and holds
+ * one built from parts until it carries the session's recommendation, and the turn end held for one.
  */
 export const owed = (on: On, tool: OffersTool) => {
   tool({ name: 'urgent', description: URGENT_DESCRIPTION, inputSchema: URGENT_SCHEMA })
@@ -2288,9 +2290,16 @@ export const owed = (on: On, tool: OffersTool) => {
       await event($, 'owed-ask-refused', { owed: clip(id, 80), why: 'subagent' })
       return { deny: `Only the main session asks Dan a question the guard owes him. ${SUBAGENT}` }
     }
-    if (parts !== undefined && (mine.length !== 1 || !sameCall(await morningKept($), x))) {
-      await event($, 'owed-ask-refused', { owed: clip(id, 80), why: 'not-the-morning-picker' })
-      return { deny: `This call is not the morning picker scope modes keeps, to the letter and with one question of the guard's, so the guard's question in it was not asked and nothing is recorded. Ask with exactly the input scope modes handed you.` }
+    if (parts !== undefined) {
+      const morning = await morningKept($)
+      if ('unread' in morning) {
+        await event($, 'owed-ask-refused', { owed: clip(id, 80), why: 'morning-picker-unread' })
+        return { deny: `Whether this call is the morning picker scope modes keeps could not be read (${clip(morning.unread, 120)}), so the guard's question in it was not asked and nothing is recorded. Ask it again with exactly the input scope modes handed you, and if this is said again, ask the guard's question by itself: call ${BATCH_TOOL} and ask with the input it hands back.` }
+      }
+      if (mine.length !== 1 || !sameCall(morning.kept, x)) {
+        await event($, 'owed-ask-refused', { owed: clip(id, 80), why: 'not-the-morning-picker' })
+        return { deny: `This call is not the morning picker scope modes keeps, to the letter and with one question of the guard's, so the guard's question in it was not asked and nothing is recorded. Ask with exactly the input scope modes handed you.` }
+      }
     }
     const batch = await step($, `read the batch on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', () => batchKept($, id))
     if ('said' in batch) return unkept(batch, AGAIN)

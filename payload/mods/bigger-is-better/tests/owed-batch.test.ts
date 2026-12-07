@@ -219,3 +219,21 @@ test('without scope modes loaded a morning picker is never honored for the guard
   const r = await ask($, { questions: [q, q], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', `${OWED_SOURCE}:b1`] } })
   expect(r.deny).toContain('is not the morning picker scope modes keeps')
 })
+
+test('a morning picker scope modes keeps that cannot be read is said as unread, never as a call that differs from it, and is asked once the read answers', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const beside = besideIn(await batch($, { bigger: [], why: WHY }))
+  const merges: Question = { question: 'Tick the pull requests to merge.', header: 'Merge', multiSelect: true, options: [{ label: '3.1 Merge #41', description: 'Changes the Slack drafts gate.' }, { label: 'None: hold each one', description: 'Nothing is merged.' }] }
+  const morning: Call = { questions: [merges, beside.question], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', beside.source] } }
+  await $.command.run({ command: 'keep-morning', args: JSON.stringify({ id: 'm1', ...morning }) } as never)
+  w.ctl.answers = { [merges.question]: 'None: hold each one', [beside.question.question]: 'Making report 2 faster' }
+  w.ctl.stateUnread = ['morningPicker']
+  const r = await ask($, morning)
+  expect(r.deny).toContain('Whether this call is the morning picker scope modes keeps could not be read (')
+  expect(r.deny).toContain("so the guard's question in it was not asked and nothing is recorded.")
+  expect(r.deny).not.toContain('is not the morning picker')
+  expect(w.asked).toEqual([])
+  w.ctl.stateUnread = []
+  expect((await ask($, morning)).deny).toBeUndefined()
+  expect(kept(w, 't2').answer).toMatchObject({ chose: 'bigger' })
+})

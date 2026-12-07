@@ -77,6 +77,13 @@ test('a stated answer that recommends bigger versions lists those rows first and
   expect(askFault({ questions: [b.question] })).toBeUndefined()
 })
 
+test('a stated answer that recommends every bigger version names no rows kept as built, since none is', () => {
+  const b = batch(4, ['t1', 't2', 't3', 't4'])
+  expect(b.question.question.split('\n').at(-1)).toBe('Recommended: build the bigger version of 1, 2, 3 and 4. Each was a small fix.')
+  expect(b.question.options[0]).toEqual({ label: 'Build the bigger version of 1, 2, 3 and 4 (Recommended)', description: 'Each is a new job, offered to you first.' })
+  expect(askFault({ questions: [b.question] })).toBeUndefined()
+})
+
 test('what Dan chose himself is read back to him as the rows it builds bigger, and only his choice to record it chooses anything', () => {
   const b = batch(16, [], ['t3', 't9'])
   expect(b.form).toBe('readback')

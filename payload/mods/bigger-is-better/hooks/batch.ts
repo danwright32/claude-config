@@ -101,7 +101,8 @@ export const batchQuestion = (rows: readonly BatchRow[], recommended: readonly s
   const offered = recommended.length > 0 && recommended.length <= listed.length
   const numbers = recommended.map((_, i) => i + 1)
   const build = `Build the bigger version of ${listOf(numbers)}`
-  const says = offered ? `${build.replace('Build', 'build')}, and keep the other ${n - recommended.length} as built` : recommended.length ? `choose ${recommended.length} yourself` : `keep all ${n} as built`
+  const others = n - recommended.length
+  const says = offered ? `${build.replace('Build', 'build')}${others ? `, and keep the other ${others} as built` : ''}` : recommended.length ? `choose ${recommended.length} yourself` : `keep all ${n} as built`
   const page = { label: `${ON_PAGE}${recommended.length && !offered ? RECOMMENDED : ''}`, description: 'Nothing is recorded yet: you tick or name them, then confirm that here.' }
   const keep = { label: `${keepAll(n)}${recommended.length ? '' : RECOMMENDED}`, description: 'No bigger version is built.' }
   return {
@@ -116,7 +117,7 @@ export const batchQuestion = (rows: readonly BatchRow[], recommended: readonly s
       ].join('\n'),
       header: HEADER,
       multiSelect: false,
-      options: offered ? [{ label: `${build}${RECOMMENDED}`, description: 'Each is a new job, offered to you first. The rest are kept as built.' }, keep, page] : recommended.length ? [page, keep] : [keep, page],
+      options: offered ? [{ label: `${build}${RECOMMENDED}`, description: `Each is a new job, offered to you first.${others ? ' The rest are kept as built.' : ''}` }, keep, page] : recommended.length ? [page, keep] : [keep, page],
     },
   }
 }
