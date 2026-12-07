@@ -423,16 +423,16 @@ const releasedCalled = (o: Owed, built: Built): string => `what was ${built === 
  * happened, where that is known; without it the day is the one the guard marked the question due.
  */
 export const urgentParts = (o: Owed, mergedAt?: string): Parts => {
-  const on = (at: string): string => dayOf(Date.parse(at))
+  const dayAt = (at: string): string => dayOf(Date.parse(at))
   const pr = o.due?.pr !== undefined ? `, as pull request #${o.due.pr}` : ''
   const [day, seen, since] =
     o.due === undefined
-      ? [on(o.at), `The patch was declared on ${on(o.at)}, and the guard has not seen it merge.`, 'before the guard has seen it merge']
+      ? [dayAt(o.at), `The patch was declared on ${dayAt(o.at)}, and the guard has not seen it merge.`, 'before the guard has seen it merge']
       : o.due.by === 'live'
-        ? [on(o.due.at), `The patch was live on ${on(o.due.at)}${pr}, by its is it live card.`, 'now that it is live']
+        ? [dayAt(o.due.at), `The patch was live on ${dayAt(o.due.at)}${pr}, by its is it live card.`, 'now that it is live']
         : mergedAt !== undefined
-          ? [on(mergedAt), `The patch merged on ${on(mergedAt)}${pr}.`, 'now that it is merged']
-          : [on(o.due.at), `The guard saw the patch merged on ${on(o.due.at)}${pr}.`, 'now that it is merged']
+          ? [dayAt(mergedAt), `The patch merged on ${dayAt(mergedAt)}${pr}.`, 'now that it is merged']
+          : [dayAt(o.due.at), `The guard saw the patch merged on ${dayAt(o.due.at)}${pr}.`, 'now that it is merged']
   return {
     header: 'Deeper fix',
     about: { kind: 'happened', what: `The urgent patch for ${o.shown}`, day },
