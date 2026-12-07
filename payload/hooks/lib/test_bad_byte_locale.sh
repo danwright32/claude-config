@@ -4,8 +4,8 @@
 # fault, and the scans keeping hook code off that read leave test code alone. Not test-, which
 # run-all-tests would run as a suite.
 #
-# python3's text mode, the Mac's awk, grep and sed, and bash's =~ each trip on such a byte only under
-# a UTF-8 locale. The Mac has en_US.UTF-8. Linux often has only C.UTF-8, and a locale a machine does
+# python3's text mode, the Mac's awk, grep, sed and paste, and bash's =~ each trip on such a byte only
+# under a UTF-8 locale; Linux's paste reads past it under every locale. The Mac has en_US.UTF-8. Linux often has only C.UTF-8, and a locale a machine does
 # not have falls back to C, where none of them trips, so a case pinned to en_US.UTF-8 passed there
 # whether or not its fix was in. So a suite asks for a UTF-8 locale this machine HAS, and before it
 # trusts a pass, measures that the fault shows under it, saying UNMEASURED where it does not (L411).

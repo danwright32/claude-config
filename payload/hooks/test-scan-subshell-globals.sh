@@ -765,8 +765,8 @@ lrun
 check "#3943 the same function with local -x passes" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
 says "#3943 and the count is said when it is zero" "$OUT" "0 locale(s) set in a function with local and no -x"
 
-# The shape every payload_match in the hooks holds: bash's own =~ reads a locale set in its shell,
-# exported or not, so a function running no program is right as it is.
+# A function that sets the locale with local and runs only bash's own =~, case and printf, which
+# read the shell's copy whether or not it is exported, is not a finding.
 cat > "$LOC/a.sh" <<'EOF'
 payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
 judged_call() {
@@ -796,8 +796,8 @@ says "#3943 the one setting LC_CTYPE with declare is named" "$OUT" "by_ctype set
 
 # Nothing a program reads is left without the locale in these: each program gets it by a prefix or
 # env, the locale is exported after, a flag with x exports it, the program runs before it, or the
-# name of a program is only text. The last function is the shape of suite_reference_read in
-# tests/test-claude-sync.sh, which sets the locale for the time keyword's decimal point.
+# name of a program is only text. The last sets the locale only for the time keyword, a shell
+# keyword, and runs no program in the list.
 cat > "$LOC/a.sh" <<'EOF'
 by_prefix(){
   local LC_ALL=C
@@ -834,6 +834,27 @@ timed(){
 EOF
 lrun
 check "#3943 a program that gets the locale another way, or never runs after it, is not a finding" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
+
+# command -v and -V only look a program up, so they run nothing that reads text.
+cat > "$LOC/a.sh" <<'EOF'
+looks_up(){
+  local LC_ALL=C
+  command -v grep >/dev/null || return 1
+  command -V paste >/dev/null
+  [[ $1 =~ x ]]
+}
+EOF
+lrun
+check "#3943 command -v or -V naming a program is not running it" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
+cat > "$LOC/a.sh" <<'EOF'
+runs_it(){
+  local LC_ALL=C
+  command -p grep x "$1"
+}
+EOF
+lrun
+check "#3943 control: command running a program is still judged" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
+says "#3943 and names it" "$OUT" "runs_it sets LC_ALL with local and no -x, then runs grep"
 
 echo "scan subshell globals: and the real tree it ships to guard"
 

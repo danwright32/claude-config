@@ -255,7 +255,7 @@ def functions_in(lines):
 def locale_program(words):
     """The program in LOCALE_PROGRAMS one simple command's words run without giving it a locale of
     its own, or "". A prefix assignment or env setting a locale name gives it one, and so does env
-    -i, which clears the locale.
+    -i, which clears the locale. command -v or -V only looks the program up and runs nothing.
     """
     i, given = 0, False
     while i < len(words) and ASSIGN_WORD.match(words[i]):
@@ -266,6 +266,8 @@ def locale_program(words):
         i += 1
         while i < len(words) and (words[i].startswith("-") or (wrapper == "env" and ASSIGN_WORD.match(words[i]))):
             w = words[i]
+            if wrapper == "command" and not w.startswith("--") and ("v" in w[1:] or "V" in w[1:]):
+                return ""
             if wrapper == "env" and ASSIGN_WORD.match(w):
                 given = given or bool(LOCALE_NAME.match(ASSIGN_WORD.match(w).group(1)))
             elif wrapper == "env" and (w == "-" or (not w.startswith("--") and "i" in w[1:]) or w == "--ignore-environment"):
@@ -283,9 +285,12 @@ def locale_leak(cmds, parts):
     """-> (locale name, program) for the first program in LOCALE_PROGRAMS a function body runs while
     a locale it set with local, declare or typeset and no -x is in force, or None (claude-config#3943).
 
-    A declaration counts only where it runs in the function's own shell, outside any pipeline, as in
-    function_globals. A program counts wherever it runs, a pipeline or a substitution included, since
-    neither gets a copy that was never exported. export, or unset, of the name ends it being in force.
+    A declaration counts when it is not inside a substitution or a ( ) group, is not itself a member
+    of a pipeline and is not sent to the background. Unlike function_globals, this keeps no frame for
+    a compound command, so a declaration inside a brace group, loop or if that is itself piped or
+    backgrounded is still counted; that can add a finding, never hide one. A program counts wherever
+    it runs, a pipeline or a substitution included, since neither gets a copy that was never
+    exported. export, or unset, of the name ends it being in force.
     """
     unexported = []
     piped = False
