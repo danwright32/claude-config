@@ -958,6 +958,24 @@ The scan itself does not change. A sync asks for its refusal to be handed back i
 run, so the receiving half still runs, but that run commits nothing, pushes nothing (earlier runs'
 commits included), says it SENT NOTHING and exits non zero.
 
+### Ranking suites by a finer figure than whole seconds
+
+Considered for #4116 and rejected. The test runner times each suite with bash's `SECONDS`, whole
+seconds read off the clock at each end, so a suite of 1.0 to 1.9 seconds reads 1 or 2, and since
+every run rewrites the record the next run sorts by, it traded places with the quick suites on about
+one run in two (19 of 39 pairs of runs back to back on 2026-12-03). Timing in milliseconds would not
+stop that: two suites a few tenths of a second apart would trade places by ordinary noise instead, so
+a finer figure moves the boundary where the order flickers rather than removing it, and the Mac's
+bash 3.2 has no fine clock without a process per suite.
+
+What is done instead is a hold in `rank_figure`: a reading within one second of the recorded figure,
+the clock's own error, leaves the figure alone, and at a larger share the floor is the reading less
+one second, so a figure moves only on a reading two seconds or more away. The same run of 39 pairs
+then changed order once, from the empty store to the first record. The cost is that a change of up to
+just under two seconds can stand unrecorded, which no single reading could tell from no change; the
+figure decides only the launch order and the deal into CI parts, and every printed time and the cost
+ceiling read the run's own wall clock.
+
 ## Measured numbers
 
 Every threshold here is a multiple of something real, measured on the date given. None is a round
@@ -1304,6 +1322,25 @@ else. Only a variable on the allowlist may be `null`; any other is refused by na
 one jq definition, so `status` lists the file as unapplied while a Mac still holds the variable. The
 shipped file carries `"CLAUDE_CODE_SUBAGENT_MODEL": null`; once both Macs have pulled it, the entry
 could be dropped, but keeping it costs nothing and covers a Mac restored from an old backup.
+
+The main conversation's prompt cache length is shared as `promptCacheTtl: "1h"` (#4409, phase 2 of
+the milestone to lower usage per request). Claude Code keeps the main conversation, headless `-p`
+runs included, on the 1 hour cache only inside the plan's included usage and drops to 5 minutes on
+usage credits, and in the week of 2026-11-30 43,807 interactive requests asked for 5 minutes against
+11,561 for 1 hour, so a session paused for more than 5 minutes wrote its whole conversation again.
+The value is `1h`, `5m` or `null`; `null` deletes the top level key, the second stated removal
+beside `null` under `env`, since leaving the key out would leave each Mac's value in place. Anything
+else refuses the file. `subagentPromptCacheTtl` is refused by name rather than as one more unknown
+key, because putting subagents on the 1 hour cache would make each agent pay twice the input price
+to write context it rarely reads back after five minutes. Claude Code ranks a variable on the launch
+above the setting, measured on 2.1.336 before merge: a headless run with the setting at `1h` in its
+own `--settings` and `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` on the launch, as the lessons review runner
+launches, asked and wrote 5 minutes, and with the setting alone at `5m` or `1h` each run asked and
+wrote what the setting said. So a headless launch that sets `5m`, as
+`hooks/lib/headless-claude-config.py` makes each launch here decide, stays on 5 minutes; one that
+turns caching off writes nothing, and one excused by a `# prompt-cache-ok` comment now takes the
+1 hour setting. Claude Code older than 2.1.242
+ignores the key.
 
 Both are written in one pass, decided on the value rather than the bytes, because `settings.json` is
 a WatchPath and a rewrite for formatting alone would trigger the next sync.
@@ -1670,7 +1707,7 @@ this config writes. claude-sync is the only writer of that file in the repositor
 it writes (the hooks block, `env` for the mods, `statusLine`, and every key `SHARED_SETTINGS_ALLOWED`
 admits) are listed in `LIVE_SETTINGS_CONFIG_KEYS` and stay counted whoever changed them;
 `test-live-settings-edit.sh` fails when claude-sync writes a setting the list does not name. That
-list holds `permissions` since #3563, because the sync adds three deny rules under it, so a change
+list holds `permissions` since #3563, because the sync adds the shared deny rules under it, so a change
 under `permissions` during a run (a permission granted for good, or a rule added by hand) is counted
 too, as a person's /effort pick on a shared model already was. The name
 of a setting alone would excuse a suite that writes that name, so it is never the only test. What the
@@ -1922,6 +1959,54 @@ output can land in a log, and otherwise execs the real gh, its exit code and its
 unchanged (a body piped in is copied to a temporary file, judged, and handed on). Any exception
 refuses. Both modes take the guard off PATH at import, or the gate's own gh reads would start the
 gate again.
+
+The merge gates asked from the guard (#4485). A merge a program runs (make, a Python subprocess, a
+package script, a Monitor's shell) was handed to no merge gate, for the reason above: the gates are
+hooks on the Bash command. Reading each kind of file for a merge does not end (#4360 lists the
+programs), so the question is asked where the gh call passes. The guard writes the call as the
+command a session would have typed and hands it to each merge gate as a hook payload, the way
+`merge-when-ready.sh` already asks them, so every rule keeps its one implementation and the guard
+decides nothing itself. The choices inside that follow. The gates read the lessons review's read
+key and git's folders from a command's words, and a program's gh has those only in its
+environment, so the guard writes each one the environment holds in front of gh. An override word
+(`ALLOW_*`, `SKIP_*`) is the exception: the guard writes none and takes each out of the environment
+a gate runs in, so a program that exports one gets a merge judged without it. The first build
+carried them, so that a typed `ALLOW_RED_MERGE=1 gh pr merge` would not pass its hooks and then be
+refused by the guard; that was given up on purpose, because the guard cannot tell a word a session
+typed from one a program exported, and carrying both let any program override every gate. The cost
+is that a typed override no longer clears a merge that goes through the gh on PATH, and nothing
+built here gives it back: that would take a record a hook leaves for the guard when it reads an
+override on a typed command, which is a decision of its own. The gates run a second time for a
+typed
+merge and for the helper's own, because nothing a hook could leave behind to say "already judged"
+is worth more than a file any program can write. And the reader, which costs about half a second
+under load, is loaded only for a call both filters send on: the first filter every gate asks, then
+whether `merge` or `api` is an argument of its own, since gh takes a command's name only as a whole
+argument. A gate that ran out of its own time decided nothing, so the guard asks it again (4 asks
+in all, 30 seconds apart, both settings), as the helper does (#2558): asked once, under a heavy
+load the helper's merge would be refused by the guard on a gate the helper had just been allowed
+by. The helper keeps its own loop and its own named gates. Each gate has its own place in the
+helper's run and its own stop sentence, and the helper may not source what loads the reader
+(#3772), so the two share the gate files and the listing its suite holds it to, and not the asking
+code. What no guard on PATH can see (gh by its full path, curl to the merge
+API inside a program, a session elsewhere) is GitHub's to refuse, through a ruleset on main
+requiring the `suite` check (`tools/main-requires-ci.sh`). That rule also refuses a commit pushed
+straight to main, which is how `claude-sync` publishes (46 of the 348 commits on main in the two
+weeks to 2026-12-05), so who is on its bypass list decides what it stops, and applying it is
+Dan's decision.
+
+A merge the call's words do not name (#4360). The issue's own routes (a Makefile, a Python file, a
+package script) were closed by the guard, wherever gh is found by name. What was left through gh
+was a document `gh api graphql` reads from a file or standard input, and a gh alias. Reading each
+is the same choice as before: the question is asked where the call passes, and the gates keep
+their one implementation. Three choices inside it. A document read from a file that merges a pull
+request is refused, never judged on the pull request's state, because what a gate read from a
+file is not held to what gh sends when the command runs, and a merge can always be written into
+the command. A command that names a merge and sends a document from a file is still refused
+unread, as before: reading it could only let through what is refused today, which is a loosening
+and Dan's to decide. And the aliases are read by the reader the work names judge already had
+(`expand_alias`), asked through a second mode of the same file, so there is one reader of `gh
+alias list` and the guard's own list of gh's commands only saves starting it.
 
 A session that started before the guard was installed has no guard in front, and the command hook
 cannot see its scripts' writes. Two ways were weighed: refuse every script that might make one, or
@@ -3274,8 +3359,27 @@ tool, would have lost the lessons entirely. The conclusion drawn that day, that 
 therefore keep every lesson, was REVERSED the next day (below); the headless runs hooks start still
 switch the global config off or say why they keep it, enforced by `hooks/test-headless-claude-config.sh` (#538).
 The same scan makes each headless launch choose its prompt cache lifetime (`DISABLE_PROMPT_CACHING=1`,
-`CLAUDE_CODE_PROMPT_CACHE_TTL=<lifetime>`, or a `# prompt-cache-ok: <reason>` comment), because on a
-subscription the default writes to the one hour cache at twice the input price (#1573, #1601).
+`CLAUDE_CODE_PROMPT_CACHE_TTL=<lifetime>`, or a `# prompt-cache-ok: <reason>` comment), because the
+default writes to the one hour cache at twice the input price inside included usage, and always once
+the shared `promptCacheTtl` is `1h`, which only a choice on the launch outranks (#1573, #1601, #4409).
+And it holds each launch to its tools (#4114): `--tools` on the launch, naming no tool or only Read,
+Grep and Glob, because a headless run that names none has a shell, and the lessons review, which
+also inherited the session's permission mode, ran a project's own script while reviewing it. Two
+other ways were looked at and not taken. Leaving the shell and relying on the permission mode: the
+push judge runs in the default mode, where its one attempt to run a script was refused for want of
+approval, but that rests on Claude Code judging every command a reviewer writes, so the shell stays
+one misjudged command away. A fixed list of shell commands the
+reviewer may run: rules of that kind match a command's opening words, whether `git -c`, `find -exec`
+or a `sed` script that writes get past them was not measured, and it did not need to be, because
+nothing the reviewers used a shell for needed one (README "The lessons review" has the counts). So the reviewer gets three tools that cannot run
+anything, the runner checks the tool list Claude Code reports back on every review, and this
+decision, unlike the other two, has no comment that excuses a launch. It holds each launch to its
+settings in the same way (#4114, Dan's pick of the bigger version on 2026-12-04, "Every headless
+launch here loads no project settings"): `--setting-sources` naming no source beyond `user`, since
+a headless run that names none loads the settings of the folder it starts in, and a project's
+`apiKeyHelper` was measured running in a launch shaped like the review's (2.1.336, 2026-12-04).
+`--restricted` would also drop the project's settings, but it drops the user's too, which the
+model check in claude-sync reads, so the narrower option was taken.
 
 **Every lesson in every session was reversed on 2026-09-24, in favour of a core and a checkpoint**
 (milestone 17, plan record on #560, recorded here by #565). Dan's decisions: "Small core,
@@ -3765,6 +3869,42 @@ clock the suite moves and the load set through the shared reader's seams: the fi
 owed and not notified, a busy Mac deferring, the watcher leaving it, a held claim respected and a
 dead one taken over, a second stopped run notifying once and then never running again, a rerun
 passing and one failing, and a record past the bound given up on.
+
+## The receive's suite keeps what each suite said, and its deadline starts at the slot (#4432)
+
+On the personal MacBook the receive's suite was stopped at its 1800 second limit on every run from
+2026-11-09 to 2026-12-04, with one pass near 2026-11-21, and the record it left held 50 lines of the
+runner's own source. Measured from 123 saved full runs on that Mac: the 288 installed suites sum to
+4,037 to 9,234 seconds a run, and wall is about that sum over its four lanes (the 2026-11-22 run
+predicted 2,262 seconds and took 2,317), so the suite outruns 1800 seconds on its own, and the wait
+for the full suite slot, up to 900 seconds, was counted inside the same 1800. The choices:
+
+- **The runner keeps each suite's result as the suite ends, in a folder the pull names**
+  (`HOOK_TESTS_RESULTS`, `.hook-tests-suites/` in the clone). Considered: claude-sync parsing the
+  runner's progress lines, and the runner writing a summary on TERM. The progress lines give a
+  cumulative time and an exit status, never a suite's own seconds or output, and a TERM handler
+  does not run for a lane killed outright. The suite's own wrapper already writes its output,
+  seconds and exit status into the work folder, so it copies them out the same way, exit status
+  last, which is what marks a result finished. The folder is emptied only once the slot is held,
+  so a run queued behind another never empties the results of the run ahead, and the variable is
+  taken out of the environment at once, so a suite starting a runner over a fixture cannot write
+  there.
+- **`.hook-tests` lists every suite from those results, before any of the runner's output.** The
+  per suite lines come from files, so nothing the runner prints can push one out. A stopped run's
+  tail keeps only the runner's own lines: bash quotes a killed lane's whole source in its notice,
+  and that was the source in the record.
+- **The deadline starts when the runner holds the slot, which it says by writing a file the pull
+  names** (`HOOK_TESTS_BEGUN_FILE`). Considered: reading the runner's "took this Mac's full suite
+  slot" line, and a longer deadline. The line is printed only after a wait and is a sentence, a
+  file is a fact; a longer deadline still spends the wait out of the suite's time. The slot wait
+  keeps its own bound (half the deadline, the runner refuses there), and until the file appears
+  the deadline counts from the start, so a runner that never writes it is bounded as before. The
+  cost: one pull may hold the slot for the wait and the whole deadline. It holds no lock: the
+  verdict runs after `report_when_lock_released`.
+
+The lever not pulled here (L308): running fewer suites, or more lanes. Either would let a receive
+finish inside its deadline without verifying everything or by competing
+harder with whatever else is running; phase 2 of #4432 makes a stopped receive resume instead.
 
 ## The watcher receives on a timer, and unverified config reaches the session (#3396)
 
@@ -4412,6 +4552,57 @@ for the review by picker, 2026-11-25: "Yes, attack it first"). The choices are t
 `hooks/test-announce-answer-note.sh`, the #3666, #3669 and #3846 sections of `hooks/test-changelog-tag.sh`
 and `skills/milestone/test-create-milestone.sh` hold it.
 
+## Credit to Claude on a commit is refused in CI, the one place every pull request passes (#4173)
+
+Measured on 2026-12-02 for the issue: the `attribution` setting in a Mac's `settings.json` is the
+only thing that keeps credit to Claude off commits and pull requests, no hook checks it, and a
+cloud thread loads nothing from a Mac. Four pull requests from cloud sessions had already merged
+in two work repositories with a co-author line naming Claude on main. The README says what the
+check does. These are the choices behind it. None of them is Dan's: the two open questions on the
+issue were answered by the orchestrating session on the night of 2026-12-02 while he slept, and
+the rest by the builder, and all of them are his to change.
+
+- **A check in CI as well as a written rule.** A written rule holds only where a session reads it,
+  and a hook only where it is installed. CI is the one place a pull request passes through
+  whatever made its commits.
+- **A step of the `deal` job, not a job of its own.** A new job is a runner slot and a billed
+  minute on every run (L310), and the `deal` job already runs in full on every pull request run.
+  The parts and the fan in could not hold it: they skip their work when the tree already passed
+  (#2690), and two pull requests with one tree can carry different commits. It is the job's last
+  step, so the history it fetches is in no other step's way.
+- **The commits are read with git, from the merge commit's own two parents.** GitHub's merge of
+  the pull request has the base as its first parent and the head as its second, so what lies
+  between them is exactly what the pull request adds, whatever the event's payload says the base
+  was. The checkout is one commit deep, so the step fetches the two parents' commits without
+  files. Measured on 2026-12-03 against GitHub from a one commit deep folder: the fetch brought
+  4.2 MB, the base's history counted the same 3,621 commits as a full clone, and the range held
+  the 9 commits GitHub lists for pull request #3699. The pull request API was not used: it lists
+  at most 250 commits of a pull request.
+- **The author and the committer are read as well as the message.** A squash writes the author of
+  each commit onto main as a co-author, so a commit made under Claude's name puts the line on main
+  with no such line in any message.
+- **What "names Claude" means.** The maker's name anywhere, or Claude's name anywhere except at
+  the start of this repository's own name. The sync commits as `claude-config-sync`, which begins
+  with the same letters: 1,620 of the 3,621 commits on main carry it as their author and one
+  carries it in a co-author line GitHub wrote. Run over the 3,620 commits on main on 2026-12-03, the check named
+  none. That exclusion is part of the definition and is the builder's, so it is the first thing to
+  look at if a credit ever gets through.
+- **Prose passes.** A co-author line counts only as a line of its own, and the harness's sentence
+  only at the start of a line, so a commit that describes this rule does not fail it.
+- **Fixing it means new commits.** The credit is in a commit, so the commit has to leave the pull
+  request, and a session here never rewrites a pushed commit. The failure says to start a new
+  branch and a new pull request.
+
+What it leaves out, each on purpose and each open: a pull request's description, which nothing
+here reads (the run's own copy of it is the one made when the run was triggered, so an edit that
+took the credit out could not turn a rerun green); a push straight to main, which the sync makes from a Mac where the setting applies; a merge made without
+waiting for checks, since main has no ruleset and no protection (read on 2026-12-03), so the red
+check stops `merge-when-ready.sh` and a person who looks, and not a cloud thread that merges its
+own pull request; and every other repository. Whether a cloud thread honors an `attribution`
+setting committed in a repository's own `.claude/settings.json` is not measured.
+
+`tools/test-ci-commit-credit.sh` and the #4173 section of `tests/test-ci-workflow.sh` hold it.
+
 ## Things known to be wrong and left that way
 
 Markers are keyed on hostname, which is a mutable string. Renaming or reinstalling a Mac abandons
@@ -4421,3 +4612,44 @@ the old marker forward, so renaming a Mac still loses its history, it just stops
 A run killed by the deadline cannot release its lock, and nothing tries to on its behalf. The next
 run finds a process that is gone and takes over saying so, which is the same path a crash needs and
 is therefore the path worth having work.
+
+## A receive runs the suites what landed touches, and every suite runs each night (#4432)
+
+Phase 1 of #4432 made a stopped receive say what each suite said. It still could not finish: on the
+personal MacBook the 288 installed suites sum to 4,037 to 9,234 seconds a run over four lanes, and a
+whole run took 2,317 seconds of wall clock on 2026-11-22 against an 1800 second limit. Dan
+picked the bigger of two versions offered on #4432: run only the suites the pull's changed files
+touch at receive time, plus a full run each night with a missed run alert. The choices:
+
+- **The pick is the merge helper's rule, moved into `hooks/lib/touched-suites.sh` and read by both**
+  (L370). Considered: the send path's `send_suites_covering`, which greps suites for a hook's
+  basename. It sees only hooks, and two pickers would come to decide differently about one change.
+- **What landed is the apply's log, not a git diff.** It is what was written into `~/.claude`,
+  repairs of a drifted installed copy included, and it is there with no git at all. Its labeled
+  entries are left out but for the hooks section of settings.json, read as settings.hooks.json.
+- **Anything the rule cannot place runs every suite**, and so does a pick of more than half, which is
+  a full run and queues for the slot like one.
+- **A suite the last run did not pass runs again on every receive.** Considered: a run of some
+  suites replacing the record as it is. A subset pass would then hide a failure the nightly run
+  found, and clear an unfinished run's debt without running what it left. Carried from the record's
+  per suite lines, a stopped run is finished by the next receive. A last run that did not pass and
+  kept no such lines runs every suite.
+- **A run of some suites keeps its results beside its own output.** It does not take the full suite
+  slot, which is what keeps two runs out of `.hook-tests-suites/`.
+- **The nightly run is recheck with a three hour limit, at 3:30 in the morning**, following the
+  daily removal of leftovers for its record, its stuck records and its status line. Its record is
+  written by claude-sync, never the job, so a run that dies still leaves its outcome. Missed means no
+  verdict (passed or failed) for two days, since a run the slot kept from starting verified nothing.
+  It alerts by desktop notification and the session notice only when a run failed, could not finish
+  or was missed.
+
+`claude-sync recheck` runs every suite under the nightly run's limit (#4514). It ran under the
+receive's `1800` seconds, which on the personal MacBook a whole run does not fit, while the give up
+notice names it as the remedy, so the remedy failed the way the receive did. Considered: rerunning
+only the suites the last record says failed or did not finish. Rejected, because a recheck that
+passes replaces the record, and a pass of a few suites would read as the whole config verified.
+The give up notice still names recheck rather than the nightly run, even when the run that gave up
+was stopped at its limit: recheck now fits, it runs when asked rather than up to a day later, and
+it is the one command every other notice and `status` already name. Both read one setting,
+`SYNC_NIGHTLY_SUITE_TIMEOUT`, through `nightly_suite_limit`, so the two cannot come to differ.
+

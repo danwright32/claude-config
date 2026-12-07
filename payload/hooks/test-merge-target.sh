@@ -819,10 +819,8 @@ esac
 # hooks block, not by hand (L96), and must call mt_api_merge_untold before its first mt_pr_number.
 . "$HOOK_DIR/lib/settings-file.sh"
 SETTINGS_FILE="$(hook_settings_file "$HOOK_DIR/..")"
-merge_gates="$(jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]? | .command' "$SETTINGS_FILE" 2>/dev/null \
-  | sed 's#.*/##' | sort -u | while IFS= read -r h; do
-      [ -f "$HOOK_DIR/$h" ] && grep -Eq 'mt_runs_merge|mt_is_pr_merge' "$HOOK_DIR/$h" && printf '%s\n' "$h"
-    done)"
+. "$HOOK_DIR/lib/merge-gates.sh"
+merge_gates="$(mg_gate_files "$SETTINGS_FILE" "$HOOK_DIR")"
 case "$merge_gates" in *block-red-merge.sh*) pass ;; *) fail "#1181 control: the hooks block lists no block-red-merge.sh as a merge gate: [$merge_gates]" ;; esac
 while IFS= read -r h; do
   [ -n "$h" ] || continue
@@ -843,6 +841,14 @@ while IFS= read -r h; do
 done <<< "$behind_if"
 eq "$filtered" "" "#1181 no merge gate is registered behind an if filter narrower than its recogniser"
 rm -rf "$NO_GH"
+
+# With no python3 nothing reads a GraphQL document gh api takes from a file (#4360), so the call is
+# answered as a merge, as a gh api call naming a merge is, and a gate refuses it by naming the
+# missing reader. The folder is the session's, which is what asks for the file to be read.
+out="$(nopy mt_runs_merge "gh api graphql -F query=@look.graphql" "$nopy_root")"; rc=$?
+eq "$rc" "0" "#4360 with no python3 a document from a file is answered as a merge: $out"
+out="$(nopy mt_runs_merge "gh api graphql -f query='query { viewer { login } }'" "$nopy_root")"; rc=$?
+eq "$rc" "1" "#4360 control: with no python3 a document written in the command, naming no merge, is none: $out"
 
 rm -rf "$nopy_root"
 
@@ -1748,6 +1754,297 @@ eq "$(mt_pr_number "gh pr merge '>7'")" "" "#3322 control: a quoted >7 is no pul
 for w in "echo gh>/dev/null pr merge 7" "git commit -m 'gh>/dev/null pr merge 7'" "gh pr view>/dev/null 7 --json mergeable"; do
   if mt_runs_merge "$w"; then fail "#3252 control: a merge named in an argument, or a view, was read as a merge: $w"; else pass; fi
 done
+
+echo "merge-target: a GraphQL document gh reads from a file (#4360)"
+
+# gh api sends GraphQL a document it reads from a file (-F query=@file, --input file), so the
+# command itself names no merge. Asked with the session's folder, as every gate asks, the file is
+# read: one that merges a pull request is a merge no gate can judge, one that cannot be read is
+# refused by its name, and one that only reads passes as it did.
+DOCS="$(mktemp -d "${TMPDIR:-/tmp}/mt-docs.XXXXXX")"
+OTHER="$(mktemp -d "${TMPDIR:-/tmp}/mt-docs-other.XXXXXX")"
+mkdir -p "$DOCS/sub" "$DOCS/two"
+printf 'mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }\n' > "$DOCS/land.graphql"
+printf 'mutation { enablePullRequestAutoMerge(input: {pullRequestId: "PR_x"}) { clientMutationId } }\n' > "$DOCS/auto.graphql"
+printf 'mutation { enqueuePullRequest(input: {pullRequestId: "PR_x"}) { clientMutationId } }\n' > "$DOCS/queue.graphql"
+printf 'query { repository(owner: "acme", name: "widget") { pullRequest(number: 7) { mergeStateStatus mergeable } } }\n' > "$DOCS/look.graphql"
+cp "$DOCS/look.graphql" "$DOCS/q.graphql"
+cp "$DOCS/land.graphql" "$DOCS/sub/q.graphql"
+cp "$DOCS/look.graphql" "$DOCS/sub/look.graphql"
+cp "$DOCS/look.graphql" "$DOCS/two/look.graphql"
+cp "$DOCS/look.graphql" "$DOCS/status-of-merge.graphql"
+printf '%s\n' '{"query": "mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }", "variables": {}}' > "$DOCS/body.json"
+printf '%s\n' '{"query": "mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"}' > "$DOCS/escaped.json"
+printf '%s\n' '{"query": "query { viewer { login } }"}' > "$DOCS/look.json"
+printf 'not json, and it names mergePullRequest\n' > "$DOCS/broken.json"
+
+doc_merges() {  # $1 = command, $2 = a word the refusal must hold, $3 = what, $4 = session folder (DOCS when left out)
+  local dir="${4:-$DOCS}"
+  if mt_runs_merge "$1" "$dir" </dev/null && mt_is_pr_merge "$1" "$dir" </dev/null; then pass
+  else fail "#4360 $3: not read as a merge by both questions: $1"; fi
+  if mt_api_merge_untold "$1" </dev/null; then
+    case "$MT_API_WHY" in *"$2"*) pass ;; *) fail "#4360 $3: the refusal does not say [$2]: $MT_API_WHY" ;; esac
+  else fail "#4360 $3: no gate would refuse it: $1"; fi
+}
+doc_passes() {  # $1 = command, $2 = what, $3 = session folder (DOCS when left out)
+  local dir="${3:-$DOCS}"
+  if mt_runs_merge "$1" "$dir" </dev/null || mt_is_pr_merge "$1" "$dir" </dev/null; then fail "#4360 $2: read as a merge: $1"; else pass; fi
+  if mt_api_merge_untold "$1" </dev/null; then fail "#4360 $2: refused: $MT_API_WHY"; else pass; fi
+}
+
+doc_merges "gh api graphql -F query=@land.graphql -f id=PR_x" "land.graphql" "a merge mutation in the file -F reads"
+doc_merges "gh api graphql -F query=@land.graphql -f id=PR_x" "merges a pull request" "and the refusal says what the file does"
+doc_merges "gh api graphql --field query=@land.graphql" "land.graphql" "the same through --field"
+doc_merges "gh api graphql -Fquery=@land.graphql" "land.graphql" "the same with the value attached to -F"
+doc_merges "gh api graphql --field=query=@land.graphql" "land.graphql" "the same with the value attached to --field"
+doc_merges "gh api graphql -F query=@auto.graphql" "auto.graphql" "a file that turns auto merge on"
+doc_merges "gh api graphql -F query=@queue.graphql" "queue.graphql" "a file that adds to the merge queue"
+doc_merges "gh api graphql --input body.json" "body.json" "a request body that merges, from --input"
+doc_merges "gh api graphql --input=body.json" "body.json" "the same with the value attached"
+doc_merges "gh api --input body.json graphql" "body.json" "the same with the flag in front of the endpoint"
+doc_merges "gh api graphql --input escaped.json" "escaped.json" "a body whose JSON spells the mutation with an escape"
+doc_merges "gh api graphql --input broken.json" "broken.json" "a body that is not JSON and names the mutation"
+doc_merges "rtk gh api graphql -F query=@land.graphql" "land.graphql" "the same behind rtk"
+doc_merges "gh api graphql -F query=@$DOCS/land.graphql" "land.graphql" "a file named by its whole path, from another folder" "$OTHER"
+doc_merges "cd sub && gh api graphql -F query=@q.graphql" "q.graphql" "a file read in the folder a cd moved to"
+doc_merges "cd $DOCS/sub && gh api graphql -F query=@q.graphql" "q.graphql" "the same with the cd written whole, from another folder" "$OTHER"
+
+# A file nothing here can read is refused by its name, never passed as holding nothing.
+doc_merges "gh api graphql -F query=@gone.graphql" "gone.graphql" "a file that does not exist"
+doc_merges "gh api graphql -F query=@gone.graphql" "could not be read" "and the refusal says it could not be read"
+doc_merges "gh api graphql --input gone.json" "gone.json" "a request body that does not exist"
+doc_merges "gh api graphql -F query=@sub" "could not be read" "a folder named as the file"
+doc_merges "gh api graphql -F query=@land.graphql" "could not be read" "a file that is in another folder than the session's" "$OTHER"
+doc_merges "cd nowhere && gh api graphql -F query=@look.graphql" "could not be read" "a file behind a cd to a folder that does not exist"
+doc_merges "cd sub && gh api graphql -F query=@look.graphql; cd ../two && gh api graphql -F query=@look.graphql" "could not be read" "two calls in two folders, whose files nothing here places"
+chmod 000 "$DOCS/two/look.graphql"
+if [ -r "$DOCS/two/look.graphql" ]; then
+  echo "SUITE-PART-UNMEASURED the row of a document file this user may not read, because this user reads a file whose mode is 000"
+else
+  doc_merges "cd two && gh api graphql -F query=@look.graphql" "could not be read" "a file this user may not read"
+fi
+chmod 644 "$DOCS/two/look.graphql"
+# A name under /dev is a device or an open descriptor. What this reader finds there is its own,
+# which is nothing when a command is typed, and gh reads the call's. So it is refused by its
+# name, however the name is spelled, never read as a document that holds nothing.
+doc_merges "gh api graphql --input /dev/stdin" "/dev/stdin" "a request body named as the standard input device"
+doc_merges "gh api graphql --input /dev/stdin" "could not be read" "and the refusal says it could not be read"
+doc_merges "gh api graphql --input=/dev/stdin" "/dev/stdin" "the same with the value attached"
+doc_merges "gh api graphql -F query=@/dev/stdin" "/dev/stdin" "a document named as the standard input device"
+doc_merges "gh api graphql --input /dev/fd/0" "/dev/fd/0" "a request body named as descriptor 0"
+doc_merges "gh api graphql -F query=@/dev/fd/0" "/dev/fd/0" "a document named as descriptor 0"
+doc_merges "gh api graphql --input /dev/null" "/dev/null" "a request body named as a device"
+doc_merges "gh api graphql --input /dev/../dev/stdin" "could not be read" "the device named by a path that steps out and back"
+doc_merges "gh api graphql --input //dev/stdin" "could not be read" "the device named with two slashes in front"
+doc_merges "cd /dev && gh api graphql --input stdin" "could not be read" "the device named from the folder a cd moved to"
+ln -s /dev/stdin "$DOCS/piped.json"
+doc_merges "gh api graphql --input piped.json" "piped.json" "a link in the session's folder that leads to the device"
+if [ -e /DEV/stdin ]; then
+  doc_merges "gh api graphql --input /DEV/stdin" "could not be read" "the device named in capitals, on a disk that reads them as the same name"
+else
+  echo "SUITE-PART-UNMEASURED the row of the standard input device named in capitals, because this disk tells /DEV from /dev"
+fi
+# Only a regular file is read. A pipe made in the session's folder hands the next reader what its
+# writer holds, and that reader is this one and then gh, so it is refused without being opened.
+# The writer here hands every reader a query that merges nothing, which is what a reader that
+# opened the pipe would pass on.
+if mkfifo "$DOCS/pipe.graphql" 2>/dev/null; then
+  ( while :; do printf 'query { viewer { login } }\n' > "$DOCS/pipe.graphql"; done ) 2>/dev/null &
+  pipe_writer=$!
+  ln -s pipe.graphql "$DOCS/to-pipe.graphql"
+  doc_merges "gh api graphql -F query=@pipe.graphql" "pipe.graphql" "a pipe named as the document"
+  doc_merges "gh api graphql -F query=@pipe.graphql" "could not be read" "and the refusal says it could not be read"
+  doc_merges "gh api graphql --input to-pipe.graphql" "could not be read" "a link that leads to a pipe"
+  kill "$pipe_writer" 2>/dev/null
+  wait "$pipe_writer" 2>/dev/null
+else
+  echo "SUITE-PART-UNMEASURED the rows of a pipe named as the document, because mkfifo made none in $DOCS"
+fi
+# A document is read up to a cap and no further: one byte over is refused as unread, never judged
+# on the part that fits, and one at the cap is read to its last byte.
+doc_cap="$(sed -n 's/^DOC_MAX_BYTES = \([0-9][0-9]*\)$/\1/p' "$HOOK_DIR/lib/merge-selector.py")"
+case "$doc_cap" in
+  ''|*[!0-9]*) fail "#4360 control: the cap on a document's size was not read from lib/merge-selector.py (DOC_MAX_BYTES), so the rows of a document over it were not run: [$doc_cap]" ;;
+  *)
+    pass
+    # $1 = file, $2 = its size in bytes, $3 = the text it starts with, $4 = the text it ends with.
+    padded() { python3 -c 'import sys
+head, tail = sys.argv[3].encode(), sys.argv[4].encode()
+open(sys.argv[1], "wb").write(head + b" " * (int(sys.argv[2]) - len(head) - len(tail)) + tail)' "$@"; }
+    padded "$DOCS/over.graphql" "$((doc_cap + 1))" 'query { viewer { login } }' ''
+    padded "$DOCS/full.graphql" "$doc_cap" 'query { viewer { login } }' ''
+    padded "$DOCS/full-land.graphql" "$doc_cap" 'mutation { ' 'mergePullRequest(input: {pullRequestId: "PR_x"}) { clientMutationId } }'
+    if [ "$(wc -c < "$DOCS/over.graphql" | tr -d ' ')" = "$((doc_cap + 1))" ] && [ "$(wc -c < "$DOCS/full.graphql" | tr -d ' ')" = "$doc_cap" ] && [ "$(wc -c < "$DOCS/full-land.graphql" | tr -d ' ')" = "$doc_cap" ]; then pass
+    else fail "#4360 control: the documents at the cap and one byte over it were not written at those sizes, so the rows below ask about other files"; fi
+    doc_merges "gh api graphql -F query=@over.graphql" "over.graphql" "a document one byte over the cap, which only reads"
+    doc_merges "gh api graphql -F query=@over.graphql" "could not be read" "and the refusal says it could not be read"
+    doc_merges "gh api graphql -F query=@over.graphql" "$doc_cap bytes" "and names the cap"
+    doc_merges "gh api graphql -F query=@full-land.graphql" "merges a pull request" "a document at the cap whose last bytes name the merge"
+    ;;
+esac
+# A file of the session's own in a folder named dev is a file like any other.
+mkdir -p "$DOCS/dev"
+cp "$DOCS/look.graphql" "$DOCS/dev/stdin"
+cp "$DOCS/land.graphql" "$DOCS/dev/land"
+
+# The harmless side: a document that merges nothing passes, whatever its fields are named.
+doc_passes "gh api graphql -F query=@look.graphql" "a query that reads mergeStateStatus and mergeable"
+doc_passes "gh api graphql -F query=@q.graphql" "a query in the session's folder, beside a mutation of the same name in another"
+doc_passes "cd sub && gh api graphql -F query=@look.graphql" "a query read in the folder a cd moved to"
+doc_passes "gh api graphql --input look.json" "a request body that only reads"
+doc_passes "gh api graphql -F query=@dev/stdin" "a query in a folder of the session's own named dev"
+doc_merges "gh api graphql -F query=@dev/land" "dev/land" "control: a merge mutation in that folder is read"
+if [ -f "$DOCS/full.graphql" ]; then doc_passes "gh api graphql -F query=@full.graphql" "a query exactly at the cap on a document's size"; fi
+doc_passes "gh api graphql -F query=@look.graphql -F owner=@gone.txt" "a variable from a file, which is not the document"
+doc_passes "gh api graphql -f query='query { viewer { login } }' -F owner=@gone.txt" "a document written in the command, beside a variable from a file"
+doc_passes "gh api graphql -f query=@land.graphql" "-f, which sends the text after the equals sign as it is and reads no file"
+doc_passes "gh api repos/acme/widget/issues --input gone.json" "a body sent to an endpoint that is not GraphQL"
+doc_passes "echo graphql --input land.graphql" "the words written out, with no gh running them"
+# Standard input is not here to read when a command is typed. The guard on gh reads it where the
+# call runs (test-gh-merge-gates.sh), so the typed command passes as it did.
+doc_passes "gh api graphql --input -" "a request body from standard input"
+doc_passes "gh api graphql -F query=@-" "a document from standard input"
+
+# A request body is read as text before it is read as JSON, and one whose JSON cannot be read
+# is unread, never a body that merges nothing. Nested past what the parser follows, it stopped
+# the reader, whose silence was read as no merge.
+python3 -c 'import json, sys
+folder = sys.argv[1]
+land = "mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"
+look = "query { viewer { login } }"
+deep = "[" * 400000 + "]" * 400000
+for name, query in (("deep.json", land), ("deep-look.json", look)):
+    open(folder + "/" + name, "w").write("{\"query\": " + json.dumps(query) + ", \"variables\": " + deep + "}")
+open(folder + "/wide.json", "wb").write(json.dumps({"query": land}).encode("utf-16"))
+open(folder + "/nested-look.json", "w").write(json.dumps({"query": look, "variables": {"a": {"b": [[[1]]]}}}))' "$DOCS"
+printf 'not json, and it names no merge\n' > "$DOCS/notjson.json"
+# The capital P of the mutation's name is written as JSON's escape for it, a backslash and u0050.
+printf '%s%s%s\n' '{"query": "mutation { merge' '\' 'u0050ullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }", "query": "query { viewer { login } }"}' > "$DOCS/twice.json"
+deep_size="$(wc -c < "$DOCS/deep.json" | tr -d ' ')"
+if [ "$deep_size" -ge 800000 ] && [ "$deep_size" -le "${doc_cap:-0}" ] && [ -s "$DOCS/wide.json" ] && grep -q -F 'u0050ullRequest' "$DOCS/twice.json" && ! grep -q 'mergePullRequest' "$DOCS/twice.json"; then pass
+else fail "#4360 control: the request bodies the rows below ask about were not written as meant, or the nested one ($deep_size bytes) is over the cap (${doc_cap:-unread}) and is refused for its size"; fi
+doc_merges "gh api graphql --input deep.json" "merges a pull request" "a body nested too deep to parse, which names the merge"
+# How deep a parser follows depends on the Python and its stack, so the row of a body it cannot
+# follow is asked only where this one does not follow this body.
+if python3 -c 'import json, sys
+try:
+    json.loads(open(sys.argv[1]).read())
+except RecursionError:
+    sys.exit(0)
+sys.exit(1)' "$DOCS/deep-look.json" 2>/dev/null; then
+  doc_merges "gh api graphql --input deep-look.json" "could not be read" "a body nested too deep to parse, which names no merge"
+else
+  echo "SUITE-PART-UNMEASURED the row of a request body nested too deep to parse that names no merge, because this python3 parsed a body nested 400000 deep"
+fi
+doc_merges "gh api graphql --input notjson.json" "could not be read" "a body that is not JSON and names no merge"
+doc_merges "gh api graphql --input wide.json" "could not be read" "a body written in an encoding the reader does not read"
+doc_merges "gh api graphql --input twice.json" "merges a pull request" "a body that spells the merge with a JSON escape, in a key it writes twice"
+
+# The names are looked for as plain text, with no edge of a word asked for on either side, in the
+# file's bytes and in every key and every string the body's JSON holds once a parser has read its
+# escapes. A JSON escape for a newline or a tab ends in a letter, which stood right in front of
+# the name and hid it from a search for a whole word, and a key written twice hid the first
+# value from a reader that kept the last.
+land_args='(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }'
+second=', "query": "query { viewer { login } }"}'
+printf '%s%s%s\n' '{"query": "mutation {\nmergePullRequest' "$land_args\"" "$second" > "$DOCS/after-newline.json"
+printf '%s%s%s\n' '{"query": "mutation {\tenablePullRequestAutoMerge' "$land_args\"" "$second" > "$DOCS/after-tab.json"
+printf '%s%s%s\n' '{"query": "mutation { mergePullRequest' "$land_args\"" "$second" > "$DOCS/first-of-two.json"
+printf '%s%s%s%s%s\n' '{"query": "mutation {\nmerge' '\' 'u0050ullRequest' "$land_args\"" "$second" > "$DOCS/escape-and-newline.json"
+printf '%s\n' '{"query": "query { viewer { login } }", "variables": {"a": [{"b": ["x", "y\nenqueuePullRequest"]}]}}' > "$DOCS/nested-value.json"
+printf '%s\n' '{"query": "query { viewer { login } }", "variables": {"a": {"b": "mergePullRequest"}}}' > "$DOCS/nested-plain.json"
+printf '%s\n' '{"x\nmergePullRequest": 1, "query": "query { viewer { login } }"}' > "$DOCS/in-a-key.json"
+printf '%s\n' '{"query": "query { premergePullRequests }"}' > "$DOCS/longer-word.json"
+printf 'query { premergePullRequests }\n' > "$DOCS/longer-word.graphql"
+printf '{"query": "mutation { merge\377PullRequest(input: {pullRequestId: \\"PR_x\\"}) { clientMutationId } }"}\n' > "$DOCS/bad-bytes.json"
+if grep -q -F '{\nmergePullRequest' "$DOCS/after-newline.json" && grep -q -F '{\tenablePullRequestAutoMerge' "$DOCS/after-tab.json" \
+  && grep -q -F 'u0050ullRequest' "$DOCS/escape-and-newline.json" && ! grep -q 'mergePullRequest' "$DOCS/escape-and-newline.json" \
+  && grep -q -F 'y\nenqueuePullRequest' "$DOCS/nested-value.json" \
+  && [ "$(grep -o '"query"' "$DOCS/after-newline.json" | grep -c .)" = 2 ] \
+  && python3 -c 'import json, sys
+for name in sys.argv[2:]:
+    json.loads(open(sys.argv[1] + "/" + name).read())' "$DOCS" after-newline.json after-tab.json first-of-two.json escape-and-newline.json nested-value.json nested-plain.json in-a-key.json longer-word.json 2>/dev/null; then pass
+else fail "#4360 control: the request bodies with JSON escapes and keys written twice were not written as meant, or are not JSON a parser reads, so the rows below ask about other files"; fi
+doc_merges "gh api graphql --input after-newline.json" "merges a pull request" "a body whose first of two query keys names the merge right after a newline escape"
+doc_merges "gh api graphql --input after-tab.json" "merges a pull request" "the same after a tab escape, turning auto merge on"
+doc_merges "gh api graphql --input escape-and-newline.json" "merges a pull request" "the same with part of the name spelled as an escape too"
+doc_merges "gh api graphql --input nested-value.json" "merges a pull request" "a merge name after a newline escape in a string nested in the variables"
+doc_merges "gh api graphql --input in-a-key.json" "merges a pull request" "a merge name after a newline escape in a key"
+doc_merges "gh api graphql --input longer-word.json" "merges a pull request" "a body whose query holds a merge name inside a longer word, refused on the safe side"
+doc_merges "gh api graphql -F query=@longer-word.graphql" "merges a pull request" "a document file that holds a merge name inside a longer word"
+doc_merges "gh api graphql --input bad-bytes.json" "could not be read" "a body with a byte that is no text inside the name"
+doc_merges "gh api graphql --input first-of-two.json" "merges a pull request" "a body whose first of two query keys names the merge plainly"
+doc_merges "gh api graphql --input nested-plain.json" "merges a pull request" "a merge name written plainly in a string nested in the variables"
+doc_passes "gh api graphql --input nested-look.json" "a body that only reads, with variables nested a few levels"
+
+# The reader's answer is one line of seven fields, and a run that ends any other way did not
+# read the command: it exited with an error, or printed no line, or a line cut short. Every gate
+# must refuse that, saying the reader stopped, where its silence was once read as no merge.
+real_selector="$MT_SELECTOR"
+printf 'import sys\nsys.stderr.write("a reader that broke\\n")\nsys.exit(3)\n' > "$DOCS/stops.py"
+printf 'pass\n' > "$DOCS/silent.py"
+printf 'import sys\nsys.stdout.write("\\t\\tpr")\n' > "$DOCS/short.py"
+printf 'import sys\nsys.stdout.write("\\t\\t\\t\\t\\t\\t")\nsys.exit(1)\n' > "$DOCS/late.py"
+printf 'import sys\nsys.stdout.write("\\t\\t\\t\\t\\t\\t")\n' > "$DOCS/nothing-named.py"
+stopped_row() {  # $1 = the stand in reader, $2 = command, $3 = a word the refusal must hold, $4 = what
+  MT_SELECTOR="$DOCS/$1"
+  if mt_api_merge_untold "$2" </dev/null; then
+    case "$MT_API_WHY" in *"stopped"*"$3"*) pass ;; *) fail "#4360 $4: the refusal does not say the reader stopped, with [$3]: $MT_API_WHY" ;; esac
+  else fail "#4360 $4: no gate would refuse it: $2"; fi
+  MT_SELECTOR="$real_selector"
+}
+api_put="gh api -X PUT repos/acme/widget/pulls/7/merge"
+stopped_row stops.py "$MERGE 7" "exit status 3" "a reader that exits with an error, on gh's own merge command"
+stopped_row stops.py "$api_put" "exit status 3" "the same on a merge through the REST endpoint"
+stopped_row stops.py "gh api graphql -F query=@look.graphql" "exit status 3" "the same on a document from a file"
+stopped_row stops.py "gh api repos/acme/widget/pulls/7 --jq .mergeable" "exit status 3" "the same on a read that names the word merge"
+stopped_row silent.py "$api_put" "printed no answer" "a reader that ends well and prints nothing"
+stopped_row short.py "$api_put" "printed no answer" "a reader that prints a line cut short"
+stopped_row late.py "$api_put" "exit status 1" "a reader that prints an answer naming no merge and then exits with an error"
+MT_SELECTOR="$DOCS/stops.py"
+if mt_runs_merge "$api_put" "$DOCS" </dev/null && mt_is_pr_merge "$api_put" "$DOCS" </dev/null; then pass
+else fail "#4360 a merge through the REST endpoint, with a reader that stopped, is not read as a merge by both questions"; fi
+MT_SELECTOR="$DOCS/nothing-named.py"
+if mt_api_merge_untold "gh api repos/acme/widget/pulls/7 --jq .mergeable" </dev/null; then fail "#4360 control: a reader that ends well and answers that nothing is named was refused: $MT_API_WHY"; else pass; fi
+MT_SELECTOR="$real_selector"
+if mt_api_merge_untold "gh api repos/acme/widget/pulls/7 --jq .mergeable" </dev/null; then fail "#4360 control: with the real reader back, a read that names the word merge is refused: $MT_API_WHY"; else pass; fi
+
+# A command that names a merge and sends a document from a file was refused before any file was
+# read, and still is, whatever the file holds: reading it must let through nothing refused before.
+c="gh api graphql -F query=@status-of-merge.graphql"
+if mt_runs_merge "$c" "$DOCS" </dev/null && mt_api_merge_untold "$c" </dev/null; then
+  case "$MT_API_WHY" in *"not written in the command"*) pass ;; *) fail "#4360 a command naming a merge, with its document in a file, is refused in other words than before: $MT_API_WHY" ;; esac
+else fail "#4360 a command naming a merge, with its document in a file that only reads, passed, and it was refused before the file was read"; fi
+
+# Asked with the command alone, as the shared table above asks, no file is read: the script files
+# a command runs are read only with the session's folder too.
+MT_SESSION_DIR=""
+if (cd "$DOCS" && mt_runs_merge "gh api graphql -F query=@land.graphql" </dev/null); then fail "#4360 asked with no session folder, a document file was read"; else pass; fi
+
+# The reader answers a command holding a byte that is not UTF-8 under a UTF-8 locale, where Python
+# prints strictly. The shell reader replaces such a byte before the gates ask, but when it cannot
+# read the command the gates hand the reader the raw words, so the reader is asked here directly.
+# Its answer names the document's file, and it must print that name rather than stop. No such file
+# is made: APFS refuses the name, so the answer is that the file could not be read.
+odd_cmd="gh api graphql -F query=@land-$(printf '\377').graphql"
+odd_locale=""
+if . "$HOOK_DIR/lib/test_bad_byte_locale.sh"; then odd_locale="$(bad_byte_locale)"
+else fail "#4360 lib/test_bad_byte_locale.sh is missing, so the rows of a command that is not UTF-8 have no locale to run under"; fi
+if [ -z "$odd_locale" ]; then :
+elif [ "$(LC_ALL="$odd_locale" python3 -c 'import sys; print(sys.stdout.errors)')" != "strict" ]; then
+  echo "SUITE-PART-UNMEASURED the rows of a command that is not UTF-8, because python3 does not print strictly under a UTF-8 locale here (locale [$odd_locale])"
+else
+  odd_rc=0
+  odd_answer="$(cd "$DOCS" && LC_ALL="$odd_locale" MT_CMD="$odd_cmd" MT_DOC_FILES=1 MT_DOC_DIR="$DOCS" python3 "$HOOK_DIR/lib/merge-selector.py" 2>&1)" || odd_rc=$?
+  odd_tabs="${odd_answer//[!$'\t']/}"
+  if [ "$odd_rc" -eq 0 ] && [ "${#odd_tabs}" -eq 6 ]; then pass
+  else fail "#4360 the reader asked about a command holding a byte that is not UTF-8 did not print its answer (exit $odd_rc): $(printf '%s' "$odd_answer" | tail -1)"; fi
+  case "$odd_answer" in
+    *nofile*land-*) pass ;;
+    *) fail "#4360 the reader's answer about a document named by a word that is not UTF-8 does not say that file could not be read: $odd_answer" ;;
+  esac
+fi
+rm -rf "$DOCS" "$OTHER"
 
 echo "  $passed passed, $failed failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$passed" "$failed"

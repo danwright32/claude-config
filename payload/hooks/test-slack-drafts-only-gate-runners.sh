@@ -329,6 +329,109 @@ PY
 bindcuts="$(python3 -B "$T/bindcuts.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
 check "sh_binds compiles a pattern only for a form the text can hold, finds assignments as the pattern does, and tokens, feeds and joins are read once for each text (#2918)" "$bindcuts"
 
+# sh_locals asks, for each local, whether the rest of its script binds the name: the script with the
+# local's own commands (and, for a local, the other function bodies) cut out. sh_binds_outside
+# answers that from an assignment found in the parts of the script the cut keeps, where one sits on
+# a line the cut leaves whole, and cuts and asks sh_binds otherwise (#4328). Held to sh_binds over the
+# cut text over random texts and spans, each text asked again with other spans, with both ways of
+# answering seen to run; and one name asked of two texts in turn gets each text's own answer.
+cat > "$T/bindsoutside.py" <<'PY'
+import importlib.util, random, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+wrong = []
+def cut_of(s, spans):
+    out, upto = [], 0
+    for a, b in sorted(spans):
+        if a > upto:
+            out.append(s[upto:a])
+        upto = max(upto, b)
+    return "".join(out) + s[upto:]
+asked = [0]
+real_binds = gate.Judge.sh_binds
+def counted(name, text, allowed=0):
+    asked[0] += 1
+    return real_binds(name, text, allowed)
+j = gate.Judge(gate.load_reader())
+rnd = random.Random(4328)
+pieces = ["X", "X=1", "X+=", "X[2]=", "aX=", "$X", " ", "\n", "\n", "#", "'", '"', "\\", "=", "[", "]", ";",
+          "local ", "read ", "((", "))", "printf -v ", "${X:=", "Y=", "XY=", "echo "]
+fast = slow = 0
+for i in range(6000):
+    s = "".join(rnd.choice(pieces) for _ in range(rnd.randint(0, 40)))
+    for _ in range(4):
+        spans = []
+        for _ in range(rnd.randint(0, 3)):
+            a = rnd.randint(0, len(s))
+            b = rnd.randint(a, len(s) + 2) if rnd.random() < 0.97 else rnd.randint(0, a)
+            spans.append((a, b))
+        want = real_binds("X", cut_of(s, spans))
+        asked[0] = 0
+        gate.Judge.sh_binds = staticmethod(counted)
+        try:
+            got = j.sh_binds_outside("X", s, spans)
+        finally:
+            gate.Judge.sh_binds = staticmethod(real_binds)
+        if asked[0]:
+            slow += 1
+        else:
+            fast += 1
+        if want != got:
+            wrong.append("sh_binds_outside(X, %r, %r) gave %r, sh_binds over the cut text %r" % (s, spans, got, want))
+            break
+    if wrong:
+        break
+if not wrong and (fast < 1000 or slow < 1000):
+    wrong.append("only %d answers from the assignments found and %d from a cut, so one way was hardly tried" % (fast, slow))
+k = gate.Judge(gate.load_reader())
+pair = (k.sh_binds_outside("N", "N=1\necho\n", []), k.sh_binds_outside("N", "echo N\n", []),
+        k.sh_binds_outside("N", "N=1\necho\n", []))
+if pair != (True, False, True):
+    wrong.append("one name asked of two texts in turn answered %r, not (True, False, True)" % (pair,))
+# sh_binds_any asks sh_binds of each name that is one of the text's words or no run of word
+# characters, whichever names were asked of other texts before.
+every = ["X", "Y", "XY", "a.b", "a-b", "Z", "v", "vX"]
+for i in range(4000):
+    t = "".join(rnd.choice(pieces + ["a.b=1", "a-b", "printf -vX "]) for _ in range(rnd.randint(0, 30)))
+    names = set(rnd.sample(every, rnd.randint(0, len(every))))
+    words = gate.sh_words_in(t)
+    want = {n for n in names if (n in words or not gate.SH_WORD_RUN.fullmatch(n)) and real_binds(n, t)}
+    got = gate.Judge.sh_binds_any(names, t)
+    if want != got:
+        wrong.append("sh_binds_any(%r, %r) gave %r, not %r" % (sorted(names), t, sorted(got), sorted(want)))
+        break
+print("; ".join(wrong) or "ok")
+PY
+bindsoutside="$(python3 -B "$T/bindsoutside.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+check "whether the rest of a script binds a local's name is answered as sh_binds over the cut text answers it, and each text keeps its own answer (#4328)" "$bindsoutside"
+
+# A judgement run as the gate's own process judges with the cycle collector off (#4328): the gate is
+# run as __main__ on one plain command, and the collector is read once its judgement is given.
+cat > "$T/gcoff.py" <<'PY'
+import gc, io, json, runpy, sys
+gc.enable()
+sys.stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": "/",
+    "permission_mode": "auto", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+    "tool_input": {"command": "echo hello", "description": "d"}, "tool_use_id": "t"}).encode()))
+caught = io.BytesIO()
+said, sys.stdout = sys.stdout, io.TextIOWrapper(caught)
+try:
+    runpy.run_path(sys.argv[1], run_name="__main__")
+except SystemExit:
+    pass
+sys.stdout.flush()
+verdict, sys.stdout = caught.getvalue().decode(errors="replace"), said
+if verdict.strip() != "allow":
+    print("the gate judged echo hello %r, not allow, so the collector was read after no judgement" % verdict[:200])
+elif gc.isenabled():
+    print("the cycle collector was still on after the gate's own process judged a command")
+else:
+    print("ok")
+PY
+gcoff="$(SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" python3 -B "$T/gcoff.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+check "the gate's own process judges with the cycle collector off (#4328)" "$gcoff"
+
 # Since #2912 every command of a text is asked whether it calls a function that evaluates its
 # argument (sh_eval_text_reason), and the claude-sync suite's check() is one, so every one of its
 # 34,000 commands was cut of its openers and searched once per such function, with a pattern built

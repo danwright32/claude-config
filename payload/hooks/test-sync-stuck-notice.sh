@@ -105,6 +105,12 @@ agent_for() { # agent_for <clone dir>  -> a launch agent plist naming that clone
   # first ten minutes and `stuck` does not yet expect a heartbeat from it.
   printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.processes</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>count-processes</string>\n</array>\n</dict></plist>\n' "$1" \
     > "$WORK/agents/com.claudesync.processes.plist"
+  # And so is the nightly full run of the hook suite (claude-config#4432), for the same reason.
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.nightly-suite</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>nightly-suite</string>\n</array>\n</dict></plist>\n' "$1" \
+    > "$WORK/agents/com.claudesync.nightly-suite.plist"
+  # And the nightly list of lapsed claims (claude-config#4598).
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.lapsed-claims</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>lapsed-claims</string>\n</array>\n</dict></plist>\n' "$1" \
+    > "$WORK/agents/com.claudesync.lapsed-claims.plist"
 }
 agent_for "$CLONE"
 
@@ -424,6 +430,43 @@ never_says "#1885 a byte that is not UTF-8 in front of the session id does not h
 out="$(bad_prompt '{"cwd":"/x/\377","transcript_path":"/x/bad1885.jsonl","prompt":"carry on"}')"
 never_says "#1885 nor in front of the transcript path" "$out" "neither a session id"
 clear_state
+
+echo "sync stuck notice: an issue review that ran out of time is said at the next prompt of its session (#4357)"
+
+# feature-issue-review.sh keeps lib/review-timeout-marker.sh's file while it runs and removes it when
+# it ends in time, so one left behind is a review Claude Code stopped waiting for.
+RT_TMP="$WORK/rt-tmp"; mkdir -p "$RT_TMP"
+rt_prompt() { # rt_prompt <session id>: a prompt whose temp folder is the fixture's
+  printf '{"session_id":"%s","transcript_path":"/x/%s.jsonl","cwd":".","prompt":"carry on"}' "$1" "$1" \
+    | TMPDIR="$RT_TMP" HOME="$FHOME" CLAUDE_HOME="$FHOME/.claude" SYNC_LAUNCHAGENTS="$WORK/agents" \
+      CLAUDE_SYNC_STUCK_STATE_DIR="$WORK/state" CLAUDE_SYNC_STUCK_NOW="$NOW" \
+      SYNC_NO_NOTIFY=1 bash "$HOOK" 2>/dev/null
+}
+rt_leave() { # rt_leave <session id> <started epoch> <state>: the file a run of the review left
+  printf 'started=%s\npid=1\nstep=pending\nsteps=payload=0 turn_worked=1\nstate=%s\n' "$2" "$3" \
+    > "$RT_TMP/claude-issue-review-running.$1"
+}
+rt_leave rt1 "$(( NOW - 120 ))" running
+rt_leave rtother "$(( NOW - 120 ))" running
+out="$(rt_prompt rt1)"
+says "#4357 a review stopped at its limit is said at the session's next prompt" "$out" "did not finish within its 15 second limit"
+says "#4357 naming the step it was in" "$out" "still in its pending step"
+says "#4357 and that no review started" "$out" "No issue review started at that turn end"
+out="$(rt_prompt rt1)"
+never_says "#4357 and it is said once" "$out" "did not finish within"
+[ -e "$RT_TMP/claude-issue-review-running.rtother" ] \
+  && check "#4357 another session's review is left for that session" ok \
+  || check "#4357 another session's review is left for that session" "it was taken"
+# A review still inside its limit is running, not stopped.
+rt_leave rtfresh "$NOW" running
+out="$(rt_prompt rtfresh)"
+never_says "#4357 a review still inside its limit is not said" "$out" "did not finish within"
+[ -e "$RT_TMP/claude-issue-review-running.rtfresh" ] \
+  && check "#4357 and is left in place" ok \
+  || check "#4357 and is left in place" "it was taken"
+# With no file at all nothing is said.
+out="$(rt_prompt rtnone)"
+never_says "#4357 a session whose reviews all finished hears nothing about them" "$out" "issue review"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

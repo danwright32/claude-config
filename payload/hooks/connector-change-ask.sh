@@ -109,7 +109,7 @@ decide() {
   if ps_reader_missing python3; then
     untold="python3 is not on PATH, and lib/sleep.sh reads the sleep record with it. Install python3"
   elif . "$HOOK_DIR/lib/sleep.sh" 2>/dev/null; then
-    sleep_active && asleep=1
+    sleep_active --payload "$payload" && asleep=1
   else
     untold="lib/sleep.sh is missing beside this hook. A pull of the shared config puts it back"
   fi

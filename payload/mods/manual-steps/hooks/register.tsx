@@ -1,5 +1,6 @@
 import type { EngineInterface, Hook, Register } from 'claude-code'
 import { cutOwn, watchesOnly } from './mod-kit/hold.ts'
+import { cutPasses } from './mod-kit/cutpass.ts'
 import type { ManualSteps, StepsCard, StepsPaneId } from '../types/index.d.ts'
 import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, keepsSame, keptOf, nextStep, paneColumns, pinnedBy, pressed, sent, unheld, untoldSteps, VERDICTS } from './card.ts'
 import type { DrawnAt, StepsVerdict } from './card.ts'
@@ -478,13 +479,18 @@ const pressCopy = async ($: EngineInterface, i: number, field: keyof typeof COPI
 // is one argument with no shell between, and was refused at handover unless it is a whole http or
 // https address with no space or control character (card.ts), so open only ever gets a web address. Bounded well inside the
 // 10 s a press has, and said either way: opening is not doing the step, so the card stays as it was.
+// open is started from the home folder, or / without one, never the session's working folder: that
+// folder can be removed under a running session (a swept worktree), and a process cannot be started
+// from a folder that is gone, so every press would fail (#4516).
 const OPEN_TIMEOUT_MS = 5000
 const pressOpen = async ($: EngineInterface, i: number) => {
   const url = await fieldOf($, i, 'url')
   if (!url) return
   const failed = (why: string) => $.ui.toast(`Could not open the link for step ${i + 1} (${why}). Copy link still has it.`)
   try {
-    const r = await $.process.run(['/usr/bin/open', url], { timeoutMs: OPEN_TIMEOUT_MS })
+    const home = await $.env.get('HOME').catch(() => undefined)
+    const cwd = typeof home === 'string' && home.startsWith('/') ? home : '/'
+    const r = await $.process.run(['/usr/bin/open', url], { cwd, timeoutMs: OPEN_TIMEOUT_MS })
     if (r.exitCode === 0) $.ui.toast(`Opened the link for step ${i + 1} in your browser.`)
     else failed(r.stderr.trim().split('\n')[0] || `open exited ${r.exitCode}`)
   } catch (err) {
@@ -954,6 +960,7 @@ export const register: Register = on => {
   // #3842: a call the permission check refused in the turn is answered only by a step pinned after
   // it, by the one line saying nothing from it is Dan's, or by the line saying none of the steps
   // are his now, which answers every ask here. No other words of the reply answer it.
+  // #3655: cut for time or thrown, it sends nothing back, and the declared pass it ends in says why.
   on('classic.Stop', async ($, e, next) => {
     const r = await pagesAtStop($, e, next, interactive)
     if (!interactive) return r
@@ -1003,7 +1010,7 @@ export const register: Register = on => {
     if (!asks.length) return r
     const ours = asks.join('\n\n')
     return { ...r, block: r.block ? `${r.block}\n\n${ours}` : ours }
-  })
+  }).catch(() => cutPasses('a turn end is sent back only for a step, a typed command or a refused call this hook read in the turn, and sending one back unread would cost a turn on a guess'))
 
   // #1811: each page published is judged for steps (hooks/pages.ts); the turn's end above starts from
   // pagesAtStop, which refuses a page of steps nothing answered, beside the prose step.

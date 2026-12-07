@@ -551,6 +551,7 @@ sys.stdout.write(json.dumps({"tool_name": tool, "tool_input": tool_input, "tool_
 PY
 }
 E="$WORK/edits"; mkdir -p "$E/docs" "$E/payload/hooks/lib" "$E/tests"
+git init -q "$E" >/dev/null 2>&1
 
 # Positive control: a Write whose content carries a deferral with no issue.
 printf '%s' $'export const a = 1;\n// good enough for now\n' > "$E/w.ts"

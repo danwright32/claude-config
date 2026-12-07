@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { errorCode, errorText } from './mod-kit/skew.ts'
 import { cutCheck, watchesOnly } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
-import { editedUnder, foldWrite, followedFolders, handedOnly, insideRoot, isScratch, judgedWrites, latestRequest, mayStillRun, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit, type Rec, type ShellWrite, type Verdict } from './collide.ts'
+import { editedUnder, foldWrite, followedFolders, foundOnly, handedOnly, insideRoot, isScratch, judgedWrites, latestRequest, mayStillRun, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit, type Rec, type ShellWrite, type Verdict } from './collide.ts'
 
 // Collision guard (claude-config#605): two sessions in one checkout must not edit the same file or
 // move the tree under each other. Who is open comes from the shared session registry; the verdict
@@ -66,8 +66,27 @@ const asked = async ($: EngineInterface, what: string, argv: string[]): Promise<
 // `call` is the one second ask of the call being judged (check makes it): a later read of that call
 // left unanswered refuses at once, so a call's reads cannot each wait again.
 const twice = <T>(call: SecondAsk, ask: () => Promise<T>): Promise<T> => askedTwice(ask, 'collision-guard', call)
-// The session list, the one read every judgement here starts from.
-const sessionsNow = ($: EngineInterface, call: SecondAsk) => twice(call, () => $.sessions.list())
+// The session list, the one read every judgement here starts from, and whose call this is (#4383).
+// The registry names the caller's session by `selfId` and refuses the list where it cannot (#4476).
+// A session reloads each mod alone, so a registry loaded from before that can still answer with no
+// id while this session's own record reads open: the value is checked here, never taken as given.
+// Claude Code itself gives the id of the session a call belongs to, a subagent's call its parent's.
+// So both are asked, and a record under either id (`mine`) is this session's own. Where neither
+// answers, `unplaced` says why: no open record can then be told from this session's own, so none
+// may be named as another session's, put to the judge or sent a message.
+type Sessions = Awaited<ReturnType<EngineInterface['sessions']['list']>> & { mine: string[]; unplaced?: string }
+const sessionsNow = async ($: EngineInterface, call: SecondAsk): Promise<Sessions> => {
+  const list = await twice(call, () => $.sessions.list())
+  const mine = typeof list.selfId === 'string' && list.selfId ? [list.selfId] : []
+  let gave = 'Claude Code gave an empty session id'
+  try {
+    const id = await $.session.id()
+    if (typeof id === 'string' && id && !mine.includes(id)) mine.push(id)
+  } catch (err) {
+    gave = `Claude Code gave no session id: ${errorText(err, 'collision-guard')}`
+  }
+  return mine.length ? { ...list, mine } : { ...list, mine, unplaced: `the session registry named no session as this one, and ${gave}` }
+}
 
 type Clash = {
   // What this session is about to do, as the judge and the message read it.
@@ -129,8 +148,17 @@ const refuse = async ($: EngineInterface, toolUseId: string, reason: string, saf
   return { deny: `Blocked: ${reason} ${safeWay}${note ? ` ${note}` : ''}` }
 }
 
+// #4383: the refusal for a call the guard cannot place, said as the guard's own failure. `held` is
+// what an open record has to do with the call, and names no session.
+const unplacedRefusal = ($: EngineInterface, toolUseId: string, why: string, held: string, way = 'Try again, or ask Dan.') =>
+  refuse($, toolUseId, `The collision guard could not tell which session this call belongs to (${why}). ${held}, and the guard cannot say whether that record is this session's own, so this was stopped.`, way)
+
 // Checked, judged and acted on. undefined means go ahead.
-const decide = async ($: EngineInterface, toolUseId: string, c: Clash) => {
+const decide = async ($: EngineInterface, toolUseId: string, list: Sessions, c: Clash) => {
+  // Reached only where an open record holds the file or sits in the checkout, so an unplaced call
+  // with nobody to collide with is never stopped here.
+  if (list.unplaced !== undefined)
+    return unplacedRefusal($, toolUseId, list.unplaced, c.doing === 'run' ? "An open session's record is in this checkout" : `An open session's record holds ${c.shortName}`)
   const v = await judge($, c)
   if (!v) return refuse($, toolUseId, "Couldn't check with the other session's work, so this was stopped.", 'Try again, or ask Dan.')
   if (v.verdict === 'Proceed') {
@@ -202,10 +230,13 @@ const writtenFiles = async ($: EngineInterface, read: Reading): Promise<ShellWri
 }
 
 // The session's own root (#674): its repository, or its own folder when it works outside one. This
-// session's record says; before the registry has written one, git is asked, then the folder.
-const recordRoot = async ($: EngineInterface, list: { open: Rec[]; selfId: string | null }): Promise<string> => {
-  const me = list.open.find(r => r.sessionId === list.selfId)
-  if (me) return me.repoRoot ?? me.cwd
+// session's record says, the one under the registry's id for it before one under Claude Code's
+// (sessionsNow orders `mine` so); before the registry has written one, git is asked, then the folder.
+const recordRoot = async ($: EngineInterface, list: { open: Rec[]; mine: readonly string[] }): Promise<string> => {
+  for (const id of list.mine) {
+    const me = list.open.find(r => r.sessionId === id)
+    if (me) return me.repoRoot ?? me.cwd
+  }
   const cwd = await $.session.cwd()
   return (await run($, ['git', '-C', cwd, 'rev-parse', '--show-toplevel']))?.trim() || cwd
 }
@@ -221,7 +252,7 @@ const recordRoot = async ($: EngineInterface, list: { open: Rec[]; selfId: strin
 // recorded: noting it costs at most a judgment that comes back Proceed, where leaving it out would
 // hide a real clash from the other session (mod-kit refuses rather than guessing, lessons review of
 // #731; this guard had taken a failed look for no checkout).
-const recorder = async ($: EngineInterface, list: { open: Rec[]; selfId: string | null }) => {
+const recorder = async ($: EngineInterface, list: { open: Rec[]; mine: readonly string[] }) => {
   const root = await recordRoot($, list)
   const tmpdir = await $.env.get('TMPDIR').catch(() => undefined)
   const inCheckout = (path: string): Promise<boolean> =>
@@ -239,8 +270,10 @@ const unreadableRefusal =($: EngineInterface, toolUseId: string, names: string[]
 // it was judged against, and the paths. `strict` notes them only when the call ran without error
 // (an Edit that failed wrote nothing); a shell command that failed may have written first. `absent`
 // are the paths among them that are only a word a run was handed and were not on the disk when the
-// call was judged (#3606): each is noted only if it is there once the call has run.
-type ToNote = { list: { open: Rec[]; selfId: string | null }; paths: string[]; strict: boolean; absent: string[] }
+// call was judged (#3606): each is noted only if it is there once the call has run. `found` are the
+// paths among them that are only a folder a find starts from, standing for what its -exec handed a
+// run (#4014, collide.ts foundOnly): each is noted only if the disk does not say it is a folder.
+type ToNote = { list: { open: Rec[]; mine: readonly string[] }; paths: string[]; strict: boolean; absent: string[]; found: string[] }
 
 // #3606: whether nothing stands at the path, which only one answer of the disk says: Claude Code's
 // stat rejecting with ENOENT. A link that leads nowhere is answered as a link, and a path in a
@@ -277,6 +310,11 @@ const absentNow = async ($: EngineInterface, input: Record<string, unknown>, com
   }
 }
 
+// #4014: whether a folder stands at the path, which only the disk's own answer says. A file there
+// is the one thing a find starting from it hands on, so it is noted; so is a path the disk cannot
+// answer for, and one that is gone, whose own name is then what changed.
+const isFolder = async ($: EngineInterface, path: string): Promise<boolean> => (await $.fs.stat(path).catch(() => undefined))?.kind === 'dir'
+
 const watches = (tool: string) => WRITERS.has(tool) || tool === 'Bash'
 
 // Judges one call against the other sessions: the refusal, what to note once it runs, or undefined
@@ -290,13 +328,13 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
     if (!path) return undefined
     const list = await sessionsNow($, asks)
     if (list.unreadable.length) return unreadableRefusal($, toolUseId, list.unreadable)
-    const others = othersEditing(list.open, list.selfId, path)
+    const others = othersEditing(list.open, list.mine, path)
     if (others.length) {
       const root = others[0]?.repoRoot ?? null
-      const blocked = await decide($, toolUseId, { action: `edit ${path}`, shortName: base(path), messageWhat: quoteNames([relTo(path, root)]), doing: 'edit', root, others })
+      const blocked = await decide($, toolUseId, list, { action: `edit ${path}`, shortName: base(path), messageWhat: quoteNames([relTo(path, root)]), doing: 'edit', root, others })
       if (blocked) return blocked
     }
-    return { list, paths: [path], strict: true, absent: [] }
+    return { list, paths: [path], strict: true, absent: [], found: [] }
   }
 
   const command = String(input.command ?? '')
@@ -322,7 +360,7 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
     // it names apart, by its options or by GIT_DIR and GIT_WORK_TREE in front of it (collide.ts
     // whereGit). git itself is asked for each, with the command's own naming. Nobody else open,
     // nothing more is asked: there is no one for the command to collide with.
-    if (list.open.some(r => r.sessionId !== list.selfId)) {
+    if (list.open.some(r => !list.mine.includes(r.sessionId))) {
       const home = (await $.env.get('HOME').catch(() => undefined)) ?? ''
       placed ??= (await twice(asks, () => $.modkit.pipeline({ command, cwd, home, follow: true }))) as NonNullable<typeof placed>
       // The same command by its place in the line, or none: its folder is then one that cannot be followed.
@@ -364,7 +402,7 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
                 throw new Unanswered(`the checkout around ${repository} could not be looked for: ${errorText(err, 'collision-guard')}`)
               })
               add(around ?? undefined)
-              for (const r of new Set(list.open.flatMap(o => (o.sessionId !== list.selfId && o.repoRoot && !roots.includes(o.repoRoot) ? [o.repoRoot] : []))))
+              for (const r of new Set(list.open.flatMap(o => (!list.mine.includes(o.sessionId) && o.repoRoot && !roots.includes(o.repoRoot) ? [o.repoRoot] : []))))
                 if ((await asked($, `whether ${r} is a checkout of the repository it names`, ['git', '-C', r, 'rev-parse', '--absolute-git-dir']))?.trim() === repository) add(r)
             }
           }
@@ -378,12 +416,16 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
     // name to the judge or to a session, so the command is stopped, before anything is put to the
     // judge (Dan, 2026-10-03: anything that cannot be judged or read is Stop): with how to write it
     // where its words cannot be followed, and to try again where a lookup did not answer.
+    // #4383: from a call the guard cannot place, the open record may be this session's own, so the
+    // refusal says that and never that another session is open.
     if (untold !== undefined)
-      return refuse($, toolUseId, `Couldn't tell which checkout ${action} acts on (${untold.why}), and another session is open, so this was stopped.`, untold.way)
+      return list.unplaced !== undefined
+        ? unplacedRefusal($, toolUseId, list.unplaced, `An open session's record may be in the checkout ${action} acts on, which could not be told either (${untold.why})`, untold.way)
+        : refuse($, toolUseId, `Couldn't tell which checkout ${action} acts on (${untold.why}), and another session is open, so this was stopped.`, untold.way)
     for (const r of roots) {
-      const others = othersInRepo(list.open, list.selfId, r)
+      const others = othersInRepo(list.open, list.mine, r)
       if (!others.length) continue
-      const blocked = await decide($, toolUseId, { action, shortName: action, messageWhat: action, doing: 'run', root: r, others })
+      const blocked = await decide($, toolUseId, list, { action, shortName: action, messageWhat: action, doing: 'run', root: r, others })
       if (blocked) return blocked
     }
   }
@@ -411,11 +453,11 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
       if (root) byRoot.set(root, [...(byRoot.get(root) ?? []), u])
     }
     for (const [root, cmds] of byRoot) {
-      const others = othersInRepo(list.open, list.selfId, root)
+      const others = othersInRepo(list.open, list.mine, root)
       if (!others.length) continue
       const one = cmds.length === 1 ? cmds[0] : undefined
       const said = one ? named(one.words) : `${cmds.length} commands that cannot be read`
-      const blocked = await decide($, toolUseId, {
+      const blocked = await decide($, toolUseId, list, {
         action: `run ${one ? 'a command' : `${cmds.length} commands`} whose effect cannot be read (${cmds.map(u => `${u.words.join(' ')}: ${u.why}`).join('; ')}) with the shell command: ${command}`,
         shortName: said,
         messageWhat: said,
@@ -431,8 +473,8 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
   const list = await sessionsNow($, asks)
   if (list.unreadable.length) return unreadableRefusal($, toolUseId, list.unreadable)
   for (const w of written) {
-    const files = w.tree ? editedUnder(list.open, list.selfId, w.path) : [w.path]
-    const others = [...new Set(files.flatMap(p => othersEditing(list.open, list.selfId, p)))]
+    const files = w.tree ? editedUnder(list.open, list.mine, w.path) : [w.path]
+    const others = [...new Set(files.flatMap(p => othersEditing(list.open, list.mine, p)))]
     if (!others.length) continue
     const root = others[0]?.repoRoot ?? null
     const one = files.length === 1 ? (files[0] as string) : undefined
@@ -445,7 +487,7 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
       : one === w.path
       ? `remove ${w.path}`
       : `remove ${w.path} and everything in it, including ${files.join(', ')},`
-    const blocked = await decide($, toolUseId, {
+    const blocked = await decide($, toolUseId, list, {
       action: `${what} with the shell command: ${command}`,
       shortName: one ? base(one) : `${files.length} files in ${base(w.path)}`,
       messageWhat: one ? quoteNames([relTo(one, root)]) : o => quoteNames(files.filter(p => o.edits.includes(p)).map(p => relTo(p, root))),
@@ -459,7 +501,8 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
   // session's edit (#3323, collide.ts ShellWrite says why).
   const paths = written.filter(w => !w.unknown).map(w => w.path)
   const handed = handedOnly(read)
-  return { list, paths, strict: false, absent: await absentNow($, input, command, paths.filter(p => handed.includes(p))) }
+  const found = foundOnly(read)
+  return { list, paths, strict: false, absent: await absentNow($, input, command, paths.filter(p => handed.includes(p))), found: paths.filter(p => found.includes(p)) }
 }
 
 // Handed from the tool.check hook that let a call through to the tool.call hook around it,
@@ -535,6 +578,9 @@ export const register: Register = on => {
       const settled = plan.absent.length > 0 && !mayStillRun(result)
       for (const path of plan.paths) {
         if (settled && plan.absent.includes(path) && (await gone($, path))) continue
+        // #4014: a folder a find starts from is no file the run was handed, so it is no edit,
+        // whether or not the command has finished.
+        if (plan.found.includes(path) && (await isFolder($, path))) continue
         if (!(await recorded(path))) continue
         try {
           await $.sessions.noteEdit({ path })

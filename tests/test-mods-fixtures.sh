@@ -374,12 +374,10 @@ d="$(detail_of redtest-byte)"
 # The same byte in a failing test's name must not cut the failure line short: the Mac's paste stops
 # at it under a UTF-8 locale, dropping every later row. The locale comes from LANG, as in a Mac's
 # Terminal, because a locale set in reason()'s own shell and not exported reaches its commands only
-# when the caller already exported LC_ALL. The helper measures no paste, so this case measures it,
-# and says UNMEASURED where paste does not stop at the byte.
+# when the caller already exported LC_ALL. Where paste does not stop at the byte, as on Linux, the
+# helper's measure of paste prints UNMEASURED.
 BB_LOC="$(bad_byte_locale)"
-case "$(printf 'a\377b\nc\n' | env -u LC_ALL -u LC_CTYPE LANG="$BB_LOC" paste -sd';' -)" in
-  *';c') echo "SUITE-PART-UNMEASURED #3924 a failing test named with a byte that is not UTF-8: paste under $BB_LOC did not stop at such a byte on this machine, so this case could not show the fault" ;;
-esac
+bad_byte_measured paste "#3924 a failing test named with a byte that is not UTF-8" || true
 M3V="$TMPROOT/m3v"; mkmod "$M3V" redtest-rowbyte; printf 'x\n' > "$M3V/redtest-rowbyte/hooks/a.test.ts"
 out="$(env -u LC_ALL -u LC_CTYPE LANG="$BB_LOC" CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3V" 2>&1)"; code=$?
 line="$(printf '%s\n' "$out" | grep -a 'check-mods: redtest-rowbyte failed claude plugin test')"
@@ -1268,6 +1266,102 @@ out="$(STUB_LOG="$LOG" FAKE_CC_VERSION=2.1.332 CLAUDE_BIN="$TMPROOT/claude-eleve
   && ! printf '%s\n' "$out" | grep -q 'owns hooks' \
   && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' \
   && check "and on a Mac still running 2.1.332" ok || check "and on a Mac still running 2.1.332" "exit=$code out=$out"
+# A hook registered on a pattern (#4016). Claude Code takes '*', '<namespace>.*' and either negated
+# with a leading '!', and a matcher's plugin written '*' for every plugin. Such a hook hears every
+# call its pattern covers, so it is passed over on each listed call among them: it is reported once,
+# on one line naming those calls. A pattern that covers no listed call is not reported.
+M7G="$TMPROOT/m7g"; KNOWN7G="$TMPROOT/known7g.tsv"; : > "$KNOWN7G"
+hook7g(){   # $1 = mod  $2... = each hook's arguments before its handler, as written in the file
+  local m="$1" h; shift
+  mkmod "$M7G" "$m"
+  { printf 'export const register = on => {\n'
+    for h in "$@"; do printf '  on(%s, async ($, e, next) => next(e))\n' "$h"; done
+    printf '}\n'; } > "$M7G/$m/hooks/register.ts"
+}
+hook7g statestar "'state.*'"
+hook7g sessionstar "'session.*'"
+hook7g everything "'*'"
+hook7g everyplugin "'state.get', { plugin: '*' }"
+hook7g allbut "'!classic.*'"
+hook7g telemetries "'telemetry.*', { to: 'collector' }"
+hook7g uistar "'ui.*'"
+hook7g plain "'settings.read'"
+# The controls: patterns that cover no listed call, a pattern whose matcher names another plugin,
+# and a call that is not listed with every plugin named.
+hook7g quiet "'turn.*'" "'tool.*', { tool: 'Bash' }" "'state.*', { plugin: 'quiet' }" "'state.set', { plugin: '*' }"
+# A star in a field other than plugin is the one value the documentation says a string is.
+hook7g stardoor "'session.append', { door: '*' }"
+run7g(){
+  : > "$LOG"
+  out="$(STUB_LOG="$LOG" CLAUDE_BIN="$FAKE" CHECK_MODS_BYPASS_KNOWN="$KNOWN7G" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M7G" 2>&1)"; code=$?
+}
+line7g(){ printf '%s\n' "$out" | grep -F "check-mods: $1 hooks $2, which"; }   # $1 = mod  $2 = how its hook is named
+run7g
+[ "$code" -eq 1 ] && line7g statestar 'the pattern state.*' | grep -qF 'which covers state.get{plugin=engine}, which' \
+  && check "#4016 a hook on state.* fails, naming the state.get calls it is passed over on" ok \
+  || check "#4016 a hook on state.* fails, naming the state.get calls it is passed over on" "exit=$code out=$out"
+l="$(line7g sessionstar 'the pattern session.*')"
+for r in 'session.append{door=attachment}' session.compact session.identity session.info session.redact; do
+  case "$l" in *" $r"[,\ ]*) : ;; *) l="MISSING $r in: $l" ;; esac
+done
+case "$l" in "check-mods: sessionstar hooks"*) check "#4016 a hook on session.* fails, naming every session call it is passed over on" ok ;;
+  *) check "#4016 a hook on session.* fails, naming every session call it is passed over on" "$l | out=$out" ;; esac
+printf '%s\n' "$l" | grep -qF 'session.append{door=note} session.append{door=tool-message}, which it sends past for some of their calls,' \
+  && ! printf '%s\n' "$l" | sed 's/ wherever it sits first.*//' | grep -q 'state\.get\|settings\.read\|classic' \
+  && check "#4016 with the calls passed over only sometimes said so, and no call outside session named" ok \
+  || check "#4016 with the calls passed over only sometimes said so, and no call outside session named" "$l"
+l="$(line7g everything 'the pattern *')"
+[ "$(printf '%s\n' "$out" | grep -c '^check-mods: everything hooks')" -eq 1 ] \
+  && check "#4016 a hook on * fails once, on one line" ok || check "#4016 a hook on * fails once, on one line" "exit=$code out=$out"
+m=""
+for r in attribution.text 'classic.*' prompt.attachment prompt.compose prompt.context prompt.section 'session.append{door=attachment}' \
+  'session.append{door=compaction}' 'session.append{door=hook-context}' session.compact session.identity session.info session.redact \
+  settings.read skill.prompt 'state.get{plugin=engine}' env.get fs.list 'fs.stat{resolve=true}' 'session.append{door=note}' \
+  'session.append{door=tool-message}' ui.log wasm.compile; do
+  case "$l" in *" $r"[,\ ]*) : ;; *) m="$m $r" ;; esac
+done
+[ -n "$l" ] && [ -z "$m" ] && check "#4016 and that line names every listed call the hook is passed over on" ok \
+  || check "#4016 and that line names every listed call the hook is passed over on" "not named:$m | line=$l"
+[ -n "$l" ] && ! printf '%s\n' "$l" | grep -q 'telemetry' \
+  && check "#4016 but not telemetry.log, which the documentation says a hook on * never hears" ok \
+  || check "#4016 but not telemetry.log, which the documentation says a hook on * never hears" "line=$l"
+line7g everyplugin 'state.get{plugin=*}' | grep -qF '(as it routes state.get{plugin=engine})' \
+  && check "#4016 a state.get hook whose matcher names every plugin fails, keyed as it is written" ok \
+  || check "#4016 a state.get hook whose matcher names every plugin fails, keyed as it is written" "exit=$code out=$out"
+l="$(line7g allbut 'the pattern !classic.*')"
+case "$l" in *' settings.read '*) : ;; *) l="MISSING settings.read in: $l" ;; esac
+case "$l" in *'which covers'*' classic.*'*) l="NAMES classic.* in: $l" ;; esac
+case "$l" in "check-mods: allbut hooks"*) check "#4016 a hook on every event but one namespace fails, naming the listed calls outside it alone" ok ;;
+  *) check "#4016 a hook on every event but one namespace fails, naming the listed calls outside it alone" "$l | out=$out" ;; esac
+line7g telemetries 'the pattern telemetry.*{to=collector}' | grep -qF 'which covers telemetry.log{to=collector}, which' \
+  && check "#4016 a hook on telemetry.* fails, keyed by its pattern and its matcher" ok \
+  || check "#4016 a hook on telemetry.* fails, keyed by its pattern and its matcher" "exit=$code out=$out"
+line7g uistar 'the pattern ui.*' | grep -qF "which covers ui.log, which Claude Code's built-in security default sends past the user tier mods load in for some of their calls wherever it sits first" \
+  && check "#4016 a pattern whose one listed call is passed over only sometimes says so" ok \
+  || check "#4016 a pattern whose one listed call is passed over only sometimes says so" "exit=$code out=$out"
+# A hook that names its call keeps its line word for word.
+printf '%s\n' "$out" | grep -qxF "check-mods: plain hooks settings.read, which Claude Code's built-in security default sends past the user tier mods load in wherever it sits first (#875), so it runs only while /Library/Application Support/ClaudeCode/managed-settings.json keeps it out of first place (#876). Move it to an event that reaches a mod (tool.check for a PreToolUse check, turn.complete, command.run, session.end), or list it in $KNOWN7G with the issue deciding it." \
+  && check "#4016 a hook that names its call is reported in the words it always was" ok \
+  || check "#4016 a hook that names its call is reported in the words it always was" "exit=$code out=$out"
+# The run must have read the control mods for their silence to mean anything: the stub prints each
+# mod it passed, so a run that printed nothing fails these rows.
+printf '%s\n' "$out" | grep -q 'quiet ok' && ! printf '%s\n' "$out" | grep -q 'quiet hooks' \
+  && check "#4016 patterns that cover no listed call, or name another plugin, are not reported" ok \
+  || check "#4016 patterns that cover no listed call, or name another plugin, are not reported" "exit=$code out=$out"
+printf '%s\n' "$out" | grep -q 'stardoor ok' && ! printf '%s\n' "$out" | grep -q 'stardoor hooks' \
+  && check "#4016 a star in a matcher field other than plugin is read as that one value" ok \
+  || check "#4016 a star in a matcher field other than plugin is read as that one value" "exit=$code out=$out"
+# Listed by the pattern as written, with the issue deciding it, each passes; and a listing for a
+# pattern hook that has gone fails like any other.
+printf 'statestar\tstate.*\t#1: x\nsessionstar\tsession.*\t#1: x\neverything\t*\t#1: x\neveryplugin\tstate.get{plugin=*}\t#1: x\nallbut\t!classic.*\t#1: x\ntelemetries\ttelemetry.*{to=collector}\t#1: x\nuistar\tui.*\t#1: x\nplain\tsettings.read\t#1: x\n' > "$KNOWN7G"
+run7g
+[ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q 'everything ok' && ! printf '%s\n' "$out" | grep -q ' hooks .*, which' \
+  && ! printf '%s\n' "$out" | grep -q 'no longer hooks' \
+  && check "#4016 pattern hooks listed as they are written pass" ok || check "#4016 pattern hooks listed as they are written pass" "exit=$code out=$out"
+hook7g everything "'tool.check'"
+run7g
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -qF 'check-mods: everything no longer hooks *, so its line' \
+  && check "#4016 a listing for a pattern hook that has gone fails" ok || check "#4016 a listing for a pattern hook that has gone fails" "exit=$code out=$out"
 
 # 7e. The routes written in the other shapes (#3697). The security default also sends past the user
 #     tier session.append rows from three doors and telemetry.log rows for the collector, each with a

@@ -73,7 +73,8 @@ esac
 refuse() { printf '%s\n' "$1" >&2; exit 2; }
 OVERRIDE_HOW="Override for one push, explained to Dan first: SKIP_PR_REVIEW=1 <the push command>."
 
-# The libraries it reads through (merge-target.sh sources push-scope.sh and whole-number.sh).
+# The libraries it reads through (merge-target.sh sources merge-read.sh, push-scope.sh and
+# whole-number.sh, and does not load without each).
 # Missing, it cannot tell a push from anything else, so it refuses only what could be one, by the
 # cheap filter above. A payload here only for the pair it holds names push nowhere whole, and with
 # nothing to join its pieces it is let through.
@@ -81,7 +82,7 @@ if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null || ! declare -F ps_is_git_pus
   || ! declare -F mt_push_gate_scope >/dev/null || ! declare -F whole_above_zero >/dev/null; then
   named_whole || exit 0
   case "$payload" in *SKIP_PR_REVIEW=1*) exit 0 ;; esac
-  refuse "Refusing to push: lib/merge-target.sh, lib/push-scope.sh or lib/whole-number.sh is missing, so pr-review-push-gate.sh cannot tell whether this command pushes, and the lessons review of the branch cannot be asked. $OVERRIDE_HOW"
+  refuse "Refusing to push: lib/merge-target.sh, lib/merge-read.sh, lib/push-scope.sh or lib/whole-number.sh is missing, so pr-review-push-gate.sh cannot tell whether this command pushes, and the lessons review of the branch cannot be asked. $OVERRIDE_HOW"
 fi
 if ps_reader_missing jq python3; then
   named_whole || exit 0

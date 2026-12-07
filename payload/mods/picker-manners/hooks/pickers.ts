@@ -2,6 +2,7 @@
 // (docs/mods-design.md, "Picker manners (#615)").
 import { bareIssuesIn, issueRefsIn } from './mod-kit/openquestions.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
+import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 
 /**
  * The issues a question names, as a log line says them, without asking GitHub or the session's
@@ -13,10 +14,27 @@ export const issuesNamedIn = (question: string): string[] => [...issueRefsIn(que
  * Whether Dan's answer to a picker is one this mod writes onto an issue's Open questions (#1279):
  * its first question names an issue, and it is neither the design round guard's own picker, which
  * the guard records (#2261), nor a question in the guard's words asked without its source, which
- * is written nowhere (#2253). The one rule the hook refuses by (#3321) and the count of past
- * pickers reads (tools/picker-check-count.ts), so that number is this code's own (L107).
+ * is written nowhere (#2253), nor a question the bigger is better guard owes him, which that guard
+ * records alone (#4375). The rule the count of past pickers reads
+ * (tools/picker-check-count.ts), so that number is this code's own (L107). The hook refuses by
+ * heldToReadable, which also holds an owed question that names an issue, so the count leaves
+ * those out.
  */
-export const writtenOnIssue = (question: string, source: unknown): boolean => question !== '' && !guardAsks(source) && !guardIgnores(question, source) && issuesNamedIn(question).length > 0
+export const writtenOnIssue = (question: string, source: unknown): boolean =>
+  question !== '' && !guardAsks(source) && !guardIgnores(question, source) && biggerOwed(source) === undefined && issuesNamedIn(question).length > 0
+
+/**
+ * Whether a picker is refused where Dan could not read it as written (#3321): one whose answer is
+ * written onto an issue, and a question the bigger is better guard owes him that names one. The
+ * second is written nowhere by this mod, and is held all the same: the guard records his answer
+ * against the words he read, and a session can send any words under that source while the guard
+ * is not loaded.
+ */
+export const heldToReadable = (question: string, source: unknown): boolean => writtenOnIssue(question, source) || (biggerOwed(source) !== undefined && issuesNamedIn(question).length > 0)
+
+/** What Dan and the session are told when a question the bigger is better guard owes him names issues: it goes onto none of them, answered or not (#4375). */
+export const owedLeftOff = (named: readonly string[]): string =>
+  `Picker manners did not add this question to ${named.map(x => `${x}'s`).join(', ')} Open questions: a question the bigger is better guard asks is recorded by the guard alone, and nothing of it is written onto an issue.`
 
 /**
  * Which of the issues the bigger is better guard's picker names it is written onto, and which it is
@@ -38,9 +56,12 @@ export const leftOffIssues = (left: readonly string[], here: { repo: string } | 
 /**
  * The refusal of a picker Dan could not read as written whose answer would be written onto an
  * issue (#3321; Dan, 2026-11-21: "Refuse outright"), in words that say what to change. `unread` is
- * what mod-kit's askFault found.
+ * what mod-kit's askFault found. A question under the bigger is better guard's owed source is
+ * written onto no issue, so its refusal claims no write and says whose wording is asked there.
  */
-export const unreadRefusal = (unread: { what: string; fault: string }, question: string): string => {
+export const unreadRefusal = (unread: { what: string; fault: string }, question: string, source?: unknown): string => {
+  if (biggerOwed(source) !== undefined)
+    return `${unread.what} would not reach Dan as written: ${unread.fault}. The bigger is better guard records his answer to a question it owes him against the words he read, and that covers only words he could read whole, so nothing was asked and nothing is recorded. Under this source only the guard's own wording is asked: send the call the guard handed you, and where this was that call, tell Dan in one line that the guard's question could not be shown as written.`
   const where = `${issuesNamedIn(question).map(x => `${x}'s`).join(', ')} Open questions`
   const how = /UTF-16 code units|rows in a window/.test(unread.fault)
     ? 'Ask it again shorter: put the background in your message above the picker, and ask one decision at a time.'
