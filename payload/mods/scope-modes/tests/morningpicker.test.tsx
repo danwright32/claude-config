@@ -126,6 +126,11 @@ test('a morning shaped like 2026-12-06, which asked 35 pickers, asks 2: the one 
   ])
   // The same call sent again is refused: an answered picker is spent.
   expect((await askPicker($, built, 'q1b')).deny).toBeDefined()
+  // The morning turn ends with the page open. His paste is a message of its own, so the read back
+  // is asked in a later turn, and is counted with the morning all the same.
+  await turnEnd($, 'morning')
+  await clock.settle()
+  await turnStart($, 'paste', 'Morning ticks m1: 4.3 | other: none')
   // The page: he ticks one held merge, copies and pastes, and the read back is the second picker.
   expect((await tool4561($, { pasted: '4.3 please' }, 'm2')).deny).toContain('it begins "Morning ticks m1:"')
   const back = await tool4561($, { pasted: 'Morning ticks m1: 4.3 | other: none' }, 'm2')
@@ -136,12 +141,13 @@ test('a morning shaped like 2026-12-06, which asked 35 pickers, asks 2: the one 
   answers[String(read.questions[0]?.question)] = 'Record these ticks'
   const second = await askPicker($, read, 'q2')
   expect((second.context ?? []).join('\n')).toContain('Dan ticked 4.3 (Merge pull request 4605, held overnight).')
-  await turnEnd($, 'morning')
+  await turnEnd($, 'paste')
   await clock.settle()
   // Thirty five pickers on the morning this replays; two here, with the two refused calls never reaching him.
   expect(w.asked).toHaveLength(2)
+  // Kept for the next night's report: the morning turn's one, then the read back asked after it.
   const counted = String(w.files[`${SLEEP}/morning-pickers/g0.jsonl`] ?? '').trim().split('\n').map(l => JSON.parse(l) as { asked: number; by: string })
-  expect(counted.map(c => c.asked)).toEqual([2])
+  expect(counted.map(c => [c.by, c.asked])).toEqual([['s1', 1], ['s1', 1]])
 })
 
 test('a subagent, a picker of several questions this mod did not build, and a row with no plain words never reach Dan as the morning picker (#4561)', withDeps, async ($, on) => {

@@ -11,8 +11,6 @@ import type { HeldDelivery } from './nightheld.ts'
 import type { ItemState, Named } from './settled.ts'
 import { lookKinds, sameRows, type NightQuestion } from './wake.ts'
 
-/** Rows of the night's report that say GitHub could not be read overnight: settled once it answers. */
-export const GITHUB_UNREAD_ROW = /GitHub was not checked at all|could not be read from GitHub for /
 
 /** What the wiring needs of the mod around it, each already bound to the session. */
 export type MorningIo = {
@@ -110,12 +108,22 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
   return said.join(', and ')
 }
 
-export const githubAnswers = async (io: MorningIo): Promise<boolean> => {
+const UNREAD_AT_ALL = /GitHub was not checked at all/
+const UNREAD_FOR = /could not be read from GitHub for ([\w.-]+\/[\w-]+(?:\.[\w-]+)*)/
+
+// The fact that settles a row saying GitHub could not be read overnight (#4561), or null: the same
+// read answers now. For the night's whole check that is who is signed in; for one repository's
+// reads it is that repository, whose read may have failed for a reason of its own.
+export const githubSettles = async (io: MorningIo, row: string): Promise<string | null> => {
+  const repo = UNREAD_FOR.exec(row)?.[1]
+  const read = UNREAD_AT_ALL.test(row) ? ['api', 'user', '--jq', '.login'] : repo !== undefined ? ['api', `repos/${repo}`, '--jq', '.full_name'] : null
+  if (read === null) return null
   try {
-    return 'stdout' in (await io.gh(['api', 'user', '--jq', '.login']))
+    if (!('stdout' in (await io.gh(read)))) return null
   } catch {
-    return false
+    return null
   }
+  return read[1] === 'user' ? 'GitHub answers now' : `GitHub answers for ${repo} now`
 }
 
 export const MORNING_PICKER_SCHEMA = {

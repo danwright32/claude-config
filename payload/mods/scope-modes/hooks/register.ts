@@ -96,8 +96,7 @@ import { inputTexts } from './mod-kit/inputs.ts'
 import { morningId } from './mod-kit/morningpicker.ts'
 import { MORNING_TOOL, type KeptMorning } from './morningbatch.ts'
 import {
-  GITHUB_UNREAD_ROW,
-  githubAnswers,
+  githubSettles,
   heldSettled,
   morningKeptFor,
   MORNING_PICKER_DESCRIPTION,
@@ -2245,11 +2244,12 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   // (lessons review at 53fe8bd). Only that one session ends the night, so no claim is needed. A file
   // that cannot be read, or is not there, is said, never read as nothing needing Dan (L215).
   const needs = night.generation === null ? null : await needsOfNight($, night.generation)
-  // A row that says GitHub could not be read overnight is settled once GitHub answers (#4561).
-  let look: string[] = needs !== null && !('unread' in needs) && night.offers ? needs.look : []
-  if (look.some(t => GITHUB_UNREAD_ROW.test(t)) && (await githubAnswers(morningIo($)))) {
-    settled.push(...look.filter(t => GITHUB_UNREAD_ROW.test(t)).map(t => `${t}: not asked, since GitHub answers now`))
-    look = look.filter(t => !GITHUB_UNREAD_ROW.test(t))
+  // A row that says GitHub could not be read overnight is settled once the same read answers (#4561).
+  const look: string[] = []
+  for (const t of needs !== null && !('unread' in needs) && night.offers ? needs.look : []) {
+    const fact = await githubSettles(morningIo($), t)
+    if (fact === null) look.push(t)
+    else settled.push(`${t}: not asked, since ${fact}`)
   }
   const needsSaid = (): Pick<Parameters<typeof morningPrompt>[0], 'look' | 'needsUnread' | 'needsUnfinished'> => {
     if (needs === null) return {}
@@ -6663,6 +6663,8 @@ export const register: Register = on => {
       }
       const answered = ownMorningPicker ? pickerAnswered(r) : undefined
       if (ownMorningPicker && answered !== undefined) ownMorningPicker[answered ? 'answered' : 'unanswered']++
+      // The morning picker asked after the morning turn (the read back of its page, a row asked again) is that morning's too.
+      if (ownMorning && !ownMorningPicker && pickerAnswered(r) !== undefined) await noteMorningCount($, morningIo($), morningGeneration, 1)
       if (mayOpen && !r.deny) await noteOpened($, raw, r)
       if (filing && !r.deny) await noteProposalFiled($, filing.dir, r)
       // A morning picker of proposals Dan answered: what he left is declined (#1389).

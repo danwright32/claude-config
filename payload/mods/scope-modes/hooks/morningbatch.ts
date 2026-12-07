@@ -254,16 +254,20 @@ export const pageOf = (kept: KeptMorning): string => {
       ? `<section><h2>${esc(title)}</h2><p class="hint">${esc(hint)}</p>${items
           .map(
             i =>
-              `<label class="row"><input type="checkbox" data-set="${i.set}" value="${esc(i.key)}"><span class="box" aria-hidden="true"></span><span class="text"><span class="name">${esc(i.label)}${i.recommended ? '<span class="rec">Recommended</span>' : ''}</span><span class="does">${esc(i.does)}</span></span></label>`,
+              `<label class="row"><input type="checkbox" data-set="${i.set}" value="${esc(i.key)}"><span class="box" aria-hidden="true"></span><span class="text"><span class="name">${esc(i.label)}${i.recommended ? '<span class="rec">Recommended</span>' : ''}</span>${i.does ? `<span class="does">${esc(i.does)}</span>` : ''}</span></label>`,
           )
           .join('')}</section>`
       : ''
-  const of = (kind: RowKind) => own.filter(r => r.kind === kind).map(r => ({ key: r.n, set: 'rows' as const, label: tickLabel(r), does: tickDoes(r), recommended: r.recommend }))
+  // The page has room a picker's answer lacks, so a row is said whole and once.
+  const of = (kind: RowKind) =>
+    own
+      .filter(r => r.kind === kind)
+      .map(r => ({ key: r.n, set: 'rows' as const, label: r.kind === 'merge' ? tickLabel(r) : `${r.n} ${r.says}`, does: r.kind === 'merge' ? tickDoes(r) : recordsOf(r).trim(), recommended: r.recommend }))
   const body = [
-    group('Bigger versions to build next', 'Tick each bigger version to build. One left unticked is kept as built.', (kept.besideRows ?? []).map(r => ({ key: r.key, set: 'other' as const, label: r.label, does: r.description, recommended: false }))),
     group('Pull requests to merge', 'Tick each to merge once its checks are green. One left unticked is held for you to read.', of('merge')),
     group('Held actions', 'Tick each to run now. One left unticked is not run.', of('do')),
     group('From the night\'s report', 'Tick each to have looked into now. One left unticked stays as the report says it.', of('look')),
+    group('Bigger versions to build next', 'Only if you chose to pick these yourself in the picker. Tick each bigger version to build. One left unticked is kept as built.', (kept.besideRows ?? []).map(r => ({ key: r.key, set: 'other' as const, label: r.label, does: r.description, recommended: false }))),
   ].join('')
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Morning ticks</title>
@@ -311,6 +315,7 @@ const line=()=>'Morning ticks '+id+': '+(of('rows').join(', ')||'none')+' | othe
 const count=document.getElementById('count'),done=document.getElementById('done'),shown=document.getElementById('line');
 const said=()=>{const n=boxes.filter(b=>b.checked).length;count.textContent=n?n+' ticked':'Nothing ticked';done.hidden=true;shown.hidden=true};
 boxes.forEach(b=>b.addEventListener('change',said));
+said();
 document.getElementById('copy').addEventListener('click',async()=>{
   const text=line();shown.textContent=text;shown.hidden=false;done.hidden=false;
   try{await navigator.clipboard.writeText(text);done.textContent='Copied. Paste it into the session.'}

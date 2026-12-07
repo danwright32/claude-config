@@ -74,10 +74,20 @@ test('the page holds every row past the picker as a tick box with nothing ticked
   if (!kept) throw new Error('no call')
   expect(kept.page).toEqual(['3.10', '4.1', '4.2'])
   const page = pageOf(kept)
+  // The page has room, so a row is said whole and once, never cut short as a picker's answer is.
+  const long = 'Run the test loop that the merge guard read as possibly running the merge helper, in the worktree for issue 4588'
+  const roomy = pageOf(morningCall('m2', [...rows.slice(0, 11), { ...held(2), says: long }], BESIDE) as never)
+  expect(roomy.split(long)).toHaveLength(2)
+  expect(roomy).not.toContain('<span class="does"></span>')
+  // A browser that puts ticks back on a reload has them counted at once, never shown under "Nothing ticked".
+  expect(page).toContain("boxes.forEach(b=>b.addEventListener('change',said));\nsaid();")
   expect(page.match(/type="checkbox"/g)).toHaveLength(4)
   expect(page).not.toContain(' checked')
   for (const text of ['value="3.10"', 'value="4.1"', 'data-set="other" value="t1"', 'Making report 1 faster', '3.10 Merge #4510', 'Run &lt;the&gt; &quot;probe&quot; &amp; more', 'Copy selection', '"m1"']) expect(page).toContain(text)
   expect(page).not.toContain('value="3.1"')
+  // The morning's own rows come first: the other guard's are for him only where he chose to tick them himself, and say so.
+  expect(page.indexOf('value="4.2"')).toBeLessThan(page.indexOf('data-set="other"'))
+  expect(page).toContain('Only if you chose to pick these yourself in the picker. Tick each bigger version to build. One left unticked is kept as built.')
   expect(pastedLine('m1', ['3.10', '4.2'], ['t1'])).toBe('Morning ticks m1: 3.10, 4.2 | other: t1')
   expect(pastedTicks('here you go\nMorning ticks m1: 3.10, 4.2 | other: t1\n')).toEqual({ id: 'm1', rows: ['3.10', '4.2'], other: ['t1'] })
   expect(pastedTicks(pastedLine('m1', [], []))).toEqual({ id: 'm1', rows: [], other: [] })

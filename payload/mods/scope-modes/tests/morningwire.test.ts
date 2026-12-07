@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { heldSettled, githubAnswers, type MorningIo } from '../hooks/morningwire.ts'
+import { heldSettled, githubSettles, type MorningIo } from '../hooks/morningwire.ts'
 
 const ROOT = '/Users/dan/Apps/config'
 const GREEN = JSON.stringify({ state: 'OPEN', statusCheckRollup: [{ conclusion: 'SUCCESS' }, { conclusion: 'SKIPPED' }] })
@@ -85,15 +85,27 @@ test('a held call that names nothing GitHub holds and no worktree is asked, with
   expect(asked).toEqual([])
 })
 
-test('GitHub answers only when gh says who is signed in, and a gh that fails or throws is no answer', async () => {
-  const io = (gh: MorningIo['gh']) => ({ gh }) as unknown as MorningIo
-  expect(await githubAnswers(io(async () => ({ stdout: 'someone\n' })))).toBe(true)
-  expect(await githubAnswers(io(async () => ({ failures: ['gh exited 1'] })))).toBe(false)
-  expect(
-    await githubAnswers(
-      io(async () => {
-        throw new Error('spawn failed')
-      }),
-    ),
-  ).toBe(false)
+test('a row saying GitHub could not be read is settled only by the same read answering now: who is signed in, or the one repository the row names', async () => {
+  const asked: string[] = []
+  const io = (answers: (args: string[]) => boolean) =>
+    ({
+      gh: async (args: string[]) => {
+        asked.push(args.join(' '))
+        return answers(args) ? { stdout: 'ok\n' } : { failures: ['gh exited 1'] }
+      },
+    }) as unknown as MorningIo
+  const login = 'Not checked overnight: GitHub was not checked at all: the gh login could not be read (error connecting to api.github.com)'
+  const repo = 'Merged pull requests could not be read from GitHub for o/s: HTTP 502.'
+  expect(await githubSettles(io(() => true), login)).toBe('GitHub answers now')
+  expect(await githubSettles(io(() => false), login)).toBeNull()
+  expect(asked).toEqual(['api user --jq .login', 'api user --jq .login'])
+  // A repository's own read may have failed for a reason of its own, so it is that repository that must answer.
+  expect(await githubSettles(io(a => a[1] === 'repos/o/s'), repo)).toBe('GitHub answers for o/s now')
+  expect(await githubSettles(io(a => a[1] === 'user'), repo)).toBeNull()
+  expect(asked.slice(2)).toEqual(['api repos/o/s --jq .full_name', 'api repos/o/s --jq .full_name'])
+  // Any other row is settled by nothing here, with GitHub never asked, and a gh that throws settles nothing.
+  asked.length = 0
+  expect(await githubSettles(io(() => true), 'Done overnight, check it: Milestone touched overnight: o/r "Ungrouped"')).toBeNull()
+  expect(asked).toEqual([])
+  expect(await githubSettles({ gh: async () => Promise.reject(new Error('spawn failed')) } as unknown as MorningIo, login)).toBeNull()
 })
