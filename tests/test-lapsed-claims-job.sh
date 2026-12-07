@@ -74,7 +74,7 @@ cat > "$OWN/skills/orchestrate/claim-issue.sh" <<STUB
 printf '%s\n' "\$*" >> "$WORK/calls"
 [ "\$1" = lapsed ] || exit 9
 f="$CLAIMS/\$(printf '%s' "\$2" | tr / _)"
-if [ -e "\$f.fail" ]; then echo "CANNOT READ: the search for claimed issues in \$2 failed: HTTP 502"; exit 3; fi
+if [ -e "\$f.fail" ]; then echo "CANNOT READ: the search for claimed issues in \$2 failed: HTTP 502"; echo "TRACE LINE after the reason"; exit 3; fi
 [ -f "\$f" ] && cat "\$f"
 exit 0
 STUB
@@ -153,6 +153,7 @@ out="$(run lapsed-claims)"; rc=$?
 check "failed read: exits 1" test "$rc" -eq 1
 check "failed read: writes the failure marker" test -s "$MARK"
 check "failed read: the marker names the repository and the reason" grep -q '^o/merge-only: CANNOT READ: .*HTTP 502' "$MARK"
+check "failed read: only the first line of the read's output reaches the marker" test "$(grep -c 'TRACE LINE' "$MARK")" -eq 0
 check "failed read: the rows of the read that worked are kept" grep -qF "o/deploys${T}4036${T}" "$LIST"
 check "failed read: records failed" grep -q "${T}failed${T}" "$REC"
 out="$(run stuck)"

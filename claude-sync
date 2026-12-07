@@ -17885,7 +17885,7 @@ do_lapsed_claims(){
   if [ ! -f "$script" ]; then
     printf 'the claim script is not at %s\n' "$script" >> "$fails"
   elif ! repos="$(jq -r '[((.mergeOnly // [])[] | .repo?), (.mayDeploy // [])[]] | map(strings) | unique | .[]' "$repofile" 2>&1)"; then
-    printf 'the list of repositories at %s could not be read: %s\n' "$repofile" "$(printf '%s' "$repos" | head -n 1)" >> "$fails"
+    printf 'the list of repositories at %s could not be read: %s\n' "$repofile" "${repos%%$'\n'*}" >> "$fails"
   else
     for repo in $repos; do
       n=$((n + 1)); rc=0
@@ -17907,7 +17907,7 @@ do_lapsed_claims(){
         tok=""
       fi
       if [ "$rc" -ne 0 ]; then
-        printf '%s: %s\n' "$repo" "$(printf '%s\n' "$out" | head -n 1)" >> "$fails"
+        printf '%s: %s\n' "$repo" "${out%%$'\n'*}" >> "$fails"
         continue
       fi
       printf '%s\n' "$out" | awk -F'\t' -v r="$repo" '$1 == "LAPSED" && NF >= 5 { print r "\t" $2 "\t" $3 "\t" $4 "\t" $5 }' >> "$rows"
