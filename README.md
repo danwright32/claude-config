@@ -5519,7 +5519,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-four PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 300 seconds,
+Forty-five PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 300 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -5810,6 +5810,18 @@ start reads the payload and finds no skip
 2026-11-05: 0.007 to 0.008 seconds on `git push -u origin fix/2302-slack-drafts-only`, five readings
 at load average 48 by bash's timer around the gate alone, since a command naming no Slack endpoint,
 script file or interpreter is answered before anything loads; it acts on a Slack send, not a push
+
+</td></tr>
+<tr><td>
+
+`review-before-pr-gate.sh` (#4358)
+
+</td><td>
+
+2026-12-06: 0.0058 to 0.0061 seconds on `git push -u origin fix/4358-review-before-pr-create`,
+five readings at load average 15 by a python timer around the gate alone, since a payload naming
+no gh word with pr after it is answered by one expression before anything loads; it acts on
+`gh pr create`, not a push
 
 </td></tr>
 <tr><td>
