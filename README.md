@@ -78,11 +78,17 @@ back.
   Code 2.1.332 with stand in files: refused in 3 of 3 runs per rule, read in 3 of 3 without. They
   do not stop a program that opens the file itself (`git`, `ssh`, the CLIs, a script), nor a
   recursive search started from the home folder: both read the stand in with the rules in force.
+  A fourth rule, `Read(~/.claude/state/merge-readings.key)` (#4504), names one file and no folder:
+  the key the merge gates sign their shared readings with. The hook that refuses a session's Edit,
+  Write and Bash calls on that key never sees a Read call, so this rule is what keeps the Read
+  tool off it. The readings folder beside the key stays readable, since a reading made without
+  the key is taken by no gate. No run with a stand in file has been made for this rule, and like
+  the other three it does not stop a program that opens the file itself.
   Unlike every other shared setting this one is ADDED, never written whole: a pull adds each rule
   a Mac's `permissions.deny` lacks and leaves that Mac's own allow, ask and deny rules, its mode
   and the rest of `permissions` exactly as they were. A rule is never removed, so taking one out
   of this file leaves it on each Mac. Only `deny` may sit under `permissions` here, and only these
-  three rules: anything else is refused whole, since a wider rule would stop sessions on both Macs
+  four rules: anything else is refused whole, since a wider rule would stop sessions on both Macs
   reading their own files. `claude-sync status` names a rule a Mac's `settings.json` lacks.
 - `payload/rtk-exclude-commands.txt`: the commands rtk leaves alone on every Mac, one per line
   (claude-config#1427). rtk keeps that list in its own config outside `~/.claude`
@@ -1706,6 +1712,16 @@ this Mac's full suite slot, and keeps its results beside its own output rather t
 `tests/test-receive-touched-suites.sh` holds the receive's side and `hooks/test-touched-suites.sh`
 the rule itself.
 
+A receive is as long as its busiest lane, and a lane holding one of the two slowest suites could not
+finish in 300 seconds (claude-config#4519). Measured on the personal MacBook on 2026-12-06:
+`test-hook-coverage.sh` took 548 to 762 seconds before and 5 to 11 after, since it now reads the
+suites once and `lib/hook-output.py` works out which hook names which once; the merge helper suite
+took 166 to 173 seconds with the load average under 25 (265 to 269 above 40), and its two halves,
+`test-merge-when-ready.sh` (sections 1 to 9b) and `test-merge-when-ready-ci.sh` (9c to 10), 89 and
+94 seconds each alone. A replayed receive that picks the hook coverage suite took 219 seconds instead
+of 695. One that picks all seven merge suites still took 623, held up by `test-pr-review.sh` and
+`test-merge-script-route.sh`, so #4519 stays open for them.
+
 The nightly run is `recheck` with its own limit, `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds,
 three hours), recorded in `.hook-tests` as any run is. Its own outcome is
 `~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere. A failed run, or one that
@@ -2616,7 +2632,7 @@ shortens the record itself, which is only ever added to: a picker costs it one `
 shapes on 2026-11-26, a record of 10,000 judged pickers is 6.3 MB and reads in 0.04 to 0.25
 seconds, and one of 100,000 is 63 MB and reads in 1.3 to 3.8.
 
-`hooks/test-announce-answer-note.sh` holds the hook, and `hooks/test-merge-when-ready.sh`
+`hooks/test-announce-answer-note.sh` holds the hook, and `hooks/test-merge-when-ready-ci.sh`
 merges an announcement through the helper, with the real gate and the real hook, on an approval
 that was only ever in the session.
 
@@ -3194,10 +3210,14 @@ already refuses a session's writes to the record of Dan's lesson answers, refuse
 its key the same way: an Edit, Write, MultiEdit or NotebookEdit that lands in the folder or on the
 key, followed on disk through `..`, another case and links, and a Bash command that names either,
 a read as much as a write. That guard is a tripwire on what a call names and no sandbox: a path a
-script builds as it runs is not named, the Read tool passes through no hook, and a process outside
-Claude Code running as the same user reads the key freely. What the key changes is that planting a
-reading now takes reading the key first, where it took one write into the folder. A claim file is
-not signed, and one put there by hand can only make gates wait before they read for themselves.
+script builds as it runs is not named, and a process outside Claude Code running as the same user
+reads the key freely. The Read tool passes through no hook, so a Read deny rule both Macs share,
+`Read(~/.claude/state/merge-readings.key)`, is what refuses it the key (#4504, under
+`permissions.deny` in "What syncs"). The readings folder has no such rule: a reading holds a gate's
+answer and no secret, and one made without the key is taken by no gate. What the key changes is
+that planting a reading now takes reading the key first, where it took one write into the folder.
+A claim file is not signed, and one put there by hand can only make gates wait before they read
+for themselves.
 `lib/merge-reading-share.py` keeps the records and `test-merge-reading-share.sh` holds the cases.
 Measured on 2026-12-05, on one command that runs `test-scanners-before-push.sh` (3,084 lines) through
 the merge gates started together, five samples each with a load average between 9 and 21: a median
@@ -4264,12 +4284,13 @@ nothing new and behaves as it did. Two things sleep mode holds a typed admin mer
 of the helper's: that it is a squash, and that the base branch requires at least one check. The
 merge method is judged against the ruleset, and the checks by `block-red-merge.sh`, as above.
 The bypass merge and sleep mode checks are `hooks/test-merge-when-ready-bypass.sh`. Since
-claude-config#3572 the helper's checks are six suites, not one: on 2026-11-24 the single
+claude-config#3572 the helper's checks are several suites, not one: on 2026-11-24 the single
 `hooks/test-merge-when-ready.sh` ran past the runner's 1,200 second wall limit on GitHub's runners,
 so its sections were cut into `test-merge-when-ready.sh` (the documentation checks and sections 1
-to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 to 30), `-untested` (31 to 33) and
-`-bypass`, each dealt to a part by its own measured cost. All six run the helper in one shared
-world, `hooks/lib/merge-when-ready-harness.sh`.
+to 9b), `-ci` (9c to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 to 30),
+`-untested` (31 to 33) and `-bypass`, each dealt to a part by its own measured cost. Sections 9c to
+10 left the first suite for `-ci` on 2026-12-06 (claude-config#4519), when it was still the longest
+a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`.
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a
@@ -6054,6 +6075,25 @@ name with none of its text, and a push run from a subdirectory showed both judge
 that subdirectory, so it went through unjudged. `test-push-changes.sh` fails if either gate grows
 its own copy again. Only the test gate asks the library to start a stacked branch's range at its
 base (`pc_resolve "$cmd" stacked`, the section above, #3444); the simplify gate does not.
+
+The judge call always has a time limit (#4528). `pc_judge` runs `claude -p` under `timeout` or
+`gtimeout` for the seconds its gate hands it, and where neither is installed, under
+`hooks/lib/run-with-limit.sh` ("A time limit that ends the whole process group", above), which
+comes back with the same 124 at the limit. Stock macOS ships neither command, and until this the
+call then ran with no limit at all: on the personal MacBook, which had neither on 2026-12-06, a
+judge that never answered held the hook until Claude Code stopped it at the 120 seconds of its
+registration. A call the limit ends is named as timed out, and each gate does with that what it
+does on a Mac that has `timeout`: the simplify gate and a full length first reading of the test
+gate allow the push unjudged and say so, and a shortened first reading or a further reading
+refuses as could not judge. So on a Mac with neither command, a judge that hangs past its 90
+seconds now ends as that notice or that refusal, where the hook's own stop at 120 used to refuse
+the push. The runner sends KILL 2 seconds after its TERM, so a call can end up to 2 seconds past
+its limit, still inside the 110 the test gate keeps to. The judge is never started with no
+limit: with no `timeout` command and no runner beside the library, or with a runner that starts
+nothing (a limit that is not a whole number of seconds from 1, no usable `python3`), the error
+names which, and no call is counted. One real haiku call through the runner answered in 3
+seconds and one given a limit of 1 second came back as timed out after 2 (2026-12-06, one run
+each).
 
 The simplify judge is shown the diff's hunks, never whole files, so it cannot see a use on an
 unchanged line away from them. On 2026-10-25 it blocked a work project's push calling an import unused
