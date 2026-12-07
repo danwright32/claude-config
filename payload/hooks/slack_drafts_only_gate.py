@@ -8472,8 +8472,8 @@ def phase_times():
     return times
 
 
-# How long the judgement took on the clock its budget is held to, for the suites that hold each real
-# judgement to a share of that budget (claude-config#4328). With SLACK_GATE_TIME_LOG naming a file,
+# How long the judgement took on the clock its budget is held to, for a suite that records how close
+# a real judgement comes to that budget (claude-config#4328). With SLACK_GATE_TIME_LOG naming a file,
 # one line is appended once the verdict is printed: the seconds (or, under a test run's step clock,
 # the steps) from the moment the walk's clock started, and the processor seconds of the whole
 # process. Unlike the phase log nothing is wrapped, so the judgement costs what it costs unlogged.
