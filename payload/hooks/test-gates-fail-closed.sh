@@ -488,16 +488,18 @@ for g in $(cat "$WORK/needing"); do
 done
 
 # ---------------------------------------------------------------------------
-echo "a push gate refuses when lib/push-scope.sh is in place and defines no reader (claude-config#4117)"
+echo "a push gate refuses when lib/push-scope.sh is in place and leaves a function it calls undefined (claude-config#4117)"
 
 # The run above takes a library away, which the gates marked allow0 let through saying so. A file
 # that is in place and unusable is another state: one holding nothing loads with no error and
-# defines nothing, and one cut short inside a function fails to load. Neither is a missing file, and
-# with either nothing in the gate can tell a push from any other command. So each allow0 gate that
-# judges a push is run on a copy of the hooks with the library whole, emptied, and cut at the line
-# that opens its reader. It must refuse the push for the last two, naming the file and neither
-# cause that is not the real one, pass any other command in silence, and read no override, since
-# the raw text cannot say where in the command one stands.
+# defines nothing, one cut short inside a function fails to load, and one cut between two functions
+# loads with no error and defines only what stands above the cut. None is a missing file, and with
+# any of them the gate cannot tell a push from any other command. So each allow0 gate that judges a
+# push is run on a copy of the hooks with the library whole, emptied, cut at the line that opens its
+# reader, cut between the reader and the function that says whether a command pushes, and cut below
+# every function the gate calls. It must refuse the push for all but the first, naming the file and
+# neither cause that is not the real one, pass any other command in silence, and read no override,
+# since the raw text cannot say where in the command one stands.
 awk -F '\t' '$2 ~ /^git push / && $3 ~ /^allow0/ { print $1 }' "$WORK/table" > "$WORK/unusable-gates"
 for g in require-tests-before-push.sh simplify-before-push.sh check-public-assets.sh; do
   grep -q -x -F "$g" "$WORK/unusable-gates" && ok \
@@ -508,15 +510,60 @@ unusable_override(){ # unusable_override <gate> -> the override the gate reads w
     require-tests-before-push.sh) printf 'SKIP_TEST_CHECK' ;;
     simplify-before-push.sh) printf 'SKIP_SIMPLIFY_CHECK' ;;
     check-public-assets.sh) printf 'SKIP_ASSET_CHECK' ;;
+    # A gate with no override named here has none to try, and a command starting "=1" would be
+    # refused whatever the gate reads, so the row is failed by name and never run on it.
+    *) return 1 ;;
   esac
 }
-# The two fixtures are read to be what the rows below say they are (L48), without loading either: the
-# emptied file holds no bytes, and the cut one is the library as far as the line that opens its
-# reader and no further, so it ends inside a function that nothing closes.
+# The check a gate makes after loading must ask for every function of the library the gate calls: one
+# cut cleanly between two functions loads with no error and defines the ones above the cut, so a
+# check that asks for one of those passes it, and the first call to one below the cut is a command
+# not found the gate carries on past. Each gate keeps the names it asks for in PS_NEEDS and hands
+# that list to declare -F on the line that loads the library.
+# unchecked_ps_calls <gate file> <library> -> each function the library defines that the gate's code
+# names outside PS_NEEDS and PS_NEEDS does not hold
+unchecked_ps_calls(){
+  local defined needs called f
+  defined="$(grep -o -E '^ps_[a-z][a-z0-9_]*\(\)' "$2" | sed 's/()$//' | sort -u)"
+  needs="$(grep -E '^PS_NEEDS=\(' "$1" | tr -cs 'a-z0-9_' '\n' | grep '^ps_' | sort -u)"
+  called="$(grep -v -E '^[[:space:]]*#' "$1" | grep -v -E '^PS_NEEDS=\(' | grep -o -E '(^|[^A-Za-z0-9_])ps_[a-z][a-z0-9_]*' | sed 's/^[^p]//' | sort -u)"
+  for f in $called; do
+    printf '%s\n' "$defined" | grep -q -x -F "$f" || continue
+    printf '%s\n' "$needs" | grep -q -x -F "$f" || printf '%s\n' "$f"
+  done
+}
+for g in $(cat "$WORK/unusable-gates"); do
+  if grep -q -E '^\{ \. "\$HOOK_DIR/lib/push-scope\.sh" 2>/dev/null && declare -F "\$\{PS_NEEDS\[@\]\}" >/dev/null; \} \|\| \{$' "$DIR/$g"; then ok
+  else bad "#4117 $g does not load lib/push-scope.sh on a line that asks declare -F for every name in PS_NEEDS, so nothing holds that the library defined what the gate calls"; fi
+  unchecked="$(unchecked_ps_calls "$DIR/$g" "$DIR/lib/push-scope.sh" | tr '\n' ' ')"
+  if [ -z "$unchecked" ]; then ok
+  else bad "#4117 $g calls a function of lib/push-scope.sh that its PS_NEEDS does not hold, so a library cut above that function passes the gate's check: $unchecked"; fi
+done
+# The scan is seen to fire on a call the list lacks, and to stay quiet on a comment, on a function
+# another library defines and on a call the list holds.
+printf '%s\n' 'ps_alpha() { :; }' 'ps_beta() { :; }' 'ps_gamma() { :; }' > "$WORK/probe-needs-lib"
+printf '%s\n' 'PS_NEEDS=(ps_alpha)' '# ps_gamma is named in a comment' 'x="$(ps_alpha)"' 'ps_beta "$x" || exit 0' 'ps_elsewhere "$x"' > "$WORK/probe-needs-gate"
+[ "$(unchecked_ps_calls "$WORK/probe-needs-gate" "$WORK/probe-needs-lib" | tr '\n' ' ')" = "ps_beta " ] && ok \
+  || bad "#4117 the scan for a library function a gate calls and does not check should report ps_beta alone for the probe, reported: $(unchecked_ps_calls "$WORK/probe-needs-gate" "$WORK/probe-needs-lib" | tr '\n' ' ')"
+# The fixtures are read to be what the rows below say they are (L48), without loading any: the
+# emptied file holds no bytes, the cut one is the library as far as the line that opens its reader
+# and no further, so it ends inside a function that nothing closes, and the one cut between
+# functions is the library as far as the line before ps_is_git_push is defined, so it holds the
+# whole reader and no ps_is_git_push.
 U="$WORK/unusable"
 mkdir -p "$U"
 : > "$U/empty.sh"
 awk '{ print } /^ps_parse_payload\(\) \{/ { exit }' "$DIR/lib/push-scope.sh" > "$U/cut.sh"
+awk '/^ps_is_git_push\(\) \{/ { exit } { print }' "$DIR/lib/push-scope.sh" > "$U/between.sh"
+if grep -q -E '^ps_parse_payload\(\) \{' "$U/between.sh" && ! grep -q -E '^ps_is_git_push\(\)' "$U/between.sh" \
+  && [ "$(wc -l < "$U/between.sh" | tr -d ' ')" -lt "$(wc -l < "$DIR/lib/push-scope.sh" | tr -d ' ')" ]; then ok
+else bad "#4117 the library fixture cut between functions should hold the line opening ps_parse_payload, no definition of ps_is_git_push, and fewer lines than lib/push-scope.sh ($(wc -l < "$U/between.sh" | tr -d ' ') of $(wc -l < "$DIR/lib/push-scope.sh" | tr -d ' '))"; fi
+# The last stands for a cut below every function a gate calls: the whole library, then the line
+# that opens one more function and nothing to close it, so every name is defined and the load fails.
+{ cat "$DIR/lib/push-scope.sh"; printf '%s\n' 'ps__cut_below_here() {'; } > "$U/late.sh"
+if [ "$(tail -n 1 "$U/late.sh")" = 'ps__cut_below_here() {' ] \
+  && [ "$(wc -l < "$U/late.sh" | tr -d ' ')" -gt "$(wc -l < "$DIR/lib/push-scope.sh" | tr -d ' ')" ]; then ok
+else bad "#4117 the library fixture cut below every function should be lib/push-scope.sh whole with one unclosed function opened after it"; fi
 if [ -f "$U/empty.sh" ] && [ ! -s "$U/empty.sh" ]; then ok
 else bad "#4117 the emptied library fixture should be a file of no bytes"; fi
 cut_last="$(tail -n 1 "$U/cut.sh")"
@@ -527,7 +574,10 @@ case "$cut_last" in
   *) bad "#4117 the cut library fixture should end at the line opening ps_parse_payload, so that it ends inside a function nothing closes; its last line of $cut_lines is: ${cut_last:0:120}" ;;
 esac
 for g in $(cat "$WORK/unusable-gates"); do
-  for state in whole empty cut; do
+  gate_override="$(unusable_override "$g")" || gate_override=""
+  if [ -n "$gate_override" ]; then ok
+  else bad "#4117 $g is an allow0 gate judged by a push and unusable_override names no override for it, so nothing tries its override with lib/push-scope.sh in place and unusable; name the override it reads with the library whole"; fi
+  for state in whole empty cut between late; do
     n=$((n + 1))
     T="$WORK/$n"
     mkdir -p "$T/repo"
@@ -550,9 +600,17 @@ for g in $(cat "$WORK/unusable-gates"); do
       *"did not parse"*|*"library missing"*) bad "#4117 $g with lib/push-scope.sh in place and unusable ($state) names a cause that is not the real one, a payload that did not parse or a file that is missing: ${OUT:0:200}" ;;
       *) ok ;;
     esac
+    # The refusal says what the load left the gate without: the functions it calls that the file does
+    # not define, or, with every one defined, that the load ended in an error.
+    case "$state" in
+      between) case "$OUT" in *"did not define"*ps_is_git_push*) ok ;; *) bad "#4117 $g with lib/push-scope.sh cut between functions: the refusal should say the file did not define ps_is_git_push, said: ${OUT:0:300}" ;; esac ;;
+      late) case "$OUT" in *"ended in an error"*) ok ;; *) bad "#4117 $g with lib/push-scope.sh cut below every function the gate calls: the refusal should say that loading the file ended in an error, said: ${OUT:0:300}" ;; esac ;;
+    esac
     run_gate "$T/$g" "ls -la" "$T/repo"
     if [ "$RC" -eq 0 ] && [ -z "$OUT" ]; then ok; else bad "#4117 $g with lib/push-scope.sh in place and unusable ($state): a command it does not judge should pass in silence, exited $RC, said: ${OUT:0:200}"; fi
-    run_gate "$T/$g" "$(unusable_override "$g")=1 git push origin feature" "$T/repo"
+    # A gate with no override named was failed above, once, and has none to try here.
+    [ -n "$gate_override" ] || continue
+    run_gate "$T/$g" "$gate_override=1 git push origin feature" "$T/repo"
     if [ "$RC" -eq 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh in place and unusable ($state): its override should not pass a push the gate could not read, exited $RC, said: ${OUT:0:200}"; fi
   done
 done
