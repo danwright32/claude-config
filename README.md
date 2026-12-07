@@ -13738,13 +13738,13 @@ runs alone and beside a transport that runs no address (`protocol.file.allow`, s
 one set to `never`
 (`git -c remote.origin.url=https://github.com/o/r.git fetch`); a form held here can run, as on
 main, behind spellings found so far that leave the rest of a command unread, each named in
-docs/mods-design.md by the forms measured, and nothing beyond those forms was measured: anything
-a git command holds after `--attr-source` written with its value as a second
-word, for the values the design record names (#4338; a value that begins with a dash is read
-past; the same spelling of `--config-env` holds the git command whatever it is since #3990 part
-2, told to write the setting in one word, #4120, for the word as written: one a shell fills in,
-such as `--config-env$E` with `E` empty, `$O` holding `--config-env` or `$(echo --config-env)`,
-still runs, docs/mods-design.md "Not closed, and known");
+docs/mods-design.md by the forms measured, and nothing beyond those forms was measured: a
+`--config-env` whose own word a shell fills in, such as `--config-env$E` with `E` empty, `$O`
+holding `--config-env` or `$(echo --config-env)` (docs/mods-design.md "Not closed, and known";
+written out with its setting as a second word it holds the git command whatever it is since
+#3990 part 2, told to write the setting in one word; and since #4120 mod-kit's reader takes the
+word after a written out `--config-env` or `--attr-source` for that option's value, as git does,
+so what a git command holds after either is read, docs/mods-design.md "What #4120 changed");
 the whole command behind a word in front of it that zsh takes as a setting and mod-kit's
 reader takes for the command (`FOO+=x git merge x`, #4149; `é=1 git merge x`;
 `1=x git merge x`; in the plain command and in text eval or rtk runs), and behind
