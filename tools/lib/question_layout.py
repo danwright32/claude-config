@@ -6,13 +6,20 @@ apart there, and a rule drawn across the terminal wraps into several rows. So a 
 out by mod-kit's hooks/questionlayout.ts, which does neither, and this names every place a mod's
 own code does either one itself.
 
+What a column and a rule are is read in one place, laidOut in mod-kit's hooks/shown.ts, which also
+judges a question when it is asked (claude-config#4512): this hands it each text a mod's code
+writes out or repeats, through tools/lib/question-text.mjs, and words what it answers. So a text
+this names is one mod-kit redraws or refuses when it is asked, and the two cannot come to disagree.
+
 What is named, by what the code does and not one spelling of it:
   - text padded with spaces: a text of spaces repeated (' '.repeat(n), or a const of the same file
     holding only spaces), and padEnd or padStart with no fill or a fill that holds no letter or
     digit;
-  - a rule: a text holding no letter, digit or space repeated past the narrow limit, or a number of
-    times that is not a number written in the same file; and a text written out that holds one
-    such character more times running than the limit;
+  - a text written out that mod-kit reads as laid out: a line with a run of two or more spaces
+    between two characters that are not spaces, or one character that is no letter, digit or
+    space more times running than the narrow limit;
+  - a rule drawn by repeating: a text written in the same file repeated into one mod-kit reads as
+    a rule, the number of times written there or, where it is not, one more than the limit;
   - a repeat of anything that is not a text written in the same file, a number of times that is
     not a small number written there, since what it draws cannot be read.
 
@@ -22,23 +29,26 @@ list does not name is taken for a question's, never passed over. An entry that e
 a mod Claude Code would load (one with hooks/hooks.json) fails, its file gone or its line gone, so
 the list can only shrink.
 
-What this cannot see, said here so the tool's name is not read as wider than it is: columns typed
-out as spaces inside a text; padding built by a function this does not know (a join over an array
-of spaces, a library); text that reaches a question from outside the mod; and a rule built from two
-different characters in turn.
+What this cannot see, said here so the tool's name is not read as wider than it is: a run of
+spaces that stands between two values a template inserts, or between a value and the text beside
+it; padding built by a function this does not know (a join over an array of spaces, a library);
+and a rule built from two different characters in turn. Text that reaches a question from outside
+the mod is not in its source at all: mod-kit judges that when the question is asked.
 
 As a command:
   question_layout.py <mods dir>
       Prints one line for each place named, as `<mod>'s <file>:<line> <what>`, each faulty entry of
       the list, and a last line giving how many mods and files were read and how many lines the
       list excused. Exit 0 when nothing is named, 1 when something is or a mod's file cannot be
-      read. Where the narrow limit cannot be read (mod-kit's layout file is missing, or exports no
-      NARROW_RULE written as a number) nothing is checked: it prints why, with no line of counts,
-      and exits 1. Handed anything but one argument, it prints its usage and exits 2.
+      read. Where mod-kit's reading cannot be run (its hooks/shown.ts is missing or exports no
+      laidOut or no NARROW_RULE that is a whole number, or there is no node to run it with)
+      nothing is checked: it prints why, with no line of counts, and exits 1. Handed anything but
+      one argument, it prints its usage and exits 2.
 """
-import itertools
+import json
 import os
 import re
+import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -58,18 +68,31 @@ NOT_QUESTION_TEXT = [
     ("scope-modes", "hooks/sql.ts", "' '.repeat(i - start + 1)", "blanks a comment out of SQL before it is read, keeping each character's place"),
 ]
 
-LIMIT_FILE = os.path.join("mod-kit", "hooks", "questionlayout.ts")
-LIMIT = re.compile(r"^export const NARROW_RULE = (\d+)\s*$", re.M)
+KIT_FILE = os.path.join("mod-kit", "hooks", "shown.ts")
+KIT_ENTRY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "question-text.mjs")
+# The longest text a repeat is written out to before mod-kit reads it: far past any limit a rule
+# could be held to, and short enough that a repeat of a million costs nothing.
+MOST_REPEATED = 2000
 CONST_TEXT = re.compile(r"\bconst\s+([A-Za-z_$][\w$]*)\s*(?::\s*string\s*)?=\s*('(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"|`(?:[^`\\$\n]|\\.)*`)\s*(?:;|$)", re.M)
 CONST_NUMBER = re.compile(r"\bconst\s+([A-Za-z_$][\w$]*)\s*(?::\s*number\s*)?=\s*(\d+)\s*(?:;|$)", re.M)
 CALL = re.compile(r"\.(repeat|padEnd|padStart)\s*\(")
 NAME_BEFORE = re.compile(r"([A-Za-z_$][\w$]*)\s*$")
 TEXT_BEFORE = re.compile(r"('(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"|`(?:[^`\\$\n]|\\.)*`)$")
-ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})")
 
 
 def _unescaped(body):
-    return ESCAPE.sub(lambda m: chr(int(m.group(1) or m.group(2) or m.group(3), 16)), body)
+    """A text's inside with its escapes undone, a line break written as an escape included, so its
+    lines are the lines it is drawn in."""
+
+    def undo(m):
+        code = m.group(1) or m.group(2) or m.group(3)
+        if code:
+            return chr(int(code, 16))
+        if m.group(4):
+            return ""
+        return ts.JS_ESCAPED.get(m.group(5), m.group(5))
+
+    return ts.JS_ESCAPE.sub(undo, body)
 
 
 def _body(literal):
@@ -84,8 +107,36 @@ def _body(literal):
     return _unescaped(body)
 
 
-def _is_rule(text):
-    return text != "" and not any(c.isalnum() for c in text) and not text.isspace()
+def read_by_kit(mods, texts, units):
+    """What mod-kit's laidOut answers for each text, and for each unit repeated past the limit,
+    with the limit itself: (limit, {text: answer}, {unit: answer}), an answer being None where
+    nothing is laid out. Raises RuntimeError, with why, where mod-kit's reading cannot be run."""
+    kit = os.path.join(mods, KIT_FILE)
+    if not os.path.isfile(kit):
+        raise RuntimeError(f"{KIT_FILE} is not there to read a text with")
+    try:
+        ran = subprocess.run(
+            ["node", "--experimental-strip-types", "--no-warnings", KIT_ENTRY, kit],
+            input=json.dumps({"texts": texts, "units": units}),
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except FileNotFoundError:
+        raise RuntimeError(f"node is not installed, so {KIT_FILE} could not be run to read a text with")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise RuntimeError(f"{KIT_FILE} could not be run to read a text with ({e})")
+    if ran.returncode != 0:
+        said = ran.stderr.strip().splitlines()
+        raise RuntimeError(f"{KIT_FILE} could not be run to read a text with ({said[-1] if said else f'node exited {ran.returncode}'})")
+    try:
+        out = json.loads(ran.stdout)
+        limit, on_texts, on_units = out["limit"], out["texts"], out["units"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise RuntimeError(f"what {KIT_FILE} answered could not be read ({e})")
+    if not isinstance(limit, int) or len(on_texts) != len(texts) or len(on_units) != len(units):
+        raise RuntimeError(f"{KIT_FILE} did not answer for every text it was handed")
+    return limit, dict(zip(texts, on_texts)), dict(zip(units, on_units))
 
 
 def _split_arguments(code, inside):
@@ -116,8 +167,12 @@ def _number_of(expression, numbers):
     return numbers.get(expression)
 
 
-def sites(text, jsx, limit):
-    """Each place text lays out by spaces or draws a rule, as (line, what)."""
+def claims(text, jsx):
+    """Each place code may lay text out by spaces or draw a rule, as (line, kind, what): "said" with
+    the words for a line named by what its code does, "unread" with the number of times something
+    unreadable is repeated (None where that is not a number written here), "repeat" with a text
+    and the number of times it is repeated (None likewise), and "written" with a text written out.
+    The last three are settled by named(), once mod-kit has read the texts."""
     kind = ts.kinds(text, jsx)
     code = ts.code_only(text, jsx)
     plain = ts.strip_comments(text, jsx)
@@ -130,15 +185,15 @@ def sites(text, jsx, limit):
         open_at = m.end() - 1
         close = ts.closing(code, open_at)
         if close is None:
-            found.append((line_of(m.start()), f"calls {m.group(1)} in a way that cannot be read to its end"))
+            found.append((line_of(m.start()), "said", f"calls {m.group(1)} in a way that cannot be read to its end"))
             continue
         arguments = _split_arguments(code[open_at + 1 : close - 1], plain[open_at + 1 : close - 1])
         if m.group(1) != "repeat":
             fill = _text_of(arguments[1], texts) if len(arguments) > 1 and arguments[1] else None
             if len(arguments) > 1 and arguments[1] and fill is None:
-                found.append((line_of(m.start()), f"pads text to a width with {m.group(1)} and a fill that is not a text written in this file"))
+                found.append((line_of(m.start()), "said", f"pads text to a width with {m.group(1)} and a fill that is not a text written in this file"))
             elif fill is None or not any(c.isalnum() for c in fill):
-                found.append((line_of(m.start()), f"pads text to a width with {m.group(1)}, which lines up only in a fixed width font"))
+                found.append((line_of(m.start()), "said", f"pads text to a width with {m.group(1)}, which lines up only in a fixed width font"))
             continue
         # The receiver: a text written right before the dot, or a name.
         before = m.start()
@@ -153,17 +208,13 @@ def sites(text, jsx, limit):
             receiver = texts.get(name.group(1)) if name else None
         count = _number_of(arguments[0], numbers) if arguments and arguments[0] else None
         if receiver is None:
-            if count is None or count > limit:
-                found.append((line_of(m.start()), "repeats something that is not a text written in this file, a number of times that is not a small number written here, so what it draws cannot be read"))
+            found.append((line_of(m.start()), "unread", count))
         elif receiver != "" and receiver.isspace():
-            found.append((line_of(m.start()), "pads text with spaces, which lines up only in a fixed width font"))
-        elif _is_rule(receiver):
-            if count is None:
-                found.append((line_of(m.start()), f"draws a rule whose length is not a number written in this file, and a rule is at most {limit} characters"))
-            elif count * len(receiver) > limit:
-                found.append((line_of(m.start()), f"draws a rule of {count * len(receiver)} characters, and a rule is at most {limit}"))
+            found.append((line_of(m.start()), "said", "pads text with spaces, which lines up only in a fixed width font"))
+        elif receiver != "":
+            found.append((line_of(m.start()), "repeat", (receiver, count)))
 
-    # A rule written out in full, in any text of the file.
+    # Each text written out in the file, a piece of a template included.
     i = 0
     while i < len(text):
         if kind[i] != ts.STRING:
@@ -172,29 +223,66 @@ def sites(text, jsx, limit):
         j = i
         while j < len(text) and kind[j] == ts.STRING:
             j += 1
-        longest = max((len(list(run)) for c, run in itertools.groupby(_body(text[i:j])) if _is_rule(c)), default=0)
-        if longest > limit:
-            found.append((line_of(i), f"holds a rule of {longest} characters written out, and a rule is at most {limit}"))
+        found.append((line_of(i), "written", _body(text[i:j])))
         i = j
-    return sorted(set(found))
+    return found
+
+
+def _repeated(receiver, count):
+    """A text repeated a number of times, written out no further than MOST_REPEATED characters."""
+    return (receiver * min(count, MOST_REPEATED // len(receiver) + 1))[:MOST_REPEATED]
+
+
+def named(found, limit, on_texts, on_units):
+    """The claims that hold, as (line, what), by what mod-kit answered for each text."""
+    out = []
+    for line, kind, what in found:
+        if kind == "said":
+            out.append((line, what))
+        elif kind == "unread":
+            if what is None or what > limit:
+                out.append((line, "repeats something that is not a text written in this file, a number of times that is not a small number written here, so what it draws cannot be read"))
+        elif kind == "repeat":
+            receiver, count = what
+            if count is None:
+                if (on_units.get(receiver) or {}).get("what") == "rule":
+                    out.append((line, f"draws a rule whose length is not a number written in this file, and a rule is at most {limit} characters"))
+                continue
+            drawn = _repeated(receiver, count)
+            answer = on_texts.get(drawn) or {}
+            if answer.get("what") == "rule":
+                # A rule that fills the whole of what was written out is as long as the repeat makes it.
+                length = count * len(receiver) if answer["length"] == len(drawn) else answer["length"]
+                out.append((line, f"draws a rule of {length} characters, and a rule is at most {limit}"))
+        else:
+            answer = on_texts.get(what) or {}
+            if answer.get("what") == "rule":
+                out.append((line, f"holds a rule of {answer['length']} characters written out, and a rule is at most {limit}"))
+            elif answer.get("what") == "columns":
+                out.append((line, "holds text set apart by a run of spaces written out, which lines up only in a fixed width font"))
+    return sorted(set(out))
+
+
+def asked_of_kit(found):
+    """The texts and the units mod-kit must read to settle these claims."""
+    texts, units = set(), set()
+    for _, kind, what in found:
+        if kind == "written":
+            texts.add(what)
+        elif kind == "repeat":
+            receiver, count = what
+            if count is None:
+                units.add(receiver)
+            elif count > 0:
+                texts.add(_repeated(receiver, count))
+    return texts, units
 
 
 def main(mods):
-    try:
-        with open(os.path.join(mods, LIMIT_FILE)) as f:
-            limit_text = f.read()
-    except (OSError, UnicodeDecodeError) as e:
-        print(f"check-mod-question-layout: {LIMIT_FILE} cannot be read ({e}), so the widest rule a question may hold is not known and nothing was checked.")
-        return 1
-    limit = LIMIT.search(limit_text)
-    if not limit:
-        print(f"check-mod-question-layout: {LIMIT_FILE} exports no NARROW_RULE written as a number, so the widest rule a question may hold is not known and nothing was checked.")
-        return 1
-    limit = int(limit.group(1))
-
-    failed = 0
-    used = set()
-    n_mods = n_files = excused = 0
+    # Every file is read first, so mod-kit is asked once about all their texts together.
+    unread = []
+    files = []
+    n_mods = 0
     for entry in sorted(os.listdir(mods)):
         folder = os.path.join(mods, entry)
         if not os.path.isfile(os.path.join(folder, ".claude-plugin", "plugin.json")):
@@ -210,27 +298,42 @@ def main(mods):
                 with open(path) as f:
                     text = f.read()
             except (OSError, UnicodeDecodeError) as e:
-                print(f"check-mod-question-layout: {entry}'s {rel} cannot be read ({e}), so whether it lays a question out in columns was not checked.")
-                failed = 1
+                unread.append(f"check-mod-question-layout: {entry}'s {rel} cannot be read ({e}), so whether it lays a question out in columns was not checked.")
                 continue
-            n_files += 1
-            lines = text.split("\n")
-            for line, what in sites(text, ts.is_jsx(path), limit):
-                source = lines[line - 1] if line - 1 < len(lines) else ""
-                excuse = next((k for k, (mod, file, needle, _) in enumerate(NOT_QUESTION_TEXT) if mod == entry and file == rel and needle in source), None)
-                if excuse is not None:
-                    used.add(excuse)
-                    excused += 1
-                    continue
-                failed = 1
-                print(
-                    f"check-mod-question-layout: {entry}'s {rel}:{line} {what}. The phone app shows a question in a proportional font about 30 letters wide, "
-                    f"so lay a question out with questionText, labeledFact and comparedFact from a copy of mod-kit's hooks/questionlayout.ts kept at hooks/mod-kit/questionlayout.ts. "
-                    f"Where the line draws no question, list it in tools/lib/question_layout.py (NOT_QUESTION_TEXT) with why."
-                )
+            files.append((entry, rel, text.split("\n"), claims(text, ts.is_jsx(path))))
         for e in unlisted:
-            print(f"check-mod-question-layout: {entry}'s folder {getattr(e, 'filename', '?')} cannot be listed ({e}), so its files were not checked.")
+            unread.append(f"check-mod-question-layout: {entry}'s folder {getattr(e, 'filename', '?')} cannot be listed ({e}), so its files were not checked.")
+    texts, units = set(), set()
+    for _, _, _, found in files:
+        more_texts, more_units = asked_of_kit(found)
+        texts |= more_texts
+        units |= more_units
+    try:
+        limit, on_texts, on_units = read_by_kit(mods, sorted(texts), sorted(units))
+    except RuntimeError as e:
+        print(f"check-mod-question-layout: {e}, so the widest rule a question may hold is not known and nothing was checked.")
+        return 1
+
+    failed = 1 if unread else 0
+    for line in unread:
+        print(line)
+    used = set()
+    n_files = len(files)
+    excused = 0
+    for entry, rel, lines, found in files:
+        for line, what in named(found, limit, on_texts, on_units):
+            source = lines[line - 1] if line - 1 < len(lines) else ""
+            excuse = next((k for k, (mod, file, needle, _) in enumerate(NOT_QUESTION_TEXT) if mod == entry and file == rel and needle in source), None)
+            if excuse is not None:
+                used.add(excuse)
+                excused += 1
+                continue
             failed = 1
+            print(
+                f"check-mod-question-layout: {entry}'s {rel}:{line} {what}. The phone app shows a question in a proportional font about 30 letters wide, "
+                f"so lay a question out with questionText, labeledFact and comparedFact from a copy of mod-kit's hooks/questionlayout.ts kept at hooks/mod-kit/questionlayout.ts. "
+                f"Where the line draws no question, list it in tools/lib/question_layout.py (NOT_QUESTION_TEXT) with why."
+            )
     for k, (mod, file, needle, _) in enumerate(NOT_QUESTION_TEXT):
         # Owed a line wherever its mod is one Claude Code would load: a stand-in mod without a hooks
         # module, as a test builds one, owes the list nothing.
