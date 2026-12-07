@@ -16,8 +16,10 @@
 // offer with its texts trimmed, or throwing where offerProblem would speak; pickerOf wording the
 // picker from the offer alone, two versions as facts each said for both versions through mod-kit's
 // shared layout and one version a fact to a line; samePicker being true only for that wording, to
-// the character; an answer being read by its label, never by where it stands; and storedOffer
-// giving an offer as the store holds it, with Dan's pick once he chose.
+// the character; an answer being read by its label, never by where it stands; storedOffer
+// giving an offer as the store holds it, with Dan's pick once he chose; and pickedAt writing a
+// pick he gave at another question of the guard's only to an offer that still waits, is the one
+// that question was worded from, and has no version that takes anything away or deletes a file.
 
 import type { EngineInterface, On } from 'claude-code'
 import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
@@ -206,6 +208,16 @@ type OneVersion = Extract<AnyOffer, { noBigger: unknown }>
 type Two = Exclude<AnyOffer, OneVersion>
 // The paths a version lists among the files it deletes: none where its format holds no such list.
 const pathsOf = (v: AnyVersion): readonly string[] => ('removesPaths' in v ? v.removesPaths : [])
+
+/**
+ * Whether every version of an offer says it takes nothing away and deletes no file, by its own two
+ * lists. A version stored before offers listed the files they delete does not say it deletes none,
+ * so its offer is not one that removes nothing.
+ */
+export const removesNothing = (offer: AnyOffer): boolean => {
+  const versions: AnyVersion[] = 'bigger' in offer ? [offer.asked, offer.bigger] : [offer.asked]
+  return versions.every(v => v.removes.length === 0 && 'removesPaths' in v && v.removesPaths.length === 0)
+}
 
 // ---- The picker of an offer of no bigger version ----
 
@@ -558,32 +570,43 @@ const chose = (s: Stored): string => {
   if (label === undefined) throw new Error(`offer ${s.id} holds no answer`)
   return label
 }
-const answered = (s: Stored): string => `Offer ${s.id} was already answered: Dan chose ${chose(s)}.`
+/** What a refusal says of an offer Dan already answered: "Offer <id> was already answered: Dan chose <label>." */
+export const answeredSaid = (s: Stored): string => `Offer ${s.id} was already answered: Dan chose ${chose(s)}.`
 // What his refusal that there is no bigger version leaves: no pick, so nothing to build on, and a
 // bigger version still to be offered. Every sentence about a declined offer ends in this one, so
 // none of them reads as leave to build.
 const declinedMeans = (id: string): string =>
   `he does not accept that there is no bigger version, so offer ${id} is closed with no pick and nothing is built on it. Work out a bigger version and what its ceiling rests on, then make a new offer with ${OFFER_TOOL}.`
 
+/** Where Dan gave a pick outside the offer's own picker: the question the guard owed him (`owed`), the label he chose there and the words he read. */
+export type AnsweredAt = { owed: string; label: string; question: string }
+
 // The decisions line for an answered offer, worded from what the store holds and nothing else, so
-// the line and the store cannot say two things. Answers whether it was written; never throws.
-const decisionLine = async ($: EngineInterface, s: Stored): Promise<boolean> => {
+// the line and the store cannot say two things. A pick he gave at another question of the guard's
+// holds that question's id, and the label and words he read there. Answers whether it was written;
+// never throws.
+async function decisionLine($: EngineInterface, s: Stored, at?: AnsweredAt): Promise<boolean> {
   const rest: Record<string, unknown> = { offer: s.id, kindOfWork: s.offer.kindOfWork, whatItIsFor: s.offer.whatItIsFor }
   const worded = await step($, `word the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`, async () => {
     if (s.state === 'picked' && s.picked !== undefined) Object.assign(rest, { picked: s.picked.picked, recommended: s.picked.recommended })
-    Object.assign(rest, { label: chose(s), question: pickerOf(s.offer).question })
+    Object.assign(rest, at !== undefined ? { label: at.label, question: at.question, owed: at.owed } : { label: chose(s), question: pickerOf(s.offer).question })
   })
   if ('said' in worded) return false
   return logged($, DECISIONS, s.state === 'declined' ? 'declined' : 'picked', rest, `write the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`)
 }
 
+/** The version a picked offer has the session build, from what the store holds: a sentence that starts "build". */
+export const versionBuilt = (s: Stored): string => {
+  const offer = s.offer
+  if (s.picked?.picked === 'bigger' && 'bigger' in offer) return `build the bigger version (${bare(offer.bigger.what)}). It promises: ${bare(offer.bigger.promises.text)}.`
+  return `build the version he asked for (${bare(offer.asked.what)}).${s.picked?.picked === 'none-bigger-confirmed' ? ' He agrees there is no bigger version.' : ''}`
+}
+
 // What the session is told to build once an offer is answered, from what the store holds.
 const builds = (s: Stored): string => {
   const said = `Dan chose ${chose(s)}`
-  const offer = s.offer
   if (s.state === 'declined') return `${said}: ${declinedMeans(s.id)}`
-  if (s.picked?.picked === 'bigger' && 'bigger' in offer) return `${said}: build the bigger version (${bare(offer.bigger.what)}). It promises: ${bare(offer.bigger.promises.text)}. Recorded on offer ${s.id}.`
-  return `${said}: build the version he asked for (${bare(offer.asked.what)}).${s.picked?.picked === 'none-bigger-confirmed' ? ' He agrees there is no bigger version.' : ''} Recorded on offer ${s.id}.`
+  return `${said}: ${versionBuilt(s)} Recorded on offer ${s.id}.`
 }
 
 /**
@@ -602,21 +625,82 @@ const HANDED = 'exactly this input:'
 const SHOWN_PICKER = 'picker'
 const SHOWN_PAGE = 'page'
 
+// Throws where `shown`, the question the dialog says it drew, is not the one the guard sent: other
+// words there mean he read something the mod did not word, and that answer is not one of this offer.
+const drewOwn = (ready: Ready, shown: unknown): void => {
+  if (typeof shown === 'string' && shown !== ready.own.question) throw new Error('the dialog answered for other words than the guard sent')
+}
+
 /**
  * What an answer of the dialog is held to before anything is written for it: `shown`, the question
  * the dialog says it drew, is the one the guard sent, and the offer still waits in the store as it
  * was asked. Answers the offer as the store holds it now, and throws naming what did not hold.
  */
 const stillAsked = async ($: EngineInterface, ready: Ready, shown: unknown): Promise<Stored> => {
-  const { id, stored, own } = ready
-  // The dialog answers with the question it drew. Other words there mean he read something the
-  // mod did not word, and that answer is not one of this offer.
-  if (typeof shown === 'string' && shown !== own.question) throw new Error('the dialog answered for other words than the guard sent')
-  const now = await storedOffer($, id)
+  drewOwn(ready, shown)
+  return stillWaits(await storedOffer($, ready.id), ready.stored.offer, 'while this dialog was open')
+}
+
+// `now`, the offer as the store holds it, where it still waits and is the offer `read` that Dan's
+// answer was given on. Throws naming what did not hold, and `when` says since when.
+function stillWaits(now: Stored | undefined, read: AnyOffer, when: string): Stored {
   if (now === undefined) throw new Error('the offer is no longer in the store')
-  if (now.state !== 'pending') throw new Error(`the offer was answered while this dialog was open (${answered(now)})`)
-  if (JSON.stringify(now.offer) !== JSON.stringify(stored.offer)) throw new Error('the stored offer changed while this dialog was open')
+  if (now.state !== 'pending') throw new Error(`the offer was answered ${when} (${answeredSaid(now)})`)
+  if (JSON.stringify(now.offer) !== JSON.stringify(read)) throw new Error(`the stored offer changed ${when}`)
   return now
+}
+
+/** Whether a stored offer is answered, and with this answer of Dan's: the pick it holds, or his refusal that there is no bigger version. */
+export const holdsAnswer = (s: Stored, answer: StoredPick | 'look-again' | undefined): boolean =>
+  answer !== undefined && (s.state === 'declined' ? answer === 'look-again' : s.state === 'picked' && s.picked?.picked === answer)
+
+/**
+ * Dan's answer `picked`, given on the offer `read`, as the store holds it once this returns. Where
+ * that offer still waits and `fits` passes it, his answer is written by choiceKept. Where the store
+ * already holds that same answer on that same offer it is recorded already: nothing is written, the
+ * first write stands as it was made, and `stood` says so. Any other answer there is never written
+ * over: that, a changed offer and a missing one throw as stillWaits words them.
+ */
+async function answerHeld($: EngineInterface, id: string, read: AnyOffer, picked: StoredPick | 'look-again', when: string, fits?: (waits: Stored) => void): Promise<{ kept: Stored; stood: boolean }> {
+  const now = await storedOffer($, id)
+  if (now !== undefined && holdsAnswer(now, picked) && JSON.stringify(now.offer) === JSON.stringify(read)) return { kept: now, stood: true }
+  const waits = stillWaits(now, read, when)
+  fits?.(waits)
+  return { kept: await choiceKept($, id, waits, picked), stood: false }
+}
+
+// Dan's choice written to an offer that waits, and read back: the one write that answers an offer,
+// whichever question of the guard's he answered. `now` is the offer as stillWaits just read it.
+// Throws where the store did not keep it.
+async function choiceKept($: EngineInterface, id: string, now: Stored, picked: StoredPick | 'look-again'): Promise<Stored> {
+  const at = iso(await $.clock.now())
+  const session = await $.session.id()
+  const next: Stored = picked === 'look-again' ? { ...now, state: 'declined', declined: { at, session } } : { ...now, state: 'picked', picked: { picked, recommended: recommendedOf(now.offer), at, session } }
+  await $.store.set(keyOf(id), next)
+  const back = await storedOffer($, id)
+  if (back?.state !== next.state) throw new Error(`the store did not keep it: read back, the offer is ${back === undefined ? 'gone' : `still ${back.state}`}`)
+  if (back.picked?.picked !== next.picked?.picked) throw new Error(`the store did not keep it: read back, the offer holds ${chose(back)}`)
+  return back
+}
+
+/**
+ * Dan's pick of a version, given at another question of the guard's than the offer's own picker,
+ * written to the offer as his pick by the write the picker's answer takes, with its decisions
+ * line. The caller hands over only what the dialog's own result gave: the pick his label stands
+ * for, the offer that question was worded from (`read`), and where he answered (`at`). Nothing is
+ * written unless the offer still waits in the store, is that offer to the character, removes
+ * nothing, and has the version picked: such a question shows him neither what a version takes away
+ * nor the files it deletes, which only the offer's own picker does. Throws naming what did not
+ * hold; a line that could not be written is said and the pick stands. Where that offer already
+ * holds this same pick, nothing is written, no line included, and `stood` says so.
+ */
+export async function pickedAt($: EngineInterface, id: string, picked: StoredPick, read: AnyOffer, at: AnsweredAt): Promise<{ kept: Stored; stood: boolean }> {
+  const held = await answerHeld($, id, read, picked, 'while his answer was being recorded', waits => {
+    if (!removesNothing(waits.offer)) throw new Error('a version of the offer takes something away or deletes a file, or does not say, and only its own picker shows him that')
+    if (('bigger' in waits.offer) === (picked === 'none-bigger-confirmed')) throw new Error('the offer has no such version to pick')
+  })
+  if (!held.stood) await decisionLine($, held.kept, at)
+  return held
 }
 
 /**
@@ -662,7 +746,7 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
   const offer = readOffer(input)
   const storing = await step($, 'store the offer', 'nothing was stored', async (): Promise<{ deny: string } | undefined> => {
     const before = await storedOffer($, id)
-    if (before !== undefined && before.state !== 'pending') return { deny: `${answered(before)} Nothing was changed${before.state === 'declined' ? `: ${declinedMeans(id)}` : '. A new job gets a new offer.'}` }
+    if (before !== undefined && before.state !== 'pending') return { deny: `${answeredSaid(before)} Nothing was changed${before.state === 'declined' ? `: ${declinedMeans(id)}` : '. A new job gets a new offer.'}` }
     const kept: Stored = { v: STORED_FORMAT, id, state: 'pending', at: iso(await $.clock.now()), session: await $.session.id(), headless: await headlessOf($), agent, offer }
     await $.store.set(keyOf(id), kept)
     const back = await storedOffer($, id)
@@ -703,7 +787,7 @@ const readied = async ($: EngineInterface, e: Record<string, unknown>, id: strin
   const stored = await storedOffer($, id)
   if (stored === undefined) return { why: 'unknown-offer', deny: `No offer is stored under ${id}. Make the offer with ${OFFER_TOOL} first; its answer hands you the call to ask with.` }
   if (stored.state !== 'pending')
-    return { why: 'already-answered', deny: `${answered(stored)} It is not asked again: ${stored.state === 'declined' ? declinedMeans(id) : 'build what he chose, and make a new offer for a new job.'}` }
+    return { why: 'already-answered', deny: `${answeredSaid(stored)} It is not asked again: ${stored.state === 'declined' ? declinedMeans(id) : 'build what he chose, and make a new offer for a new job.'}` }
   const own = pickerOf(stored.offer)
   const call = JSON.stringify(askInput(id, own))
   const args = toolArgs(e) as AskInput & Record<string, unknown>
@@ -748,21 +832,21 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
   }
   if (picked === 'explain') return say(await explained($, ready, shown))
   const recorded = await step($, `record Dan's choice on offer ${id}`, `his choice of ${chosen} is not recorded`, async () => {
-    const now = await stillAsked($, ready, shown)
-    const at = iso(await $.clock.now())
-    const session = await $.session.id()
-    const next: Stored = picked === 'look-again' ? { ...now, state: 'declined', declined: { at, session } } : { ...now, state: 'picked', picked: { picked, recommended: recommendedOf(now.offer), at, session } }
-    await $.store.set(keyOf(id), next)
-    const back = await storedOffer($, id)
-    if (back?.state !== next.state) throw new Error(`the store did not keep it: read back, the offer is ${back === undefined ? 'gone' : `still ${back.state}`}`)
-    if (chose(back) !== chosen) throw new Error(`the store did not keep it: read back, the offer holds ${chose(back)}`)
-    return back
+    drewOwn(ready, shown)
+    const held = await answerHeld($, id, stored.offer, picked, 'while this dialog was open')
+    if (chose(held.kept) !== chosen) throw new Error(`the store did not keep it: read back, the offer holds ${chose(held.kept)}`)
+    return held
   })
   if ('said' in recorded)
     return say(`${recorded.said} Dan chose ${chosen}, and it is not recorded as his pick. Tell him so in one line; then, where the offer still waits, ask him again with the same call: AskUserQuestion with ${call}`)
-  const kept: Stored = recorded.value
-  await decisionLine($, kept)
-  return say(builds(kept))
+  const { kept, stood } = recorded.value
+  if (!stood) {
+    await decisionLine($, kept)
+    return say(builds(kept))
+  }
+  // The write that stored this choice wrote its decisions line, so this dialog adds none.
+  await event($, 'answer-stood', { offer: id, picked })
+  return say(`${builds(kept)} Offer ${id} already held this choice of his when this dialog was answered, so nothing was written and it is not asked again.`)
 }
 
 type Answered = { readonly result?: unknown; readonly context?: readonly string[]; readonly deny?: unknown; readonly isError?: unknown }

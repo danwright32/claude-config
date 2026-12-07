@@ -4,7 +4,7 @@ import { STORED_FORMAT, TWO_VERSION_ROWS, WINDOW_ROWS, askInput, offerProblem, p
 import { rowsAt } from '../hooks/mod-kit/shown.ts'
 import { PAGE_WAITING, pageOf } from '../hooks/page.ts'
 import offerSample from './bigger-is-better-offer.fixture.ts'
-import { TWO, TWO_APART, TWO_APART_QUESTION, TWO_DELETES, TWO_DELETES_QUESTION, TWO_QUESTION, settledOffer, withPath } from './fixtures.ts'
+import { NONE, TWO, TWO_APART, TWO_APART_QUESTION, TWO_DELETES, TWO_DELETES_QUESTION, TWO_QUESTION, settledOffer, withPath } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
 import { FORMAT_3_CHOSE, FORMAT_3_DECLINED, FORMAT_3_PICKED } from './stored-format-3.ts'
 import { DIR, KIT, T0, ask, engine, handed, offer, said, start, world } from './world.ts'
@@ -346,6 +346,121 @@ test('Explain in a page on an offer gone from the store while the dialog was ope
   expect(w.logs.join(' ')).toContain('write the page that explains offer o1 (the offer is no longer in the store), so no page was written')
   expect(said(r)).not.toContain('Publish')
 })
+
+for (const answer of ['Bigger (Recommended)', 'As asked'])
+  test(`${answer} on an offer the store came to hold in other words while its dialog was open is refused: no pick and no picked line are written, and the changed offer still waits`, KIT, async ($, on) => {
+    const w = world($, on)
+    await start($, w)
+    const call = handed(await offer($, SAMPLE))
+    // What he read is no longer what the store holds: the bigger version's risk was written over while he chose.
+    const changed = () => {
+      const s = w.store['offer:o1'] as { offer: { bigger: { risk: string } } }
+      return { ...s, offer: { ...s.offer, bigger: { ...s.offer.bigger, risk: 'every figure on the page is a day old' } } }
+    }
+    const after = changed()
+    w.ctl.whileOpen = () => {
+      w.store['offer:o1'] = after
+      w.ctl.whileOpen = undefined
+    }
+    w.ctl.answer = answer
+    const r = await ask($, call)
+    expect(r.deny).toBeUndefined()
+    expect(w.store['offer:o1']).toEqual(after)
+    expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+    expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toContain(`record Dan's choice on offer o1 (the stored offer changed while this dialog was open), so his choice of ${answer} is not recorded`)
+    expect(said(r)).toContain(`Dan chose ${answer}, and it is not recorded as his pick.`)
+    expect(said(r)).not.toMatch(/Recorded on offer o1|build the (bigger version|version he asked for)/)
+  })
+
+test('the control for the offer changed while its dialog was open: the same answer on the offer as it was asked is recorded as his pick', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'As asked'
+  const r = await ask($, call)
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'asked' } })
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'picked'])
+  expect(said(r)).toContain('Recorded on offer o1.')
+})
+
+// The offer as another session's dialog on it leaves it in the store once Dan answers there.
+const pickedElsewhere = (stored: unknown, picked: 'asked' | 'bigger'): unknown => ({ ...(stored as object), state: 'picked', picked: { picked, recommended: 'bigger', at: AT, session: 's2' } })
+const declinedElsewhere = (stored: unknown): unknown => ({ ...(stored as object), state: 'declined', declined: { at: AT, session: 's2' } })
+const BUILDS = { asked: 'build the version he asked for', bigger: 'build the bigger version' }
+const LABEL = { asked: 'As asked', bigger: 'Bigger (Recommended)' }
+
+for (const [answer, held] of [
+  ['As asked', 'asked'],
+  ['Bigger (Recommended)', 'bigger'],
+  ['As asked', 'bigger'],
+  ['Bigger (Recommended)', 'asked'],
+] as const) {
+  const same = LABEL[held] === answer
+  test(`#4553 ${same ? 'R1' : 'R2'} R3: ${answer} on an offer that came to hold ${same ? 'that same choice' : `${LABEL[held]}`} while its dialog was open ${same ? 'is said as recorded and not asked again, and nothing is written' : 'is never written over it, and is said as not recorded'}`, KIT, async ($, on) => {
+    const w = world($, on)
+    await start($, w)
+    const call = handed(await offer($, SAMPLE))
+    let after: unknown
+    w.ctl.whileOpen = () => {
+      after = pickedElsewhere(w.store['offer:o1'], held)
+      w.store['offer:o1'] = after
+      w.ctl.whileOpen = undefined
+    }
+    w.ctl.answer = answer
+    const r = await ask($, call)
+    expect(r.deny).toBeUndefined()
+    // Whichever answer he gave here, the one the store held first is the one it holds, as it was written.
+    expect(w.store['offer:o1']).toEqual(after)
+    expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+    const told = said(r)
+    const stood = w.events().filter(e => e.kind === 'answer-stood')
+    if (same) {
+      expect(w.logs).toEqual([])
+      expect(told).toContain(`Dan chose ${answer}: ${BUILDS[held]}`)
+      expect(told).toContain('Recorded on offer o1. Offer o1 already held this choice of his when this dialog was answered, so nothing was written and it is not asked again.')
+      expect(told).not.toMatch(/is not recorded|ask him again/)
+      expect(stood).toMatchObject([{ offer: 'o1', picked: held }])
+    } else {
+      expect(w.logs).toHaveLength(1)
+      expect(w.logs[0]).toContain(`record Dan's choice on offer o1 (the offer was answered while this dialog was open (Offer o1 was already answered: Dan chose ${LABEL[held]}.)), so his choice of ${answer} is not recorded`)
+      expect(told).toContain(`Dan chose ${answer}, and it is not recorded as his pick.`)
+      expect(told).not.toMatch(/Recorded on offer o1|already held this choice|build the (bigger version|version he asked for)/)
+      expect(stood).toEqual([])
+    }
+  })
+}
+
+for (const [answer, same] of [['Look for a bigger version', true], ['Go ahead as asked', false]] as const)
+  test(`#4553 ${same ? 'R1' : 'R2'} R3: ${answer} on an offer of one version that came to be closed by Look for a bigger version while its dialog was open ${same ? 'is said as recorded, and nothing is written' : 'is never written over it, and is said as not recorded'}`, KIT, async ($, on) => {
+    const w = world($, on)
+    await start($, w)
+    const call = handed(await offer($, NONE))
+    let after: unknown
+    w.ctl.whileOpen = () => {
+      after = declinedElsewhere(w.store['offer:o1'])
+      w.store['offer:o1'] = after
+      w.ctl.whileOpen = undefined
+    }
+    w.ctl.answer = answer
+    const r = await ask($, call)
+    expect(r.deny).toBeUndefined()
+    expect(w.store['offer:o1']).toEqual(after)
+    expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+    const told = said(r)
+    if (same) {
+      expect(w.logs).toEqual([])
+      expect(told).toContain('Dan chose Look for a bigger version: he does not accept that there is no bigger version, so offer o1 is closed with no pick and nothing is built on it.')
+      expect(told).toContain('Offer o1 already held this choice of his when this dialog was answered, so nothing was written and it is not asked again.')
+      expect(told).not.toMatch(/is not recorded|ask him again/)
+    } else {
+      expect(w.logs).toHaveLength(1)
+      expect(w.logs[0]).toContain('the offer was answered while this dialog was open (Offer o1 was already answered: Dan chose Look for a bigger version.)')
+      expect(told).toContain('Dan chose Go ahead as asked, and it is not recorded as his pick.')
+      expect(told).not.toMatch(/already held this choice|build the version he asked for/)
+    }
+  })
 
 test('the page is written again whole each time he asks for it, never added to', KIT, async ($, on) => {
   const w = world($, on)

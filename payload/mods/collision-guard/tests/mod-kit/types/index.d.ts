@@ -714,6 +714,14 @@ export type ModKitWrites = {
    * given twice, each `unexpanded`: as typed, which dash and ksh hand on, and with each sum worked
    * out, which bash and zsh do. One whose sums are all `$((...))` (#3088), which every shell works
    * out, is given once, worked out.
+   * `found`, on an argument of a run a `find -exec` (or `-execdir`, `-ok`, `-okdir`) starts, marks a
+   * word that is a folder find starts from (#4014): `{}` stood there, alone or as the value of an
+   * option, so the run is handed each thing find finds at or under that folder, one at a time, and
+   * its `path` is that folder, never a file the run was handed by name. Which entries those are only
+   * the disk and find's own tests say; where the disk says the path is a file, it is the one entry.
+   * A word built around `{}` (`{}.bak`) is given as the path it spells, unmarked. The word alone is
+   * compared, so one that command spells exactly as the folder (`find docs -exec x.sh docs \;`) is
+   * marked too, as a write at such a word is read as reaching the tree (#760).
    * `env` is the settings the run is given in front of it (#3093), as `ModKitCommand.env` gives them
    * (`TMPDIR=x bash s.sh`), absent where there are none.
    * `unknown` marks a program on none of the reader's lists (#3323; Dan, 2026-11-21: "Turn it round,
@@ -743,7 +751,7 @@ export type ModKitWrites = {
    * `--cov-report=xml:cov.xml`) is in both. A guard that keeps #2823's exemption judges `tests` in
    * place of `args`: the area check (Dan, #4332: "Keep #2823's exemption").
    */
-  runs?: { what: string; script: string; path?: string; tool?: true; unknown?: true; why?: string; remedy?: string; args: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true }[]; tests?: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true }[]; env?: string[] }[]
+  runs?: { what: string; script: string; path?: string; tool?: true; unknown?: true; why?: string; remedy?: string; args: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true; found?: true }[]; tests?: { word: string; path?: string; folder?: string; quoted?: true; unexpanded?: true; found?: true }[]; env?: string[] }[]
   /**
    * The files a redirect sends standard output into (#1976), present when there are any: `>`, `>>`,
    * `>|`, `1>`, `&>`, `&>>` and `>& file`, each also in `files`, its `word`, `path` and `folder` as

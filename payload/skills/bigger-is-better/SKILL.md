@@ -476,8 +476,19 @@ picker, and the job still goes ahead as it was asked for.
    stops that session's turn end with the question to ask, in its own words: stop at what was
    built, or build the bigger version too. It is asked once you have recommended an answer, and
    the hold says how. Building the bigger version is a new job with an offer of its own. Where
-   git shows nothing was built under the release, the question offers both versions again and his
-   answer is no pick: make the offer again and ask him, before the first change.
+   git shows nothing was built under the release, the question offers both versions again. Where
+   no version of the offer takes anything away or deletes a file, the version he chooses there
+   is his pick: the guard records it on the offer and tells you so. Claim the offer as "Before
+   the first change" says and build that version, and do not make the offer again.
+   Where a version takes something away or deletes a file, his answer there is no pick, because
+   that question does not show him what is removed: the guard tells you to make the offer again,
+   and he picks at its picker, which does. Make the offer again and ask him, before the first
+   change, there and wherever else the guard tells you to make it again: the offer was gone,
+   could not be read, was declined or had changed, or the pick was not written. An offer
+   he had already answered at its own picker is not made again. Where it holds the version he
+   chose, the guard says that pick stands: claim the offer and build that version. Where it
+   holds the other version, the guard records no pick: tell him both answers, and build nothing
+   on either until he says which one stands.
 
 ## The result
 
@@ -487,16 +498,31 @@ record beside that promise before it merges, and the guard holds the merge until
 1. Measure what the bigger version promised, the way its offer said it would be measured. Then call
    `mcp__bigger-is-better__result` with `offer`, the id of the offer the job was claimed under,
    `path`, the absolute path of a file or folder in the job's repository, `label`, `measured`, one
-   sentence Dan reads beside the promise, `number` where the promise has a number, in the promise's
-   unit, and `basis`, how it was measured. Only the main session calls it. `label` is one of:
+   sentence Dan reads beside the promise, `basis`, how it was measured, and what the guard judges
+   it from:
+   - Where the promise has a number: `number`, what you measured, in the promise's unit. A result
+     that leaves it out is refused.
+   - Where the promise is words alone: `parts`, the promise split into its parts. Each part holds
+     `quote`, the words of the promise that part is, copied in the promise's own order, `mark`,
+     which is `met` or `short`, and `evidence`, what you measured or read for that part and where
+     (a test by its name, a count, a file). Together the quotes hold every word of the promise;
+     only a, an, the, and, or, but may be left out between two parts. A result with no parts, or
+     whose parts leave words of the promise out, is refused, and the refusal names the words.
+     Mark a part `short` when it came in short or you cannot show it was met: the guard reads
+     your marks and does not check the evidence, and the merge is let through on them.
+
+   Only the main session calls it. `label` is one of:
    - `measured`: you measured it.
    - `estimated`: it is an estimate, and `basis` says what it rests on.
-   - `after-ship`: it can only be measured once the job is live. Leave `measured` and `number`
-     out, say in `basis` what will be measured and where, and give `date`, the day it can be
-     measured, as YYYY-MM-DD.
+   - `after-ship`: it can only be measured once the job is live. Leave `measured`, `number` and
+     `parts` out, say in `basis` what will be measured and where, and give `date`, the day it can
+     be measured, as YYYY-MM-DD.
 2. The guard reads the promise from the stored offer, never from your call, and shows Dan one line
-   with the two side by side. Where both carry a number it works out whether the promise was met.
-3. A result short of the promise, and one the guard cannot compare, is Dan's to answer, and he is
+   with the two side by side. A promise with a number is met or short by the number. A promise in
+   words is met where every part is marked `met`: nothing is asked, the merge is not held for it,
+   and Dan's line lists each part with its evidence, as your marks. It is short where any part is
+   marked `short`.
+3. A result short of the promise, and one the guard could not judge, is Dan's to answer, and he is
    asked only with your recommendation on the question. The tool shows you the question as it
    stands, with its id and the answers it offers. Load `mcp__bigger-is-better__recommend` with
    ToolSearch, then call it with `question`, that id, `why`, one short line of why, `recommend`,
@@ -505,21 +531,24 @@ record beside that promise before it merges, and the guard holds the merge until
    reply short: each shares one row of the dialog, and the tool refuses one that would be cut and
    says how many characters fit. The tool hands back the question in the guard's own words: call
    AskUserQuestion with exactly that input and nothing beside it.
-   - A result short by its number is one question. Before the job ships he chooses between
-     keeping building until it meets the promise, shipping it as it is, and shipping what he asked
-     for instead. Keeping building means building toward the promise and recording a new result
-     with the same tool.
-   - A result the guard cannot compare is two. First he is asked only whether it met what it
-     promised. Yes settles it. Partly or no records his judgment, and the guard owes him the
-     second question at once, what happens to it, which takes a recommendation of its own.
+   - A result short by its number, or by a part, is one question, and for a part it names the
+     parts marked short with their evidence. Before the job ships he chooses between keeping
+     building until it meets the promise, shipping it as it is, and shipping what he asked for
+     instead. Keeping building means building toward the promise and recording a new result with
+     the same tool.
+   - A result the guard could not judge is two. That is a result an earlier version of the guard
+     recorded with no number or no parts, or one whose promise holds no word a part could quote.
+     First he is asked only whether it met what it promised. Yes settles it. Partly or no records
+     his judgment, and the guard owes him the second question at once, what happens to it, which
+     takes a recommendation of its own.
    - When he types in place of choosing, nothing is recorded as his answer. His words are kept
      with the question on this Mac only. Call the recommend tool again with a `reply` to them, and
      ask again: the dialog then opens with what he typed and your reply.
    - A recommendation stands once the question has been asked with it: the tool takes another
      only after he types at it.
 4. The guard holds a merge this session runs for the job while no result is recorded, while a short
-   or uncompared result waits on his answer, at either of its two questions, and after he chose to
-   keep building. Where it cannot read or word the question a result waits on, it holds the merge
+   result or one it could not judge waits on his answer, at either of its two questions, and after
+   he chose to keep building. Where it cannot read or word the question a result waits on, it holds the merge
    and says so, and never lets it through. It also holds a
    merge whose pull request deletes a file whose exact path the picked version did not list under
    `removesPaths`, and shows you that question: delete the files, or put them back. It is asked
