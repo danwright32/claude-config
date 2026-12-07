@@ -3,23 +3,35 @@
 // No other code makes text from the parts, so a question cannot be worded one way for Dan and
 // recorded another.
 //
+// The dialog text is laid out by mod-kit's hooks/questionlayout.ts: what Dan typed and the reply
+// to it, where there is any; the sentence that asks; each fact; then the recommendation. Each is a
+// line the surface wraps for itself, and a fact stored as "Label: value" is drawn as that line. A
+// fact made by rowsFact is drawn a row an entry, with no blank line between two of its rows.
+//
 // A caller can rely on: asked never throwing, and handing back either the question or a fault that
 // says why it cannot be worded; a question it hands back passing the dialog's own limit (askFault)
-// with its question, every answer line and its recommendation in view in a window WINDOW_ROWS
-// tall; text Dan or the store supplied (the about line, the facts, his typed words) being cut with
-// a mark or said as words that could not be shown, never refusing the question; the dialog text
-// holding a blank line between its parts only while its first line stays in view in that window,
-// so the blank lines never cut a fact or refuse a question (#4501); and
+// with every row of its text in view in a window WINDOW_ROWS tall, the row a recommendation takes
+// kept free until one is given; text Dan or the store supplied (what it is about, the facts, his
+// typed words) being cut with a mark or said as words that could not be shown, never refusing the
+// question; the dialog text holding a blank line between its parts only while its first row stays
+// in view in that window, so the blank lines never cut a fact or refuse a question (#4501); and
 // the record text holding no typed words, no reply, no reason for a recommendation and no blank
 // line.
 
 import { isFields } from './offer-format-3.ts'
 import { ROWS_ABOVE_QUESTION, WINDOW_ROWS, pickerRows, type Picker } from './offer.ts'
-import { MAX_QUESTION, MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
+import { MAX_QUESTION, QUESTION_COLUMNS, askFault, columnsIn, rowsAt, shownFault } from './mod-kit/shown.ts'
 import { RECOMMENDED_MARK, partsText, recommendLine, recommendedFirst, shownLabel } from './mod-kit/questionlayout.ts'
 
-/** The most rows each fixed part of the dialog text takes. Each answer line takes one. The facts take what is left under MAX_QUESTION_ROWS. */
-export const ASKED_ROWS = { about: 2, typed: 2, reply: 2, question: 1, recommendation: 3 } as const
+/**
+ * The most rows each part of the dialog text takes: the sentence that asks, the line of what a
+ * question is about where that is a fact, what Dan typed, the reply, the question inside the
+ * sentence, and the recommendation. The facts take the rows the window leaves.
+ */
+export const ASKED_ROWS = { sentence: 2, about: 2, typed: 1, reply: 1, question: 1, recommendation: 1 } as const
+// The most rows of a reply and of a recommendation a stored question may hold. The dialog draws
+// each in its ASKED_ROWS, cut with a mark, and the tool that takes them refuses what would be cut.
+const KEPT_ROWS = { reply: 2, recommendation: 3 } as const
 /** Where text was cut to its rows. */
 export const CUT_MARK = ' (cut)'
 export { RECOMMENDED_MARK }
@@ -29,7 +41,8 @@ export const NOT_SHOWN = 'words that could not be shown'
 const ANSWERS_MIN = 2
 const ANSWERS_MAX = 4
 const FACTS_MAX = 8
-const TYPED_MAX = 3
+/** How many typed entries a question holds, the newest last. */
+export const TYPED_MAX = 3
 // The dialog's chip over the question.
 const HEADER_MAX = 12
 const CHOSE = /^[a-z][a-z-]{0,30}$/
@@ -87,18 +100,35 @@ const quote = (s: string): string => {
   return JSON.stringify(c.length > QUOTE_MAX ? `${c.slice(0, QUOTE_MAX).join('')}...` : s)
 }
 const cutFault = (s: string): string => (s.length > FAULT_MAX ? `${s.slice(0, FAULT_MAX - 3)}...` : s)
+const rowsSaid = (n: number): string => `${n} ${n === 1 ? 'row' : 'rows'}`
 // A line break in text a line shows becomes a space, so one part is one line.
 const flat = (s: string): string => s.replace(/\s*\n\s*/g, ' ').trim()
 
+// A line as the dialog draws it: a run of white space is one space, so no stored text sets words
+// in columns.
+const spaced = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
+// What stands between two rows of a fact drawn a row each: a line separator, which no other text
+// of a question keeps, then a line break, so a reader that knows no such fact takes the fact for
+// one line.
+const LINE_SEPARATOR = ' '
+const ROW_BREAK = `${LINE_SEPARATOR}\n`
+/** One fact the dialog draws a row per entry, in the order given, with no blank line between two of them. */
+export const rowsFact = (rows: readonly string[]): string => rows.map(r => flat(r.replaceAll(LINE_SEPARATOR, ' '))).join(ROW_BREAK)
+
 /**
- * `prefix`, `text` and `suffix` as one line of at most `rows` rows, the text cut with CUT_MARK where
- * the whole is longer, at a space where one is near the cut.
+ * `prefix`, `text` and `suffix` as one line of at most `rows` rows, the text cut with CUT_MARK
+ * where the whole is longer, at a space where one is near the cut.
  */
 const cutTo = (prefix: string, text: string, suffix: string, rows: number): string => {
-  const whole = `${prefix}${text}${suffix}`
-  if (rowsAt(whole) <= rows) return whole
-  const chars = Array.from(text)
-  const at = (k: number) => `${prefix}${chars.slice(0, k).join('').trimEnd()}${CUT_MARK}${suffix}`
+  // A character takes a column or more, so text of more characters than the rows have columns
+  // cannot fit them, and only that many are measured however long the text is.
+  const most = Math.max(1, rows) * QUESTION_COLUMNS
+  const said = spaced(text)
+  const whole = spaced(`${prefix}${said}${suffix}`)
+  if (said.length <= 2 * most && rowsAt(whole) <= rows) return whole
+  const chars = Array.from(said.slice(0, 2 * most + 2)).slice(0, most + 1)
+  const at = (k: number) => spaced(`${prefix}${chars.slice(0, k).join('').trimEnd()}${CUT_MARK}${suffix}`)
   let lo = 0
   let hi = chars.length
   while (lo < hi) {
@@ -181,7 +211,7 @@ const recommendIn = (v: unknown, answers: readonly Answer[]): Recommend | Fault 
   const why = sessionText('reason for its recommendation', v.why)
   if (typeof why !== 'string') return why
   const line = recommendLine(picked.label, why)
-  if (rowsAt(line) > ASKED_ROWS.recommendation) return fault(`its recommendation takes ${rowsAt(line)} rows, and it is given ${ASKED_ROWS.recommendation} rows`)
+  if (rowsAt(line) > KEPT_ROWS.recommendation) return fault(`its recommendation takes ${rowsAt(line)} rows, and one is kept up to ${rowsSaid(KEPT_ROWS.recommendation)}`)
   if (!isTime(v.at) || !words(v.session)) return fault('its recommendation does not say when or in which session it was given')
   return { chose: picked.chose, why, at: v.at, session: v.session }
 }
@@ -199,7 +229,7 @@ const typedIn = (v: unknown): Typed[] | Fault => {
       const r = isFields(t.reply) ? t.reply : {}
       const text = sessionText('reply to what Dan typed', r.text)
       if (typeof text !== 'string') return text
-      if (rowsAt(replyLine(text)) > ASKED_ROWS.reply) return fault(`its reply to what Dan typed takes ${rowsAt(replyLine(text))} rows, and it is given ${ASKED_ROWS.reply} rows`)
+      if (rowsAt(replyLine(text)) > KEPT_ROWS.reply) return fault(`its reply to what Dan typed takes ${rowsAt(replyLine(text))} rows, and one is kept up to ${rowsSaid(KEPT_ROWS.reply)}`)
       if (!isTime(r.at)) return fault('its reply to what Dan typed does not say when it was given')
       entry.reply = { at: r.at, text }
     }
@@ -220,6 +250,8 @@ const partsIn = (p: unknown): Asked | Fault => {
   const about = aboutIn(p.about)
   if ('fault' in about) return about
   if (!Array.isArray(p.facts) || p.facts.length > FACTS_MAX || !p.facts.every(f => typeof f === 'string')) return fault(`its facts are no list of at most ${FACTS_MAX} lines of text`)
+  // Where the opening names no day, the first fact is the line that does.
+  if (about.kind === 'happened' && !String(p.facts[0] ?? '').includes(about.day)) return fault(`its first fact does not name the day (${about.day}) of what it is about`)
   const question = sessionText('question', p.question, true)
   if (typeof question !== 'string') return question
   if (question.indexOf('?') !== question.length - 1 || question.trim() !== question) return fault(`its question ${quote(question)} is not one question ending in its only question mark`)
@@ -249,53 +281,87 @@ const partsIn = (p: unknown): Asked | Fault => {
 
 const replyLine = (text: string) => `Reply: ${text}`
 
-// The about line, whole (for a record) or cut to its rows (for the dialog).
-const aboutLine = (a: About, rows?: number): string => {
-  const line = (prefix: string, text: string, suffix = '') => (rows === undefined ? `${prefix}${flat(text)}${suffix}` : cutTo(prefix, flat(text), suffix, rows))
-  const said =
-    a.kind === 'picked'
-      ? line(`You picked "${flat(a.label)}" on ${a.day} for: `, a.sentence)
-      : a.kind === 'happened'
-        ? line(`On ${a.day}: `, a.what)
-        : line(`In the guard's words, since the sentence you picked under is no longer kept (${a.day}): the bigger version for `, a.subject)
-  return shownOr(said, `About ${a.day}: ${NOT_SHOWN}`)
+const lowerFirst = (s: string): string => `${s.slice(0, 1).toLowerCase()}${s.slice(1)}`
+
+// What a question is about, where that stands as a fact of its own: whole (for a record) or cut to
+// its rows (for the dialog). A question about something that happened says it in its sentence.
+const aboutFact = (a: Exclude<About, { kind: 'happened' }>, rows?: number): string => {
+  const [prefix, text] =
+    a.kind === 'picked' ? [`You picked "${flat(a.label)}" on ${a.day} for: `, a.sentence] : [`In the guard's words, since the sentence you picked under is no longer kept (${a.day}): the bigger version for `, a.subject]
+  return shownOr(rows === undefined ? `${prefix}${flat(text)}` : cutTo(prefix, flat(text), '', rows), `About ${a.day}: ${NOT_SHOWN}`)
 }
 
-const typedLine = (t: Typed): string => {
+// The sentence that asks: what happened and the question, or the question alone where what it is
+// about is a fact. Whole (for a record) or cut to its rows (for the dialog), the question kept.
+const sentenceOf = (a: Asked, rows?: number): string => {
+  if (a.about.kind !== 'happened') return a.question
+  const ask = `: ${lowerFirst(a.question)}`
+  const what = flat(a.about.what)
+  // What is said of the thing, from the last " is " on, is kept where the name before it is cut.
+  const is = what.lastIndexOf(' is ')
+  const [name, state] = is > 0 && what.length - is <= STATE_MAX ? [what.slice(0, is), what.slice(is)] : [what, '']
+  return shownOr(rows === undefined ? `${what}${ask}` : cutTo('', name, `${state}${ask}`, rows), `Words that could not be shown${ask}`)
+}
+// The longest ending of what happened that a cut keeps whole.
+const STATE_MAX = 48
+
+const typedLine = (t: Typed, rows: number): string => {
   const head = `You typed on ${t.day}: `
   const text = t.words === undefined ? '' : flat(t.words)
   if (text === '') return `${head}${NOT_SHOWN}.`
-  return shownOr(cutTo(`${head}"`, text, '"', ASKED_ROWS.typed), `${head}${NOT_SHOWN}.`)
+  return shownOr(cutTo(`${head}"`, text, '"', rows), `${head}${NOT_SHOWN}.`)
 }
 
-// Each rows apart from the facts' rows, so the facts are given what is left.
-const fixedOf = (a: Asked) => {
-  const newest = a.typed.at(-1)
-  const about = aboutLine(a.about, ASKED_ROWS.about)
-  const typed = newest === undefined ? [] : [typedLine(newest)]
-  const reply = newest?.reply === undefined ? [] : [replyLine(newest.reply.text)]
-  const order = recommendedFirst(a.answers, a.recommend?.chose)
-  const answers = order.map(x => `${x.label}: ${x.does}`)
-  const recommended = a.recommend === undefined ? undefined : a.answers.find(x => x.chose === a.recommend?.chose)
-  const recommendation = recommended === undefined || a.recommend === undefined ? [] : [recommendLine(recommended.label, a.recommend.why)]
-  return { about, typed, reply, answers, recommendation, order }
-}
-
-const rowsIn = (lines: readonly string[]): number => lines.reduce((n, l) => n + rowsAt(l), 0)
+/** The rows the guard's own reader of what Dan typed gives his words and the reply to them. */
+export const READER_ROWS = { typed: 2, reply: 2 } as const
 
 /**
- * The facts in `left` rows: each a line, whole where they fit, and where they do not each given a
- * fair share of the rows and cut with CUT_MARK. Where there are more facts than rows, the first
+ * What Dan typed and the reply he was given, a line each, cut to `rows` with CUT_MARK: the lines a
+ * question opens with at its next asking, and the ones the guard's reader shows him.
+ */
+export const typedSaid = (t: Typed, rows: { typed: number; reply: number }): string[] => [
+  typedLine(t, rows.typed),
+  ...(t.reply === undefined ? [] : [cutTo(replyLine(''), t.reply.text, '', rows.reply)]),
+]
+
+// A fact as the dialog draws it whole, a line for each of its rows, and the rows that takes.
+type FactLine = { lines: string[]; rows: number }
+const factLine = (stored: string): FactLine => {
+  const lines = stored.split(ROW_BREAK).map(row => (flat(row) === '' ? NOT_SHOWN : shownOr(spaced(flat(row)), NOT_SHOWN)))
+  return { lines, rows: rowsIn(lines) }
+}
+
+// One fact in the rows it is given. A fact of one line is cut to them with CUT_MARK. A fact drawn
+// a row each keeps its first rows: each cut to one row where there are no rows to spare, and where
+// there are more of them than rows the last row says how many were cut.
+const factIn = (f: FactLine, rows: number): string[] => {
+  if (rows >= f.rows) return f.lines
+  if (f.lines.length === 1) return f.lines.map(l => cutTo('', l, '', rows))
+  if (f.lines.length > rows) {
+    const kept = f.lines.slice(0, Math.max(0, rows - 1))
+    const cut = f.lines.length - kept.length
+    return [...kept.map(l => cutTo('', l, '', 1)), kept.length ? `(${cut} more cut)` : `(${cut} lines cut)`]
+  }
+  let spare = rows - f.lines.length
+  return f.lines.map(l => {
+    const more = Math.min(rowsAt(l) - 1, spare)
+    spare -= more
+    return cutTo('', l, '', 1 + more)
+  })
+}
+
+/**
+ * The facts in `left` rows, each as its lines: whole where they fit, and where they do not each
+ * given a fair share of the rows and cut to it. Where there are more facts than rows, the first
  * take one row each and the last row says how many were left out.
  */
-const factsIn = (facts: readonly string[], left: number): string[] => {
-  const lines = facts.map(flat)
+const factsIn = (facts: readonly FactLine[], left: number): string[][] => {
   if (left <= 0) return []
-  if (lines.length > left) {
-    const kept = lines.slice(0, left - 1)
-    return [...kept.map(l => shownOr(cutTo('', l, '', 1), NOT_SHOWN)), `(${lines.length - kept.length} more lines cut)`]
+  if (facts.length > left) {
+    const kept = facts.slice(0, left - 1)
+    return [...kept.map(f => factIn(f, 1)), [`(${facts.length - kept.length} more facts cut)`]]
   }
-  const need = lines.map(l => (l === '' ? 1 : rowsAt(l)))
+  const need = facts.map(f => f.rows)
   const given = need.map(() => 0)
   let rest = left
   let open = need.map((_, i) => i)
@@ -312,58 +378,96 @@ const factsIn = (facts: readonly string[], left: number): string[] => {
     }
     open = open.filter(i => (given[i] ?? 0) < (need[i] ?? 0))
   }
-  return lines.map((l, i) => (l === '' ? NOT_SHOWN : shownOr(cutTo('', l, '', Math.max(1, given[i] ?? 1)), NOT_SHOWN)))
+  return facts.map((f, i) => factIn(f, Math.max(1, given[i] ?? 1)))
 }
 
-// `text` is the dialog text, and `tail` the rows of it from the question down.
-type Laid = { text: string; tail: number; rows: Rows; order: Answer[] }
-// Where the question stands among the parts of the dialog text: after the about line, the facts,
-// and what was typed with its reply. Its answers are the part after it, then the recommendation.
-const QUESTION_PART = 3
-/** The rows each part of a question's dialog text takes. */
-export type Rows = { about: number; facts: number; factsLeft: number; typed: number; reply: number; question: number; answers: number; recommendation: number; total: number; hidden: number }
+type Laid = { text: string; rows: Rows; order: Answer[]; fits: boolean }
+/**
+ * The rows each part of a question's dialog text takes, blank lines apart: what he typed and the
+ * reply (`lead`), the sentence, the facts as drawn and as they would be whole, and the
+ * recommendation; then the rows of the whole text, and how many rows of the whole picker a window
+ * WINDOW_ROWS tall hides once the recommendation's rows are counted, given or not.
+ */
+export type Rows = { lead: number; sentence: number; facts: number; factsWhole: number; recommendation: number; total: number; hidden: number }
+
+// The most rows of facts a text that fits can hold: the window's own and the rows that may be above it.
+const FACT_ROWS_MOST = WINDOW_ROWS + ROWS_ABOVE_QUESTION
+// The line a recommendation not yet given will take, so the rows it needs are kept free.
+const RESERVED = { label: 'x', why: 'x' }
+
+const rowsIn = (lines: readonly string[]): number => lines.reduce((n, l) => n + rowsAt(l), 0)
+
+// The lines of a question, each part's own, and each fact's.
+type Lines = { lead: readonly string[]; sentence: string; facts: readonly (readonly string[])[]; recommendation: readonly string[] }
+// The parts a blank line stands between.
+type Way = (l: Lines) => readonly (readonly string[])[]
+// No blank line anywhere.
+const closedUp: Way = l => [[...l.lead, l.sentence, ...l.facts.flat(), ...l.recommendation]]
+// Where blank lines stand, the most of them first: between every two parts, each fact a part of
+// its own, then with the facts closed up. No way puts one between two rows of a fact.
+const BLANK_WAYS: readonly Way[] = [l => [l.lead, [l.sentence], ...l.facts, l.recommendation], l => [l.lead, [l.sentence], l.facts.flat(), l.recommendation]]
+const drawn = (way: Way, l: Lines): string => partsText(way(l).map(part => part.map(spaced)))
 
 const laid = (a: Asked): Laid => {
-  const f = fixedOf(a)
-  const fixed = rowsAt(f.about) + rowsIn(f.typed) + rowsIn(f.reply) + rowsAt(a.question) + rowsIn(f.answers) + rowsIn(f.recommendation)
-  const factsLeft = MAX_QUESTION_ROWS - fixed
-  // A row of facts is given back until the text is within what the dialog shows whole.
-  const closedUp = (parts: readonly string[][]): string => parts.flat().join('\n')
-  let parts: string[][] = []
-  let facts: string[] = []
-  for (let budget = factsLeft; ; budget--) {
-    facts = factsIn(a.facts, budget)
-    parts = [[f.about], facts, [...f.typed, ...f.reply], [a.question], f.answers, f.recommendation]
-    if (closedUp(parts).length <= MAX_QUESTION || budget <= 0) break
+  const newest = a.typed.at(-1)
+  const lead = newest === undefined ? [] : typedSaid(newest, ASKED_ROWS)
+  const sentence = sentenceOf(a, ASKED_ROWS.sentence)
+  const opening = a.about.kind === 'happened' ? [] : [aboutFact(a.about, ASKED_ROWS.about)]
+  const whole = a.facts.map(factLine)
+  const order = recommendedFirst(a.answers, a.recommend?.chose)
+  const recommended = a.recommend === undefined ? undefined : a.answers.find(x => x.chose === a.recommend?.chose)
+  const before = recommended === undefined ? '' : spaced(recommendLine(recommended.label, ''))
+  const recommend =
+    recommended === undefined || a.recommend === undefined
+      ? undefined
+      : { label: recommended.label, why: cutTo(`${before} `, a.recommend.why, '', ASKED_ROWS.recommendation).slice(before.length).trimStart() }
+  // The recommendation's line stands in every text that is measured, given or not.
+  const kept = recommend ?? RESERVED
+  const lines = (facts: readonly string[][], recommendation: readonly string[]): Lines => ({ lead, sentence, facts: [...opening.map(o => [o]), ...facts], recommendation })
+  const measured = (facts: readonly string[][]): Lines => lines(facts, [recommendLine(kept.label, kept.why)])
+  // One measuring of the whole picker: the rows a window hides, and whether every row of the text
+  // is in it.
+  const seen = (way: Way, facts: readonly string[][]): { hidden: number; fits: boolean } => {
+    const text = drawn(way, measured(facts))
+    const { hidden } = pickerRows(pickerFrom(a.header, text, order, a.recommend?.chose))
+    return { hidden, fits: hidden <= ROWS_ABOVE_QUESTION && text.length <= MAX_QUESTION }
   }
-  // Blank lines are drawn only while the question's first line stays in a window WINDOW_ROWS tall:
-  // between every two parts, then only around the question with its answers, then none. So a
-  // blank line never takes a row from the facts and never makes a question too tall to ask.
-  const [above, asks, recommends] = [parts.slice(0, QUESTION_PART).flat(), parts.slice(QUESTION_PART, QUESTION_PART + 2).flat(), parts.slice(QUESTION_PART + 2).flat()]
-  type Way = { whole: readonly string[][]; tail: readonly string[][] }
-  const none: Way = { whole: [parts.flat()], tail: [[...asks, ...recommends]] }
-  const blank: Way[] = [
-    { whole: parts, tail: parts.slice(QUESTION_PART) },
-    { whole: [above, asks, recommends], tail: [asks, recommends] },
-  ]
-  const inView = (text: string) => text.length <= MAX_QUESTION && pickerRows(pickerFrom(a.header, text, f.order, a.recommend?.chose)).hidden <= ROWS_ABOVE_QUESTION
-  const way = blank.find(w => inView(partsText(w.whole))) ?? none
-  const text = partsText(way.whole)
-  const tail = rowsAt(partsText(way.tail))
-  const picker = pickerFrom(a.header, text, f.order, a.recommend?.chose)
+  // A row of facts is given back until every row of the text is in the window, the text drawn
+  // with no blank line, so a blank line never takes a row from a fact. The facts drawn take the
+  // rows they are given, so no text holding more of them than FACT_ROWS_MOST fits, and the first
+  // try is at that many however long a fact is.
+  const factsWhole = whole.reduce((n, f) => n + f.rows, 0)
+  let facts: string[][] = []
+  let at = { hidden: 0, fits: false }
+  for (let budget = Math.min(factsWhole, FACT_ROWS_MOST); ; budget--) {
+    facts = factsIn(whole, budget)
+    at = seen(closedUp, facts)
+    if (at.fits || budget <= 0) break
+  }
+  const { fits } = at
+  // Blank lines are then drawn the first way that still keeps every row in the window, so they
+  // never make a question too tall to ask.
+  let way = closedUp
+  if (fits)
+    for (const blank of BLANK_WAYS) {
+      const blanked = seen(blank, facts)
+      if (!blanked.fits) continue
+      way = blank
+      at = blanked
+      break
+    }
+  const { hidden } = at
+  const text = drawn(way, lines(facts, recommend === undefined ? [] : [recommendLine(recommend.label, recommend.why)]))
   const rows: Rows = {
-    about: rowsAt(f.about),
-    facts: rowsIn(facts),
-    factsLeft,
-    typed: rowsIn(f.typed),
-    reply: rowsIn(f.reply),
-    question: rowsAt(a.question),
-    answers: rowsIn(f.answers),
-    recommendation: rowsIn(f.recommendation),
+    lead: rowsIn(lead),
+    sentence: rowsAt(sentence),
+    facts: rowsIn(facts.flat()),
+    factsWhole,
+    recommendation: recommend === undefined ? 0 : rowsAt(recommendLine(recommend.label, recommend.why)),
     total: rowsAt(text),
-    hidden: pickerRows(picker).hidden,
+    hidden,
   }
-  return { text, tail, rows, order: f.order }
+  return { text, rows, order, fits: fits && (a.facts.length === 0 || facts.length > 0) }
 }
 
 const pickerFrom = (header: string, question: string, order: readonly Answer[], recommended?: string): Picker => ({
@@ -383,12 +487,11 @@ export const asked = (p: Parts): { asked: Asked } | { fault: string } => {
   try {
     const a = partsIn(p)
     if ('fault' in a) return { fault: cutFault(`The question cannot be worded: ${a.fault}.`) }
-    const { text, tail, rows } = laid(a)
-    if (rows.total > MAX_QUESTION_ROWS || rows.factsLeft < 0) return { fault: cutFault(`The question cannot be worded: its parts take ${rows.total} rows, and a question is asked up to ${MAX_QUESTION_ROWS}.`) }
-    if (rows.total - rows.hidden < tail) return { fault: cutFault(`The question cannot be worded: in a window ${WINDOW_ROWS} rows tall its question, answers or recommendation would be above the top edge.`) }
+    const { text, fits } = laid(a)
+    if (text.length > MAX_QUESTION) return { fault: cutFault(`The question cannot be worded: it is ${text.length} UTF-16 code units, past the ${MAX_QUESTION} the dialog shows whole.`) }
+    if (!fits) return { fault: cutFault(`The question cannot be worded: in a window ${WINDOW_ROWS} rows tall its first rows would be above the top edge, with its facts cut to a row each.`) }
     const unread = askFault({ questions: [askedPicker(a)] })
     if (unread !== undefined) return { fault: cutFault(`The question cannot be worded: ${unread.what} would not reach Dan as written: ${unread.fault}.`) }
-    if (text.length > MAX_QUESTION) return { fault: cutFault(`The question cannot be worded: it is ${text.length} UTF-16 code units, past the ${MAX_QUESTION} the dialog shows whole.`) }
     return { asked: a }
   } catch (err) {
     return { fault: cutFault(`The question cannot be worded: reading its parts failed (${err instanceof Error ? err.message : String(err)}).`) }
@@ -396,17 +499,26 @@ export const asked = (p: Parts): { asked: Asked } | { fault: string } => {
 }
 
 /**
- * What the dialog shows: the about line, the facts, the newest typed entry and its reply, the
- * question, one line an answer with the recommended first, and the recommendation last. One blank
- * line stands between each two of those parts (mod-kit's partsText) while the first line stays in
- * view in a window WINDOW_ROWS tall. Where it would not, a blank line stands only above the
- * question and under its answers, and where that would lose the first line too, nowhere.
+ * What the dialog shows: the newest typed entry and its reply, the sentence that asks, the facts,
+ * and the recommendation last, where one is given. One blank line stands between each two of those
+ * parts, each fact a part of its own (mod-kit's partsText), while the first row stays in view in a
+ * window WINDOW_ROWS tall. Where it would not, the facts close up, and where that would lose the
+ * first row too, no blank line stands anywhere.
  */
 export const dialogText = (a: Asked): string => laid(a).text
 
-/** What a record keeps: the about line and the facts whole, the question and the answers in the order they were handed over. Never typed words, a reply or the reason for a recommendation. */
+/**
+ * What a record keeps: the sentence that asks, what the question is about where that is a fact, the
+ * facts whole as they are stored, and a line an answer saying what it does, in the order they were
+ * handed over. Never typed words, a reply or the reason for a recommendation.
+ */
 export const recordText = (a: Asked): string =>
-  [aboutLine(a.about), ...a.facts.map(f => shownOr(flat(f), NOT_SHOWN)), a.question, ...a.answers.map(x => `${x.label}: ${x.does}`)].join('\n')
+  [
+    sentenceOf(a),
+    ...(a.about.kind === 'happened' ? [] : [aboutFact(a.about)]),
+    ...a.facts.flatMap(f => f.split(ROW_BREAK).map(row => (flat(row) === '' ? NOT_SHOWN : shownOr(flat(row), NOT_SHOWN)))),
+    ...a.answers.map(x => `${x.label}: ${x.does}`),
+  ].join('\n')
 
 /** The AskUserQuestion question that asks it: the recommended answer first and marked, no descriptions. */
 export const askedPicker = (a: Asked): Picker => {
@@ -432,5 +544,22 @@ export const readTyped = (v: unknown): Typed | undefined => {
   return 'fault' in r ? undefined : r[0]
 }
 
-/** The rows each part of the dialog text takes, and how many rows of the whole picker a window WINDOW_ROWS tall hides. */
+/**
+ * Which of the session's own words the dialog would cut to their row: `reply`, `why`, both or
+ * neither, each with the columns its row leaves it (`room`). The tool that takes them refuses
+ * these, so the session shortens what it wrote.
+ */
+export const sessionCuts = (a: Asked): { part: 'reply' | 'why'; room: number }[] => {
+  const reply = a.typed.at(-1)?.reply
+  const picked = a.recommend === undefined ? undefined : a.answers.find(x => x.chose === a.recommend?.chose)
+  const room = (before: string) => QUESTION_COLUMNS - columnsIn(before)
+  return [
+    ...(reply !== undefined && rowsAt(spaced(replyLine(reply.text))) > ASKED_ROWS.reply ? [{ part: 'reply' as const, room: room(replyLine('')) }] : []),
+    ...(picked !== undefined && a.recommend !== undefined && rowsAt(spaced(recommendLine(picked.label, a.recommend.why))) > ASKED_ROWS.recommendation
+      ? [{ part: 'why' as const, room: room(recommendLine(picked.label, '')) }]
+      : []),
+  ]
+}
+
+/** The rows each part of the dialog text takes. */
 export const rowsOf = (a: Asked): Rows => laid(a).rows

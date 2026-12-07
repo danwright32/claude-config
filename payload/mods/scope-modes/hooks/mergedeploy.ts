@@ -483,6 +483,35 @@ export const closedSentence = (night: NightRepos): string => {
   return ` No merge and no deploy tonight in ${night.closed.map(c => `${c.repo} (${c.why})`).join('; ')}.`
 }
 
+/**
+ * Why a comment or a new issue posted from a folder that is no checkout is refused tonight (#4382),
+ * or undefined to allow it: only a night worker posts that way, and only to a repository the night
+ * holds open, one that may deploy or may merge. A repository open for a merge is open for a comment,
+ * whatever a merge there does, so `mergeDeploys` is not weighed.
+ */
+export const postRefusal = (night: unknown, worker: boolean, repo: string): string | undefined => {
+  if (!worker) return "this session is not one of the night's workers"
+  const policy = policyOf(night, repo)
+  return policy.kind === 'closed' ? policy.why : undefined
+}
+
+/** The repositories open tonight, as the lists spell them: every one `postRefusal` allows a worker. */
+export const openTonight = (night: unknown): string[] =>
+  isNight(night) ? [...night.mayDeploy, ...night.mergeOnly.map(e => e.repo)].filter(repo => policyOf(night, repo).kind !== 'closed') : []
+
+/**
+ * The workers standing in no checkout, as one line for /sleep's answer, or empty for none (#4382):
+ * what they can write to GitHub tonight and where, read from the same lists the refusal reads.
+ */
+export const noCheckoutSaid = (who: string[], night: unknown): string => {
+  if (!who.length) return ''
+  const open = openTonight(night)
+  const can = open.length
+    ? `The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: ${open.join(', ')}.`
+    : 'No repository is open tonight, so nothing can be written to GitHub from there.'
+  return ` In no checkout tonight: ${who.join('; ')}. ${can}`
+}
+
 /** Whether tonight's policy refuses an act, and the sentence saying why. */
 export const refusalOf = (act: Act, policy: Policy): string | undefined => {
   if (act.kind === 'push-default') return 'a direct push to a default branch is never made overnight; push a branch and open a PR'
