@@ -89,8 +89,11 @@ payload="$(cat)"
 # apart by case, GH and Gh run gh. And it is asked as ONE regular expression, read byte by byte,
 # never as a case pattern with two stars: bash tries the second star again from every gh, so a
 # payload naming gh many times with no pr after it takes time in the square of its size, seconds
-# on a large payload.
-NAMES_GH_PR='([^A-Za-z0-9_]|\\[nrtbf]|\\u[0-9A-Fa-f]{4})[Gg][Hh][^A-Za-z0-9_].*pr'
+# on a large payload. The expression is anchored at the start by ^.* so it is tried from one
+# place: unanchored, the Linux C library tries it again from every gh and scans to the end each
+# time for a pr, which is the same square (measured 2026-12-06 on Ubuntu: 37 s at 0.96 MB,
+# 0.009 s anchored), while the Mac's library is linear either way.
+NAMES_GH_PR='^.*([^A-Za-z0-9_]|\\[nrtbf]|\\u[0-9A-Fa-f]{4})[Gg][Hh][^A-Za-z0-9_].*pr'
 names_gh_pr() {   # $1 = text as the payload spells it
   local LC_ALL=C
   [[ "$1" =~ $NAMES_GH_PR ]]
