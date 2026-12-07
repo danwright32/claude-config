@@ -2020,6 +2020,26 @@ else fail "#4360 a command naming a merge, with its document in a file that only
 # a command runs are read only with the session's folder too.
 MT_SESSION_DIR=""
 if (cd "$DOCS" && mt_runs_merge "gh api graphql -F query=@land.graphql" </dev/null); then fail "#4360 asked with no session folder, a document file was read"; else pass; fi
+
+# The reader answers a command holding a byte that is not UTF-8 under a UTF-8 locale, where Python
+# prints strictly. The shell reader replaces such a byte before the gates ask, but when it cannot
+# read the command the gates hand the reader the raw words, so the reader is asked here directly.
+# Its answer names the document's file, and it must print that name rather than stop. No such file
+# is made: APFS refuses the name, so the answer is that the file could not be read.
+odd_cmd="gh api graphql -F query=@land-$(printf '\377').graphql"
+if [ "$(LC_ALL=en_US.UTF-8 python3 -c 'import sys; print(sys.stdout.errors)')" != "strict" ]; then
+  echo "SUITE-PART-UNMEASURED the rows of a command that is not UTF-8, because python3 does not print strictly under LC_ALL=en_US.UTF-8 here"
+else
+  odd_rc=0
+  odd_answer="$(cd "$DOCS" && LC_ALL=en_US.UTF-8 MT_CMD="$odd_cmd" MT_DOC_FILES=1 MT_DOC_DIR="$DOCS" python3 "$HOOK_DIR/lib/merge-selector.py" 2>&1)" || odd_rc=$?
+  odd_tabs="${odd_answer//[!$'\t']/}"
+  if [ "$odd_rc" -eq 0 ] && [ "${#odd_tabs}" -eq 6 ]; then pass
+  else fail "#4360 the reader asked about a command holding a byte that is not UTF-8 did not print its answer (exit $odd_rc): $(printf '%s' "$odd_answer" | tail -1)"; fi
+  case "$odd_answer" in
+    *nofile*land-*) pass ;;
+    *) fail "#4360 the reader's answer about a document named by a word that is not UTF-8 does not say that file could not be read: $odd_answer" ;;
+  esac
+fi
 rm -rf "$DOCS" "$OTHER"
 
 echo "  $passed passed, $failed failed"
