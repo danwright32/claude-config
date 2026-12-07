@@ -122,6 +122,20 @@ check "a measure where no kind could be sized is a failure, never 0 GB" "$(has "
 check "and gives no figure" "$(hasnt "$out" " GB")"
 check "and says why" "$(has "$out" "no kind could be measured")"
 
+# A copy of the last good figure that runs out of space partway (the measure runs when the disk is
+# low) must leave the figure before it whole: a cp that empties what it writes to and fails stands in.
+newcase full-copy
+mkdir -p "$TMP_ROOT/full-cp"
+printf '#!/bin/bash\n: > "${@: -1}"\nexit 1\n' > "$TMP_ROOT/full-cp/cp"; chmod +x "$TMP_ROOT/full-cp/cp"
+lines "transcripts${S}15000000${S}measured${S}every transcript"
+share "$ST" "$T0" --start > /dev/null; hang_wait "finished '$ST'" 0.05
+lines "transcripts${S}21000000${S}measured${S}every transcript"
+PATH="$TMP_ROOT/full-cp:$PATH" share "$ST" "$((T0 + 60))" --start > /dev/null; hang_wait "finished '$ST'" 0.05
+lines; echo 2 > "$CASE/rc"
+share "$ST" "$((T0 + 120))" --start > /dev/null; hang_wait "finished '$ST'" 0.05
+out="$(share "$ST" "$((T0 + 180))" --last)"
+check "a copy of the last good figure that fails partway leaves the one before it whole" "$(has "$out" "15.4 GB")"
+
 # ================================================================================================
 # Two never at once, and the warning never waits on the one running
 # ================================================================================================

@@ -184,7 +184,14 @@ why=$(clean "$R_WHY")
 log=$LOG
 "
   if printf '%s' "$text" > "$tmp" 2>/dev/null && mv -f "$tmp" "$RECORD" 2>/dev/null; then
-    [ "$R_EXIT" != 0 ] || cp -f "$RECORD" "$GOOD" 2>/dev/null || true
+    # The last good figure is replaced only by a whole copy, so a copy cut short by the full disk that
+    # started this leaves the figure before it, which a later failed measure still shows.
+    if [ "$R_EXIT" = 0 ]; then
+      if ! { cp -f "$RECORD" "$GOOD.tmp.$$" 2>/dev/null && mv -f "$GOOD.tmp.$$" "$GOOD" 2>/dev/null; }; then
+        rm -f "$GOOD.tmp.$$" 2>/dev/null
+        echo "claude-share: could not copy this figure to $GOOD, so the figure kept there is the one before it."
+      fi
+    fi
     rm -f "$IN_PROGRESS"
   else
     rm -f "$tmp" 2>/dev/null
