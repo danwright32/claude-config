@@ -12184,6 +12184,23 @@ letters wide, where a column drifts and a rule of 76 characters wraps into six r
 `tools/check-mod-question-layout.sh` (run by `tests/test-mod-question-layout.sh`) fails a mod
 whose hooks pad text into columns or draw a rule of more than 12 characters, outside a short list
 of files that pad something that is no question, each with its reason.
+The rule is held when a question is asked too, not only in the source (#4512; Dan, 2026-12-05:
+"Redraw it, refuse if it can't"). What a column and a rule are is read by one function, `laidOut`
+in `hooks/shown.ts`: a line with a run of two or more spaces between two characters that are not
+spaces, or one character that is no letter, digit or space more than 12 times running. The scan
+hands it every text a mod's source writes out (`tools/lib/question-text.mjs` runs mod-kit's file
+for the Python reader, so the scan needs node), and `askFault` judges a question as `relaid`
+redraws it: rows of a label and a value become "Label: value", rows under a line naming their
+columns become the row's first text and a "Name: value" line for each of the others, a long rule
+on a line of its own is taken out, and spacing typed into prose becomes one space. A question
+that cannot be redrawn (rows that do not match the line naming them, a long rule beside words, a
+line carried on under no column) is refused with its line and the reason, and so is one that is
+too tall once redrawn. A guard that sends a picker on puts the question through `drawnQuestion`
+first, so the text Dan answers is the text that was judged: the area check, the design round
+guard and picker manners (for a session's own picker written onto an issue) do. Ask before
+saving, sleep mode's morning pickers and the bigger is better guard hold their question word for
+word against what Dan approves, so they are not redrawn yet: there a question that can be redrawn
+is still asked as written, and one that cannot is refused.
 The scan of shared parts fails a mod whose hooks name `AskUserQuestion` and read the dialog's
 `answers`
 without calling `askFault`. A question a mod asks Dan itself through `$.ui.ask` (scope modes'

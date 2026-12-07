@@ -12,14 +12,19 @@
 # one).
 #
 # What it names, and what it cannot see, is said at the top of tools/lib/question_layout.py, which
-# does the reading: a text of spaces repeated, padEnd and padStart with a fill of spaces, a rule
-# repeated or written out past mod-kit's NARROW_RULE, and a repeat it cannot read. Every mod's own
-# code is read, mod-kit's included, and a mod's copies of mod-kit's hooks are read once, in mod-kit.
-# A line that draws no question is excused by that file's list, with its reason.
+# does the reading: a text of spaces repeated, padEnd and padStart with a fill of spaces, a text
+# written out with columns typed as spaces or a rule past mod-kit's NARROW_RULE, a rule repeated
+# past it, and a repeat it cannot read. What a column and a rule are is not written here or there:
+# each text is handed to laidOut in the mods folder's mod-kit/hooks/shown.ts, which also judges a
+# question when it is asked, so the scan and the check of a picker give one verdict on one text
+# (claude-config#4512). That takes node, as the mods' own tests do. Every mod's own code is read,
+# mod-kit's included, and a mod's copies of mod-kit's hooks are read once, in mod-kit. A line that
+# draws no question is excused by that file's list, with its reason.
 #
 # Exit codes, each distinct (L11): 0 nothing named (the counts are printed, L98), 1 a line named, a
-# file or the limit unreadable, or an entry of the list that excuses nothing, 2 the mods folder
-# does not exist, 3 no python3 to read the source with.
+# file unreadable, mod-kit's reading not there or not runnable (no node included), or an entry of
+# the list that excuses nothing, 2 the mods folder does not exist, 3 no python3 to read the source
+# with.
 dir="${1:-}"
 if [ -z "$dir" ] || [ ! -d "$dir" ]; then
   echo "check-mod-question-layout: '${dir:-<none given>}' is not a folder, so nothing was checked." >&2
