@@ -9,6 +9,8 @@
 // waiting (3.70.1); and for a process a command left behind, "Narrow it, say what is left" (3.76.1):
 // two readings that can only withhold the card, and the heading says what this session can see.
 
+import { holderOf, type Holder } from './mod-kit/stepowner.ts'
+
 /** The card's heading, said once here: every place that shows or checks it reads this. */
 export const CLOSE_HEADING = 'Nothing this session can see is running or waiting'
 /** The card's one step. */
@@ -354,6 +356,22 @@ export const carriedReason = (how: 'asked' | 'asked before' | 'review' | 'review
 }
 
 /** The step as the manual steps noun takes it: this session alone, with no Done. */
+/**
+ * #4593: the reason written in place of asking the session to pin the carried steps of `card`,
+ * when every one of them is held by another open session's card (`holders`, manual steps' owners):
+ * those are that session's to check and pin, so this one is not asked. Undefined when any carried
+ * step is held by no other session, or the card holds none, and the session is asked as before.
+ * The close step itself is this session's alone and is never counted.
+ */
+export const carriedElsewhere = (card: unknown, holders: readonly Holder[]): string | undefined => {
+  const steps = card && typeof card === 'object' && Array.isArray((card as { steps?: unknown }).steps) ? ((card as { steps: unknown[] }).steps as { title?: unknown; url?: unknown; location?: unknown; value?: unknown; finished?: unknown }[]) : []
+  const open = steps.filter(s => s && typeof s.title === 'string' && !s.finished && s.title !== CLOSE_TITLE)
+  if (!open.length) return undefined
+  const by = open.map(s => holderOf(holders, { title: s.title as string, ...(typeof s.url === 'string' ? { url: s.url } : {}), ...(typeof s.location === 'string' ? { location: s.location } : {}), ...(typeof s.value === 'string' ? { value: s.value } : {}) })?.session)
+  if (by.some(s => s === undefined)) return undefined
+  return `the card could not be shown (${CARRIED_HELD}); the session was not asked to check them, since every one is on the steps card of another open session (${[...new Set(by)].map(s => `session ${s}`).join(', ')}), which checks and pins it`
+}
+
 export const closeStep = (folder: string) => ({
   title: CLOSE_TITLE,
   location: folder ? `The Terminal tab showing this session, in the ${folder} folder` : 'The Terminal tab showing this session',

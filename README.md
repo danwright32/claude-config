@@ -14885,9 +14885,19 @@ each coming back on its own, and one pressed ahead of an unfinished step comes b
 for the steps before it; when the turn that prompt started ends with no answer, Done comes back with
 a toast, and so it does when that prompt starts no turn at all (dropped from the queue by Esc, or
 refused by a prompt hook) once no main turn has run for two minutes (#734). Unfinished steps are
-kept per project (the repository root, the main checkout's for a worktree) in the mod's store and
-held at the next session start there until Claude re-checks them, a step held under both the root
-and a pre-#708 worktree key listed once; a reload mid session keeps the live card. Each step
+kept in the mod's store under the session whose card holds them (`held:<session id>`, naming its
+project: the repository root, the main checkout's for a worktree), written by that session alone
+(#4593). Once the session registry reads that session as closed (ended, or silent past five
+minutes), its steps are held at the next session start in the project until Claude re-checks them,
+and its record is removed only after the new session's record holds them; a step kept under the
+project's own key from before is carried the same way, less any step a session still open pinned.
+A step belongs to the one open session whose card holds it: the steps tool refuses a step another
+open session's card holds, naming that session; the turn end asks for no card for a step the reply
+hands to another session or that another open session's card holds; a carried card loses a step
+another open session has since pinned; and `$.manualSteps.owners` answers which open session holds
+each step, read through mod-kit's `hooks/stepowner.ts`, which `tools/check-step-owner.py` requires
+of every mod that asks a session to pin a step. A step held under both the root and a pre-#708
+worktree key is listed once; a reload mid session keeps the live card. Each step
 records the session that pinned it (`pinnedBy`, #3770), in the store too: pinned again by a later
 session after its check it keeps the session it had, and one kept before this was recorded is
 marked "an earlier session" by the session that carries it in. Another mod adds

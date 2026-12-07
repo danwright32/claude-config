@@ -146,7 +146,7 @@ const stepsMod: { name: string; register: Register } = {
         if (r.exitCode !== 0) throw new Error(r.stderr)
         return JSON.parse(r.stdout)
       }
-      const manualSteps = { add: (i: unknown) => call('add', i), finish: (i: unknown) => call('finish', i), withdraw: (i: unknown) => call('withdraw', i) }
+      const manualSteps = { add: (i: unknown) => call('add', i), finish: (i: unknown) => call('finish', i), withdraw: (i: unknown) => call('withdraw', i), owners: (i: unknown) => call('owners', i) }
       return { ...built, manualSteps }
     })
     on('turn.complete', async ($, e, next) => {
@@ -256,6 +256,8 @@ type World = {
   view: (q: { pr: string; repo?: string; cwd?: string; token?: string }) => Gh
   /** #3770: the manual steps card in manual steps' state, null when none is pinned. */
   stepsCard: unknown
+  /** #4593: manual steps' answer of which other open session holds each step; a string is why it could not be read. */
+  owners?: { self: string; holders: { session: string; project: string; steps: { title: string; url?: string; location?: string }[] }[] } | string
   /** #3864: manual steps' record that the last open step of a card was recorded; absent is none yet. */
   stepsEmptied?: unknown
   compactQueued: unknown
@@ -428,6 +430,10 @@ const world = (on: On, init: Partial<World> = {}) => {
     }
     if (e.argv[0] === '__steps') {
       const input = JSON.parse(e.argv[2] as string) as { heading: string; step: Record<string, unknown>; title: string }
+      if (e.argv[1] === 'owners') {
+        if (typeof w.owners === 'string') return ok('', 1, w.owners)
+        return ok(JSON.stringify(w.owners ?? { self: 's1', holders: [] }))
+      }
       if (e.argv[1] === 'add') {
         w.pinCalls++
         const a = w.pinAnswer
@@ -1407,6 +1413,24 @@ test('a steps card carried from an earlier session and not yet checked: the sess
   // The reason promises the card only under what the code needs for it: the steps showing, which
   // needs each pinned as it was kept and Dan at home (manual steps holds every card while he is away).
   expect(reasonsOf(w)?.reasons[0]).toMatch(/, and the card can follow at a later quiet turn end once they are showing: each pinned under the title and link or place it had, and Dan at home, since manual steps holds every card while he is away$/)
+})
+
+test('carried steps another open session\'s card holds are that session\'s to pin, so this session is not asked to pin them (#4593)', withAll, async ($, on) => {
+  const holders = [{ session: 's2', project: '/repo', steps: OTHERS.steps.map(({ pinnedBy: _p, ...s }) => s) }]
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, owners: { self: 's1', holders } })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)?.reasons[0]).toContain('session s2')
+})
+
+test('with the record of who holds each step unreadable, carried steps are asked about as before, and why is in the log (#4593)', withAll, async ($, on) => {
+  const { clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, owners: 'the session registry could not be read' })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
 })
 
 test('the prompt asking for carried steps to be checked says what to do in words the session can act on, and stays short (#3817)', async () => {

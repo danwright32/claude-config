@@ -82,7 +82,7 @@ export type StepsPaneId = 'steps' | 'steps-card'
 /** The turn a "step N done" prompt started, so its end with no verdict brings Done back. */
 export type StepsWaiting = { turnId: string; step: number }
 
-/** The steps card: one per project, kept in $.store so unfinished steps carry over to the next session there. */
+/** The steps card: one per session, kept in $.store under it so unfinished steps carry over to the next session in its project once it closes (#4593). */
 export type StepsCard = {
   heading: string
   steps: StepsStep[]
@@ -163,7 +163,24 @@ export type ManualSteps = {
    * held card, which is drawn nowhere, leaves the card outright (#3817). False when there is none.
    */
   withdraw: (input: { title: string }) => Promise<{ isWithdrawn: boolean }>
+  /**
+   * #4593: every other session the session registry reads as open, with the unfinished steps its
+   * card holds, so a mod asking a session to pin a step asks only the session that holds it
+   * (mod-kit's hooks/stepowner.ts reads the answer). `self` is the asking session. Throws, saying
+   * why, when the registry or this mod's store cannot be read: never an empty list in its place.
+   */
+  owners: (input: Record<string, never>) => Promise<{ self: string; holders: StepsHolder[] }>
 }
+
+/** One live session other than the asking one, and the unfinished steps its card holds (#4593). */
+export type StepsHolder = { session: string; project: string; steps: { title: string; url?: string; location?: string; value?: string }[] }
+
+/**
+ * What this mod's store keeps for each session whose card holds unfinished steps, under
+ * `held:<session id>` (#4593): written by that session alone, and taken over by the next session
+ * started in `project` once that session has closed.
+ */
+export type StepsHeldRecord = { v: 1; session: string; project: string; card: StepsCard }
 
 /**
  * #1811: the pages of steps for Dan published since the last turn end, whether the steps tool was
