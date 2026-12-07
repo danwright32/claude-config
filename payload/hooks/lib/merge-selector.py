@@ -39,6 +39,7 @@ import importlib.util
 import json
 import os
 import re
+import stat
 import sys
 
 cmd = os.environ.get("MT_CMD", "")
@@ -391,6 +392,9 @@ DOC_DIR = os.environ.get("MT_DOC_DIR", "")
 # mutation spreads is written in the same document, so a merge reached through one is found
 # without following it, and a read of mergeable or mergeStateStatus is not one of these names.
 NAMES_PR_MERGE = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b")
+# The most of a document that is read, 1 MiB. A GraphQL document or request body is far smaller,
+# and a file over this is refused as unread, since a part of one says nothing about the rest.
+DOC_MAX_BYTES = 1048576
 
 
 def names_device(path):
@@ -408,9 +412,10 @@ def names_device(path):
 def file_document(name, body):
     """What a GraphQL document in the file `name` makes of the call: None when it merges no pull
     request, else an untold merge, `filedoc` for a document that merges one and `nofile` for a file
-    that could not be read, which a device or an open descriptor is. `body` is true for --input,
-    whose file is the whole request: JSON whose query is the document, read as JSON spells it and
-    as the file's own text."""
+    that could not be read. Only a regular file of at most DOC_MAX_BYTES is read, links followed:
+    a device, an open descriptor, a pipe, a folder and a larger file are each one that could not
+    be. `body` is true for --input, whose file is the whole request: JSON whose query is the
+    document, read as JSON spells it and as the file's own text."""
     path = name
     if body and name.startswith("~/"):
         # A word a typed command starts with a tilde is one the shell fills in before gh sees it.
@@ -424,10 +429,18 @@ def file_document(name, body):
         return {"route": "untold", "why": "nofile",
                 "detail": "%s: it is a device or an open descriptor, and what gh reads from one is not here to read" % path}
     try:
+        # Asked before the open: opening a pipe waits for its writer, and takes what gh was to read.
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return {"route": "untold", "why": "nofile",
+                    "detail": "%s: it is not a regular file, and only one is read here" % path}
         with open(path, "rb") as f:
-            text = f.read().decode("utf-8", "replace")
+            data = f.read(DOC_MAX_BYTES + 1)
     except OSError as e:
         return {"route": "untold", "why": "nofile", "detail": "%s: %s" % (path, e.strerror or "it could not be opened")}
+    if len(data) > DOC_MAX_BYTES:
+        return {"route": "untold", "why": "nofile",
+                "detail": "%s: it holds more than %d bytes, and no more than that is read here" % (path, DOC_MAX_BYTES)}
+    text = data.decode("utf-8", "replace")
     texts = [text]
     if body:
         try:

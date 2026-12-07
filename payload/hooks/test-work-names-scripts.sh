@@ -151,7 +151,8 @@ printf '%s\n' 'cm: issue comment $1 --repo danwright-test/public-notes --body "$
   "sx: '!python3 inner.py'" 'vx: notely' 'vz: ext exec notely' \
   'd1: issue comment 5 --repo danwright-test/public-notes --body "$1"' 'd2: d1' \
   'pp: api graphql --input -' 'ppq: api graphql --input=-' 'ppf: api graphql -F query=@-' \
-  'ppn: api graphql --input=body.json' > "$ALIASES"
+  'ppn: api graphql --input=body.json' 'gq: api graphql' 'gi: api graphql --input=$1' \
+  'gj: api graphql $1-' > "$ALIASES"
 
 # ================================================================ 1. the guard on PATH
 guard(){   # $1 = a python script body run with the guard first on PATH; output in out, code in rc
@@ -315,6 +316,20 @@ check "#4360 and one whose field reads it: $(alias_of ppf)" \
   [ "$(alias_of ppf)" = $'plain\nppf\nstdin\ngh api graphql -F query=@-' ]
 check "#4360 (control) a plain alias whose --input names a file does not: $(alias_of ppn)" \
   [ "$(alias_of ppn)" = $'plain\nppn\n-\ngh api graphql --input=body.json' ]
+# gh runs an alias with the call's own arguments after it, so standard input spelled there is
+# read by the command the alias runs as much as when the alias spells it.
+check "#4360 a plain alias handed --input - after it reads standard input: $(alias_of gq --input -)" \
+  [ "$(alias_of gq --input -)" = $'plain\ngq\nstdin\ngh api graphql --input -' ]
+check "#4360 and handed --input=-: $(alias_of gq --input=-)" \
+  [ "$(alias_of gq --input=-)" = $'plain\ngq\nstdin\ngh api graphql --input=-' ]
+check "#4360 and handed a field that reads it: $(alias_of gq -F query=@-)" \
+  [ "$(alias_of gq -F query=@-)" = $'plain\ngq\nstdin\ngh api graphql -F query=@-' ]
+check "#4360 and one whose placeholder is filled with the dash: $(alias_of gi -)" \
+  [ "$(alias_of gi -)" = $'plain\ngi\nstdin\ngh api graphql --input=-' ]
+check "#4360 and one whose placeholder makes the spelling with the alias's own text: $(alias_of gj --input=)" \
+  [ "$(alias_of gj --input=)" = $'plain\ngj\nstdin\ngh api graphql --input=-' ]
+check "#4360 (control) the same alias handed a file's name does not: $(alias_of gq --input body.json)" \
+  [ "$(alias_of gq --input body.json)" = $'plain\ngq\n-\ngh api graphql --input body.json' ]
 check "#4360 one of gh's own commands is no alias: $(alias_of pr view 5)" [ "$(alias_of pr view 5)" = $'none\n\n-' ]
 check "#4360 a first word that is no alias is none: $(alias_of notely 5)" [ "$(alias_of notely 5)" = $'none\n\n-' ]
 ALIAS_SRC="$WORK/no-such-aliases"

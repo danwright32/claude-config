@@ -1844,6 +1844,44 @@ if [ -e /DEV/stdin ]; then
 else
   echo "SUITE-PART-UNMEASURED the row of the standard input device named in capitals, because this disk tells /DEV from /dev"
 fi
+# Only a regular file is read. A pipe made in the session's folder hands the next reader what its
+# writer holds, and that reader is this one and then gh, so it is refused without being opened.
+# The writer here hands every reader a query that merges nothing, which is what a reader that
+# opened the pipe would pass on.
+if mkfifo "$DOCS/pipe.graphql" 2>/dev/null; then
+  ( while :; do printf 'query { viewer { login } }\n' > "$DOCS/pipe.graphql"; done ) 2>/dev/null &
+  pipe_writer=$!
+  ln -s pipe.graphql "$DOCS/to-pipe.graphql"
+  doc_merges "gh api graphql -F query=@pipe.graphql" "pipe.graphql" "a pipe named as the document"
+  doc_merges "gh api graphql -F query=@pipe.graphql" "could not be read" "and the refusal says it could not be read"
+  doc_merges "gh api graphql --input to-pipe.graphql" "could not be read" "a link that leads to a pipe"
+  kill "$pipe_writer" 2>/dev/null
+  wait "$pipe_writer" 2>/dev/null
+else
+  echo "SUITE-PART-UNMEASURED the rows of a pipe named as the document, because mkfifo made none in $DOCS"
+fi
+# A document is read up to a cap and no further: one byte over is refused as unread, never judged
+# on the part that fits, and one at the cap is read to its last byte.
+doc_cap="$(sed -n 's/^DOC_MAX_BYTES = \([0-9][0-9]*\)$/\1/p' "$HOOK_DIR/lib/merge-selector.py")"
+case "$doc_cap" in
+  ''|*[!0-9]*) fail "#4360 control: the cap on a document's size was not read from lib/merge-selector.py (DOC_MAX_BYTES), so the rows of a document over it were not run: [$doc_cap]" ;;
+  *)
+    pass
+    # $1 = file, $2 = its size in bytes, $3 = the text it starts with, $4 = the text it ends with.
+    padded() { python3 -c 'import sys
+head, tail = sys.argv[3].encode(), sys.argv[4].encode()
+open(sys.argv[1], "wb").write(head + b" " * (int(sys.argv[2]) - len(head) - len(tail)) + tail)' "$@"; }
+    padded "$DOCS/over.graphql" "$((doc_cap + 1))" 'query { viewer { login } }' ''
+    padded "$DOCS/full.graphql" "$doc_cap" 'query { viewer { login } }' ''
+    padded "$DOCS/full-land.graphql" "$doc_cap" 'mutation { ' 'mergePullRequest(input: {pullRequestId: "PR_x"}) { clientMutationId } }'
+    if [ "$(wc -c < "$DOCS/over.graphql" | tr -d ' ')" = "$((doc_cap + 1))" ] && [ "$(wc -c < "$DOCS/full.graphql" | tr -d ' ')" = "$doc_cap" ] && [ "$(wc -c < "$DOCS/full-land.graphql" | tr -d ' ')" = "$doc_cap" ]; then pass
+    else fail "#4360 control: the documents at the cap and one byte over it were not written at those sizes, so the rows below ask about other files"; fi
+    doc_merges "gh api graphql -F query=@over.graphql" "over.graphql" "a document one byte over the cap, which only reads"
+    doc_merges "gh api graphql -F query=@over.graphql" "could not be read" "and the refusal says it could not be read"
+    doc_merges "gh api graphql -F query=@over.graphql" "$doc_cap bytes" "and names the cap"
+    doc_merges "gh api graphql -F query=@full-land.graphql" "merges a pull request" "a document at the cap whose last bytes name the merge"
+    ;;
+esac
 # A file of the session's own in a folder named dev is a file like any other.
 mkdir -p "$DOCS/dev"
 cp "$DOCS/look.graphql" "$DOCS/dev/stdin"
@@ -1856,6 +1894,7 @@ doc_passes "cd sub && gh api graphql -F query=@look.graphql" "a query read in th
 doc_passes "gh api graphql --input look.json" "a request body that only reads"
 doc_passes "gh api graphql -F query=@dev/stdin" "a query in a folder of the session's own named dev"
 doc_merges "gh api graphql -F query=@dev/land" "dev/land" "control: a merge mutation in that folder is read"
+if [ -f "$DOCS/full.graphql" ]; then doc_passes "gh api graphql -F query=@full.graphql" "a query exactly at the cap on a document's size"; fi
 doc_passes "gh api graphql -F query=@look.graphql -F owner=@gone.txt" "a variable from a file, which is not the document"
 doc_passes "gh api graphql -f query='query { viewer { login } }' -F owner=@gone.txt" "a document written in the command, beside a variable from a file"
 doc_passes "gh api graphql -f query=@land.graphql" "-f, which sends the text after the equals sign as it is and reads no file"

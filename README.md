@@ -2994,8 +2994,10 @@ to, so none of those calls says merge. Three readings close that:
   read (it is not there, it is a folder, or its folder cannot be told from the command) is
   refused by its name. So is a name under `/dev` or `/proc`, as written or through a link
   (`/dev/stdin`, `/dev/fd/0`): it is a device or an open descriptor, and what the reader would find
-  there is its own, never what gh reads. A file that only reads (`mergeable`, `mergeStateStatus`)
-  passes. `-f` sends its text as it is and reads no file, so it is not read as one. A relative
+  there is its own, never what gh reads. So is anything else that is not a regular file once its
+  links are followed, such as a pipe, which is refused without being opened, and a file of more
+  than 1,048,576 bytes, which is never judged on the part that fits. A file that only reads
+  (`mergeable`, `mergeStateStatus`) passes. `-f` sends its text as it is and reads no file, so it is not read as one. A relative
   name is read in the session's folder, or the one a `cd` in the command moved to. A command that
   names a merge anywhere and sends a document from a file is refused without the file being read,
   as it was before.

@@ -225,7 +225,8 @@ if holds "$out" "was not sent to GitHub"; then fail "control: a document that on
 # gh aliases, as gh alias list prints them.
 printf '%s\n' 'land: pr merge --squash' "shland: '!gh pr merge \"\$1\" --squash'" 'lv: run list' \
   'bydoc: api graphql -F query=@land.graphql' 'bypipe: api graphql --input -' \
-  'bypipeq: api graphql --input=-' 'bypipef: api graphql -F query=@-' 'bydev: api graphql --input /dev/stdin' > "$ALIAS_FILE"
+  'bypipeq: api graphql --input=-' 'bypipef: api graphql -F query=@-' 'bydev: api graphql --input /dev/stdin' \
+  'gq: api graphql' > "$ALIAS_FILE"
 typed_alias="$(gate block-red-merge.sh "$FEAT" 'gh pr merge --squash 7' | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)"
 if [ "${#typed_alias}" -ge 40 ] && holds "$typed_alias" "FAILURE"; then pass; else fail "control: the typed refusal of what the alias runs was not read, so the row below compares with nothing: [$typed_alias]"; fi
 : > "$CALLS"
@@ -239,6 +240,12 @@ doc_row "an alias that sends GraphQL what is on standard input" "bypipe" "standa
 doc_row "an alias that sends GraphQL what is on standard input, written --input=-" "bypipeq" "standard input" sh -c 'gh bypipeq < body.json'
 doc_row "an alias that sends GraphQL a document on standard input" "bypipef" "standard input" sh -c 'gh bypipef < land.graphql'
 doc_row "an alias whose request body is named as the standard input device" "bydev" "/dev/stdin" sh -c 'gh bydev < body.json'
+# gh runs an alias with the call's arguments after it, so the spelling may stand in the call.
+doc_row "an alias handed --input - after it" "gq --input" "standard input" sh -c 'gh gq --input - < body.json'
+doc_row "an alias handed a field that reads standard input" "gq -F" "standard input" sh -c 'gh gq -F query=@- < land.graphql'
+: > "$CALLS"
+out="$(through sh -c 'gh gq -F query=@look.graphql')"
+if holds "$out" "was not sent to GitHub"; then fail "control: an alias handed a document file that only reads was refused: $out"; else pass; fi
 doc_row "an alias run by make" "land 7" "the gh alias land" sh -c 'printf "viaalias:\n\tgh land 7\n" > alias.mk && make -s -f alias.mk viaalias'
 # Each spelling of standard input the guard reads in a call's own words (mg__sends_stdin) must be
 # one the alias reader answers stdin for, or an alias written with it sends GraphQL a document
@@ -248,7 +255,7 @@ stdin_forms="$(sed -n '/^mg__sends_stdin() {/,/^}/p' "$HOOK_DIR/lib/merge-gates.
 # The harness loaded lib/merge-gates.sh, so the guard's reader is asked as the guard asks it.
 if declare -F mg__sends_stdin >/dev/null; then pass; else fail "control: mg__sends_stdin is not defined here, so the rows below ask the guard's reader nothing"; fi
 guard_reads() { mg__sends_stdin "$@" 2>/dev/null; }
-alias_reads() { (cd "$FEAT" && HOME="$WORK/home" PATH="$WORK/real:$PATH" python3 "$HOOK_DIR/work_names_publish_gate.py" --alias -- "$1" 2>&1 </dev/null) | sed -n 3p; }
+alias_reads() { (cd "$FEAT" && HOME="$WORK/home" PATH="$WORK/real:$PATH" python3 "$HOOK_DIR/work_names_publish_gate.py" --alias -- "$@" 2>&1 </dev/null) | sed -n 3p; }
 n_forms=0
 IFS='|' read -r -a forms <<< "$stdin_forms"
 for form in "${forms[@]}"; do
@@ -258,6 +265,8 @@ for form in "${forms[@]}"; do
   if guard_reads api graphql "$word"; then pass; else fail "control: the guard's own reader does not read [$word], made from its spelling [$form], as standard input, so the row below asks about a word that is no spelling of it"; fi
   said="$(alias_reads "form$n_forms")"
   if [ "$said" = stdin ]; then pass; else fail "the guard reads [$word] as standard input in a call's own words, and the alias reader answers [$said] for an alias written with it, so that alias's standard input is read by nothing"; fi
+  said="$(alias_reads gq "$word")"
+  if [ "$said" = stdin ]; then pass; else fail "the guard reads [$word] as standard input in a call's own words, and the alias reader answers [$said] for an alias handed it as an argument, so that call's standard input is read by nothing"; fi
 done
 if [ "$n_forms" -ge 3 ]; then pass; else fail "control: $n_forms spellings of standard input were read from mg__sends_stdin in lib/merge-gates.sh, so the rows above held few of them or none: [$stdin_forms]"; fi
 printf 'formfile: api graphql --input=look.json\n' >> "$ALIAS_FILE"
