@@ -6,7 +6,8 @@
 # test-shell-feed-shapes.sh. Run: bash ~/.claude/hooks/test-shell-feed-shapes-gates.sh
 #
 # For each gate lib/shell-feed-shapes.py takes the calls of its cover (every feeder behind a bare
-# shell and behind one drawn launch, every launch behind each base feeder, every call naming no shell),
+# shell and behind one drawn launch, every launch behind each base feeder, every call naming no shell,
+# among them the guarded command typed behind `builtin command`, `noglob` and `nocorrect`, claude-config#4526),
 # puts the gate's own guarded command in each, runs the call under a real bash and zsh with stand
 # ins that write what ran, and starts the gate's hook on it as Claude Code does. A call whose
 # guarded command a shell ran and the hook neither refused nor asked about fails here by name.

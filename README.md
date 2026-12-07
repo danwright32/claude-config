@@ -918,7 +918,22 @@ and is the way on the refusal names, a linked worktree on its own branch, and a 
 check after a Bash call reports a change the same way. Both hooks ask through `sc_watcher_possible`
 in `hooks/lib/sync-clone.sh`, which says no only when none is settled. Every other gate
 that refuses does the same for a library it needs, and `hooks/test-gates-fail-closed.sh` runs each
-one with each such library taken away. A library a gate loads with a stand in function
+one with each such library taken away. The test gate, the simplify gate and the public assets
+check let a missing library through saying so, all but one. Without `lib/push-scope.sh`, whether
+it is missing or in place and leaving a function the gate calls undefined, empty or cut short,
+the gate cannot tell a push from any other command: all three refuse a command naming a push,
+naming the file, with no override, and pass any other in silence (#4117). Until Dan's decision of
+2026-12-07 on #4117 the missing file was let through like the rest, by #1912, which still holds for
+every other library these three load and for the other gates it covers. The refusal says to copy
+the file back from the clone the sync runs from, in a terminal, since a command naming the file is
+itself refused while it is gone. Each asks, on the line
+that loads the library, for every function of it the gate reaches, because a file cut between two
+functions loads with no error and defines only those above the cut. The test and simplify gates ask
+for one shared list, `PC_PS_NEEDS` in `lib/push-changes.sh`, which they load first, and the assets
+check for its own `PS_NEEDS`. Each list holds the last function the library defines, which covers
+the helpers the others call by where it sits. The same suite runs each gate with the file emptied,
+cut inside a function, cut between two, cut below them all and taken away, and fails on a call to the library
+that a gate's list lacks or a list that drops that last function. A library a gate loads with a stand in function
 (`. lib/x.sh || name() {`) is needed too, unless the suite names that stand in as examined:
 `hook_allow_notice` for `lib/hook-notice.sh`, which says the notice as the library does, and
 `this_mac_name` for `lib/this-mac.sh`, which only names the Mac in a record. Each gate is run with
@@ -3680,8 +3695,33 @@ merge 7 }`) opens a group. A script's path or a merge by curl glued to an openin
 (`{./ship.sh }`, `{curl -X PUT .../merge }`) is not read. The forms were asked of zsh 5.9 with `zsh -n`, which reads a command and
 runs nothing, and that suite holds every form zsh runs a command behind to both of the reader's
 questions. A form zsh runs no command behind (`noglob -- cmd`, `"repeat" 1 cmd`) may be read
-through all the same, which can only refuse more. Every other caller of the reader is answered
-as before.
+through all the same, which can only refuse more.
+
+The precommand modifiers are read past for every caller, not only the merge gates
+(claude-config#4526). bash runs `builtin command git push --force origin main` and zsh `noglob git
+push --force origin main`, and to every gate but the merge gates each was a command named builtin
+or noglob: the force push gate, the no verify gate, the worktree gate, the database ask, the
+payload write gate and the stacked branch delete gate each passed the command behind the word.
+test-shell-feed-shapes.sh and its two gate suites hold every one of those gates to a call behind
+each entry of `WORDS_IN_FRONT` in `lib/shell-feed-shapes.py`, run under real bash and zsh with
+stand in programs. The reader now passes
+`-`, `builtin`, `nocorrect` and `noglob` over for every caller as it always passed `command` and
+`exec`, alone, stacked, with their quotes off, and in front of a runner, a wrapper's string or a
+script file, and a `cd` behind one that leaves it running in the shell (`builtin cd x && git
+push`) moves the commands after it. `command -v` and `command -V` only look a program up, and
+they are read as they were before this change, as the program with its words (`command -v gh`
+is gh with no subcommand, which no gate asks about); the same lookup behind `builtin` reads the
+same way. `repeat`, `coproc` and the short forms above are still read past for the merge gates
+alone, and every other caller is answered about those as before.
+
+One caller asks for the modifiers as the command's name, in its own call as `coproc` is asked
+for (`--modifiers=name` among the reader's first arguments, or `MODIFIERS_NAME` set on the module
+before it loads): the Slack drafts gate. It refuses a program it does not know and reads
+`builtin` and `command` with its own code, so passing a word over there would let through what it
+refuses today: passed over, `builtin` no longer stands in front of a shell a filter feeds, and
+the gate's look for a shell behind `builtin` finds none.
+test-slack-drafts-code-loaders-shell-input.sh holds it to refusing a shell behind `builtin` that
+a filter feeds, and a Slack send behind `builtin`, `noglob`, `nocorrect` and `-`. What it reads behind these words is claude-config#4049.
 
 It also reads through the programs that run a command for you (claude-config#1478), so each gate
 judges a wrapped command exactly as the bare one: the launchers that run their arguments (nohup,
@@ -12887,7 +12927,9 @@ tool.py notes.txt`, is judged and noted as an edit of it; since #3606 such a wor
 the disk says it was not there before the call and is not there after it, as the `check` of `bash
 x.sh check` is not, unless a judged write of the same call names it in the same words or the call
 leaves its command running, and docs/mods-design.md "What #3606 changed" says exactly which are
-kept), or a checkout wide git command (checkout,
+kept; since #4014 the folder a `find -exec` starts from, which stands where `{}` stood for what a
+script run through it is handed, is not noted when the disk says it is a folder, docs/mods-design.md
+"What #4014 changed"), or a checkout wide git command (checkout,
 switch, `branch -D`, `reset --hard`, `stash pop`, `add -A` or `.`) in a checkout another open
 session works in (since #3398 every checkout the command acts on as git reads it: where a `cd`
 before it and each `-C` lead, and the repository and working folder it names by `--git-dir`,
@@ -16037,7 +16079,11 @@ An offer he already answered at its own picker is left as it is: the same versio
 the pick that stands, and another with both answers, nothing built until he says which stands.
 The line for his answer in `decisions.jsonl` is written after the pick and says what came of
 it, so it says "recorded as your pick on its offer" only where the pick was written. The list
-at a session start measures a release the same way before it names it. Any
+at a session start measures a release the same way before it names it. Since #4553 an answer
+the store already holds when a dialog is answered, because a dialog on the same question or
+offer in another session was answered first, counts as recorded where it is the same choice of
+the same words: the session is told so, Dan is not asked again, and nothing is written over
+the first answer. Any other answer there is refused as before and never replaces it. Any
 other wording under that source is refused, and only a label Dan chose in the dialog is
 recorded. The hold is a `classic.Stop` hook, which runs only while the managed
 settings file keeps Claude Code's security default out of first place; without it the list at
@@ -16045,8 +16091,13 @@ each start still stands (`docs/mods-design.md`, "Urgent patches and work while D
 Since #4182 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a
 bigger version came to, for the main session only: `label` (measured, estimated or after-ship),
 `measured`, `number`, `basis`, and with after-ship the `date` it can be measured. The mod reads
-what was promised from the stored offer, shows Dan one line with the two, and where both carry
-a number works out whether the promise was met. A short result, and one it cannot compare, is
+what was promised from the stored offer, shows Dan one line with the two, and where the promise
+has a number works out whether it was met. Since #4552 a result that leaves that number out is
+refused, and a promise in words is judged from `parts` the session sends: the promise split
+into parts, each quoting words of it, marked met or short, with its evidence. Every part met is
+met with nothing asked; parts that leave words of the promise out are refused, naming the
+words (`docs/mods-design.md`, "A promise in words, judged from its parts"). A short result, and
+one an earlier version could not compare, is
 a question it owes him, asked in the mod's own words like the others. Since #4375 these four
 questions are built from parts and can be answered from what they say: each names the job, the
 day, what was promised and what was measured, each answer's label says what it does, and each
@@ -16514,6 +16565,11 @@ If it keeps happening, tell Dan." Seen live that day on scratch copies of the st
 area check with one line added to make the hook slow: refused 3 of 3 each, where the code before
 this change let the call run 3 of 3. The cost is that a guard slow for an honest reason refuses a
 call that used to run unjudged; how often that happens has not been measured on either Mac.
+Where the cut was a missed heartbeat, the refusal says in place of "it ran out of time" that
+"Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause"
+(#4591): that restart fails every hook in flight, so the guard whose catch answers is not the one
+that ran long, and is never said to have run out of time. The design round guard's own words for a
+call it could not check say the same.
 One call is let through when its guard is cut: scope modes' catch answers nothing for a `TaskStop`,
 so the stop runs as it did before, by Dan's decision on #1495 that a stop is never refused because
 scope modes' own check of it failed (read in the test engine, not in a live session).

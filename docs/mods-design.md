@@ -172,7 +172,10 @@ and settles its own surfaces in rounds of its own before it is built.
    the call was refused and did not run. This is not a judgement of what the call does: send the
    same call again. If it keeps happening, tell Dan." It says "(it failed)" for a throw, and never
    quotes the failure's own words, which can hold the input the guard could not read, a secret
-   included (the lessons review of #1298). A guard that does more in its catch (ask before saving
+   included (the lessons review of #1298). For the heartbeat's throw it says "(Claude Code
+   restarted the hooks worker every mod shares, which a slow hook in any mod can cause)" (#4591):
+   the restart fails every hook in flight in every mod, so the guard whose catch answers is not
+   shown to be the one that ran long, and is never said to have run out of time. A guard that does more in its catch (ask before saving
    judges the call once more inside the catch's 1,000 ms, five other mods answer in their own
    words) hands that in as `work`, `held` and `last`, and it runs inside `neverThrows` there, so a mod's
    own catch code can still never be the reason a call ran. The handler is written out at each
@@ -5822,6 +5825,54 @@ stopped. In a shared checkout that made four stops in one day.
   times is taken as never written, whatever happened between them. A record that already lists
   such a word keeps stopping other sessions until its session ends.
 
+### What #4014 changed, 2026-12-07
+
+A script run through `find -exec` is handed each thing find finds, one at a time. mod-kit's reader
+writes the command `-exec` runs with the folder find starts from standing where `{}` stood, so
+`find . -name '*.md' -exec bash tools/x.sh {} \;` was read as `bash tools/x.sh .`, and the collision
+guard noted the session's own checkout root as a file it had edited.
+
+- **What changed is only what is noted, never what is judged.** mod-kit's reader marks such a word
+  `found` on the run's argument (`writes.ts` `handedOf`): a word that is a folder find starts from,
+  alone or as the value of an option, in a command its `-exec`, `-execdir`, `-ok` or `-okdir` runs,
+  whether that is a script file, a module, a tool or a program the reader does not know. The guard
+  takes the paths that are only such a word (`collide.ts` `foundOnly`) and, once the call has run,
+  leaves out each one the disk says is a folder (`register.ts` `isFolder`). The path is still put
+  to the judge before the call when another session's record lists it, as it was.
+- **Still noted.** A start that is a file, which is then the one thing find hands on; a word the
+  same script is handed by name beside `{}`; a folder a script is handed by name through no find
+  (`bash x.sh docs`), which no part of this changes; a start the disk cannot answer for; and a
+  start that is gone once the call has run, whose own name is then what changed.
+- **What a folder on a record does, measured.** A recorded path is matched by its own name alone
+  (`collide.ts` `othersEditing`). With another session's record holding the checkout root, an Edit
+  of a file in that checkout and a shell write of one ran without a question, and the same `find
+  -exec` of a script was put to the judge as a write of the root (the row "a folder on another
+  session's record is asked about only by a call that names the folder itself" in the guard's
+  `tests/register.test.ts`). So a root on one session's record never stopped every other session
+  in the checkout: it raised a question only before a call that named the root itself.
+- **What a session is no longer asked about.** After one session runs a script over a folder
+  through find, a second session that does the same, hands that folder to a script by name, or
+  removes it, is no longer asked on account of that run, because the run leaves no record. Which
+  files the script changed cannot be read before or after it runs, so they are on no record
+  either, as they were not before.
+- **Not changed.** A program the reader knows writes (`sed -i`, `rm`, `cp`) run through `find
+  -exec` is read as a write reaching the tree (#760), judged against every file another session
+  edited under the folder, and still noted as the folder. A script through `xargs`, `xargs -I{}`
+  or a `for` loop over a pattern is handed no word the reader can place, so nothing is judged or
+  noted for it, and `parallel` is a program the reader does not know, judged and never noted.
+  A folder already on a record stays there until its session ends.
+- **Known limits.** The reader compares the word alone, so a word the command `-exec` runs spells
+  exactly as the folder find starts from (`find docs -exec bash x.sh docs \;`) is read as where
+  `{}` stood, and that folder is not noted either. find hands on the starting folder itself as its
+  first entry unless a test rules it out (`-name '*.md'`, `-type f`; measured with macOS find), and
+  that is not noted.
+- **A second reader of the record.** While the Mac is asleep, the stale worktree check keeps a
+  worktree an overnight session has worked in, read from that session's working folder and its
+  recorded edits (`check-stale-worktrees.sh` rule 7, `lib/sleep-worker-places.py`). A worktree's
+  root on the record counted as work in it. A session whose only recorded place in a worktree was
+  a script run over it through find is no longer kept by that rule; the rules for uncommitted
+  work, a recent change, an open pull request and a session's working folder are as they were.
+
 ### What #1576 changed, 2026-10-23
 
 Building #1483, an Edit to scope modes' `nobuild.ts` was refused as a look change, and the builder
@@ -7713,6 +7764,39 @@ first, with the merge command itself an ordinary one, and each was run with real
     2.40; on an older git that question fails, so a checkout holding a merge program is asked
     about every file, and one holding none is not affected.
 
+### What #4591 changed: a mod's hook files read once each, a file at a time, 2026-12-07
+
+Judging one change to a mod's hook file read every hook file of the mod four times over, in one
+stretch of plain code: 112 readings for the 28 hook files (765 KB) of the biggest mod. Inside the
+hooks worker that took 3,486 and 3,994 ms on a busy Mac (load 75 and 113), against 78 ms for a
+comment only edit of the same file, and at load 139 it ran past the worker's 5 second heartbeat:
+the debug log of a headless session named this guard in the heartbeat verdict. Claude Code then
+restarts the one worker every mod shares, so the edit was refused in whichever guard's words
+answered first, most often the area check's.
+
+- **A file's reading is kept** (rules.ts `readMod`), by the file's name and text, which are all a
+  reading depends on, and nothing changes a reading once made. Up to `READS_KEPT_CHARS` (2,000,000
+  characters of names and text) are kept, the readings asked for longest ago let go first, and the
+  newest always stays.
+- **The mod is read ahead of each rule, a file at a time** (register.ts `readAhead`, rules.ts
+  `readEach`), with the pause #2948 built (`pauseTurn`, a call of the engine's clock) after every
+  file actually read. The rule asked next finds each reading kept, so no stretch of plain code holds
+  more than one file's reading. Measured on a copy, in a process of its own: 275 ms to read ahead,
+  the longest file 55 ms, then 135 ms for the rule with no file read.
+- **Nothing the guard decides changed.** The same rules are asked of the same files and texts, in
+  the same order. A pause that fails fails the reading, so the hook fails and its catch refuses the
+  call, as for any failure before the call runs.
+- **Only before a rule, never when the folder is listed**, so an edit the guard passes without
+  reading the mod (a comment only one) costs what it did.
+- **A worker restart is said to be one.** mod-kit's `cutWhy` and this guard's `cannotCheck` told a
+  missed heartbeat as the guard having run out of time or timed out. Both now say Claude Code
+  restarted the hooks worker every mod shares, which a slow hook in any mod can cause, and keep
+  the advice to send the same call again. A hook cut at its own 10 seconds still says it ran out
+  of time.
+- **Not built: a case in `tests/test-large-git-apply-engine.sh`** for an edit in a mod big enough
+  to stall the unfixed guard in the real engine. The mod's tests count files read and pauses taken.
+- **Not changed: the area check's read of a file's growth** (#4595), which is its own time.
+
 ## Picker manners (#615), built 2026-10-04
 
 **Claude Code's own question dialog asks every question, for good** (decided with Dan on
@@ -9589,13 +9673,16 @@ for such a job is held until it has. What ran in real sessions is under
 [what was measured](#what-was-measured-of-results-and-the-merge-hold).
 
 - **`mcp__bigger-is-better__result`** takes `offer`, `path`, `label` (measured, estimated or
-  after-ship), `basis`, and `measured` with an optional `number`, or with after-ship the `date`
-  it can be measured and no measurement. Only the main session calls it, and only for an offer a
+  after-ship), `basis`, and `measured` with a `number` (required where the promise has one) or
+  `parts` (for a promise in words), or with after-ship the `date` it can be measured and no
+  measurement. Only the main session calls it, and only for an offer a
   job was claimed under as a bigger pick in the repository `path` is in, whatever claimed its
   branch since ("The jobs claimed under each offer" below). The promise is read
-  from the stored offer, never from the call. Where the promise and the result both carry a
-  number the mod works out the verdict, `met` or `short`, by the promise's direction; otherwise
-  the verdict is `unjudged`, and with after-ship `pending`. Dan is shown one line for every
+  from the stored offer, never from the call. Where the promise has a number the mod works out
+  the verdict, `met` or `short`, by the promise's direction, and with after-ship it is
+  `pending`. Since #4552 a result that leaves the number out is refused, and a promise in words
+  is judged from the `parts` the call carries ("A promise in words, judged from its parts"
+  below); before then both were stored `unjudged`. Dan is shown one line for every
   result. The `result` line in `decisions.jsonl` carries the two labels (R11).
 - **A result is stored under `result:<offer>`**, one an offer, as format 1 (`Result`), and read
   back field by field by the reader of the format it names. It holds its own copy of the
@@ -10682,7 +10769,9 @@ whose frames and fixture disagree.
   is shown when he types comes from mod-kit's `typedAnswer` with `kept` set, the one option
   added there: it says what he typed is kept with the question and counts as no choice. Every
   other guard leaves the option out and still says a typed answer was not recorded.
-- **Two steps where the guard cannot judge** (R5). First only whether it met what it promised:
+- **Two steps where the guard cannot judge** (R5). Since #4552 that is only a result an earlier
+  version stored not judged, or one whose promise holds no word to quote ("A promise in words,
+  judged from its parts" below). First only whether it met what it promised:
   "Yes, it met it" (with ", let it ship" before the job ships) or "Partly or no, ask me what
   next". Yes settles the result. Partly or no records his judgment and owes the second step at
   once, "what now?", with the day he judged as its one fact and the three answers a short
@@ -10736,6 +10825,65 @@ whose frames and fixture disagree.
   many he chose as recommended, with the judge step's two answers apart, and the times he
   typed. A question built from parts is dated from the moment it is kept, like every worded
   question, so one left a day prints as unanswered for over a day.
+
+### A promise in words, judged from its parts (#4552), built 2026-12-07
+
+`hooks/promise-parts.ts` and `tests/promise-parts.test.ts`, wired in `hooks/results.ts`. Before
+this a result was judged only where the promise and the call both carried a number, and every
+other result was stored `unjudged` and asked of Dan in two steps, with its merge held until he
+answered. On the personal MacBook 7 of 18 stored results went that way between 2026-12-03 and
+2026-12-06, and Dan answered met on all 7: 5 had a promise in words, and 2 had a promise with a
+number and a call that left `number` out.
+
+- **A promise with a number needs the number.** A measured or estimated result that leaves
+  `number` out is refused, and the refusal names the target, its unit and its direction.
+  `parts` sent for such a promise is refused too: the number judges it.
+- **A promise in words is judged from `parts`.** The session that records the result splits
+  the promise into 1 to 12 parts. Each holds `quote`, words of the promise, `mark`, `met` or
+  `short`, and `evidence`, what was measured or read for that part and where. Every part marked
+  `met` is `met`: nothing is asked and the merge is not held for the result. Any part marked
+  `short` is `short`, the one question a short result always asked, and its facts are the
+  promise and the parts marked short, a row each with its evidence, under a row that says the
+  marks are the session's.
+- **What "the parts cover the promise" means.** A word is a run of letters and digits, with an
+  apostrophe, a period, an underscore or a hyphen kept where it sits inside one. Case and the
+  kind of apostrophe are not compared, and punctuation between words is not counted. A quote
+  must be words of the promise in a row, in the promise's order. A word of the promise is
+  covered where a quote stands over it, counted by place and not by spelling, so a clause that
+  repeats words quoted elsewhere is still its own. Every word must be covered but for six that
+  join two parts and claim nothing: a, an, the, and, or, but. "No", "not", "never", "every" and
+  "only" count like any other word, since leaving one out turns the promise round.
+- **What is refused, and never asked of Dan.** No `parts` for a promise in words; a part
+  missing its quote, its mark or its evidence, or with evidence the dialog could not show; a
+  quote that is not words of the promise, or holds only the six words; and parts that leave
+  words of the promise out, which the refusal names as the promise writes them. Nothing is
+  stored on a refusal, so the merge stays held for want of a result and the call is sent again
+  whole.
+- **What the guard does not check.** Whether the evidence is true, and whether the split is a
+  fair one: the session grades itself. So the line Dan is shown says "as the session marked
+  each part" and lists each part with its evidence, the `result` line in `decisions.jsonl`
+  carries the parts, and the skill tells the session to mark a part `short` when it cannot show
+  it was met. This changes when the merge hold lets a job through, from Dan's answer to the
+  session's evidenced marks, so it is a change to what a safety control decides.
+- **The format stays 1.** `parts` is one more field of a stored result, there where the
+  verdict came from them, and a result without it reads as it always did. The reader refuses
+  parts whose marks do not go with the verdict. A new format was built first and taken out: a
+  session still running the guard as it was reads format 1 alone, throws on any other, and a
+  failure while a merge is judged passes that merge unheld. It ignores a field it does not
+  know, so it holds for a result short by a part as for any short result.
+- **What the two step question is still for.** A result an earlier version stored `unjudged`
+  is still asked about and still holds its merge, by the same code as before. The only new
+  result stored `unjudged` is one whose promise in words holds no word a part could quote,
+  which would otherwise be refused for good.
+- **Measured.** The 7 stored results were replayed through `judged` on 2026-12-07, read only.
+  As the calls were sent then, 0 of 7 are judged and 7 of 7 are refused (5 for parts, 2 for the
+  number). Sent again as the refusal asks, with the number the stored sentence states or with
+  the promise split and each part's evidence taken from the result's own stored text, 7 of 7
+  are judged met with no question, the answer Dan gave each time. The splits were written by
+  the builder, so this shows the rules can judge those promises, and says nothing yet about how
+  sessions split in practice.
+- **Not built.** The weekly review counts a result met from parts with every other met result.
+  Counting them apart, so a rise in self graded results is seen, is not part of this change.
 
 ### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
 
@@ -10976,6 +11124,34 @@ parts holds for these.
     cost and You get, as #4403 settled it, so a pick given there is given on those three, for
     versions that remove nothing. Each version's size and the safety controls it touches are
     shown only at the offer's own picker and do not decide whether an answer is the pick.
+- **An answer the store already holds counts as recorded** (#4553). Two sessions can each have
+  a dialog open on one question, and Dan answers both. Until this change the second dialog's
+  write found an answer there, threw, and told its session that his choice "is not recorded"
+  and to ask him again, whichever answer the store held. On 2026-12-06 it held the same one
+  (Ship as is, written about 10 seconds earlier by the other session's dialog), so the merge was no
+  longer held while the session was told the opposite. The same refusal stood at every write of
+  an answer of his, so all three now tell the two cases apart:
+  - **A question the guard owes him** (`recorded` in `hooks/owed.ts`: a result's steps, the
+    deeper fix, on return, a pairing). The same choice, of the question in the words this
+    dialog drew, is said as "Recorded on <id>", with a sentence that the question already held
+    it. Nothing is written to the question, its first answer keeps its time and session, and
+    no second `owed-answered` line is written. One `owed-answer-stood` line goes to
+    `events.jsonl`.
+  - **The offer's own picker** (`recorded` in `hooks/offer.ts`). The same choice on the same
+    offer, a pick or Look for a bigger version, is said as it would be had this dialog written
+    it, with a sentence that the offer already held it. Nothing is written to the offer and no
+    second decisions line is; one `answer-stood` line goes to `events.jsonl`.
+  - **A pick given on return** (`pickedAt` in `hooks/offer.ts`). #4556 already said a pick the
+    offer held when it was read as "already your pick on its offer". An offer answered between
+    that read and the write is now said the same way.
+  - **Any other answer is never written over.** A different choice, the same choice of a
+    question worded again since, and the same pick on an offer changed since are each refused
+    as before, in the words they were refused in before, and the store keeps the first answer
+    as it was written. `holdsAnswer` and `answerHeld` in `hooks/offer.ts` are the one test of
+    sameness for an offer, which the on return pick shares with the picker.
+  - **Not built:** a line in `decisions.jsonl` for the second dialog's answer. The line belongs
+    to the write that stored the answer; where that write was cut before its line, its own
+    catch writes it.
 - **The list at a session start measures before it names** (Dan, 2026-12-06: "Check at start
   (Recommended)"). Each release the list is about to name is measured and put into words
   first, so git runs once for each waiting release at each start where Dan is at the prompt.

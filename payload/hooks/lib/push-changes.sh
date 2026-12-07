@@ -3,7 +3,8 @@
 # push-changes.sh: what a push carries, for the two model judged push gates (claude-config#1076),
 # and the record of what each gate did with it (claude-config#1075).
 #
-# Sourced, never executed, after lib/push-scope.sh, whose readers it uses and never repeats.
+# Sourced, never executed. Its functions call lib/push-scope.sh's readers and never repeat them, so
+# a gate loads that library too, before it calls anything here, and asks it for PC_PS_NEEDS below.
 # require-tests-before-push.sh and simplify-before-push.sh each resolved the pushed range, folded in
 # the pending commit, built a diff under their own copy of one exclude list and launched their own
 # copy of one judge call. The copies had already drifted, and both drifts were silent:
@@ -42,6 +43,14 @@ _PC_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PC_LIB" != "${BASH_SOURCE[0]}" ] || _PC_LIB
 # scratch folder of its own, where a path that starts at the folder this was sourced in names
 # nothing.
 case "$_PC_LIB" in /*) _PC_RUNNER="$_PC_LIB/run-with-limit.sh" ;; *) _PC_RUNNER="$PWD/$_PC_LIB/run-with-limit.sh" ;; esac
+
+# Every function of lib/push-scope.sh a gate that judges through this file reaches: the ones the
+# two gates call to read the command, then the ones this file calls. A library cut between two
+# functions loads with no error and defines only those above the cut, so each gate hands this list
+# to declare -F as it loads that library, and test-gates-fail-closed.sh fails on a call it lacks.
+# ps_base_ref is the last function that library defines, so asking for it also covers, by where it
+# sits, the helpers the others call; the same suite fails when it stops being the last.
+PC_PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_repo_dir ps_has_override ps_commit_in_chain ps_pending_files ps_pending_base ps_merged_apart ps_base_ref)
 
 # Never shown to a judge: generated, locked, minified or binary content, which says nothing about
 # the change and spends the budget. One list for every gate (it was two copies).
@@ -780,13 +789,18 @@ pc_push_tree() {
   # cp -p keeps the index's modification time, which git's racy clean check reads: a plain copy is
   # newer than every entry, so a same size edit made in the second the index was written matched
   # its stat data and the copy kept the committed blob (claude-config#2258).
+  # Git runs the checkout's post-index-change hook each time it writes an index, this copy
+  # included, and that hook can put another index in the copy's place. So each call that writes
+  # the copy is told its hooks are under /dev/null, where there can be none; -c is read after the
+  # checkout's own core.hooksPath, so a folder set there does not win (claude-config#3948).
+  local -a nohooks=(git -c core.hooksPath=/dev/null)
   if [ -f "$idx" ]; then cp -p "$idx" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
-  else rm -f "$tmp"; GIT_INDEX_FILE="$tmp" git read-tree HEAD 2>/dev/null || { rm -f "$tmp"; return 0; }; fi
+  else rm -f "$tmp"; GIT_INDEX_FILE="$tmp" "${nohooks[@]}" read-tree HEAD 2>/dev/null || { rm -f "$tmp"; return 0; }; fi
   while IFS= read -r f; do [ -n "$f" ] && paths+=("$f"); done <<< "$PC_PENDING_ALL"
   if [ "${#paths[@]}" -gt 0 ]; then
-    GIT_INDEX_FILE="$tmp" git add -A -- "${paths[@]}" >/dev/null 2>&1 || { rm -f "$tmp"; return 0; }
+    GIT_INDEX_FILE="$tmp" "${nohooks[@]}" add -A -- "${paths[@]}" >/dev/null 2>&1 || { rm -f "$tmp"; return 0; }
   fi
-  GIT_INDEX_FILE="$tmp" git write-tree 2>/dev/null
+  GIT_INDEX_FILE="$tmp" "${nohooks[@]}" write-tree 2>/dev/null
   rm -f "$tmp"
   return 0
 }
