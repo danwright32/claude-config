@@ -962,6 +962,66 @@ test('an answer the store took and did not keep is read back, said as not record
   expect(owedKept(w)[0]).toMatchObject({ answer: { chose: 'deeper' } })
 })
 
+// The question as another session's dialog on it leaves it in the store once Dan answers there.
+const answeredElsewhere = (w: TW, chose: string): Record<string, unknown> => {
+  const q = owedKept(w)[0] as unknown as Record<string, unknown> & { parts: { wording: number } }
+  return { ...q, answer: { at: iso(T0), session: 's2', chose, wording: q.parts.wording, recommended: 'patch' } }
+}
+
+for (const [held, same] of [['deeper', true], ['patch', false]] as const)
+  test(`#4553 ${same ? 'R1' : 'R2'} R3: an answer given on a question that came to hold ${same ? 'that same answer' : 'another answer'} while its dialog was open ${same ? 'is said as recorded and not asked again, and nothing is written' : 'is never written over it, and is said as not recorded'}`, KIT, async ($, on) => {
+    const w = await app($, on)
+    const call = await due($, w)
+    const lines = w.decisions().length
+    let after: unknown
+    w.ctl.whileOpen = () => {
+      after = answeredElsewhere(w, held)
+      w.store['owed:t1'] = after
+      w.ctl.whileOpen = undefined
+    }
+    const logged = w.logs.length
+    w.ctl.answer = DEEPER
+    const r = await ask($, call)
+    expect(r.deny).toBeUndefined()
+    // Whichever answer he gave here, the one the store held first is the one it holds, as it was written.
+    expect(w.store['owed:t1']).toEqual(after)
+    expect(w.decisions()).toHaveLength(lines)
+    const stood = w.events().filter(e => e.kind === 'owed-answer-stood')
+    if (same) {
+      expect(w.logs).toHaveLength(logged)
+      expect(said(r)).toContain(
+        'Dan chose Start the deeper fix: it is a new job: work out the fix under the patch, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change. Recorded on t1. The question already held this answer of his when this dialog was answered, so nothing was written to it and it is not asked again.',
+      )
+      expect(said(r)).not.toMatch(/is not recorded|ask him again/)
+      expect(stood).toMatchObject([{ owed: 't1', chose: 'deeper' }])
+      expect((await end($, w)).block).toBeUndefined()
+    } else {
+      expect(said(r)).toContain(`${FAILED}record Dan's answer on t1 (the question was answered while this dialog was open (Dan chose Keep the patch (Recommended))), so his choice of Start the deeper fix is not recorded`)
+      expect(said(r)).toContain('Dan chose Start the deeper fix, and it is not recorded.')
+      expect(said(r)).not.toMatch(/Recorded on t1|already held this answer/)
+      expect(stood).toEqual([])
+    }
+  })
+
+test('#4553 R2: the same choice on a question that was worded again and answered while this dialog was open is not counted as the answer the store holds', KIT, async ($, on) => {
+  const w = await app($, on)
+  const call = await due($, w)
+  let after: unknown
+  w.ctl.whileOpen = () => {
+    // Another session recommended the other answer, so Dan read other words there, and chose the deeper fix.
+    const q = answeredElsewhere(w, 'deeper') as { parts: { wording: number; recommend: object }; answer: object }
+    after = { ...q, parts: { ...q.parts, wording: q.parts.wording + 1, recommend: { ...q.parts.recommend, chose: 'deeper', why: 'The patch will not hold.' } }, answer: { ...q.answer, wording: q.parts.wording + 1, recommended: 'deeper' } }
+    w.store['owed:t1'] = after
+    w.ctl.whileOpen = undefined
+  }
+  w.ctl.answer = DEEPER
+  const r = await ask($, call)
+  expect(w.store['owed:t1']).toEqual(after)
+  expect(said(r)).toContain(`${FAILED}record Dan's answer on t1 (the question was answered while this dialog was open (Dan chose Start the deeper fix (Recommended)))`)
+  expect(said(r)).not.toMatch(/Recorded on t1|already held this answer/)
+  expect(w.events().filter(e => e.kind === 'owed-answer-stood')).toEqual([])
+})
+
 test('a source that names no question the guard owes is refused with the questions that wait in this repository and the call for each', KIT, async ($, on) => {
   const w = await app($, on)
   await tool($, URGENT, PATCH)
@@ -1480,9 +1540,23 @@ test("rule 3: the offer's write of a pick given at another question writes nothi
   await refused(old, 'bigger', await readOf(old), REMOVES)
   // The control: the same call on the offer as it waits writes the pick, his, with its line.
   const w = engine({ 'offer:o1': waiting })
-  expect(await pickedAt(w.$ as never, 'o1', 'bigger', read as never, at)).toMatchObject({ state: 'picked', picked: { picked: 'bigger', recommended: 'bigger', session: 's1' } })
+  expect(await pickedAt(w.$ as never, 'o1', 'bigger', read as never, at)).toMatchObject({ stood: false, kept: { state: 'picked', picked: { picked: 'bigger', recommended: 'bigger', session: 's1' } } })
   expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'bigger' } })
   expect(w.decisions()).toMatchObject([{ kind: 'picked', offer: 'o1', picked: 'bigger', ...at }])
+})
+
+test("#4553 R1 R3: the offer's write of a pick the offer already holds, on the offer the question was worded from, writes nothing and says the pick stood", async () => {
+  const at = { owed: 't1', label: 'Build the bigger version', question: 'No version of making the report page faster was built: build which?' }
+  const read = (await storedOffer(engine({ 'offer:o1': WAITING_KEEPS }).$ as never, 'o1'))?.offer as { bigger: object }
+  const picked = { ...WAITING_KEEPS, state: 'picked', picked: { picked: 'bigger', recommended: 'bigger', at: AT, session: 's0' } }
+  const w = engine({ 'offer:o1': picked })
+  const before = JSON.stringify(w.store)
+  expect(await pickedAt(w.$ as never, 'o1', 'bigger', read as never, at)).toMatchObject({ stood: true, kept: { state: 'picked', picked: { picked: 'bigger', session: 's0' } } })
+  expect(JSON.stringify(w.store)).toBe(before)
+  expect(w.decisions()).toEqual([])
+  // R2: the same pick on that offer in other words is not the pick the store holds, and is refused as any answered offer is.
+  await expect(pickedAt(w.$ as never, 'o1', 'bigger', { ...read, bigger: { ...read.bigger, risk: 'another risk' } } as never, at)).rejects.toThrow('the offer was answered while his answer was being recorded (Offer o1 was already answered: Dan chose Bigger (Recommended).)')
+  expect(JSON.stringify(w.store)).toBe(before)
 })
 
 test('a question answered under a version that kept no words of it still has its missing decisions line written after a cut, by the labels that version drew', async () => {
