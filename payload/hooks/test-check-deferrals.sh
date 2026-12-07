@@ -433,7 +433,7 @@ want_rc 0 "#4050 push hook: an untracked deferral the add from a subfolder does 
 # push is allowed, as it is for everything this hook cannot measure, and the notice says the commit
 # was not read: it is never taken for a commit that carries nothing. The stand in for git takes the
 # folder away once the hook has asked for the top.
-. "$DIR/lib/test_vanishing_folder_git.sh" || check "#4050 lib/test_vanishing_folder_git.sh loads" "it is missing"
+. "$DIR/lib/test_push_hook_git.sh" || check "#4050 lib/test_push_hook_git.sh loads" "it is missing"
 W="$(mk_repo p6g)"
 commit_file "$W" notes/plain.txt $'nothing to see\n'
 ( cd "$W" && mkdir -p src && printf '// TODO wire the retry\n' > src/b.ts )

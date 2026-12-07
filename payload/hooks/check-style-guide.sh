@@ -114,9 +114,14 @@ cd "$repo_dir" 2>/dev/null || exit 0
 # subfolder they cut the scan to that folder (claude-config#4050). The folder the command runs in
 # is kept for the one reading written relative to it: the paths its git add names.
 run_dir="$PWD"
-top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
-[ -n "$top" ] || exit 0
-cd "$top" 2>/dev/null || exit 0
+top_refusal() {  # $1 = what is wrong
+  echo "PUSH BLOCKED: $1, so check-style-guide.sh read nothing this push carries and cannot judge it for an em dash, en dash or emoji, and a push it cannot judge is not let through as clean." >&2
+  echo "Run the push from inside the repository's work tree, or, for this one command: SKIP_STYLE_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+[ -n "$top" ] || top_refusal "git could not name the top of the repository holding $run_dir"
+cd "$top" 2>/dev/null || top_refusal "check-style-guide.sh could not enter $top, the top of the repository holding $run_dir"
 
 # The ref to judge against comes from the shared helper, not from a copy here (claude-config#339).
 # A second push gate needed the same answer, and two copies of "what is this push being compared

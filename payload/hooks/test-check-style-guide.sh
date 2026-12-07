@@ -604,13 +604,25 @@ want_style_code 0 "#4050 an untracked file the add from a subfolder does not nam
 #     what the commit takes was never read. That is refused: read as a commit taking nothing beyond
 #     the index, the push went through unjudged with nothing said. The stand in for git takes the
 #     folder away once the hook has asked for the top.
-. "$DIR/lib/test_vanishing_folder_git.sh" || { fail=$((fail+1)); echo "FAIL: #4050 lib/test_vanishing_folder_git.sh is missing"; }
+. "$DIR/lib/test_push_hook_git.sh" || { fail=$((fail+1)); echo "FAIL: #4050 lib/test_push_hook_git.sh is missing"; }
 W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
 vanishing_folder_git "$WORKDIR/vanish-git" "$W/app" || { fail=$((fail+1)); echo "FAIL: #4050 the stand in for git could not be written"; }
 PATH="$WORKDIR/vanish-git:$PATH" run_style_hook "$W/app" "git add copy.ts && git commit -qm copy && git push"
 want_style_code 2 "#4050 a typed folder that cannot be entered when the add is read refuses the push"
 want_says "/app, the folder this command was typed in" "#4050 and the refusal names the folder"
 [ -d "$W/app.gone" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: #4050 the stand in never took the folder away, so the row above measured nothing"; }
+
+# 2e. Git cannot name the top of the work tree the push is in, so nothing can be read from it. That
+#     is refused like every other push this hook cannot judge: it went through with no scan and
+#     nothing said. The fixture is clean, so only the missing top can refuse it.
+topless_git "$WORKDIR/topless-git" || { fail=$((fail+1)); echo "FAIL: #4050 the stand in for git could not be written"; }
+W="$(mk_style_repo "$CLEAN")"
+run_style_hook "$W" "git push"
+want_style_code 0 "#4050 control: the clean fixture passes when git can name the top"
+PATH="$WORKDIR/topless-git:$PATH" run_style_hook "$W" "git push"
+want_style_code 2 "#4050 a work tree whose top git cannot name refuses the push"
+want_says "git could not name the top of the repository" "#4050 and the refusal says why"
+want_says 'SKIP_STYLE_CHECK=1 <your original git push command>' "#4050 and gives the override"
 
 # 3. The same fault on a TRACKED file: modified, not named, so the commit will not take
 #    it. The incident showed only the untracked half; this is the other half (L30).

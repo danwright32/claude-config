@@ -170,9 +170,9 @@ cd "$repo_dir" 2>/dev/null || exit 0
 # (claude-config#4050). The folder the push runs in is kept, because build output is weighed there
 # as well as at the top: an app that sits in a subfolder of its repository builds into it.
 run_dir="$PWD"
-top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
-[ -n "$top" ] || exit 0
-cd "$top" 2>/dev/null || exit 0
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+[ -n "$top" ] || say_and_allow "bundle-budget: skipped. git could not name the top of the repository holding $run_dir, so the bundle was not weighed and nothing was recorded."
+cd "$top" 2>/dev/null || say_and_allow "bundle-budget: skipped. $top, the top of the repository holding $run_dir, could not be entered, so the bundle was not weighed and nothing was recorded."
 
 # The repository judges its own bundle against a committed record, so this stands down and says
 # which record does the judging (claude-config#586).

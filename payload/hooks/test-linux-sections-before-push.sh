@@ -96,6 +96,20 @@ run "$R1/tests" 'git push'
                 || check "#4050 a section failing on Linux blocks a push typed from a subfolder" "rc=$RC out=$OUT"
 case "$OUT" in *'LISTED alpha'*) check "#4050 and carries what the audit reported" ok ;;
                *) check "#4050 and carries what the audit reported" "out=$OUT" ;; esac
+# A work tree whose top git cannot name: whether it has Linux sections cannot be told, so the push is
+# let through and that is said. It read as a repository with none, and nothing was said. The push
+# names a branch that is not the default one: a push that may reach the default branch from a
+# repository the hook cannot place is refused before this, and stays refused.
+. "$DIR/lib/test_push_hook_git.sh" || check "#4050 lib/test_push_hook_git.sh loads" "it is missing"
+topless_git "$TMPROOT/topless-git" || check "#4050 the stand in for git is written" "it could not be"
+PATH="$TMPROOT/topless-git:$PATH" run "$R1" 'git push'
+[ "$RC" -eq 2 ] && check "#4050 a push that may reach the default branch from a work tree whose top git cannot name is still refused" ok \
+                || check "#4050 a push that may reach the default branch from a work tree whose top git cannot name is still refused" "rc=$RC out=$OUT"
+PATH="$TMPROOT/topless-git:$PATH" run "$R1" 'git push origin topic'
+[ "$RC" -eq 0 ] && check "#4050 a push in a work tree whose top git cannot name is let through" ok \
+                || check "#4050 a push in a work tree whose top git cannot name is let through" "rc=$RC out=$OUT"
+case "$OUT" in *'git could not name the top of the repository'*) check "#4050 and says nothing was judged on Linux, and why" ok ;;
+               *) check "#4050 and says nothing was judged on Linux, and why" "out=$OUT" ;; esac
 # The push is read by the one reading of git (claude-config#1188), so env or sudo in front of git is
 # the same push; before, only rtk was looked past and these walked past every push gate.
 for pc in 'env GIT_TRACE=0 git push' 'sudo -E git push' 'env -u X git -c a.b=c push'; do

@@ -392,6 +392,14 @@ o2c="$(fire "$R2/payload/hooks" "git add test-x.sh && git commit -q -m suite && 
   && check "#4050 a commit and push typed from a subfolder, adding a suite by a path written from it, is refused before the push" ok \
   || check "#4050 a commit and push typed from a subfolder, adding a suite by a path written from it, is refused before the push" "exit=$c2c out=$o2c"
 rm -f "$R2/payload/hooks/test-x.sh"
+# A work tree whose top git cannot name: whether it is the repository whose scanners run cannot be
+# told, so the push is let through and that is said. It read as some other repository, in silence.
+. "$DIR/lib/test_push_hook_git.sh" || check "#4050 lib/test_push_hook_git.sh loads" "it is missing"
+topless_git "$TMPROOT/topless-git" || check "#4050 the stand in for git is written" "it could not be"
+o2t="$(PATH="$TMPROOT/topless-git:$PATH" fire "$R2" "git push")"; c2t=$?
+[ "$c2t" -eq 0 ] && grep -q -F "git could not name the top of the repository" <<< "$o2t" \
+  && check "#4050 a push in a work tree whose top git cannot name is let through, saying nothing was scanned" ok \
+  || check "#4050 a push in a work tree whose top git cannot name is let through, saying nothing was scanned" "exit=$c2t out=$o2t"
 
 # --- a suite that reads only its own fixtures is not a scanner and must not be run, or this gate
 #     becomes the whole suite and costs what the whole suite costs.

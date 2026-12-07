@@ -444,7 +444,7 @@ want_has "#4050 and that pass is a measurement, not a skip" "no new duplicate gr
 #     and push there is allowed with the notice that the commit was not read. Neither is taken for
 #     a push typed at the top, or for a commit that carries nothing. The stand in for git takes
 #     the folder away once the hook has asked for the top.
-. "$DIR/lib/test_vanishing_folder_git.sh" || bad "#4050 lib/test_vanishing_folder_git.sh is missing"
+. "$DIR/lib/test_push_hook_git.sh" || bad "#4050 lib/test_push_hook_git.sh is missing"
 W="$(mk_repo subgone src/clean.ts 'export const clean = 1;' pkg/lib/c.ts 'export const c = 2;')"
 vanishing_folder_git "$WORKDIR/vanish-git-a" "$W/pkg" || bad "#4050 the stand in for git could not be written"
 PATH="$WORKDIR/vanish-git-a:$PATH" run_hook "$W/pkg" "git push"

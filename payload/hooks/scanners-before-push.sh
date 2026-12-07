@@ -505,9 +505,9 @@ run_dir="$PWD"
 # Everything else below is read from the top of the repository, the marker first: looked for in a
 # subfolder the push was typed in, it is not there, and the whole gate stood down with nothing said
 # (claude-config#4050).
-repo_dir="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
-[ -n "$repo_dir" ] || exit 0
-cd "$repo_dir" 2>/dev/null || exit 0
+repo_dir="$(git rev-parse --show-toplevel 2>/dev/null)" || repo_dir=""
+[ -n "$repo_dir" ] || hook_allow_notice "scanners-before-push: skipped. git could not name the top of the repository holding $run_dir, so whether this is the repository whose scanners run before a push could not be told, and nothing was scanned."
+cd "$repo_dir" 2>/dev/null || hook_allow_notice "scanners-before-push: skipped. $repo_dir, the top of the repository holding $run_dir, could not be entered, so whether this is the repository whose scanners run before a push could not be told, and nothing was scanned."
 
 # Not this repository, so there is nothing here this hook knows how to run.
 [ -f payload/hooks/run-all-tests.sh ] || exit 0

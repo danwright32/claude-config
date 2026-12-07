@@ -152,9 +152,9 @@ cd "$repo_dir" 2>/dev/null || exit 0
 # its claims went unread (claude-config#4050). The folder the command runs in is kept for the one
 # reading written relative to it: the paths its git add names.
 run_dir="$PWD"
-top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
-[ -n "$top" ] || exit 0
-cd "$top" 2>/dev/null || exit 0
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+[ -n "$top" ] || hook_allow_notice "note: skipping the doc issue reference check: git could not name the top of the repository holding $run_dir, so no doc was read and nothing was checked."
+cd "$top" 2>/dev/null || hook_allow_notice "note: skipping the doc issue reference check: $top, the top of the repository holding $run_dir, could not be entered, so no doc was read and nothing was checked."
 
 [ -f "$SCANNER" ] || hook_allow_notice "note: skipping the doc issue reference check: its scanner is missing at $SCANNER, so nothing was checked."
 

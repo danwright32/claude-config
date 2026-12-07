@@ -132,9 +132,9 @@ cd "$repo_dir" 2>/dev/null || exit 0
 # the top, where an app at the top keeps public/, and in that folder, where an app that sits in a
 # subfolder of its repository keeps its own (claude-config#4050).
 run_dir="$PWD"
-top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
-[ -n "$top" ] || exit 0
-cd "$top" 2>/dev/null || exit 0
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+[ -n "$top" ] || did_not_run "git could not name the top of the repository holding $run_dir"
+cd "$top" 2>/dev/null || did_not_run "could not enter $top, the top of the repository holding $run_dir"
 
 [ -f "$SCANNER" ] || did_not_run "detector $SCANNER missing"
 command -v python3 >/dev/null 2>&1 || did_not_run "python3 not found"

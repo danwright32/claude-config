@@ -492,7 +492,7 @@ want_says "weighed $_bb_repos repositor" "#4050 a folder's own record does not c
 # build there was never looked for. That is refused: read as a push typed at the top, the top alone
 # was weighed and nothing was said about the folder. The stand in for git takes the folder away
 # once the hook has asked for the top.
-. "$DIR/lib/test_vanishing_folder_git.sh" || bad "#4050 lib/test_vanishing_folder_git.sh is missing"
+. "$DIR/lib/test_push_hook_git.sh" || bad "#4050 lib/test_push_hook_git.sh is missing"
 W="$(mk_repo "$WORKDIR/subgone")"
 mkdir -p "$W/docs"
 chunk "$W" ".next/static/chunks/main.js" 120000 60
@@ -503,6 +503,17 @@ want_says "/docs, the folder this push was typed in" "#4050 and the refusal name
 want_says "SKIP_BUNDLE_BUDGET_CHECK=1" "#4050 and gives the override"
 [ -z "$(record_total "$W")" ] && ok || bad "#4050 a push that was not weighed must record nothing"
 if [ -d "$W/docs.gone" ]; then ok; else bad "#4050 the stand in never took the folder away, so the rows above measured nothing"; fi
+
+# Git cannot name the top of the work tree the push is in, so no build can be read from it. The push
+# is allowed with a line, as it is for every build this guard could not weigh, and nothing is
+# recorded: a pass with nothing said reads as a bundle that was weighed.
+topless_git "$WORKDIR/topless-git" || bad "#4050 the stand in for git could not be written"
+W="$(mk_repo "$WORKDIR/topless")"
+chunk "$W" ".next/static/chunks/main.js" 120000 60
+PATH="$WORKDIR/topless-git:$PATH" run_hook "$W" "git push"
+want_rc 0 "#4050 a work tree whose top git cannot name lets the push through"
+want_says "git could not name the top of the repository" "#4050 and says the bundle was not weighed, and why"
+[ -z "$(record_total "$W")" ] && ok || bad "#4050 a push that was not weighed must record nothing"
 
 # --- #2600: the measurer leaves no bytecode in lib -------------------------------------------------
 # check-bundle-budget.sh runs it as plain python3, and its ratchet import left

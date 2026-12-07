@@ -930,6 +930,13 @@ case "$OUT" in
 esac
 r4_final=( "$AI_REVIEW_STATE_DIR"/*-"$R4_SHA".txt )
 check "#4050 and its record names the repository's folder, not the subfolder" $'repo=r4\n' "$(cat "${r4_final[0]:-/dev/null}" 2>/dev/null)"
+# A work tree whose top git cannot name: no review can be taken from the top, and the hook says so.
+# It stopped there in silence, which reads the same as a push with nothing to review.
+. "$DIR/lib/test_push_hook_git.sh" || bad "#4050 lib/test_push_hook_git.sh is missing"
+topless_git "$WORKDIR/topless-git" || bad "#4050 the stand in for git could not be written"
+PATH="$WORKDIR/topless-git:$PATH" fire_push "git push" 0 "$R4"
+check "#4050 a push in a work tree whose top git cannot name says no review was started" "git could not name the top of the repository" "$OUT"
+check_not "#4050 and starts none" "started in the background" "$OUT"
 
 # ===========================================================================
 # 10. Where the push gate's lessons review reads the branch, no second review starts
