@@ -1118,3 +1118,14 @@ test('nothing of the morning picker is written onto an issue it names: the guard
   await w.settle()
   expect(w.edits.length).toBe(1)
 })
+
+test('a morning picker of one question is the morning picker all the same: nothing of it is written onto the issue it names (#4561)', { plugins: [kitWithRepo, scopeMorning] }, async ($, on) => {
+  const w = issueWorld(on, '3.1 Merge #41', { 7: SECTION })
+  const one = { questions: [MORNING_MERGE], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1'] } }
+  await $.command.run({ command: 'keep-morning', args: JSON.stringify(one) } as never)
+  const r = await morningAsk($ as never, one)
+  await w.settle()
+  expect(r.deny).toBeUndefined()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[7]).toBe(SECTION)
+})

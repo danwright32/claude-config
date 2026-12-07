@@ -203,8 +203,9 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
-    // Asked only of a call of several questions: no call of one needs the exception.
-    const morning = (e.questions?.length ?? 0) > 1 && (await morningPicker($, e as unknown as Record<string, unknown>))
+    // Asked of every call: a morning picker of one question needs no exception to be asked, but
+    // it is still scope modes' to record, and nothing of it is written onto an issue below.
+    const morning = await morningPicker($, e as unknown as Record<string, unknown>)
     const why = refusal(e.questions ?? [], {
       quiet: (await $.state.get(quietRef)).value ?? false,
       source: (e.metadata as { source?: string } | undefined)?.source,
