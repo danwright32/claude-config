@@ -415,18 +415,23 @@ export const answered = async ($: T$, w: W, id: string, input: object = TWO, ans
   const r = await ask($, handed(await offer($, input, id)))
   if (r.deny !== undefined) throw new Error(`the picker for offer ${id} was refused: ${r.deny}`)
 }
-/**
- * An offer Dan answered while the mod could not read which Claude Code it runs on. His pick is
- * written over a version of the offer, and a load of the mod keeps the first release it reads, so
- * a test that puts its world on another release after the pick has the pick made this way: the
- * load has then read no release, and reads the one the test sets.
- */
-export const answeredUnread = async ($: T$, w: W, id: string, input: object = TWO, answer = 'Bigger (Recommended)') => {
+// A load of the mod keeps the first release it reads, and an offer and a pick are each written over
+// a version of what the store holds. So a test that puts its world on another release afterwards
+// has them made while the release cannot be read: the load has then read none, and reads the one
+// the test sets.
+const unread = async <T>(w: W, made: () => Promise<T>): Promise<T> => {
   const release = w.ctl.release
   w.ctl.release = null
-  await answered($, w, id, input, answer)
-  w.ctl.release = release
+  try {
+    return await made()
+  } finally {
+    w.ctl.release = release
+  }
 }
+/** An offer as Claude sends it, made while the mod could not read which Claude Code it runs on. */
+export const offeredUnread = async ($: T$, w: W, input: object, id = 'o1', extra: object = {}) => unread(w, () => offer($, input, id, extra))
+/** An offer Dan answered while the mod could not read which Claude Code it runs on. */
+export const answeredUnread = async ($: T$, w: W, id: string, input: object = TWO, answer = 'Bigger (Recommended)') => unread(w, () => answered($, w, id, input, answer))
 /** Everything a call's answer says to Claude. */
 export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string' ? r.result : '', r.deny ?? '', r.text ?? ''].join(' ')
 
