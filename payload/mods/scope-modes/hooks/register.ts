@@ -2191,6 +2191,7 @@ const morningIo = ($: EngineInterface): MorningIo => ({
   gh: args => ghAnyAccount($, args),
   itemState: item => namedState($, item),
   repo: () => repoOf($),
+  home: async () => (await sleepPaths($)).home,
   commands: raw => readCommands($, raw),
   // A worktree of the session's own repository shares its main working tree, which is how one is told.
   branchOf: async dir => {

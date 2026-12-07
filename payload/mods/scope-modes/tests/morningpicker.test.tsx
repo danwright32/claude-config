@@ -226,5 +226,17 @@ test("a page that holds only the other guard's rows, pasted with none ticked, is
   expect((await tool4561($, { pasted: 'Morning ticks m1: none | other: t3' }, 'm3')).deny).toContain('call mcp__bigger-is-better__batch again with "ticked": ["t3"]')
   expect(w.asked).toEqual([])
 })
+
+test('a merge held in a worktree that is gone by the morning is still asked, and a path a held call only mentions settles nothing: the pull request outlives the worktree (#4561)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { gh: { pr: null, issues: { 4601: 'OPEN' } }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('cd /repo/.claude/worktrees/fix-9 && gh pr merge 4601 --squash', 'm1'))).toMatch(/^Blocked overnight/)
+  expect(await call($ as never, bash('gh pr merge 4602 --squash --body "built in /repo/.claude/worktrees/fix-9"', 'm2'))).toMatch(/^Blocked overnight/)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).toContain('4.2 ')
+  expect(m).not.toContain('is gone')
+})
 // The last line of the file (#3446): its closing checks read every world above.
 closingChecks({ holds: ['morning'] })

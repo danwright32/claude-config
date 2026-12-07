@@ -1,11 +1,14 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { heldSettled, githubSettles, noteMorningCount, type MorningIo } from '../hooks/morningwire.ts'
+import { readCommands } from './read.ts'
 
 const ROOT = '/w/apps/config'
 const TREE = `${ROOT}/.claude/worktrees/fix-4605`
+const HOME = '/w/home'
 const GREEN = JSON.stringify({ state: 'OPEN', statusCheckRollup: [{ conclusion: 'SUCCESS' }, { conclusion: 'SKIPPED' }] })
 const UNCERTAIN = 'run a gh command whose flags cannot be read'
+const UNREAD_SCRIPT = 'run the test script, whose body could not be read (package.json is not JSON)'
 
 // One command as mod-kit reads it: a gh call, a run of the merge helper, or any other words.
 type Reading = { positionals: string[]; named?: string | null; unreadable?: boolean }
@@ -21,6 +24,7 @@ type Case = {
   folders?: string[]
   pr?: Record<number, string>
   slug?: string | null
+  home?: string | null
   cmds?: unknown[] | Error
   branches?: Record<string, { issues: number[]; own: boolean } | null>
   asked?: string[]
@@ -41,6 +45,10 @@ const settledBy = (c: Case, label: string, call = 'the call as written') => {
     },
     repo: async () => ({ root: ROOT, slug: c.slug === undefined ? 'o/r' : c.slug }),
     questionAnswered: async () => [],
+    home: async () => {
+      if (c.home === null) throw new Error('HOME is not set')
+      return c.home ?? HOME
+    },
     commands: async () => {
       if (c.cmds instanceof Error) throw c.cmds
       return (c.cmds ?? []) as never
@@ -51,8 +59,44 @@ const settledBy = (c: Case, label: string, call = 'the call as written') => {
   return heldSettled($ as never, io, { label, call })
 }
 
-test('a held call whose worktree is gone is settled by that, said with the folder name', async () => {
-  expect(await settledBy({ folders: [ROOT] }, 'push a branch that could not be read', `git -C ${TREE} push origin fix/4605`)).toBe('the worktree it ran in, fix-4605, is gone')
+// A call read as a session reads it: its commands by mod-kit's reader, each in the folder the call itself moves to.
+const settledAsRead = (c: Case, label: string, call: string) => settledBy({ ...c, cmds: readCommands(call) }, label, call)
+const GONE_SAID = 'the worktree it ran in, fix-4605, is gone'
+
+test('a held call whose effect could not be told, every command of which ran in a worktree that is gone, is settled by that, said with the folder name', async () => {
+  const gone = { folders: [ROOT] }
+  expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd ${TREE} && bash payload/hooks/test-sleep-report.sh`)).toBe(GONE_SAID)
+  expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd ${TREE}/payload/mods/scope-modes && git status && bun test`)).toBe(GONE_SAID)
+  expect(await settledAsRead({ folders: [] }, UNREAD_SCRIPT, 'cd ~/apps/x/.claude/worktrees/fix-4605 && bun test')).toBe(GONE_SAID)
+  // A worktree that stands is not gone.
+  expect(await settledAsRead({ folders: [ROOT, TREE] }, UNREAD_SCRIPT, `cd ${TREE} && bun test`)).toBeNull()
+})
+
+test('a held call that also acts outside the gone worktree it ran in is asked: a gh command, the merge helper, a push, a git command on the shared repository', async () => {
+  const gone = { folders: [ROOT], states: { 'o/r#44': 'open' as const } }
+  expect(await settledAsRead(gone, 'merge a PR', `cd ${TREE} && gh pr merge 44`)).toBeNull()
+  expect(await settledAsRead(gone, UNCERTAIN, `cd ${TREE} && gh pr merge 44 "$FLAGS"`)).toBeNull()
+  expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd ${TREE} && bun test && gh issue close 44`)).toBeNull()
+  expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd ${TREE} && bun test && bash ~/.claude/hooks/lib/merge-when-ready.sh 44 --repo o/r --squash`)).toBeNull()
+  expect(await settledAsRead(gone, 'push a branch that could not be read', `cd ${TREE} && git push origin fix/4605`)).toBeNull()
+  expect(await settledAsRead(gone, 'push a branch that could not be read', `git -C ${TREE} push origin fix/4605`)).toBeNull()
+  expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd ${TREE} && bun test && git branch -D replaced-fix`)).toBeNull()
+  // A call held for an effect the reader did read acts on something the worktree's end says nothing of.
+  expect(await settledAsRead(gone, 'delete a branch', `cd ${TREE} && git branch -D replaced-fix`)).toBeNull()
+  expect(await settledAsRead(gone, 'write to LESSONS.md', `cd ${TREE} && echo x >> ~/.claude/LESSONS.md`)).toBeNull()
+})
+
+test('a held call that only mentions a gone worktree, or ran any command outside it, is asked: the folder is where its commands ran, never a path in its text', async () => {
+  const gone = { folders: [ROOT] }
+  expect(await settledAsRead(gone, UNREAD_SCRIPT, `bash payload/hooks/run-all-tests.sh --against ${TREE}`)).toBeNull()
+  expect(await settledAsRead(gone, UNREAD_SCRIPT, `ls ${TREE} && bun test`)).toBeNull()
+  expect(await settledAsRead(gone, UNREAD_SCRIPT, `bun test && cd ${TREE} && bun test`)).toBeNull()
+  expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd ${TREE} && bun test; cd ${ROOT} && bun run deploy`)).toBeNull()
+  expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd ${TREE} && bun test && cd ../fix-4606 && bun test`)).toBeNull()
+  expect(await settledAsRead(gone, UNREAD_SCRIPT, `cd "$TREE" && bun test # ${TREE}`)).toBeNull()
+  // A home folder that cannot be read leaves every folder unplaced.
+  expect(await settledAsRead({ folders: [], home: null }, UNREAD_SCRIPT, 'cd ~/apps/x/.claude/worktrees/fix-4605 && bun test')).toBeNull()
+  expect(await settledAsRead({ ...gone, home: null }, UNREAD_SCRIPT, `cd ${TREE} && bun test`)).toBeNull()
 })
 
 test('a held call in a worktree that stands is settled when every issue its branch names is closed, and only for a checkout of this repository', async () => {
@@ -66,6 +110,12 @@ test('a held call in a worktree that stands is settled when every issue its bran
   // A branch that could not be read, or that names no issue, settles nothing.
   expect(await settledBy({ ...stands, states: { 'o/r#4605': 'closed' } }, 'run a script whose body could not be read', call)).toBeNull()
   expect(await settledBy({ ...stands, branches: { [TREE]: { issues: [], own: true } } }, 'run a script whose body could not be read', call)).toBeNull()
+  // A call that also acts outside the worktree, or only mentions it, is not settled by its branch's issue.
+  const closed = { folders: [ROOT, TREE], branches: own, states: { 'o/r#4605': 'closed' as const } }
+  expect(await settledAsRead(closed, UNREAD_SCRIPT, `cd ${TREE} && bun test`)).toBe('#4605 is closed or merged')
+  expect(await settledAsRead(closed, 'delete a branch', `cd ${TREE} && git push origin --delete replaced-fix`)).toBeNull()
+  expect(await settledAsRead(closed, UNREAD_SCRIPT, `cd ${TREE} && bun test && git push origin --delete replaced-fix`)).toBeNull()
+  expect(await settledAsRead(closed, UNREAD_SCRIPT, `bun test ${TREE}/payload`)).toBeNull()
 })
 
 test('a held call is settled when every pull request or issue its commands name is closed or merged, and asked when any one is open or could not be read', async () => {

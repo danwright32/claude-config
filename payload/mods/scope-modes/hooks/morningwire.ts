@@ -7,8 +7,9 @@ import type { EngineInterface } from 'claude-code'
 import { sameCall } from './mod-kit/morningpicker.ts'
 import { askFault } from './mod-kit/shown.ts'
 import { MORNING_TOOL, besideOf, morningCall, pageOf, pastedTicks, readBackCall, rowsOf, tickedIn, type KeptMorning, type Offered } from './morningbatch.ts'
+import { dirsOf } from './mergedeploy.ts'
 import type { HeldDelivery } from './nightheld.ts'
-import type { Cmd } from './nobuild.ts'
+import { ghWords, type Cmd } from './nobuild.ts'
 import type { ItemState, Named } from './settled.ts'
 import { lookKinds, sameRows, type NightQuestion } from './wake.ts'
 import { mergeRunOf, movesFolder } from './winddown.ts'
@@ -26,8 +27,10 @@ export type MorningIo = {
   itemState: (item: Named) => Promise<ItemState>
   /** The session's checkout and its repository as owner/name, each null where it could not be told. */
   repo: () => Promise<{ root: string | null; slug: string | null }>
-  /** A command line's commands, each with mod-kit's reading of it as a gh call or a merge helper run. */
-  commands: (raw: string) => Promise<readonly Pick<Cmd, 'words' | 'gh' | 'mergeHelper'>[]>
+  /** The home folder; it throws where that is not known. */
+  home: () => Promise<string>
+  /** A command line's commands, each with mod-kit's reading of it as a git command, a gh call or a merge helper run. */
+  commands: (raw: string) => Promise<readonly Cmd[]>
   /** Where a folder stands: the issues its branch names, and whether it is a checkout of the session's repository. Null when it cannot be read. */
   branchOf: (dir: string) => Promise<{ issues: number[]; own: boolean } | null>
   /** Records Dan's answer to question `n` of this morning, and says what came of it. */
@@ -50,7 +53,11 @@ export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges:
 
 // A held or refused call whose label says the reader could not tell what it does: the only kind a green pull request settles.
 const UNCERTAIN_CALL = /could not be read|cannot be read|cannot follow|could not judge|could not be told/
-const HELD_WORKTREE = /(\/[^\s"'`;|&]+\/\.claude\/worktrees\/[A-Za-z0-9._-]+)/g
+// The worktree a folder is in, from a folder already resolved to a whole path.
+const WORKTREE_OF = /^(\/.+?\/\.claude\/worktrees\/[A-Za-z0-9._-]+)(?:\/|$)/
+// The git commands that change no more than the working tree they run in and the branch checked
+// out there. Any other may change what every worktree shares (a branch, a tag, a remote).
+const GIT_IN_WORKTREE = new Set(['add', 'am', 'apply', 'checkout', 'cherry-pick', 'clean', 'commit', 'diff', 'log', 'merge', 'mv', 'pull', 'rebase', 'reset', 'restore', 'revert', 'rm', 'show', 'status', 'switch'])
 const CALL_MERGES = /merge/i
 // gh's subcommands whose one number is a pull request or an issue: a run's or a release's number is neither.
 const NAMES_ITEM = new Set(['pr', 'issue'])
@@ -70,36 +77,60 @@ const prOpenAndGreen = async (io: MorningIo, repo: string, n: number): Promise<b
   }
 }
 
+// The one worktree every command of a held call ran in, where no command of it acts outside that
+// worktree, or null. No folder is recorded with a held call, so a command runs where the call
+// itself moved to (a cd or a pushd, and a git -C after one), followed as the night's merge check follows it: a
+// path the call only mentions places nothing, and neither does a command before the first move.
+// A gh command, the merge helper, and a git command that is not one of GIT_IN_WORKTREE reach
+// GitHub, a remote or the repository every worktree shares, which outlive the worktree.
+const ranOnlyIn = (cmds: readonly Cmd[], home: string, raw: string): string | null => {
+  if (!home) return null
+  const dirs = dirsOf([...cmds], '', home, raw)
+  let tree: string | null = null
+  for (const [k, c] of cmds.entries()) {
+    const at = WORKTREE_OF.exec(dirs[k] ?? '')?.[1]
+    if (at === undefined || (tree !== null && at !== tree)) return null
+    tree = at
+    if (c.mergeHelper || c.gh || ghWords(c.words)) return null
+    if (c.git ? !GIT_IN_WORKTREE.has(c.git.sub ?? '') : (c.words[0] ?? '').split('/').pop() === 'git') return null
+  }
+  return tree
+}
+
 // Whether a held or refused call is still needed (#4561), or the fact that settles it: the worktree
 // it ran in is gone, everything it names on GitHub is closed or merged and no command of it still
 // acts on a closed pull request or issue (MOOT_WHEN_CLOSED), or, for a call the reader
 // could not tell the effect of and whose words name no merge, the pull request it names is open with
 // every check green (a merge still waits on Dan however green its pull request is). What a call
 // names is read as the mod's other rules read it: the one pull request or issue each gh command or
-// merge helper run names, in the repository that command names, and the issues the branch of a
-// worktree of this repository names. A command whose number or repository cannot be told, and a
-// check that cannot be made, settle nothing, so the row is asked.
+// merge helper run names, in the repository that command names, and, for a call that ran only in a
+// worktree of this repository (ranOnlyIn), the issues that worktree's branch names. A command whose
+// number or repository cannot be told, and a check that cannot be made, settle nothing, so the row
+// is asked.
 export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDelivery): Promise<string | null> {
   const text = `${h.label} ${h.call}`
   const { slug: own } = await io.repo().catch(() => ({ root: null, slug: null }))
   const named: Named[] = []
-  for (const dir of new Set([...text.matchAll(HELD_WORKTREE)].map(m => m[1] as string))) {
-    let stands: boolean
-    try {
-      stands = await $.fs.exists(dir)
-    } catch {
-      // Not known, so not settled by this.
-      continue
-    }
-    if (!stands) return `the worktree it ran in, ${dir.split('/').pop()}, is gone`
-    const at = await io.branchOf(dir).catch(() => null)
-    if (at?.own && own) named.push(...at.issues.map(number => ({ repo: own, number })))
-  }
   let cmds: Awaited<ReturnType<MorningIo['commands']>>
   try {
     cmds = await io.commands(h.call)
   } catch {
     return null
+  }
+  // A call held for an effect the reader did read (a merge, a push, a branch delete) acts on
+  // something the end of a worktree says nothing of, so only one it could not tell is placed.
+  const tree = UNCERTAIN_CALL.test(h.label) ? ranOnlyIn(cmds, await io.home().catch(() => ''), h.call) : null
+  if (tree !== null) {
+    let stands: boolean | null
+    try {
+      stands = await $.fs.exists(tree)
+    } catch {
+      // Not known, so not settled by this.
+      stands = null
+    }
+    if (stands === false) return `the worktree it ran in, ${tree.split('/').pop()}, is gone`
+    const at = stands ? await io.branchOf(tree).catch(() => null) : null
+    if (at?.own && own) named.push(...at.issues.map(number => ({ repo: own, number })))
   }
   const moved = movesFolder(cmds)
   const actsWhenClosed = new Set<string>()

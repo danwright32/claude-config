@@ -2486,7 +2486,11 @@ morning offers what the night proposed, filing nothing he has not picked.
   with the session's own, since that guard's batch finds it there, and about anywhere else it is
   told to Dan as waiting in that folder (12.n), where that guard asks it. Before a row
   is asked it is checked (`heldSettled`, `githubSettles`, `stillOpen`, the report's `settled` mark).
-  Settled are: a held or refused call whose worktree is gone, or whose every named pull request and
+  Settled are: a held or refused call whose effect could not be told and whose every command ran in
+  one worktree that is gone (`ranOnlyIn`: the folder is where the call itself moved to, by a `cd` or
+  a `pushd`, as `dirsOf` follows it, never a path its text mentions, and a call holding a `gh`
+  command, the merge helper, or a git command that can change what every worktree shares, such as a
+  push or a branch delete, is asked), or whose every named pull request and
   issue is closed or merged (unless a command of it still acts on a closed one: only `gh pr merge`,
   `close`, `ready` and `update-branch`, `gh issue close` and a merge helper run are settled that
   way, so a reopen, a comment or an edit is asked), or, only for a call whose effect could not be told and whose words
@@ -2495,8 +2499,9 @@ morning offers what the night proposed, filing nothing he has not picked.
   with nothing left undone. Each is told to Dan in one line under 11.n with the fact and never
   asked, and a check that cannot be made settles nothing. What a call names is read by mod-kit's
   readers, as the mod's other rules read it: the one number each `gh pr` or `gh issue` command or
-  merge helper run names, in the repository that command names (`mergeRunOf`), and the issues the
-  branch of a standing worktree of this repository names (`$.modkit.branch`). A command whose number
+  merge helper run names, in the repository that command names (`mergeRunOf`), and, for a call that
+  ran only in a standing worktree of this repository by the same reading, the issues that worktree's
+  branch names (`$.modkit.branch`). A command whose number
   or repository cannot be told, or a line that changes folder first, settles nothing. Each
   morning turn's picker count, and each later ask of the morning picker, is a line in
   `~/.claude/state/sleep/morning-pickers/<generation>/<session>.jsonl`, one file a session because
