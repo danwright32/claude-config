@@ -6,11 +6,15 @@
 // Each writes its question to the store first, reads it back, and only then writes the pass, so a
 // pass is never given with no question behind it. A question is kept under `owed:<id>`, outlives
 // its session, and is closed only by a label Dan chooses in the dialog, under the guard's own
-// wording. It is never a pick: the claim tool reads none of it.
+// wording. The claim tool reads none of it, and one answer alone is a pick: the version he chooses
+// at the question of a release nothing was built under, which the hook that read his answer writes
+// to the offer, still waiting, through the offer's own write.
 //
 // A caller can rely on: readOwed giving a question whole or the reason it is none, by the reader of
 // the format that wrote it; an urgent question coming due only from a merge the guard saw, a merged
-// pull request GitHub lists, or is it live's verdict, never from what a session says; a checkout
+// pull request GitHub lists, or is it live's verdict, never from what a session says; a pick being
+// written to an offer only from a label Dan chose in the dialog, on the question as the guard words
+// it from that offer; a checkout
 // with no GitHub remote being said once for a question and kept on it, and every other failure to
 // ask GitHub being said each time; a turn end
 // held for a question once in a chain of turn ends and only with somebody at the prompt; and
@@ -45,8 +49,8 @@ import { comparedFact, labeledFact } from './mod-kit/questionlayout.ts'
 import { askFault, shownFault } from './mod-kit/shown.ts'
 import { errorText, missingOf } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { OFFER_ID, isFields, type Fields } from './offer-format-3.ts'
-import { OFFER_TOOL, OfferUnread, samePicker, storedOffer, versionsSaid, type Picker, type Stored } from './offer.ts'
+import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-3.ts'
+import { OFFER_TOOL, OfferUnread, answeredSaid, pickedAt, removesNothing, samePicker, storedOffer, versionBuilt, versionsSaid, type Picker, type Stored } from './offer.ts'
 import { statusFiles, statusRun } from './unseen.ts'
 import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
@@ -405,8 +409,32 @@ const labelOf = (o: Owed, chose: string): string =>
 
 /** Whether anything was built under a release, as git answers: `unknown` where it could not be read. */
 export type Built = 'built' | 'nothing' | 'unknown'
-/** What a release's question takes from its stored offer: the job's subject, and each fact of its two versions the offer's own picker draws. */
-export type OfferSaid = { subject?: string; versions?: ReturnType<typeof versionsSaid> }
+/**
+ * What a release's question takes from its stored offer: the job's subject, each fact of its two
+ * versions the offer's own picker draws, whether the offer still waits on Dan's choice (`waits`),
+ * and whether no version of it takes anything away or deletes a file (`removesNothing`).
+ */
+export type OfferSaid = { subject?: string; versions?: ReturnType<typeof versionsSaid>; waits?: boolean; removesNothing?: boolean }
+
+// Whether an answer that names a version at the nothing built question can be recorded on the
+// offer as his pick: the offer still waits, and no version of it removes anything. That question
+// draws neither what a version takes away nor the files it deletes, so a version that removes
+// something is picked only at the offer's own picker, which does. What the offer does not say
+// counts against it.
+const picksOn = (offer: OfferSaid | undefined): boolean => offer?.waits === true && offer.removesNothing === true
+
+// What the record text of that question says an answer that names a version does: it is his pick
+// where picksOn says so, and anywhere else the job is offered to him again.
+const PICKS = 'recorded as your pick on its offer'
+const OFFERED_AGAIN = 'offered to you again first, for your pick'
+
+/**
+ * What came of an answer that names a version once it stood on its question: his pick written to
+ * the offer from it (`picked`), an offer that already held that pick (`stood`) or another pick of
+ * his (`other`), or no pick, with the job offered again (`again`).
+ */
+type Came = 'picked' | 'stood' | 'other' | 'again'
+const CAME: Record<Came, string> = { picked: PICKS, stood: 'already your pick on its offer', other: 'no pick, as its offer holds another pick of yours', again: OFFERED_AGAIN }
 
 const THEN: Record<Absent, string> = { away: 'while you were away', asleep: 'while you slept', headless: 'with nobody at the prompt' }
 const COULD_NOT_TELL = 'The guard could not tell whether it was built.'
@@ -445,12 +473,17 @@ export const urgentParts = (o: Owed, mergedAt?: string): Parts => {
   }
 }
 
+/** The choice only the question of a release nothing was built under offers: the version asked for, still to be built. */
+const AS_ASKED = 'asked'
+
 /**
  * The on return question of a release's record, by whether anything was built under it. Built, it
  * asks about the bigger version that was kept, or whether to look for one. Nothing built, it says
- * so and offers what was offered as a choice still to make. Where that could not be read it says
- * the guard could not tell, and never that it was built. The job is named by its offer's subject;
- * one with no subject is "the job on" its branch, and the day's fact ends with what was asked for.
+ * so and offers what was offered as a choice still to make: while the offer waits and removes
+ * nothing, an answer that names a version is recorded on it as his pick. Where whether anything
+ * was built could not be read, it says the guard could not tell, and never that it was built. The
+ * job is named by its offer's subject; one with no subject is "the job on" its branch, and the
+ * day's fact ends with what was asked for.
  */
 export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }): Parts => {
   const subject = at.offer?.subject !== undefined && words(at.offer.subject) ? bare(at.offer.subject) : undefined
@@ -463,8 +496,17 @@ export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }):
   // Told with either answer where the guard could not tell: the session finds out before it builds on it.
   const find = unknown ? ' The guard could not tell whether what he asked for was built, so find that first and tell him.' : ''
   const went = [`It went ahead as you asked ${when}`, COULD_NOT_TELL]
-  const again = `nothing was built for it, and this answer is no pick the claim tool reads: make the offer for it again with ${OFFER_TOOL} and ask him, before its first change. He picks once more there, since only the offer's own dialog records a pick.`
-  const asAsked = { chose: 'asked', label: 'Build it as asked', does: 'offered to you again first, for your pick', tells: again }
+  // An answer that names a version is his pick of the offer where picksOn says so: the hook that
+  // reads his answer writes it there and tells the session so, and what the answer `tells` here is
+  // what the session is told where no pick was written. Anywhere else the job is offered again.
+  // What it `does` is what the question says before he answers; the record of his answer says
+  // what came of it (answeredText).
+  const picks = picksOn(at.offer) && o.offer !== undefined
+  const again = picks
+    ? `nothing was built for it, and this answer could not be recorded as his pick on offer ${o.offer}: make the offer for it again with ${OFFER_TOOL} and ask him, before its first change.`
+    : `nothing was built for it, and this answer is no pick the claim tool reads: make the offer for it again with ${OFFER_TOOL} and ask him, before its first change. He picks once more there.`
+  const version = (chose: string, label: string) => ({ chose, label, does: picks ? PICKS : OFFERED_AGAIN, tells: again })
+  const asAsked = version(AS_ASKED, 'Build it as asked')
   const stands = (tells: string) => ({ chose: 'keep', label: 'Leave the job as it stands', does: 'nothing more is built', tells: `${tells}${find}` })
   if (o.bigger === undefined) {
     const none = `No bigger version was offered then: ${bare(o.basis ?? '')}.`
@@ -487,7 +529,7 @@ export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }):
       about: about(`No version of ${job} was built`),
       facts: [`It was offered ${when}`, ...(each ?? [whatItIs, labeled('You get', bare(o.promises ?? ''))])],
       question: 'Build which?',
-      answers: [{ chose: 'bigger', label: 'Build the bigger version', does: 'offered to you again first, for your pick', tells: again }, asAsked],
+      answers: [version('bigger', 'Build the bigger version'), asAsked],
       // Both versions' facts make it the tallest of these questions: closed, the dialog's chip stays in a 24 row window.
       closed: true,
     }
@@ -876,6 +918,21 @@ export async function urgentTied($: EngineInterface, id: string, subject: string
 export const recordedText = (o: Owed): { text: string; options: string[] } =>
   o.parts !== undefined ? { text: recordText(o.parts), options: o.parts.answers.map(p => p.label) } : { text: pickerOf(o).question, options: pickerOf(o).options.map(p => p.label) }
 
+/**
+ * The record text of a question once Dan has answered it with `chose`. The question's own record
+ * text says what each answer does before he answers, and a pick is written after his answer, by a
+ * write that can find the offer gone, answered or changed. So here the answer he chose says what
+ * came of it (`came`), and an answer he did not choose never says it is recorded as his pick. Only
+ * the answer he chose, with `picked`, says a pick was recorded.
+ */
+const answeredText = (o: Owed, chose: string, came?: Came): string => {
+  if (o.parts === undefined) return recordedText(o).text
+  // An answer worded as his pick with nothing said of what came of it wrote none, and its `tells`
+  // told the session to make the offer again.
+  const chosen = (does: string): string => (came !== undefined ? CAME[came] : does === PICKS ? CAME.again : does)
+  return recordText({ ...o.parts, answers: o.parts.answers.map(a => ({ ...a, does: a.chose === chose ? chosen(a.does) : a.does === PICKS ? 'not chosen' : a.does })) })
+}
+
 /** The input of the call that asks a question, as the session is handed it. */
 export const callFor = (o: Owed): string => JSON.stringify(askInput(o.id, pickerOf(o)))
 
@@ -987,9 +1044,13 @@ async function offerSaid($: EngineInterface, id: string | undefined): Promise<Of
   } catch (err) {
     if (!(err instanceof OfferUnread)) throw err
   }
-  if (stored === undefined) return undefined
+  return stored === undefined ? undefined : saidBy(stored)
+}
+
+// What a release's question takes from an offer as the store holds it.
+const saidBy = (stored: Stored): OfferSaid => {
   const subject = 'subject' in stored.offer && words(stored.offer.subject) ? stored.offer.subject : undefined
-  return { ...(subject !== undefined ? { subject } : {}), ...('bigger' in stored.offer ? { versions: versionsSaid(stored.offer) } : {}) }
+  return { ...(subject !== undefined ? { subject } : {}), ...('bigger' in stored.offer ? { versions: versionsSaid(stored.offer) } : {}), waits: stored.state === 'pending', removesNothing: removesNothing(stored.offer) }
 }
 
 // The words the record of a job asks in as things stand now, and what a list calls it.
@@ -1040,6 +1101,82 @@ async function ownWorded($: EngineInterface, o: Owed): Promise<{ owed: Owed; wro
 async function wordedOr($: EngineInterface, o: Owed): Promise<Owed> {
   const s = await step($, `word the question on ${o.id} from its record`, 'it is not asked until it can be', () => ownWorded($, o))
   return 'said' in s ? o : s.value.owed
+}
+
+// ---- A pick given on return ----
+
+// Whether an answer names a version at the question of a release nothing was built under.
+const namesVersion = (o: Owed, chose: string): o is Owed & { offer: string; parts: Asked } =>
+  o.kind === 'released' && o.offer !== undefined && o.parts !== undefined && (chose === 'bigger' || chose === AS_ASKED) && o.parts.answers.some(a => a.chose === AS_ASKED)
+
+// The pick a version named on return stands for, on an offer of that many versions.
+const pickNamed = (chose: string, stored: Stored): StoredPick | undefined =>
+  'bigger' in stored.offer ? (chose === 'bigger' ? 'bigger' : 'asked') : chose === 'bigger' ? undefined : 'none-bigger-confirmed'
+
+/**
+ * The pick of its offer an answer is, or undefined where it is none. It is one only where the
+ * question Dan answered is, to the character and in what its record says each answer does, the one
+ * the guard words now for nothing built from the offer as the store holds it, and that offer still
+ * waits and removes nothing. So a question about what was built, one worded while its offer was
+ * gone or answered, one worded from an offer that has changed since, and one on an offer a version
+ * of which takes something away or deletes a file are each no pick, whatever words they are in.
+ */
+export const pickAnswered = (o: Owed, chose: string, stored: Stored): StoredPick | undefined => {
+  const said = saidBy(stored)
+  if (!namesVersion(o, chose) || !picksOn(said) || (o.bigger !== undefined) !== ('bigger' in stored.offer)) return undefined
+  const now = asked(releasedParts(o, { built: 'nothing', offer: said }))
+  if ('fault' in now || !sameWords(o.parts, now.asked)) return undefined
+  return pickNamed(chose, stored)
+}
+
+// What the session is told of a pick that stands on an offer.
+const pickStands = (label: string, opens: string, s: Stored): string => `Dan chose ${label}: ${opens} Claim it with ${CLAIM_TOOL} before the first change, and ${versionBuilt(s)}`
+
+/**
+ * What the session is told (`told`) once Dan's answer stands on a question that names a version,
+ * and what came of the answer (`came`), which the record of his answer says; undefined for any
+ * other question. `read` is given only by the hook that read his answer from the dialog's
+ * own result, with the label he chose there, and only then is anything written: his answer is
+ * written to the offer as his pick, by the offer's own write, where pickAnswered says it is one.
+ * Without it the store is only read, and a pick is said only where the offer holds it. An answer
+ * that is no pick is told as the question's own words tell it, or, where the offer already holds
+ * another pick of his, with both answers; either way an events line says why. Never throws.
+ */
+async function pickTold($: EngineInterface, o: Owed, chose: string, read?: { label: string }): Promise<{ told: string; came: Came } | undefined> {
+  if (!namesVersion(o, chose)) return undefined
+  const { id, offer } = o
+  const label = o.parts.answers.find(a => a.chose === chose)?.label ?? chose
+  const none = async (why: string, told = tells(o, chose), came: Came = 'again'): Promise<{ told: string; came: Came }> => {
+    await event($, 'owed-pick-none', { owed: id, offer, why })
+    return { told, came }
+  }
+  const done = await step($, `record Dan's pick on offer ${offer} from his answer on ${id}`, 'his answer stands on the question and no pick is recorded', async (): Promise<{ told: string; came: Came }> => {
+    let stored: Stored | undefined
+    try {
+      stored = await storedOffer($, offer)
+    } catch (err) {
+      if (!(err instanceof OfferUnread)) throw err
+      return none('unread')
+    }
+    if (stored === undefined) return none('gone')
+    if (stored.state === 'picked' && stored.picked !== undefined) {
+      if (stored.picked.picked === pickNamed(chose, stored)) {
+        if (read !== undefined) await event($, 'owed-pick-none', { owed: id, offer, why: 'already-picked' })
+        return { told: pickStands(label, `offer ${offer} already holds this pick of his, so it is not asked again.`, stored), came: 'stood' }
+      }
+      const both = `Dan chose ${label}, and ${answeredSaid(stored).replace(/^O/, 'o')} Nothing is changed on the offer and no pick is recorded from this answer. Tell him so in one line, with both answers, and build nothing on either until he says which stands: a pick other than the one the offer holds needs a new offer made with ${OFFER_TOOL}.`
+      return none('answered-otherwise', both, 'other')
+    }
+    if (stored.state !== 'pending') return none('declined')
+    if (!removesNothing(stored.offer)) return none('removes')
+    const pick = pickAnswered(o, chose, stored)
+    if (pick === undefined) return none('other-words')
+    if (read === undefined) return none('not-written')
+    // The line for the pick is written only once the offer holds it, so it says the pick was recorded.
+    const kept = await pickedAt($, offer, pick, stored.offer, { owed: id, label: read.label, question: answeredText(o, chose, 'picked') })
+    return { told: pickStands(label, `it is his pick on offer ${offer}, recorded there from this answer, so that offer is not asked again.`, kept), came: 'picked' }
+  })
+  return 'said' in done ? { told: `${done.said} ${tells(o, chose)} Tell him in one line that his pick was not recorded.`, came: 'again' } : done.value
 }
 
 // ---- When an urgent question comes due ----
@@ -1870,7 +2007,9 @@ async function readied($: EngineInterface, e: Record<string, unknown>, id: strin
   return { id, owed, own, call }
 }
 
-async function answerLine($: EngineInterface, o: Owed, chose: string): Promise<boolean> {
+// The decisions line for Dan's answer. `came` is what pickTold said came of an answer that names a
+// version, so the line is written after it and its text never says a pick that was not recorded.
+async function answerLine($: EngineInterface, o: Owed, chose: string, came?: Came): Promise<boolean> {
   return logged(
     $,
     DECISIONS,
@@ -1881,7 +2020,7 @@ async function answerLine($: EngineInterface, o: Owed, chose: string): Promise<b
       chose,
       label: labelOf(o, chose),
       // A record answered under a version that kept no words of its question has none to write here.
-      ...(hasWords(o) ? { question: recordedText(o).text } : {}),
+      ...(hasWords(o) ? { question: answeredText(o, chose, came) } : {}),
       subject: o.subject,
       ...(o.offer !== undefined ? { offer: o.offer } : {}),
       // What the session recommended on the wording he answered, for the weekly review's count.
@@ -1954,8 +2093,11 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
     return say(`${unrecorded}; then, where the question is still owed, ask him again with the same call: AskUserQuestion with ${call}`)
   }
   const kept: Owed = recorded.value
-  await answerLine($, kept, chose)
-  return say(`${tells(kept, chose)} Recorded on ${id}.`)
+  // The pick comes before the line for his answer, which says what came of it. A hook cut between
+  // the two leaves the line to the catch, which reads what came of it from the store.
+  const pick = await pickTold($, kept, chose, { label: chosen })
+  await answerLine($, kept, chose, pick?.came)
+  return say(`${pick?.told ?? tells(kept, chose)} Recorded on ${id}.`)
 }
 
 type Answered = { readonly result?: unknown; readonly context?: readonly string[]; readonly deny?: unknown; readonly isError?: unknown }
@@ -1999,15 +2141,18 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
     const said = await fault($, `record Dan's answer on ${id}`, 'his answer in this dialog is not recorded', cut)
     return say(`${said} For the store holds ${holds} for ${id}, and this dialog answered ${typeof gave === 'string' && gave.trim() ? clip(gave, 80) : 'nothing the guard can read'}. ${nothing}, with both answers, and do what he then says.`)
   }
+  // What came of an answer that names a version is read from the store before a missing line is
+  // written, so the line says a pick only where the offer holds one.
+  const pick = await pickTold($, o, o.answer.chose)
   let line: string
   try {
     const there = (await readRecords($, DECISIONS)).lines.some(l => l.owed === id && l.kind === 'owed-answered')
-    line = there ? 'his answer was recorded before that' : (await answerLine($, o, o.answer.chose)) ? `his answer stands in the guard's store and its ${DECISIONS} line, which was missing, is now written` : `his answer stands in the guard's store and its ${DECISIONS} line is still missing`
+    line = there ? 'his answer was recorded before that' : (await answerLine($, o, o.answer.chose, pick?.came)) ? `his answer stands in the guard's store and its ${DECISIONS} line, which was missing, is now written` : `his answer stands in the guard's store and its ${DECISIONS} line is still missing`
   } catch {
     line = `his answer stands in the guard's store, and whether ${DECISIONS} holds its line could not be read`
   }
   const said = await fault($, `finish answering after Dan's answer on ${id}`, line, cut)
-  return say(`${said} ${tells(o, o.answer.chose)}`)
+  return say(`${said} ${pick?.told ?? tells(o, o.answer.chose)}`)
 }
 
 const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId === 'string' ? x.agentId : null)

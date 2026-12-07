@@ -347,6 +347,44 @@ test('Explain in a page on an offer gone from the store while the dialog was ope
   expect(said(r)).not.toContain('Publish')
 })
 
+for (const answer of ['Bigger (Recommended)', 'As asked'])
+  test(`${answer} on an offer the store came to hold in other words while its dialog was open is refused: no pick and no picked line are written, and the changed offer still waits`, KIT, async ($, on) => {
+    const w = world($, on)
+    await start($, w)
+    const call = handed(await offer($, SAMPLE))
+    // What he read is no longer what the store holds: the bigger version's risk was written over while he chose.
+    const changed = () => {
+      const s = w.store['offer:o1'] as { offer: { bigger: { risk: string } } }
+      return { ...s, offer: { ...s.offer, bigger: { ...s.offer.bigger, risk: 'every figure on the page is a day old' } } }
+    }
+    const after = changed()
+    w.ctl.whileOpen = () => {
+      w.store['offer:o1'] = after
+      w.ctl.whileOpen = undefined
+    }
+    w.ctl.answer = answer
+    const r = await ask($, call)
+    expect(r.deny).toBeUndefined()
+    expect(w.store['offer:o1']).toEqual(after)
+    expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+    expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toContain(`record Dan's choice on offer o1 (the stored offer changed while this dialog was open), so his choice of ${answer} is not recorded`)
+    expect(said(r)).toContain(`Dan chose ${answer}, and it is not recorded as his pick.`)
+    expect(said(r)).not.toMatch(/Recorded on offer o1|build the (bigger version|version he asked for)/)
+  })
+
+test('the control for the offer changed while its dialog was open: the same answer on the offer as it was asked is recorded as his pick', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'As asked'
+  const r = await ask($, call)
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'asked' } })
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'picked'])
+  expect(said(r)).toContain('Recorded on offer o1.')
+})
+
 test('the page is written again whole each time he asks for it, never added to', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
