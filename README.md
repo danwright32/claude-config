@@ -4663,7 +4663,7 @@ looked for in the agent's own record beside it, and a call not yet written is wa
 second and a half), or that holds a declared review on a line that will not parse, an agent not
 yet reported whose brief has a line that begins with the label and names no one branch (words
 after the branch, a placeholder in angle brackets or the word branch in round or square ones, a
-link, two names joined by a comma, the label in capitals with no colon), a launch
+link, two names joined by a comma behind a bracket, the label in capitals with no colon), a launch
 in a shape it does not
 know, a repository with no checkout on this Mac, a branch that checkout does not hold (where the
 command wrote it as something the shell expands, the refusal says to write the name out), git

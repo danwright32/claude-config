@@ -98,9 +98,8 @@ import time
 HELPER = r'''
 . "$1/lib/merge-target.sh" || exit 9
 . "$1/lib/pr-opening.sh" || exit 9
-for f in ps_is_gh_pr_create ps_parse_payload ps_clean_payload po_opening_words po_gh_lowered; do
-  declare -F "$f" >/dev/null || exit 9
-done
+declare -F ps_is_gh_pr_create ps_parse_payload ps_clean_payload po_opening_words po_gh_lowered po_missing >/dev/null || exit 9
+[ -z "$(po_missing)" ] || exit 9
 printf 'ready\n'
 while IFS= read -r line; do
   payload="$(ps_clean_payload "$line")"
@@ -111,7 +110,10 @@ while IFS= read -r line; do
     *G[Hh]*|*gH*) command="$(po_gh_lowered "$command")" || { printf 'unparsed\t0\t-\n'; continue; } ;;
   esac
   if ps_is_gh_pr_create "$command" </dev/null 2>/dev/null; then
-    po_opening_words "$command" 2>/dev/null
+    # A reading that fails is a call the parser could not read, never one carrying what it set.
+    PO_CREATES=""; PO_HEAD=""
+    if ! po_opening_words "$command" 2>/dev/null; then printf 'unparsed\t0\t-\n'; continue; fi
+    case "$PO_CREATES" in ''|*[!0-9]*) printf 'unparsed\t0\t-\n'; continue ;; esac
     if [ "$PO_CREATES" -ge 1 ]; then printf 'opening\t%s\t%s\n' "$PO_CREATES" "${PO_HEAD:--}"; else printf 'prints\t0\t-\n'; fi
   else
     printf 'other\t0\t-\n'

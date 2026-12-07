@@ -435,7 +435,7 @@ class Reader:
                     if chosen:
                         reviews[block["id"]] = {"description": one_line(given.get("description")) or "(no description)",
                                                 "started": entry.get("timestamp"), "launch": "asked", "chosen": chosen,
-                                                "agent": "", "queued": None, "shown": False, "stopped": False,
+                                                "agent": "", "queued": False, "queued_at": None, "shown": False, "stopped": False,
                                                 "runs": 0, "waiting": 0, "resumed": None, "requeued": None, "reports": 0,
                                                 "later": 0, "owed_first": 0, "owed_later": 0, "ending": False, "texts": []}
                 elif block.get("name") == "TaskStop" and isinstance(block.get("id"), str):
@@ -565,7 +565,9 @@ class Reader:
                         review["shown"] = True
                         review["reports"] += 1
                     else:
-                        review["queued"] = entry.get("timestamp")
+                        # Queued is a fact of its own: a line with no time on it still queued it.
+                        review["queued"] = True
+                        review["queued_at"] = entry.get("timestamp")
                 elif i not in first and review["runs"]:
                     # The report of a run a send started names the agent as its task, and not the
                     # call, each shown after its own queue line, so a notice carrying the call's id
@@ -672,14 +674,19 @@ def agent_records(path, agent):
 
 
 def holds(paths, needle):
+    """Does one of these records hold the needle? A record that is not there holds nothing; one
+    that is there and cannot be opened is said, since it may hold the call."""
     for path in paths:
         try:
             with open(path, "rb") as handle:
                 for raw in handle:
                     if needle in raw:
                         return True
-        except OSError:
+        except FileNotFoundError:
             continue
+        except OSError as err:
+            unreadable("the record of the agent, at %s, could not be opened (%s), so whether it holds this call is not known"
+                       % (path, err.strerror or type(err).__name__))
     return False
 
 
@@ -762,7 +769,7 @@ def judge(path, branch, call=None, agent=None):
         again = bool(review["runs"])
         if state == "unread":
             # The report waiting to be shown: a resumed run's where one is queued, else the first.
-            when = review["requeued"] if review["waiting"] else review["queued"]
+            when = review["requeued"] if review["waiting"] else review["queued_at"]
         else:
             when = review["resumed"] if again else review["started"]
         held = held or state != "stopped"

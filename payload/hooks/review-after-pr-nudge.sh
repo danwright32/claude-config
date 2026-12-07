@@ -39,10 +39,14 @@ esac
   printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
 not_run() { hook_allow_notice "review-after-pr-nudge did not run: $1 Reinstall the hooks with claude-sync pull."; }
 
-{ . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_review_checkout >/dev/null; } \
-  || not_run "lib/merge-target.sh is missing beside it, or did not load, so the repository of this session's folder could not be found."
-{ . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null && declare -F po_checkout_slug >/dev/null; } \
-  || not_run "lib/pr-opening.sh is missing beside it, or is not the version it reads with, so the repository of this session's folder could not be found."
+# Every library function it calls is checked here, since the fallback above stands in for the
+# notice alone and a library of another version can load without one of its functions.
+declare -F hook_context_json >/dev/null \
+  || not_run "lib/hook-notice.sh is missing beside it, or is not the version it reads with, so its advice could not be handed over."
+{ . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_review_checkout ps_clean_payload >/dev/null; } \
+  || not_run "lib/merge-target.sh or lib/push-scope.sh is missing beside it, or did not load, so the repository of this session's folder could not be found."
+{ . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null && declare -F po_checkout_slug po_missing >/dev/null && [ -z "$(po_missing)" ]; } \
+  || not_run "lib/pr-opening.sh is missing beside it, or it and lib/merge-target.sh are not the version it reads with, so the repository of this session's folder could not be found."
 [ -f "$HOOK_DIR/lib/review-agents.py" ] \
   || not_run "lib/review-agents.py is missing beside it, so the branch a review agent's brief names could not be read."
 command -v python3 >/dev/null 2>&1 \

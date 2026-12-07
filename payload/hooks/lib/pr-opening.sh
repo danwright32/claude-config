@@ -5,14 +5,25 @@
 # branch and the base the first one names. Sourced by review-before-pr-gate.sh, which judges the
 # opening, and by tools/review-before-pr-count.py, which counts past openings by the same reading.
 #
-# The caller sources lib/merge-target.sh first (ps_runs_gh and mt_command_segments are read here).
+# The caller sources lib/merge-target.sh first: the functions of it and of lib/push-scope.sh read
+# here are PO_NEEDS.
+#
+# po_missing
+#   Prints the first function of PO_NEEDS that has not loaded, or nothing. A caller asks it once it
+#   has sourced this file, since a library of another version can load without one of them.
 #
 # po_opening_words <command, in the segmented form ps_parse_payload gives>
 #   PO_CREATES  how many gh pr create calls of the command open a pull request
 #   PO_PRINTS   how many only print (--help, -h or --dry-run) and open nothing
 #   PO_REPO     the repository the first opening names, as owner/name, or empty
-#   PO_HEAD     the branch the first opening names with --head, without any owner in front, or empty
+#   PO_HEAD     the branch the first opening names with --head (or -H), without any owner in
+#               front, or empty
 #   PO_BASE     the base the first opening names, or empty
+#   Returns 2, with no opening and nothing named, while po_missing names a function, since the
+#   reading of each command runs through them and without one every command would read as none.
+#   A flag's value is read as gh reads it: the next word, or joined to the flag (--head=x, -Hx,
+#   -H=x, and behind switches in one word, -dHx), and the word after a flag that takes a value is
+#   that flag's, whatever it looks like.
 #
 # po_gh_lowered <command>
 #   Prints the command with each gh that stands as a word of its own in another letter case (GH,
@@ -31,6 +42,14 @@
 #   the named repository is known (MT_REVIEW_DIR is then empty), and 2 when the folder found is
 #   not inside a git repository (MT_REVIEW_DIR names it). review-before-pr-gate.sh opens a pull
 #   request's lookups here, and review-after-pr-nudge.sh finds the repository it asks gh about.
+
+PO_NEEDS="ps_runs_gh mt_command_segments mt_review_checkout mt_remote_slug"
+po_missing() {
+  local f
+  for f in $PO_NEEDS; do
+    declare -F "$f" >/dev/null || { printf '%s' "$f"; return 0; }
+  done
+}
 
 po_checkout_slug() {
   PO_TOP=""; PO_SLUG=""
@@ -79,9 +98,48 @@ po__only_prints() {
   return "$hit"
 }
 
+# One word of the first opening, read as gh reads it: sets PO__TAKE to how many words it used (1,
+# or 2 where the flag's value is the next word) and, for --repo, --head or --base, that value.
+# gh pr create's flags that take a value, long and short, and its switches written short.
+PO__VALUED_LONG=" --assignee --base --body --body-file --head --label --milestone --project --recover --repo --reviewer --template --title "
+PO__VALUED_SHORT="aBbFHlmprRTt"
+PO__SWITCH_SHORT="defhw"
+po__word() {   # $1 = the word, $2 = the word after it, or empty
+  local w="$1" name rest c value=""
+  PO__TAKE=1
+  case "$w" in
+    --) return 0 ;;
+    --*=*) name="${w%%=*}"; value="${w#*=}" ;;
+    --*)
+      name="$w"
+      case "$PO__VALUED_LONG" in *" $name "*) value="$2"; PO__TAKE=2 ;; *) return 0 ;; esac ;;
+    -?*)
+      # Short flags in one word: switches, then at most one flag that takes the rest of the word
+      # (after an = written straight behind it, which gh drops), or else the next word.
+      rest="${w#-}"; name=""
+      while [ -n "$rest" ]; do
+        c="${rest:0:1}"; rest="${rest:1}"
+        case "$PO__SWITCH_SHORT" in *"$c"*) continue ;; esac
+        case "$PO__VALUED_SHORT" in *"$c"*) ;; *) return 0 ;; esac
+        name="-$c"
+        if [ -n "$rest" ]; then value="${rest#=}"; else value="$2"; PO__TAKE=2; fi
+        break
+      done
+      [ -n "$name" ] || return 0 ;;
+    *) return 0 ;;
+  esac
+  case "$name" in
+    -R|--repo) PO_REPO="$value" ;;
+    -H|--head) PO_HEAD="$value" ;;
+    -B|--base) PO_BASE="$value" ;;
+  esac
+}
+
 po_opening_words() {
-  local seg n i w next
+  local seg n i segs
   PO_CREATES=0; PO_PRINTS=0; PO_REPO=""; PO_HEAD=""; PO_BASE=""
+  [ -z "$(po_missing)" ] || return 2
+  segs="$(mt_command_segments "$1")" || return 2
   while IFS= read -r seg; do
     [ -n "$seg" ] || continue
     case "$seg" in *pr*) ;; *) continue ;; esac
@@ -91,20 +149,12 @@ po_opening_words() {
     [ "$PO_CREATES" -eq 1 ] || continue
     n="${#PS_RUN_ARGS[@]}"; i=0
     while [ "$i" -lt "$n" ]; do
-      w="${PS_RUN_ARGS[$i]}"; next=""
-      [ $((i + 1)) -lt "$n" ] && next="${PS_RUN_ARGS[$((i + 1))]}"
-      case "$w" in
-        -R|--repo) PO_REPO="$next" ;;
-        --repo=*) PO_REPO="${w#--repo=}" ;;
-        -H|--head) PO_HEAD="$next" ;;
-        --head=*) PO_HEAD="${w#--head=}" ;;
-        -B|--base) PO_BASE="$next" ;;
-        --base=*) PO_BASE="${w#--base=}" ;;
-      esac
-      i=$((i + 1))
+      if [ $((i + 1)) -lt "$n" ]; then po__word "${PS_RUN_ARGS[$i]}" "${PS_RUN_ARGS[$((i + 1))]}"
+      else po__word "${PS_RUN_ARGS[$i]}" ""; fi
+      i=$((i + PO__TAKE))
     done
   done <<SEGMENTS
-$(mt_command_segments "$1")
+$segs
 SEGMENTS
   PO_REPO="${PO_REPO//[\"\']/}"; PO_HEAD="${PO_HEAD//[\"\']/}"; PO_BASE="${PO_BASE//[\"\']/}"
   # gh takes the repository as owner/name, with or without the host in front, and the branch as

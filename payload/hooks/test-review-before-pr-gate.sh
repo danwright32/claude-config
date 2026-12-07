@@ -334,6 +334,12 @@ check "R1 as still running, with how long it has run" "is still running (" "$err
 check_eq "R1 and no second review was started" "1" "$(calls)"
 out_running="$(bash "$LIB" outcome --dir "$REPO" --sha "$HEAD_SHA")"
 check_eq "the outcome verb reads a review in flight as running" "running" "${out_running%%$'\t'*}"
+# A start it cannot read is a dash, never a count of seconds from now.
+pend="$(final_of "$HEAD_SHA").pending"
+cp "$pend" "$WORKDIR/pending.kept"
+grep -v '^started=' "$WORKDIR/pending.kept" > "$pend"
+check_eq "the outcome verb says a running review's unreadable start as a dash" "running	-	-" "$(bash "$LIB" outcome --dir "$REPO" --sha "$HEAD_SHA" | cut -f1-3)"
+cp "$WORKDIR/pending.kept" "$pend"
 rm -f "$WORKDIR/hold"; unset FAKE_CLAUDE_HOLD
 wait_final "$HEAD_SHA" || bad "the review never finished"
 
@@ -345,6 +351,14 @@ check "R2 it says where findings are read" "push the branch" "$err"
 check_not "R2 and it is not called still running" "STILL RUNNING" "$err"
 check_eq "the outcome verb reads a finished review's status" "finished	ok" "$(bash "$LIB" outcome --dir "$REPO" --sha "$HEAD_SHA" | cut -f1,2)"
 check_eq "and the outcome verb started nothing" "1" "$(calls)"
+# Either end of a finished review it cannot read is a dash, never a duration counted from zero.
+fin="$(final_of "$HEAD_SHA")"
+cp "$fin" "$WORKDIR/final.kept"
+grep -v '^started=' "$WORKDIR/final.kept" > "$fin"
+check_eq "the outcome verb says a finished review's unreadable start as a dash" "finished	ok	-	-" "$(bash "$LIB" outcome --dir "$REPO" --sha "$HEAD_SHA")"
+grep -v '^finished=' "$WORKDIR/final.kept" > "$fin"
+check_eq "and its unreadable end as a dash" "finished	ok	-	-" "$(bash "$LIB" outcome --dir "$REPO" --sha "$HEAD_SHA")"
+cp "$WORKDIR/final.kept" "$fin"
 
 # R6. Nothing put in front of the command, or in the hook's environment, passes a held opening:
 # not the push gate's override, and not the findings' own read key, which a push reads and an
@@ -866,6 +880,13 @@ fire "$REPO" "$CREATE"
 check_eq "unread: nor does a TaskStop answered as having stopped it" "2" "$rc"
 check "unread: still findings unread after that answer" "FINDINGS UNREAD: the review agent" "$err"
 check_not "unread: and nothing says it was stopped before it reported" "was stopped before it reported" "$out$err"
+# A queue line with no time on it is still a report queued: the time is only what the refusal says.
+running_review
+tx raw "$TX" toolu_R1 '{"type":"queue-operation","operation":"enqueue","sessionId":"s1","content":"<task-notification>\n<task-id>ag-toolu_R1</task-id>\n<tool-use-id>toolu_R1</tool-use-id>\n<output-file>/tmp/out</output-file>\n<status>completed</status>\n<summary>Agent done</summary>\n</task-notification>"}'
+tx stopped "$TX" toolu_R1
+fire "$REPO" "$CREATE"
+check_eq "unread: a report queued on a line with no time is still unread, past a TaskStop" "2" "$rc"
+check "unread: and named as findings unread" "FINDINGS UNREAD: the review agent \"Review of the sync fix\"" "$err"
 tx shown "$TX" toolu_R1
 fire "$REPO" "$CREATE"
 check_eq "unread: the report being shown ends it" "0" "$rc"
@@ -1480,6 +1501,19 @@ check "R5 saying which branch could not be read" "RECORD NOT READ: no checkout o
 fire "$REPO" "gh pr create --head feat/never-made --title T --body B"
 check_eq "R5 an opening for a branch this checkout does not hold is refused" "2" "$rc"
 check "R5 saying so" "RECORD NOT READ: the branch feat/never-made" "$err"
+# gh takes a short flag's value joined to it, after an = or not, and behind switches in one word;
+# each spelling names the branch, never leaving it to the folder's.
+for spelled in "-Hfeat/never-made" "-H=feat/never-made" "-dHfeat/never-made" "-dH feat/never-made"; do
+  fire "$REPO" "gh pr create $spelled --title T --body B"
+  check "R5 a branch named as $spelled is the branch judged" "RECORD NOT READ: the branch feat/never-made" "$err"
+done
+fire "$ELSEWHERE" "gh pr create -Racme/other --head feat/sync --title T --body B"
+check "R5 a repository named as -Racme/other is the repository judged" "RECORD NOT READ: no checkout of acme/other" "$err"
+# The word after a flag that takes a value is that flag's, whatever it looks like.
+fire "$REPO" "gh pr create --head feat/never-made --title T --body --head"
+check "R5 a --head that is the value of --body leaves the branch named before it" "RECORD NOT READ: the branch feat/never-made" "$err"
+fire "$REPO" "gh pr create --head feat/never-made --title -Hfeat/sync --body B"
+check "R5 a -H word that is the value of --title leaves the branch named before it" "RECORD NOT READ: the branch feat/never-made" "$err"
 
 fire "$REPO" "gh pr create --head feat/sync --fill && gh pr create --head parked --fill"
 check_eq "R5 two openings in one command are refused" "2" "$rc"
@@ -1722,6 +1756,18 @@ check_eq "F6 a subagent's opening is found in the agent's own record" "0" "$rc"
 PAYLOAD_AGENT=zz9 payload_of "$REPO" "$CREATE" | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "F6 a subagent whose own record does not hold the call is refused" "2" "$rc"
 check "F6 naming the agent's record" "RECORD NOT READ: the record of the agent zz9" "$(cat "$ERR")"
+# An agent's record that is there and cannot be opened is said so, never as one without the call.
+tx bash "${TX%.jsonl}/subagents/agent-shut4.jsonl" "$CALL" "$CREATE"
+chmod 000 "${TX%.jsonl}/subagents/agent-shut4.jsonl"
+if [ -r "${TX%.jsonl}/subagents/agent-shut4.jsonl" ]; then
+  echo "UNMEASURED: a file with no permissions is still readable here (run as root?), so an agent's record that cannot be opened was not tried"
+else
+  PAYLOAD_AGENT=shut4 payload_of "$REPO" "$CREATE" | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
+  check_eq "F6 a subagent whose own record cannot be opened is refused" "2" "$rc"
+  check "F6 saying the record could not be opened" "could not be opened" "$(cat "$ERR")"
+  check_not "F6 and not that it does not hold the call" "does not hold this call" "$(cat "$ERR")"
+fi
+chmod 600 "${TX%.jsonl}/subagents/agent-shut4.jsonl"
 rm -rf "${TX%.jsonl}"
 
 # ===========================================================================================
@@ -1979,6 +2025,76 @@ for g in d["hooks"].get("PreToolUse",[]):
         if h.get("command","").endswith("/review-after-pr-nudge.sh"):
             print("%s\t%s" % (g.get("matcher",""), h.get("onFailure","-")))' "$SETTINGS_FILE" 2>/dev/null)"
 check_eq "R24 the nudge is registered on Agent calls, without onFailure block, so it can never refuse one" $'Agent\t-' "$nudge_reg"
+
+# ===========================================================================================
+# 8. A library function is never run past unloaded. Each function of another library that the
+# gate, the nudge or lib/pr-opening.sh calls is checked as loaded, so a library of another version,
+# or the fallback standing in for a missing one, is said instead of failing as an unknown command
+# whose empty answer reads as nothing to hold.
+# ===========================================================================================
+lib_calls_unchecked(){ # <file> [the variable naming what the file needs]: each unchecked call, one a line
+  python3 - "$1" "${2:-}" <<'PY'
+import re, sys
+path, needs_var = sys.argv[1], sys.argv[2]
+code = []
+for line in open(path).read().replace("\\\n", " ").splitlines():
+    if not line.lstrip().startswith("#"):
+        code.append(line)
+text = "\n".join(code)
+name = r"(?<![A-Za-z0-9_${])((?:ps|mt|po|hook)_[a-z_]+)"
+defined = set(re.findall(r"([a-z_]+)\(\)", text))
+called = set(re.findall(name, text))
+if needs_var:
+    listed = re.search(r'^%s="([^"]*)"' % needs_var, text, re.M)
+    checked = set(listed.group(1).split()) if listed else set()
+else:
+    checked = set()
+    for line in code:
+        if "declare -F" in line:
+            checked.update(re.findall(name, line))
+for missing in sorted(called - defined - checked):
+    print(missing)
+PY
+}
+for f in review-before-pr-gate.sh review-after-pr-nudge.sh; do
+  check_eq "$f checks that every library function it calls has loaded" "" "$(lib_calls_unchecked "$DIR/$f")"
+  grep -q 'po_missing' "$DIR/$f" && ok || bad "$f does not ask lib/pr-opening.sh which function it reads through is missing (po_missing)"
+done
+check_eq "lib/pr-opening.sh names every function of another library it calls in PO_NEEDS" "" "$(lib_calls_unchecked "$DIR/lib/pr-opening.sh" PO_NEEDS)"
+# The scan itself, seen to fail: a call nothing checks is named.
+printf '%s\n' 'declare -F po_checkout_slug >/dev/null || exit 0' 'po_checkout_slug "$cwd" ""' 'hook_context_json PreToolUse "$said"' > "$WORKDIR/unchecked.sh"
+check_eq "the scan names a call that nothing checks" "hook_context_json" "$(lib_calls_unchecked "$WORKDIR/unchecked.sh")"
+
+# The nudge with lib/hook-notice.sh gone: the fallback says only the notice, so the nudge says it
+# did not run, and never drops its advice in silence.
+NOTICELESS="$WORKDIR/hooks-noticeless"; mkdir -p "$NOTICELESS"
+cp "$NUDGE" "$NOTICELESS/"; cp -R "$DIR/lib" "$NOTICELESS/lib"; rm -f "$NOTICELESS/lib/hook-notice.sh"
+NUDGE_WHOLE="$NUDGE"; NUDGE="$NOTICELESS/review-after-pr-nudge.sh"
+FAKE_GH_LIST="$OPEN_PR" nudge "$REPO" "$BRIEF"
+NUDGE="$NUDGE_WHOLE"
+check_eq "the nudge with lib/hook-notice.sh gone never refuses" "0" "$rc"
+check "and says it did not run" "review-after-pr-nudge did not run" "$out"
+check "naming the library" "hook-notice.sh" "$out"
+check_not "and no unknown command is run past" "command not found" "$err"
+
+# The gate with a push-scope.sh of another version, one without ps_runs_gh: the shared reading of
+# an opening runs through it, and without it every command reads as no opening.
+SHORT_LIB="$WORKDIR/hooks-short"; mkdir -p "$SHORT_LIB"
+cp "$GATE" "$SHORT_LIB/"; cp -R "$DIR/lib" "$SHORT_LIB/lib"
+printf '\nunset -f ps_runs_gh\n' >> "$SHORT_LIB/lib/pr-opening.sh"
+reset_state; new_tx
+GATE_WHOLE="$GATE"; GATE="$SHORT_LIB/review-before-pr-gate.sh"
+fire "$REPO" "$CREATE"
+GATE="$GATE_WHOLE"
+check_eq "the gate with ps_runs_gh unloaded refuses an opening rather than reading it as none" "2" "$rc"
+check "naming the function that did not load" "ps_runs_gh" "$err"
+check_eq "and starts no review it could not judge" "0" "$(calls)"
+
+# po_opening_words itself, read through the same libraries: it answers 2, with no opening, while
+# a function it reads through is missing.
+po_rc="$( { . "$DIR/lib/merge-target.sh" && . "$DIR/lib/pr-opening.sh"; } 2>/dev/null || exit 9
+  unset -f mt_command_segments; po_opening_words "gh pr create --fill" 2>/dev/null; printf '%s %s' "$?" "${PO_CREATES:-}")"
+check_eq "po_opening_words answers 2 and no opening while mt_command_segments is missing" "2 0" "$po_rc"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

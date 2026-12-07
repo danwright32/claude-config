@@ -2066,17 +2066,19 @@ pr_read_note() {
 }
 
 do_outcome() {
-  local now st dl
+  # Each time is read on its own, and a span with either end unreadable is a dash: never one
+  # counted from zero or from now, which would read as a real duration.
+  local now st dl span=-
   now="$(date +%s)"
   if [ -e "$final" ]; then
     st="$(meta_of "$final" started)"; dl="$(meta_of "$final" finished)"
-    case "$st$dl" in ''|*[!0-9]*) st=0; dl=0 ;; esac
-    printf 'finished\t%s\t%s\t-\n' "$(meta_of "$final" status | grep . || echo -)" "$((dl - st))"
+    case "$st" in ''|*[!0-9]*) ;; *) case "$dl" in ''|*[!0-9]*) ;; *) span=$((dl - st)) ;; esac ;; esac
+    printf 'finished\t%s\t%s\t-\n' "$(meta_of "$final" status | grep . || echo -)" "$span"
   elif [ -e "$pending" ]; then
     st="$(meta_of "$pending" started)"; dl="$(meta_of "$pending" deadline)"
-    case "$st" in ''|*[!0-9]*) st="$now" ;; esac
+    case "$st" in ''|*[!0-9]*) ;; *) span=$((now - st)) ;; esac
     case "$dl" in ''|*[!0-9]*) dl="$PRR_DEADLINE" ;; esac
-    printf 'running\t-\t%s\t%s\n' "$((now - st))" "$dl"
+    printf 'running\t-\t%s\t%s\n' "$span" "$dl"
   else
     printf 'none\t-\t-\t-\n'
   fi

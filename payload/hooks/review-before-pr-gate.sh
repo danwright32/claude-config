@@ -184,15 +184,23 @@ not_read() { led_cases="RECORD NOT READ"; refuse "Refusing to open the pull requ
 # Where it cannot tell what the command is, the refusal is of the command, which may open nothing
 # (gh pr view is refused here too), never of an opening.
 not_told() { led_cases="RECORD NOT READ"; refuse "Refusing this command, which names gh and then pr: RECORD NOT READ: $1 It may open a pull request, and one is not opened unjudged. $WHY"; }
-if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null || ! declare -F ps_is_gh_pr_create >/dev/null \
-  || ! declare -F mt_review_checkout >/dev/null || ! declare -F mt_command_segments >/dev/null; then
+# Every function of theirs it calls is checked, since a library of another version can load
+# without one, and an unknown command answers as if the command opened nothing.
+if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null \
+  || ! declare -F ps_is_gh_pr_create mt_review_checkout mt_command_segments ps_clean_payload ps_both_readings >/dev/null \
+  || ! declare -F ps_parse_payload ps_payload_text ps_unparsed_refuse ps_repo_dirs ps_reader_missing ps_reader_absent_why >/dev/null; then
   could_open || exit 0
-  not_told "lib/merge-target.sh or lib/push-scope.sh is missing beside review-before-pr-gate.sh, so it cannot tell whether this command opens a pull request. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
+  not_told "lib/merge-target.sh or lib/push-scope.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so it cannot tell whether this command opens a pull request. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
-if ! . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null || ! declare -F po_opening_words >/dev/null || ! declare -F po_gh_lowered >/dev/null \
-  || ! declare -F po_checkout_slug >/dev/null; then
+if ! . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null \
+  || ! declare -F po_opening_words po_gh_lowered po_checkout_slug po_missing >/dev/null; then
   could_open || exit 0
   not_told "lib/pr-opening.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so it cannot tell whether this command opens a pull request, or on which branch. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
+fi
+needs_gap="$(po_missing)"
+if [ -n "$needs_gap" ]; then
+  could_open || exit 0
+  not_told "lib/pr-opening.sh reads through $needs_gap, which lib/merge-target.sh and lib/push-scope.sh beside review-before-pr-gate.sh do not provide, so they are not the version it reads with, and it cannot tell whether this command opens a pull request. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
 # The shared reading tells an opening from any other gh pr command with lib/shell-words.py.
 # Without that file it takes every command naming gh and then pr for an opening, so gh pr view
@@ -258,7 +266,8 @@ ps_is_gh_pr_create "$command" || exit 0
 # command, so each is judged against its own branch's reviews. A gh pr create that only prints
 # (--help, -h, --dry-run) opens nothing and is not counted, so a command made of those alone
 # leaves here, before any review is asked or started.
-po_opening_words "$command"
+po_opening_words "$command" \
+  || not_read "lib/pr-opening.sh could not read the words of this gh pr create, so how many pull requests it opens, and on which branch, is not known. Reinstall the hooks with claude-sync pull, then run this gh pr create again."
 creates="$PO_CREATES"; repo_flag="$PO_REPO"; head_flag="$PO_HEAD"; base_flag="$PO_BASE"
 [ "$creates" -ge 1 ] || exit 0
 [ "$creates" -le 1 ] \

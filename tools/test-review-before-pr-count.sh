@@ -115,6 +115,21 @@ check "naming the count that was wrong" "FINDINGS UNREAD: planted 3, counted 0" 
 check_not "and no record was read" "records changed in the last" "$out"
 check_not "nor any count of one printed" "main session records read" "$out"
 
+# A reading of an opening's words that fails is a call the parser could not read, never an opening
+# carrying whatever the reading had set before it failed.
+FAILING="$WORK/hooks-failing"; mkdir -p "$FAILING"; cp -R "$HOOKS/lib" "$FAILING/lib"
+printf '\npo_opening_words() { PO_CREATES=1; PO_HEAD=STALEBRANCH; return 2; }\n' >> "$FAILING/lib/pr-opening.sh"
+out="$(python3 -I "$TOOL" --hooks "$FAILING" --planted-only 2>&1)"; rc=$?
+check_eq "a failing reading of the words makes the planted rows come out wrong" "3" "$rc"
+check "with each planted opening counted as a call the parser could not read" "Bash calls naming gh and pr that the guard's parser could not read: planted" "$out"
+check "and none as an opening" "Bash calls the guard reads as opening a pull request: planted" "$out"
+# And a reading whose libraries lack a function it reads through is refused at the start.
+SHORT="$WORK/hooks-short"; mkdir -p "$SHORT"; cp -R "$HOOKS/lib" "$SHORT/lib"
+printf '\nunset -f ps_runs_gh\n' >> "$SHORT/lib/pr-opening.sh"
+out="$(python3 -I "$TOOL" --hooks "$SHORT" --planted-only 2>&1)"; rc=$?
+check_eq "libraries missing a function the reading needs exit 2" "2" "$rc"
+check "saying the parser could not be loaded" "the guard's parser could not be loaded" "$out"
+
 echo "the count: what it reads, and what it prints"
 out="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$NO_LEDGER" 2>&1)"; rc=$?
 check_eq "a count over the records exits 0" "0" "$rc"
