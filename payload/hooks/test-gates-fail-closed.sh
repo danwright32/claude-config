@@ -520,13 +520,17 @@ unusable_override(){ # unusable_override <gate> -> the override the gate reads w
 # check that asks for one of those passes it, and the first call to one below the cut is a command
 # not found the gate carries on past. Each gate keeps the names it asks for in PS_NEEDS and hands
 # that list to declare -F on the line that loads the library.
-# unchecked_ps_calls <gate file> <library> -> each function the library defines that the gate's code
-# names outside PS_NEEDS and PS_NEEDS does not hold
+# A gate also calls the library through the other libraries it loads, which run in the gate's shell
+# with whatever the load left defined, so their calls count as the gate's.
+# unchecked_ps_calls <gate file> <library> [<another library the gate loads>...] -> each function
+# the library defines that the gate's code, or one of those libraries, names outside PS_NEEDS and
+# PS_NEEDS does not hold
 unchecked_ps_calls(){
-  local defined needs called f
-  defined="$(grep -o -E '^ps_[a-z][a-z0-9_]*\(\)' "$2" | sed 's/()$//' | sort -u)"
-  needs="$(grep -E '^PS_NEEDS=\(' "$1" | tr -cs 'a-z0-9_' '\n' | grep '^ps_' | sort -u)"
-  called="$(grep -v -E '^[[:space:]]*#' "$1" | grep -v -E '^PS_NEEDS=\(' | grep -o -E '(^|[^A-Za-z0-9_])ps_[a-z][a-z0-9_]*' | sed 's/^[^p]//' | sort -u)"
+  local defined needs called f gate="$1" lib="$2"
+  shift 2
+  defined="$(grep -o -E '^ps_[a-z][a-z0-9_]*\(\)' "$lib" | sed 's/()$//' | sort -u)"
+  needs="$(grep -E '^PS_NEEDS=\(' "$gate" | tr -cs 'a-z0-9_' '\n' | grep '^ps_' | sort -u)"
+  called="$(cat "$gate" "$@" | grep -v -E '^[[:space:]]*#' | grep -v -E '^PS_NEEDS=\(' | grep -o -E '(^|[^A-Za-z0-9_])ps_[a-z][a-z0-9_]*' | sed 's/^[^p]//' | sort -u)"
   for f in $called; do
     printf '%s\n' "$defined" | grep -q -x -F "$f" || continue
     printf '%s\n' "$needs" | grep -q -x -F "$f" || printf '%s\n' "$f"
@@ -535,9 +539,13 @@ unchecked_ps_calls(){
 for g in $(cat "$WORK/unusable-gates"); do
   if grep -q -E '^\{ \. "\$HOOK_DIR/lib/push-scope\.sh" 2>/dev/null && declare -F "\$\{PS_NEEDS\[@\]\}" >/dev/null; \} \|\| \{$' "$DIR/$g"; then ok
   else bad "#4117 $g does not load lib/push-scope.sh on a line that asks declare -F for every name in PS_NEEDS, so nothing holds that the library defined what the gate calls"; fi
-  unchecked="$(unchecked_ps_calls "$DIR/$g" "$DIR/lib/push-scope.sh" | tr '\n' ' ')"
+  also=()
+  for l in $(grep -E "$SRC_RE" "$DIR/$g" | grep -o -E 'lib/[a-z-]+\.sh' | sort -u); do
+    [ "$l" = lib/push-scope.sh ] || [ ! -f "$DIR/$l" ] || also+=("$DIR/$l")
+  done
+  unchecked="$(unchecked_ps_calls "$DIR/$g" "$DIR/lib/push-scope.sh" ${also[@]+"${also[@]}"} | tr '\n' ' ')"
   if [ -z "$unchecked" ]; then ok
-  else bad "#4117 $g calls a function of lib/push-scope.sh that its PS_NEEDS does not hold, so a library cut above that function passes the gate's check: $unchecked"; fi
+  else bad "#4117 $g calls a function of lib/push-scope.sh, itself or through a library it loads, that its PS_NEEDS does not hold, so a library cut above that function passes the gate's check: $unchecked"; fi
 done
 # The scan is seen to fire on a call the list lacks, and to stay quiet on a comment, on a function
 # another library defines and on a call the list holds.
@@ -545,6 +553,10 @@ printf '%s\n' 'ps_alpha() { :; }' 'ps_beta() { :; }' 'ps_gamma() { :; }' > "$WOR
 printf '%s\n' 'PS_NEEDS=(ps_alpha)' '# ps_gamma is named in a comment' 'x="$(ps_alpha)"' 'ps_beta "$x" || exit 0' 'ps_elsewhere "$x"' > "$WORK/probe-needs-gate"
 [ "$(unchecked_ps_calls "$WORK/probe-needs-gate" "$WORK/probe-needs-lib" | tr '\n' ' ')" = "ps_beta " ] && ok \
   || bad "#4117 the scan for a library function a gate calls and does not check should report ps_beta alone for the probe, reported: $(unchecked_ps_calls "$WORK/probe-needs-gate" "$WORK/probe-needs-lib" | tr '\n' ' ')"
+# And on a call made through another library the gate loads.
+printf '%s\n' 'helper() { ps_gamma "$1"; }' > "$WORK/probe-needs-also"
+[ "$(unchecked_ps_calls "$WORK/probe-needs-gate" "$WORK/probe-needs-lib" "$WORK/probe-needs-also" | tr '\n' ' ')" = "ps_beta ps_gamma " ] && ok \
+  || bad "#4117 the scan should also report ps_gamma, which the probe gate calls through another library it loads, reported: $(unchecked_ps_calls "$WORK/probe-needs-gate" "$WORK/probe-needs-lib" "$WORK/probe-needs-also" | tr '\n' ' ')"
 # The fixtures are read to be what the rows below say they are (L48), without loading any: the
 # emptied file holds no bytes, the cut one is the library as far as the line that opens its reader
 # and no further, so it ends inside a function that nothing closes, and the one cut between

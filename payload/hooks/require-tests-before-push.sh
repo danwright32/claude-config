@@ -147,10 +147,10 @@ refuse() {   # $1 = outcome  $2 = detail  $3 = judged
 # copy per hook. Deliberately NOT shared: what an empty range means. This gate
 # treats it as blindness and says so (see step 3); an advisory hook cannot.
 HOOK_DIR="$TG_DIR"
-# Every function of lib/push-scope.sh this gate calls. A library cut between two functions loads
-# with no error and defines only those above the cut, so the load asks for each one, and
-# test-gates-fail-closed.sh fails on a call this list lacks.
-PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_repo_dir ps_has_override)
+# Every function of lib/push-scope.sh this gate calls, itself or through a library it loads. A
+# library cut between two functions loads with no error and defines only those above the cut, so
+# the load asks for each one, and test-gates-fail-closed.sh fails on a call this list lacks.
+PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_repo_dir ps_has_override ps_commit_in_chain ps_pending_files ps_pending_base ps_merged_apart ps_base_ref)
 # shellcheck source=lib/push-scope.sh
 { . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PS_NEEDS[@]}" >/dev/null; } || {
   # A file that is not there is let through saying so, as with every library this gate loads. One
