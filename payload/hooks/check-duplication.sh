@@ -15,7 +15,8 @@
 # into it when the branch merges main in, #3054), the tree being pushed is measured, and the push is refused only for a duplicate group whose copy count GREW. Existing
 # duplication never fails a push (Slate's is #2561 and #2562), and there is no state file to go
 # stale. Source roots are found from the tree itself (src, app, lib, components, worker, scripts,
-# whichever exist); a repo with none prints ONE line saying so and exits 0, because a silent skip
+# whichever exist), at the top of the repository the push is for, whichever of its folders the
+# command runs in; a repo with none prints ONE line saying so and exits 0, because a silent skip
 # is indistinguishable from a pass (L98).
 #
 # THRESHOLDS, measured against Slate main fc7397d7 on 2026-09-18 (796 code files read across
@@ -138,6 +139,14 @@ command -v python3 >/dev/null 2>&1 || skip "python3 is not on the PATH, so nothi
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || skip "no git work tree could be found for this command, so nothing was compared."
 [ -n "$repo_dir" ] || skip "no git work tree could be found for this command, so nothing was compared."
 cd "$repo_dir" 2>/dev/null || skip "could not enter $repo_dir, so nothing was compared."
+# The source roots are folders at the top of the repository, and git lists and archives a tree
+# relative to the folder it runs in, so everything below is read from the top (claude-config#4050).
+# The folder the command runs in is kept for the one reading written relative to it: the paths
+# its git add names.
+run_dir="$PWD"
+top="$(git rev-parse --show-toplevel 2>/dev/null)"
+[ -n "$top" ] || skip "the repository root could not be found, so nothing was compared."
+cd "$top" 2>/dev/null || skip "could not enter $top, so nothing was compared."
 
 # Does this same command commit before it pushes? Then nothing is in history yet and the pushed
 # side has to be built from what that commit will carry (claude-config#350, #457).
@@ -152,7 +161,7 @@ if [ "$from_worktree" -eq 1 ]; then
   wt_roots="$(ls -1 2>/dev/null | python3 "$DETECTOR" roots 2>/dev/null)"
   head_roots="$(printf '%s\n%s\n' "$head_roots" "$wt_roots" | awk 'NF && !seen[$0]++')"
 fi
-[ -n "$head_roots" ] || skip "$(basename "$repo_dir") has none of the source roots this reads ($root_names)."
+[ -n "$head_roots" ] || skip "$(basename "$top") has none of the source roots this reads ($root_names)."
 
 # What the push is measured against, from the shared helpers (claude-config#339). Where the range
 # starts is the shared contract too (claude-config#441): a command that commits first has its own
@@ -207,13 +216,13 @@ if [ "$from_worktree" -eq 1 ]; then
   # reader says the commit takes beyond it (claude-config#457). This read the whole working tree of
   # the source roots, so a copy in a file the add never named, another session's untracked work
   # included, was blamed on this commit (claude-config#350).
-  top="$(git rev-parse --show-toplevel 2>/dev/null)"
-  [ -n "$top" ] || skip "the repository root could not be found, so nothing was compared."
   # shellcheck disable=SC2086
   if ! ( cd "$top" && git ls-files -z -- $head_roots | git checkout-index -z -f --stdin --prefix="$WORK/head/" ) 2>/dev/null; then
     skip "the index could not be read, so nothing was compared."
   fi
-  pending_list="$(ps_pending_files "$cmd")"
+  # Its first line is always a verdict, so an empty answer is a reading that did not happen.
+  pending_list="$(cd "$run_dir" 2>/dev/null && ps_pending_files "$cmd")"
+  [ -n "$pending_list" ] || skip "what the commit will carry could not be read from $run_dir, so nothing was compared."
   [ "${pending_list%%$'\n'*}" = "WIDENED" ] && pending_widened=1
   loop_input="$(printf '%s\n' "$pending_list" | tail -n +2)" || true
   while IFS= read -r f; do
@@ -237,7 +246,7 @@ fi
 
 # Every path each side holds, whole repository, for the generated section markers (#3187): a marker
 # is honoured only when the generator it names is there, and generators often sit outside the
-# source roots the trees above were cut to. --full-tree because this may run from a subfolder.
+# source roots the trees above were cut to.
 if ! git ls-tree -r --full-tree --name-only "$from" > "$WORK/base-files" 2>/dev/null; then
   skip "the file list at $(git rev-parse --short "$from" 2>/dev/null) could not be read, so nothing was compared."
 fi

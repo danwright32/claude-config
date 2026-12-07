@@ -370,6 +370,48 @@ want_eq "cd-then-push from a non-repo cwd is still judged" 2 "$HOOK_RC"
 run_hook "$WORKDIR" "git -C $W push"
 want_eq "git -C push from a non-repo cwd is still judged" 2 "$HOOK_RC"
 
+# 2a. The same push typed from a subfolder of the repository gets the verdict it gets from the top
+#     (claude-config#4050). The source roots are folders at the top of the repository, so a reading
+#     taken from the folder the command was typed in finds none of them and judges nothing.
+run_hook "$W" "git push"
+TOP_RC="$HOOK_RC"; TOP_ERR="$HOOK_ERR"
+run_hook "$W/src" "git push"
+want_eq "#4050 a push typed from a subfolder is refused as it is from the top" "$TOP_RC" "$HOOK_RC"
+want_eq "#4050 and says the same thing" "$TOP_ERR" "$HOOK_ERR"
+want_lacks "#4050 and is not reported as a repository with no source roots" "has none of the source roots" "$HOOK_OUT"
+run_hook "$WORKDIR" "cd $W/src && git push"
+want_eq "#4050 a cd into a subfolder then a push is refused the same way" "$TOP_ERR" "$HOOK_ERR"
+run_hook "$WORKDIR" "git -C $W/src push"
+want_eq "#4050 a git -C naming a subfolder is refused the same way" "$TOP_ERR" "$HOOK_ERR"
+#     A subfolder holding a folder named like a source root (src/lib) is not the top either: read
+#     from there, src/lib alone was compared and the pair beside it in src was never seen.
+W="$(mk_repo nested src/lib/clean.ts 'export const clean = 1;' src/a.tsx "$BOOKER_A" src/b.tsx "$BOOKER_B")"
+run_hook "$W/src" "git push"
+want_eq "#4050 a subfolder holding a folder named like a root is not read as the top" 2 "$HOOK_RC"
+want_has "#4050 and the copies are named from the top of the repository" "src/a.tsx:1" "$HOOK_ERR"
+#     The controls from a subfolder: a push adding no copy passes saying what it measured, and a
+#     repository with no source roots is named by its own folder, never by the subfolder.
+W="$(mk_repo subclean src/clean.ts 'export const clean = 1;' src/deep/c.ts 'export const c = 2;')"
+run_hook "$W/src/deep" "git push"
+want_eq "#4050 a push adding no copy passes from a subfolder" 0 "$HOOK_RC"
+want_has "#4050 and the pass says what it measured" "no new duplicate groups" "$HOOK_OUT"
+W="$(mk_repo subnoroots README.md 'just a readme' docs/a.md "$BOOKER_A")"
+run_hook "$W/docs" "git push"
+want_eq "#4050 a repository with no source roots is allowed from a subfolder" 0 "$HOOK_RC"
+want_has "#4050 and the skip names the repository, not the subfolder" "skipped, work has none of the source roots" "$HOOK_OUT"
+#     Commit and push typed from a subfolder: the add's paths are still read from the folder the
+#     command runs in, and the source roots from the top.
+W="$(mk_repo subpending src/clean.ts 'export const clean = 1;')"
+( cd "$W" && printf '%s\n' "$BOOKER_A" > src/a.tsx && printf '%s\n' "$BOOKER_B" > src/b.tsx \
+    && printf '%s\n' 'export const mine = 2;' > src/mine.ts )
+run_hook "$W/src" "git add a.tsx b.tsx && git commit -qm pair && git push"
+want_eq "#4050 commit and push from a subfolder reads what the commit will carry" 2 "$HOOK_RC"
+want_has "#4050 and names the copies from the top of the repository" "src/a.tsx:1" "$HOOK_ERR"
+want_lacks "#4050 and reads the add's paths from the folder it runs in, so nothing is widened" "could not be read" "$HOOK_ERR"
+run_hook "$W/src" "git add mine.ts && git commit -qm mine && git push"
+want_eq "#4050 untracked copies an add from a subfolder does not name are not this commit's" 0 "$HOOK_RC"
+want_has "#4050 and that pass is a measurement, not a skip" "no new duplicate groups" "$HOOK_OUT"
+
 # 3. Existing duplication never fails a push: the base already holds the pair, the push adds a
 #    file that copies nothing. Built by hand because mk_repo's base takes one file.
 W="$WORKDIR/repo-existing"
