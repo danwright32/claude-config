@@ -7366,6 +7366,15 @@ variable or a substitution whose value it cannot work out, a build or git comman
 disk or a package script, and an endpoint assembled from pieces on purpose. The threat it answers is
 a session that means well choosing the quickest way to post. It fails closed: a python that is
 missing or crashes, or a payload it cannot read that names a send route, is refused with the reason.
+So is a call the wrapper cannot place because one of its own patterns does not compile
+(claude-config#4048). The wrapper starts the rule only for a call that one of its own patterns in
+`slack-drafts-only-gate.sh` names, and bash answers 2 for a pattern it cannot compile, which the wrapper read as no match: an edit that left one invalid passed, in
+silence, every call only that pattern names. Now each match is read three ways, a match, a miss or
+a pattern that does not compile, and the last refuses the call, naming the pattern and the file to
+repair. With a pattern broken that is every call that reaches it, the ordinary ones included, on
+purpose: starting the rule for every call instead would hide the broken line behind a slower gate.
+`test-gates-fail-closed.sh` runs the wrapper with each pattern broken two ways, and holds that no
+match in the wrapper is read any other way.
 A file sourced through a path it cannot work out is refused too, unread, since claude-config#2538:
 the refusal names the script, the line and what it could not follow, so the path can be written
 plainly (a file run through such a path stays unread and allowed, behind the #2683 switch).
