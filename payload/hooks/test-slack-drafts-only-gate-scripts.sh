@@ -1133,8 +1133,11 @@ fi
 # toward the budget fails here before it fails the row above it. The budget is read from the gate's
 # own source, never written out here, so the margin follows the budget.
 budget_s="$(sed -n 's/^BUDGET_SECONDS = \([0-9][0-9]*\)$/\1/p' "$DIR/slack_drafts_only_gate.py")"
-check "the gate's budget is read from its source for the margin checks (#4328)" \
-  "$(case "$budget_s" in [1-9]*) echo ok ;; *) echo "slack_drafts_only_gate.py has no line 'BUDGET_SECONDS = <seconds>', it read '$budget_s'" ;; esac)"
+case "$budget_s" in
+  [1-9]*) budget_said=ok ;;
+  *) budget_said="slack_drafts_only_gate.py has no line 'BUDGET_SECONDS = <seconds>', it read '$budget_s'" ;;
+esac
+check "the gate's budget is read from its source for the margin checks (#4328)" "$budget_said"
 budget_seen=""
 # budget_used <the file run_bash's judgement wrote its time to> <what was judged>: the margin check
 # for one judgement, and its reading kept for the note at the end of this section.
@@ -1164,6 +1167,14 @@ check "a call the gate allows without judging writes that no judgement was made 
 mkdir -p "$T/budget-time-dir"
 SLACK_GATE_TIME_LOG="$T/budget-time-dir" run_bash "bash -c 'echo hi'"
 allowed "a SLACK_GATE_TIME_LOG the gate cannot open leaves an allowed call allowed, with nothing printed (#4328)"
+# A log that opens and then cannot be written: a pipe whose reader has gone by the time the reading
+# is written, after the verdict.
+mkfifo "$T/budget-time-pipe"
+(exec 3<"$T/budget-time-pipe") &
+budget_reader=$!
+SLACK_GATE_TIME_LOG="$T/budget-time-pipe" run_bash "bash -c 'echo hi'"
+kill "$budget_reader" 2>/dev/null; wait "$budget_reader" 2>/dev/null
+allowed "a SLACK_GATE_TIME_LOG that opens but cannot be written leaves an allowed call allowed (#4328)"
 SLACK_GATE_TIME_LOG="$T/budget-time-dir" run_bash "curl -X POST https://slack.com/api/chat.postMessage -d text=hi"
 refused "a SLACK_GATE_TIME_LOG the gate cannot open leaves a send refused (#4328)"
 for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/test-shell-code-lines.sh \

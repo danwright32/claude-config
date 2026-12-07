@@ -8492,13 +8492,23 @@ def time_log():
 
 
 def write_time(log):
+    """Runs after the verdict is printed, so a log that cannot be written must not fail the run: the
+    wrapper would refuse a call the gate allowed as one it could not judge. The reading is lost, and
+    the suite that set the log says so when it finds no reading there."""
     if JUDGE_CLOCK[0] is None:
-        log.write("no judgement was made: %.3f s of processor time\n" % time.process_time())
+        line = "no judgement was made: %.3f s of processor time\n" % time.process_time()
     else:
         clock, started = JUDGE_CLOCK[0]
         unit = "s of the budget clock" if clock is time.monotonic else "steps of the step clock"
-        log.write("judged in %.3f %s, %.3f s of processor time\n" % (clock() - started, unit, time.process_time()))
-    log.close()
+        line = "judged in %.3f %s, %.3f s of processor time\n" % (clock() - started, unit, time.process_time())
+    try:
+        log.write(line)
+        log.close()
+    except OSError:
+        try:
+            log.close()
+        except OSError:
+            pass
 
 
 def main():
