@@ -1062,3 +1062,59 @@ test('an issue that cannot be read or written is said, and the answer still reac
   await w.settle()
   expect(w.logs).toContain("Picker manners could not add this question to o/r#7's Open questions (HTTP 403), so /sleep will not see it there.")
 })
+
+// #4561: after a night of sleep mode every row that needs Dan is asked in one call of up to four
+// questions, which scope modes builds. That call is the one exception to one question per call,
+// and what tells it apart is scope modes' own word and nothing a session can set: scope modes
+// keeps the call it built in its own $.state, which only it can write. The stand in carries scope
+// modes' name and keeps whatever call it is handed, as scope modes keeps the one it built.
+const MORNING_BIGGER = { question: 'Tick any bigger version to build next.', header: 'Bigger', multiSelect: true, options: [{ label: 'Faster report', description: 'The page loads in 0.4 seconds.' }, { label: 'None: keep each as built', description: 'Nothing more is built.' }] }
+const MORNING_MERGE = { question: 'Tick the pull requests to merge for o/r#7.', header: 'Merge', multiSelect: true, options: [{ label: '3.1 Merge #41', description: 'Changes the push gate.' }, { label: 'None: hold each one', description: 'Each stays open and held.' }] }
+const MORNING = { questions: [MORNING_MERGE, MORNING_BIGGER], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', 'bigger-is-better-owed:b1'] } }
+const scopeMorning: { name: string; register: Register } = {
+  name: 'scope-modes',
+  register: on => {
+    on('command.run', { command: 'keep-morning' }, async ($, e) => {
+      await $.state.set({ plugin: 'scope-modes', key: 'morningPicker' } as never, JSON.parse(e.args) as never)
+      return { text: 'kept' }
+    })
+  },
+}
+const morningAsk = ($: T$, call: object = MORNING) => $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q1', ...call } as never) as Promise<Answered>
+const ONE_PER_CALL = 'Ask one question per call: Dan answers pickers one at a time.'
+
+test('the morning picker scope modes built reaches the dialog with all its questions, and the same call before scope modes kept it, or changed by a word, is refused like any call of several (#4561)', { plugins: [modKit, scopeMorning] }, async ($, on) => {
+  const w = world(on)
+  expect(refused(await morningAsk($ as never))).toBe(ONE_PER_CALL)
+  expect(w.reachedEngine).toEqual([])
+  await $.command.run({ command: 'keep-morning', args: JSON.stringify({ id: 'm1', ...MORNING }) } as never)
+  const r = await morningAsk($ as never)
+  expect(r.deny).toBeUndefined()
+  expect(r.result?.answers).toEqual({ engine: 'picker' })
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+  const reworded = { ...MORNING, questions: [{ ...MORNING_MERGE, question: 'Tick the pull requests to merge, all of them.' }, MORNING_BIGGER] }
+  expect(refused(await morningAsk($ as never, reworded))).toBe(ONE_PER_CALL)
+  expect(refused(await morningAsk($ as never, { ...MORNING, answers: { [MORNING_MERGE.question]: '3.1 Merge #41' } }))).toBe(ONE_PER_CALL)
+  expect(refused(await morningAsk($ as never, { ...MORNING, agentId: 'a1' }))).toBe(ONE_PER_CALL)
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+test('with scope modes not loaded, a call under the morning source is refused like any other call of several questions (#4561)', KIT, async ($, on) => {
+  const w = world(on)
+  expect(refused(await morningAsk($ as never))).toBe(ONE_PER_CALL)
+  expect(w.reachedEngine).toEqual([])
+})
+
+test('nothing of the morning picker is written onto an issue it names: the guards that worded its questions record them (#4561)', { plugins: [kitWithRepo, scopeMorning] }, async ($, on) => {
+  const w = issueWorld(on, '3.1 Merge #41', { 7: SECTION })
+  await $.command.run({ command: 'keep-morning', args: JSON.stringify(MORNING) } as never)
+  const r = await morningAsk($ as never)
+  await w.settle()
+  expect(r.deny).toBeUndefined()
+  expect(w.edits).toEqual([])
+  expect(w.bodies[7]).toBe(SECTION)
+  // The same words asked as a session's own question of one are written there as before.
+  await askAbout($ as never, MORNING_MERGE.question)
+  await w.settle()
+  expect(w.edits.length).toBe(1)
+})

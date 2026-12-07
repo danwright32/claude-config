@@ -16,6 +16,13 @@ describe('refusal', () => {
     expect(refusal([], ok)).toBe('Ask one question per call: Dan answers pickers one at a time.')
     expect(refusal([RETENTION], ok)).toBeUndefined()
   })
+  test('the morning picker scope modes built is the one call that may hold up to four questions, and any other call of more than one is refused as before (#4561)', () => {
+    const morning = { ...ok, morning: true }
+    for (const n of [1, 2, 3, 4]) expect(refusal(Array.from({ length: n }, () => RETENTION), morning)).toBeUndefined()
+    expect(refusal(Array.from({ length: 5 }, () => RETENTION), morning)).toBe('Ask one question per call: Dan answers pickers one at a time.')
+    expect(refusal([], morning)).toBe('Ask one question per call: Dan answers pickers one at a time.')
+    expect(refusal([RETENTION, RETENTION], { ...ok, morning: false })).toBe('Ask one question per call: Dan answers pickers one at a time.')
+  })
   test('a next issue offer while Dan has turned them off is refused, naming how they come back', () => {
     expect(refusal([RETENTION], { quiet: true, source: 'next-issue' })).toBe(
       'Dan turned off next issue pickers for this session (/pickers on brings them back). Give the suggestions as a plain list instead.',
