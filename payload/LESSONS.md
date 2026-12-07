@@ -4780,6 +4780,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
 ## State and identity
 
+- **L893. When deriving an ASCII identifier (an email, alias, username or slug) from a person's
+  name, fold accents in every part of the name before stripping, because a strip-only rule
+  silently drops letters and a part left unnormalized keeps characters the identifier cannot
+  hold.** (new-agent-onboarding#987, 2026-12-07)
+  NO CHECK: each project derives identifiers in its own code, so only a test written there can hold it
+  SHORT: Deriving an ASCII email, alias or slug from a name: fold accents in every part before stripping, or letters vanish or survive as non-ASCII.
+
 - **L877. A status field named for one step must be computed from that step's own outcome, never
   from a later step's output, or it silently reports the later step while every reader trusts the
   name.**
