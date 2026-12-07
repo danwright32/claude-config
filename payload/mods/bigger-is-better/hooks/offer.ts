@@ -570,7 +570,8 @@ const chose = (s: Stored): string => {
   if (label === undefined) throw new Error(`offer ${s.id} holds no answer`)
   return label
 }
-const answered = (s: Stored): string => `Offer ${s.id} was already answered: Dan chose ${chose(s)}.`
+/** What a refusal says of an offer Dan already answered: "Offer <id> was already answered: Dan chose <label>." */
+export const answeredSaid = (s: Stored): string => `Offer ${s.id} was already answered: Dan chose ${chose(s)}.`
 // What his refusal that there is no bigger version leaves: no pick, so nothing to build on, and a
 // bigger version still to be offered. Every sentence about a declined offer ends in this one, so
 // none of them reads as leave to build.
@@ -608,9 +609,6 @@ const builds = (s: Stored): string => {
   return `${said}: ${versionBuilt(s)} Recorded on offer ${s.id}.`
 }
 
-/** What a refusal says of an offer Dan already answered: "Offer <id> was already answered: Dan chose <label>." */
-export const answeredSaid = (s: Stored): string => answered(s)
-
 /**
  * The page that explains a stored offer, drawn by pageOf and by nothing else, so the page written
  * and the page a publish is held to are one. Undefined for an offer with no plan to explain: one of
@@ -645,7 +643,7 @@ const stillAsked = async ($: EngineInterface, ready: Ready, shown: unknown): Pro
 async function stillWaits($: EngineInterface, id: string, read: AnyOffer, when: string): Promise<Stored> {
   const now = await storedOffer($, id)
   if (now === undefined) throw new Error('the offer is no longer in the store')
-  if (now.state !== 'pending') throw new Error(`the offer was answered ${when} (${answered(now)})`)
+  if (now.state !== 'pending') throw new Error(`the offer was answered ${when} (${answeredSaid(now)})`)
   if (JSON.stringify(now.offer) !== JSON.stringify(read)) throw new Error(`the stored offer changed ${when}`)
   return now
 }
@@ -726,7 +724,7 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
   const offer = readOffer(input)
   const storing = await step($, 'store the offer', 'nothing was stored', async (): Promise<{ deny: string } | undefined> => {
     const before = await storedOffer($, id)
-    if (before !== undefined && before.state !== 'pending') return { deny: `${answered(before)} Nothing was changed${before.state === 'declined' ? `: ${declinedMeans(id)}` : '. A new job gets a new offer.'}` }
+    if (before !== undefined && before.state !== 'pending') return { deny: `${answeredSaid(before)} Nothing was changed${before.state === 'declined' ? `: ${declinedMeans(id)}` : '. A new job gets a new offer.'}` }
     const kept: Stored = { v: STORED_FORMAT, id, state: 'pending', at: iso(await $.clock.now()), session: await $.session.id(), headless: await headlessOf($), agent, offer }
     await $.store.set(keyOf(id), kept)
     const back = await storedOffer($, id)
@@ -767,7 +765,7 @@ const readied = async ($: EngineInterface, e: Record<string, unknown>, id: strin
   const stored = await storedOffer($, id)
   if (stored === undefined) return { why: 'unknown-offer', deny: `No offer is stored under ${id}. Make the offer with ${OFFER_TOOL} first; its answer hands you the call to ask with.` }
   if (stored.state !== 'pending')
-    return { why: 'already-answered', deny: `${answered(stored)} It is not asked again: ${stored.state === 'declined' ? declinedMeans(id) : 'build what he chose, and make a new offer for a new job.'}` }
+    return { why: 'already-answered', deny: `${answeredSaid(stored)} It is not asked again: ${stored.state === 'declined' ? declinedMeans(id) : 'build what he chose, and make a new offer for a new job.'}` }
   const own = pickerOf(stored.offer)
   const call = JSON.stringify(askInput(id, own))
   const args = toolArgs(e) as AskInput & Record<string, unknown>

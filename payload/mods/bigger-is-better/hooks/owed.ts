@@ -467,9 +467,10 @@ const AS_ASKED = 'asked'
  * The on return question of a release's record, by whether anything was built under it. Built, it
  * asks about the bigger version that was kept, or whether to look for one. Nothing built, it says
  * so and offers what was offered as a choice still to make: while the offer waits and removes
- * nothing, an answer that names a version is recorded on it as his pick. Where that could not be read it says
- * the guard could not tell, and never that it was built. The job is named by its offer's subject;
- * one with no subject is "the job on" its branch, and the day's fact ends with what was asked for.
+ * nothing, an answer that names a version is recorded on it as his pick. Where whether anything
+ * was built could not be read, it says the guard could not tell, and never that it was built. The
+ * job is named by its offer's subject; one with no subject is "the job on" its branch, and the
+ * day's fact ends with what was asked for.
  */
 export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }): Parts => {
   const subject = at.offer?.subject !== undefined && words(at.offer.subject) ? bare(at.offer.subject) : undefined
