@@ -96,10 +96,16 @@ out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
 # its own code, 2, naming the file.
 D="$(mk unreadable "$ASK")"
 chmod 000 "$D/mods/asker/hooks/register.ts"
-out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
-chmod 644 "$D/mods/asker/hooks/register.ts"
-[ "$rc" -eq 2 ] && grep -q 'mods/asker/hooks/register.ts' <<< "$out" && grep -q 'could not be read' <<< "$out" && ok \
-  || bad "a hooks file that cannot be read exits 2, naming it and saying it could not be read (rc $rc)" "$out"
+if [ -r "$D/mods/asker/hooks/register.ts" ]; then
+  # Root reads a file whatever its mode, so the unreadable case cannot be set up here.
+  chmod 644 "$D/mods/asker/hooks/register.ts"
+  echo "UNMEASURED: this user can read a mode 000 file, so an unreadable hooks file cannot be made"
+else
+  out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
+  chmod 644 "$D/mods/asker/hooks/register.ts"
+  [ "$rc" -eq 2 ] && grep -q 'mods/asker/hooks/register.ts' <<< "$out" && grep -q 'could not be read' <<< "$out" && ok \
+    || bad "a hooks file that cannot be read exits 2, naming it and saying it could not be read (rc $rc)" "$out"
+fi
 
 # 7. A payload with no mods folder is a refusal, never a pass over nothing read.
 out="$(python3 "$TOOL" "$TMP/nothing-here" 2>&1)"; rc=$?

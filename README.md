@@ -14915,7 +14915,9 @@ added to a held card stays held with it, and the answer says which hold it is by
 one, `away` for a card this session pinned while Dan was away or asleep, each with a reason in
 words of its own. The card records the second as a mark set by the steps tool's call alone and
 never kept in the store, so the next session starts with the steps unchecked. The kept steps are
-one store entry for the folder, which every session started there writes, so a change writes it
+one store entry per session (`held:<session id>`), written by that session alone, and taken over by
+the next session in the project only once the session that wrote it has closed (#4593); a session
+whose id cannot be read keeps its steps under the project's key instead. A change writes the entry
 only when it alters what is kept (#3817): a step for this session alone added or taken back
 writes nothing, and a pin through the steps tool always writes. Such a step taken back from a
 held card leaves it outright. When
