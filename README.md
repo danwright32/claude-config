@@ -1706,6 +1706,16 @@ this Mac's full suite slot, and keeps its results beside its own output rather t
 `tests/test-receive-touched-suites.sh` holds the receive's side and `hooks/test-touched-suites.sh`
 the rule itself.
 
+A receive is as long as its busiest lane, and a lane holding one of the two slowest suites could not
+finish in 300 seconds (claude-config#4519). Measured on the personal MacBook on 2026-12-06:
+`test-hook-coverage.sh` took 548 to 762 seconds before and 5 to 11 after, since it now reads the
+suites once and `lib/hook-output.py` works out which hook names which once; the merge helper suite
+took 166 to 173 seconds with the load average under 25 (265 to 269 above 40), and its two halves,
+`test-merge-when-ready.sh` (sections 1 to 9b) and `test-merge-when-ready-ci.sh` (9c to 10), 89 and
+94 seconds each alone. A replayed receive that picks the hook coverage suite took 219 seconds instead
+of 695. One that picks all seven merge suites still took 623, held up by `test-pr-review.sh` and
+`test-merge-script-route.sh`, so #4519 stays open for them.
+
 The nightly run is `recheck` with its own limit, `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds,
 three hours), recorded in `.hook-tests` as any run is. Its own outcome is
 `~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere. A failed run, or one that
@@ -2616,7 +2626,7 @@ shortens the record itself, which is only ever added to: a picker costs it one `
 shapes on 2026-11-26, a record of 10,000 judged pickers is 6.3 MB and reads in 0.04 to 0.25
 seconds, and one of 100,000 is 63 MB and reads in 1.3 to 3.8.
 
-`hooks/test-announce-answer-note.sh` holds the hook, and `hooks/test-merge-when-ready.sh`
+`hooks/test-announce-answer-note.sh` holds the hook, and `hooks/test-merge-when-ready-ci.sh`
 merges an announcement through the helper, with the real gate and the real hook, on an approval
 that was only ever in the session.
 
@@ -4264,12 +4274,13 @@ nothing new and behaves as it did. Two things sleep mode holds a typed admin mer
 of the helper's: that it is a squash, and that the base branch requires at least one check. The
 merge method is judged against the ruleset, and the checks by `block-red-merge.sh`, as above.
 The bypass merge and sleep mode checks are `hooks/test-merge-when-ready-bypass.sh`. Since
-claude-config#3572 the helper's checks are six suites, not one: on 2026-11-24 the single
+claude-config#3572 the helper's checks are several suites, not one: on 2026-11-24 the single
 `hooks/test-merge-when-ready.sh` ran past the runner's 1,200 second wall limit on GitHub's runners,
 so its sections were cut into `test-merge-when-ready.sh` (the documentation checks and sections 1
-to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 to 30), `-untested` (31 to 33) and
-`-bypass`, each dealt to a part by its own measured cost. All six run the helper in one shared
-world, `hooks/lib/merge-when-ready-harness.sh`.
+to 9b), `-ci` (9c to 10), `-heads` (11 to 21), `-turn` (22 to 26b), `-line` (27 to 30),
+`-untested` (31 to 33) and `-bypass`, each dealt to a part by its own measured cost. Sections 9c to
+10 left the first suite for `-ci` on 2026-12-06 (claude-config#4519), when it was still the longest
+a receive could pick. All seven run the helper in one shared world, `hooks/lib/merge-when-ready-harness.sh`.
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a
