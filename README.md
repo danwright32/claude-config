@@ -1029,6 +1029,33 @@ pipeline and changes folder is followed one way, where bash and zsh differ. Goin
 anything follows the link's name: in `ln -s payload/hooks ../l5 2>/dev/null` the redirect is taken
 for the name.
 
+A git command is judged in the work tree it names, however it names it (#3947). The gate read the
+folder from `-C` alone, so `git --git-dir=<checkout>/.git --work-tree=<checkout> checkout --
+payload`, typed outside every checkout, was judged where the session was and went through with no
+words. It now reads `--work-tree` and `--git-dir`, glued to their folder with `=` or with the
+folder as the next word, and `GIT_WORK_TREE` and `GIT_DIR` written before `git` on the command,
+after `env` included, each from the folder `-C` leaves git in; an option is taken over a setting
+written before it, as git takes it. Git reads a path from the folder the command runs in when that
+folder is inside the work tree, and from the top of the work tree otherwise, so a path is judged in
+the work tree only in the second case, and beside the reading that was there: nothing refused
+before is let through. A git folder named with no work tree writes in the folder the command runs
+in, unless that git folder's own `core.worktree` names another, which only git reads in full, so
+the gate asks git (`rev-parse --show-toplevel`, which reads no index). A folder the gate cannot
+read is refused in words of its own that name what named it and what to do instead: one written as
+a value only the shell knows, and a git folder git cannot answer for (one that is not there, or a
+bare one). Like every reading this gate cannot tell, that is refused only when the command names a
+`payload/` path or runs inside one. A command that only reads (`status`, `log`, `diff`, `show`),
+and a `checkout` that names a branch and no path, is allowed whatever folder it names, as before.
+Not read by this change: a work tree named with `-c core.worktree=`, and `GIT_DIR` or
+`GIT_WORK_TREE` exported earlier in the command or already set in the session; and with
+`lib/shell-words.py` missing the options before the subcommand are not read at all, `-C` included,
+as before. The folders are read in the write gate alone, never in the shared reader, so the other
+gates that read a git command still take `-C` only. Which words are settings the command gives git
+is asked of the shared reader all the same (`command_settings`), the reading that finds the program
+for every gate: looking for a word named git itself, the gate took a setting whose folder is called
+git (`GIT_WORK_TREE=/home/me/git`) for the program. With the reader missing, or that reading
+failing, every word before the subcommand is read for the settings among them.
+
 What counts toward the limit of 8 script files is a file the gate goes on to open, once for each
 directory it is run in (#3775). The gate opens a python, perl, ruby, node, php, deno or bun script,
 a file run by its path whose first line names no shell, and a shell script too large for
