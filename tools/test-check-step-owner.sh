@@ -42,8 +42,9 @@ out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && grep -q 'mods/asker/hooks/register.ts:1' <<< "$out" && grep -q 'stepowner' <<< "$out" && ok \
   || bad "a mod asking for a card with no helper is refused, naming the file, the line and the helper (rc $rc)" "$out"
 
-# 3. The same mod importing the helper passes.
+# 3. The same mod importing the helper and calling it passes.
 D="$(mk withhelper "import { holderOf } from './mod-kit/stepowner.ts'
+const held = holderOf([], step)
 $ASK" yes)"
 out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && ok || bad "a mod asking for a card that imports the helper passes (rc $rc)" "$out"
@@ -65,6 +66,31 @@ D="$(mk shell "const x = 1")"
 printf '#!/bin/bash\n# a comment naming the steps tool asks nothing\necho "Pin it with the steps tool."\n' > "$D/hooks/asker.sh"
 out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && grep -q 'hooks/asker.sh:3' <<< "$out" && ok || bad "a shell hook asking for a card is refused at its line, and its comment is not (rc $rc)" "$out"
+
+# 8. A type alone imported reads nothing, and with no helper file there is nothing to read.
+D="$(mk typeonly "import type { Holder } from './mod-kit/stepowner.ts'
+$ASK")"
+out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && ok || bad "a type alone imported from the helper, with no helper file, does not count (rc $rc)" "$out"
+
+# 9. The helper imported but never called reads nothing either.
+D="$(mk uncalled "import { holderOf } from './mod-kit/stepowner.ts'
+$ASK" yes)"
+out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && ok || bad "the helper imported and never called does not count (rc $rc)" "$out"
+
+# 10. Called, but with no copy of the helper beside it, the import cannot load, so it does not count.
+D="$(mk nofile "import { holderOf } from './mod-kit/stepowner.ts'
+const held = holderOf([], step)
+$ASK")"
+out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && ok || bad "a call of the helper with no helper file does not count (rc $rc)" "$out"
+
+# 11. A mod naming the tool through a constant asks too: the constant's own line names it in full.
+D="$(mk byconst "const STEPS = 'mcp__manual-steps__steps'
+const ask = \`Put it on the card with the \${STEPS} tool.\`")"
+out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && grep -q 'register.ts:1' <<< "$out" && ok || bad "a mod naming the tool through a constant is judged asking (rc $rc)" "$out"
 
 # 7. A payload with no mods folder is a refusal, never a pass over nothing read.
 out="$(python3 "$TOOL" "$TMP/nothing-here" 2>&1)"; rc=$?

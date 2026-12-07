@@ -2731,7 +2731,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   (`held:<session id>`, naming the project), and a session's steps come to the next session in the
   project only once the session registry reads it as closed, so a step is only ever shown by, or
   asked of, the one open session whose card holds it (README.md, the paragraph on the manual steps
-  card's Done and carry over). The root is the main checkout's for a worktree, so steps handed over
+  card's Done and carry over). A /clear keeps the card in the same process under a new id, so the
+  record follows the id there before the registry's closing of the old id can hand it to another
+  session. The root is the main checkout's for a worktree, so steps handed over
   in a worktree session come back in the main checkout and in any other worktree of it (#708); a
   card a worktree session kept under the worktree's own folder before that is found there and moved,
   its unfinished steps folded under its heading into any card already under the root, so both are

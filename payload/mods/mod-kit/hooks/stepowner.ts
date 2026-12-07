@@ -57,28 +57,43 @@ const HANDED = new RegExp(
   ].join('|'),
   'gi',
 )
-// A hand over said in the negative ("it is not on another session's card") hands nothing.
+// A hand over said in the negative hands nothing: before the session is named ("it is not on
+// another session's card"), or after it in the same clause ("the other session's card does not
+// hold it").
 const NEGATED = /\b(?:no|not|never|nor|isn't|aren't|wasn't|without)\s+(?:\w+\s+){0,2}$/i
+const DENIED = /^[^.;!?\n]{0,40}?\b(?:does not|doesn't|did not|didn't|do not|don't|has not|hasn't|is not|isn't|holds no|has no|lacks)\b/i
 
 /** Whether `text` hands a step to another session: names that session's card, or that session as its owner. */
 export const handedElsewhere = (text: string): boolean => {
   const plain = words(text)
-  for (const m of plain.matchAll(HANDED)) if (!NEGATED.test(plain.slice(Math.max(0, (m.index ?? 0) - 24), m.index ?? 0))) return true
+  for (const m of plain.matchAll(HANDED)) {
+    const at = m.index ?? 0
+    if (NEGATED.test(plain.slice(Math.max(0, at - 24), at))) continue
+    if (DENIED.test(plain.slice(at + m[0].length))) continue
+    return true
+  }
   return false
 }
 
-// A title this short names nothing in particular ("Sign in"), so prose holding it is not read as
-// naming another session's step.
-const TITLE_FLOOR = 12
+// Every link written in `text`, whole: a link that only begins another (a settings page and one of
+// its sections) is not written there. Closing punctuation is the sentence's, not the link's.
+const linksIn = (plain: string): string[] => (plain.match(/https?:\/\/[^\s<>()"'`]+/g) ?? []).map(u => link(u.replace(/[.,;:!?]+$/, '')))
 
-/** The first step of `holders` that `text` names by its link or its whole title, with its session. */
+/**
+ * The first step of `holders` that `text` names, with its session, by the rule sameStep keeps: its
+ * whole title together with its place (its whole link, else its location), or its whole link
+ * together with its value to paste. A title, or a link, alone is not that step.
+ */
 export const namedElsewhere = (holders: readonly Holder[], text: string): { holder: Holder; step: OwnedStep } | undefined => {
   const plain = words(text)
+  const links = linksIn(plain)
   for (const holder of holders)
     for (const step of holder.steps) {
-      if (step.url && plain.includes(link(step.url))) return { holder, step }
-      const title = words(step.title)
-      if (title.length >= TITLE_FLOOR && plain.includes(title)) return { holder, step }
+      const atLink = !!step.url && links.includes(link(step.url))
+      const place = step.url ? atLink : !!step.location && plain.includes(words(step.location))
+      if (place && plain.includes(words(step.title))) return { holder, step }
+      const value = typeof step.value === 'string' ? words(step.value) : ''
+      if (atLink && value && plain.includes(value)) return { holder, step }
     }
   return undefined
 }

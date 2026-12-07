@@ -8,7 +8,7 @@ import { PAGE_MARK } from '../hooks/page.ts'
 import { ASKED_PANE, FOLLOW_MS, UNASKED_PANE } from '../hooks/place.ts'
 import { PROSE_MARK, REFUSED_MARK } from '../hooks/turn.ts'
 import { STEPS_DESCRIPTION, VERDICT_DESCRIPTION, VERDICT_INPUT } from '../hooks/register.tsx'
-import type { StepsCard } from '../types/index.d.ts'
+import type { StepsCard, StepsHeldRecord } from '../types/index.d.ts'
 
 // mod-kit, standing in: a mod cannot import another mod's files, and the kit loads this stand in as
 // a module of its own, so it keeps the rows and the pane in its own $.state and draws them in the
@@ -221,6 +221,8 @@ const world =(on: On, init: Partial<World> = {}, store: Record<string, unknown> 
   on('store.set', ($, e) => {
     if (w.storeFails) throw new Error('the store is over 4 MiB')
     mem[e.key] = JSON.parse(JSON.stringify(e.value))
+    // #4593: RACE is another session's record written in the same moment as this session's own.
+    if (env.RACE && e.key === 'held:s1') Object.assign(mem, JSON.parse(env.RACE) as Record<string, unknown>)
     return { value: undefined } as never
   })
   on('store.delete', ($, e) => {
@@ -228,9 +230,18 @@ const world =(on: On, init: Partial<World> = {}, store: Record<string, unknown> 
     return { value: undefined } as never
   })
   on('store.keys', () => ({ value: Object.keys(mem) }) as never)
+  // SESSION_ID is the id after a /clear, read at each call as Claude Code answers it.
   on('session.id', () => {
     if (w.sessionFails) throw new Error('the session has no id yet')
-    return { value: 's1' } as never
+    return { value: env.SESSION_ID ?? 's1' } as never
+  })
+  on('session.end', ($, e) => ({ sessionId: (e as { sessionId?: string }).sessionId }) as never)
+  // A /clear or a /resume as Claude Code runs one finishes under the new id, NEXT_ID; the test ends
+  // the old session first (clearSession), as Claude Code ends it inside the command.
+  on('command.run', async ($, e) => {
+    const c = (e as { command?: string }).command
+    if (c === 'clear' || c === 'resume') env.SESSION_ID = env.NEXT_ID ?? 's1b'
+    return { text: '' } as never
   })
   on('session.root', () => ({ value: w.root }) as never)
   on('session.cwd', () => ({ value: w.root }) as never)
@@ -2915,7 +2926,9 @@ test('when the steps card cannot be read, the ask for a refused call is kept bes
 // ---- #4593: a step belongs to the live session whose card holds it ----
 
 // The session registry, standing in: this session, s1, and every session OPEN names are open; any
-// other is closed. REGISTRY=broken makes the list fail, as an unreadable registry does.
+// other is closed. REGISTRY=broken makes the list fail, as an unreadable registry does, and
+// REGISTRY=empty answers as the registry does when it cannot list its folder: nobody open, and why.
+// This session is whichever id SESSION_ID names, as after a /clear.
 const registry: { name: string; register: Register } = {
   name: 'session-registry',
   register: on => {
@@ -2924,9 +2937,12 @@ const registry: { name: string; register: Register } = {
       const rec = (sessionId: string) => ({ v: 1 as const, sessionId, cwd: '/repo', repoRoot: '/repo', startedAt: 0, lastSeen: 0, closedAt: null, transcriptPath: null, edits: [] as string[], extra: {} as Record<string, unknown> })
       const sessions = {
         list: async () => {
-          if ((await built.env.get('REGISTRY')) === 'broken') throw new Error('the sessions folder could not be read')
+          const how = await built.env.get('REGISTRY')
+          const self = (await built.env.get('SESSION_ID')) ?? 's1'
+          if (how === 'broken') throw new Error('the sessions folder could not be read')
+          if (how === 'empty') return { open: [], closed: [], unreadable: ['the sessions folder'], selfId: self }
           const open = ((await built.env.get('OPEN')) ?? '').split(',').filter(Boolean)
-          return { open: ['s1', ...open].map(rec), closed: [], unreadable: [] as string[], selfId: 's1' }
+          return { open: [self, ...open].map(rec), closed: [], unreadable: [] as string[], selfId: self }
         },
         noteEdit: async () => {
           throw new Error("the registry's noteEdit is not stood in by these tests")
@@ -2971,7 +2987,7 @@ test('a reply naming another session\'s card for a step draws no card request (#
 test('a reply leaving in prose a step another live session\'s card holds draws no card request (#4593)', withOwners, async ($, on) => {
   const { w } = world(on, {}, heldBy('s2', [EDIT]), { OPEN: 's2' })
   await start($)
-  const said = 'One thing is still yours to approve: Approve the Vercel env edit.'
+  const said = `One thing is still yours to approve: Approve the Vercel env edit at ${EDIT.url}.`
   expect((await turnStop($, said)).block).toBeUndefined()
   void w
 })
@@ -2979,7 +2995,7 @@ test('a reply leaving in prose a step another live session\'s card holds draws n
 test('the same reply draws the ask once the session holding the step has closed (#4593)', withOwners, async ($, on) => {
   world(on, {}, heldBy('s2', [EDIT], '/elsewhere'), {})
   await start($)
-  expect((await turnStop($, 'One thing is still yours to approve: Approve the Vercel env edit.')).block).toMatch(/steps tool/)
+  expect((await turnStop($, `One thing is still yours to approve: Approve the Vercel env edit at ${EDIT.url}.`)).block).toMatch(/steps tool/)
 })
 
 test('a step of this session\'s own left in prose still draws a card request beside another session\'s card (the control) (#4593)', withOwners, async ($, on) => {
@@ -3080,4 +3096,109 @@ test('a carried step another open session has since pinned leaves this session\'
   // Once it holds nothing else, the carried card goes and nothing is asked.
   Object.assign(w.mem, heldBy('s2', [EDIT, { title: 'Purge the cache', url: 'https://b.example' }]))
   expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+})
+
+// ---- #4593 review: a /clear, a carried card, an unlistable registry, and two pins at once ----
+
+const endSession = ($: Engine, reason: string, sessionId = 's1') => ($ as unknown as { session: { end: (e: object) => Promise<unknown> } }).session.end({ reason, sessionId })
+// A /clear as Claude Code runs it: the old session ends inside the command, which finishes under the new id.
+const clearSession = async ($: Engine) => {
+  await endSession($, 'clear')
+  await ($ as unknown as { command: { run: (e: object) => Promise<unknown> } }).command.run({ command: 'clear', args: '' })
+}
+const ownRecord = (mem: Record<string, unknown>, id = 's1') => mem[`held:${id}`] as (StepsHeldRecord & { unchecked?: boolean; movingAt?: number; pinnedAt?: number }) | undefined
+const withField = (session: string, steps: StepsCard['steps'], field: Record<string, unknown>) => ({ [`held:${session}`]: { ...heldBy(session, steps)[`held:${session}`], ...field } })
+const PURGE = { title: 'Purge the cache', url: 'https://b.example' }
+
+test('after a /clear the steps this session holds move to its new id at once, so a session started then takes nothing over (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, {}, {})
+  await start($)
+  await hand($, [step()])
+  expect(ownRecord(w.mem)).toBeDefined()
+  await clearSession($)
+  expect(ownRecord(w.mem)).toBeUndefined()
+  expect(ownRecord(w.mem, 's1b')).toMatchObject({ session: 's1b', card: { heading: 'Cloudflare WAF' } })
+})
+
+test('an id that changed with no /clear seen moves the steps at the next turn (#4593)', withOwners, async ($, on) => {
+  const env: Record<string, string> = {}
+  const w = world(on, {}, {}, env)
+  await start($)
+  await hand($, [step()])
+  env.SESSION_ID = 's1c'
+  await turnStart($, 'go on', 't1')
+  expect(ownRecord(w.mem)).toBeUndefined()
+  expect(ownRecord(w.mem, 's1c')?.session).toBe('s1c')
+})
+
+test('a /clear marks the record as moving the moment the old session ends (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, {}, {})
+  await start($)
+  await hand($, [step()])
+  await endSession($, 'clear')
+  expect(typeof ownRecord(w.mem)?.movingAt).toBe('number')
+})
+
+test('a record whose session ended in a /clear moments ago is not taken over, since its process carries it on (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, withField('s2', [EDIT], { movingAt: Date.now() }), {})
+  await start($)
+  expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+  expect(w.mem['held:s2']).toBeDefined()
+})
+
+test('a record left moving long ago is taken over, so a process gone after its /clear loses nothing (the control) (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, withField('s2', [EDIT], { movingAt: Date.now() - 11 * 60_000 }), {})
+  await start($)
+  expect((await context($)).find(b => b.name === 'manualSteps')?.text).toContain(EDIT.title)
+  expect(w.mem['held:s2']).toBeUndefined()
+})
+
+test('a step another open session only carried, not yet checked, does not refuse this session\'s pin (#4593)', withOwners, async ($, on) => {
+  world(on, {}, withField('s2', [EDIT], { unchecked: true }), { OPEN: 's2' })
+  await start($)
+  expect(await hand($, [step({ title: EDIT.title, url: EDIT.url })])).toMatch(/^Pinned/)
+})
+
+test('a carried step another open session only carried too stays on this session\'s carried card: the first to pin keeps it (#4593)', withOwners, async ($, on) => {
+  const env: Record<string, string> = {}
+  const w = world(on, {}, heldBy('s9', [EDIT, PURGE]), env)
+  await start($)
+  Object.assign(w.mem, withField('s2', [EDIT, PURGE], { unchecked: true }))
+  env.OPEN = 's2'
+  const note = (await context($)).find(b => b.name === 'manualSteps')?.text ?? ''
+  expect(note).toContain(EDIT.title)
+  expect(note).toContain('Purge the cache')
+})
+
+test('the record says a carried card is not yet checked, and a pin takes that back (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, heldBy('s9', [EDIT]), {})
+  await start($)
+  expect(ownRecord(w.mem)?.unchecked).toBe(true)
+  await hand($, [step({ title: EDIT.title, url: EDIT.url })])
+  expect(ownRecord(w.mem)?.unchecked).toBeUndefined()
+})
+
+test('a registry that cannot list its folder is read as unread, never as every session closed: nothing is carried or removed, and owners is refused (#4593)', { plugins: [modKit, registry, asker] }, async ($, on) => {
+  const { mem, logs } = world(on, {}, heldBy('s2', [EDIT]), { REGISTRY: 'empty' })
+  await start($)
+  expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+  expect(mem['held:s2']).toBeDefined()
+  expect(logs.some(l => /could not tell which sessions are open/.test(l))).toBe(true)
+  expect(await call($, 'Owners', {})).toMatch(/^refused: .*could not be read/)
+})
+
+test('two sessions pinning one step at the same moment: the later pin stands down and names the earlier (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, {}, { OPEN: 's2', RACE: JSON.stringify(withField('s2', [EDIT], { pinnedAt: 0 })) })
+  await start($)
+  const r = await hand($, [step({ title: EDIT.title, url: EDIT.url })])
+  expect(r).toMatch(/^refused: /)
+  expect(r).toContain('session s2')
+  expect(ownRecord(w.mem)).toBeUndefined()
+})
+
+test('of two pins at the same moment the earlier keeps the step (the control) (#4593)', withOwners, async ($, on) => {
+  const w = world(on, {}, {}, { OPEN: 's2', RACE: JSON.stringify(withField('s2', [EDIT], { pinnedAt: Number.MAX_SAFE_INTEGER })) })
+  await start($)
+  expect(await hand($, [step({ title: EDIT.title, url: EDIT.url })])).toMatch(/^Pinned/)
+  expect(typeof ownRecord(w.mem)?.pinnedAt).toBe('number')
 })

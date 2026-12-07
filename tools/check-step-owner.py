@@ -9,8 +9,10 @@ step on the card without reading it asks sessions the step does not belong to. A
 line of code, not a comment, names the steps tool: its full name, "the steps tool" or "the manual
 steps tool".
 
-Judged per mod: a mod whose hooks (its copies of mod-kit's files aside) hold such a line must import
-the helper from one of its hooks files. A shell or python hook cannot read the record at all, so one
+Judged per mod: a mod whose hooks (its copies of mod-kit's files aside) hold such a line must read
+the helper, which takes all three of: a hooks file importing a value from it (a type alone reads
+nothing), a line calling a name so imported, and the helper's file where the import finds it (its
+copy at hooks/mod-kit/stepowner.ts, or mod-kit's own hooks/stepowner.ts). A shell or python hook cannot read the record at all, so one
 holding such a line is refused outright; its ask belongs in a mod.
 
 Exit codes: 0 every surface that asks reads the helper (the count is printed, so a scan that matched
@@ -22,7 +24,8 @@ import re
 import sys
 
 ASK = re.compile(r"mcp__manual-steps__steps\b(?!_done)|\bthe (?:manual )?steps tool\b|\bmanual steps tool\b", re.I)
-HELPER = re.compile(r"""from\s+['"`](?:\.{1,2}/)*(?:mod-kit/)?stepowner(?:\.ts)?['"`]""")
+# An import from the helper, the names it brings in, and whether it brings in types alone.
+IMPORT = re.compile(r"""import\s+(type\s+)?\{([^}]*)\}\s*from\s*['"`](?:\.{1,2}/)*(?:mod-kit/)?stepowner(?:\.ts)?['"`]""", re.S)
 SOURCES = ('.ts', '.tsx')
 
 
@@ -55,6 +58,25 @@ def code_lines(path, hash_comments=False):
     return out
 
 
+def imported_values(text):
+    """The names a file imports from the helper as values: a type imports nothing that runs."""
+    names = []
+    for m in IMPORT.finditer(text):
+        if m.group(1):
+            continue
+        for part in m.group(2).split(','):
+            part = part.strip()
+            if not part or part.startswith('type '):
+                continue
+            names.append(part.split(' as ')[-1].strip())
+    return names
+
+
+def helper_file(mod_dir, mod):
+    own = 'stepowner.ts' if mod == 'mod-kit' else os.path.join('mod-kit', 'stepowner.ts')
+    return os.path.isfile(os.path.join(mod_dir, 'hooks', own))
+
+
 def mod_sources(mod_dir):
     hooks = os.path.join(mod_dir, 'hooks')
     for top, dirs, files in os.walk(hooks):
@@ -80,17 +102,21 @@ def main():
         if not os.path.isdir(mod_dir):
             continue
         asks = []
-        reads = False
+        names = []
+        code = []
         for path in mod_sources(mod_dir):
             lines = code_lines(path)
-            reads = reads or any(HELPER.search(t) for _, t in lines)
+            names += imported_values('\n'.join(t for _, t in lines))
+            code += [t for _, t in lines if not t.lstrip().startswith('import ')]
             asks += [(path, n) for n, t in lines if ASK.search(t)]
+        calls = any(re.search(r'\b' + re.escape(name) + r'\s*\(', t) for name in names for t in code)
+        reads = calls and helper_file(mod_dir, mod)
         if not asks:
             continue
         asking += sorted({p for p, _ in asks})
         if not reads:
             for path, n in asks:
-                refused.append(f'{os.path.relpath(path, payload)}:{n}: asks a session to pin a step, and the {mod} mod reads no step owner helper. Import holderOf or standsDown from its copy of mod-kit\'s hooks/stepowner.ts (cp payload/mods/mod-kit/hooks/stepowner.ts payload/mods/{mod}/hooks/mod-kit/stepowner.ts) and stand down for a step another open session\'s card holds, as manual steps does.')
+                refused.append(f'{os.path.relpath(path, payload)}:{n}: asks a session to pin a step, and the {mod} mod reads no step owner helper (none of its hooks imports one and calls it, or it has no copy of the helper to import). Import holderOf or standsDown from its copy of mod-kit\'s hooks/stepowner.ts (cp payload/mods/mod-kit/hooks/stepowner.ts payload/mods/{mod}/hooks/mod-kit/stepowner.ts), call it, and stand down for a step another open session\'s card holds, as manual steps does.')
     hooks = os.path.join(payload, 'hooks')
     for top, dirs, files in os.walk(hooks):
         dirs.sort()

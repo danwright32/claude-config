@@ -14892,9 +14892,14 @@ minutes), its steps are held at the next session start in the project until Clau
 and its record is removed only after the new session's record holds them; a step kept under the
 project's own key from before is carried the same way, less any step a session still open pinned.
 A step belongs to the one open session whose card holds it: the steps tool refuses a step another
-open session's card holds, naming that session; the turn end asks for no card for a step the reply
-hands to another session or that another open session's card holds; a carried card loses a step
-another open session has since pinned; and `$.manualSteps.owners` answers which open session holds
+open session's card holds, naming that session, and of two sessions pinning one step at the same
+moment the later is refused once both records are written; the turn end asks for no card for a step
+the reply hands to another session or names by its title at its link (or its link with its value);
+a carried card loses a step another open session has since pinned, while a card only carried and
+not yet checked holds nothing, so the first session to pin a step keeps it. After a /clear or a
+/resume the record moves to the session's new id once the command has run (or at the next turn),
+and a record marked moving at that session end is left to its process for ten minutes. A registry
+that cannot list its folder is read as unread, never as every session closed. `$.manualSteps.owners` answers which open session holds
 each step, read through mod-kit's `hooks/stepowner.ts`, which `tools/check-step-owner.py` requires
 of every mod that asks a session to pin a step. A step held under both the root and a pre-#708
 worktree key is listed once; a reload mid session keeps the live card. Each step

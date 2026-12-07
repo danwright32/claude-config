@@ -180,7 +180,18 @@ export type StepsHolder = { session: string; project: string; steps: { title: st
  * `held:<session id>` (#4593): written by that session alone, and taken over by the next session
  * started in `project` once that session has closed.
  */
-export type StepsHeldRecord = { v: 1; session: string; project: string; card: StepsCard }
+export type StepsHeldRecord = {
+  v: 1
+  session: string
+  project: string
+  card: StepsCard
+  /** The card was carried in and not yet checked or shown here, so it holds no step for another session to stand down for. */
+  unchecked?: true
+  /** When this session last pinned the card (Date.now()), which settles two pins of one step at the same moment: the earlier keeps it. */
+  pinnedAt?: number
+  /** When the session ended in a /clear or a /resume (Date.now()): its process goes on under a new id and moves the record there, so no other session takes it over meanwhile. */
+  movingAt?: number
+}
 
 /**
  * #1811: the pages of steps for Dan published since the last turn end, whether the steps tool was
@@ -209,6 +220,6 @@ declare module 'claude-code' {
      * In $.state so a reload keeps them. And the pages of steps published this turn (#1811), and
      * the last time Claude's verdict finished a card's last open step (#3864).
      */
-    'manual-steps': { card: StepsCard | null; place: StepsPaneId | 'band' | null; waiting: StepsWaiting | null; runningTurn: string | null; pages: StepsPages | null; emptied: StepsEmptied | null }
+    'manual-steps': { card: StepsCard | null; place: StepsPaneId | 'band' | null; waiting: StepsWaiting | null; runningTurn: string | null; pages: StepsPages | null; emptied: StepsEmptied | null; heldUnder: string | null; pinnedAt: number | null }
   }
 }

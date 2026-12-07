@@ -40,12 +40,27 @@ test('a reply naming another session as the owner hands the step there', () => {
 test('a reply that only says no other session holds the step does not hand it there', () => {
   expect(handedElsewhere("Waiting on you to approve the edit; it is not on another session's card.")).toBe(false)
   expect(handedElsewhere('Waiting on you to approve the edit in this session.')).toBe(false)
+  // Said after the session is named, in the same clause.
+  expect(handedElsewhere("I checked the other session's card and it does not hold this step.")).toBe(false)
+  expect(handedElsewhere("The other session's card doesn't have it, so it waits on you here.")).toBe(false)
 })
 
-test('a reply naming a held step by its link or its title names it elsewhere', () => {
-  expect(namedElsewhere([OTHER], 'Waiting on the edit at https://vercel.com/team/app/settings/environment-variables.')?.holder.session).toBe(OTHER.session)
-  expect(namedElsewhere([OTHER], 'Still waiting on you to approve the vercel env edit.')?.step.title).toBe('Approve the Vercel env edit')
+test('a reply naming a held step by its title at its link, or its link with its value, names it elsewhere', () => {
+  expect(namedElsewhere([OTHER], 'Still waiting on you to approve the vercel env edit at https://vercel.com/team/app/settings/environment-variables.')?.step.title).toBe('Approve the Vercel env edit')
+  expect(namedElsewhere([OTHER], 'Paste whsec_REDACTED at https://dash.example.com/hooks/ when you can.')?.step.title).toBe('Paste the webhook secret')
   expect(namedElsewhere([OTHER], 'Waiting on you to rotate the API key.')).toBeUndefined()
+})
+
+test('a reply naming only part of what makes a held step that step does not name it: the same rule as sameStep', () => {
+  // The title alone, at no place or another one.
+  expect(namedElsewhere([OTHER], 'Still waiting on you to approve the vercel env edit.')).toBeUndefined()
+  expect(namedElsewhere([OTHER], 'Approve the Vercel env edit at https://vercel.com/other.')).toBeUndefined()
+  // The link alone, which a page of many settings shares.
+  expect(namedElsewhere([OTHER], 'Waiting on the edit at https://vercel.com/team/app/settings/environment-variables.')).toBeUndefined()
+  // A longer link the held one is only the start of.
+  const page: Holder = { ...OTHER, steps: [{ title: 'Open the settings', url: 'https://github.com/org/repo/settings' }] }
+  expect(namedElsewhere([page], 'Open the settings at https://github.com/org/repo/settings/keys and add the key.')).toBeUndefined()
+  expect(namedElsewhere([page], 'Open the settings at https://github.com/org/repo/settings, then come back.')?.holder.session).toBe(OTHER.session)
 })
 
 test('standsDown reads only the paragraph holding the phrase, so a step of this session elsewhere in the reply still draws its ask', () => {
@@ -55,7 +70,7 @@ test('standsDown reads only the paragraph holding the phrase, so a step of this 
 })
 
 test('standsDown names the session whose card holds a step the paragraph names', () => {
-  expect(standsDown([OTHER], 'Still waiting on you to approve the Vercel env edit.', 'waiting on you')).toContain(OTHER.session)
+  expect(standsDown([OTHER], 'Still waiting on you to approve the Vercel env edit at https://vercel.com/team/app/settings/environment-variables.', 'waiting on you')).toContain(OTHER.session)
 })
 
 test('a step of this session nobody else holds does not stand down (the control)', () => {

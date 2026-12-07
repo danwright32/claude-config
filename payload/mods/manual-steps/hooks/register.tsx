@@ -36,6 +36,9 @@ const placeRef = { plugin: 'manual-steps', key: 'place' } as const
 const waitingRef = { plugin: 'manual-steps', key: 'waiting' } as const
 // When Claude's verdict last finished the last open step of a card, for the goal box (#3864).
 const emptiedRef = { plugin: 'manual-steps', key: 'emptied' } as const
+// #4593: the session id this process last kept its record under, and when it last pinned a card.
+const heldUnderRef = { plugin: 'manual-steps', key: 'heldUnder' } as const
+const pinnedAtRef = { plugin: 'manual-steps', key: 'pinnedAt' } as const
 
 // An error as words, a member another mod's loaded copy lacks said as the one sentence naming the
 // skew and its remedy (#1281, mod-kit's hooks/skew.ts, of which hooks/mod-kit/skew.ts is the copy).
@@ -76,7 +79,8 @@ const persist = ($: EngineInterface): Promise<boolean> => {
   return run
 }
 const persistNow = async ($: EngineInterface): Promise<boolean> => {
-  const kept = keptOf((await $.state.get(cardRef)).value)
+  const card = (await $.state.get(cardRef)).value
+  const kept = keptOf(card)
   try {
     const { key } = await projectKeys($)
     const id = await sessionId($)
@@ -85,9 +89,19 @@ const persistNow = async ($: EngineInterface): Promise<boolean> => {
       else await $.store.delete(key)
       return true
     }
-    const record: StepsHeldRecord | undefined = kept ? { v: 1, session: id, project: key.slice(CARD.length), card: kept } : undefined
+    // A card carried in and not yet checked holds no step for another session to stand down for:
+    // the first session to check and pin a step keeps it.
+    const isUnchecked = card?.isCarried === true && card.isPinnedAway !== true
+    const pinnedAt = (await $.state.get(pinnedAtRef)).value ?? null
+    const record: StepsHeldRecord | undefined = kept ? { v: 1, session: id, project: key.slice(CARD.length), card: kept, ...(isUnchecked ? { unchecked: true } : {}), ...(pinnedAt === null ? {} : { pinnedAt }) } : undefined
     if (record) await $.store.set(`${HELD}${id}`, record)
     else await $.store.delete(`${HELD}${id}`)
+    // After a /clear or a /resume this process goes on under a new id while the registry reads the
+    // old one as closed, so the record moves with the card: written under the new id first, then
+    // the old one removed, so a failure between leaves it kept twice, never nowhere.
+    const under = (await $.state.get(heldUnderRef)).value ?? null
+    if (under !== null && under !== id) await $.store.delete(`${HELD}${under}`)
+    if (under !== id) await $.state.set(heldUnderRef, id)
     return true
   } catch (err) {
     $.ui.toast(`The manual steps could not be saved for the next session: ${message(err)}.`)
@@ -113,15 +127,27 @@ const ownedOf = (s: StepsStep): OwnedStep => ({ title: s.title, ...(s.url ? { ur
 const holdsOpen = (s: StepsStep): boolean => !!s && typeof s.title === 'string' && !s.finished && !s.isAdded && !s.isSessionOnly
 
 type SessionsRead = { open: { sessionId: string }[]; unreadable: string[]; selfId: string }
-// The session registry's list, the one reader of which sessions are open on this Mac.
-const sessionsNow = async ($: EngineInterface): Promise<SessionsRead> => await $.sessions.list()
+/**
+ * The session registry's list, the one reader of which sessions are open on this Mac. A folder it
+ * could not list comes back as nobody open with why, not as a throw, and that is not knowing who is
+ * open, so it throws here. An entry naming one record file is one session's record unread, which
+ * the readers below keep as not closed.
+ */
+const sessionsNow = async ($: EngineInterface): Promise<SessionsRead> => {
+  const list = await $.sessions.list()
+  const unlisted = list.unreadable.filter(name => !name.endsWith('.json'))
+  if (unlisted.length) throw new Error(`it could not read ${unlisted.join(' or ')}`)
+  return list
+}
 
 /**
  * Every other session the registry reads as open, with the unfinished steps its card holds (#4593),
  * or why that could not be read. Never an empty list for one that could not be read, which would
- * read as nobody holding anything.
+ * read as nobody holding anything. A card only carried in, not yet checked, holds nothing here.
+ * With `pinnedAt`, only a card pinned before that moment (or at it, by a session whose id sorts
+ * first) is counted: of two sessions pinning one step at once, the earlier keeps it.
  */
-const liveOwners = async ($: EngineInterface): Promise<{ self: string; holders: Holder[] } | { unread: string }> => {
+const liveOwners = async ($: EngineInterface, pinnedAt?: number): Promise<{ self: string; holders: Holder[] } | { unread: string }> => {
   let list: SessionsRead
   try {
     list = await sessionsNow($)
@@ -135,8 +161,9 @@ const liveOwners = async ($: EngineInterface): Promise<{ self: string; holders: 
     return { unread: `the steps each session keeps could not be read (${message(err)})` }
   }
   const open = new Set(list.open.map(r => r.sessionId))
+  const isEarlier = (r: StepsHeldRecord) => pinnedAt === undefined || (r.pinnedAt ?? 0) < pinnedAt || ((r.pinnedAt ?? 0) === pinnedAt && r.session < list.selfId)
   const holders = records
-    .filter(r => r.session !== list.selfId && open.has(r.session))
+    .filter(r => r.session !== list.selfId && open.has(r.session) && r.unchecked !== true && isEarlier(r))
     .map(r => ({ session: r.session, project: r.project, steps: r.card.steps.filter(holdsOpen).map(ownedOf) }))
     .filter(h => h.steps.length)
   return { self: list.selfId, holders }
@@ -157,6 +184,12 @@ const readKept = async ($: EngineInterface): Promise<StepsCard | undefined> => {
   await $.store.delete(legacy)
   return moved
 }
+
+// How long a record whose session ended in a /clear or a /resume is left for its process to move.
+// The move comes once the command has run, else at the next turn, so this covers a pause before the
+// next prompt; a process gone after its /clear leaves the record to the next session after it.
+const MOVING_MS = 10 * 60_000
+const isMoving = (r: StepsHeldRecord) => typeof r.movingAt === 'number' && Date.now() - r.movingAt < MOVING_MS
 
 // What comes to this session at its own start, and what it then takes over in the store (#4593).
 type Carry = { card: StepsCard; claimed: string[]; project?: { key: string; left: StepsCard | null } }
@@ -193,7 +226,7 @@ const carryIn = async ($: EngineInterface): Promise<Carry | undefined> => {
   const { selfId, unreadable } = list
   const open = new Set(list.open.map(r => r.sessionId))
   const isClosed = (id: string) => id !== selfId && !open.has(id) && !unreadable.some(name => name.includes(id))
-  const closed = records.filter(r => isClosed(r.session))
+  const closed = records.filter(r => isClosed(r.session) && !isMoving(r))
   let card: StepsCard | undefined
   let left: Carry['project']
   if (old) {
@@ -263,12 +296,11 @@ const sessionId = async ($: EngineInterface): Promise<string | undefined> => {
 
 // Read, change and write the card with ifVersion, again on a miss, so a Done pressed twice before
 // the redraw, or a press racing Claude's verdict, both land on the card as it is (assume it runs twice).
-// The store's entry belongs to the folder, and other sessions started in it write it too, while
-// this session holds only the copy it last read or wrote. So the store is written only when the
-// change alters what is kept: a step for this session alone added to the card or taken back would
-// otherwise put this session's old copy over what another session has kept since (#3817). `isPin`
-// is the steps tool's pin, which is always written: it is what this session has just found left to
-// do, whatever the store holds.
+// The store is written only when the change alters what is kept. A session whose id cannot be read
+// keeps its steps under the project's key, which other sessions started in the folder write too,
+// so a step for this session alone added or taken back would otherwise put this session's old copy
+// over what another has kept since (#3817). `isPin` is the steps tool's pin, which is always
+// written: it is what this session has just found left to do, whatever the store holds.
 const change = async <T,>($: EngineInterface, fn: (card: StepsCard | null) => { card: StepsCard | null; out: T }, isPin = false): Promise<T> => {
   for (let attempt = 0; attempt < 10; attempt++) {
     const held = await $.state.get(cardRef)
@@ -783,12 +815,13 @@ const notOurs = async ($: EngineInterface, said: readonly string[], at: string, 
 }
 
 // #4593: the steps tool's refusal of steps another open session's card already holds, naming each
-// with its session, or undefined when none is. Unread, the record refuses nothing: the pin goes
-// ahead and the debug log says why it was not checked.
-const heldElsewhere = async ($: EngineInterface, card: StepsCard): Promise<string | undefined> => {
+// with its session, or undefined when none is; with `pinnedAt`, only a card pinned before that
+// moment counts (liveOwners). Unread, the record refuses nothing: the pin goes ahead and the debug
+// log says why it was not checked.
+const heldElsewhere = async ($: EngineInterface, card: StepsCard, pinnedAt?: number): Promise<string | undefined> => {
   const open = card.steps.filter(s => !s.finished)
   if (!open.length) return undefined
-  const owners = await liveOwners($)
+  const owners = await liveOwners($, pinnedAt)
   if ('unread' in owners) {
     $.ui.log(`Manual steps could not tell whether another session's card holds the steps pinned now, so they were pinned without that check: ${owners.unread}`, { to: 'debug' })
     return undefined
@@ -800,6 +833,41 @@ const heldElsewhere = async ($: EngineInterface, card: StepsCard): Promise<strin
   if (!taken.length) return undefined
   const one = taken.length === 1
   return `${one ? 'This step is' : 'These steps are'} already on the steps card of another session open on this Mac, which shows ${one ? 'it' : 'them'} to Dan and checks ${one ? 'it' : 'them'}: ${taken.join(', ')}. A step belongs to the one session whose card holds it, so nothing was pinned. Pin any other steps without ${one ? 'it' : 'them'}, and say in one line which session's card holds ${one ? 'it' : 'them'}.`
+}
+
+// #4593: two sessions pinning one step in the same moment both pass heldElsewhere, which reads
+// before either has written. So once its own record is written each reads again, and the later of
+// the two pins puts this session's card back as it was and is refused, naming the session that
+// keeps the step. Undefined when this pin keeps every step.
+const lostRace = async ($: EngineInterface, card: StepsCard, prior: StepsCard | null, pinnedAt: number, before: number | null): Promise<string | undefined> => {
+  const lost = await heldElsewhere($, card, pinnedAt)
+  if (!lost) return undefined
+  await $.state.set(pinnedAtRef, before)
+  await change($, () => ({ card: prior, out: undefined }), true)
+  return lost
+}
+
+// #4593: after a /clear or a /resume the process goes on under a new id with no session start, so
+// the record follows the id: looked for once the command has run, and at each turn for an id that
+// changed with no command seen.
+const followId = async ($: EngineInterface): Promise<void> => {
+  const under = (await $.state.get(heldUnderRef)).value ?? null
+  if (under === null) return
+  const id = await sessionId($)
+  if (id !== undefined && id !== under) await persist($)
+}
+
+// #4593: the moment a session ends in a /clear or a /resume, its record is marked as moving, so a
+// session started in the project before the move (followId) does not take it over. In the order
+// of every write of the record, so a write queued before it is not undone.
+const markMoving = ($: EngineInterface, ended: string): Promise<unknown> => {
+  const run = persisting.then(async () => {
+    if ((await $.state.get(heldUnderRef)).value !== ended) return
+    const r: unknown = await $.store.get(`${HELD}${ended}`)
+    if (isHeldRecord(r)) await $.store.set(`${HELD}${ended}`, { ...r, movingAt: Date.now() })
+  })
+  persisting = run.catch(err => $.ui.log(`Manual steps could not mark its steps as moving to the new conversation, so a session started before they move may take them over: ${message(err)}`))
+  return persisting
 }
 
 const proseStep = (phrase: string) =>
@@ -958,6 +1026,16 @@ export const register: Register = on => {
     return { value: owners }
   })
 
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'clear' || e.reason === 'resume') await markMoving($, e.sessionId)
+    return next(e)
+  })
+  on('command.run', { command: ['clear', 'resume'] }, async ($, e, next) => {
+    const r = await next(e)
+    await followId($)
+    return r
+  })
+
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive === true
     // This module's own bookkeeping starts afresh, as a reload's fresh module has it (#1703): the
@@ -1022,6 +1100,7 @@ export const register: Register = on => {
     const r = await next(e)
     // Only the main loop raises turn.start; a subagent's run raises none.
     await setRunningTurn($, e.turnId)
+    await followId($)
     // #1811: a page published in a turn that ended with no turn end is not judged in this one.
     if (interactive) await clearTurnPages($)
     const n = /^step (\d+) done$/.exec(e.text.trim())?.[1]
@@ -1105,13 +1184,20 @@ export const register: Register = on => {
     // them again and pin them. Scope modes holds them while he is asleep too. Marked as pinned by
     // this session under that hold (#3817), so a mod adding a step is told the card waits for him
     // and not for a check.
+    const before = (await $.state.get(pinnedAtRef)).value ?? null
+    const pinnedAt = Date.now()
+    await $.state.set(pinnedAtRef, pinnedAt)
     const held = await holdWhileAway($, card)
     if (held) {
       await change($, () => ({ card: { ...card, isCarried: true, isPinnedAway: true }, out: undefined }), true)
+      const lost = await lostRace($, card, prior, pinnedAt, before)
+      if (lost) return { deny: lost }
       await hide($)
       return { result: `Dan is away, so "${card.heading}" was held for when he is home rather than shown.` }
     }
     await change($, () => ({ card, out: undefined }), true)
+    const lost = await lostRace($, card, prior, pinnedAt, before)
+    if (lost) return { deny: lost }
     const failed = await placeNew($, card)
     if (failed) return { result: `The steps card could not be shown: ${failed}. Give Dan the steps in your reply instead.` }
     const unsent = await tellDan($, card)

@@ -355,7 +355,6 @@ export const carriedReason = (how: 'asked' | 'asked before' | 'review' | 'review
   return `${held}; the session could not be asked to check them (${how.failed}) at ${CARRIED_RETRIES + 1} tries in a row, so it is asked again only at a quiet turn end after the session's next turn`
 }
 
-/** The step as the manual steps noun takes it: this session alone, with no Done. */
 /**
  * #4593: the reason written in place of asking the session to pin the carried steps of `card`,
  * when every one of them is held by another open session's card (`holders`, manual steps' owners):
@@ -372,6 +371,7 @@ export const carriedElsewhere = (card: unknown, holders: readonly Holder[]): str
   return `the card could not be shown (${CARRIED_HELD}); the session was not asked to check them, since every one is on the steps card of another open session (${[...new Set(by)].map(s => `session ${s}`).join(', ')}), which checks and pins it`
 }
 
+/** The step as the manual steps noun takes it: this session alone, with no Done. */
 export const closeStep = (folder: string) => ({
   title: CLOSE_TITLE,
   location: folder ? `The Terminal tab showing this session, in the ${folder} folder` : 'The Terminal tab showing this session',
