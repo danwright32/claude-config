@@ -427,7 +427,7 @@ export const register: Register = (on, options) => {
       typedAnswer: async input => {
         const missing = typedMissing(input)
         if (missing) throw new Error(missing)
-        await built.ui.toast(typedToast(input.guard))
+        await built.ui.toast(typedToast(input.guard, input.kept === true))
         return typedAnswerText(input)
       },
       // #2100: a mod holding back its reload while it waits on work a reload would drop, read by the
