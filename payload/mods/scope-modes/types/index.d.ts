@@ -163,6 +163,8 @@ declare module 'claude-code' {
        * One with `why` is a merge, deploy or push the night's lists refused (#1285), put to Dan as a picker.
        */
       wakeHeld: { label: string; call: string; why?: string }[]
+      // This morning's one picker while it is asked, to the letter (#4561); null once it is answered.
+      morningPicker: unknown
       /**
        * The night this session last saw asleep (#1285), so its minute puts its own morning to Dan
        * once the record is gone: whether it worked that night, and whether it offers the night's
