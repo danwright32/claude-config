@@ -84,6 +84,7 @@ import {
 import { FolderGone } from './programs.ts'
 import { DECISIONS, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
+import { TRIES } from './versions.ts'
 import { behind, mergeOf, originOf, type MergeCommand } from './watcher.ts'
 
 // ---- The bars and the limits ----
@@ -110,7 +111,6 @@ const FILES_SAID = 5
 const FILES_KEPT = 50
 const ALLOWED_MAX = 200
 const SIZED_MAX = 200
-const TRIES = 3
 
 // ---- A result ----
 

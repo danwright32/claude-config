@@ -25,11 +25,13 @@ import {
   storedOffer,
 } from '../hooks/offer.ts'
 import { MAX_QUESTION_ROWS } from '../hooks/mod-kit/shown.ts'
+import { TOLD_BEFORE, tooOldLine } from '../hooks/records.ts'
+import { STORE_VERSIONS_SINCE, TRIES } from '../hooks/versions.ts'
 import { NONE, NONE_QUESTION, TWO, TWO_ANSWERS, TWO_DELETES, TWO_DELETES_QUESTION, TWO_QUESTION, WORDS_ONLY, withPath } from './fixtures.ts'
 import { FORMAT_1_CHOSE, FORMAT_1_DECLINED, FORMAT_1_PICKED } from './stored-format-1.ts'
 import { FORMAT_2_CHOSE, FORMAT_2_DECLINED, FORMAT_2_PICKED } from './stored-format-2.ts'
 import { FORMAT_3_PICKED } from './stored-format-3.ts'
-import { DIR, KIT, OFFER_TOOL, T0, ask, engine, handed, offer, said, start, world, type T$ } from './world.ts'
+import { DIR, KIT, OFFER_TOOL, OLD_RELEASE, T0, ask, engine, handed, offer, said, start, world, type T$, type W } from './world.ts'
 
 const two = () => readOffer(TWO)
 const none = () => readOffer(NONE)
@@ -1123,6 +1125,121 @@ test('R13: an offer the store takes and does not keep is found by reading it bac
   expect(r.deny).toContain(`${FAILED}store the offer (the store did not keep it), so nothing was stored`)
   expect(w.logs).toHaveLength(1)
   expect(w.decisions()).toEqual([])
+})
+
+// ---- The offer tool stores an offer only over what it read under the id (#4581) ----
+
+// A world where another writer gets to offer o1 between the offer tool's read of it and its write,
+// before each of the first `times` such writes made once `seen.armed` is set. `lands` is handed
+// what the store holds and answers what that writer leaves there. `seen.at` is the version each of
+// the tool's writes named, undefined for a write that named none.
+const raced = ($: unknown, on: Parameters<typeof world>[1], lands: (stored: unknown) => unknown, times = 1) => {
+  const seen = { armed: false, landed: 0, after: undefined as unknown, at: [] as unknown[] }
+  const held: { w?: W } = {}
+  const w = world($, on, {}, {
+    storeSet: e => {
+      const waits = (e.value as { state?: string } | undefined)?.state === 'pending'
+      if (e.key !== 'offer:o1' || !waits || !seen.armed || held.w === undefined) return undefined
+      seen.at.push(e.ifVersion)
+      if (seen.landed >= times) return undefined
+      seen.landed += 1
+      seen.after = lands(held.w.store['offer:o1'])
+      held.w.land('offer:o1', seen.after)
+      return undefined
+    },
+  })
+  held.w = w
+  return { w, seen }
+}
+const pickedBetween = (picked: string, recommended: string) => (stored: unknown): unknown => ({ ...(stored as object), state: 'picked', picked: { picked, recommended, at: AT, session: 's2' } })
+const declinedBetween = (stored: unknown): unknown => ({ ...(stored as object), state: 'declined', declined: { at: AT, session: 's2' } })
+
+for (const [what, first, again, lands, refused] of [
+  ['the same offer', TWO, TWO, pickedBetween('bigger', 'bigger'), 'Offer o1 was already answered: Dan chose Bigger (Recommended). Nothing was changed. A new job gets a new offer.'],
+  ['the offer in other words', TWO, withPath(TWO, 'recommended', 'asked'), pickedBetween('asked', 'bigger'), 'Offer o1 was already answered: Dan chose As asked. Nothing was changed. A new job gets a new offer.'],
+  ['the same offer of one version', NONE, NONE, pickedBetween('none-bigger-confirmed', 'none-bigger'), 'Offer o1 was already answered: Dan chose Go ahead as asked. Nothing was changed. A new job gets a new offer.'],
+  ['the same offer of one version he closed', NONE, NONE, declinedBetween, 'Offer o1 was already answered: Dan chose Look for a bigger version. Nothing was changed: he does not accept that there is no bigger version'],
+] as const)
+  test(`#4581 R1: Dan's answer that lands between the read and the write of ${what} sent again under its id is never written over: it stands as it was made, and the offer is refused naming it`, KIT, async ($, on) => {
+    const { w, seen } = raced($, on, lands)
+    await start($, w)
+    await offered($, first)
+    seen.armed = true
+    const r = await offer($, again)
+    expect(seen.landed).toBe(1)
+    // What he answered is what the store holds, by the session that wrote it, as it was written.
+    expect(w.store['offer:o1']).toEqual(seen.after)
+    expect((w.store['offer:o1'] as { state: string }).state).not.toBe('pending')
+    expect(r.deny).toContain(refused)
+    expect(r.result).toBeUndefined()
+    expect(said(r)).not.toMatch(/is stored and waits|Ask him now/)
+    // No second line says an offer was put to him, and nothing failed.
+    expect(kinds(w.decisions())).toEqual(['offered'])
+    expect(w.logs).toEqual([])
+  })
+
+test("#4581 R1: Dan's answer that lands under an id between the read that found nothing there and the write of its first offer is never written over", KIT, async ($, on) => {
+  const stored = { v: STORED_FORMAT, id: 'o1', state: 'pending', at: AT, session: 's2', headless: false, agent: null, offer: two() }
+  const { w, seen } = raced($, on, () => pickedBetween('bigger', 'bigger')(stored))
+  await start($, w)
+  seen.armed = true
+  const r = await offer($, TWO)
+  expect(seen.landed).toBe(1)
+  expect(seen.at).toEqual([0])
+  expect(w.store['offer:o1']).toEqual(seen.after)
+  expect(r.deny).toContain('Offer o1 was already answered: Dan chose Bigger (Recommended). Nothing was changed.')
+  expect(w.decisions()).toEqual([])
+})
+
+test('#4581: an offer that still waits, written between the read and the write of the offer sent again, costs one more try: each write names the version it read, and the offer sent is stored once over that write', KIT, async ($, on) => {
+  const { w, seen } = raced($, on, stored => stored)
+  await start($, w)
+  await offered($)
+  seen.armed = true
+  const r = await offer($, withPath(TWO, 'recommended', 'asked'))
+  expect(seen.landed).toBe(1)
+  // The first write named the version read before the other landed and was lost; the second named the version after it.
+  expect(seen.at).toEqual([1, 2])
+  expect(w.versions['offer:o1']).toBe(3)
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending', offer: { recommended: 'asked' } })
+  expect(handed(r).metadata).toEqual({ source: 'bigger-is-better:o1' })
+  expect(kinds(w.decisions())).toEqual(['offered', 'offered'])
+  expect(w.logs).toEqual([])
+})
+
+test('#4581: an offer sent again that loses to another write on every try is given up, never written without a read it stands on, and is refused as not stored', KIT, async ($, on) => {
+  const { w, seen } = raced($, on, stored => stored, Number.POSITIVE_INFINITY)
+  await start($, w)
+  await offered($)
+  seen.armed = true
+  const r = await offer($, withPath(TWO, 'recommended', 'asked'))
+  expect(seen.landed).toBe(TRIES)
+  expect(seen.at).toHaveLength(TRIES)
+  expect(seen.at.every(v => typeof v === 'number')).toBe(true)
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending', offer: { recommended: 'bigger' } })
+  expect(r.deny).toContain(`${FAILED}store the offer (the offer was changed by another write each time it was tried), so nothing was stored`)
+  expect(r.deny).toContain('Send the offer again, and if it fails again tell Dan.')
+  expect(kinds(w.decisions())).toEqual(['offered'])
+  expect(w.logs).toHaveLength(1)
+})
+
+const TOO_OLD = tooOldLine(OLD_RELEASE, STORE_VERSIONS_SINCE, 'the error is kept in ~/.claude-bigger-is-better/errors.jsonl')
+
+test('#4581 R1: on a Claude Code whose store takes no write over a version, an offer is refused in the one line Dan is shown and nothing is stored, so he is never asked for a choice nothing could keep', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  w.logs.length = 0
+  // The release is read once a load of the mod, so the world is put on the old one before the first read of it.
+  w.ctl.release = OLD_RELEASE
+  const first = await offer($, TWO)
+  expect(first.deny).toBe(TOO_OLD)
+  expect(first.result).toBeUndefined()
+  const after = await offer($, TWO, 'o2')
+  expect(after.deny).toBe(TOLD_BEFORE)
+  expect(Object.keys(w.store).filter(k => k.startsWith('offer:'))).toEqual([])
+  expect(w.decisions()).toEqual([])
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.events().filter(e => e.kind === 'refused')).toMatchObject([{ offer: 'o1', problem: 'too-old' }, { offer: 'o2', problem: 'too-old' }])
 })
 
 test('R13: an offered line that cannot be written leaves the offer standing, and the line is said', KIT, async ($, on) => {

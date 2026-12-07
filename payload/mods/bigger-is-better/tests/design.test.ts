@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { DESIGN_SCHEMA, HOW_FAR_SCRIPT, howFarArgv, readHowFar } from '../hooks/design.ts'
 import { HOW_FAR_AMBITIOUS, HOW_FAR_EXPECTED, HOW_FAR_NONE, NONE, TWO } from './fixtures.ts'
-import { APP, HOME, KIT, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type Run, type T$, type TW } from './world.ts'
+import { APP, HOME, KIT, OLD_RELEASE, answered, answeredUnread, offer, onBranch, said, start, treeWorld, type R, type Run, type T$, type TW } from './world.ts'
 
 const DESIGN = 'mcp__bigger-is-better__design'
 const FAILED = 'The bigger is better guard could not '
@@ -220,7 +220,7 @@ test('when the store will not keep the pass, the claim says so and no line says 
 // one read that asks for one is the claim's.
 test("R28: on a Claude Code too old for the guard, a settled design that records Dan's pick is refused by the claim under it in the one line Dan is shown, with no advice to send it again, and the one after it in a few words", KIT, async ($, on) => {
   const w = await app($, on)
-  await answered($, w, 'o1')
+  await answeredUnread($, w, 'o1')
   w.logs.length = 0
   // The release is read once a load of the mod, so the world is put on the old one before the first versioned read.
   w.ctl.release = OLD_RELEASE

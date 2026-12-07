@@ -20,7 +20,7 @@ import {
 } from '../hooks/passes.ts'
 import { readClaimed } from '../hooks/claimed.ts'
 import { NONE, TWO } from './fixtures.ts'
-import { APP, T0, KIT, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, T0, KIT, OLD_RELEASE, answered, answeredUnread, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
@@ -667,8 +667,10 @@ const THREE_TOOLS = [
 /** The app on main with offer o1 answered, on a Claude Code older than the store's versions. */
 const onOld = async ($: T$, on: Parameters<typeof treeWorld>[1]) => {
   const w = await app($, on, 'main', [])
-  await answered($, w, 'o1')
+  await answeredUnread($, w, 'o1')
   w.logs.length = 0
+  // His pick was written over a version, so the store's versioned calls are counted from here.
+  w.counts.atVersion = 0
   w.ctl.release = OLD_RELEASE
   return w
 }

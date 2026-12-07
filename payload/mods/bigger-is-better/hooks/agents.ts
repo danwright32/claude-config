@@ -43,13 +43,11 @@ import {
   SMALL_EDIT_TEST_BAR,
   SUBAGENT,
   SWEEP_EVERY_MS,
-  TRIES,
   ago,
   bare,
   base,
   claimLine,
   claimedUnder,
-  deleteAt,
   exemptLine,
   heldAt,
   iso,
@@ -62,11 +60,9 @@ import {
   pathFault,
   pickedHere,
   placed,
-  readAt,
   refusal,
   refused,
   replacedSaid,
-  setAt,
   sha256,
   strangers,
   unkept,
@@ -79,6 +75,7 @@ import {
 } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged } from './records.ts'
 import { step } from './step.ts'
+import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
 // ---- A reviewer's branch ----
 
