@@ -146,9 +146,13 @@ key_in(){ [[ "$1" =~ PR_REVIEW_READ=([a-f0-9]+) ]] && printf '%s' "${BASH_REMATC
 
 # --- transcripts, in the shapes Claude Code writes (measured 2026-12-03; see the gate's header) ---
 cat > "$WORKDIR/tx.py" <<'PY'
-import json, sys
+import json, os, sys
 kind, path, rid = sys.argv[1], sys.argv[2], sys.argv[3]
 rest = sys.argv[4:]
+SID = os.environ["TX_SID"]
+def put(line):
+    line.setdefault("sessionId", SID)
+    open(path, "a").write(json.dumps(line, separators=(",", ":")) + "\n")
 def notice(status="completed"):
     return ("<task-notification>\n<task-id>ag-%s</task-id>\n<tool-use-id>%s</tool-use-id>\n"
             "<output-file>/tmp/out</output-file>\n<status>%s</status>\n<summary>Agent done</summary>\n"
@@ -176,7 +180,7 @@ elif kind == "oddid":     # a launch in a shape the reader does not know, which 
     line = result({"status": "launched_some_new_way", "agentId": "ag-" + rid})
 elif kind == "queued":
     line = {"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-03T19:12:00.000Z",
-            "sessionId": "s1", "content": notice(*rest)}
+            "sessionId": SID, "content": notice(*rest)}
 elif kind == "shown":
     line = {"type": "attachment", "timestamp": "2026-12-03T19:12:05.000Z",
             "attachment": {"type": "queued_command", "prompt": notice(*rest)}}
@@ -185,7 +189,7 @@ elif kind in ("stop", "stopped"):  # a TaskStop call naming rest[0], or the call
             "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_stop" + rid,
                         "name": "TaskStop", "input": {"task_id": rest[0] if rest else "ag-" + rid}}]}}
     if kind == "stopped":  # and TaskStop's answer that it stopped the agent
-        open(path, "a").write(json.dumps(line) + "\n")
+        put(line)
         kind, rest = "stopsaid", ["ok", "Successfully stopped task: ag-%s (Review of the sync fix)" % rid]
 if kind == "stopsaid":    # TaskStop's answer to that call: rest = ok or error, then its text
     block = {"type": "tool_result", "tool_use_id": "toolu_stop" + rid, "content": rest[1]}
@@ -217,7 +221,7 @@ elif kind in ("requeued", "reshown"):  # a notice naming the agent and not the c
             % (rid, use, rest[1] if len(rest) > 1 else "completed"))
     if kind == "requeued":
         line = {"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-03T19:40:00.000Z",
-                "sessionId": "s1", "content": text}
+                "sessionId": SID, "content": text}
     else:
         line = {"type": "attachment", "timestamp": "2026-12-03T19:40:05.000Z",
                 "attachment": {"type": "queued_command", "prompt": text}}
@@ -234,7 +238,7 @@ elif kind == "line":      # a notice line put together from pieces, in the call'
     text = "".join(piece(p) for p in rest[1:])
     if rest[0] == "queued":
         line = {"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-03T19:50:00.000Z",
-                "sessionId": "s1", "content": text}
+                "sessionId": SID, "content": text}
     elif rest[0] == "shown":
         line = {"type": "attachment", "timestamp": "2026-12-03T19:50:05.000Z",
                 "attachment": {"type": "queued_command", "prompt": text}}
@@ -246,7 +250,7 @@ elif kind == "bash":      # a Bash call: rest[0] is its command
                         "input": {"command": rest[0]}}]}}
 elif kind == "raw":       # rest[0] is written as it is
     open(path, "a").write(rest[0] + "\n"); sys.exit(0)
-open(path, "a").write(json.dumps(line) + "\n")
+put(line)
 PY
 tx(){ python3 "$WORKDIR/tx.py" "$@"; }
 # The record sits where a real one does, under a home folder and then .claude/projects, and the
@@ -254,18 +258,24 @@ tx(){ python3 "$WORKDIR/tx.py" "$@"; }
 # word projects are then in every payload, whatever the command (claude-config#4358).
 HOME_PARENT="Users"   # joined below, so this file holds no home folder's path as text
 HOME_SHAPE="$WORKDIR/$HOME_PARENT/robin-knightley"
-TX="$HOME_SHAPE/.claude/projects/-Users-robin-knightley-Apps-widget/0f9d2c1e-5a4b-4c3d-9e8f-7a6b5c4d3e2f.jsonl"
+# A record is named for its session and each of its lines carries that id, which is what ties it
+# to the session a hook's payload names.
+SID="0f9d2c1e-5a4b-4c3d-9e8f-7a6b5c4d3e2f"
+export TX_SID="$SID"
+TX="$HOME_SHAPE/.claude/projects/-Users-robin-knightley-Apps-widget/$SID.jsonl"
 mkdir -p "${TX%/*}"
-new_tx(){ : > "$TX"; printf '{"type":"user","timestamp":"2026-12-03T18:59:00.000Z","message":{"role":"user","content":"go"}}\n' >> "$TX"; }
+new_tx(){ : > "$TX"; printf '{"type":"user","timestamp":"2026-12-03T18:59:00.000Z","sessionId":"%s","message":{"role":"user","content":"go"}}\n' "$SID" >> "$TX"; }
 review_line(){ tx agent "$TX" "$1" "Review of the sync fix" "Read the rules first." "$2" "Read the diff and report."; }
 review_of(){ review_line "$1" "REVIEWS BRANCH: ${2:-feat/sync}"; }
 
-# The payload carries the id of the call being judged, as a real one does. PAYLOAD_DESC and
-# PAYLOAD_AGENT add the call's description and a subagent's id, and PAYLOAD_NO_CWD takes its folder out.
+# The payload carries the session's id and the id of the call being judged, as a real one does.
+# PAYLOAD_DESC and PAYLOAD_AGENT add the call's description and a subagent's id, PAYLOAD_NO_CWD
+# takes its folder out, and PAYLOAD_SESSION names another session, or none with a dash.
 CALL="toolu_call0"; calln=0
 payload_of(){ # <cwd> <command> [transcript, or - for none] [tool use id, or - for none]
   python3 -c 'import json,os,sys
-d={"session_id":"s1","cwd":sys.argv[1],"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":sys.argv[2]}}
+d={"session_id":os.environ.get("PAYLOAD_SESSION") or os.environ["TX_SID"],"cwd":sys.argv[1],"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":sys.argv[2]}}
+if d["session_id"] == "-": del d["session_id"]
 if sys.argv[3] != "-": d["transcript_path"]=sys.argv[3]
 if sys.argv[4] != "-": d["tool_use_id"]=sys.argv[4]
 if os.environ.get("PAYLOAD_DESC"): d["tool_input"]["description"]=os.environ["PAYLOAD_DESC"]
@@ -1457,7 +1467,7 @@ check "and the lessons review as unread" "FINDINGS UNREAD: the lessons review" "
 # 4. A record the gate cannot read refuses in its own words, never as one of the two cases.
 # ===========================================================================================
 reset_state; clean_review; new_tx
-fire "$REPO" "$CREATE" "$WORKDIR/no-such-transcript.jsonl"
+fire "$REPO" "$CREATE" "$WORKDIR/no-such/$SID.jsonl"
 check_eq "R5 a transcript that is not there refuses the opening" "2" "$rc"
 check "R5 in its own words" "RECORD NOT READ: the session's transcript" "$err"
 check_not "R5 not as a review still running" "STILL RUNNING" "$err"
@@ -1531,7 +1541,12 @@ python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$MISSING/lib" pr-review.sh >
 payload_of "$REPO" "$CREATE" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "R5 with lib/review-agents.py missing the opening is refused" "2" "$rc"
 check "R5 naming the file" "lib/review-agents.py is missing" "$(cat "$ERR")"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$MISSING/lib" review-agents.py >/dev/null || bad "lib/install-hook-libs.py could not put lib/review-agents.py back"; rm -f "$MISSING/lib/pr-opening.sh"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$MISSING/lib" review-agents.py >/dev/null || bad "lib/install-hook-libs.py could not put lib/review-agents.py back"; rm -f "$MISSING/lib/session_record.py"
+payload_of "$REPO" "$CREATE" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
+check_eq "R5 with lib/session_record.py missing the opening is refused" "2" "$rc"
+check "R5 naming the file" "lib/session_record.py is missing" "$(cat "$ERR")"
+check "R5 as a record not read" "RECORD NOT READ" "$(cat "$ERR")"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$MISSING/lib" session_record.py >/dev/null || bad "lib/install-hook-libs.py could not put lib/session_record.py back"; rm -f "$MISSING/lib/pr-opening.sh"
 payload_of "$REPO" "$CREATE" | bash "$MISSING/review-before-pr-gate.sh" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "R5 with lib/pr-opening.sh missing the opening is refused" "2" "$rc"
 check "R5 naming the file" "lib/pr-opening.sh is missing" "$(cat "$ERR")"
@@ -1724,17 +1739,14 @@ else
   check_not "F6 and not that the folder is outside a repository" "not inside a git repository" "$(cat "$ERR")"
 fi
 
-# F6. The record the payload names must be the one holding the call being judged: an empty file,
-# or another session's record, is the wrong file, never a session with no review agents.
+# F6. The record the payload names must be the session's own: an empty file under the session's
+# name holds no line of it, and is the wrong file, never a session with no review agents. (A
+# record that is the session's and does not hold the call yet is section 4a's.)
 new_tx
-EMPTY="$WORKDIR/empty.jsonl"; : > "$EMPTY"
+EMPTY="$WORKDIR/empty/$SID.jsonl"; mkdir -p "${EMPTY%/*}"; : > "$EMPTY"
 NO_CALL_LINE=1 fire "$REPO" "$CREATE" "$EMPTY"
 check_eq "F6 an empty record refuses the opening" "2" "$rc"
-check "F6 as a record that does not hold this call" "RECORD NOT READ: the session's transcript $EMPTY does not hold this call" "$err"
-NO_CALL_LINE=1 fire "$REPO" "$CREATE"
-check_eq "F6 a record that does not hold the call being judged refuses the opening" "2" "$rc"
-check "F6 naming the call" "does not hold this call ($CALL)" "$err"
-check "F6 and saying what to do next" "run this gh pr create again" "$err"
+check "F6 as a record that holds no line of the session" "RECORD NOT READ: the transcript $EMPTY holds no line of the session $SID" "$err"
 calln=$((calln + 1)); CALL="toolu_call$calln"
 payload_of "$REPO" "$CREATE" "$TX" - | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "F6 a payload carrying no tool use id refuses the opening" "2" "$rc"
@@ -1747,15 +1759,14 @@ chmod +x "$FAKEBIN/late-writer"
 payload_of "$REPO" "$CREATE" | REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/late-writer" bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "F6 a call written to the record while the gate waits for it is found" "0" "$rc"
 check_eq "F6 after one wait" "waited" "$(cat "$WORKDIR/waits" 2>/dev/null)"
+check_eq "F6 and nothing is said of a record that caught up" "" "$(cat "$OUT")$(cat "$ERR")"
 # A subagent's call is in the agent's own record, beside the session's.
 new_tx; calln=$((calln + 1)); CALL="toolu_call$calln"
 mkdir -p "${TX%.jsonl}/subagents"
 tx bash "${TX%.jsonl}/subagents/agent-a1b2c3.jsonl" "$CALL" "$CREATE"
 PAYLOAD_AGENT=a1b2c3 payload_of "$REPO" "$CREATE" | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "F6 a subagent's opening is found in the agent's own record" "0" "$rc"
-PAYLOAD_AGENT=zz9 payload_of "$REPO" "$CREATE" | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
-check_eq "F6 a subagent whose own record does not hold the call is refused" "2" "$rc"
-check "F6 naming the agent's record" "RECORD NOT READ: the record of the agent zz9" "$(cat "$ERR")"
+check_eq "F6 in silence" "" "$(cat "$OUT")$(cat "$ERR")"
 # An agent's record that is there and cannot be opened is said so, never as one without the call.
 tx bash "${TX%.jsonl}/subagents/agent-shut4.jsonl" "$CALL" "$CREATE"
 chmod 000 "${TX%.jsonl}/subagents/agent-shut4.jsonl"
@@ -1769,6 +1780,135 @@ else
 fi
 chmod 600 "${TX%.jsonl}/subagents/agent-shut4.jsonl"
 rm -rf "${TX%.jsonl}"
+
+# ===========================================================================================
+# 4a. Which record is the session's is told from the payload's transcript path and session id,
+# never from the call being judged: Claude Code can write a call to the record after that call's
+# hooks have ended, so a gate that needs the call there refuses every opening (claude-config#4585).
+# ===========================================================================================
+reset_state; clean_review; new_tx
+# The wait for the call is a program that counts its runs and writes nothing, so the record gets
+# the call only after every wait, as it does when Claude Code writes it once the hooks have ended.
+printf '#!/usr/bin/env bash\nprintf w >> "%s"\n' "$WORKDIR/waits-counted" > "$FAKEBIN/count-waits"; chmod +x "$FAKEBIN/count-waits"
+late_fire(){ : > "$WORKDIR/waits-counted"; NO_CALL_LINE=1 REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" fire "$@"; tx bash "$TX" "$CALL" "$2"; }
+late_fire "$REPO" "$CREATE"
+check_eq "T1 an opening whose call reaches the record only after the waits passes, with no review of the branch" "0" "$rc"
+check "T1 saying the record did not hold the call yet" "had not written this call" "$out"
+check "T1 and what that leaves unread" "A review agent started in the same message" "$out"
+check_eq "T1 after the reader's own bounded waits for it" "wwww" "$(cat "$WORKDIR/waits-counted")"
+check_eq "T1 and no line goes in the ledger of refusals" "0" "$(ledger_lines)"
+# Only the session knows whether its message started a review agent, so what the record being
+# behind leaves unread is handed to the session and is not a notice shown to Dan.
+check "T1 handed to the session" '"additionalContext"' "$out"
+check_not "T1 and not shown to Dan as a notice" '"systemMessage"' "$out"
+check_eq "T1 with nothing on stderr" "" "$err"
+# With something else said on the same pass, Dan is shown that alone and the session is handed both.
+new_tx; review_of toolu_R1; tx launched "$TX" toolu_R1; tx stopped "$TX" toolu_R1
+late_fire "$REPO" "$CREATE"
+check_eq "T1 an opening behind its record, after a review agent was stopped, passes" "0" "$rc"
+shown="$(printf '%s' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("systemMessage", ""))' 2>/dev/null)"
+handed="$(printf '%s' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("hookSpecificOutput", {}).get("additionalContext", ""))' 2>/dev/null)"
+check "T1 Dan is shown the stopped agent" "was stopped before it reported" "$shown"
+check_not "T1 and not the record being behind" "had not written this call" "$shown"
+check "T1 the session is handed the stopped agent" "was stopped before it reported" "$handed"
+check "T1 and the record being behind" "had not written this call" "$handed"
+reset_state; clean_review; new_tx
+# A call already in the record is passed in silence, with no wait.
+: > "$WORKDIR/waits-counted"
+REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/count-waits" fire "$REPO" "$CREATE"
+check_eq "T1 an opening whose call the record holds passes" "0" "$rc"
+check_eq "T1 in silence" "" "$out$err"
+check_eq "T1 with no wait" "" "$(cat "$WORKDIR/waits-counted")"
+
+# The gate's refusals stand where the record does not hold the call: a review still running, and
+# one whose report nobody has read.
+running_review
+late_fire "$REPO" "$CREATE"
+check_eq "T2 an opening while a review agent runs is refused, whether or not the record holds the call" "2" "$rc"
+check "T2 as still running" "STILL RUNNING: the review agent \"Review of the sync fix\"" "$err"
+check_not "T2 never as a record not read" "RECORD NOT READ" "$err"
+unread_review
+late_fire "$REPO" "$CREATE"
+check_eq "T2 an opening with an unread report is refused, whether or not the record holds the call" "2" "$rc"
+check "T2 as findings unread" "FINDINGS UNREAD: the review agent \"Review of the sync fix\"" "$err"
+check_not "T2 never as a record not read" "RECORD NOT READ" "$err"
+
+# A pull request in a second repository, opened from a session whose own project is another
+# checkout: the session's record sits under its own project's folder, and is read the same.
+ORIGIN2="$WORKDIR/origin2.git"
+git init -q --bare "$ORIGIN2"
+REPO2="$WORKDIR/gadget"
+git init -q "$REPO2"
+G2(){ git -C "$REPO2" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+G2 symbolic-ref HEAD refs/heads/main
+printf 'x = 1\n' > "$REPO2/gadget.py"
+G2 add gadget.py
+G2 commit -q -m seed
+G2 remote add origin https://github.com/acme/gadget.git
+G2 config url."$ORIGIN2".insteadOf https://github.com/acme/gadget.git
+G2 push -q -u origin main 2>/dev/null
+git -C "$ORIGIN2" symbolic-ref HEAD refs/heads/main
+G2 remote set-head origin main 2>/dev/null || true
+G2 checkout -q -b feat/gadget
+printf 'x = 2\n' > "$REPO2/gadget.py"
+G2 commit -q -am "one"
+HEAD2="$(G2 rev-parse HEAD)"
+KEY2="$(bash -c ". '$DIR/lib/ai-review-common.sh'; ar_repo_key '$REPO2'")"
+FINAL2="$AI_REVIEW_STATE_DIR/$KEY2-pr-$HEAD2.txt"
+FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" start --gate push --dir "$REPO2" --sha "$HEAD2" --branch feat/gadget >/dev/null 2>&1
+hang_wait '[ -e "$FINAL2" ] || [ ! -e "$FINAL2.pending" ]'
+[ -e "$FINAL2" ] || bad "T3 the second repository's clean review never finished"
+case "$TX" in *"/projects/-Users-robin-knightley-Apps-widget/"*) ok ;; *) bad "T3 the record is not under the folder of the session's own project" ;; esac
+new_tx
+late_fire "$REPO2" "$CREATE"
+check_eq "T3 an opening in a second repository passes with no review of its branch" "0" "$rc"
+new_tx
+late_fire "$REPO" "cd $REPO2 && $CREATE"
+check_eq "T3 and so does one that goes to the second repository from the session's own checkout" "0" "$rc"
+new_tx; review_of toolu_R1 feat/gadget; tx launched "$TX" toolu_R1
+late_fire "$REPO2" "$CREATE"
+check_eq "T3 an opening in a second repository is refused while a review of its branch runs" "2" "$rc"
+check "T3 as still running" "STILL RUNNING: the review agent" "$err"
+check "T3 naming the second repository's branch" "Refusing to open the pull request for feat/gadget" "$err"
+new_tx; review_of toolu_R1 feat/sync; tx launched "$TX" toolu_R1
+late_fire "$REPO2" "$CREATE"
+check_eq "T3 and is not held for a review of another repository's branch" "0" "$rc"
+
+# A record that cannot be told to be the session's is refused, whatever it holds.
+OTHER_SID="7b3e9a10-2c4d-4e5f-8a6b-9c0d1e2f3a4b"
+new_tx
+PAYLOAD_SESSION="$OTHER_SID" fire "$REPO" "$CREATE"
+check_eq "T4 a payload whose session id is not the one its record is named for is refused, though the record holds the call" "2" "$rc"
+check "T4 as a record not read" "RECORD NOT READ: the hook payload names the transcript" "$err"
+check "T4 naming the session the payload gives" "$OTHER_SID" "$err"
+check_not "T4 never as a review still running" "STILL RUNNING" "$err"
+new_tx
+PAYLOAD_SESSION=- fire "$REPO" "$CREATE"
+check_eq "T4 a payload carrying no session id is refused" "2" "$rc"
+check "T4 saying so" "RECORD NOT READ: the hook payload carries no session_id" "$err"
+# A file under the session's name, none of whose lines carries its id, is another session's record.
+: > "$TX"; TX_SID="$OTHER_SID" tx bash "$TX" toolu_theirs "ls"
+NO_CALL_LINE=1 fire "$REPO" "$CREATE"
+check_eq "T4 a record none of whose lines carries the session's id is refused" "2" "$rc"
+check "T4 saying no line carries it" "holds no line of the session $SID" "$err"
+# A record named for another session that holds this session's lines is still not the one named.
+WRONG="${TX%/*}/$OTHER_SID.jsonl"
+cp "$TX" "$WRONG"; new_tx
+fire "$REPO" "$CREATE" "$WRONG"
+check_eq "T4 a transcript path named for another session is refused" "2" "$rc"
+check "T4 as a record not read" "RECORD NOT READ: the hook payload names the transcript" "$err"
+rm -f "$WRONG"
+
+# A subagent's opening is judged from the session's record too, whether or not the agent's own
+# record holds the call yet.
+new_tx
+PAYLOAD_AGENT=zz9 late_fire "$REPO" "$CREATE"
+check_eq "T5 a subagent's opening whose call its own record does not hold yet passes, with no review of the branch" "0" "$rc"
+check "T5 saying the record did not hold the call yet" "had not written this call" "$out"
+running_review
+PAYLOAD_AGENT=zz9 late_fire "$REPO" "$CREATE"
+check_eq "T5 and is refused while a review agent runs" "2" "$rc"
+check "T5 as still running" "STILL RUNNING: the review agent" "$err"
 
 # ===========================================================================================
 # 4b. F4. A gh pr create that opens nothing leaves before the reviews are asked.

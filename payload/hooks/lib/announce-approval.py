@@ -398,6 +398,8 @@ import sys
 import time
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import session_record  # noqa: E402  (a hook's own call in its session's record, beside this file)
 
 SOURCE = "changelog-announce"
 APPROVE = "Approve the wording"
@@ -1166,13 +1168,11 @@ def _wording_noted(ask, sent, deadline):
 
 def _ask_of(transcript_path, session_id, picker):
     """The input of the AskUserQuestion call picker names, as the session's transcript holds it, or
-    None when it holds no such call."""
-    uid = picker.encode("utf-8", "surrogatepass")
-    for _, e in _entries(transcript_path, session_id, lambda raw: uid in raw):
-        for item in _items(e):
-            if (item.get("type") == "tool_use" and item.get("id") == picker and item.get("name") == "AskUserQuestion"
-                    and isinstance(item.get("input"), dict)):
-                return item["input"]
+    None when it holds no such call. A hook's own call is looked up by the shared reader, which
+    never waits for it: the record often does not hold a picker yet when its hook runs."""
+    block = session_record.call_block(transcript_path, session_id, picker)
+    if block is not None and block.get("name") == "AskUserQuestion" and isinstance(block.get("input"), dict):
+        return block["input"]
     return None
 
 
