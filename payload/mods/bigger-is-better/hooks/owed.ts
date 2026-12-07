@@ -1108,8 +1108,8 @@ const pickStands = (label: string, opens: string, s: Stored): string => `Dan cho
  * own result, with the label he chose there, and only then is anything written: his answer is
  * written to the offer as his pick, by the offer's own write, where pickAnswered says it is one.
  * Without it the store is only read, and a pick is said only where the offer holds it. An answer
- * that is no pick is told as the question's own words tell it, with an events line that says why.
- * Never throws.
+ * that is no pick is told as the question's own words tell it, or, where the offer already holds
+ * another pick of his, with both answers; either way an events line says why. Never throws.
  */
 async function pickTold($: EngineInterface, o: Owed, chose: string, read?: { label: string }): Promise<string | undefined> {
   if (!namesVersion(o, chose)) return undefined
