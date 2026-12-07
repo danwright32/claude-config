@@ -2190,6 +2190,16 @@ const morningIo = ($: EngineInterface): MorningIo => ({
   gh: args => ghAnyAccount($, args),
   itemState: item => namedState($, item),
   repo: () => repoOf($),
+  commands: raw => readCommands($, raw),
+  // A worktree of the session's own repository shares its main working tree, which is how one is told.
+  branchOf: async dir => {
+    const root = (await repoOf($)).root
+    if (root === null) return null
+    const there = await $.modkit.branch({ path: dir })
+    const here = await $.modkit.branch({ path: root })
+    if (!there || !here || 'unreadable' in there || 'unreadable' in here) return null
+    return { issues: there.issues, own: there.main === here.main }
+  },
   questionAnswered: (dir, n, answer) => questionAnswered($, dir, n, answer),
 })
 

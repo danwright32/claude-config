@@ -3,12 +3,29 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { heldSettled, githubSettles, type MorningIo } from '../hooks/morningwire.ts'
 
 const ROOT = '/Users/dan/Apps/config'
+const TREE = `${ROOT}/.claude/worktrees/fix-4605`
 const GREEN = JSON.stringify({ state: 'OPEN', statusCheckRollup: [{ conclusion: 'SUCCESS' }, { conclusion: 'SKIPPED' }] })
+const UNCERTAIN = 'run a gh command whose flags cannot be read'
 
-// What GitHub and the disk say in one case: the state of each number, the folders that exist, and
-// what `gh pr view` answers for a pull request.
-type Case = { states?: Record<number, 'open' | 'closed'>; folders?: string[]; pr?: Record<number, string>; root?: string | null; slug?: string | null; asked?: string[] }
-const settledBy = (c: Case, label: string, call: string) => {
+// One command as mod-kit reads it: a gh call, a run of the merge helper, or any other words.
+type Reading = { positionals: string[]; named?: string | null; unreadable?: boolean }
+const read = (sub: string, act: string, r: Reading) => ({ sub, act, flags: [], positionals: r.positionals, ...(r.named !== undefined ? { named: r.named } : {}), unreadable: r.unreadable === true })
+const gh = (sub: string, act: string, r: Reading) => ({ words: ['gh', sub, act, ...r.positionals], gh: read(sub, act, r) })
+const helper = (r: Reading) => ({ words: ['bash', 'merge-when-ready.sh', ...r.positionals], mergeHelper: read('pr', 'merge', r) })
+const words = (...w: string[]) => ({ words: w })
+
+// What GitHub and the disk say in one case: the state of each item as owner/name#N, the folders
+// that exist, what `gh pr view` answers, the commands the call reads as, and where a folder stands.
+type Case = {
+  states?: Record<string, 'open' | 'closed'>
+  folders?: string[]
+  pr?: Record<number, string>
+  slug?: string | null
+  cmds?: unknown[] | Error
+  branches?: Record<string, { issues: number[]; own: boolean } | null>
+  asked?: string[]
+}
+const settledBy = (c: Case, label: string, call = 'the call as written') => {
   const io: MorningIo = {
     sleepDir: async () => '/sleep',
     writeWhole: async () => null,
@@ -19,69 +36,90 @@ const settledBy = (c: Case, label: string, call: string) => {
     },
     itemState: async item => {
       c.asked?.push(`${item.repo}#${item.number}`)
-      const s = c.states?.[item.number]
+      const s = c.states?.[`${item.repo}#${item.number}`]
       return s === undefined ? { state: 'unchecked', why: 'GitHub did not answer' } : { state: s }
     },
-    repo: async () => ({ root: c.root === undefined ? ROOT : c.root, slug: c.slug === undefined ? 'o/r' : c.slug }),
+    repo: async () => ({ root: ROOT, slug: c.slug === undefined ? 'o/r' : c.slug }),
     questionAnswered: async () => [],
+    commands: async () => {
+      if (c.cmds instanceof Error) throw c.cmds
+      return (c.cmds ?? []) as never
+    },
+    branchOf: async dir => c.branches?.[dir] ?? null,
   }
   const $ = { fs: { exists: async (p: string) => (c.folders ?? [ROOT]).some(f => f === p) } }
   return heldSettled($ as never, io, { label, call })
 }
 
-test('a held call whose worktree is gone is settled by that, said with the folder name, and one whose worktree stands is not', async () => {
-  const call = `git -C ${ROOT}/.claude/worktrees/fix-4605 push origin fix/4605`
-  expect(await settledBy({ folders: [ROOT] }, 'push a branch that could not be read', call)).toBe('the worktree it ran in, fix-4605, is gone')
-  expect(await settledBy({ folders: [ROOT, `${ROOT}/.claude/worktrees/fix-4605`], states: { 4605: 'open' } }, 'push a branch that could not be read', call)).toBeNull()
+test('a held call whose worktree is gone is settled by that, said with the folder name', async () => {
+  expect(await settledBy({ folders: [ROOT] }, 'push a branch that could not be read', `git -C ${TREE} push origin fix/4605`)).toBe('the worktree it ran in, fix-4605, is gone')
 })
 
-test('a held call is settled when everything it names on GitHub is closed or merged, and asked when any one is open or could not be read', async () => {
-  expect(await settledBy({ states: { 44: 'closed' } }, 'merge a PR', 'gh pr merge 44 --squash')).toBe('#44 is closed or merged')
-  expect(await settledBy({ states: { 44: 'closed', 45: 'closed' } }, 'close a pull request', 'gh pr close 44 && gh pr close 45')).toBe('#44 is closed or merged, and #45 is closed or merged')
-  expect(await settledBy({ states: { 44: 'closed', 45: 'open' } }, 'close a pull request', 'gh pr close 44 && gh pr close 45')).toBeNull()
-  expect(await settledBy({ states: {} }, 'merge a PR', 'gh pr merge 44 --squash')).toBeNull()
-  expect(await settledBy({ states: { 44: 'closed' }, slug: null }, 'merge a PR', 'gh pr merge 44 --squash')).toBeNull()
+test('a held call in a worktree that stands is settled when every issue its branch names is closed, and only for a checkout of this repository', async () => {
+  const call = `cd ${TREE} && bash payload/hooks/test-merge-when-ready.sh`
+  const stands = { folders: [ROOT, TREE], cmds: [words('cd', TREE), words('bash', 'payload/hooks/test-merge-when-ready.sh')] }
+  const own = { [TREE]: { issues: [4605], own: true } }
+  expect(await settledBy({ ...stands, branches: own, states: { 'o/r#4605': 'closed' } }, 'run a script whose body could not be read', call)).toBe('#4605 is closed or merged')
+  expect(await settledBy({ ...stands, branches: own, states: { 'o/r#4605': 'open' } }, 'run a script whose body could not be read', call)).toBeNull()
+  // A worktree of another repository names another repository's numbers.
+  expect(await settledBy({ ...stands, branches: { [TREE]: { issues: [4605], own: false } }, states: { 'o/r#4605': 'closed' } }, 'run a script whose body could not be read', call)).toBeNull()
+  // A branch that could not be read, or that names no issue, settles nothing.
+  expect(await settledBy({ ...stands, states: { 'o/r#4605': 'closed' } }, 'run a script whose body could not be read', call)).toBeNull()
+  expect(await settledBy({ ...stands, branches: { [TREE]: { issues: [], own: true } } }, 'run a script whose body could not be read', call)).toBeNull()
 })
 
-test('a merge whose pull request is open and green is still asked: only a call whose effect could not be told, and that reads as no merge, is settled by a green pull request', async () => {
-  const c = { states: { 31: 'open' as const }, pr: { 31: GREEN } }
-  expect(await settledBy(c, 'merge a PR', 'gh pr merge 31 --squash')).toBeNull()
-  expect(await settledBy(c, 'run a gh command whose flags cannot be read', 'gh pr ready 31 "$FLAGS"')).toBe('pull request #31 is open with every check green')
+test('a held call is settled when every pull request or issue its commands name is closed or merged, and asked when any one is open or could not be read', async () => {
+  const one = [gh('pr', 'merge', { positionals: ['44'] })]
+  const two = [gh('pr', 'close', { positionals: ['44'] }), gh('issue', 'close', { positionals: ['45'] })]
+  expect(await settledBy({ cmds: one, states: { 'o/r#44': 'closed' } }, 'merge a PR')).toBe('#44 is closed or merged')
+  expect(await settledBy({ cmds: [helper({ positionals: ['44'] })], states: { 'o/r#44': 'closed' } }, 'merge a PR')).toBe('#44 is closed or merged')
+  expect(await settledBy({ cmds: two, states: { 'o/r#44': 'closed', 'o/r#45': 'closed' } }, 'close a pull request')).toBe('#44 is closed or merged, and #45 is closed or merged')
+  expect(await settledBy({ cmds: two, states: { 'o/r#44': 'closed', 'o/r#45': 'open' } }, 'close a pull request')).toBeNull()
+  expect(await settledBy({ cmds: one, states: {} }, 'merge a PR')).toBeNull()
+  expect(await settledBy({ cmds: one, states: { 'o/r#44': 'closed' }, slug: null }, 'merge a PR')).toBeNull()
+  expect(await settledBy({ cmds: new Error('the reader threw'), states: { 'o/r#44': 'closed' } }, 'merge a PR')).toBeNull()
+})
+
+test('a merge whose pull request is open and green is still asked: only a call whose effect could not be told, and whose words name no merge, is settled by a green pull request', async () => {
+  const c = { states: { 'o/r#31': 'open' as const }, pr: { 31: GREEN } }
+  expect(await settledBy({ ...c, cmds: [gh('pr', 'merge', { positionals: ['31'] })] }, 'merge a PR', 'gh pr merge 31 --squash')).toBeNull()
+  expect(await settledBy({ ...c, cmds: [gh('pr', 'ready', { positionals: ['31'] })] }, UNCERTAIN, 'gh pr ready 31 "$FLAGS"')).toBe('pull request #31 is open with every check green')
   // The reader could not tell what it does, and its own words say merge: the merge has not happened, so Dan is asked.
-  expect(await settledBy(c, 'run a gh command whose flags cannot be read', 'gh pr merge 31 "$FLAGS"')).toBeNull()
-  expect(await settledBy(c, 'call the GitHub API with a query that could not be read', 'gh api graphql -f query="$Q" # mergePullRequest for #31')).toBeNull()
+  expect(await settledBy({ ...c, cmds: [gh('pr', 'merge', { positionals: ['31'] })] }, UNCERTAIN, 'gh pr merge 31 "$FLAGS"')).toBeNull()
+  expect(await settledBy({ ...c, cmds: [gh('pr', 'view', { positionals: ['31'] })] }, UNCERTAIN, 'gh pr view 31 && gh api graphql -f query="$Q" # mergePullRequest')).toBeNull()
 })
 
 test('a pull request with a check that failed, one still running, one with no check at all, and one GitHub would not show are each still asked', async () => {
-  const uncertain = 'run a gh command whose flags cannot be read'
+  const cmds = [gh('pr', 'ready', { positionals: ['31'] })]
   const call = 'gh pr ready 31 "$FLAGS"'
-  const withChecks = (checks: unknown[], state = 'OPEN') => ({ states: { 31: 'open' as const }, pr: { 31: JSON.stringify({ state, statusCheckRollup: checks }) } })
-  expect(await settledBy(withChecks([{ conclusion: 'SUCCESS' }, { conclusion: 'FAILURE' }]), uncertain, call)).toBeNull()
-  expect(await settledBy(withChecks([{ conclusion: '', state: 'PENDING' }]), uncertain, call)).toBeNull()
-  expect(await settledBy(withChecks([]), uncertain, call)).toBeNull()
-  expect(await settledBy({ states: { 31: 'open' } }, uncertain, call)).toBeNull()
-  expect(await settledBy({ states: { 31: 'open' }, pr: { 31: 'not json' } }, uncertain, call)).toBeNull()
+  const withChecks = (checks: unknown[], state = 'OPEN') => ({ cmds, states: { 'o/r#31': 'open' as const }, pr: { 31: JSON.stringify({ state, statusCheckRollup: checks }) } })
+  expect(await settledBy(withChecks([{ conclusion: 'SUCCESS' }, { conclusion: 'FAILURE' }]), UNCERTAIN, call)).toBeNull()
+  expect(await settledBy(withChecks([{ conclusion: '', state: 'PENDING' }]), UNCERTAIN, call)).toBeNull()
+  expect(await settledBy(withChecks([]), UNCERTAIN, call)).toBeNull()
+  expect(await settledBy({ cmds, states: { 'o/r#31': 'open' } }, UNCERTAIN, call)).toBeNull()
+  expect(await settledBy({ cmds, states: { 'o/r#31': 'open' }, pr: { 31: 'not json' } }, UNCERTAIN, call)).toBeNull()
 })
 
-test('a call that names another repository, or changes to a folder outside this checkout and its worktrees, is never settled from this repository\'s numbers', async () => {
-  const closed = { states: { 44: 'closed' as const } }
-  expect(await settledBy(closed, 'merge a PR', 'gh pr merge 44 --repo other/thing --squash')).toBeNull()
-  expect(await settledBy(closed, 'merge a PR', 'gh pr merge 44 -R other/thing')).toBeNull()
-  expect(await settledBy(closed, 'merge through the GitHub API (repos/other/thing/pulls/44/merge)', 'gh api -X PUT repos/other/thing/pulls/44/merge')).toBeNull()
-  expect(await settledBy(closed, 'merge a PR', 'cd /Users/dan/Apps/other && gh pr merge 44')).toBeNull()
-  expect(await settledBy(closed, 'merge a PR', 'cd ../other && gh pr merge 44')).toBeNull()
-  expect(await settledBy(closed, 'merge a PR', 'cd "$WHERE" && gh pr merge 44')).toBeNull()
-  expect(await settledBy({ ...closed, root: null }, 'merge a PR', `cd ${ROOT} && gh pr merge 44`)).toBeNull()
-  // The controls: this repository named in any case, and a folder inside the checkout or a worktree of it.
-  expect(await settledBy(closed, 'merge a PR', 'gh pr merge 44 --repo O/R --squash')).toBe('#44 is closed or merged')
-  expect(await settledBy({ ...closed, folders: [ROOT, `${ROOT}/.claude/worktrees/fix-9`] }, 'merge a PR', `cd ${ROOT}/.claude/worktrees/fix-9 && gh pr merge 44`)).toBe('#44 is closed or merged')
-  // A session standing in a worktree reads a sibling worktree as the same repository.
-  expect(await settledBy({ ...closed, root: `${ROOT}/.claude/worktrees/fix-1`, folders: [`${ROOT}/.claude/worktrees/fix-9`] }, 'merge a PR', `git -C ${ROOT}/.claude/worktrees/fix-9 status && gh pr merge 44`)).toBe('#44 is closed or merged')
+test('a number is read in the repository its command names, and a command whose repository or number cannot be told settles nothing', async () => {
+  const here = { 'o/r#44': 'closed' as const }
+  // Named apart: this repository's #44 being closed says nothing of the other's.
+  expect(await settledBy({ cmds: [gh('pr', 'merge', { positionals: ['44'], named: 'Other/Thing' })], states: here }, 'merge a PR')).toBeNull()
+  expect(await settledBy({ cmds: [gh('pr', 'merge', { positionals: ['44'], named: 'Other/Thing' })], states: { 'other/thing#44': 'closed' } }, 'merge a PR')).toBe('other/thing#44 is closed or merged')
+  // A repository the reader could not read, a call it could not read, a line that changes folder first, and a call naming no one number.
+  expect(await settledBy({ cmds: [gh('pr', 'merge', { positionals: ['44'], named: null })], states: here }, 'merge a PR')).toBeNull()
+  expect(await settledBy({ cmds: [helper({ positionals: ['44'], unreadable: true })], states: here }, 'merge a PR')).toBeNull()
+  expect(await settledBy({ cmds: [words('cd', '/Users/dan/Apps/other'), gh('pr', 'merge', { positionals: ['44'] })], states: here }, 'merge a PR')).toBeNull()
+  expect(await settledBy({ cmds: [gh('pr', 'merge', { positionals: [] })], states: here }, 'merge a PR')).toBeNull()
+  expect(await settledBy({ cmds: [gh('pr', 'merge', { positionals: ['44', '45'] })], states: { ...here, 'o/r#45': 'closed' } }, 'merge a PR')).toBeNull()
+  // One command that can be read beside one that cannot is still not settled.
+  expect(await settledBy({ cmds: [gh('pr', 'close', { positionals: ['44'] }), gh('pr', 'merge', { positionals: [] })], states: here }, 'merge a PR')).toBeNull()
 })
 
-test('a held call that names nothing GitHub holds and no worktree is asked, with GitHub never read', async () => {
+test('a held call that names no pull request, issue or worktree is asked, with GitHub never read: a number that is something else is no issue', async () => {
   const asked: string[] = []
-  expect(await settledBy({ asked }, 'delete a branch', 'git push origin --delete replaced-fix')).toBeNull()
+  expect(await settledBy({ asked, cmds: [words('git', 'push', 'origin', '--delete', 'replaced-fix')] }, 'delete a branch')).toBeNull()
+  expect(await settledBy({ asked, cmds: [gh('run', 'rerun', { positionals: ['44'] })], states: { 'o/r#44': 'closed' } }, 'rerun a workflow')).toBeNull()
+  expect(await settledBy({ asked, cmds: [words('git', 'commit', '-m', 'Fix the gate (#44)')], states: { 'o/r#44': 'closed' } }, 'commit')).toBeNull()
   expect(asked).toEqual([])
 })
 

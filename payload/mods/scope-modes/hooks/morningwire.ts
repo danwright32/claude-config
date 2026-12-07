@@ -8,8 +8,10 @@ import { sameCall } from './mod-kit/morningpicker.ts'
 import { askFault } from './mod-kit/shown.ts'
 import { MORNING_TOOL, besideOf, morningCall, pageOf, pastedTicks, readBackCall, rowsOf, tickedIn, type KeptMorning, type Offered } from './morningbatch.ts'
 import type { HeldDelivery } from './nightheld.ts'
+import type { Cmd } from './nobuild.ts'
 import type { ItemState, Named } from './settled.ts'
 import { lookKinds, sameRows, type NightQuestion } from './wake.ts'
+import { mergeRunOf, movesFolder } from './winddown.ts'
 
 
 /** What the wiring needs of the mod around it, each already bound to the session. */
@@ -24,6 +26,10 @@ export type MorningIo = {
   itemState: (item: Named) => Promise<ItemState>
   /** The session's checkout and its repository as owner/name, each null where it could not be told. */
   repo: () => Promise<{ root: string | null; slug: string | null }>
+  /** A command line's commands, each with mod-kit's reading of it as a gh call or a merge helper run. */
+  commands: (raw: string) => Promise<readonly Pick<Cmd, 'words' | 'gh' | 'mergeHelper'>[]>
+  /** Where a folder stands: the issues its branch names, and whether it is a checkout of the session's repository. Null when it cannot be read. */
+  branchOf: (dir: string) => Promise<{ issues: number[]; own: boolean } | null>
   /** Records Dan's answer to question `n` of this morning, and says what came of it. */
   questionAnswered: (dir: string, n: string, answer: string) => Promise<string[]>
 }
@@ -44,29 +50,10 @@ export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges:
 
 // A held or refused call whose label says the reader could not tell what it does: the only kind a green pull request settles.
 const UNCERTAIN_CALL = /could not be read|cannot be read|cannot follow|could not judge|could not be told/
-const HELD_FOLDER = /(?:scratchpad|worktrees)\/(?:[a-z]+-)*(\d{2,6})(?=[-/\s"'`]|$)/g
-const HELD_NAMED = /(?:\b(?:pr|issue)\s+(?:merge|view|close|ready|checks)\s+#?|merge-when-ready\.sh\s+|#)(\d{1,6})\b/gi
 const HELD_WORKTREE = /(\/[^\s"'`;|&]+\/\.claude\/worktrees\/[A-Za-z0-9._-]+)/g
-// Where a call's own text places it: the folders it changes to and the repositories it names.
-const CALL_FOLDER = /(?:\bcd\s+|\s-C\s+|--git-dir[=\s]+|--work-tree[=\s]+|\bGIT_DIR=|\bGIT_WORK_TREE=)["']?([^\s"';|&]+)/g
-const CALL_REPO = /(?:--repo[=\s]+|\s-R\s+|\brepos\/|github\.com[/:])["']?([\w.-]+\/[\w.-]+?)(?:\.git)?(?=[\s"'/]|$)/g
 const CALL_MERGES = /merge/i
-
-/**
- * Whether a call's own text keeps it in the session's repository: every repository it names is that
- * one, and every folder it changes to lies in that checkout or a worktree of it. A number read from
- * a call placed anywhere else is another repository's number, so nothing is settled from it.
- */
-const inOwnRepo = (call: string, root: string | null, slug: string): boolean => {
-  if ([...call.matchAll(CALL_REPO)].some(m => (m[1] as string).toLowerCase() !== slug.toLowerCase())) return false
-  const main = root === null ? null : root.replace(/\/\.claude\/worktrees\/[^/]+\/?$/, '')
-  return [...call.matchAll(CALL_FOLDER)].every(m => {
-    const dir = m[1] as string
-    if (/^[~$]|\.\.|[$`]/.test(dir)) return false
-    if (!dir.startsWith('/')) return true
-    return main !== null && (dir === main || dir.startsWith(`${main}/`))
-  })
-}
+// gh's subcommands whose one number is a pull request or an issue: a run's or a release's number is neither.
+const NAMES_ITEM = new Set(['pr', 'issue'])
 
 const prOpenAndGreen = async (io: MorningIo, repo: string, n: number): Promise<boolean> => {
   const r = await io.gh(['pr', 'view', String(n), '--repo', repo, '--json', 'state,statusCheckRollup'])
@@ -83,29 +70,55 @@ const prOpenAndGreen = async (io: MorningIo, repo: string, n: number): Promise<b
 // Whether a held or refused call is still needed (#4561), or the fact that settles it: the worktree
 // it ran in is gone, everything it names on GitHub is closed or merged, or, for a call the reader
 // could not tell the effect of and whose words name no merge, the pull request it names is open with
-// every check green (a merge still waits on Dan however green its pull request is). A check
-// that cannot be made settles nothing, so the row is asked.
+// every check green (a merge still waits on Dan however green its pull request is). What a call
+// names is read as the mod's other rules read it: the one pull request or issue each gh command or
+// merge helper run names, in the repository that command names, and the issues the branch of a
+// worktree of this repository names. A command whose number or repository cannot be told, and a
+// check that cannot be made, settle nothing, so the row is asked.
 export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDelivery): Promise<string | null> {
   const text = `${h.label} ${h.call}`
+  const { slug: own } = await io.repo().catch(() => ({ root: null, slug: null }))
+  const named: Named[] = []
   for (const dir of new Set([...text.matchAll(HELD_WORKTREE)].map(m => m[1] as string))) {
+    let stands: boolean
     try {
-      if (!(await $.fs.exists(dir))) return `the worktree it ran in, ${dir.split('/').pop()}, is gone`
+      stands = await $.fs.exists(dir)
     } catch {
       // Not known, so not settled by this.
+      continue
     }
+    if (!stands) return `the worktree it ran in, ${dir.split('/').pop()}, is gone`
+    const at = await io.branchOf(dir).catch(() => null)
+    if (at?.own && own) named.push(...at.issues.map(number => ({ repo: own, number })))
   }
-  const numbers = [...new Set([...text.matchAll(HELD_FOLDER), ...text.matchAll(HELD_NAMED)].map(m => Number(m[1])))].filter(n => n > 0)
-  if (!numbers.length) return null
-  const { root, slug: repo } = await io.repo().catch(() => ({ root: null, slug: null }))
-  if (!repo || !inOwnRepo(h.call, root, repo)) return null
+  let cmds: Awaited<ReturnType<MorningIo['commands']>>
+  try {
+    cmds = await io.commands(h.call)
+  } catch {
+    return null
+  }
+  const moved = movesFolder(cmds)
+  for (const c of cmds) {
+    const reading = c.mergeHelper ?? (c.gh && NAMES_ITEM.has(c.gh.sub) ? c.gh : undefined)
+    if (!reading) continue
+    const run = mergeRunOf(reading, moved)
+    const repo = run?.repo ?? own
+    if (!run || !repo) return null
+    named.push({ repo, number: run.number })
+  }
   const said: string[] = []
-  for (const n of numbers) {
-    const state = await io.itemState({ repo, number: n }).catch((): ItemState => ({ state: 'unchecked', why: 'not read' }))
-    if (state.state === 'closed') said.push(`#${n} is closed or merged`)
-    else if (state.state === 'open' && UNCERTAIN_CALL.test(h.label) && !CALL_MERGES.test(text) && (await prOpenAndGreen(io, repo, n))) said.push(`pull request #${n} is open with every check green`)
+  const seen = new Set<string>()
+  for (const item of named) {
+    const key = `${item.repo}#${item.number}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const name = item.repo === own ? `#${item.number}` : key
+    const state = await io.itemState(item).catch((): ItemState => ({ state: 'unchecked', why: 'not read' }))
+    if (state.state === 'closed') said.push(`${name} is closed or merged`)
+    else if (state.state === 'open' && UNCERTAIN_CALL.test(h.label) && !CALL_MERGES.test(text) && (await prOpenAndGreen(io, item.repo, item.number))) said.push(`pull request ${name} is open with every check green`)
     else return null
   }
-  return said.join(', and ')
+  return said.length ? said.join(', and ') : null
 }
 
 const UNREAD_AT_ALL = /GitHub was not checked at all/
