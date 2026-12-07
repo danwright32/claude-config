@@ -15437,9 +15437,14 @@ on); any other failure to ask gh is said each time. A question that has come due
 also holds the turn's end, once per question in a chain of turn ends, where the start said
 somebody is at the prompt and scope modes says neither asleep nor away. The hold hands the
 session the question to ask under a `bigger-is-better-owed:<id>` source, in the mod's own
-words: leave it at the patch or build the deeper fix; keep what was built or build the bigger
-one next. Any other wording under that source is refused, and only a label Dan chose in the
-dialog is recorded. The hold is a `classic.Stop` hook, which runs only while the managed
+words: keep the patch or start the deeper fix; stop at what was built or build the bigger
+version too. Since #4403 these questions are built from parts like the result questions below,
+out of the job's own record, and asked only with the session's recommendation. The on return
+question says what git shows was built under the release: where nothing was, it offers both
+versions again, and where the guard could not tell, it says so and never words the job as
+built. The list at a session start measures a release the same way before it names it. Any
+other wording under that source is refused, and only a label Dan chose in the dialog is
+recorded. The hold is a `classic.Stop` hook, which runs only while the managed
 settings file keeps Claude Code's security default out of first place; without it the list at
 each start still stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away").
 Since #4182 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a
