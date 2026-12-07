@@ -10900,9 +10900,21 @@ parts holds for these.
     `other-words`, `already-picked`, `answered-otherwise`, or `not-written` after a cut).
   - **What its record says.** While the offer waits and removes nothing, each of the two
     answers says "recorded as your pick on its offer" in the question's record text, which the
-    night note and the `owed-answered` line hold; with no offer waiting, or one a version of
+    night note holds before he answers; with no offer waiting, or one a version of
     which removes something, it says "offered to you again first, for your pick", as before.
     The dialog draws neither, so no question or label Dan reads changed.
+  - **What the record of his answer says.** The question's record text says what an answer
+    does before he gives it, and the pick is written after his answer, by a write that can
+    find the offer gone, answered or changed. So the `owed-answered` line is written once
+    `pickTold` knows what came of the answer, and says that in the line of the answer he chose
+    (`answeredText`): "recorded as your pick on its offer" only where the pick was written
+    from it, "already your pick on its offer" where the offer held that pick already, "no
+    pick, as its offer holds another pick of yours" where it held the other, and "offered to
+    you again first, for your pick" in every case the session is told to make the offer
+    again. An answer he did not choose that the question worded as his pick reads "not
+    chosen". The `picked` line holds the same text. A hook cut before the line was written
+    leaves it to the catch, which reads what came of the answer from the store and writes no
+    pick.
   - **His answer first, then the pick.** The answer is stored on the question by a write only
     one dialog can win, and the pick is written after it. A pick the store does not keep is
     said as the guard's own failure, his answer stands, and the session is told to make the

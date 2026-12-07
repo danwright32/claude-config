@@ -1391,12 +1391,20 @@ test('rule 3: a hook cut after Dan answered the nothing built question writes no
   expect(context(unpicked)).not.toMatch(/it is his pick|already holds this pick/)
   expect(between.store['offer:o1']).toEqual(waiting)
   expect(between.decisions().map(l => l.kind)).toEqual(['owed-answered'])
+  // The question said his answer would be his pick, and the line written for his answer says what came of it: no pick.
+  expect(doesOf(open)).toEqual(['recorded as your pick on its offer', 'recorded as your pick on its offer'])
+  const cameOf = (w: { decisions: () => Record<string, unknown>[] }) => String(w.decisions()[0]?.question).split('\n').slice(-2)
+  expect(cameOf(between)).toEqual(['Build the bigger version: offered to you again first, for your pick', 'Build it as asked: not chosen'])
+  expect(JSON.stringify(between.decisions())).not.toMatch(/recorded as (your|his) pick/)
   // Cut after both were stored: the pick the offer holds is said, and nothing more is written to it.
   const picked = { ...waiting, state: 'picked', picked: { picked: 'bigger', recommended: 'bigger', at: AT, session: 's1' } }
   const after = engine({ 'owed:t1': { ...open, ...answer }, 'offer:o1': picked })
   const stands = await askCatch()(after.$, own, cutNext(true, chosen))
   expect(context(stands)).toContain('Dan chose Build the bigger version: offer o1 already holds this pick of his, so it is not asked again. Claim it with mcp__bigger-is-better__claim before the first change, and build the bigger version (Precompute the report nightly and serve it from a table).')
   expect(after.store['offer:o1']).toEqual(picked)
+  // The line his answer lacked says the pick the offer holds, which this hook did not write.
+  expect(after.decisions().map(l => l.kind)).toEqual(['owed-answered'])
+  expect(cameOf(after)).toEqual(['Build the bigger version: already your pick on its offer', 'Build it as asked: not chosen'])
 })
 
 const PICKED_SINCE = { state: 'picked', picked: { picked: 'asked', recommended: 'bigger', at: AT, session: 's0' } }

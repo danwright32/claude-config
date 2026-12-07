@@ -483,8 +483,12 @@ picker, and the job still goes ahead as it was asked for.
    Where a version takes something away or deletes a file, his answer there is no pick, because
    that question does not show him what is removed: the guard tells you to make the offer again,
    and he picks at its picker, which does. Make the offer again and ask him, before the first
-   change, there and wherever else the guard says it recorded no pick (the offer was gone,
-   already answered or changed).
+   change, there and wherever else the guard tells you to make it again: the offer was gone,
+   could not be read, was declined or had changed, or the pick was not written. An offer
+   he had already answered at its own picker is not made again. Where it holds the version he
+   chose, the guard says that pick stands: claim the offer and build that version. Where it
+   holds the other version, the guard records no pick: tell him both answers, and build nothing
+   on either until he says which one stands.
 
 ## The result
 

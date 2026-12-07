@@ -251,6 +251,16 @@ test('R4: back after a job with no bigger version was built, the session may as 
 // What the record of the nothing built question says an answer that names a version does: where it is his pick, and where the job is offered again.
 const PICK_DOES = 'recorded as your pick on its offer'
 const AGAIN_DOES = 'offered to you again first, for your pick'
+/** What the record of his answer on t1 says each answer came to: the answers' lines of its one owed-answered line. */
+const answeredAs = (w: TW) => {
+  const line = w.decisions().filter(l => l.kind === 'owed-answered' && l.owed === 't1')
+  expect(line).toHaveLength(1)
+  return String(line[0]?.question)
+    .split('\n')
+    .filter(l => /^(Build|Look) /.test(l))
+}
+/** No record file says a pick was recorded. */
+const noPickSaid = (w: TW) => expect(JSON.stringify(w.decisions())).not.toMatch(/recorded as (your|his) pick/)
 
 test('where nothing was built under a release, the question says so, offers both versions as a choice still to make with the day it was offered as its first fact, and his answer is recorded as his pick on the offer', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await released($, on, TWO_APART)
@@ -276,10 +286,15 @@ test('where nothing was built under a release, the question says so, offers both
   expect(said(told)).toContain('Recorded on t1.')
   expect(kept(w, 't1')).toMatchObject({ answer: { chose: 'asked', recommended: 'bigger' } })
   expect(w.decisions().filter(l => l.kind === 'owed-answered')).toMatchObject([{ owedKind: 'released', chose: 'asked', recommended: 'bigger', offer: 'o1' }])
+  // The record of his answer is written once the pick is, and says what came of it: the version he chose is his pick, and the other was not chosen.
+  const came = ['Build the bigger version: not chosen', `Build it as asked: ${PICK_DOES}`]
+  expect(w.decisions().slice(-2).map(l => l.kind)).toEqual(['picked', 'owed-answered'])
+  expect(answeredAs(w)).toEqual(came)
   // The line for the pick names the question it came from, and holds the label and the words he read there.
   const line = w.decisions().filter(l => l.kind === 'picked')
   expect(line).toMatchObject([{ offer: 'o1', owed: 't1', picked: 'asked', recommended: 'bigger', label: 'Build it as asked', kindOfWork: 'number goal', whatItIsFor: 'internal tool screen' }])
   expect(String(line[0]?.question)).toContain('No version of making the report page faster was built: build which?')
+  expect(String(line[0]?.question).split('\n').slice(-2)).toEqual(came)
 })
 
 test('rule 2: once the nothing built answer is recorded as the pick, nothing tells the session to offer again, the offer is refused a second asking, and the claim tool passes the job under it', KIT_SCOPE_LIVE, async ($, on) => {
@@ -317,16 +332,20 @@ test('where nothing was built and no bigger version was offered, the question as
   expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'none-bigger-confirmed', recommended: 'none-bigger', session: 's1' } })
   expect(said(told)).toContain('it is his pick on offer o1')
   expect(said(told)).toContain('build the version he asked for (Retry the nightly export once when the file server refuses it).')
+  expect(answeredAs(w)).toEqual([`Build it as asked: ${PICK_DOES}`, 'Look for a bigger version: a new job, offered to you once worked out'])
   expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
 })
 
-test('where nothing was built and no bigger version was offered, Look for a bigger version is no pick: the offer still waits and the session is told it is a new job', KIT_SCOPE_LIVE, async ($, on) => {
+test('where nothing was built and no bigger version was offered, Look for a bigger version is no pick: the offer still waits, the session is told it is a new job, and the record of his answer says no pick was recorded', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await released($, on, NONE)
   await end($, w)
+  expect(kept(w, 't1').parts.answers).toMatchObject([{ chose: 'asked', does: PICK_DOES }, { chose: 'look-again' }])
   const told = await pick($, w, await recommended($, 't1', 'asked', 'The export still fails each night.'), 'Look for a bigger version')
   expect(said(told)).toContain('Dan chose Look for a bigger version: he does not accept that there is none. It is a new job')
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
   expect(w.decisions().map(l => l.kind)).not.toContain('picked')
+  expect(answeredAs(w)).toEqual(['Build it as asked: not chosen', 'Look for a bigger version: a new job, offered to you once worked out'])
+  noPickSaid(w)
 })
 
 // ---- Rule 3: a pick is written from nothing but Dan's own answer in the dialog ----
@@ -423,6 +442,10 @@ test('rule 3: an answer to a question worded from an offer that has since change
   expect(said(told)).toContain(`Dan chose Build the bigger version: nothing was built for it, and this answer could not be recorded as his pick on offer o1: make the offer for it again with ${OFFER} and ask him, before its first change.`)
   expect(said(told)).not.toContain('it is his pick')
   expect(lines(w, 'owed-pick-none')).toMatchObject([{ owed: 't1', offer: 'o1', why: 'other-words' }])
+  // The question said his answer would be his pick, and the record of his answer says what came of it instead.
+  expect(kept(w, 't1').parts.answers).toMatchObject([{ chose: 'bigger', does: PICK_DOES }, { chose: 'asked', does: PICK_DOES }])
+  expect(answeredAs(w)).toEqual([`Build the bigger version: ${AGAIN_DOES}`, 'Build it as asked: not chosen'])
+  noPickSaid(w)
   expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toContain(REFUSED_CLAIM)
 })
 
@@ -442,6 +465,7 @@ test('rule 3: a question worded while its offer was gone says in its record that
   expect(w.store['offer:o1']).toEqual(offered)
   expect(w.decisions().map(l => l.kind)).not.toContain('picked')
   expect(lines(w, 'owed-pick-none')).toMatchObject([{ owed: 't1', offer: 'o1', why: 'other-words' }])
+  expect(answeredAs(w)).toEqual([`Build the bigger version: ${AGAIN_DOES}`, `Build it as asked: ${AGAIN_DOES}`])
   expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
 })
 
@@ -456,8 +480,42 @@ test('a nothing built answer whose offer is gone from the store is recorded on t
   expect(said(told)).toContain(`could not be recorded as his pick on offer o1: make the offer for it again with ${OFFER} and ask him`)
   expect(w.store['offer:o1']).toBeUndefined()
   expect(lines(w, 'owed-pick-none')).toMatchObject([{ owed: 't1', offer: 'o1', why: 'gone' }])
+  expect(answeredAs(w)).toEqual([`Build the bigger version: ${AGAIN_DOES}`, 'Build it as asked: not chosen'])
+  noPickSaid(w)
   expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
 })
+
+// A stored offer answered Look for a bigger version at its own picker: only an offer of one version reads so.
+const declinedSince = (s: object) => ({ ...s, state: 'declined', declined: { at: iso(T0), session: 's0' } })
+for (const [what, why, input, since, came] of [
+  [
+    'comes to take something away',
+    'removes',
+    TWO_APART,
+    (s: { offer: { bigger: object } }) => ({ ...s, offer: { ...s.offer, bigger: { ...s.offer.bigger, removes: ['the refresh button'] } } }),
+    ['Build the bigger version: not chosen', `Build it as asked: ${AGAIN_DOES}`],
+  ],
+  ['comes to hold what the guard cannot read', 'unread', TWO_APART, declinedSince, ['Build the bigger version: not chosen', `Build it as asked: ${AGAIN_DOES}`]],
+  ['is answered Look for a bigger version at its own picker', 'declined', NONE, declinedSince, [`Build it as asked: ${AGAIN_DOES}`, 'Look for a bigger version: a new job, offered to you once worked out']],
+] as const)
+  test(`a nothing built answer on an offer that ${what} while the dialog is open is no pick: the session is told to make the offer again, and the record of his answer says so`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await released($, on, input)
+    await end($, w)
+    const call = await recommended($, 't1', 'asked', 'The cache is enough for now.')
+    expect(kept(w, 't1').parts.answers.find(a => a.chose === 'asked')).toMatchObject({ does: PICK_DOES })
+    w.ctl.whileOpen = () => {
+      w.store['offer:o1'] = since(w.store['offer:o1'] as never)
+      w.ctl.whileOpen = undefined
+    }
+    const told = await pick($, w, call, 'Build it as asked (Recommended)')
+    expect(kept(w, 't1')).toMatchObject({ answer: { chose: 'asked' } })
+    expect((w.store['offer:o1'] as { picked?: unknown }).picked).toBeUndefined()
+    expect(w.decisions().map(l => l.kind)).not.toContain('picked')
+    expect(said(told)).toContain(`Dan chose Build it as asked: nothing was built for it, and this answer could not be recorded as his pick on offer o1: make the offer for it again with ${OFFER} and ask him, before its first change.`)
+    expect(lines(w, 'owed-pick-none')).toMatchObject([{ owed: 't1', offer: 'o1', why }])
+    expect(answeredAs(w)).toEqual([...came])
+    noPickSaid(w)
+  })
 
 for (const [label, same] of [['Build the bigger version (Recommended)', true], ['Build it as asked', false]] as const)
   test(`a nothing built answer given after the offer's own picker was answered changes nothing on the offer: ${same ? 'the same version is said as the pick it already holds' : 'another version is said with both answers'}`, KIT_SCOPE_LIVE, async ($, on) => {
@@ -478,6 +536,11 @@ for (const [label, same] of [['Build the bigger version (Recommended)', true], [
     }
     expect(lines(w, 'owed-pick-none').at(-1)).toMatchObject({ owed: 't1', offer: 'o1', why: same ? 'already-picked' : 'answered-otherwise' })
     expect(kept(w, 't1')).toMatchObject({ answer: { chose: same ? 'bigger' : 'asked' } })
+    // The record of his answer says what the offer already held, and never that this answer was recorded as his pick.
+    expect(answeredAs(w)).toEqual(
+      same ? ['Build the bigger version: already your pick on its offer', 'Build it as asked: not chosen'] : ['Build the bigger version: not chosen', 'Build it as asked: no pick, as its offer holds another pick of yours'],
+    )
+    noPickSaid(w)
   })
 
 test('a pick the store does not keep is said as a failure: the answer stands on the question, no pick is recorded, and the session is told to make the offer again', KIT_SCOPE_LIVE, async ($, on) => {
@@ -491,6 +554,8 @@ test('a pick the store does not keep is said as a failure: the answer stands on 
   expect(w.logs.filter(l => l.startsWith(`${FAILED}record Dan's pick on offer o1 from his answer on t1`))).toHaveLength(1)
   expect(said(told)).toContain(`this answer could not be recorded as his pick on offer o1: make the offer for it again with ${OFFER} and ask him`)
   expect(said(told)).not.toContain('it is his pick')
+  expect(answeredAs(w)).toEqual([`Build the bigger version: ${AGAIN_DOES}`, 'Build it as asked: not chosen'])
+  noPickSaid(w)
 })
 
 // ---- Rule 4: a pick is written from an on return answer only when no version offered takes away or deletes anything ----
