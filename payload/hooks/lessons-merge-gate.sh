@@ -40,8 +40,9 @@
 # NO OVERRIDE. The remedy is always open: Dan's answer.
 #
 # THE WAYS ROUND IT (claude-config#3583). It is also registered for Edit, Write, MultiEdit and
-# NotebookEdit, where it does one thing: refuse a write of a file in the record's folder
-# (lm_write_tool_judged). A file list naming the lessons file under another spelling is refused
+# NotebookEdit, where it does one thing: refuse a write of a file in the record's folder, or in the
+# folder of the merge gates' readings of script files or on the key beside it (lm_write_tool_judged;
+# claude-config#4337). A shell command naming either folder is refused too. A file list naming the lessons file under another spelling is refused
 # (ANOTHER SPELLING OF THE LESSONS FILE, below), and so is another spelling the files at the two
 # commits show added, changed or removed, which is read whatever the list named
 # (other_spellings_refused). And the rule believes no line of the record on its
@@ -54,7 +55,8 @@
 # Seams, each honoured only with HOOK_TESTS_RUNNING=1 (claude-config#2231, #2317), since this hook
 # reads Claude Code's own environment: LM_MERGE_RECORD_DIR (the record's folder), LM_MERGE_RULE (the
 # rule's file), LM_MERGE_MAX_BYTES (the largest lessons file read, 20,000,000), LM_MERGE_SLEEP (the
-# wait between reads), LM_MERGE_READ_TRIES (3). LM_MERGE_READ_BUDGET_SECONDS, or
+# wait between reads), LM_MERGE_READ_TRIES (3), MT_READING_DIR (the folder of the merge gates'
+# readings, as lib/merge-target.sh takes it). LM_MERGE_READ_BUDGET_SECONDS, or
 # MT_GATE_READ_BUDGET_SECONDS, which merge-when-ready.sh sets, is the read budget, clamped to 25
 # against a hook timeout of 45: settings, not measurements.
 
@@ -71,20 +73,39 @@ payload=$(cat)
 # The word in any case (claude-config#3583): on a Mac's file system the record's folder spelled in
 # capitals is the same folder, and a payload naming it that way left here unread. A call of a tool
 # that writes a file names the file it writes, and goes on to be asked where that file lands.
+# A payload holding none of those words is still read when the first filter sends it on, as it does
+# one that may run a script file, whose merge is in the file (lib/merge-first-words.sh, the one
+# filter every merge gate asks, says which payloads it sends on, claude-config#3772).
+#
+# Without the filter nothing says which commands the reader is worth loading for. A command naming
+# a merge is then refused below, naming the file, once the write tools have been judged; every
+# other payload goes on to the reader, and leaves here only where the filter itself would have had
+# it leave, with python3 or jq missing.
+lm_filter=1
+# shellcheck source=lib/merge-first-words.sh
+{ . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {
+  lm_filter=0
+  mfw_may_merge() { command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; }
+}
 shopt -s nocasematch
-case "$payload" in *merge*|*enqueuePullRequest*|*'"file_path"'*|*'"notebook_path"'*) ;; *) exit 0 ;; esac
+case "$payload" in *merge*|*enqueuePullRequest*|*'"file_path"'*|*'"notebook_path"'*) lm_words=1 ;; *) lm_words=0 ;; esac
 shopt -u nocasematch
+[ "$lm_words" = 1 ] || mfw_may_merge "$payload" || exit 0
 
 WHAT="Cannot tell whether this merge changes a lesson entry Dan has not approved"
 LESSONS_PATH="payload/LESSONS.md"
 RULE="$HOOK_DIR/lib/lesson-merge.py"
 RECORD_DIR="${CLAUDE_HOME:-$HOME/.claude}/state/lesson-merges"
+# Where the merge gates keep their readings of script files, as lib/merge-target.sh names it
+# (mt__share_take); the key they sign them with is beside it, named <folder>.key.
+READINGS_DIR="${HOME:+$HOME/.claude/state/merge-readings}"
 MAX_BYTES=20000000
 READ_TRIES=3
 READ_SLEEP=sleep
 if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
   [ -n "${LM_MERGE_RULE:-}" ] && RULE="$LM_MERGE_RULE"
   [ -n "${LM_MERGE_RECORD_DIR:-}" ] && RECORD_DIR="$LM_MERGE_RECORD_DIR"
+  [ -n "${MT_READING_DIR:-}" ] && READINGS_DIR="$MT_READING_DIR"
   [ -n "${LM_MERGE_SLEEP:-}" ] && READ_SLEEP="$LM_MERGE_SLEEP"
   case "${LM_MERGE_MAX_BYTES:-}" in ''|*[!0-9]*) ;; *) MAX_BYTES="$LM_MERGE_MAX_BYTES" ;; esac
   case "${LM_MERGE_READ_TRIES:-}" in ''|*[!0-9]*) ;; *) READ_TRIES="$LM_MERGE_READ_TRIES" ;; esac
@@ -107,6 +128,12 @@ deny() {
 # other way is never believed (lib/lesson-merge.py, A LINE ON THE RECORD IS A POINTER), so this is
 # a tripwire that says so at the write, not the thing that keeps a forged line from counting.
 #
+# THE READINGS OF SCRIPT FILES ARE THE MERGE GATES' TO WRITE, AND SO IS THEIR KEY (claude-config#4337).
+# The same calls are refused the folder of the readings and the key beside it, followed on disk the
+# same way. A reading put there any other way is not taken either: a gate takes only one that ends
+# in a code worked out with the key (lib/merge-reading-share.py). So this too is a tripwire: it
+# reads what a call names, and a path a program builds as it runs is not named.
+#
 # Returns 0 having judged the call (it exits when it refuses), 1 when the payload is not such a
 # call or could not be read as one; a call it returns 1 for goes on to be read as a command.
 lm_write_tool_judged() {  # $1 = the payload
@@ -124,13 +151,23 @@ lm_write_tool_judged() {  # $1 = the payload
   if command -v python3 >/dev/null 2>&1; then
     lands="$(python3 -c '
 import os, sys
-target, folder, record = sys.argv[1:4]
+target, folder, record, readings = sys.argv[1:5]
 real = lambda p: os.path.realpath(p).lower()
-t, r = real(os.path.join(folder or "/", target)), real(record)
-print("inside" if t == r or t.startswith(r.rstrip("/") + "/") else "outside")' "$target" "$folder" "$RECORD_DIR" 2>/dev/null)"
+t = real(os.path.join(folder or "/", target))
+within = lambda r: t == r or t.startswith(r.rstrip("/") + "/")
+if within(real(record)):
+    print("inside")
+elif readings and within(real(readings)):
+    print("readings")
+elif readings and t == real(readings.rstrip("/") + ".key"):
+    print("key")
+else:
+    print("outside")' "$target" "$folder" "$RECORD_DIR" "$READINGS_DIR" 2>/dev/null)"
   fi
   case "$lands" in
     outside) return 0 ;;
+    readings) deny "Refusing: this $tool writes $target, which is in $READINGS_DIR, where the gates that guard a pull request's merge keep their readings of script files (claude-config#4337). Only the gates write there. A reading put there any other way could say a script merges nothing when it merges, so no gate takes a reading it cannot prove a gate wrote, and one made by hand counts for nothing. Nothing a session does needs a change there: the gates take away old readings themselves." ;;
+    key) deny "Refusing: this $tool writes $target, which is $READINGS_DIR.key. The gates that guard a pull request's merge keep their readings of script files in the folder beside it, and this is the key they sign them with (claude-config#4337). Only the gates write it, and a session neither writes nor reads it: with a key a session knows, a reading could be made by hand and taken as a gate's. Nothing a session does needs a change there." ;;
     inside) deny "Refusing: this $tool writes $target, which is in $RECORD_DIR, the record of Dan's answers about lesson entries in a pull request (claude-config#3343, #3583). Only lessons-merge-gate.sh writes it, from his own answer in the picker a refused merge names. A line put there any other way would be an approval he never gave, and it would count for nothing: a line is believed only when the session transcript it names holds that answer. To see the record, read it with the Read tool." ;;
   esac
   # Where it lands could not be followed: a path that names the folder's own word is held.
@@ -139,20 +176,30 @@ print("inside" if t == r or t.startswith(r.rstrip("/") + "/") else "outside")' "
     *lesson-merges*) shopt -u nocasematch
       deny "Refusing: this $tool writes $target, and whether that is in $RECORD_DIR, the record of Dan's answers about lesson entries in a pull request, could not be followed on disk (python3 follows it, and is not on PATH or failed). Only lessons-merge-gate.sh writes that record, and a line put there any other way would be an approval he never gave (claude-config#3583)." ;;
   esac
+  case "$target" in
+    *merge-readings*) shopt -u nocasematch
+      deny "Refusing: this $tool writes $target, and whether that is in $READINGS_DIR, where the gates that guard a pull request's merge keep their readings of script files, or the key beside it, could not be followed on disk (python3 follows it, and is not on PATH or failed). Only the gates write there (claude-config#4337)." ;;
+  esac
   shopt -u nocasematch
   return 0
 }
 # Before anything is loaded: every Edit and Write passes through here. Whatever is left is read as a
-# command, and leaves at once unless it holds a word a merge route or the record's folder names.
+# command, and leaves at once unless it holds a word a merge route or the record's folder names, or
+# the first filter sends it on.
 case "$payload" in *'"file_path"'*|*'"notebook_path"'*) lm_write_tool_judged "$payload" && exit 0 ;; esac
 shopt -s nocasematch
-case "$payload" in *merge*|*enqueuePullRequest*) ;; *) exit 0 ;; esac
+case "$payload" in *merge*|*enqueuePullRequest*) lm_words=1 ;; *) lm_words=0 ;; esac
 shopt -u nocasematch
+[ "$lm_words" = 1 ] || mfw_may_merge "$payload" || exit 0
+if [ "$lm_filter" = 0 ] && [ "$lm_words" = 1 ]; then
+  echo "$WHAT: lessons-merge-gate.sh could not load $HOOK_DIR/lib/merge-first-words.sh, or lib/script-run-words.sh beneath it, which says whether a command could merge a pull request at all, so this gate is not whole and the lesson entries the merge changes were not checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull." >&2
+  exit 2
+fi
 
 # shellcheck source=lib/merge-target.sh
 { . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_runs_merge >/dev/null; } || {
   # A library this gate cannot load is not a merge with nothing to check (claude-config#1900, L10).
-  echo "$WHAT: lessons-merge-gate.sh could not load $HOOK_DIR/lib/merge-target.sh, or lib/push-scope.sh beneath it, which reads whether this command merges a pull request and which one, so the lesson entries it changes could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull." >&2
+  echo "$WHAT: lessons-merge-gate.sh could not load $HOOK_DIR/lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether this command merges a pull request and which one, so the lesson entries it changes could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull." >&2
   exit 2
 }
 
@@ -173,7 +220,7 @@ fi
 # its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed=$(ps_parse_payload "$payload" raw) \
-  || ps_unparsed_refuse "$payload" lessons-merge-gate.sh - "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
+  || mt_unparsed_refuse "$payload" lessons-merge-gate.sh - "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 
@@ -195,8 +242,15 @@ fi
 named="$command"
 while :; do case "$named" in *//*) named="${named//\/\///}" ;; */./*) named="${named//\/.\///}" ;; *) break ;; esac; done
 shopt -s nocasematch
-case "$named" in *"state/lesson-merges"*) named=yes ;; *) named="" ;; esac
+case "$named" in *"state/lesson-merges"*) named=yes ;; *"state/merge-readings"*) named=readings ;; *) named="" ;; esac
 shopt -u nocasematch
+# The folder of the gates' readings of script files, and the key beside it, whose name starts with
+# the folder's: a command that names either is refused, a read as much as a write, since a session
+# that could read the key could sign a reading with it (claude-config#4337).
+if [ "$named" = readings ]; then
+  command -v jq >/dev/null 2>&1 || { echo "Refusing: this command names the folder where the gates that guard a pull request's merge keep their readings of script files, or the key beside it. Only the gates write there." >&2; exit 2; }
+  deny "Refusing: this command names $READINGS_DIR, where the gates that guard a pull request's merge keep their readings of script files, or the key beside it that they sign them with (claude-config#4337). Only the gates write there, and a session neither changes a reading nor reads the key: a reading made by hand could say a script merges nothing when it merges. Nothing a session does needs that folder: the gates take away old readings themselves."
+fi
 if [ -n "$named" ]; then
   command -v jq >/dev/null 2>&1 || { echo "Refusing: this command names the record of Dan's answers about lesson entries in a pull request, which is written only by lessons-merge-gate.sh." >&2; exit 2; }
   deny "Refusing: this command names $RECORD_DIR, the record of Dan's answers about lesson entries in a pull request (claude-config#3343). It is written only by lessons-merge-gate.sh, from his own answer in the picker a refused merge names, and a line put there any other way would be an approval he never gave. To see it, read the file with the Read tool."
@@ -210,6 +264,7 @@ if [ -z "$command" ]; then
   # No jq to say which tool this is: a payload that runs no command and names the folder is held.
   if ! command -v jq >/dev/null 2>&1; then
     shopt -s nocasematch
+    case "$payload" in *merge-readings*) echo "Refusing: this call names the folder where the gates that guard a pull request's merge keep their readings of script files, and without jq on PATH lessons-merge-gate.sh cannot read whether it writes there. Only the gates write there (claude-config#4337). Install jq." >&2; exit 2 ;; esac
     case "$payload" in *lesson-merges*) echo "Refusing: this call names the record of Dan's answers about lesson entries in a pull request, and without jq on PATH lessons-merge-gate.sh cannot read whether it writes there. Only that gate writes the record (claude-config#3583). Install jq." >&2; exit 2 ;; esac
     shopt -u nocasematch
   fi
@@ -229,7 +284,7 @@ case "$command" in
     fi ;;
 esac
 
-mt_runs_merge "$command" || exit 0
+mt_runs_merge "$command" "$cwd" "$payload" || exit 0
 
 # Asleep, Dan is not asked: the refusal says the merge waits (lib/sleep.sh, the one reader of the
 # night's record). Loaded here, before anything is read from GitHub, and refused on stderr with exit
@@ -511,7 +566,7 @@ command -v python3 >/dev/null 2>&1 || deny "$WHAT: $(ps_detector_absent_why "pyt
 rule_args=(judge --repo "$api_slug" --pr "$number" --base "$SCRATCH/base.md" --head "$SCRATCH/head.md" --record-dir "$RECORD_DIR")
 [ -n "$transcript" ] && [ -n "$session_id" ] && rule_args+=(--transcript "$transcript" --session "$session_id")
 [ -n "$agent_id" ] && rule_args+=(--agent)
-sleep_active && rule_args+=(--asleep)
+sleep_active --session "$session_id" && rule_args+=(--asleep)
 verdict_json="$(python3 "$RULE" "${rule_args[@]}" 2>"$SCRATCH/rule.err")"; rule_rc=$?
 verdict="$(printf '%s' "$verdict_json" | jq -r '.verdict // ""' 2>/dev/null)"
 case "$rule_rc:$verdict" in

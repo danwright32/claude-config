@@ -60,10 +60,32 @@
 # turn to end, and it holds one that would change the tool list under the prompt cache, pauses one for a mod
 # changing very often, and lets a hook veto one. On 2026-11-09 a session went on running a guard from before the pull that
 # replaced it. So a pull records each mod it replaced (lib/mods-replaced.sh), with a stamp, and the
-# record joins the snapshot: a stamp that moved on a mod the session already had is a replacement,
-# said once, with /reload-plugins. Whether Claude Code also reloaded it cannot be read from here, so
-# the notice says what to do either way. An edit made by hand, with no pull, is not recorded and not
-# reported: whoever made it knows.
+# record joins the snapshot: a stamp that moved on a mod this session's process loaded is a
+# replacement, said once, with /reload-plugins. Whether Claude Code also reloaded it cannot be read
+# from here, so the notice says what to do either way. An edit made by hand, with no pull, is not
+# recorded and not reported: whoever made it knows.
+#
+# WHAT THE PROCESS LOADED IS A RECORD OF ITS OWN (claude-config#4517). The snapshot above moves to
+# what is on disk after each notice, which is what keeps a notice to once, so it cannot also say
+# what the process loaded: a mod that arrived after the start sits in it from the notice on, and a
+# later pull then read as "replaced a mod this session loaded, run /reload-plugins", a step that
+# loads nothing for a mod the process never named. So the names of the mods on disk when the
+# process started are kept apart (MODS_LOADED below), written only where a process names its mods,
+# at a start that takes the baseline and at a resume in a new process, and never by a notice. Each
+# state a notice reports is told from that record and names the step that works in it:
+#   a loaded mod a pull replaced, or one removed and on disk again   /reload-plugins, or a new session
+#   a mod that arrived after the start, replaced since or not        a new session or a resume in a
+#                                                                    new process; /reload-plugins is
+#                                                                    ruled out in words
+#   a loaded mod removed                                             a new session
+#   a mod that arrived after the start and was removed again         nothing to do
+# A session with no such record (started before it was kept, or its temp folder cleared) is not
+# guessed at: a mod that appears there may have arrived late or be a loaded one put back, and a
+# replaced one may or may not be running, so each is said with what is not known, how the session
+# can tell, and the step that works either way. That a reload never loads a mod
+# folder that appeared after the process started is inferred from sessions that ran it and stayed
+# without the mod, not read from Claude Code. A compaction cuts an earlier notice out of the
+# session's context while the mod is still not loaded, so the first prompt after one says it again.
 #
 # Env:
 #   CLAUDE_RULES_DIR        the config directory to read (default ~/.claude)
@@ -148,6 +170,11 @@ MODS_STATE="$STATE_DIR/claude-mods-${key}.state"
 # a /clear, another at a resume by a new process). CLAUDE_RULES_PROCESS sets it for a test.
 MODS_PROC="$STATE_DIR/claude-mods-${key}.process"
 PROC_NOW="${CLAUDE_RULES_PROCESS:-$PPID}"
+# The mods that process loaded: a header line, then one name a line, so a process that loaded none
+# still has a record. Written beside MODS_PROC and nowhere else; a missing file means not known.
+MODS_LOADED="$STATE_DIR/claude-mods-${key}.loaded"
+# Left by a compaction for the next prompt, which says once more which mods are still not loaded.
+MODS_RESTATE="$STATE_DIR/claude-mods-${key}.restate"
 
 # ONE baseline rule for both snapshots, so the rule files and the mods cannot come to disagree about
 # what a first prompt, an unreadable record or a repeated notice means (L370).
@@ -257,22 +284,40 @@ snapshot() {
             printf "%s  %s\n", v, n }'
 }
 
-# The mod folders that hold a manifest, by name, under a header line that never changes, so a Mac
-# with no mods at all still takes a baseline and a first mod arriving later is reported.
-#
-# Then one "@replaced<TAB><mod><TAB><stamp>" line per mod a pull replaced on this Mac, from the
-# record claude-sync writes (lib/mods-replaced.sh, claude-config#2514), so a stamp that moves after
-# the baseline is a mod replaced under this session. Read with builtins, so still no process.
-mod_snapshot() {
+# The mod folders that hold a manifest, one name a line, from one glob and builtins, so no process.
+mod_names() {
   local m n
-  [ -d "$RULES_DIR/mods" ] || return 0
-  printf '#mods\n'
   for m in "$RULES_DIR"/mods/*/.claude-plugin/plugin.json; do
     [ -f "$m" ] || continue
     n="${m%/.claude-plugin/plugin.json}"
     printf '%s\n' "${n##*/}"
   done
+}
+
+# Those names under a header line that never changes, so a Mac with no mods at all still takes a
+# baseline and a first mod arriving later is reported.
+#
+# Then one "@replaced<TAB><mod><TAB><stamp>" line per mod a pull replaced on this Mac, from the
+# record claude-sync writes (lib/mods-replaced.sh, claude-config#2514), so a stamp that moves after
+# the baseline is a mod replaced under this session. Read with builtins, so still no process.
+mod_snapshot() {
+  [ -d "$RULES_DIR/mods" ] || return 0
+  printf '#mods\n'
+  mod_names
   [ "${_mr_loaded:-}" = 1 ] && mods_replaced_lines "$RULES_DIR"
+  return 0
+}
+
+# The record of what this process loaded, taken where the baseline is: the same names, without the
+# replaced stamps, which say nothing about what a process named. Written whole to a file beside it
+# and moved into place, so a reader never finds half a list and takes a loaded mod for a late one.
+# Where it cannot be written the older record goes too: it is another process's, and no record
+# reads as not known, which every notice words safely.
+record_loaded() {
+  [ -d "$RULES_DIR/mods" ] || { rm -f "$MODS_LOADED" 2>/dev/null; return 0; }
+  { printf '#loaded\n'; mod_names; } > "$MODS_LOADED.tmp.$$" 2>/dev/null \
+    && mv -f "$MODS_LOADED.tmp.$$" "$MODS_LOADED" 2>/dev/null \
+    || rm -f "$MODS_LOADED.tmp.$$" "$MODS_LOADED" 2>/dev/null
   return 0
 }
 
@@ -295,10 +340,18 @@ if [ "$event" = "SessionStart" ]; then
      && [ "$(cat "$MODS_PROC" 2>/dev/null)" != "$PROC_NOW" ]; then
     reseed "$MODS_STATE" mod_snapshot
     printf '%s\n' "$PROC_NOW" > "$MODS_PROC" 2>/dev/null || true
+    record_loaded
   else
     since_baseline "$MODS_STATE" mod_snapshot
-    # Recorded with the baseline it belongs to, and only then, so a kept baseline keeps its process.
-    [ -n "$_had_mods" ] || [ ! -s "$MODS_STATE" ] || printf '%s\n' "$PROC_NOW" > "$MODS_PROC" 2>/dev/null || true
+    # Recorded with the baseline they belong to, and only then, so a kept baseline keeps its process
+    # and what that process loaded.
+    if [ -z "$_had_mods" ] && [ -s "$MODS_STATE" ]; then
+      printf '%s\n' "$PROC_NOW" > "$MODS_PROC" 2>/dev/null || true
+      record_loaded
+    fi
+    # A compaction in the same process loads no mod, and drops the notice that said so from the
+    # session's context. Only where what the process loaded is known: without it nothing can be said.
+    [ "$source" = compact ] && [ -s "$MODS_LOADED" ] && { : > "$MODS_RESTATE"; } 2>/dev/null
   fi
   # The project's own rule files, against origin (claude-config#1939): the one thing said at a start.
   # Asked after both records are taken, so nothing here can cost the baselines above. Once per
@@ -329,24 +382,71 @@ if [ -f "$RULES_DIR/CLAUDE.md" ]; then
 fi
 
 mods_diff="$(since_baseline "$MODS_STATE" mod_snapshot)"
-[ -n "$mods_diff" ] || exit 0
-added="$(printf '%s\n' "$mods_diff" | awk -F '\t' '$1 == "new" && $2 != "#mods" && $2 != "@replaced" { print $2 }' | words)"
-removed="$(printf '%s\n' "$mods_diff" | awk -F '\t' '$1 == "gone" && $2 != "#mods" && $2 != "@replaced" { print $2 }' | words)"
-# A stamp that is new since the baseline, on a mod that is not itself new: a mod this session loaded,
-# replaced by a pull since. A mod that arrived in the same pull was never loaded here, so it is named
-# as arrived only. A replaced mod since removed has no line (the reader skips it), so it is said as
-# removed only.
-replaced="$(printf '%s\n' "$mods_diff" | awk -F '\t' '
-  $1 == "new" && $2 == "@replaced" { r[$3] = 1; next }
-  $1 == "new" && $2 != "#mods" { a[$2] = 1 }
-  END { for (n in r) if (!(n in a)) print n }' | sort | words)"
-case "$added" in *[![:space:]]*)
-  echo "claude-sync: these mods arrived on disk after this session started, and this session has not loaded them: ${added}. A session names its mods when it starts, so a new session loads them; until then their tools, commands and hooks are not here." ;;
-esac
-case "$removed" in *[![:space:]]*)
-  echo "claude-sync: these mods were removed from disk after this session started: ${removed}. A new session runs without them; this one may still be running what it loaded." ;;
-esac
-case "$replaced" in *[![:space:]]*)
-  echo "claude-sync: a pull replaced these mods after this session loaded them: ${replaced}. Unless Claude Code has said it reloaded them, this session is still running the earlier version: Claude Code does not reload a changed mod in a headless session, and in an interactive one it can hold or pause the reload. Run /reload-plugins to load the new version, or start a new session." ;;
-esac
+# Taken down before anything is said, as the baseline is moved: once too few, never once a prompt.
+restate=""
+[ -e "$MODS_RESTATE" ] && { restate=1; rm -f "$MODS_RESTATE" 2>/dev/null || true; }
+[ -n "$mods_diff" ] || [ -n "$restate" ] || exit 0
+loaded_known=""
+[ -s "$MODS_LOADED" ] && loaded_known=1
+
+# Each mod the difference names, by the state it is in. A name new to the snapshot is back when the
+# process loaded it and has arrived otherwise; with no record it is one or the other and nothing
+# says which, so it is said as not known. A stamp that is new on a mod that is not itself new is a
+# pull replacing it: a mod
+# the process loaded, one that arrived after it started, or, with no record, not known which. A mod
+# that arrived in the same pull is named as arrived only. A replaced mod since removed has no stamp
+# line (the reader skips it), so it is said as removed only.
+#
+# Both lists below are captured whole and then read, never read from a process substitution: that
+# is a child the shell does not wait for, and bash 3.2 can drop what is printed after it exits.
+arrived="" back="" removed="" removed_unloaded="" replaced="" arrived_replaced="" replaced_unknown="" appeared_unknown=""
+if [ -n "$mods_diff" ]; then
+  classified="$(printf '%s\n' "$mods_diff" | awk -F '\t' -v known="${loaded_known:-0}" '
+    src == "loaded" { L[$0] = 1; next }
+    $2 == "#mods" { next }
+    $2 == "@replaced" { if ($1 == "new") r[$3] = 1; next }
+    $1 == "new" { a[$2] = 1; next }
+    $1 == "gone" { g[$2] = 1 }
+    END {
+      for (n in a) print (known != 1 ? "appeared-unknown" : ((n in L) ? "back" : "arrived")) "\t" n
+      for (n in g) print ((known == 1 && !(n in L)) ? "removed-unloaded" : "removed") "\t" n
+      for (n in r) if (!(n in a)) print (known != 1 ? "replaced-unknown" : ((n in L) ? "replaced" : "arrived-replaced")) "\t" n
+    }' ${loaded_known:+src=loaded "$MODS_LOADED"} src=diff - | sort)"
+  while IFS=$'\t' read -r kind name; do
+    case "$kind" in
+      arrived) arrived="${arrived:+$arrived }$name" ;;
+      back) back="${back:+$back }$name" ;;
+      removed) removed="${removed:+$removed }$name" ;;
+      removed-unloaded) removed_unloaded="${removed_unloaded:+$removed_unloaded }$name" ;;
+      replaced) replaced="${replaced:+$replaced }$name" ;;
+      arrived-replaced) arrived_replaced="${arrived_replaced:+$arrived_replaced }$name" ;;
+      replaced-unknown) replaced_unknown="${replaced_unknown:+$replaced_unknown }$name" ;;
+      appeared-unknown) appeared_unknown="${appeared_unknown:+$appeared_unknown }$name" ;;
+    esac
+  done <<< "$classified"
+fi
+
+# After a compaction: the mods on disk the process did not load, less any this prompt names anyway.
+still=""
+if [ -n "$restate" ] && [ -n "$loaded_known" ]; then
+  unloaded="$(mod_names | awk 'src == "loaded" { L[$0] = 1; next } !($0 in L)' src=loaded "$MODS_LOADED" src=disk -)"
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    case " $arrived $arrived_replaced " in *" $name "*) continue ;; esac
+    still="${still:+$still }$name"
+  done <<< "$unloaded"
+fi
+
+# What a mod the process never named is missing, and the step that loads it: the same words in every
+# notice about one.
+NOT_HERE="A session names its mods when its process starts, so their tools, commands and hooks are not here, and /reload-plugins will not load them. Start a new session, or quit and resume this one in a new process (claude --resume), to load them."
+[ -z "$arrived" ] || echo "claude-sync: these mods arrived on disk after this session started, and this session has not loaded them: ${arrived}. ${NOT_HERE}"
+[ -z "$arrived_replaced" ] || echo "claude-sync: these mods arrived on disk after this session started, this session has still not loaded them, and a pull has replaced them since: ${arrived_replaced}. ${NOT_HERE}"
+[ -z "$still" ] || echo "claude-sync: these mods on disk are still not loaded in this session, which started before they arrived: ${still}. ${NOT_HERE}"
+[ -z "$back" ] || echo "claude-sync: these mods, which this session loaded when it started, were removed from disk and are on disk again: ${back}. This session may still be running the copy it loaded. Run /reload-plugins to load the copy now on disk, or start a new session."
+[ -z "$replaced" ] || echo "claude-sync: a pull replaced these mods after this session loaded them: ${replaced}. Unless Claude Code has said it reloaded them, this session is still running the earlier version: Claude Code does not reload a changed mod in a headless session, and in an interactive one it can hold or pause the reload. Run /reload-plugins to load the new version, or start a new session."
+[ -z "$replaced_unknown" ] || echo "claude-sync: a pull replaced these mods, and this session has no record of which mods it loaded when it started, so whether they are running here is not known: ${replaced_unknown}. If their tools are in this session, it loaded them, and /reload-plugins loads the new version. If their tools are not here, they came after it started, and /reload-plugins will not load them. Starting a new session, or quitting and resuming this one in a new process (claude --resume), loads the new version either way."
+[ -z "$appeared_unknown" ] || echo "claude-sync: these mods are on disk now and were not when this session last looked, and this session has no record of which mods it loaded when it started, so whether it ever loaded them is not known: ${appeared_unknown}. If their tools are in this session, it loaded them before they were taken off disk, and /reload-plugins loads the copy now on disk. If their tools are not here, it has not loaded them, and /reload-plugins will not load them. Starting a new session, or quitting and resuming this one in a new process (claude --resume), loads them either way."
+[ -z "$removed" ] || echo "claude-sync: these mods were removed from disk after this session started: ${removed}. A new session runs without them; this one may still be running what it loaded."
+[ -z "$removed_unloaded" ] || echo "claude-sync: these mods, which arrived after this session started and which it never loaded, were removed from disk again: ${removed_unloaded}. Nothing of them was running here, so there is nothing to do."
 exit 0

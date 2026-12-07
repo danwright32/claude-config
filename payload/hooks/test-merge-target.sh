@@ -819,10 +819,8 @@ esac
 # hooks block, not by hand (L96), and must call mt_api_merge_untold before its first mt_pr_number.
 . "$HOOK_DIR/lib/settings-file.sh"
 SETTINGS_FILE="$(hook_settings_file "$HOOK_DIR/..")"
-merge_gates="$(jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]? | .command' "$SETTINGS_FILE" 2>/dev/null \
-  | sed 's#.*/##' | sort -u | while IFS= read -r h; do
-      [ -f "$HOOK_DIR/$h" ] && grep -Eq 'mt_runs_merge|mt_is_pr_merge' "$HOOK_DIR/$h" && printf '%s\n' "$h"
-    done)"
+. "$HOOK_DIR/lib/merge-gates.sh"
+merge_gates="$(mg_gate_files "$SETTINGS_FILE" "$HOOK_DIR")"
 case "$merge_gates" in *block-red-merge.sh*) pass ;; *) fail "#1181 control: the hooks block lists no block-red-merge.sh as a merge gate: [$merge_gates]" ;; esac
 while IFS= read -r h; do
   [ -n "$h" ] || continue

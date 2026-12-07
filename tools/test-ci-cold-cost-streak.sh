@@ -40,6 +40,9 @@ trap 'rm -rf "$TMPROOT"' EXIT
 STREAK="$(sed -n 's/^STREAK=\([0-9][0-9]*\)$/\1/p' "$TOOL")"
 LINE_COLD="#3406: bash tests/test-claude-sync.sh is judged within 17.8 percent of the line by the runner's speed, 2.25 s and 53.5 units of the yardstick's median sample, on Linux (#2918, #3167): every judgement of this case ran out of the gate's seconds on this machine"
 LINE_WARM="#3170: judged a second time, bash tests/test-claude-sync.sh takes at most 6 units of the yardstick, from the cache (#2918): the cache this case was handed was never filled"
+# The same case's other unmeasured line (#4054): a reading past its limit on a change that touched
+# nothing the judgement read, in the words cost.py prints, the figures made up.
+LINE_UNTOUCHED="#3406: bash tests/test-claude-sync.sh is judged within 11 percent of what the gate at e360e95f9 takes on this machine in the same run on Linux (#2918, #3167, #4054): this change touches nothing this judgement read (51 files read, 3 paths changed against 0123abc45), nor the gate's own code, so the reading is the cost that commit already had and is not held against this change: 70.1 units against the limit of 69.8, in each of 3 samples (70.1, 70.4, 70.9), the limit being 11 percent over the 5.300 s the reference gate took at its least of 4 readings (#4054)"
 TAB="$(printf '\t')"
 
 # The fake gh. Every response is a file in the case's directory, and a missing file is the API
@@ -92,6 +95,7 @@ make_case(){
       U) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
       W) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_WARM" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
       O) printf 'test-other.sh%s%s\n' "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
+      X) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
     esac
     if [ "$letter" = I ]; then
       printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_COLD" > "$c/dl-$run/part-unmeasured-1/unmeasured.tsv"
@@ -155,6 +159,19 @@ rep(){ local s="" k=0; while [ "$k" -lt "$2" ]; do s="$s$1"; k=$((k + 1)); done;
 
 make_case red "$(rep U "$STREAK")"
 answered "#3406 main's last $STREAK readable trees all unmeasured is red, naming each" red "it was unmeasured on each of main's last $STREAK readable trees:*c000000001 (run 1001)*(run 100$STREAK)*" "red"
+
+answered "#3406 and that red says every sample ran out of the gate's seconds on all $STREAK" red "*trees:*. On $STREAK of them every sample ran out of the gate's seconds, so whether the gate has grown past its limit is not known there*(#3406)." "red"
+# The case has a second unmeasured line since #4054, and the red names the cause each tree's line
+# gave: a gate past its limit on main is not seconds running out, and is not looked for in a
+# step clock reading.
+make_case red-untouched "$(rep X "$STREAK")"
+answered "#4054 main's last $STREAK trees each past the limit on a change that touched nothing the judgement read is red, and says main's gate costs more than its limit" red "it was unmeasured on each of main's last $STREAK readable trees:*c000000001 (run 1001)*. On $STREAK of them the reading was past its limit on a change that touched nothing the judgement read, so the gate main already holds costs more than its limit allows*(#4054)." "red-untouched"
+case "$(run_case red-untouched)" in
+  *"ran out of the gate's seconds"*) check "#4054 that red never says the gate's seconds ran out, which no tree's line said" "answered: $(run_case red-untouched | tr '\n' '|')" ;;
+  *) check "#4054 that red never says the gate's seconds ran out, which no tree's line said" ok ;;
+esac
+make_case red-mixed "$(rep U 2)$(rep X $((STREAK - 2)))"
+answered "#4054 a streak of both kinds is red and counts each kind" red "*trees:*. On 2 of them every sample ran out of the gate's seconds*(#3406). On $((STREAK - 2)) of them the reading was past its limit on a change that touched nothing the judgement read*(#4054)." "red-mixed"
 
 make_case one-measured "UU$(rep M 1)$(rep U "$STREAK")"
 answered "#3406 one measured tree among them is green, naming it" green "main's commit c000000003, run 1003, measured it, with 2 unmeasured tree(s) newer than it*" "one-measured"

@@ -37,7 +37,7 @@ case "${BASH_SOURCE[0]}" in */*) _ps_dir="${BASH_SOURCE[0]%/*}" ;; *) _ps_dir=. 
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) SELF_DIR="${BASH_SOURCE[0]%/*}" ;; *) SELF_DIR=. ;; esac
 SELF_DIR="$(cd "${SELF_DIR:-/}" && pwd)"
-if . "$SELF_DIR/lib/sleep.sh" 2>/dev/null && sleep_active; then
+if . "$SELF_DIR/lib/sleep.sh" 2>/dev/null && sleep_active --payload "$input"; then
   exit 0
 fi
 

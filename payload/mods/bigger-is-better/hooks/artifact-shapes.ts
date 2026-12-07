@@ -1,0 +1,155 @@
+// The Artifact shape log: what an Artifact call looks like to this mod's hooks, recorded as shapes
+// and never as values, for the offer page (#4195) to be built on what was seen rather than guessed.
+//
+// At each event it hooks on an Artifact call (the permission check, the call as it arrives, and the
+// result the call came back with) it writes one `artifact-shape` line to the events file through
+// records.ts. A line holds the event, the tool, the action when it is one of the tool's own words,
+// and each key of the input or result with the type of its value; a result line adds whether a
+// claude.ai artifact link and a version id are present, and under which keys. No value is ever
+// written: no path, link, title, description, file, prompt or text, nor any part of one.
+//
+// It refuses nothing, changes no call and draws nothing. Every line is written off the call's
+// path, by the clock, so the call never waits on it. Where Claude Code cuts one of its hooks, the
+// catch answers nothing, so the call goes on as if the hook were absent, and the cut is said and
+// kept as the mod's own failure.
+
+import type { EngineInterface, On } from 'claude-code'
+import { GUARD, type OffersTool } from './feature.ts'
+import { cutCall, cutCheck, cutWhy, type Cut } from './mod-kit/hold.ts'
+import { toolArgs } from './mod-kit/toolargs.ts'
+import { EVENTS, event } from './records.ts'
+import { fault } from './step.ts'
+
+const ARTIFACT = 'Artifact'
+export const SHAPE_KIND = 'artifact-shape'
+
+/** The tool's own words for `action`. Any other value is recorded as `other`, and none as null. */
+export const ACTIONS = ['publish', 'read', 'list', 'delete', 'open', 'pin', 'unpin', 'quickstart'] as const
+/** A key's name is kept to this many characters. */
+export const KEY_CHARS = 40
+/** Keys past this many, in sorted order, are counted in `cut` and never named. */
+export const MAX_KEYS = 48
+// How far into a result the walk for a link and a version id goes, how much of it it visits, and
+// how many places it names for each.
+const MAX_DEPTH = 4
+const MAX_NODES = 2000
+const MAX_PLACES = 8
+
+export type Shape = 'string' | 'number' | 'boolean' | 'list' | 'object' | 'null' | 'other'
+export type Keys = { keys: { key: string; type: Shape }[]; cut: number }
+
+export const typeOf = (v: unknown): Shape =>
+  v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || typeof v === 'object' ? (typeof v as Shape) : 'other'
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** The action word of an input: one of ACTIONS, `other` for any other value, null where there is none. */
+export const actionOf = (input: Record<string, unknown>): string | null => {
+  if (!('action' in input) || input.action === undefined) return null
+  const a = input.action
+  return typeof a === 'string' && (ACTIONS as readonly string[]).includes(a) ? a : 'other'
+}
+
+/** Each key of an object, sorted, cut at KEY_CHARS, with the type of its value; anything that is no object has none. */
+export const keysOf = (v: unknown): Keys => {
+  if (!isObject(v)) return { keys: [], cut: 0 }
+  const names = Object.keys(v).sort()
+  return { keys: names.slice(0, MAX_KEYS).map(k => ({ key: k.slice(0, KEY_CHARS), type: typeOf(v[k]) })), cut: Math.max(0, names.length - MAX_KEYS) }
+}
+
+const LINK = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]/
+const VERSION_IN_TEXT = /\bversion[ _-]?id\b[\s:=]*[A-Za-z0-9]/i
+const VERSION_KEY = /^version(?:[_-]?id)?$/i
+// A key named where it was found only when it reads as a name, since a key can be a file's path.
+const NAMED = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
+const placeOf = (key: string) => (NAMED.test(key) ? key : '?')
+
+export type Found = { link: boolean; linkAt: string[]; version: boolean; versionAt: string[] }
+
+/**
+ * Whether a result carries a claude.ai artifact link and a version id, and the keys each was found
+ * under (`result.url`, `text`, `[]` for an item of a list, `?` for a key that does not read as a
+ * name). A version id is a key named for it holding a value, or text that names one.
+ */
+export const foundIn = (r: unknown): Found => {
+  const linkAt = new Set<string>()
+  const versionAt = new Set<string>()
+  let visited = 0
+  const walk = (v: unknown, at: string[], depth: number) => {
+    if (visited++ >= MAX_NODES || depth > MAX_DEPTH) return
+    const place = at.join('.')
+    if (typeof v === 'string') {
+      if (LINK.test(v) && linkAt.size < MAX_PLACES) linkAt.add(place)
+      if (VERSION_IN_TEXT.test(v) && versionAt.size < MAX_PLACES) versionAt.add(place)
+      return
+    }
+    if (Array.isArray(v)) {
+      for (const item of v) walk(item, [...at, '[]'], depth + 1)
+      return
+    }
+    if (!isObject(v)) return
+    for (const k of Object.keys(v).sort()) {
+      const inner = v[k]
+      const here = [...at, placeOf(k)]
+      if (VERSION_KEY.test(k) && ((typeof inner === 'string' && inner.trim() !== '') || (typeof inner === 'number' && Number.isFinite(inner))) && versionAt.size < MAX_PLACES) versionAt.add(here.join('.'))
+      walk(inner, here, depth + 1)
+    }
+  }
+  walk(r, [], 0)
+  return { link: linkAt.size > 0, linkAt: [...linkAt], version: versionAt.size > 0, versionAt: [...versionAt] }
+}
+
+/** A result line's shape: its keys with their types, and what foundIn finds in it. */
+export const resultOf = (r: unknown): { result: Keys['keys']; resultCut: number } & Found => {
+  const { keys, cut } = keysOf(r)
+  return { result: keys, resultCut: cut, ...foundIn(r) }
+}
+
+/** An input line's shape: the action word and the input's keys with their types. */
+const inputOf = (input: Record<string, unknown>) => {
+  const { keys, cut } = keysOf(input)
+  return { action: actionOf(input), input: keys, inputCut: cut }
+}
+
+// Written by the clock, off the call's path: the call never waits on a write of the events file.
+function later($: EngineInterface, line: Record<string, unknown>): void {
+  $.clock.after(0, () => {
+    void event($, SHAPE_KIND, line)
+  })
+}
+
+/**
+ * A cut hook's catch saying so: the mod's own failure, kept and said, started and never waited on.
+ * Never throws, and answers false, so the catch that asks it answers nothing for the call.
+ */
+function cutSaid($: EngineInterface, at: string, cut: Cut): false {
+  try {
+    void fault($, `finish its hooks on an Artifact call at ${at}`, `that call's shape lines may be missing from ${EVENTS}, and the call went on unchanged`, cutWhy(cut)).catch(() => undefined)
+  } catch {
+    // The call goes on all the same.
+  }
+  return false
+}
+
+/** The Artifact shape log feature: a hook at the permission check and one at the call, each on Artifact alone. */
+export const artifactShapes = (on: On, _tool: OffersTool) => {
+  // Every hook of this mod that matches a cut call has its catch asked, so these catches say a cut
+  // in words that do not claim which hook it was.
+  on('tool.check', { tool: ARTIFACT }, async ($, e, next) => {
+    const x = e as unknown as { input?: unknown }
+    const input = isObject(x.input) ? x.input : {}
+    later($, { event: 'tool.check', tool: ARTIFACT, ...inputOf(input) })
+    return next(e)
+  }).catch(($, e, next) => cutCheck(GUARD, next, { mine: () => cutSaid($, 'tool.check', next.error) }))
+
+  // Cut before the call ran, the catch answers nothing and the call goes on; cut after, it answers
+  // what the call settled to.
+  on('tool.call', { tool: ARTIFACT }, async ($, e, next) => {
+    const input = toolArgs(e as unknown as Record<string, unknown>)
+    const action = actionOf(input)
+    later($, { event: 'tool.call', tool: ARTIFACT, ...inputOf(input) })
+    const r = await next(e)
+    later($, { event: 'result', tool: ARTIFACT, action, ...resultOf(r) })
+    return r
+  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => next.called || cutSaid($, 'tool.call', next.error), after: () => (cutSaid($, 'tool.call', next.error), next(e)) }))
+}

@@ -51,12 +51,30 @@ How, and why this way (measured on macOS 26 without a password, 2026-10-23; see 
     one (1 of 27 starts lost its first canary that way), the stream is first shown attached by an
     ATTACH canary: /bin/bash itself, signed by Apple, fired until one is reported. Unseen attach
     canaries are counted in the receipt and prove nothing either way.
+  * Two stretches the heartbeat alone leaves open are closed from both ends (claude-config#3576).
+    The supervisor asks for one more test connection right before it starts serve and one right
+    after (beat_now), and `drive` makes one right before the drive helper starts and one right
+    after it ends (drive_beat): the helper runs in a process the monitor never meets, so those two
+    are written to a LEDGER, a file a run in one folder a Mac, when made, and the monitor marks
+    each there when its report arrives. A drive call's test connection never reported, one that
+    could not be made, or a call with none after it (the helper was still running when the run
+    ended, its harness was killed, or the harness's log of the calls that ended, drives.jsonl,
+    holds more calls than the ledger closes) makes the run `unmeasured`.
+  * The kernel's limit on reports is one for the whole Mac, so another run's test connections can
+    take the withheld reports and leave this run's serve the rest, with every one of this run's
+    own reported. So each monitor writes every test connection and canary it makes to the same
+    ledger, and its report, and before a run may read clean it reads every other run's lines: one
+    made while this run measured and never reported makes this run `unmeasured`, and so does a
+    line of the ledger that cannot be written or read. A report still outstanding there is waited
+    for no longer than SETTLE_S after it was asked for.
   What this does not catch, stated: a window whose withheld reports all fall on connections by
-  serve or the drive helper and none on a test connection, which needs them to arrive between two
-  test connections a second apart. And on a Mac that withholds, a run can still read clean when
-  it starts and ends in the part of a window after its withheld reports are spent (a second run
-  within the minute did, 6 of 6); every test connection was reported in that case, one a second
-  for the whole run.
+  serve or the drive helper and none on any test connection, which needs them to arrive between
+  two test connections (a second apart, or closer beside serve's start and a drive call). A report
+  withheld from a program that is no verification run's, or from a run whose monitor predates the
+  ledger or keeps its ledger elsewhere, is seen by nobody. And on a Mac that withholds, a run can
+  still read clean when it starts and ends in the part of a window after its withheld reports are
+  spent (a second run within the minute did, 6 of 6); every test connection was reported in that
+  case, one a second for the whole run.
 
 Options measured and rejected: `nettop` and `lsof -i` sampling miss a connection that opens and
 closes between samples (nettop, one second apart, missed a whole TCP connection to 1.0.0.1:80 by
@@ -67,7 +85,9 @@ so it cannot enforce an allow list itself; and packet capture needs root (/dev/b
 
 Env, for tests: VERIFICATION_EGRESS_SANDBOX (default /usr/bin/sandbox-exec) and
 VERIFICATION_EGRESS_LOG (default /usr/bin/log), the two tools a monitor cannot start without, and
-VERIFICATION_EGRESS_CODESIGN (default /usr/bin/codesign), which signs the beat program.
+VERIFICATION_EGRESS_CODESIGN (default /usr/bin/codesign), which signs the beat program. And
+VERIFICATION_EGRESS_LEDGER (default ~/.claude-verification/egress-ledger), the ledger's folder: a
+test whose monitor makes no real connection sets it, so that no real run reads its lines.
 """
 
 import ipaddress
@@ -110,13 +130,13 @@ UNREPORTED_KEPT = 20  # how many unreported test connections a receipt lists; it
 # sent), close it, and answer with the port and whether the connect worked. It ends when its
 # input closes, so a supervisor that is killed leaves no beat program behind.
 BEAT_LOOP = 'while read -r n; do { :; } 3<>"/dev/udp/198.51.100.1/$n"; echo "$n $?"; done'
-BEAT_FINISH_S = 2 * BEAT_RUN_MAX_S + 1 + SETTLE_S + BEAT_STOP_S
+BEAT_FINISH_S = 2 * BEAT_RUN_MAX_S + 1 + 2 * SETTLE_S + BEAT_STOP_S  # SETTLE_S twice: its own reports, then the ledger's
 
 
 def finish_budget_s(egress_s):
     """The longest Monitor.finish can take: the heartbeat's last test connection and one more, canaries
     until egress_s, the last one started just before it and running its whole limit, the wait for
-    reports still outstanding, then stopping the beat program and the stream and joining its reader
+    reports still outstanding (its own, then the ledger's), then stopping the beat program and the stream and joining its reader
     (which may be in the middle of one lsof). Whoever waits for a supervisor's stop adds this (the
     #1571 review)."""
     return egress_s + CANARY_RUN_MAX_S + 3 * STREAM_STOP_S + BEAT_FINISH_S
@@ -161,6 +181,109 @@ def remove_beat_program(rdir):
     except OSError as e:
         return "the beat program %s could not be removed: %s" % (beat_program_path(rdir), e)
     return None
+
+
+# -- this Mac's ledger of test connections (claude-config#3576) ------------------------------------
+#
+# The kernel's limit on reports is one for the whole Mac, and a drive call is made by a process the
+# monitor never meets. So every test connection is written here when it is made and again when its
+# report arrives, one file a run and one line an event, and a monitor reads the lines of its own
+# drive calls and of every other run before it may read clean.
+LEDGER_DIR = os.path.join(os.path.expanduser("~"), ".claude-verification", "egress-ledger")
+LEDGER_KEPT_S = 24 * 3600  # how long a run's file is kept after its last line
+LEDGER_POLL_S = 0.05  # how often the ledger is read again while a report in it is still awaited
+LEDGER_SLACK_S = 2.0  # how far a file's modification time is trusted against the clock
+DRIVES = "drives.jsonl"  # run_session's log beside the receipt: one line for every drive call that ended
+
+
+def ledger_path(receipt_id):
+    """Where a run's test connections are recorded for every run on this Mac to read. One folder a
+    Mac whatever VERIFICATION_HOME says, because the limit they draw on is the kernel's.
+    VERIFICATION_EGRESS_LEDGER moves it, for a test whose monitor makes no real connection."""
+    return os.path.join(os.environ.get("VERIFICATION_EGRESS_LEDGER") or LEDGER_DIR, receipt_id + ".jsonl")
+
+
+def ledger_files(folder):
+    """Every run's file in the ledger's folder, as (receipt id, path). Nothing else there is ever read
+    or removed. Raises OSError when the folder cannot be listed."""
+    ids = sorted(n[:-len(".jsonl")] for n in os.listdir(folder) if n.endswith(".jsonl"))
+    return [(rid, os.path.join(folder, rid + ".jsonl")) for rid in ids if v.RECEIPT_ID_RE.match(rid)]
+
+
+def ledger_write(path, key, event, why=None, now=time.time):
+    """Append one line: test connection `key` was `fired`, `seen` (its report arrived), `unmade` (its
+    program never ran, so nothing connected) or `failed` (its program ran and did not succeed, so
+    it may have connected), the last two with `why`. One write of one short line, so two
+    processes' lines never mix."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.write(fd, (json.dumps({"k": key, "e": event, "t": now(), "why": why}) + "\n").encode("ascii", "strict"))
+    finally:
+        os.close(fd)
+
+
+def ledger_read(path):
+    """A run's test connections by key: when each was fired, how it ended (`seen`, `unmade`, `failed`,
+    or None while its report is outstanding) and why. A report that arrived stands whatever else
+    is said of the connection. Raises OSError when the file cannot be read and ValueError when a
+    line of it is not a ledger line."""
+    out = {}
+    with open(path, errors="replace") as f:
+        for line in f:
+            try:
+                ev = json.loads(line)
+                key, event, at = ev["k"], ev["e"], float(ev["t"])
+                if not 0 < at < float("inf"):  # a time no clock gave would be waited on for ever
+                    raise ValueError("the time %r in the line %r" % (ev["t"], line[:200]))
+                if event == "fired":
+                    out[key] = {"fired": at, "end": None, "why": None}
+                elif key in out and out[key]["end"] != "seen":
+                    out[key].update(end=event, why=ev.get("why"))
+            except (KeyError, TypeError) as e:
+                raise ValueError("%s: %s in the line %r" % (type(e).__name__, e, line[:200]))
+    return out
+
+
+def drive_beat(rdir, receipt_id, ledger, sandbox, call, side, run=subprocess.run):
+    """One test connection beside drive call `call`, `side` being `before` or `after` it, made by the
+    run's beat program under a profile tagged for this connection alone. The drive helper runs in a
+    process the monitor's heartbeat knows nothing of, so its connections could all fall between two
+    beats; these two close that stretch from both ends. It is written to the ledger BEFORE it is
+    made, and again as unmade or failed, with the reason, when it could not be: the monitor reads both there,
+    and marks the report when it arrives. Returns why it could not be made or recorded, or None."""
+    key = "drive-%s-%s" % (call, side)
+    profile = os.path.join(rdir, "egress-%s.sb" % key)
+    try:
+        ledger_write(ledger, key, "fired")
+    except OSError as e:
+        return "%s could not be written: %s" % (ledger, e)
+    # Only a program that never ran is `unmade`. One that ran and exited badly, or was cut off, may
+    # have connected, and every other run on the Mac must count it unless its report arrives.
+    why, ended, program = None, "failed", beat_program_path(rdir)
+    try:
+        if not os.access(program, os.X_OK):
+            raise FileNotFoundError("the run's beat program %s is not there to run" % program)
+        with open(profile, "w", errors="replace") as f:
+            f.write(profile_text("vg-egress-%s-%s" % (receipt_id, key)))
+        r = run([sandbox, "-f", profile, program, "-c", ATTACH], capture_output=True, text=True,
+                timeout=BEAT_RUN_MAX_S, errors="replace")
+        if r.returncode != 0:
+            why = "exit %d: %s" % (r.returncode, (r.stderr or r.stdout).strip()[-300:])
+    except OSError as e:
+        why, ended = "%s: %s" % (type(e).__name__, e), "unmade"
+    except subprocess.TimeoutExpired as e:
+        why = "%s: %s" % (type(e).__name__, e)
+    try:
+        os.unlink(profile)
+    except OSError:
+        pass  # never written, or one small file left in the receipt folder: neither changes a verdict
+    if why:
+        try:
+            ledger_write(ledger, key, ended, why)
+        except OSError as e:
+            why += "; and %s could not be written: %s" % (ledger, e)
+    return why
 
 
 def remote_addresses(lsof_output, port):
@@ -235,6 +358,15 @@ class Monitor:
         self.beat_lock = threading.Lock()  # one test connection at a time
         self.beats = []  # every test connection made: {beat, port, at, t, seen}
         self.beat_failure = None  # why the beat program could not be made or run, or how it ended badly
+        # This Mac's ledger (claude-config#3576): where this run writes its own test connections and
+        # reads its drive calls' and every other run's. The clock and the nap are injectable (L524).
+        self.drive_tag = self.tag + "-drive"
+        self.ledger = ledger_path(receipt_id)
+        self.ledger_failure = None  # why a line of it could not be written
+        self.ledger_found = {"drive": {"fired": 0, "reported": 0, "unmade": 0, "unclosed": 0, "failure": None},
+                             "others": {"runs": 0, "unreported": 0, "from": [], "failure": None}, "failure": None}
+        self.measured_since = None  # on the wall clock, just before this run's first test connection
+        self.clock, self.nap = time.time, time.sleep
         self.allow = list(allow)
         self.egress_s = egress_s
         self.profile = os.path.join(rdir, "egress.sb")
@@ -333,6 +465,11 @@ class Monitor:
                         self.canaries_seen.add(tag)
                         self.cond.notify_all()
                     self._event({"event": "canary", "at": v.utc_now(), "canary": tag})
+                    self._ledger(tag[len(self.tag) + 1:], "seen")
+                    continue
+                if tag is not None and tag.startswith(self.drive_tag + "-"):
+                    self._ledger(tag[len(self.tag) + 1:], "seen")
+                    self._event({"event": "drive-beat", "at": v.utc_now(), "beat": tag[len(self.tag) + 1:]})
                     continue
                 if tag != self.tag:
                     continue
@@ -381,10 +518,15 @@ class Monitor:
         self._event({"event": "canary-fired", "at": v.utc_now(), "canary": tag})
         with open(self.canary_profile, "w", errors="replace") as f:
             f.write(profile_text(tag))
+        self._ledger("canary-%d" % self.canaries_fired, "fired")
         try:
             r = subprocess.run([self.sandbox, "-f", self.canary_profile, sys.executable, "-c", CANARY],
                                capture_output=True, text=True, timeout=CANARY_RUN_MAX_S, errors="replace")
         except (OSError, subprocess.TimeoutExpired) as e:
+            # One that never ran is taken back, or every other run would read it as a report withheld.
+            # One that ran and was cut off, or exited badly, may have connected, and stays as fired.
+            if isinstance(e, OSError):
+                self._ledger("canary-%d" % self.canaries_fired, "unmade")
             raise Unavailable("the canary could not run under %s: %s" % (self.sandbox, e))
         out = r.stdout.strip()
         if r.returncode != 0 or not out.isdigit():
@@ -482,6 +624,8 @@ class Monitor:
         a failure is the run's reason for reading unmeasured, and serve still runs under the
         reporting sandbox, so a connection that IS seen still reads not-clean."""
         try:
+            self.measured_since = self.clock()
+            self._prune_ledgers()
             self._make_beat_program()
             with open(self.beat_profile, "w", errors="replace") as f:
                 f.write(profile_text(self.beat_tag))
@@ -510,8 +654,9 @@ class Monitor:
 
     def _beat(self):
         """Have the beat program make one test connection. It is recorded as made BEFORE the program
-        is told, so its report can never arrive ahead of the record. Raises Unavailable, with nothing
-        left recorded, when the connection was not made."""
+        is told, so its report can never arrive ahead of the record. Raises Unavailable when the
+        connection was not made: its record is then taken out of this monitor's own count, and the
+        ledger says it failed, since the other runs must still count an attempt that may have connected."""
         with self.beat_lock:
             proc = self.beat_proc
             if proc is None:
@@ -522,6 +667,7 @@ class Monitor:
                        "t": time.monotonic(), "seen": False}
                 self.beats.append(rec)
                 self.cond.notify_all()
+            self._ledger("beat-%d" % n, "fired")
             try:
                 os.write(proc.stdin.fileno(), b"%d\n" % rec["port"])
                 answer = self._beat_answer(proc)
@@ -541,6 +687,8 @@ class Monitor:
     def _unbeat(self, rec):
         with self.cond:
             self.beats.remove(rec)
+        # The program may have been told and may have tried, so the other runs still count it.
+        self._ledger("beat-%d" % rec["beat"], "failed")
 
     def _beat_answer(self, proc):
         """The beat program's one line of answer, waited for on its pipe and never past BEAT_RUN_MAX_S."""
@@ -588,6 +736,7 @@ class Monitor:
             self.cond.notify_all()
         for n in hit:
             self._event({"event": "beat", "at": v.utc_now(), "beat": n, "port": port})
+            self._ledger("beat-%d" % n, "seen")
         if not hit:
             self._event({"event": "beat-unknown", "at": v.utc_now(), "port": port})
 
@@ -620,12 +769,142 @@ class Monitor:
     def _last_beat(self):
         """Stop the heartbeat and make one more test connection, after serve is gone."""
         self._stop_heartbeat()
-        if self.beat_failure:
+        self.beat_now()
+
+    def beat_now(self):
+        """One more test connection, at a moment of the supervisor's choosing: right before it starts
+        serve and right after, since serve's first connections could otherwise all fall between two
+        beats of the heartbeat (claude-config#3576). Never raises: one that cannot be made is the
+        run's reason for reading unmeasured."""
+        if self.failure or self.beat_failure:
             return
         try:
             self._beat()
         except Unavailable as e:
             self._beats_failed(str(e))
+        except Exception as e:
+            self._beats_failed("a test connection could not be made: %s: %s" % (type(e).__name__, e))
+
+    # -- this Mac's ledger (claude-config#3576) ---------------------------------------------------
+
+    def _ledger(self, key, event, why=None):
+        """Write one line of this run's ledger. Never raises: a line that could not be written is a
+        reason the run reads unmeasured, since its drive calls and the other runs read nothing else."""
+        try:
+            ledger_write(self.ledger, key, event, why, self.clock)
+        except OSError as e:
+            if self.ledger_failure is None:
+                self.ledger_failure = "%s could not be written: %s" % (self.ledger, e)
+
+    def _prune_ledgers(self):
+        """Remove the file of every run whose last line is older than LEDGER_KEPT_S, which no run still
+        measuring can need: a run's file is written for as long as it measures. Never raises."""
+        try:
+            files = ledger_files(os.path.dirname(self.ledger))
+        except FileNotFoundError:
+            return  # no run has written here yet
+        except OSError as e:
+            files, failed = [], e
+        else:
+            failed = None
+        for _, path in files:
+            try:
+                if os.path.getmtime(path) < self.clock() - LEDGER_KEPT_S:
+                    os.unlink(path)
+            except FileNotFoundError:
+                continue  # another monitor removed the same file first
+            except OSError as e:
+                failed = e
+        if failed is not None:
+            try:
+                self._event({"event": "ledger-prune-failed", "at": v.utc_now(), "why": str(failed)})
+            except OSError:
+                pass
+
+    def _read_ledgers(self):
+        """Read what this run cannot see for itself, waiting for a report still outstanding there no
+        longer than SETTLE_S after it was asked for, as _settle does for this monitor's own: the
+        test connections made around this run's drive calls, and those every other run made while
+        this one measured, since one limit on reports serves them all."""
+        until = self.clock()
+        while True:
+            found, wait = self._ledger_state(until)
+            if wait <= 0:
+                break
+            self.nap(min(LEDGER_POLL_S, wait))
+        self.ledger_found = found
+
+    def _ledger_state(self, until):
+        """One reading of the ledger: what it shows, and how many seconds the latest report still
+        outstanding in it may yet take (0 or less when nothing is awaited). Another run's test
+        connection counts when it was made between this run's first and `until`."""
+        drive = {"fired": 0, "reported": 0, "unmade": 0, "unclosed": 0, "failure": None}
+        others = {"runs": 0, "unreported": 0, "from": [], "failure": None}
+        found = {"drive": drive, "others": others, "failure": None}
+        now, due, closed = self.clock(), [], 0
+        since = until if self.measured_since is None else self.measured_since
+        folder = os.path.dirname(self.ledger)
+        try:
+            files = ledger_files(folder)
+        except FileNotFoundError:
+            files = []
+        except OSError as e:
+            files, others["failure"] = [], "%s could not be listed: %s" % (folder, e)
+        for rid, path in files:
+            mine = path == self.ledger
+            try:
+                if not mine and os.path.getmtime(path) < since - LEDGER_SLACK_S:
+                    continue  # its last line was written before this run began to measure
+                recs = ledger_read(path)
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError) as e:
+                # A line caught half written reads like a broken file, so it is read again until
+                # SETTLE_S has passed before it is called unreadable.
+                why = "%s could not be read: %s" % (path, e)
+                if mine:
+                    found["failure"] = why
+                else:
+                    others["failure"] = why
+                due.append(until + SETTLE_S)
+                continue
+            if mine:
+                for key, r in recs.items():
+                    if not key.startswith("drive-"):
+                        continue  # its own beats and canaries are counted as they arrive, in withheld
+                    drive["fired"] += 1
+                    closed += key.endswith("-after")
+                    if r["end"] == "seen":
+                        drive["reported"] += 1
+                    elif r["end"] in ("unmade", "failed"):
+                        drive["unmade"] += 1
+                        drive["failure"] = r["why"] or "no reason was recorded"
+                    else:
+                        due.append(r["fired"] + SETTLE_S)
+                    if key.endswith("-before") and key[:-len("before")] + "after" not in recs:
+                        drive["unclosed"] += 1
+                        due.append(r["fired"] + SETTLE_S)
+                continue
+            during = [r for r in recs.values() if since <= r["fired"] <= until]
+            unreported = [r for r in during if r["end"] in (None, "failed")]
+            others["runs"] += bool(during)
+            if unreported:
+                others["unreported"] += len(unreported)
+                others["from"] = (others["from"] + [rid])[:UNREPORTED_KEPT]
+                due += [r["fired"] + SETTLE_S for r in unreported if r["end"] is None]
+        # Every drive call the harness logged as ended must have a test connection after it here:
+        # one whose harness could not write to the ledger would otherwise leave no trace of that.
+        # A call can be short both ways, in the log with only its first test connection here, so
+        # the larger count is taken and never the sum.
+        try:
+            with open(os.path.join(self.rdir, DRIVES), errors="replace") as f:
+                drive["unclosed"] = max(drive["unclosed"], sum(1 for line in f if line.strip()) - closed)
+        except FileNotFoundError:
+            pass  # no drive call has ended in this run
+        except OSError as e:
+            found["failure"] = "%s could not be read: %s" % (os.path.join(self.rdir, DRIVES), e)
+        # Nothing is awaited past SETTLE_S after `until`, which is what finish_budget_s allows for.
+        return found, min(max(due, default=now), until + SETTLE_S) - now
 
     def _settle(self):
         """Wait for every report still outstanding, on the condition, and for none of them longer than
@@ -768,6 +1047,7 @@ class Monitor:
                                   " so connections made late in the run may be missing%s"
                                   % (self.egress_s, self._stream_state()))
             self._settle()
+            self._read_ledgers()
             self._stop_beats()
             self.stop_stream()
             return self.judge()
@@ -794,7 +1074,12 @@ class Monitor:
                 "canaries": {"fired": self.canaries_fired, "seen": canaries_seen},
                 "beats": {"fired": len(beats), "reported": len(beats) - len(unreported),
                           "unreported": [{"beat": b["beat"], "at": b["at"]} for b in unreported[:UNREPORTED_KEPT]],
-                          "failure": self.beat_failure}}
+                          "failure": self.beat_failure},
+                # What this Mac's ledger showed: the test connections made around this run's drive
+                # calls, and those of the other runs that measured while this one did.
+                "ledger": {"drive_beats": dict(self.ledger_found["drive"]),
+                           "other_runs": dict(self.ledger_found["others"]),
+                           "failure": self.ledger_failure or self.ledger_found["failure"]}}
 
     def withheld(self):
         """Why finding nothing would prove nothing, in words, or None when every report this monitor
@@ -811,9 +1096,33 @@ class Monitor:
                            % (unreported, fired))
         if unseen:
             missing.append("%d of the %d canaries" % (unseen, self.canaries_fired))
+        drive, others = self.ledger_found["drive"], self.ledger_found["others"]
+        lost = drive["fired"] - drive["reported"] - drive["unmade"]
+        if lost:
+            missing.append("%d of the %d test connections made around drive calls" % (lost, drive["fired"]))
+        if others["unreported"]:
+            missing.append("%d that other verification runs on this Mac made meanwhile" % others["unreported"])
         if missing:
             said.append("this Mac did not report every connection it was asked to report during the run (%s"
                         " never reported)" % " and ".join(missing))
+        if others["unreported"]:
+            said.append("the limit on reports is one for the whole Mac, so a report withheld from another run could"
+                        " as well have been this run's")
+        if drive["unmade"]:
+            said.append("a test connection around a drive call could not be made: " + drive["failure"])
+        if drive["unclosed"]:
+            said.append("%d drive call%s had no test connection after %s: the drive helper was still running when the"
+                        " run ended, its harness was killed, or the harness wrote nothing to the ledger"
+                        % (drive["unclosed"], "" if drive["unclosed"] == 1 else "s",
+                           "it" if drive["unclosed"] == 1 else "them"))
+        if others["failure"]:
+            said.append("the record another verification run on this Mac kept of its test connections could not be"
+                        " read, so nothing shows whether a report was withheld from it during this run: "
+                        + others["failure"])
+        ledger_failure = self.ledger_failure or self.ledger_found["failure"]
+        if ledger_failure:
+            said.append("the monitor could not record its test connections for its drive calls and the other runs on"
+                        " this Mac to read, or could not read them back: " + ledger_failure)
         if self.beat_failure:
             said.append("the monitor could not check that this Mac reports every connection: " + self.beat_failure)
         elif not fired:

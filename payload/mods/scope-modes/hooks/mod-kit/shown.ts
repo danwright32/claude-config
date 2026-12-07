@@ -232,19 +232,37 @@ export const MAX_QUESTION_ROWS = 20
 
 /**
  * The most rows past MAX_QUESTION_ROWS a caller may give one question (the `spare` of shownFault
- * and askFault): one for the second row of a line saying what a ceiling rests on and one for the
- * second row of a line giving a reason, which is what the bigger is better guard's picker may
- * take (biggerSpareRows in hooks/biggerisbetter.ts, #4178). Held here, so no caller can hand the
- * check a larger number, and anything that is no whole number above zero gives none.
+ * and askFault): the most biggerSpareRows in hooks/biggerisbetter.ts answers, one for the second
+ * row of a line saying what a ceiling rests on and one for the second row of a line giving a
+ * reason (#4178). It bounds what the check takes and says nothing of what a picker uses: a caller
+ * may hold its own picker to fewer rows. Held here, so no caller can hand the check a larger
+ * number, and anything that is no whole number above zero gives none.
  */
 export const MAX_SPARE_ROWS = 2
 const spareRows = (spare: unknown): number => (typeof spare === 'number' && Number.isInteger(spare) && spare > 0 ? Math.min(spare, MAX_SPARE_ROWS) : 0)
+
+const BOX_DRAWING_FIRST = 0x2500
+const BOX_DRAWING_LAST = 0x257f
+const columnsOf = (code: number): number => (code <= 0x7e || (code >= BOX_DRAWING_FIRST && code <= BOX_DRAWING_LAST) ? 1 : 2)
+
+/**
+ * The columns `s` takes on one row, by the widths rowsAt counts rows with, so text laid out in
+ * columns by this count is counted by rowsAt as it was laid out.
+ */
+export const columnsIn = (s: string): number => {
+  let width = 0
+  for (const c of s) width += c === '\t' ? 8 : columnsOf(c.codePointAt(0) ?? 0)
+  return width
+}
 
 /**
  * The rows `s` takes in a window `columns` wide: one for each line, and one more each time a line
  * runs past the width, words kept whole where they fit. Counted toward more rows wherever a
  * terminal could differ (L648): a character outside ASCII takes two columns, as the widest do; a
  * tab takes eight; spaces are never dropped at a wrap; and a word that does not fit starts a row.
+ * Box drawing (U+2500 to U+257F) is the one block past ASCII counted at one column: a terminal
+ * draws it one cell wide, and a rule across the window counted at two would be counted as two rows
+ * where one is drawn (#4364).
  */
 export const rowsAt = (s: string, columns: number = QUESTION_COLUMNS): number => {
   let rows = 0
@@ -252,8 +270,7 @@ export const rowsAt = (s: string, columns: number = QUESTION_COLUMNS): number =>
     rows++
     let col = 0
     for (const piece of line.split(/( +)/)) {
-      let width = 0
-      for (const c of piece) width += c === '\t' ? 8 : (c.codePointAt(0) ?? 0) > 0x7e ? 2 : 1
+      const width = columnsIn(piece)
       // A word that does not fit beside what the row holds starts the next; spaces fill on.
       if (col > 0 && col + width > columns && !piece.startsWith(' ')) {
         rows++
@@ -271,6 +288,192 @@ const tooTall = (rows: number, limit: number = MAX_QUESTION_ROWS): string =>
   `it takes ${rows} rows in a window ${QUESTION_COLUMNS} columns wide, and text is asked only up to ${limit} rows, so that no part of it is far above the answers`
 
 const BLANK = /^[ \t]*$/
+
+// Text laid out for a fixed width font (#4501, #4512). A question is read in the terminal and in
+// the phone app, which shows the same text in a proportional font about 30 letters wide: text set
+// in columns by runs of spaces drifts apart there, and a rule drawn across the terminal wraps
+// into several rows. What counts as either is read in one place, laidOut, by the check of a
+// picker here (askFault) and by tools/check-mod-question-layout.sh, which hands it each text a
+// mod's source writes out (tools/lib/question-text.mjs), so the two cannot come to disagree.
+
+/**
+ * The most characters a line drawn only to separate may hold on the narrowest surface a question
+ * is read on. A rule's character is drawn about twice as wide as a letter there: 15 box drawing
+ * characters filled the row that held 31 letters (measured on 2026-12-05 from a screenshot of the
+ * phone app, #4501), and 12 leaves room for a larger text size.
+ */
+export const NARROW_RULE = 12
+
+/** A fact on one line: its name, a colon and its value. */
+export const labeled = (name: string, value: string): string => `${name}: ${value}`
+
+/** Where text is laid out for a fixed width font: the line, counted from 1, and how. */
+export type LaidOut = { what: 'columns'; line: number } | { what: 'rule'; line: number; length: number }
+
+const NO_LETTER = /^[^\p{L}\p{N}]*$/u
+const ENDS_CLAUSE = /[.!?,;:]$/
+const LONG_RULE = new RegExp(`([^\\p{L}\\p{N}\\s])\\1{${NARROW_RULE},}`, 'u')
+// A name the caller shows is its own to show, so nothing inside one is read as layout. Each
+// character of it becomes a letter, which keeps every other character of the text at its place.
+const namesAside = (s: string, keep: readonly string[]): string => keep.filter(name => name !== '').reduce((t, name) => t.split(name).join(name.replace(/[^\n]/g, 'x')), s)
+
+// One line as it is laid out: how far it is set in, the texts a run of two or more spaces sets
+// apart with where each starts, the length of a rule past the limit (0 with none), and whether the
+// line holds no letter or digit, which is a line drawn only to separate.
+type LineRead = { indent: number; cells: { at: number; text: string }[]; rule: number; marks: boolean }
+const lineRead = (line: string, aside: string): LineRead => {
+  const indent = aside.length - aside.replace(/^ +/, '').length
+  const end = aside.replace(/ +$/, '').length
+  const cells: { at: number; text: string }[] = []
+  let at = indent
+  for (const gap of aside.slice(indent, end).matchAll(/ {2,}/g)) {
+    const stop = indent + (gap.index ?? 0)
+    cells.push({ at, text: line.slice(at, stop) })
+    at = stop + gap[0].length
+  }
+  if (end > at) cells.push({ at, text: line.slice(at, end) })
+  const rule = LONG_RULE.exec(aside)
+  return { indent, cells, rule: rule === null ? 0 : [...rule[0]].length, marks: end > indent && NO_LETTER.test(aside) }
+}
+const linesRead = (s: string, keep: readonly string[]): LineRead[] => {
+  const aside = namesAside(s, keep).split('\n')
+  return s.split('\n').map((line, k) => lineRead(line, aside[k] ?? line))
+}
+
+/**
+ * The first line of `s` laid out for a fixed width font, or undefined when none is: a line holding
+ * one character that is no letter, digit or space more than NARROW_RULE times running (a rule), or
+ * a run of two or more spaces between two characters that are not spaces (text set in columns).
+ * Spaces at the start of a line set nothing in a column. `keep` are names the caller shows as they
+ * are (a file's), and nothing inside one is counted.
+ */
+export const laidOut = (s: string, keep: readonly string[] = []): LaidOut | undefined => {
+  const read = linesRead(s, keep)
+  for (let k = 0; k < read.length; k++) {
+    const line = read[k] as LineRead
+    if (line.rule > 0) return { what: 'rule', line: k + 1, length: line.rule }
+    if (line.cells.length > 1) return { what: 'columns', line: k + 1 }
+  }
+  return undefined
+}
+
+const CANNOT_REDRAW =
+  'so it cannot be redrawn as labeled lines: write each fact as a label, a colon and its value on a line of its own, since the phone app shows a question in a font where spaces line nothing up and a long rule wraps'
+// Spacing typed into prose, which sets no column: each text before the last ends a sentence or a
+// clause, or is a mark alone (a list's number or bullet).
+const typedSpacing = (line: LineRead): boolean => line.cells.slice(0, -1).every(cell => ENDS_CLAUSE.test(cell.text) || NO_LETTER.test(cell.text))
+const isRow = (line: LineRead): boolean => line.cells.length > 1 && line.rule === 0 && !line.marks && !typedSpacing(line)
+const GAP = Symbol('a blank line of the redraw')
+
+/**
+ * `s` redrawn so nothing in it is laid out for a fixed width font (laidOut), or why it cannot be.
+ * Text with nothing to redraw is handed back as it is, the same string. What is redrawn:
+ * - rows of two texts each, one under the other, become a label, a colon and the value;
+ * - rows of three or more under a first row that names them (a name for every text, or for every
+ *   text but the first where it is set in from the left) become, for each row, its first text on a
+ *   line of its own and a name, a colon and the text for each of the others, with a blank line
+ *   between rows, which is how questionlayout.ts draws a fact two versions each say;
+ * - a line set in under a row to where one of the row's texts starts carries that text on;
+ * - a line of marks alone that holds a rule past NARROW_RULE or stands between two rows is taken
+ *   out, with one blank line where it stood and none at either end;
+ * - a run of spaces that sets no column (after the end of a sentence or a clause, after a list's
+ *   mark, or in a line no row stands beside) becomes one space, so no colon is put into prose.
+ * What cannot be redrawn, each said with its line: a rule past the limit beside words, rows that
+ * do not each hold as many texts as the row naming them, and a line set in under a row where none
+ * of its texts starts. `keep` is as for laidOut. Redrawing a redrawn text changes nothing.
+ */
+export const relaid = (s: string, keep: readonly string[] = []): { text: string } | { fault: string } => {
+  const lines = s.split('\n')
+  const read = linesRead(s, keep)
+  if (!read.some(line => line.rule > 0 || line.cells.length > 1)) return { text: s }
+  const besideWords = (k: number): { fault: string } => ({ fault: `line ${k + 1} of it holds a rule of ${(read[k] as LineRead).rule} characters beside words, and a rule is at most ${NARROW_RULE}, ${CANNOT_REDRAW}` })
+  // The line with one space for each run, set in as far as it was: the start of a line sets no column.
+  const closedUp = (at: number): string => `${(lines[at] as string).slice(0, (read[at] as LineRead).indent)}${(read[at] as LineRead).cells.map(cell => cell.text).join(' ')}`
+  const out: (string | typeof GAP)[] = []
+  let k = 0
+  while (k < lines.length) {
+    const line = read[k] as LineRead
+    if (line.rule > 0 && !line.marks) return besideWords(k)
+    if (line.marks && (line.rule > 0 || line.cells.length > 1)) {
+      out.push(GAP)
+      k++
+      continue
+    }
+    if (!isRow(line)) {
+      out.push(line.cells.length > 1 ? closedUp(k) : (lines[k] as string))
+      k++
+      continue
+    }
+    const rows: { at: number; cells: string[]; starts: number[] }[] = []
+    let carried = false
+    let j = k
+    while (j < lines.length) {
+      const next = read[j] as LineRead
+      if (next.rule > 0 && !next.marks) return besideWords(j)
+      if (isRow(next)) {
+        rows.push({ at: j, cells: next.cells.map(cell => cell.text), starts: next.cells.map(cell => cell.at) })
+        j++
+        continue
+      }
+      if (next.marks) {
+        let after = j
+        while (after < lines.length && (read[after] as LineRead).marks) after++
+        if (after === lines.length || !isRow(read[after] as LineRead)) break
+        j = after
+        continue
+      }
+      const last = rows[rows.length - 1] as { cells: string[]; starts: number[] }
+      if (next.cells.length !== 1 || next.indent < (last.starts[1] as number)) break
+      const which = last.starts.indexOf(next.indent)
+      if (which < 0) return { fault: `line ${j + 1} of it is set in under a row of columns at a place where none of the row's texts starts, so which text it carries on cannot be told, ${CANNOT_REDRAW}` }
+      last.cells[which] = `${last.cells[which]} ${(next.cells[0] as { text: string }).text}`
+      carried = true
+      j++
+    }
+    const head = rows[0] as { at: number; cells: string[] }
+    const body = rows.slice(1)
+    if (body.length === 0 && !carried) out.push(closedUp(k))
+    else if (rows.every(row => row.cells.length === 2)) out.push(...rows.map(row => labeled((row.cells[0] as string).replace(/\s*:$/, ''), row.cells[1] as string)))
+    else {
+      const width = body[0]?.cells.length ?? 0
+      const names = head.cells.length === width ? head.cells.slice(1) : head.cells.length === width - 1 && (read[head.at] as LineRead).indent > 0 ? head.cells : undefined
+      if (width < 3 || names === undefined || body.some(row => row.cells.length !== width))
+        return { fault: `lines ${k + 1} to ${j} of it set text in columns by runs of spaces, and those rows do not each hold as many texts as the first, which names them, ${CANNOT_REDRAW}` }
+      for (const row of body) out.push(GAP, row.cells[0] as string, ...names.map((name, n) => labeled(name.replace(/\s*:$/, ''), row.cells[n + 1] as string)))
+      out.push(GAP)
+    }
+    k = j
+  }
+  // A blank line of the redraw's own never stands beside another blank line or at either end: a
+  // run of blank lines pushes what stands above it away from the answers.
+  const drawn: string[] = []
+  for (let n = 0; n < out.length; ) {
+    let end = n
+    while (end < out.length && (out[end] === GAP || BLANK.test(out[end] as string))) end++
+    if (end === n) {
+      drawn.push(out[n++] as string)
+      continue
+    }
+    const run = out.slice(n, end)
+    const kept = run.filter((v): v is string => v !== GAP)
+    if (kept.length === run.length || n === 0 || end === out.length) drawn.push(...kept)
+    else drawn.push('')
+    n = end
+  }
+  const text = drawn.join('\n')
+  return { text }
+}
+
+/**
+ * A question as it is asked: redrawn where it was laid out for a fixed width font (relaid), and as
+ * it was handed over where there is nothing to redraw or it cannot be redrawn, which askFault then
+ * refuses with why. A guard that sends a picker on puts its question through this first, so what
+ * Dan answers is what the check judged. `keep` is as for laidOut.
+ */
+export const drawnQuestion = (s: string, keep: readonly string[] = []): string => {
+  const drawn = relaid(s, keep)
+  return 'fault' in drawn ? s : drawn.text
+}
 
 /**
  * Why Dan would not read text as it is written, in words for the session that sent it, or undefined
@@ -324,6 +527,11 @@ const DIALOG_ROWS = new Set(['header', 'options', 'multiSelect'])
  * header and answers in place. The rows of everything above the answers are counted together, so
  * a description cannot add the rows a question may not take.
  *
+ * The question is judged as it is asked, which is redrawn where it was laid out for a fixed width
+ * font (drawnQuestion, which a guard that sends the call on puts the question through first): its
+ * rows are the redrawn text's, and one that cannot be redrawn is refused with why (#4512; Dan,
+ * 2026-12-05: "Redraw it, refuse if it can't").
+ *
  * `files` are the names the save is for. A file's own name is the mod's to show, in the question
  * and in the answers, so one that would itself be refused is set aside before the text around it
  * is judged, or its save could never be asked about at all (L665).
@@ -338,9 +546,12 @@ export const askFault = (ask: Record<string, unknown>, files: readonly string[] 
   const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(texts) : typeof v === 'object' && v !== null ? Object.values(v).flatMap(texts) : [])
   const first: unknown = Array.isArray(ask.questions) ? ask.questions[0] : undefined
   const one = typeof first === 'object' && first !== null ? (first as Record<string, unknown>) : {}
-  const question = typeof one.question === 'string' ? aside(one.question) : ''
+  const handed = typeof one.question === 'string' ? one.question : ''
+  const drawn = relaid(handed, files)
+  if ('fault' in drawn) return { what: 'The question', fault: drawn.fault }
+  const question = aside(drawn.text)
   const fault = shownFault(question, spare)
-  if (fault !== undefined) return { what: 'The question', fault }
+  if (fault !== undefined) return { what: 'The question', fault: drawn.text === handed ? fault : `once redrawn, ${fault}` }
   let rows = rowsAt(question)
   const judged = (what: string, v: unknown, counted: boolean): { what: string; fault: string } | undefined => {
     for (const text of texts(v).map(aside)) {

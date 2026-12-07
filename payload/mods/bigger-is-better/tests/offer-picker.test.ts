@@ -1,0 +1,360 @@
+import { expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { STORED_FORMAT, TWO_VERSION_ROWS, WINDOW_ROWS, askInput, offerProblem, pickedBy, pickerFault, pickerOf, pickerRows, readOffer, storedOffer } from '../hooks/offer.ts'
+import { rowsAt } from '../hooks/mod-kit/shown.ts'
+import { PAGE_WAITING, pageOf } from '../hooks/page.ts'
+import offerSample from './bigger-is-better-offer.fixture.ts'
+import { TWO, TWO_APART, TWO_APART_QUESTION, TWO_DELETES, TWO_DELETES_QUESTION, TWO_QUESTION, settledOffer, withPath } from './fixtures.ts'
+import { FORMAT_1_PICKED } from './stored-format-1.ts'
+import { FORMAT_3_CHOSE, FORMAT_3_DECLINED, FORMAT_3_PICKED } from './stored-format-3.ts'
+import { DIR, KIT, T0, ask, engine, handed, offer, said, start, world } from './world.ts'
+
+// The picker of two versions, one decision a test, on the settled design's own sample offer
+// (docs/design/bigger-is-better-offer.html). Its facts are labeled lines laid out by mod-kit's
+// hooks/questionlayout.ts, because the phone app shows a question in a proportional font and can
+// draw neither columns nor rules (#4501); the tests named #4501 hold D5, D6 and D7. D13, D16, D17
+// and D18 are proved elsewhere, as the design says: D13 by the tests of the Explain in a page
+// answer below, D16 by mod-kit's rowsAt tests, D17 by mod-kit's tests/questionlayout.test.ts and
+// tests/test-mod-question-layout.sh, and D18 by tests/asked.test.ts.
+
+const SAMPLE = settledOffer(offerSample)
+const sample = () => readOffer(SAMPLE)
+const question = (input: unknown = SAMPLE) => pickerOf(readOffer(input)).question
+const lines = (input: unknown = SAMPLE) => question(input).split('\n')
+// Each fact of the question: the lines between two blank lines, the recommendation left out.
+const facts = (input: unknown = SAMPLE) =>
+  question(input)
+    .split('\n\n')
+    .slice(0, -1)
+    .map(fact => fact.split('\n'))
+// The label each fact is said under: its first line, less the version a joined line names after it.
+const labels = (input: unknown = SAMPLE) => facts(input).map(([first = '']) => first.replace(/, (as asked|bigger|both): .*$/, ''))
+const BOX_DRAWING = /[─-╿]/
+
+test('the picker of the settled sample is these lines, to the character', () => {
+  expect(question()).toBe(
+    [
+      'Risk',
+      'As asked: a stale figure for up to a minute',
+      'Bigger: the new query may get a figure wrong (checked against the old page)',
+      '',
+      'Recurring cost',
+      'Both: none',
+      '',
+      'You get (now 4.1 s)',
+      'As asked: Loads in 3.7 s (10% faster)',
+      'Bigger: Loads in 0.6 s (85% faster)',
+      '',
+      'Recommended: Bigger. It makes the page as fast as it can go, at no new cost.',
+    ].join('\n'),
+  )
+})
+
+test('D1: each version shows its risk and its recurring cost, and no size, no safety controls and no line of what it does', () => {
+  expect(labels()).toEqual(['Risk', 'Recurring cost', 'You get (now 4.1 s)'])
+  const text = question()
+  for (const absent of ['Size', 'Safety controls', 'none touched', SAMPLE.asked.what, SAMPLE.bigger.what]) expect(text).not.toContain(absent)
+})
+
+test('D2: the words ceiling and promise never appear, whatever the ceiling rests on', () => {
+  expect(question()).not.toMatch(/ceiling|promis/i)
+  expect(question(TWO)).not.toMatch(/ceiling|promis/i)
+})
+
+test('D3: no fact is labeled Stops at', () => {
+  expect(question()).not.toContain('Stops at')
+})
+
+test('D4: a Takes away fact shows, first, only when a version takes away something people use', () => {
+  expect(question()).not.toContain('Takes away')
+  const biting = withPath(SAMPLE, 'bigger.removes', ['the export to a spreadsheet'])
+  expect(labels(biting)).toEqual(['Takes away', 'Risk', 'Recurring cost', 'You get (now 4.1 s)'])
+  expect(facts(biting)[0]).toEqual(['Takes away, as asked: nothing', 'Takes away, bigger: the export to a spreadsheet'])
+})
+
+test('D4: the things a version takes away are said on its one line, with a semicolon between them', () => {
+  const two = withPath(SAMPLE, 'asked.removes', ['the old export', 'the print view'])
+  expect(facts(two)[0]).toEqual(['Takes away, as asked: the old export; the print view', 'Takes away, bigger: nothing'])
+})
+
+test('#4501: a fact is its label on a line of its own, then a line for each version that starts with the version, and nothing is placed by spaces', () => {
+  expect(facts().map(fact => fact.map(line => line.replace(/: .*$/, ':')))).toEqual([
+    ['Risk', 'As asked:', 'Bigger:'],
+    ['Recurring cost', 'Both:'],
+    ['You get (now 4.1 s)', 'As asked:', 'Bigger:'],
+  ])
+  for (const input of [SAMPLE, TWO, TWO_DELETES])
+    for (const line of lines(input)) {
+      expect(line).not.toMatch(/ {2}/)
+      expect(line).toBe(line.trim())
+    }
+})
+
+test('#4501: one blank line stands between each two facts and above the recommendation, and no rule is drawn', () => {
+  const all = lines()
+  expect(all.filter(line => line === '')).toHaveLength(facts().length)
+  expect(question()).not.toContain('\n\n\n')
+  expect(all.slice(-2)).toEqual(['', 'Recommended: Bigger. It makes the page as fast as it can go, at no new cost.'])
+  for (const input of [SAMPLE, TWO, TWO_DELETES]) expect(question(input)).not.toMatch(BOX_DRAWING)
+})
+
+test('#4501: where the facts apart would take more than the rows of two versions, each label is joined to its lines, and where that is still too tall the facts close up', () => {
+  // Three facts stand apart, four are joined, and five are joined with no blank line between them.
+  expect(question(TWO_APART)).toBe(TWO_APART_QUESTION)
+  expect(question(TWO)).toBe(TWO_QUESTION)
+  expect(question(TWO_DELETES)).toBe(TWO_DELETES_QUESTION)
+  expect([TWO_APART, TWO, TWO_DELETES].map(input => rowsAt(question(input)))).toEqual([13, 14, 12])
+  for (const input of [TWO_APART, TWO, TWO_DELETES]) expect(pickerFault(readOffer(input))).toBeUndefined()
+})
+
+test('D8: a fact the same in both versions is said once, on a line that starts Both', () => {
+  expect(facts()[1]).toEqual(['Recurring cost', 'Both: none'])
+  expect(question().match(/none/g)).toHaveLength(1)
+  expect(facts(withPath(SAMPLE, 'bigger.removes', ['the print view']))[2]).toEqual(['Recurring cost, both: none'])
+})
+
+test('D9: You get compares both versions, the figure they start from in its label and each change after its result', () => {
+  expect(facts()[2]).toEqual(['You get (now 4.1 s)', 'As asked: Loads in 3.7 s (10% faster)', 'Bigger: Loads in 0.6 s (85% faster)'])
+})
+
+test('D9: an offer with no figure to start from and no change has a You get fact of the two results alone', () => {
+  const plain = withPath(withPath(withPath(SAMPLE, 'now', undefined), 'asked.change', undefined), 'bigger.change', undefined)
+  const wordsOnly = withPath(withPath(plain, 'asked.gets', { text: 'a shorter wait' }), 'bigger.promises', { text: 'no visible wait' })
+  expect(facts(wordsOnly)[2]).toEqual(['You get', 'As asked: a shorter wait', 'Bigger: no visible wait'])
+})
+
+test('D10: there is no question sentence and no opening line: the question starts with the label of its first fact', () => {
+  expect(lines()[0]).toBe('Risk')
+  expect(lines().some(l => l.trimEnd().endsWith('?'))).toBe(false)
+  expect(question()).not.toContain('number goal')
+})
+
+test('D11: the recommendation is the last line, and names the version and gives the reason', () => {
+  expect(lines().at(-1)).toBe('Recommended: Bigger. It makes the page as fast as it can go, at no new cost.')
+  expect(lines(withPath(SAMPLE, 'recommended', 'asked')).at(-1)).toBe('Recommended: As asked. It makes the page as fast as it can go, at no new cost.')
+})
+
+test('D12: three answers, labels only, the recommended one first and marked', () => {
+  expect(pickerOf(sample()).options).toEqual([
+    { label: 'Bigger (Recommended)', description: '' },
+    { label: 'As asked', description: '' },
+    { label: 'Explain in a page', description: '' },
+  ])
+  expect(pickerOf(readOffer(withPath(SAMPLE, 'recommended', 'asked'))).options.map(o => o.label)).toEqual(['As asked (Recommended)', 'Bigger', 'Explain in a page'])
+  expect(question()).not.toContain('Explain in a page')
+})
+
+test('D12: an answer is read by its label, wherever it stands, and Explain in a page is no pick of a version', () => {
+  expect(pickedBy(sample(), 'Bigger (Recommended)')).toBe('bigger')
+  expect(pickedBy(sample(), 'As asked')).toBe('asked')
+  expect(pickedBy(sample(), 'Explain in a page')).toBe('explain')
+  const asked = readOffer(withPath(SAMPLE, 'recommended', 'asked'))
+  expect(pickedBy(asked, 'As asked (Recommended)')).toBe('asked')
+  expect(pickedBy(asked, 'Bigger')).toBe('bigger')
+  // The label of the other recommendation is words he typed, and no pick.
+  expect(pickedBy(asked, 'Bigger (Recommended)')).toBeUndefined()
+  expect(pickedBy(asked, 'As asked')).toBeUndefined()
+})
+
+test('D14: the settled picker is 25 rows of dialog in a 24 row window, so only its top blank row is above the edge', () => {
+  expect(rowsAt(question())).toBe(12)
+  expect(pickerRows(pickerOf(sample()))).toEqual({ question: 12, options: 3, dialog: 10, total: 25, hidden: 1 })
+  expect(WINDOW_ROWS).toBe(24)
+  expect(pickerFault(sample())).toBeUndefined()
+})
+
+test('D14: a picker whose first line would still be in the window is taken at 15 rows of question, and refused at 16 naming the fields that run past a row', () => {
+  // Five facts, with a risk, the things taken away and the reason each running to a second row.
+  const five = withPath(withPath(SAMPLE, 'bigger.removes', ['the export to a spreadsheet', 'the print view', 'the weekly email', 'the saved filters']), 'bigger.removesPaths', ['src/report/old-query.ts', 'src/report/old-range.ts'])
+  const fits = withPath(withPath(five, 'asked.risk', 'a stale figure for up to a minute, on a page somebody may be reading a total from'), 'reason', `${SAMPLE.reason} Nothing else about the page changes.`)
+  expect(rowsAt(question(fits))).toBe(15)
+  // The number the skill gives a session is the one the refusal turns on.
+  expect(TWO_VERSION_ROWS).toBe(15)
+  expect(pickerFault(readOffer(fits))).toBeUndefined()
+  const tall = withPath(fits, 'bigger.recurringCost', 'about 5 dollars a month')
+  expect(offerProblem(tall)).toBeUndefined()
+  expect(rowsAt(question(tall))).toBe(16)
+  const fault = pickerFault(readOffer(tall))
+  expect(fault).toContain('its picker would not reach Dan as written')
+  expect(fault).toContain('16 rows')
+  expect(fault).toContain('up to 15')
+  // The Takes away fact is there only for the bigger version's four entries, so their two rows are counted with the row the other version's line takes.
+  expect(fault).toContain(`"bigger.removes" (3 rows, with the other version's line of that fact)`)
+  expect(fault).toContain('"asked.risk" (2 rows)')
+  expect(fault).toContain('"bigger.risk" (2 rows)')
+  expect(fault).toContain('"reason" (2 rows)')
+  expect(fault).not.toContain('"asked.recurringCost"')
+  expect(fault).not.toContain('"bigger.recurringCost"')
+  expect(fault).toContain('Nothing was stored')
+})
+
+test('D15: the chip reads Two versions', () => {
+  expect(pickerOf(sample()).header).toBe('Two versions')
+})
+
+// ---- Offers already in the store ----
+
+for (const kept of [FORMAT_3_PICKED, FORMAT_3_DECLINED])
+  test(`an offer that format 3 stored as ${kept.state} reads whole under this version, the paths each version deletes and what explains it with it, and its picker is refused naming the answer Dan gave`, KIT, async ($, on) => {
+    const stored = engine({ [`offer:${kept.id}`]: kept })
+    expect(await storedOffer(stored.$ as never, kept.id)).toEqual(kept)
+    const w = world($, on)
+    await start($, w)
+    w.store[`offer:${kept.id}`] = JSON.parse(JSON.stringify(kept))
+    const r = await ask($, askInput(kept.id, pickerOf(kept.offer as never)))
+    expect(r.deny).toContain(`Offer ${kept.id} was already answered: Dan chose ${FORMAT_3_CHOSE[kept.id as keyof typeof FORMAT_3_CHOSE]}.`)
+    expect(w.asked).toEqual([])
+    expect(w.logs).toEqual([])
+  })
+
+test('an offer of two versions that format 1 stored, still waiting, is asked with what it holds: no line of what the version asked for gets, and no page to explain it', KIT, async ($, on) => {
+  const waiting = { ...FORMAT_1_PICKED, id: 'f1waiting', state: 'pending', picked: undefined }
+  const w = world($, on)
+  await start($, w)
+  w.store['offer:f1waiting'] = JSON.parse(JSON.stringify(waiting))
+  const own = pickerOf(waiting.offer as never)
+  expect(own.options.map(o => o.label)).toEqual(['Bigger (Recommended)', 'As asked'])
+  expect(own.question.split('\n').filter(l => l.startsWith('You get'))).toEqual(['You get, bigger: the page loads in 0.4 seconds'])
+  expect(pickedBy(waiting.offer as never, 'Explain in a page')).toBeUndefined()
+  w.ctl.answer = 'As asked'
+  const r = await ask($, askInput('f1waiting', own))
+  expect(r.deny).toBeUndefined()
+  expect(w.store['offer:f1waiting']).toMatchObject({ v: 1, state: 'picked', picked: { picked: 'asked', recommended: 'bigger' } })
+  expect(said(r)).toContain('Dan chose As asked: build the version he asked for')
+})
+
+// ---- D13: the Explain in a page answer ----
+
+const AT = new Date(T0).toISOString()
+const PAGE = `${DIR}/pages/o1.html`
+
+test('D13: choosing Explain in a page records no pick, writes the page from the stored offer, and hands the same question back', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'Explain in a page'
+  const r = await ask($, call)
+  expect(r.deny).toBeUndefined()
+  expect(w.store['offer:o1']).toMatchObject({ v: STORED_FORMAT, state: 'pending' })
+  expect(STORED_FORMAT).toBe(3)
+  expect((w.store['offer:o1'] as { picked?: unknown }).picked).toBeUndefined()
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained'])
+  expect(w.decisions()[1]).toMatchObject({ kind: 'explained', offer: 'o1', page: PAGE })
+  // The page is the stored offer's own, drawn by pageOf and by nothing else.
+  expect(w.pages[PAGE]).toBe(pageOf(sample() as never, (w.store['offer:o1'] as { at: string }).at))
+  expect(w.pages[PAGE]).toContain(PAGE_WAITING)
+  const told = said(r)
+  expect(told).toContain('Dan chose Explain in a page, which is no pick')
+  expect(told).toContain('offer o1 is still waiting on his choice')
+  expect(told).toContain(PAGE)
+  expect(told).toContain('private')
+  // A publish alone opened nothing on his screen when it was measured, so the session is told to open it.
+  expect(told).toContain("then open the published page for him with that tool's open action")
+  expect(told).toContain('the guard refuses a publish of that file once it is changed')
+  expect(told).toContain(`open -a "Google Chrome" "${PAGE}"`)
+  expect(told).toContain(`AskUserQuestion with ${JSON.stringify(call)}`)
+  // The same call is asked again, and a version chosen then is his pick.
+  w.ctl.answer = 'Bigger (Recommended)'
+  const again = await ask($, call)
+  expect(again.deny).toBeUndefined()
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'bigger' } })
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained', 'picked'])
+})
+
+test('an offered line says Dan was shown the picker, and the explained line after it that he was shown the page', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  expect(w.decisions()[0]).toMatchObject({ kind: 'offered', offer: 'o1', shown: 'picker' })
+  w.ctl.answer = 'Explain in a page'
+  await ask($, call)
+  expect(w.decisions()[1]).toEqual({ v: 1, kind: 'explained', at: AT, session: 's1', headless: false, offer: 'o1', shown: 'page', page: PAGE })
+})
+
+test('when the page cannot be written, Explain in a page says so to Dan and the session, claims no page, and the offer still waits', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.pageFails = true
+  w.ctl.answer = 'Explain in a page'
+  const r = await ask($, call)
+  expect(w.pages[PAGE]).toBeUndefined()
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect(w.logs.join(' ')).toContain('write the page that explains offer o1')
+  const told = said(r)
+  expect(told).toContain('no page was written')
+  expect(told).not.toContain('Publish')
+  expect(told).toContain(`AskUserQuestion with ${JSON.stringify(call)}`)
+})
+
+test('Explain in a page from a dialog that answered for other words than the guard sent writes no page and no explained line, and says so', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.drawnAs = 'Which one?'
+  w.ctl.answer = 'Explain in a page'
+  const r = await ask($, call)
+  expect(w.pages[PAGE]).toBeUndefined()
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toContain('write the page that explains offer o1 (the dialog answered for other words than the guard sent), so no page was written')
+  const told = said(r)
+  expect(told).toContain('no page was written')
+  expect(told).not.toContain('Publish')
+  expect(told).toContain(`where the offer still waits, ask him again with the same call: AskUserQuestion with ${JSON.stringify(call)}`)
+})
+
+// The offer as another dialog on it, answered while this one was open, would leave it in the store.
+const answeredMeanwhile = (stored: unknown): unknown => ({ ...(stored as object), state: 'picked', picked: { picked: 'asked', recommended: 'bigger', at: AT, session: 's2' } })
+
+test('Explain in a page on an offer answered while the dialog was open writes no page and no explained line, and does not say the offer still waits', KIT, async ($, on) => {
+  let during: (() => void) | undefined
+  const w = world($, on, {}, { call: e => (e.tool === 'AskUserQuestion' ? (during?.(), undefined) : undefined) })
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  during = () => {
+    w.store['offer:o1'] = answeredMeanwhile(w.store['offer:o1'])
+  }
+  w.ctl.answer = 'Explain in a page'
+  const r = await ask($, call)
+  expect(r.deny).toBeUndefined()
+  expect(w.pages[PAGE]).toBeUndefined()
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'asked' } })
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toContain('write the page that explains offer o1 (the offer was answered while this dialog was open (')
+  const told = said(r)
+  expect(told).toContain('no page was written')
+  expect(told).not.toContain('Publish')
+  expect(told).not.toContain('is still waiting on his choice')
+})
+
+test('Explain in a page on an offer gone from the store while the dialog was open writes no page and no explained line', KIT, async ($, on) => {
+  let during: (() => void) | undefined
+  const w = world($, on, {}, { call: e => (e.tool === 'AskUserQuestion' ? (during?.(), undefined) : undefined) })
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  during = () => {
+    delete w.store['offer:o1']
+  }
+  w.ctl.answer = 'Explain in a page'
+  const r = await ask($, call)
+  expect(w.pages[PAGE]).toBeUndefined()
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
+  expect(w.logs.join(' ')).toContain('write the page that explains offer o1 (the offer is no longer in the store), so no page was written')
+  expect(said(r)).not.toContain('Publish')
+})
+
+test('the page is written again whole each time he asks for it, never added to', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = handed(await offer($, SAMPLE))
+  w.ctl.answer = 'Explain in a page'
+  await ask($, call)
+  const first = w.pages[PAGE]
+  await ask($, call)
+  expect(w.pages[PAGE]).toBe(first)
+  expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained', 'explained'])
+})

@@ -70,6 +70,8 @@
 #                                telemetry, debug output), never offered and counted in the note
 #                                (#3235: 18 MB of small folders, besides the config, on the personal
 #                                MacBook on 2026-11-26, which no kind sized)
+# Its size call covers all of the above, each entry whole.
+# claude-share: counted
 set -uo pipefail
 HERE="${BASH_SOURCE[0]%/*}"; [ "$HERE" != "${BASH_SOURCE[0]}" ] || HERE=.
 . "$HERE/../scan-lib.sh" || { echo "unmeasured: scan-lib.sh is missing beside the categories folder"; exit 0; }
@@ -413,8 +415,22 @@ rec_count() { # <file of paths> <what>
   printf '%s %s hold %s%s:' "$n" "$2" "$([ -n "$short" ] && printf 'at least ')" "$(dcu_human "$total")"
 }
 
+# The size call (#3235): every entry in ~/.claude but projects, which the transcript kinds size, and
+# every home entry named for Claude, the rows and the note's counts alike, each whole.
+do_size() {
+  local e
+  : > "$DCS_WORK/rec.whole"
+  for e in "$HOME"/.claude/* "$HOME"/.claude/.[!.]* "$HOME"/.claude/..?* "$HOME"/.claude-* "$HOME"/.claude.* "$HOME"/.cache/claude*; do
+    { [ -e "$e" ] || [ -L "$e" ]; } || continue
+    [ "$e" = "$HOME/.claude/projects" ] && continue
+    printf '%s\n' "$e" >> "$DCS_WORK/rec.whole"
+  done
+  dcs_size "$DCS_WORK/rec.whole" "~/.claude besides projects, and every home entry named for Claude Code or this config"
+}
+
 case "${1:-}" in
   scan) do_scan ;;
   judge) rec_rules "${2:-}"; echo "$V" ;;
-  *) echo "usage: claude-records.sh scan | claude-records.sh judge <target>" >&2; exit 2 ;;
+  size) do_size ;;
+  *) echo "usage: claude-records.sh scan | claude-records.sh judge <target> | claude-records.sh size" >&2; exit 2 ;;
 esac

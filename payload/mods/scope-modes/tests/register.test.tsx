@@ -1071,10 +1071,98 @@ test('asleep, GH_REPO is read as gh reads it, and one that cannot be read refuse
   w.o.ghRepoEnv = 'git@github.com:O/R.git'
   expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toBe('ran')
   w.o.ghRepoEnv = 'nonsense'
-  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub where the repository it reaches could not be resolved/)
+  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub with GH_REPO set to what gh reads as no repository on github\.com\./)
   w.o.ghRepoEnv = 'o/r'
   w.o.ghRepoReaderFails = true
-  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub where the repository it reaches could not be resolved/)
+  expect(await call($ as never, bash('gh issue comment 5 --body hi'))).toMatch(/did not write to GitHub with GH_REPO set to what gh reads as no repository on github\.com\./)
+})
+
+// /home is no checkout here, as the home folder a read only job starts in is: mod-kit's walk finds
+// none, and git reads no remotes.
+const NO_CHECKOUT = { cwd: '/home', trees: { '/home': null } }
+const OPEN_NIGHT = { mayDeploy: ['o/r'], mergeOnly: [{ repo: 'o/quiet', mergeDeploys: false }], closed: [{ repo: 'shut/x', why: 'the question about shut/x was not answered in 10 minutes' }] }
+test('asleep, a night worker in no checkout posts a comment or a new issue to a repository the night holds open, and is told the true cause of every other refusal (#4382)', withDeps, async ($, on) => {
+  // /other is a folder on the disk, with a file in it.
+  const { clock } = world(on, { ...NO_CHECKOUT, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT }), '/other/notes.txt': '' } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr comment 5 --repo o/r --body x'))).toBe('ran')
+  expect(await call($ as never, bash('gh issue comment https://github.com/o/quiet/issues/5 --body x'))).toBe('ran')
+  expect(await call($ as never, bash('gh issue create -R o/r --title x --body y'))).toBe('ran')
+  const where = 'from a folder that is no checkout \\(/home\\)'
+  const closed = (repo: string, why: string) => new RegExp(`did not write to ${repo} ${where}, which only a night worker does, and only to a repository open tonight: ${why}\\. `)
+  expect(await call($ as never, bash('gh pr comment 5 --repo other/x --body x'))).toMatch(closed('other/x', 'other/x is on neither list in mods/sleep-repos\\.local\\.json'))
+  expect(await call($ as never, bash('gh issue create -R shut/x --title x --body y'))).toMatch(closed('shut/x', 'the question about shut/x was not answered in 10 minutes'))
+  expect(await call($ as never, bash('gh pr merge 5 --repo o/r --squash'))).toMatch(new RegExp(`did not run gh pr merge ${where}, where only a comment or a new issue is posted\\. `))
+  expect(await call($ as never, bash('gh issue comment 5 --body x'))).toMatch(new RegExp(`did not write to GitHub ${where}, naming no repository in the command itself\\. `))
+  // A checkout whose remotes git cannot read as one repository is a checkout: the lists open nothing there.
+  expect(await call($ as never, bash('cd /other && gh pr comment 5 --repo o/r --body x'))).toMatch(/did not write to GitHub from a checkout whose remotes could not be read as one GitHub repository \(\/other\)\. /)
+})
+
+test('asleep, a post from no checkout is refused for a session that is not a night worker, on a night with no lists, and where the folder cannot be read (#4382)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...NO_CHECKOUT, files: { [CURRENT]: asleepRecord({ workers: ['s9'], repos: OPEN_NIGHT }) } })
+  await start($ as never, clock)
+  const post = bash('gh pr comment 5 --repo o/r --body x')
+  const closed = (why: string) => new RegExp(`did not write to o/r from a folder that is no checkout \\(/home\\), which only a night worker does, and only to a repository open tonight: ${why}\\. `)
+  expect(await call($ as never, post)).toMatch(closed("this session is not one of the night's workers"))
+  w.files[CURRENT] = asleepRecord({ workers: ['s1'] })
+  expect(await call($ as never, post)).toMatch(closed('the sleep record carries no merge and deploy lists'))
+  w.files[CURRENT] = asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT })
+  expect(await call($ as never, post)).toBe('ran')
+  // A walk that fails is said as that, never read as no checkout.
+  w.o.workingTreeFails = 'EACCES: permission denied'
+  expect(await call($ as never, post)).toMatch(/did not write to GitHub from \/home, which could not be read as a checkout or as none\. /)
+})
+
+// A cd to a path the shell cannot stand in fails, and gh then runs where the shell already was,
+// here the session's own checkout of o/r. mod-kit's walk finds no .git above such a path, as it
+// finds none above a folder in no checkout.
+test('asleep, a post from a path that is no folder on the disk is refused in its own words, never taken for a folder in no checkout (#4382)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { trees: { '/no/': null, '/tmp': null }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT }), '/tmp/notes.txt': '' } })
+  await start($ as never, clock)
+  const from = (path: string) => bash(`cd ${path}; gh issue comment 5 --repo o/quiet --body x`)
+  expect(await call($ as never, from('/no/such/folder'))).toMatch(/did not write to GitHub from \/no\/such\/folder, a folder that does not exist, so where gh runs cannot be told\. /)
+  expect(await call($ as never, from('/tmp/notes.txt'))).toMatch(/did not write to GitHub from \/tmp\/notes\.txt, which is a file and no folder, so where gh runs cannot be told\. /)
+  // A folder that is there, in no checkout, is still posted from.
+  expect(await call($ as never, from('/tmp'))).toBe('ran')
+  // Whether anything is at the path could not be read: said as that, never as a missing folder.
+  w.o.existsFails = ['/no/such/folder']
+  expect(await call($ as never, from('/no/such/folder'))).toMatch(/did not write to GitHub from \/no\/such\/folder, which could not be read as a checkout or as none\. /)
+})
+
+test("asleep, a GitHub write is refused while GH_HOST in the session's own environment names another host (#4382)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) }, ghHostEnv: 'ghe.example.com' })
+  await start($ as never, clock)
+  const said = /did not write to GitHub with GH_HOST set to ghe\.example\.com in this session's environment, where gh sends every call that names no host of its own\. /
+  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toMatch(said)
+  expect(await call($ as never, bash('gh issue comment 5 --body x'))).toMatch(said)
+  expect(await call($ as never, bash('gh pr view 5 -R o/r'))).toBe('ran')
+  w.o.ghHostEnv = 'github.com'
+  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toBe('ran')
+  w.o.ghHostEnv = undefined
+  expect(await call($ as never, bash('gh pr comment 5 -R o/r --body x'))).toBe('ran')
+})
+
+test('/sleep says in one line where a worker in no checkout can post tonight, and says nothing of it for a worker in a checkout (#4382)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { noRepo: true, files: { [LISTS_PATH]: listsFile([{ repo: 'o/quiet', mergeDeploys: false }], ['o/r']) }, githubRepos: { default: ['o/r', 'o/quiet'] } })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(r.text).toContain(' In no checkout tonight: this session. The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/r, o/quiet.')
+  expect(w.asked).toEqual([])
+})
+
+test('/sleep says a worker in no checkout cannot write to GitHub on a night with no repository open (#4382)', withDeps, async ($, on) => {
+  const { clock } = world(on, { noRepo: true, files: { [LISTS_PATH]: listsFile([]) } })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(r.text).toContain(' In no checkout tonight: this session. No repository is open tonight, so nothing can be written to GitHub from there.')
+})
+
+test('/sleep from a checkout says nothing about a session in no checkout (#4382)', withDeps, async ($, on) => {
+  const { clock } = world(on, { files: { [LISTS_PATH]: listsFile([], ['o/r']) }, githubRepos: { default: ['o/r'] } })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(r.text).toMatch(/^Sleep mode is on until /)
+  expect(r.text).not.toMatch(/In no checkout tonight/)
 })
 
 // #961: the deploy verdict is asked for under the repository the PR's link names, read by mod-kit's
@@ -2215,7 +2303,8 @@ test('/sleep writes the record whole, enrols the interactive sessions, and the b
   )
   expect(w.files[`${SLEEP}/unanswered/${T0}-s1`]).toBe('')
   expect(lastModes(w)).toEqual(['ASLEEP'])
-  expect(r.text).toBe(`Sleep mode is on until noon ET tomorrow (Thu Jan 1). Enrolled to work overnight: this session and 1 other. Not enrolled: 2 sessions that are not interactive or have not said. Tonight's goals: this session, "Close #7"; another session, "Close #7". Told to start now: another session. The night's report is at ${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report.md.`)
+  // The other worker's session record names no repository, so where it can post is said (#4382).
+  expect(r.text).toBe(`Sleep mode is on until noon ET tomorrow (Thu Jan 1). Enrolled to work overnight: this session and 1 other. Not enrolled: 2 sessions that are not interactive or have not said. Tonight's goals: this session, "Close #7"; another session, "Close #7". Told to start now: another session. In no checkout tonight: another session. The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: o/r. The night's report is at ${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report.md.`)
   // A goal already set is asked about by nobody: no question, and every worker's transcript read.
   expect(w.asked).toEqual([])
   expect(w.goalReads).toEqual([`${'/Users'}/x/.claude/projects/-repo/s1.jsonl`, `${'/Users'}/x/.claude/projects/-repo/s2.jsonl`])
@@ -2315,18 +2404,19 @@ test('a goal question left unanswered for the ten minutes leaves its worker with
   expect(r.text).toMatch(asRegExp(' No goal, so no work tonight: the session in o/other ("Fix the parser") (not answered in 10 minutes).'))
 })
 
-// Since #1636 each is asked in the unread question's words, never as a worker with no goal.
-test("a transcript whose goal cannot be read, or that cannot be found, is asked about as unread, never read as a goal (#1242, #1636)", withDeps, async ($, on) => {
-  const selfQ = goalUnreadQuestion('this session', 'the read of its transcript failed: grep: Permission denied')
+// Since #1636 each is asked in the unread question's words, never as a worker with no goal. Since
+// #4381 a read that failed is tried once more first, and the question says it failed twice.
+test("a transcript whose goal cannot be read, or that cannot be found, is asked about as unread, never read as a goal (#1242, #1636, #4381)", withDeps, async ($, on) => {
+  const selfQ = goalUnreadQuestion('this session', 'the read of its transcript failed twice: perl: Permission denied')
   const otherQ = goalUnreadQuestion('the session in o/other ("Fix the parser")', 'its transcript was not found')
-  const { w, clock } = world(on, withOther({ open: [otherWorker({ transcriptPath: null })], goals: { s1: { fails: 'grep: Permission denied' } }, issueAnswers: { [selfQ]: NO_GOAL, [otherQ]: NO_GOAL } }))
+  const { w, clock } = world(on, withOther({ open: [otherWorker({ transcriptPath: null })], goals: { s1: { fails: 'perl: Permission denied' } }, issueAnswers: { [selfQ]: NO_GOAL, [otherQ]: NO_GOAL } }))
   await start($ as never, clock)
   const r = await command($ as never, 'sleep')
   expect(w.asked).toEqual([selfQ, otherQ])
-  expect(w.goalReads).toEqual([`${'/Users'}/x/.claude/projects/-repo/s1.jsonl`])
+  expect(w.goalReads).toEqual([`${'/Users'}/x/.claude/projects/-repo/s1.jsonl`, `${'/Users'}/x/.claude/projects/-repo/s1.jsonl`])
   expect(recordOf(w).goals).toEqual({})
   // Why each was asked is said, so a goal Dan did set and the mod could not read is not a mystery.
-  expect(r.text).toContain(' The /goal of this session could not be read, because the read of its transcript failed: grep: Permission denied.')
+  expect(r.text).toContain(' The /goal of this session could not be read, because the read of its transcript failed twice: perl: Permission denied.')
   expect(r.text).toContain(' The /goal of the session in o/other ("Fix the parser") could not be read, because its transcript was not found.')
 })
 
@@ -2932,7 +3022,7 @@ test('/wake opens the report in BBEdit on the front window, says focus moved, an
   await clock.settle()
   expect(morningOf(w).length).toBe(1)
   const m = morningOf(w)[0] as string
-  expect(m).toMatch(/^Dan is up: sleep mode is off\. Summarise for him in a few plain lines what this session did overnight/)
+  expect(m).toMatch(/^Dan is up: sleep mode is off\.\nBefore you read anything, [^\n]+\nSummarise for him in a few plain lines what this session did overnight/)
   expect(m).toContain('1.1 o/r: Date parse drops the zone. Seen in parse.ts. [p1, bug, Ungrouped]')
   expect(m).toContain('2.1 Parse a date with its zone. Metadata: {"source":"durable-lesson","rule":"Parse a date with its zone."}')
   // Nothing filed and nothing added: no gh issue create, no write to LESSONS.md.
@@ -3122,7 +3212,7 @@ test('a session that did not wake sleep delivers what it held at its next minute
   await clock.advance(MIN)
   await clock.settle()
   expect(heldAtWakeOf(w).length).toBe(1)
-  expect(heldAtWakeOf(w)[0]).toMatch(/^Dan is up: sleep mode is off\. This session was not enrolled overnight, so it has nothing of its own to summarise\.\nWhile Dan slept, this session held one thing it would have handed him: Publish status\.html\. Deliver each now, where he is now/)
+  expect(heldAtWakeOf(w)[0]).toMatch(/^Dan is up: sleep mode is off\. This session was not enrolled overnight, so it has nothing of its own to summarise\.\nBefore you read anything, [^\n]+\nWhile Dan slept, this session held one thing it would have handed him: Publish status\.html\. Deliver each now, where he is now/)
   await clock.advance(3 * MIN)
   expect(heldAtWakeOf(w).length).toBe(1)
 })
@@ -3218,7 +3308,7 @@ test('a worker that did not wake sleep puts its own morning to Dan at its next m
   await clock.settle()
   expect(morningOf(w).length).toBe(1)
   const m = morningOf(w)[0] as string
-  expect(m).toMatch(/^Dan is up: sleep mode is off\. Summarise for him in a few plain lines what this session did overnight/)
+  expect(m).toMatch(/^Dan is up: sleep mode is off\.\nBefore you read anything, [^\n]+\nSummarise for him in a few plain lines what this session did overnight/)
   expect(m).toContain('3.1 /repo: Keep the old export flag?')
   expect(m).not.toContain('Rename the parser?')
   // Another session holds the claim on o/r's proposals (the seeded offered/g0/o_r), so none is offered twice (#1286).
@@ -6327,6 +6417,169 @@ test("the open questions in a goal issue's section are asked before the night, a
   expect(w.edits).toEqual([{ repo: 'o/r', issue: 7, body: SECTIONED.replace('- [ ] Keep the old flag?', '- [x] Keep the old flag? (answered 1969-12-31 ET: Drop it)') }])
   expect(w.files[UNANSWERED]).toBe('')
   expect(r.text).toMatch(asRegExp(' Before bed: 1 question answered and posted on o/r#7.'))
+})
+
+// #4377, Dan 2026-12-03: "that's a lot of questions that came up after only 9 minutes in sleep mode.
+// shouldn't they have been asked at the start of sleep mode since it seems those sessions already
+// knew about them?" They had been: he skipped them at bedtime, and the morning asked them again.
+const TWO_OPEN = ['The bug.', '', '## Open questions', '', '- [ ] Keep the old flag?', '- [ ] Which copy? (choices: Short / Long)', ''].join('\n')
+// The night's notes as the report script keeps them: every line /sleep appended, in its night's file.
+const keepNotes = (w: { files: Record<string, string>; appended: { line: string }[] }) => {
+  const gen = String((JSON.parse(w.files[CURRENT] as string) as { generation: string }).generation)
+  w.files[`${SLEEP}/notes/${gen.replace(/[^\w.-]/g, '_')}.jsonl`] = `${w.appended.map(a => a.line).join('\n')}\n`
+}
+test('a question skipped at bedtime is not asked when sleep ends minutes later, and is named with when it was skipped (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED() },
+    githubRepos: { default: ['o/r'] },
+    issueBodies: { 7: TWO_OPEN },
+    issueAnswers: { 'o/r#7: Keep the old flag?': SKIP_QUESTION, 'o/r#7: Which copy?': 'Short' },
+  })
+  await start($ as never, clock)
+  await command($ as never, 'sleep')
+  expect(morningQuestions(w).map(n => [n.issue, n.text, n.why])).toEqual([[7, 'Keep the old flag?', 'you skipped it']])
+  keepNotes(w)
+  await clock.advance(9 * MIN)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).not.toContain('3.1 ')
+  expect(m).toMatch(/\n10\.1 o\/r #7: Keep the old flag\? \(skipped at \d+:\d\d [AP]M ET on \w+ \w+ \d+\)\n/)
+  // The quiet ends at his next /sleep, which asks it again.
+  w.asked.length = 0
+  await command($ as never, 'sleep')
+  expect(w.asked).toContain('o/r#7: Keep the old flag?')
+})
+
+test("an earlier night's question skipped at the latest bedtime stays quiet in a session started later; one skipped before a later /sleep is offered (#4377)", withDeps, async ($, on) => {
+  const OLDER = `${SLEEP}/notes/${T0 - 10 * MIN}-s8.jsonl`
+  const skip = (n: Record<string, unknown>) => asked3018({ why: 'you skipped it', skippedAt: T0 - 2 * MIN, ...n })
+  const { w, clock } = world(on, {
+    ...IN_LEDGER,
+    files: {
+      [EARLIER]: `${skip({ repo: 'exampleco/ledger', issue: 41, text: 'Keep the flag?', options: ['Keep it', 'Drop it'] })}\n`,
+      [OLDER]: `${skip({ repo: 'exampleco/ledger', issue: 42, text: 'Rename it?', options: ['Yes', 'No'] })}\n${skip({ repo: 'exampleco/ledger', issue: 41, text: 'Keep the flag?' })}\n`,
+    },
+  })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  const offered = offeredLedger(w)
+  expect(offered.length).toBe(1)
+  expect(offered[0]).toContain('3.1 exampleco/ledger #42: Rename it? (choices: Yes / No)')
+  expect(offered[0]).not.toContain('3.2 ')
+  // Never asked, from either night: named only, as skipped at the latest bedtime.
+  expect(offered[0]).not.toMatch(/3\.\d+ exampleco\/ledger #41/)
+  expect(offered[0]).toContain('10.1 exampleco/ledger #41: Keep the flag? (skipped at ')
+})
+
+// A morning answer is Dan's decision as much as a bedtime one, so the mod posts it and checks it off,
+// whichever session asked, under a claim, so two sessions answering one question post it once.
+const flagNote = proposal({ kind: 'question', by: 's1', repo: 'o/r', issue: 7, text: 'Keep the old flag?', options: ['Keep it', 'Drop it'] })
+// What the session is told with the picker's result.
+const flagPicker = async ($: unknown) =>
+  ctxOf(
+    (await ($ as $T).tool.call({ tool: 'AskUserQuestion', tool_use_id: 'p1', questions: [{ question: '3.1 Keep the old flag?', header: 'Flag', multiSelect: false, options: [{ label: 'Keep it', description: 'x' }, { label: 'Drop it', description: 'y' }] }] } as never)) as {
+      context?: string[]
+    },
+  )
+const FLAG_CLAIM = `${SLEEP}/morning-posts/${settledKey('o/r', { issue: 7, text: 'Keep the old flag?' })}`
+const MORNING_DECISION = '**Decision from Dan, 1969-12-31 (ET)**, answered in a morning picker after sleep mode ended.\n\n> Keep the old flag?\n\nAnswer: Drop it'
+
+test('a morning answer is posted on its issue and checked off in its Open questions by sleep mode, once however often it is answered (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ask: 'Drop it', issueBodies: { 7: SECTIONED }, files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  expect(morningOf(w)[0]).toContain('3.1 o/r #7: Keep the old flag? (choices: Keep it / Drop it)')
+  const r = await flagPicker($)
+  expect(w.comments).toEqual([{ repo: 'o/r', issue: '7', body: MORNING_DECISION }])
+  expect(w.edits).toEqual([{ repo: 'o/r', issue: 7, body: SECTIONED.replace('- [ ] Keep the old flag?', '- [x] Keep the old flag? (answered 1969-12-31 ET: Drop it)') }])
+  expect(JSON.parse(w.files[answeredAt('o/r', 7, 'Keep the old flag?')] as string)).toMatchObject({ repo: 'o/r', issue: 7, answer: 'Drop it', by: 's1' })
+  expect(String(r)).toContain('Dan\'s answer to 3.1 ("Drop it") is posted on o/r#7 as his dated decision and checked off in its Open questions by sleep mode: never post it again, and never pass it to another session.')
+  // Put to him and answered again, nothing more is posted.
+  await flagPicker($)
+  expect(w.comments.length).toBe(1)
+})
+
+test('a morning answer another session already claimed is posted by that session alone, never twice (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ask: 'Drop it', issueBodies: { 7: SECTIONED }, files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n`, [FLAG_CLAIM]: 's9' } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const r = await flagPicker($)
+  expect(w.comments).toEqual([])
+  expect(w.edits).toEqual([])
+  expect(w.files[FLAG_CLAIM]).toBe('s9')
+  // A claim proves only that a post began, so with no record of it landing that is what is said.
+  expect(String(r)).toContain("Dan's answer to 3.1 was claimed for posting on o/r#7 by another session, and no record says the post landed (it may still be under way, or have stopped), so it is not posted again here. Check o/r#7 for the decision.")
+  // Once the other session's post has landed, it is said as posted, and still not posted here.
+  w.files[answeredAt('o/r', 7, 'Keep the old flag?')] = '{"answer":"Drop it"}\n'
+  expect(await flagPicker($)).toContain("Dan's answer to 3.1 is posted on o/r#7 already, by another session, so it is not posted again here.")
+  expect(w.comments).toEqual([])
+})
+
+test('a morning answer that could not be posted is said, is not recorded answered, and posts when answered again (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ask: 'Drop it', issueBodies: { 7: SECTIONED }, commentFails: { 7: 'HTTP 502: Bad Gateway' }, files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const r = await flagPicker($)
+  const said = 'Your answer on o/r#7, "Keep the old flag?" ("Drop it"), could not be posted (HTTP 502: Bad Gateway), so it is not recorded as answered and is asked again.'
+  expect(w.toasts).toContain(said)
+  expect(String(r)).toContain(said)
+  expect(w.comments).toEqual([])
+  expect(w.files[answeredAt('o/r', 7, 'Keep the old flag?')]).toBeUndefined()
+  expect(w.files[FLAG_CLAIM]).toBeUndefined()
+  w.o.commentFails = {}
+  await flagPicker($)
+  expect(w.comments).toEqual([{ repo: 'o/r', issue: '7', body: MORNING_DECISION }])
+})
+
+test('a morning answer claim whose holder cannot be read is said as held by a session that could not be read, and nothing is posted (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ask: 'Drop it', issueBodies: { 7: SECTIONED }, unreadableFiles: [FLAG_CLAIM], files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n`, [FLAG_CLAIM]: 's9' } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const said = await flagPicker($)
+  expect(said).toContain(`Dan's answer to 3.1 was claimed for posting on o/r#7 by a session that could not be read (the file could not be read: permission denied (${FLAG_CLAIM})), and no record says the post landed`)
+  expect(w.comments).toEqual([])
+  expect(w.files[answeredAt('o/r', 7, 'Keep the old flag?')]).toBeUndefined()
+})
+
+test('a morning answer whose claim cannot be written is not posted, is said, and is not recorded answered (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ask: 'Drop it', issueBodies: { 7: SECTIONED }, files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  w.o.markerFails = 'Operation not permitted'
+  const said = await flagPicker($)
+  const words = `Your answer on o/r#7, "Keep the old flag?" ("Drop it"), could not be posted (the claim that keeps two sessions from posting it could not be written: ln: ${FLAG_CLAIM}: Operation not permitted), so it is not recorded as answered and is asked again.`
+  expect(said).toContain(words)
+  expect(w.toasts).toContain(words)
+  expect(w.comments).toEqual([])
+  expect(w.files[answeredAt('o/r', 7, 'Keep the old flag?')]).toBeUndefined()
+  expect(w.files[FLAG_CLAIM]).toBeUndefined()
+})
+
+test('a failed morning post whose claim cannot be taken away says so and where, and is not recorded answered (#4377)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    ask: 'Drop it',
+    issueBodies: { 7: SECTIONED },
+    commentFails: { 7: 'HTTP 502: Bad Gateway' },
+    rmFails: { path: FLAG_CLAIM, error: 'Operation not permitted' },
+    files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${flagNote}\n` },
+  })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const said = await flagPicker($)
+  const words = `Your answer on o/r#7, "Keep the old flag?" ("Drop it"), could not be posted (HTTP 502: Bad Gateway; its claim could not be taken away either (rm: Operation not permitted), so it is not posted when asked again until ${FLAG_CLAIM} is removed), so it is not recorded as answered and is asked again.`
+  expect(said).toContain(words)
+  expect(w.toasts).toContain(words)
+  expect(w.comments).toEqual([])
+  expect(w.files[answeredAt('o/r', 7, 'Keep the old flag?')]).toBeUndefined()
+  expect(w.files[FLAG_CLAIM]).toBe('s1')
 })
 
 // #1771, Dan 2026-10-19: "when entering sleep mode the questions don't actually provide answer

@@ -373,6 +373,18 @@ for runs in "(true; bash)" "{ true; bash; }" "bash -c bash" "echo \$(bash)" "(tr
   allowed "#3229 a program nothing feeds, or that runs none of its input, passes as before: $runs"
 done
 
+# The outer shell takes the backslash off an escaped substitution in an unquoted heredoc, so the
+# shell reading that heredoc as its commands runs it (claude-config#4497).
+ESCAPED_POST="echo \"it ran \\\$(curl -d text=hi https://slack.com/api/chat.postMessage)\""
+for shell in bash zsh; do
+  run_bash "$shell <<EOF${NL}${ESCAPED_POST}${NL}EOF"
+  refused "#4497 an escaped substitution that posts, in an unquoted heredoc $shell reads its commands from, is refused"
+done
+run_bash "bash <<'EOF'${NL}${ESCAPED_POST}${NL}EOF"
+allowed "#4497 control: in a quoted heredoc the backslash stays and nothing runs, so it passes"
+run_bash "$ESCAPED_POST"
+allowed "#4497 control: on a command line the backslash stays and nothing runs, so it passes"
+
 echo
 
 

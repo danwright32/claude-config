@@ -42,10 +42,58 @@ const START = String.raw`(?:${LEAD}|(?<=:(?:\*\*)?[ \t]+)|(?<=[,;][ \t]+)(?=so\s
 // that is Dan's to choose, or the steps before it ("After those two, start `/plan-council`").
 const WHEN_YOU = String.raw`when you(?: can| get a moment| have a moment| are ready|'re ready| are back|'re back| are done|'re done)`
 const AFTER_THOSE = String.raw`after (?:that|this|those|these|both)(?: (?:two|three|four|steps?))?|once (?:that|this|those|these|both) (?:is|are) done`
-const PREAMBLE = String.raw`(?:(?:please|so|and|now|next|then|first|finally|also|just|when convenient|${WHEN_YOU}|${AFTER_THOSE}),?\s+)*`
-const IMPERATIVE = new RegExp(String.raw`${START}${PREAMBLE}${VERBS}${OBJECT}`, 'gim')
+const LEADING_WORD = String.raw`(?:please|so|and|now|next|then|first|finally|also|just|when convenient|${WHEN_YOU}|${AFTER_THOSE}),?\s+`
+const PREAMBLE = String.raw`(?:${LEADING_WORD})*`
+/** The imperative as one pattern. The check reads it with imperatives() below, which answers as this does. */
+export const IMPERATIVE = new RegExp(String.raw`${START}${PREAMBLE}${VERBS}${OBJECT}`, 'gim')
+// Read as one pattern, the words that may lead are read again from every place one may start, so a
+// long run of them ("so then, so then, ...") costs the square of its length (#3891). imperatives()
+// reads each run once. No word that may lead begins as an imperative does, and each is read the one
+// way it can go on, so from any place in a run the pattern can only end where the run ends: every
+// start in a run matches there, or none does.
+const STARTS_IMPERATIVE = new RegExp(String.raw`(?=\S)${START}`, 'gim')
+const ONE_LEADING_WORD = new RegExp(LEADING_WORD, 'iy')
+const IMPERATIVE_ITSELF = new RegExp(String.raw`${VERBS}${OBJECT}`, 'iy')
+type Said = { index: number; 0: string; 1: string }
+/** Each match `plain.matchAll(IMPERATIVE)` gives, with its index, its words and its command. */
+export const imperatives = (plain: string): Said[] => {
+  const found: Said[] = []
+  // Where the run of words that may lead ends, for each place a word of it starts.
+  const runEnd = new Map<number, number>()
+  const verbAt = new Map<number, RegExpExecArray | null>()
+  let from = 0
+  for (const start of plain.matchAll(counted(STARTS_IMPERATIVE))) {
+    const at = start.index ?? 0
+    if (at < from) continue
+    let end = runEnd.get(at)
+    if (end === undefined) {
+      const passed = [at]
+      end = at
+      for (;;) {
+        ONE_LEADING_WORD.lastIndex = end
+        const word = counted(ONE_LEADING_WORD).exec(plain)
+        if (!word) break
+        end += word[0].length
+        passed.push(end)
+      }
+      for (const place of passed) runEnd.set(place, end)
+    }
+    let verb = verbAt.get(end)
+    if (verb === undefined) {
+      IMPERATIVE_ITSELF.lastIndex = end
+      verb = counted(IMPERATIVE_ITSELF).exec(plain)
+      verbAt.set(end, verb)
+    }
+    if (!verb) continue
+    from = end + verb[0].length
+    found.push({ index: at, 0: plain.slice(at, from), 1: verb[1] as string })
+  }
+  return found
+}
 // "To clear the goal, type `/goal clear`".
-const TO_DO = new RegExp(String.raw`${LEAD}to [^,:.!?\n*]{1,60}[,:](?:\*\*)?\s+(?:please\s+)?${VERBS}${OBJECT}`, 'gim')
+// It starts at a word, which is asked first: the look behind of LEAD, asked from every space of a
+// run, reads back over the run each time, which costs its square (#3891). So does CHAINED's.
+const TO_DO = new RegExp(String.raw`(?=\S)${LEAD}to [^,:.!?\n*]{1,60}[,:](?:\*\*)?\s+(?:please\s+)?${VERBS}${OBJECT}`, 'gim')
 // Said of Dan inside a sentence: "until you run `/reload-plugins`", "needs you to type", "you should
 // now run", "remember to type". Never "you can" or "you could", which offer it.
 const YOURS = new RegExp(String.raw`\b(?:until you|till you|you(?:'ll| will)? need to|you have to|you (?:should|must)|needs? you to|remember to)\s+(?:(?:now|next|then|still|just|first|also)\s+)?${VERBS}${OBJECT}`, 'gi')
@@ -60,7 +108,7 @@ const NEXT_MOVE = new RegExp(String.raw`\byour (?:next|only|last) (?:move|step|t
 // `/plan-council`".
 const IS_YOURS = new RegExp(String.raw`\b(?:is|are)\s+yours:(?:\*\*)?\s+[^.!?\n]{0,60}?(?:\*\*|\`){1,2}(${NAME})${ENDS}`, 'gi')
 // Sent somewhere to type it: "Open a new session and run `/plan-council` there".
-const CHAINED = new RegExp(String.raw`${LEAD}(?:open|start|begin)\s+(?:a|another|the)\s+(?:(?:new|fresh|second|other|next)\s+)?(?:session|terminal|window|tab|chat|conversation)\b[^.!?\n]{0,40}?\b(?:and|then)\s+(?:then\s+)?${VERBS}${OBJECT}`, 'gim')
+const CHAINED = new RegExp(String.raw`(?=\S)${LEAD}(?:open|start|begin)\s+(?:a|another|the)\s+(?:(?:new|fresh|second|other|next)\s+)?(?:session|terminal|window|tab|chat|conversation)\b[^.!?\n]{0,40}?\b(?:and|then)\s+(?:then\s+)?${VERBS}${OBJECT}`, 'gim')
 
 // Said as an offer or a condition, so a choice Dan may never take, not a step: "if you want",
 // "you could", "whenever you like", "if the scope grows", "later".
@@ -80,8 +128,20 @@ const ADDRESSED = /\b(?:you|your|yours)\b/i
 // The command named as a skill, which the session runs: "run the `/db-apply` skill".
 const A_SKILL = /^(?:\*\*|`|"|”){0,2}\s+skill\b/i
 // Where the sentence goes on to another thing, whose "if" is not the command's: "Type
-// `/reload-plugins`, then tell me if the card shows the new text".
-const GOES_ON = /;|,?\s+(?:and\s+)?then\b/
+// `/reload-plugins`, then tell me if the card shows the new text". That is where
+// /;|,?\s+(?:and\s+)?then\b/ is first found; goesOnAt() gives the same place reading white space once,
+// where that pattern reads on from every space of it, the square of a run (#3891). It is written with
+// no look behind: an expression that holds one is read much more slowly over a long sentence.
+const GOES_ON_ONCE = /;|,\s+(?:and\s+)?then\b|(^|[^\s,])\s+(?:and\s+)?then\b/
+export const goesOnAt = (words: string): number => {
+  const found = counted(GOES_ON_ONCE).exec(words)
+  return found ? found.index + (found[1]?.length ?? 0) : -1
+}
+// The words without their asides in brackets, as words.replace(/\([^)\n]*\)/g, ' ') gives them. An open
+// bracket with no closing one on its line is passed over with the rest of its line, where that
+// pattern looks for the closing one again from every bracket after it (#3891).
+const ASIDE_OR_OPEN = /\([^)\n]*(?:\)|(\n|$))/g
+export const withoutAsides = (words: string): string => words.replace(counted(ASIDE_OR_OPEN), (all: string, open?: string) => (open === undefined ? ' ' : all))
 // A numbered or bulleted line, and a line that is nothing but "Plan:", which heads the session's own.
 const ITEM = /^[ \t]*(?:\d+[.)]|[-*])\s/
 const PLAN_LABEL = /^\W*(?:(?:my|the|our)\s+)?plan\W*$/i
@@ -141,8 +201,8 @@ const handedOver = (plain: string, at: number, end: number, blocks: readonly [nu
   const aside = counted(/^[ \t]*\(([^)\n]*)\)/).exec(plain.slice(to))?.[1] ?? ''
   if (counted(EXAMPLE).test(sentence) || counted(EXAMPLE).test(aside)) return false
   // Judged on the command's own clause: an aside in brackets and what follows "then" are other things.
-  const after = plain.slice(end, to).replace(counted(/\([^)\n]*\)/g), ' ')
-  const goesOn = after.search(counted(GOES_ON))
+  const after = withoutAsides(plain.slice(end, to))
+  const goesOn = goesOnAt(after)
   const clause = plain.slice(from, end) + (goesOn < 0 ? after : after.slice(0, goesOn))
   return !counted(OFFER).test(clause) && !counted(STANDING).test(clause) && !counted(WEB).test(clause)
 }
@@ -259,20 +319,6 @@ const paragraphEnd = (plain: string, at: number): number => {
   return gap < 0 ? plain.length : at + gap
 }
 
-// Two readings of handedOver that cost the square of a run, written to give the same answer and read
-// the run once, so the second judge adds little to what the first cost (#3891). An open bracket with
-// no closing one on its line is passed over with the rest of its line, where handedOver looks for
-// the closing one again from every bracket after it. And "then" is looked for from the character
-// before white space starts, where handedOver looks from every space of it. It is written with no
-// look behind: an expression that holds one is read much more slowly over a long sentence.
-const ASIDE_OR_OPEN = /\([^)\n]*(?:\)|(\n|$))/g
-const withoutAsides = (words: string): string => words.replace(counted(ASIDE_OR_OPEN), (all: string, open?: string) => (open === undefined ? ' ' : all))
-const GOES_ON_ONCE = /;|,\s+(?:and\s+)?then\b|(^|[^\s,])\s+(?:and\s+)?then\b/
-const goesOnAt = (words: string): number => {
-  const found = counted(GOES_ON_ONCE).exec(words)
-  return found ? found.index + (found[1]?.length ?? 0) : -1
-}
-
 // handedOver with the four signs read as they are meant. It is asked only of a reply that carries
 // one of them, and only about words handedOver has let pass, so all it can do is add a hold.
 const alsoHandedOver = (plain: string, at: number, end: number, closed: readonly [number, number][]): boolean => {
@@ -310,12 +356,20 @@ const handed = (plain: string): Handed[] => {
   const found: Handed[] = []
   // Where the last wording found for each command ends, and where its span does.
   const last = new Map<string, { end: number; to: number }>()
+  // The same, for the wordings the check as it was holds.
+  const lastBefore = new Map<string, { end: number; to: number }>()
   for (const [i, [rx, isDans]] of [...SAID_TO_DAN, ...ALSO_SAID_TO_DAN].entries()) {
     const own = i < SAID_TO_DAN.length
-    for (const m of plain.matchAll(counted(rx))) {
+    for (const m of rx === IMPERATIVE ? imperatives(plain) : plain.matchAll(counted(rx))) {
       const at = m.index ?? 0
       const end = at + m[0].length
       const command = m[1] as string
+      // A later wording of a command, inside the span of one the check as it was holds, is not
+      // judged at all (#3891): its span ends where that one's does and starts no earlier, and its
+      // command is already named, so whatever it was judged it would change no answer. Judged, a
+      // sentence that hands one command over many times costs its square.
+      const heldBefore = lastBefore.get(command)
+      if (heldBefore && heldBefore.end <= at && end < heldBefore.to) continue
       if (!isDans(plain, at, m[0])) continue
       // Held when the check as it was holds it, or when a rule added since does: never the reverse.
       const before = own && handedOver(plain, at, end, blocks)
@@ -331,6 +385,7 @@ const handed = (plain: string): Handed[] => {
       const [from, to] = sentenceSpan(plain, at, end)
       found.push({ at, from, to, command, before })
       last.set(command, { end, to })
+      if (before) lastBefore.set(command, { end, to })
     }
   }
   for (const m of plain.matchAll(counted(FENCED))) {
