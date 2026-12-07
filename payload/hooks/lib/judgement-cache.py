@@ -82,6 +82,7 @@ MAX_READ = 8 * 1024 * 1024
 # is recorded and checked again instead (Recorder.env).
 KEY_ENV = ("CARGO_TARGET_DIR", "CDPATH", "CURL_HOME", "DATA_GUARDED_RE", "GATE_DIR", "HOME", "HOOK_TESTS_RUNNING",
            "PATH", "PYTHONPATH", "SLACK_GATE_CACHE_DIR", "SLACK_GATE_CACHE_TRACE", "SLACK_GATE_PHASE_LOG", "SLACK_GATE_TICK_BUDGET",
+           "SLACK_GATE_TIME_LOG",
            "SLACK_GATE_UNWORKED_PATHS", "VIRTUAL_ENV", "XDG_CONFIG_HOME")
 
 # Every module the gate and its libraries import, and why its disk reads are seen. test-judgement-cache.sh

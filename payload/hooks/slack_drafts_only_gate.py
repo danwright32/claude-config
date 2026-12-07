@@ -8478,6 +8478,45 @@ def phase_times():
     return times
 
 
+# How long the judgement took on the clock its budget is held to, for a suite that records how close
+# a real judgement comes to that budget (claude-config#4328). With SLACK_GATE_TIME_LOG naming a file,
+# one line is appended once the verdict is printed: the seconds (or, under a test run's step clock,
+# the steps) from the moment the walk's clock started, and the processor seconds of the whole
+# process. Unlike the phase log nothing is wrapped, so the judgement costs what it costs unlogged.
+# Opened before any judgement starts, so the cache's recording never sees it. Unset, nothing is kept.
+JUDGE_CLOCK = [None]  # (the walk's clock, the moment it started), once a Judge is made
+
+
+def time_log():
+    where = os.environ.get("SLACK_GATE_TIME_LOG")
+    if not where:
+        return None
+    try:
+        return open(where, "a", encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def write_time(log):
+    """Runs after the verdict is printed, so a log that cannot be written must not fail the run: the
+    wrapper would refuse a call the gate allowed as one it could not judge. The reading is lost, and
+    the suite that set the log says so when it finds no reading there."""
+    if JUDGE_CLOCK[0] is None:
+        line = "no judgement was made: %.3f s of processor time\n" % time.process_time()
+    else:
+        clock, started = JUDGE_CLOCK[0]
+        unit = "s of the budget clock" if clock is time.monotonic else "steps of the step clock"
+        line = "judged in %.3f %s, %.3f s of processor time\n" % (clock() - started, unit, time.process_time())
+    try:
+        log.write(line)
+        log.close()
+    except OSError:
+        try:
+            log.close()
+        except OSError:
+            pass
+
+
 def main():
     # First, so all of the judging runs on a performance core when the Mac is busy (claude-config#2918),
     # and traced, so a suite reads the level the kernel really gave it.
@@ -8526,6 +8565,7 @@ def main():
         PARSES[0] = _cache.Parses(kept.dirpath, CODE["shell-words.py"])
         recorder = kept.record([globals(), vars(sw)] + [vars(m) for m in LIBS if m is not _cache])
     judge = Judge(sw)
+    JUDGE_CLOCK[0] = (judge.clock, judge.started)
     try:
         judge.watch()
         try:
@@ -8599,6 +8639,9 @@ if __name__ == "__main__":
     # took about 4 percent less processor time and peaked about 37 MB higher (#4328).
     gc.disable()
     PHASE_TIMES = phase_times()
+    TIME_LOG = time_log()
     main()
     if PHASE_TIMES:
         PHASE_TIMES.write()
+    if TIME_LOG:
+        write_time(TIME_LOG)
