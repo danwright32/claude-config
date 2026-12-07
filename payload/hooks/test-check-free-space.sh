@@ -58,6 +58,9 @@ export XCODE_DERIVED_DATA_ROOT="$TMPROOT/no-derived-data-here"
 # The automatic sweep the warning starts keeps its lock and its record in a folder of the suite's
 # own, never ~/.claude/state, and asks a process list of the suite's own (L2).
 export DERIVED_DATA_SWEEP_STATE_DIR="$TMPROOT/no-sweep-state-here"
+# The measure of Claude Code's own files the warning starts (claude-config#3235) would walk this Mac's
+# home folder, so by default it is a script that is not there, and the cases about it name a stub.
+export FREE_SPACE_CLAUDE_SHARE="$TMPROOT/no-claude-share-here"
 QUIET_PS="$TMPROOT/quiet-ps"
 printf '#!/bin/sh\necho "  77 /usr/bin/login -f someone"\n' > "$QUIET_PS"; chmod +x "$QUIET_PS"
 export DERIVED_DATA_PS="$QUIET_PS"
@@ -2078,6 +2081,43 @@ n_blind="$(payload sess-blind | FREE_SPACE_BYTES=nonsense FREE_SPACE_NOW="$T0" \
 check "a check that could not measure is reported rather than passed over" \
   "$(grep -qi 'could not' <<< "$n_blind" && echo ok || echo "said: $n_blind")"
 check "and still does not block the prompt" "$([ "$n_blind_rc" -eq 0 ] && echo ok || echo "exit $n_blind_rc")"
+
+# ================== Claude Code's share of the disk (claude-config#3235) ==================
+# When the warning speaks it asks claude-share.sh --warn, which says the last figure and starts the
+# next measure in the background. The stub records what it was asked and answers as the real one
+# would; a stub that hangs until released stands in for one that does not answer.
+SHARE_STUB="$TMPROOT/share-stub"
+cat > "$SHARE_STUB" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$SHARE_CALLS"
+[ -n "${SHARE_HANG:-}" ] && until [ -e "$SHARE_HANG" ]; do sleep 0.05; done
+echo "Claude Code's own files took 20.5 GB, 25% of the 81.9 GB in use, when measured 2 hour(s) ago."
+EOF
+chmod +x "$SHARE_STUB"
+share_nudge(){   # share_nudge <session> <free bytes> [VAR=value...] -> prints all output
+  local sess="$1" free="$2"; shift 2
+  mkdir -p "$TMPROOT/ns-$sess"
+  payload "$sess" | env FREE_SPACE_BYTES="$free" FREE_SPACE_NOW="$T0" FREE_SPACE_STATE_DIR="$TMPROOT/ns-$sess" \
+    FREE_SPACE_PATH=/fixture FREE_SPACE_NUDGE_STATE_DIR="$NSTATE" FREE_SPACE_CLAUDE_SHARE="$SHARE_STUB" \
+    SHARE_CALLS="$TMPROOT/share-calls-$sess" "$@" bash "$NUDGE" 2>&1
+}
+n_share="$(share_nudge sess-share "$((7 * GB))")"
+check "a low disk warning says Claude Code's share, from claude-share.sh" \
+  "$(grep -qF "Claude Code's own files took 20.5 GB" <<< "$n_share" && echo ok || echo "said: $n_share")"
+check "asking it for the warning's words, which also starts the next measure" \
+  "$([ "$(cat "$TMPROOT/share-calls-sess-share" 2>/dev/null)" = --warn ] && echo ok || echo "calls: $(cat "$TMPROOT/share-calls-sess-share" 2>/dev/null)")"
+n_share_ok="$(share_nudge sess-share-ok "$((200 * GB))")"
+check "a disk with room starts no measure and says nothing about it" \
+  "$([ -z "$n_share_ok" ] && [ ! -e "$TMPROOT/share-calls-sess-share-ok" ] && echo ok || echo "said: $n_share_ok")"
+n_share_hang="$(share_nudge sess-share-hang "$((7 * GB))" SHARE_HANG="$TMPROOT/share-release" FREE_SPACE_CLAUDE_SHARE_SECONDS=1)"
+: > "$TMPROOT/share-release"
+check "a claude-share.sh that does not answer is stopped at its bound, and the warning still arrives" \
+  "$(grep -q 'GB free on' <<< "$n_share_hang" && echo ok || echo "said: $n_share_hang")"
+check "and says Claude Code's share is not known here, rather than saying nothing" \
+  "$(grep -qF "did not answer within 1s, so Claude Code's share of the disk is not known here" <<< "$n_share_hang" && echo ok || echo "said: $n_share_hang")"
+n_share_none="$(share_nudge sess-share-none "$((7 * GB))" FREE_SPACE_CLAUDE_SHARE="$TMPROOT/no-claude-share-here")"
+check "without claude-share.sh the warning still arrives, naming no figure" \
+  "$(grep -q 'GB free on' <<< "$n_share_none" && ! grep -qF "Claude Code's own files" <<< "$n_share_none" && echo ok || echo "said: $n_share_none")"
 
 # The hook is wired, not merely written: built is not wired (L3).
 #

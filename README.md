@@ -10450,6 +10450,23 @@ reads them, measured 2026-10-28), so the tally is kept in
 `disk-clean-tally` beside the readings, keyed on the record's inode, modification time, size and path, and
 a warning with an unchanged record adds about 5 ms; a disk with room adds nothing.
 
+Then how much of the disk Claude Code's own files take (claude-config#3235, Dan's question of
+2026-11-18). Measuring them took 5 to 30 seconds on the personal MacBook on 2026-12-05, against the
+prompt hook's 10, so the warning never waits on it: when `free-space-nudge.sh` speaks it runs
+`hooks/claude-share.sh --warn` (bounded by `FREE_SPACE_CLAUDE_SHARE_SECONDS`, 1, 0 off; the seconds
+it uses come off the Xcode step's bound, so the hook's worst case is unchanged), which says the last
+figure that finished and starts the next measure detached, through `hooks/lib/detached-start.sh`,
+the lock and start the Xcode sweep uses too, so two never run at once. The line reads like "Claude
+Code's own files took 20.5 GB, 25% of the 81.9 GB in use, when measured 2 hour(s) ago." With no
+figure yet it says only that the measure has started. A kind that could not be measured, or only in
+part, makes it "at least" and is named; a measure that failed or died partway says so, with the last
+figure that did finish beside it, never a blank or 0 GB. The figure is the sum of every disk-clean
+kind marked `# claude-share: counted`, each asked its size call by `scan.sh --sizes` (the next
+section); the share is of the space in use on the data volume when it finished (df's size less what
+is available). The record is `~/.claude/state/disk-clean/claude-share/last-result`, the last good one
+`last-figure` beside it, and the run's own words `run.log`. `claude-share.sh --last` says the same
+without starting anything, and `--start` starts one by hand.
+
 ## Xcode build caches left behind by removed worktrees
 
 Xcode keeps one build cache per project path under `~/Library/Developer/Xcode/DerivedData`. Every
@@ -10577,6 +10594,17 @@ them where only some were rows before (the work MacBook held twelve such folders
 rather than listed). A kind that offers nothing carries the line `# offers: nothing` (Dan signed
 this off on 2026-11-18), and `test-disk-clean-categories.sh` then requires it to set offerable
 nowhere instead of keeping the floor, and pins the marker to exactly that one kind.
+
+A kind counted in Claude's share of the disk carries the line `# claude-share: counted` and answers a
+third call, `size`, for everything it covers, offered or not (#3235): Claude Code's whole temp folder,
+the session scratchpads under `s/<hash>/scratchpad` included; every transcript, of any age; the rest
+of `~/.claude/projects`; every entry of `~/.claude` but projects with every home entry named for
+Claude; the whole of `~/.local/share/claude`; the Claude named entries in the user temp folder; and
+the worktrees the two worktree kinds list, besides any under `~/.claude` or the temp folder, which
+those kinds size already. The parts do not overlap, so they add up. `scan.sh --sizes` runs the call
+for each marked kind under the scan's own time bound and walk and prints one line per kind; it writes
+no record. `test-disk-clean-whole-size.sh` holds each kind to its part, and the marked kinds to
+exactly those that answer the call.
 
 `claude-records.sh` offers three things, all folders in session notes that the daily keep rules
 list and never remove: folders of images and documents in ended sessions, bulky leftovers in
