@@ -5,7 +5,9 @@ import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, dayOf, fieldsDropped, owed 
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, issueSubject, readPass } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
-import { APP, HANDED, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, T0_DAY, answered, ask, engine, offer, onBranch, said, start, treeWorld, zoneUnmeasured, type R, type T$, type TW } from './world.ts'
+import { APP, HANDED, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, T0_DAY, answered, ask, daysMeasured, engine, offer, onBranch, said, start, treeWorld, zoneUnmeasured, type R, type T$, type TW } from './world.ts'
+
+daysMeasured()
 
 const URGENT = 'mcp__bigger-is-better__urgent'
 const RELEASE = 'mcp__bigger-is-better__release'
@@ -412,6 +414,22 @@ test("a session start lists the questions of its own repository and none of anot
   await again($, w, 's3')
   expect(w.logs.slice(before).length).toBe(1)
   expect(w.logs.at(-1)).toContain('has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-signin in app')
+})
+
+test('an urgent question listed before it is put into words is named as the list names it once it is, from one home', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  // Due and not yet in words, as a merge leaves one whose words could not be built then.
+  const first = owedKept(w)[0] as Record<string, unknown>
+  expect(first).toMatchObject({ v: 1 })
+  w.store['owed:t1'] = { ...first, due: { at: iso(T0), by: 'merged', pr: 31 } }
+  await again($, w, 's2')
+  const listed = /waiting on you in app: (.*) \(merged, made /.exec(w.logs.at(-1) ?? '')?.[1]
+  expect(listed).toBeDefined()
+  await end($, w)
+  const worded = owedKept(w)[0] as Record<string, unknown>
+  expect(worded).toMatchObject({ v: 4 })
+  expect(worded.called).toBe(listed)
 })
 
 // ---- A merge this session did not run, found with gh ----

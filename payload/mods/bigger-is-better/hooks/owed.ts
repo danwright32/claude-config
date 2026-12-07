@@ -536,7 +536,7 @@ const named = (o: Owed, nowMs: number): string => {
   // A release with no words yet was never measured, so it is not said to be built.
   if (o.kind === 'released') return `${releasedCalled(o, 'unknown')} (${made})`
   if (o.due === undefined) return `the patch for ${o.shown} (${made})`
-  return `the deeper fix after the urgent patch for ${o.shown} (${o.due.by === 'live' ? 'live' : 'merged'}, ${made})`
+  return `${urgentCalled(o)} (${o.due.by === 'live' ? 'live' : 'merged'}, ${made})`
 }
 const some = (items: readonly string[]): string => `${items.slice(0, LISTED_MAX).join('; ')}${items.length > LISTED_MAX ? `; and ${items.length - LISTED_MAX} more` : ''}`
 

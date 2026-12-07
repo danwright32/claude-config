@@ -7,7 +7,9 @@ import { OWED_SOURCE, releasedParts, urgentParts, type Owed } from '../hooks/owe
 import { tally } from '../hooks/review.ts'
 import settledQuestions from './bigger-is-better-questions.fixture.ts'
 import { NONE, TWO } from './fixtures.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, T0, T0_DAY, ask, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, T0, T0_DAY, ask, daysMeasured, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+
+daysMeasured()
 
 // The deeper fix question and the on return questions, each built from parts out of the record of
 // the job it is about. An invented app checked out at /w/app; every name, day and figure is made up.
