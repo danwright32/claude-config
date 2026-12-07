@@ -306,17 +306,23 @@ const Z = await import(passesPath.replace(/passes\.ts$/, 'results.ts'))
   const body = section('The result')
   const fields = Object.keys(Z.RESULT_SCHEMA?.properties ?? {})
   const labels = Z.RESULT_SCHEMA?.properties?.label?.enum ?? []
+  // What one part of a promise in words holds, and the marks a part takes.
+  const part = Z.RESULT_SCHEMA?.properties?.parts?.items?.properties ?? {}
+  const partFields = Object.keys(part)
+  const marks = part.mark?.enum ?? []
   // The offer's field a deleted file is checked against, named as the offer tool takes it.
   const removes = 'removesPaths' in (O.OFFER_SCHEMA?.properties?.bigger?.properties ?? {}) ? ['removesPaths'] : []
   // The tool that gives the session's recommendation on a result's question, and its fields.
   const advising = Object.keys(W.RECOMMEND_SCHEMA?.properties ?? {})
   const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
-  const taken = new Set([...fields, ...labels, ...removes, Z.RESULT_TOOL, W.RECOMMEND_TOOL, ...advising])
+  const taken = new Set([...fields, ...labels, ...partFields, ...marks, ...removes, Z.RESULT_TOOL, W.RECOMMEND_TOOL, ...advising])
   const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
-  const unnamed = [Z.RESULT_TOOL, ...fields, ...labels, 'removesPaths', W.RECOMMEND_TOOL, ...advising].filter(f => !ticked.includes(f))
+  const unnamed = [Z.RESULT_TOOL, ...fields, ...labels, ...partFields, ...marks, 'removesPaths', W.RECOMMEND_TOOL, ...advising].filter(f => !ticked.includes(f))
   say(
-    '"The result" names the result tool and the recommend tool as the mod registers them, every field and label they take and the offer\'s removesPaths, and writes as code nothing else',
+    '"The result" names the result tool and the recommend tool as the mod registers them, every field and label they take, what a part of a promise in words holds and the marks it takes, and the offer\'s removesPaths, and writes as code nothing else',
     body !== '' &&
+      partFields.length > 0 &&
+      marks.length > 0 &&
       typeof Z.RESULT_TOOL === 'string' &&
       Z.RESULT_TOOL.startsWith('mcp__') &&
       typeof W.RECOMMEND_TOOL === 'string' &&

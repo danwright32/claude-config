@@ -780,13 +780,18 @@ pc_push_tree() {
   # cp -p keeps the index's modification time, which git's racy clean check reads: a plain copy is
   # newer than every entry, so a same size edit made in the second the index was written matched
   # its stat data and the copy kept the committed blob (claude-config#2258).
+  # Git runs the checkout's post-index-change hook each time it writes an index, this copy
+  # included, and that hook can put another index in the copy's place. So each call that writes
+  # the copy is told its hooks are under /dev/null, where there can be none; -c is read after the
+  # checkout's own core.hooksPath, so a folder set there does not win (claude-config#3948).
+  local -a nohooks=(git -c core.hooksPath=/dev/null)
   if [ -f "$idx" ]; then cp -p "$idx" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
-  else rm -f "$tmp"; GIT_INDEX_FILE="$tmp" git read-tree HEAD 2>/dev/null || { rm -f "$tmp"; return 0; }; fi
+  else rm -f "$tmp"; GIT_INDEX_FILE="$tmp" "${nohooks[@]}" read-tree HEAD 2>/dev/null || { rm -f "$tmp"; return 0; }; fi
   while IFS= read -r f; do [ -n "$f" ] && paths+=("$f"); done <<< "$PC_PENDING_ALL"
   if [ "${#paths[@]}" -gt 0 ]; then
-    GIT_INDEX_FILE="$tmp" git add -A -- "${paths[@]}" >/dev/null 2>&1 || { rm -f "$tmp"; return 0; }
+    GIT_INDEX_FILE="$tmp" "${nohooks[@]}" add -A -- "${paths[@]}" >/dev/null 2>&1 || { rm -f "$tmp"; return 0; }
   fi
-  GIT_INDEX_FILE="$tmp" git write-tree 2>/dev/null
+  GIT_INDEX_FILE="$tmp" "${nohooks[@]}" write-tree 2>/dev/null
   rm -f "$tmp"
   return 0
 }

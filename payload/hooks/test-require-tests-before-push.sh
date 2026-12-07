@@ -2217,6 +2217,24 @@ run_hook "$W" "git add $COPY/hold.ts && git commit -qm drift && git push"
 want_code 2 "#2258 a copy the command's commit makes differ is refused"
 want_stderr "$COPY/hold.ts" "#2258 the refusal names the copy the commit made differ"
 
+# The same drift with a post-index-change hook in the checkout (claude-config#3948). Git runs that
+# hook each time it writes an index there, the copy the delivered tree is built from included, and
+# this one puts the index as it stood before the drift in the copy's place. The tree then showed
+# the copy still identical, and the push went through as carrying no source. The control builds a
+# tree by hand with nothing keeping hooks out and must see the hook hide the drift, or the row
+# measured nothing.
+. "$DIR/lib/test_index_hook.sh" || { fail=$((fail+1)); echo "FAIL: #3948 lib/test_index_hook.sh is missing"; }
+W="$(mk_modkit_repo)"; put_copy "$W" hold.ts 'export const HOLD = 1\n' "right copy"
+plant_index_hook "$W" >/dev/null 2>&1
+put_copy "$W" hold.ts 'export const HOLD = 3\n'
+if index_hook_hides "$W" "$COPY/hold.ts"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3948 the fixture's post-index-change hook did not hide the drift from a tree built by hand, so the row below measured nothing"; fi
+run_hook "$W" "git add $COPY/hold.ts && git commit -qm drift && git push"
+want_code 2 "#3948 a copy the command's commit makes differ is refused with a post-index-change hook in the checkout"
+want_stderr "$COPY/hold.ts" "#3948 the refusal names the copy the hook would have hidden"
+if [ "$(index_hook_runs "$W")" = 0 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3948 the checkout's post-index-change hook ran $(index_hook_runs "$W") time(s) on the copy of the index the gate builds its tree from"; fi
+
 # Beside the mod's own code and test: the judge is still called, on the mod's own change, and is
 # never shown the counted copy among the source files or in the diff.
 JUDGE_LOG="$TMPROOT/judge-log-2258b"; mkdir -p "$JUDGE_LOG"

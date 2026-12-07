@@ -50,7 +50,7 @@ import { askFault, shownFault } from './mod-kit/shown.ts'
 import { errorText, missingOf } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-3.ts'
-import { OFFER_TOOL, OfferUnread, answeredSaid, pickedAt, removesNothing, samePicker, storedOffer, versionBuilt, versionsSaid, type Picker, type Stored } from './offer.ts'
+import { OFFER_TOOL, OfferUnread, answeredSaid, holdsAnswer, pickedAt, removesNothing, samePicker, storedOffer, versionBuilt, versionsSaid, type Picker, type Stored } from './offer.ts'
 import { statusFiles, statusRun } from './unseen.ts'
 import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
@@ -1159,11 +1159,12 @@ async function pickTold($: EngineInterface, o: Owed, chose: string, read?: { lab
       return none('unread')
     }
     if (stored === undefined) return none('gone')
+    const stands = async (s: Stored): Promise<{ told: string; came: Came }> => {
+      if (read !== undefined) await event($, 'owed-pick-none', { owed: id, offer, why: 'already-picked' })
+      return { told: pickStands(label, `offer ${offer} already holds this pick of his, so it is not asked again.`, s), came: 'stood' }
+    }
     if (stored.state === 'picked' && stored.picked !== undefined) {
-      if (stored.picked.picked === pickNamed(chose, stored)) {
-        if (read !== undefined) await event($, 'owed-pick-none', { owed: id, offer, why: 'already-picked' })
-        return { told: pickStands(label, `offer ${offer} already holds this pick of his, so it is not asked again.`, stored), came: 'stood' }
-      }
+      if (holdsAnswer(stored, pickNamed(chose, stored))) return stands(stored)
       const both = `Dan chose ${label}, and ${answeredSaid(stored).replace(/^O/, 'o')} Nothing is changed on the offer and no pick is recorded from this answer. Tell him so in one line, with both answers, and build nothing on either until he says which stands: a pick other than the one the offer holds needs a new offer made with ${OFFER_TOOL}.`
       return none('answered-otherwise', both, 'other')
     }
@@ -1173,7 +1174,9 @@ async function pickTold($: EngineInterface, o: Owed, chose: string, read?: { lab
     if (pick === undefined) return none('other-words')
     if (read === undefined) return none('not-written')
     // The line for the pick is written only once the offer holds it, so it says the pick was recorded.
-    const kept = await pickedAt($, offer, pick, stored.offer, { owed: id, label: read.label, question: answeredText(o, chose, 'picked') })
+    const { kept, stood } = await pickedAt($, offer, pick, stored.offer, { owed: id, label: read.label, question: answeredText(o, chose, 'picked') })
+    // The offer's own picker can be answered between the read above and that write.
+    if (stood) return stands(kept)
     return { told: pickStands(label, `it is his pick on offer ${offer}, recorded there from this answer, so that offer is not asked again.`, kept), came: 'picked' }
   })
   return 'said' in done ? { told: `${done.said} ${tells(o, chose)} Tell him in one line that his pick was not recorded.`, came: 'again' } : done.value
@@ -2068,8 +2071,15 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
     if (typeof shown === 'string' && shown !== own.question) throw new Error('the dialog answered for other words than the guard sent')
     const at = iso(await $.clock.now())
     const session = await $.session.id()
+    const held = { stood: false }
     const next = await changedOwed($, id, was => {
-      if (was.answer !== undefined) throw new Error(`the question was answered while this dialog was open (Dan chose ${labelOf(was, was.answer.chose)})`)
+      if (was.answer !== undefined) {
+        // The same choice, of the question in the words this dialog drew, is recorded already and
+        // stands as it was written. Any other answer there is never written over.
+        held.stood = was.answer.chose === chose && hasWords(was) && pickerOf(was).question === own.question
+        if (held.stood) return undefined
+        throw new Error(`the question was answered while this dialog was open (Dan chose ${labelOf(was, was.answer.chose)})`)
+      }
       // A question built from parts is answered at the wording it holds, the one this dialog drew,
       // and keeps which answer was recommended.
       if (was.parts !== undefined) {
@@ -2078,10 +2088,10 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
       }
       return { ...was, answer: { at, session, chose } }
     })
-    if (next === undefined) throw new Error('the question is no longer in the store')
+    if (next === undefined && !held.stood) throw new Error('the question is no longer in the store')
     const back = (await owedAt($, id)).owed
     if (back?.answer?.chose !== chose) throw new Error(`the store did not keep it: read back, the question ${back === undefined ? 'is gone' : 'holds no such answer'}`)
-    return back
+    return { kept: back, stood: held.stood }
   })
   if ('said' in recorded) {
     const unrecorded = `${recorded.said} Dan chose ${chosen}, and it is not recorded. Tell him so in one line`
@@ -2092,12 +2102,14 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
     if (now !== undefined && now.answer === undefined && now.parts !== undefined) return say(`${unrecorded}; then ask him again as the question now stands. ${askSaid(now)}`)
     return say(`${unrecorded}; then, where the question is still owed, ask him again with the same call: AskUserQuestion with ${call}`)
   }
-  const kept: Owed = recorded.value
+  const { kept, stood } = recorded.value
+  if (stood) await event($, 'owed-answer-stood', { owed: id, chose })
   // The pick comes before the line for his answer, which says what came of it. A hook cut between
   // the two leaves the line to the catch, which reads what came of it from the store.
   const pick = await pickTold($, kept, chose, { label: chosen })
-  await answerLine($, kept, chose, pick?.came)
-  return say(`${pick?.told ?? tells(kept, chose)} Recorded on ${id}.`)
+  // The write that stored an answer wrote its decisions line, so one that stood gets no second line here.
+  if (!stood) await answerLine($, kept, chose, pick?.came)
+  return say(`${pick?.told ?? tells(kept, chose)} Recorded on ${id}.${stood ? ' The question already held this answer of his when this dialog was answered, so nothing was written to it and it is not asked again.' : ''}`)
 }
 
 type Answered = { readonly result?: unknown; readonly context?: readonly string[]; readonly deny?: unknown; readonly isError?: unknown }
