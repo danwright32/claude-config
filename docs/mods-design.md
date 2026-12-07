@@ -2071,11 +2071,35 @@ the ban list knowing that an action it does not name is approved.
   merge`, a POST to an issue or PR comment endpoint) go only to the repository the checkout is,
   resolved from `-R`, a link, the endpoint, `GH_REPO` and the folder after any `cd`; everything
   else, on any repository, is refused (repo delete, release, secret, a workflow run, `pr close`,
-  any other API write, every GraphQL mutation). A write that cannot be resolved is refused (L75):
-  a gh whose operands xargs feeds, text `eval` or `source` runs, gh named with a gh subcommand
-  after it by any other command (a wrapper mod-kit's reader does not read past), any `GH_`
-  variable or GitHub token set, another `--hostname`, a flag before the subcommand or its action
-  that gh does not know, or a folder whose remotes name two repositories. A runner the reader
+  any other API write, every GraphQL mutation). A write whose repository cannot be told is refused
+  (L75): a gh whose operands xargs feeds, text `eval` or `source` runs, gh named with a gh
+  subcommand after it by any other command (a wrapper mod-kit's reader does not read past), any
+  `GH_` variable or GitHub token set, another `--hostname`, a flag before the subcommand or its
+  action that gh does not know, a folder the line does not spell out, or a folder whose remotes
+  name two repositories. Each is refused in the words of its own cause (#4382): until then one
+  sentence, "the repository it reaches could not be resolved", stood for all of them, and for a
+  write that named its repository from a folder that is no checkout, which the rule never read.
+  `GH_HOST` set in the session's own environment is read too (#4382): gh sends every call that
+  names no host of its own there, so while it names any host but github.com every write is
+  refused, where before `-R owner/name` passed as a write to that repository on github.com.
+  From a folder that is no checkout (#4382; the disk shows a folder is there and in no working
+  tree, by mod-kit's walk, and a walk that fails is said as that and refuses; a path with nothing
+  at it, or with a file at it, is refused as that, since the walk finds no `.git` above it either
+  and a `cd` to it fails, leaving gh to run where the shell already was), one thing is allowed: a
+  post, which is
+  an issue or PR comment, a POST to a comment endpoint, or `issue create`, to the repository the
+  command itself names (`-R`, a link or the endpoint; `GH_REPO` alone does not count), where the
+  session is one of the night's workers and the night's lists hold that repository open
+  (`postRefusal` in `hooks/mergedeploy.ts`: `policyOf` answers deploy or merge only). `pr create`,
+  `pr edit`, `pr ready` and `pr merge` stay tied to a checkout, since they act on a branch and
+  their judges read one. The choices recorded on #4382's pull request: the tie to the night is the
+  lists, never the goal's words, and only those two kinds of post. A repository open on the lists
+  is one a worker in a checkout of it may already post to, whatever a merge there does (a
+  `mergeOnly` entry whose merge deploys, or does not say, is open for a post while its merges stay
+  refused), so nothing outside tonight's lists becomes writable; what widens is that a worker in
+  no checkout reaches every open repository, with or without a checkout of it on the Mac. `/sleep`
+  says so in one line when a worker with a goal stands in no checkout, naming the repositories
+  open tonight or saying there are none (`noCheckoutSaid`). A runner the reader
   reads past (`env`, `nohup`, `sudo`, `timeout`, a shell's `-c`) changes nothing about where gh
   goes, so the gh it runs meets the same lists. Every command is read by mod-kit's reader, never a
   quote reader of the mod's own. The lessons file by any write route; every
