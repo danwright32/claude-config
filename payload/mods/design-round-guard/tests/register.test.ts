@@ -3878,6 +3878,24 @@ test('#1138: a real look change: the question leads with what changes on screen,
   expect(questionOf(w).startsWith(`Links on every page turn blue. ${SKIP_QUESTION}`)).toBe(true)
 })
 
+// #4512: the sentence the skip question leads with is the session's, so it can set facts in columns
+// by runs of spaces. The phone app shows a question in a font where spaces line nothing up, so it is
+// asked as labeled lines, and his answer comes back under the question the dialog was handed.
+test('#4512: a skip question whose sentence sets facts in columns is asked as labeled lines, and Skip them is recorded', withKit, async ($, on) => {
+  const w = world($, on)
+  const why = refusalOf(await call($, PAGE))
+  const shows = `The Save button on the invoice screen changes:\n${'Color'.padEnd(9)}blue\n${'Size'.padEnd(9)}larger`
+  await askSkip($, w, why, SKIP_YES, {}, { onScreen: shows })
+  expect(w.asked.length).toBe(1)
+  const q = questionOf(w)
+  const lead = `The Save button on the invoice screen changes:\nColor: blue\nSize: larger. ${SKIP_QUESTION}`
+  expect(q.slice(0, lead.length)).toBe(lead)
+  expect(q).toContain('app/page.tsx')
+  expect(q).not.toContain('Color  ')
+  expect(w.store['record:/w/slate|issue:978']).toMatchObject({ kind: 'skipped' })
+  expect(refusalOf(await call($, PAGE))).toBe('')
+})
+
 test('#1138: a no visible change edit: the question leads with that, and Not a look change keeps the sentence with his word', withKit, async ($, on) => {
   const w = world($, on, { files: { [RESULT]: RESULT_TEXT } })
   const edit = { tool: 'Edit', file_path: RESULT, old_string: 'variant={plain}', new_string: 'variant={lead.variant}' }
