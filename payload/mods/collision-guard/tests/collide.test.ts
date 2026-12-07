@@ -50,19 +50,28 @@ describe('which git commands are checkout wide (the spec list)', () => {
 describe('who else is there', () => {
   const open = [rec('me', { edits: ['/repo/a.ts'] }), rec('them', { edits: ['/repo/a.ts', '/repo/b.ts'] }), rec('elsewhere', { repoRoot: '/other', edits: ['/other/a.ts'] })]
   test('other open sessions that edited the file, never this one', () => {
-    expect(othersEditing(open, 'me', '/repo/a.ts').map(r => r.sessionId)).toEqual(['them'])
-    expect(othersEditing(open, 'me', '/repo/c.ts')).toEqual([])
+    expect(othersEditing(open, ['me'], '/repo/a.ts').map(r => r.sessionId)).toEqual(['them'])
+    expect(othersEditing(open, ['me'], '/repo/c.ts')).toEqual([])
   })
   test('a subagent of this same session is this session, so never a collision', () => {
-    expect(othersEditing([rec('me', { edits: ['/repo/a.ts'] })], 'me', '/repo/a.ts')).toEqual([])
+    expect(othersEditing([rec('me', { edits: ['/repo/a.ts'] })], ['me'], '/repo/a.ts')).toEqual([])
+  })
+  test("a record under any id this session goes by is this session's, and with no id given every record is another's (#4383)", () => {
+    const two = [rec('me', { edits: ['/repo/a.ts', '/repo/src/a.ts'] }), rec('earlier', { edits: ['/repo/a.ts'] }), rec('them', { edits: ['/repo/a.ts', '/repo/src/b.ts'] })]
+    expect(othersEditing(two, ['earlier', 'me'], '/repo/a.ts').map(r => r.sessionId)).toEqual(['them'])
+    expect(othersInRepo(two, ['earlier', 'me'], '/repo').map(r => r.sessionId)).toEqual(['them'])
+    expect(editedUnder(two, ['earlier', 'me'], '/repo/src')).toEqual(['/repo/src/b.ts'])
+    expect(othersEditing(two, [], '/repo/a.ts').map(r => r.sessionId)).toEqual(['me', 'earlier', 'them'])
+    expect(othersInRepo(two, [], '/repo').map(r => r.sessionId)).toEqual(['me', 'earlier', 'them'])
+    expect(editedUnder(two, [], '/repo/src')).toEqual(['/repo/src/a.ts', '/repo/src/b.ts'])
   })
   test('a session whose repository could not be read still counts when its folder is inside the checkout (lessons check)', () => {
     const unknown = [rec('me'), { ...rec('lost', { repoRoot: null }), cwd: '/repo/app' }, { ...rec('away', { repoRoot: null }), cwd: '/repository-else' }]
-    expect(othersInRepo(unknown, 'me', '/repo').map(r => r.sessionId)).toEqual(['lost'])
+    expect(othersInRepo(unknown, ['me'], '/repo').map(r => r.sessionId)).toEqual(['lost'])
   })
   test('other open sessions in the same checkout', () => {
-    expect(othersInRepo(open, 'me', '/repo').map(r => r.sessionId)).toEqual(['them'])
-    expect(othersInRepo(open, 'me', null)).toEqual([])
+    expect(othersInRepo(open, ['me'], '/repo').map(r => r.sessionId)).toEqual(['them'])
+    expect(othersInRepo(open, ['me'], null)).toEqual([])
   })
 })
 
@@ -236,14 +245,14 @@ describe('whether a call that answered may have left its command running', () =>
 describe('what a removed folder holds of the other sessions', () => {
   test('every file another session edited under the folder, once, and never this session', () => {
     const open = [rec('me', { edits: ['/repo/src/mine.ts'] }), rec('a', { edits: ['/repo/src/a.ts', '/repo/srcx/no.ts'] }), rec('b', { edits: ['/repo/src/a.ts', '/repo/src/deep/b.ts'] })]
-    expect(editedUnder(open, 'me', '/repo/src')).toEqual(['/repo/src/a.ts', '/repo/src/deep/b.ts'])
-    expect(editedUnder(open, 'me', '/repo/other')).toEqual([])
+    expect(editedUnder(open, ['me'], '/repo/src')).toEqual(['/repo/src/a.ts', '/repo/src/deep/b.ts'])
+    expect(editedUnder(open, ['me'], '/repo/other')).toEqual([])
   })
   test('the folder itself, when another session recorded it, counts', () => {
-    expect(editedUnder([rec('a', { edits: ['/repo/src'] })], 'me', '/repo/src')).toEqual(['/repo/src'])
+    expect(editedUnder([rec('a', { edits: ['/repo/src'] })], ['me'], '/repo/src')).toEqual(['/repo/src'])
   })
   test('the root folder holds everything', () => {
-    expect(editedUnder([rec('a', { edits: ['/repo/x.ts'] })], 'me', '/')).toEqual(['/repo/x.ts'])
+    expect(editedUnder([rec('a', { edits: ['/repo/x.ts'] })], ['me'], '/')).toEqual(['/repo/x.ts'])
   })
 })
 

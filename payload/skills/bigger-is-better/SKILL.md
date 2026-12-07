@@ -106,14 +106,28 @@ Each version states, in this order:
   how many phases in its What sentence.
 - **Risk**: what could break and who would see it.
 - **What it removes**: a list, or "nothing" said outright. Removing something people use is its own
-  entry in that list, never folded into another entry or into the rest. The picker shows a
-  version's entries together on its one Removes line, with a semicolon between them.
+  entry in that list, never folded into another entry or into the rest. The picker shows them in
+  a Takes away fact, each version's entries on its one line with a semicolon between them, and has
+  no such fact when neither version takes anything away.
+- **The files it deletes**: the path of every file the version deletes, each written from the root
+  of the repository. They are a list of their own, beside what it removes: an entry of what it
+  removes is a sentence about what people lose, and covers no file. The picker shows them in a
+  Deletes fact, how many and the first two by path, and has no such fact when neither version
+  deletes a file. The page that explains the two versions lists every one.
 - **New recurring cost**: money, minutes, calls to a paid service, or "none".
 - **Safety controls**: each security, permission, compliance or data safety control it touches, or
   "none touched".
 
 The bigger version also states its ceiling, labeled measured or estimated with its basis, and what it
 promises: a number with its unit and direction where there is one, otherwise a sentence.
+
+Where there are two versions, each also states what Dan is shown to choose on:
+
+- **What you get**: what it gets once built ("Loads in 3.7 s"), with the number where there is one.
+  For the bigger version that is what it promises. Where both start from one figure ("4.1 s"),
+  give that figure once and the change each version makes from it ("10% faster").
+- **The plan**, in plain words for someone who does not write code, in a few sentences.
+- **What could break, and who would notice**, each in a few words.
 
 Then mark the one you honestly believe is right, with one line of why. That is often the bigger one
 and sometimes not: a risk out of proportion to the gain, or a cost Dan never asked to carry, is a
@@ -130,7 +144,8 @@ Hard limits on a bigger version:
 
 The two versions reach Dan as one picker of their own, never folded into another question, and the
 guard words it: you make the offer with its tool and send the call the tool hands back, as "Making
-an offer" below says. Never write this picker yourself. Make the offer even when Dan's message
+an offer" below says. Never write this picker yourself, except where "A session with no offer
+tool" below says to. Make the offer even when Dan's message
 already said how far to go: what he asked for is one of the two versions, and the picker is how he
 sees the other. Only a pick of one of the two settles which version is built. Name the version
 picked in the plan and in the pull request description.
@@ -155,62 +170,97 @@ so what you recommend is written after what it rests on.
      - background job
      - config and tooling
      - integration or data
-2. **`asked`**, the version Dan asked for, as he asked for it and never made weaker so the bigger
+2. **`subject`**, with two versions: what the job is, in words that complete "Two versions of",
+   such as "making the report page faster". Then **`now`**, only where both versions start from
+   one figure: its `text` ("4.1 s"), and its `number` where it is one.
+3. **`asked`**, the version Dan asked for, as he asked for it and never made weaker so the bigger
    one looks better: `what` (one sentence), `size` (`files` and `lines`, whole numbers),
    `risk`, `removes` (a list, one entry for each thing people use that it takes away, empty when it
-   takes nothing), `recurringCost` ("none" when there is none) and `safetyControls` ("none touched"
-   when it touches none).
-3. **`bigger`**, the best this job could realistically be: the same six fields, then
-   `ceilingBasis` (what you measured, read or counted to know this is the ceiling), then
-   `ceilingLabel` (`measured` or `estimated`), then `promises` (`text`, and where the promise is a
-   number, `number`, `unit` and `direction`, which is `higher` or `lower`).
-4. **`reason`**, why the version you recommend is the one to build, in a sentence that says more
+   takes nothing), `removesPaths` (a list, the path of each file it deletes, written from the root
+   of the repository exactly as git names it, one file to an entry and never a folder or a pattern;
+   empty or left out when it deletes no file), `recurringCost` ("none" when there is none) and
+   `safetyControls` ("none touched" when it touches none). With two versions, also `gets` (what it
+   gets once built, as `text`, with its `number` where there is one), `change` (the change it
+   makes from `now`, only where there is a `now`), `plan` (in plain words, at most 600
+   characters), `breaks` (what could break, in a few words) and `noticedBy` (who would notice, in
+   words that complete "noticed by").
+4. **`bigger`**, the best this job could realistically be: the same seven fields, its own `change`,
+   `plan`, `breaks` and `noticedBy`, then `ceilingBasis` (what you measured, read or counted to
+   know this is the ceiling), then `ceilingLabel` (`measured` or `estimated`), then `promises`
+   (`text`, and where the promise is a number, `number`, `unit` and `direction`, which is `higher`
+   or `lower`). Dan reads the promise's `text` as what the bigger version gets, so it has no
+   `gets` of its own. The numbers come together: `now` and `gets` carry a `number` only when the
+   promise does, in the promise's unit, and then both carry one.
+5. **`reason`**, why the version you recommend is the one to build, in a sentence that says more
    than its name.
-5. **`recommended`**, `asked` or `bigger`. Decide it last. It is your honest recommendation, and
+6. **`recommended`**, `asked` or `bigger`. Decide it last. It is your honest recommendation, and
    recommending the version asked for is a fine answer.
 
 Where the version asked for is already at its ceiling, send `noBigger` with its `basis` (what you
-measured, read or counted) in place of `bigger`, and leave out `reason` and `recommended`.
+measured, read or counted) in place of `bigger`, and leave out `subject`, `now`, `reason`,
+`recommended` and every field above marked as for two versions.
 
-Each fact is one line of the picker, and a line is 76 columns wide with its label on it. Put no
-line break in any field. A line longer than that wraps onto a second row, and rows are what the
-guard counts. Two versions are 16 lines and every picker is held to 20 rows, so four of the lines
-may wrap once. This picker may take at most 2 rows more, one each for the two facts Dan weighs
-most (his answer of 2026-12-02): the second row of `ceilingBasis`, or of `basis` where there is
-no bigger version, and the second row of `reason` are not counted against the 20. Neither row can
-go to any other line. So write the basis and the reason in full, up to two rows each, which is
-about 120 characters, and keep every other field to about 50 characters, which is one row. The
-guard refuses an offer whose picker would run past those rows, or past 1,500 characters, and
-names the fields that run past their rows.
+Two versions reach Dan as facts that compare them: Takes away (only when one takes something
+away), Deletes (only when one lists a file it deletes), Risk, Recurring cost and You get, and under
+them the recommendation with your reason. Each fact is its label on a line of its own, then a line
+for each version that starts "As asked:" or "Bigger:", and a fact that reads the same for both is
+written once, on a line that starts "Both:". Nothing is set in columns and no rule is drawn: the
+phone app shows the same text in a narrow font whose letters differ in width, where a column drifts
+and a rule wraps (#4501). Put no line break in any field. A line longer than the 76 columns of the
+dialog wraps onto another row, and rows are what the guard counts: the facts and the recommendation
+may take 15 rows in all, so the first line stays on a 24 row screen. Where they would take more
+than that, the guard first joins each label to its lines ("Risk, as asked: ..."), which saves the
+label's own row, and then leaves out the blank lines between facts, so write the fields and leave
+the layout to the guard. Keep `risk`, `recurringCost`, the entries of `removes` taken together,
+what each version gets with its `change`, and the reason, each to a row or two of the full 76
+columns. The Deletes fact counts each version's files and names its first two by path, so list
+every file in `removesPaths` however many there are: a longer list adds no path to the line, and
+the line's rows count like any other's. The guard refuses an offer whose picker is still taller,
+and names each field that runs past one row. `what`, `size`, `safetyControls` and the ceiling's
+basis are kept on record and are not in the picker. Where there is no bigger version the picker
+is one fact to a line, each line 76 columns wide with its label on it. A version that lists files it
+deletes has one line more, Deletes files, with a semicolon between the paths, and that line's rows
+count like any other's. Every picker is held to
+20 rows, and the guard's own may take at most 2 rows more (Dan's answer of 2026-12-02), of which
+that picker uses one, for a second row of `basis`. A picker past 1,500 characters is refused too.
 
 ### What gets refused
 
 The guard refuses an offer and stores nothing when a field is missing, a label is outside its list,
 a size is not whole numbers, a field the tool has no place for is sent, a field holds something Dan
-could not read as written, or a basis or reason holds no word, is one word or only repeats its
-label ("estimated", "the bigger one"). The refusal names
+could not read as written, a file it deletes is listed as anything but that one file's path (a
+folder, a pattern, a path from outside the repository, the same path twice), or a basis or reason
+holds no word, is one word or only repeats its label ("estimated", "the bigger one"). The refusal names
 every problem at once. Put each right and send the whole offer again.
 
 ### Asking
 
 An accepted offer is stored, and the tool's answer ends with the exact `AskUserQuestion` call to
 make. Send that call as it is. The guard words the question and the answers from the stored offer:
-the question holds both labels and every field, one fact to a line, and each answer is a label
-with no description. It refuses the call when the text under its source differs by a character,
+for two versions the question is the facts and the recommendation and nothing else, and the
+answers are "As asked", "Bigger" and "Explain in a page", the recommended one first and marked,
+each a label with no description. It refuses the call when the text under its source differs by a character,
 when answers are already filled in, or when a subagent sends it. Only the main session asks.
 
 What Dan does next decides what is recorded:
 
 - He chooses a version: that is the pick, written with which version you recommended.
+- He chooses "Explain in a page": nothing is picked and the offer still waits. The guard writes a
+  page explaining the two versions from the offer on record and tells you where it is. Publish
+  that file as it is, as a private artifact, with the Artifact tool, open the published page for
+  him with that tool's open action, and then make the same call again. With no Artifact tool, open
+  the file in Chrome with the command the guard gives. Change nothing in the file and write no page
+  of your own for the offer: the guard refuses a publish of that file once it is changed, and
+  writes it again. Where the guard says the page could not be made, tell him so in one line,
+  explain the two versions in your own words, and make the same call again.
 - He chooses "Look for a bigger version" on an offer with no bigger one: nothing is picked, the
   offer is closed and nothing is built on it. Look again and make a new offer.
 - He types an answer: nothing is recorded. Answer what he typed, then make the same call again.
 - The dialog closes by itself or comes back empty: nothing is recorded. Ask again when he is back.
 
-A two version picker is taller than a 24 row window, so the first rows of the question scroll off
-the top and Dan reaches them with Page Up. That is expected, and the row limits above are the only
-ones to write to. Never drop a fact, or cut a field shorter than those limits ask, to make the
-picker fit the window: a fact left out is worse than a fact one key press away.
+The picker of two versions is held to the rows that keep its first line on a 24 row screen. Write
+to that limit and no shorter: never drop a fact, or cut a field to a word, to make the picker
+smaller than the guard asks.
 
 When the guard itself fails it says so in a line Dan can see, every time, and the call goes ahead.
 Tell Dan what that line said. A picker that went ahead unchecked records no pick, so make the offer
@@ -227,29 +277,56 @@ seconds. The offer it makes:
 {
   "kindOfWork": "number goal",
   "whatItIsFor": "internal tool screen",
+  "subject": "making the report page faster",
+  "now": { "text": "4.1 s", "number": 4.1 },
   "asked": {
     "what": "Cache the slowest query, saving its 0.4 seconds",
     "size": { "files": 1, "lines": 30 },
     "risk": "A stale figure for up to a minute",
     "removes": [],
+    "removesPaths": [],
     "recurringCost": "none",
-    "safetyControls": "none touched"
+    "safetyControls": "none touched",
+    "gets": { "text": "Loads in 3.7 s", "number": 3.7 },
+    "change": "10% faster",
+    "plan": "The page asks the database 38 separate questions every time it opens. This keeps all 38 and saves the answer to the slowest one for up to a minute, so most opens skip it.",
+    "breaks": "A figure up to a minute old",
+    "noticedBy": "someone who just changed that record"
   },
   "bigger": {
     "what": "Replace the 38 queries with one joined query",
     "size": { "files": 4, "lines": 200 },
     "risk": "New query: totals are checked against the old page first",
     "removes": ["The per query loader"],
+    "removesPaths": ["src/report/loader.ts"],
     "recurringCost": "none",
     "safetyControls": "none touched",
+    "change": "85% faster",
+    "plan": "This replaces the 38 separate questions with one combined question that fetches everything at once, so the page waits on the database once instead of 38 times.",
+    "breaks": "A wrong figure, if the check before shipping misses it",
+    "noticedBy": "whoever reads the report",
     "ceilingBasis": "Timed 5 times: the one query 0.2 s, the render 0.4 s",
     "ceilingLabel": "measured",
-    "promises": { "text": "Loads in 0.6 seconds", "number": 0.6, "unit": "seconds", "direction": "lower" }
+    "promises": { "text": "Loads in 0.6 s", "number": 0.6, "unit": "seconds", "direction": "lower" }
   },
   "reason": "It reaches the measured floor for no recurring cost",
   "recommended": "bigger"
 }
 ```
+
+## A session with no offer tool
+
+Where `mcp__bigger-is-better__offer` is not among this session's tools and a tool search finds
+none, the guard is not loaded here: most often the session's process started before the mod was on
+this Mac. Offer the two versions anyway, as an ordinary `AskUserQuestion` picker of their own that
+gives each version the same facts "Write the two versions" lists and marks the one you recommend
+with its reason. This is the one case where you write the picker yourself. No guard stores his
+answer here, so record which version Dan picked, in his words, in the plan and in the pull request
+description. The guard's other tools are missing with the offer tool, so every later step of this
+skill that calls one is left out, and the pull request description says so. In the same turn tell Dan in one line that the guard is not loaded in this session,
+because the session predates the mod or the mod is not loaded, and that a new session, or quitting
+and resuming this one in a new process (`claude --resume`), is what brings the guard back, never
+`/reload-plugins`, which loads nothing for a mod the process did not name when it started.
 
 ## Before the first change
 
@@ -263,11 +340,13 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   to change. The guard shows him a line naming the offer and the version he chose. On a branch
   that names an issue the claim lasts until the guard sees that branch's pull request merge. On any
   other branch, and in a checkout on no branch, it lasts for this session.
-- **One pick covers a milestone's phases.** Call `mcp__bigger-is-better__cover` with `offer`,
+- **One pick covers a milestone's phases.** Load `mcp__bigger-is-better__cover` with ToolSearch
+  first, since it is not shown at the session start, then call it with `offer`,
   `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch
   that names one of those issues is then built under that offer, in any session, until its pull
   request merges.
-- **The job is exempt.** Call `mcp__bigger-is-better__exempt` with `reason` first, then `why` in a
+- **The job is exempt.** Load `mcp__bigger-is-better__exempt` with ToolSearch first, then call it
+  with `reason` first, then `why` in a
   few words of your own, then `kindOfWork` and `whatItIsFor` from the lists an offer uses, and
   `path`. The guard shows Dan a line with your reason. The reason is one of two:
   - `small mechanical edit`: the guard counts the files and changed lines written under it, and
@@ -288,12 +367,22 @@ A dispatched agent cannot ask Dan anything, so the main session puts the agent's
 pick before sending it, and the agent claims under that record. Until the guard's refusal is turned
 on (#4185) it only records here too: a change an agent makes with no pass is written to its log.
 
-- **The main session records the dispatch.** Before sending a builder, call
-  `mcp__bigger-is-better__dispatch` with `issue`, the number of the issue the builder will work
-  on, `path`, the checkout of that issue's repository, and one of two:
+- **The main session records the dispatch.** Before sending a builder, load
+  `mcp__bigger-is-better__dispatch` with ToolSearch, then call it with `issue`, the number of the
+  issue the builder will work on, `path`, the checkout of that issue's repository, and one route:
   - `offer`, the id of the offer Dan picked a version on. The guard shows him a line naming the
     version the agent is sent to build. An offer he answered in another session is taken only
-    where his pick already covers that issue, through `mcp__bigger-is-better__cover`.
+    where his pick already covers that issue, through `mcp__bigger-is-better__cover` (loaded
+    with ToolSearch).
+  - `released`, the id of an offer this session released, only while Dan is away. The agent
+    builds the version he asked for and no more, and the bigger one waits as his picker. Once he
+    is back nothing is dispatched under it, even before he has answered it: ask him first.
+  - `urgent`, the id of the question kept for an urgent patch this session declared. The agent
+    builds the patch and no more; the deeper fix waits for his pick. One patch is for one issue:
+    the first dispatch under it names the issue, and another issue needs its own patch or an offer.
+  - `pairing`, only for a pairing the committed list of exempt pairings holds: `kindOfWork` and
+    `whatItIsFor`. A pairing the list does not hold, or one taken out of it later, passes no
+    agent, and a pairing never takes the place of his pick.
   - `exempt`, for a job that is exempt: `reason`, `why`, `kindOfWork` and `whatItIsFor`, as an
     exemption takes them. The guard shows him a line with your reason. An exemption never
     replaces a dispatch or a pass under his pick.
@@ -313,11 +402,11 @@ on (#4185) it only records here too: a change an agent makes with no pass is wri
 - **A reviewer is not judged.** A branch named as the orchestrate skill names a reviewer's,
   `review/<pull request or issue number>-<round>-throwaway`, needs no dispatch and no claim. The
   guard judges no change on it and writes one line to its log for each such branch in a session.
-- **Nobody at the prompt.** The guard takes a dispatch only under an offer Dan answered or an
-  exemption. So a session in away or asleep mode, or a headless run, dispatches the builder once,
-  to build the version asked for, with no dispatch recorded and no claim made, until the guard's
-  release for those sessions exists (#4181). The builder's report carries the bigger version for
-  the report Dan reads on his return.
+- **Nobody at the prompt.** A session in away or asleep mode, or a headless run, makes the offer,
+  releases it, and dispatches the builder under `released`. The builder claims as any builder
+  does and builds the version asked for; the bigger version waits as a question for Dan's return.
+  Once he is back, or once he has answered that question, nothing more is dispatched or claimed
+  under the release: ask him.
 
 ## A visual design settled in design rounds
 
@@ -327,7 +416,8 @@ direction is the bigger one, and both are on screen when Dan answers the offer's
 offer in that round, as "Making an offer" says, and no second one for the same design.
 
 The settled design records the offer and the direction he chose. Once `make-settled.py` has written
-it, and before it is copied into the repository, call `mcp__bigger-is-better__design` with `design`,
+it, and before it is copied into the repository, load `mcp__bigger-is-better__design` with
+ToolSearch and call it with `design`,
 the absolute path of the file it wrote, and `path`, the absolute path the file is about to be copied
 to. The guard reads the record from the sealed file, checks it against the pick the offer holds,
 and binds that pick to the branch exactly as a claim does, showing Dan the same line. So the build
@@ -344,7 +434,7 @@ this tool.
 
 Something live is harming people now, so the patch does not wait on a picker.
 
-1. Call `mcp__bigger-is-better__urgent` with `broken`, one sentence saying what is broken and for
+1. Load `mcp__bigger-is-better__urgent` with ToolSearch, then call it with `broken`, one sentence saying what is broken and for
    whom, and `path`, the absolute path of a file or folder the patch is about to change. The guard
    first puts on record that the deeper fix is owed to Dan, then passes the patch, and shows him a
    line with your sentence. Only the main session calls it. On a branch already being built under
@@ -358,8 +448,9 @@ Something live is harming people now, so the patch does not wait on a picker.
 4. Dan chooses between leaving it at the patch and building the deeper fix. The deeper fix is a new
    job: work out the fix, make the offer for it with `mcp__bigger-is-better__offer`, and ask him.
 
-A patch with no pull request never comes due by itself, and neither does one whose checkout has no
-GitHub remote, which the guard tells Dan once. The guard lists each to Dan at every session start
+A patch with no pull request never comes due by itself. One whose checkout has no GitHub remote,
+which the guard tells Dan once, comes due only from a merge the guard sees itself (the declaring
+checkout's, or the branch an agent built the patch on). The guard lists each to Dan at every session start
 in that repository. When he asks to settle one, call AskUserQuestion with
 `metadata` set to `{"source": "bigger-is-better-owed:"}`: the guard refuses that call and hands
 back each question that waits, with the call that asks it.
@@ -371,7 +462,7 @@ picker, and the job still goes ahead as it was asked for.
 
 1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it.
    Do not ask the picker.
-2. Call `mcp__bigger-is-better__release` with `offer`, the id the offer tool gave, and `path`, the
+2. Load `mcp__bigger-is-better__release` with ToolSearch, then call it with `offer`, the id the offer tool gave, and `path`, the
    absolute path of a file or folder the job is about to change. The guard reads for itself whether
    anybody can answer: the session start's own word on whether somebody is at the prompt, then
    scope modes for asleep and away. With Dan at the prompt it refuses, and you ask him.
@@ -399,22 +490,47 @@ record beside that promise before it merges, and the guard holds the merge until
      measured, as YYYY-MM-DD.
 2. The guard reads the promise from the stored offer, never from your call, and shows Dan one line
    with the two side by side. Where both carry a number it works out whether the promise was met.
-3. A result short of the promise, and one the guard cannot compare, is Dan's to answer. The tool
-   hands you the question in the guard's own words: call AskUserQuestion with exactly that input
-   and nothing beside it. Before the job ships he chooses between shipping it as it is, keeping
-   going, and falling back to the version he asked for. Keeping going means building toward the
-   promise and recording a new result with the same tool.
+3. A result short of the promise, and one the guard cannot compare, is Dan's to answer, and he is
+   asked only with your recommendation on the question. The tool shows you the question as it
+   stands, with its id and the answers it offers. Load `mcp__bigger-is-better__recommend` with
+   ToolSearch, then call it with `question`, that id, `why`, one short line of why, `recommend`,
+   the answer you recommend, and, only after Dan typed at the question, `reply`, one line that
+   answers what he typed. Write the why from the facts the question shows him, and keep it and the
+   reply short: each shares one row of the dialog, and the tool refuses one that would be cut and
+   says how many characters fit. The tool hands back the question in the guard's own words: call
+   AskUserQuestion with exactly that input and nothing beside it.
+   - A result short by its number is one question. Before the job ships he chooses between
+     keeping building until it meets the promise, shipping it as it is, and shipping what he asked
+     for instead. Keeping building means building toward the promise and recording a new result
+     with the same tool.
+   - A result the guard cannot compare is two. First he is asked only whether it met what it
+     promised. Yes settles it. Partly or no records his judgment, and the guard owes him the
+     second question at once, what happens to it, which takes a recommendation of its own.
+   - When he types in place of choosing, nothing is recorded as his answer. His words are kept
+     with the question on this Mac only. Call the recommend tool again with a `reply` to them, and
+     ask again: the dialog then opens with what he typed and your reply.
+   - A recommendation stands once the question has been asked with it: the tool takes another
+     only after he types at it.
 4. The guard holds a merge this session runs for the job while no result is recorded, while a short
-   or uncompared result waits on his answer, and after he chose to keep going. It also holds a
-   merge whose pull request deletes a file the picked version did not name under `removes`, and
-   hands you that question: allow the deletion, or keep the files. So when you make an offer, name
-   every file its bigger version deletes, by path, under `removes`. A held merge is no failure: do
-   what the refusal says, then send the same merge again.
+   or uncompared result waits on his answer, at either of its two questions, and after he chose to
+   keep building. Where it cannot read or word the question a result waits on, it holds the merge
+   and says so, and never lets it through. It also holds a
+   merge whose pull request deletes a file whose exact path the picked version did not list under
+   `removesPaths`, and shows you that question: delete the files, or put them back. It is asked
+   as step 3 says, only with your recommendation on it, and what he types at it is answered with
+   a `reply` the same way. Where the guard cannot keep, read or word that question, the merge
+   stays held and the refusal says so. After "Put it back", restore the files on the branch,
+   then send the merge again. A file of
+   the same name in another folder is another file, and a sentence of what the version removes
+   lists none. So when you make an offer, list every file its bigger version deletes, by its path
+   from the root of the repository, under `removesPaths`. An offer Dan answered before offers
+   carried that list has none, so every file its pull request deletes is asked about. A held merge
+   is no failure: do what the refusal says, then send the same merge again.
 5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
    its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it
-   then and record it with the same tool. A shortfall found after shipping is his to answer too:
-   keep it, keep going, or roll it back. Keeping going and rolling it back are then each a new job
-   with an offer of its own. When he chooses to roll it back, change nothing yet: work out what
+   then and record it with the same tool. A shortfall found after shipping is his to answer too,
+   asked the same way: close the gap, keep it as shipped, or roll it back. Closing the gap and
+   rolling it back are then each a new job with an offer of its own. When he chooses to roll it back, change nothing yet: work out what
    rolling it back takes, make its offer, ask him, and build the version he picks.
 
 The guard also writes down the size of each merged pull request beside the size the version Dan
@@ -430,8 +546,8 @@ the issue that records it. The guard reads that list and never writes it. It cha
 pull request made after his answer, and a pairing is exempt on a Mac once that change is installed
 there.
 
-- **Building a job of an exempt pairing.** In place of an offer, call
-  `mcp__bigger-is-better__pairing` with `kindOfWork`, `whatItIsFor` and `path`, the absolute path
+- **Building a job of an exempt pairing.** In place of an offer, load
+  `mcp__bigger-is-better__pairing` with ToolSearch, then call it with `kindOfWork`, `whatItIsFor` and `path`, the absolute path
   of a file or folder the job is about to change. Only the main session calls it. The guard checks
   the pairing against the list and shows Dan a line with the pairing, the day he decided and the
   issue. A pairing that is not on the list is refused: make the offer with
@@ -439,9 +555,12 @@ there.
   is refused too: carry on under the pick.
 - **Asking Dan about a pairing.** Call the same tool with `kindOfWork`, `whatItIsFor` and `asking`
   in place of `path`. `asking` is `exempt`, for whether its jobs stop getting an offer, or
-  `switch back`, for whether an exempt pairing gets its offer back. The tool hands you the
-  question in the guard's own words, with his picks for the pairing or the jobs it let through:
-  call AskUserQuestion with exactly that input and nothing beside it. His answer comes back with
+  `switch back`, for whether an exempt pairing gets its offer back. The tool shows you the
+  question as it stands, with his picks for the pairing or the jobs it let through, its id and
+  the answers it offers. He is asked only with your recommendation on it: give it as step 3 of
+  "The result" says, with the tool that step names, then call AskUserQuestion with exactly the
+  input it hands back and nothing beside it. What he types in place of choosing is answered
+  with a reply, the same way. His answer comes back with
   what to do next. A yes is a pull request that changes the list, never a change of your own to
   the file on this Mac.
 - **When to ask.** When Dan raises it, or when the review lists the pairing. Never ask to get a

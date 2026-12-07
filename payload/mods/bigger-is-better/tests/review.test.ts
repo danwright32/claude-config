@@ -159,7 +159,7 @@ test('a pairing with fewer picks than the test bar prints as not yet measured, a
   expect(out).toContain('  upkeep, config and tooling: not yet measured (2 picks, under the test bar of 5).')
   expect(out).toContain('  bug fix, background job: not yet measured (1 pick, under the test bar of 5). Refused a claim of no bigger version: 1.')
   expect(out.filter(l => l.includes('To have Dan asked whether to exempt it'))).toEqual([
-    '  new feature, customer screen has 5 picks, at or over the test bar. To have Dan asked whether to exempt it: mcp__bigger-is-better__pairing {"kindOfWork":"new feature","whatItIsFor":"customer screen","asking":"exempt"}',
+    '  new feature, customer screen has 5 picks, at or over the test bar. To have Dan asked whether to exempt it: load mcp__bigger-is-better__pairing with ToolSearch, then call it with {"kindOfWork":"new feature","whatItIsFor":"customer screen","asking":"exempt"}',
   ])
 })
 
@@ -179,6 +179,18 @@ test('a release, its answer afterwards and a seeded pass are left out of the pic
     ['bug fix', 'background job', 0, 0, 1],
   ])
   expect(printed({ ...RECORDS, decisions: read(more) })).toContain('  Left out of the picks: 2 releases, 1 seeded pass.')
+})
+
+test('a release and a dispatched agent claim under it are one release, and an urgent patch handed to an agent is one patch', () => {
+  const agent = 'branch:/w/app#worktree-agent-a1'
+  const more = [
+    ...DECISIONS,
+    rec('released', NOW - 2 * DAY + 2 * MIN, 's6', { offer: 'oR1', absent: 'away', read: 'scope-modes', ...B, subject: agent, lasting: false, issue: 17, agent: 'a1' }),
+    rec('exempt', NOW - 2 * DAY + MIN, 's8', { reason: 'urgent patch', why: 'Sign in fails for every agent.', kindOfWork: 'bug fix', subject: agent, lasting: false, owed: 'q4', issue: 18, agent: 'a1' }),
+  ]
+  const out = printed({ ...RECORDS, decisions: read(more) })
+  expect(out).toContain('  Left out of the picks: 1 release, seeded passes not measured (nothing writes a line for one yet).')
+  expect(out).toContain('  By reason: small mechanical edit 2, notes or docs only 1, urgent patch 1.')
 })
 
 test('a seeded pass nothing has written prints as not measured, never as zero', () => {
@@ -220,7 +232,7 @@ test('each exempt pairing prints with the day Dan decided, its issue, the jobs i
   const decisions = [...DECISIONS, paired(Date.UTC(2026, 11, 8, 15), B), paired(NOW - 3 * DAY, B), paired(NOW - DAY, B), paired(NOW - DAY, C)]
   const out = printed({ ...RECORDS, decisions: read(decisions) }, { pairings: [{ kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', decided: '2026-12-10', issue: 4300 }] })
   expect(out).toContain(
-    '  upkeep, config and tooling, decided 2026-12-10 (issue #4300): 2 jobs let through. To have Dan asked whether to switch it back: mcp__bigger-is-better__pairing {"kindOfWork":"upkeep","whatItIsFor":"config and tooling","asking":"switch back"}',
+    '  upkeep, config and tooling, decided 2026-12-10 (issue #4300): 2 jobs let through. To have Dan asked whether to switch it back: load mcp__bigger-is-better__pairing with ToolSearch, then call it with {"kindOfWork":"upkeep","whatItIsFor":"config and tooling","asking":"switch back"}',
   )
   expect(out).toContain('  2 jobs went through under an exemption that is no longer in the file.')
   expect(out).not.toContain('  None is exempt.')
@@ -239,6 +251,54 @@ test('changes seen afterwards, questions owed, merges with no result, judgement 
   expect(out).toContain('  Merges of a bigger pick with no result: 1.')
   expect(out).toContain('  Judgement time: 9 timed calls, median 20 ms, 9 in 10 within 300 ms, longest 300 ms. A call is timed only where it wrote a would have held line or a change seen afterwards.')
   expect(out).toContain("  Errors of the mod's own: 2.")
+})
+
+const answeredAt = (at: number, owed: string, rest: Record<string, unknown>) => rec('owed-answered', at, 's2', { owed, owedKind: 'worded', label: 'a label', question: 'a question', subject: Y, wording: 1, typed: 0, ...rest })
+const typedLine = (at: number, owed: string, step?: string) => rec('owed-typed', at, 's2', { owed, owedKind: 'worded', subject: Y, ...(step !== undefined ? { step } : {}) })
+
+test('R12: the review counts the answers the session recommended and how many Dan chose as recommended, and at the judge step each of its two answers apart', () => {
+  const lines = [
+    answeredAt(NOW - 3 * DAY, 'r1', { step: 'judge', chose: 'met', recommended: 'met' }),
+    answeredAt(NOW - 3 * DAY, 'r2', { step: 'judge', chose: 'not-met', recommended: 'met' }),
+    answeredAt(NOW - 2 * DAY, 'r3', { step: 'judge', chose: 'met', recommended: 'met' }),
+    answeredAt(NOW - 2 * DAY, 'r4', { step: 'judge', chose: 'not-met', recommended: 'not-met' }),
+    answeredAt(NOW - 2 * DAY, 'r5', { step: 'decide', chose: 'ship', recommended: 'keep-going' }),
+    answeredAt(NOW - DAY, 'r6', { chose: 'keep-going', recommended: 'keep-going' }),
+    // An answer to a question asked with no recommendation is in neither count.
+    rec('owed-answered', NOW - DAY, 's2', { owed: 'q9', owedKind: 'urgent', chose: 'leave', label: 'Leave it at the patch', question: 'a question', subject: Y }),
+    // One answered before the period is left out of a review since a day.
+    answeredAt(NOW - 9 * DAY, 'r0', { step: 'judge', chose: 'met', recommended: 'met' }),
+  ]
+  const records: Records = { decisions: read(lines), events: MISSING, errors: MISSING }
+  const t = tally(records, NONE_EXEMPT, { now: NOW, since: NOW - 7 * DAY })
+  expect(t.recommended).toEqual({ answered: 6, followed: 4, judge: { met: 3, metFollowed: 2, notMet: 1, notMetFollowed: 1 } })
+  const out = reviewLines(t)
+  expect(out).toContain('  Answers the session recommended to Dan: 6 answered, 4 as recommended.')
+  expect(out).toContain('  Where the guard could not judge a result: the session recommended "it met it" 3 times and Dan chose it 2 times, and "partly or no" 1 time and Dan chose it 1 time.')
+  expect(tally(records, NONE_EXEMPT, { now: NOW }).recommended.judge.met).toBe(4)
+})
+
+test('R12: with no answer to a recommended question in the period the review says so, never a count of zero followed', () => {
+  const out = printed()
+  expect(out).toContain('  Answers the session recommended to Dan: none answered in this period.')
+  expect(out.some(l => l.includes('Where the guard could not judge'))).toBe(false)
+})
+
+test('R6, R7: the review counts the times Dan typed in place of choosing and the questions he typed at, from lines that hold none of his words', () => {
+  const lines = [typedLine(NOW - 2 * DAY, 'r1', 'judge'), typedLine(NOW - 2 * DAY + MIN, 'r1', 'judge'), typedLine(NOW - DAY, 'r5', 'decide'), typedLine(NOW - 9 * DAY, 'r0')]
+  const records: Records = { decisions: read(lines), events: MISSING, errors: MISSING }
+  const t = tally(records, NONE_EXEMPT, { now: NOW, since: NOW - 7 * DAY })
+  expect(t.typed).toEqual({ times: 3, questions: 2 })
+  expect(reviewLines(t)).toContain("  Dan typed in place of choosing: 3 times, at 2 questions. His words are kept in the guard's store on this Mac and in no record this review reads.")
+  expect(printed()).toContain('  Dan typed in place of choosing: 0 times.')
+})
+
+test('R14: a question built from parts that is owed and left a day prints as unanswered for over a day, and typing at it does not answer it', () => {
+  const owedLine = (at: number, owed: string) => rec('owed', at, 's2', { owed, owedKind: 'worded', about: 'the result for 13-export-rows in app the guard cannot judge', subject: Y, lasting: true, step: 'judge', offer: 'oX1' })
+  const lines = [owedLine(NOW - DAY - MIN, 'r1'), typedLine(NOW - DAY, 'r1', 'judge'), owedLine(NOW - HOUR, 'r2'), owedLine(NOW - 2 * DAY, 'r3'), answeredAt(NOW - DAY, 'r3', { step: 'judge', chose: 'met', recommended: 'met' })]
+  const records: Records = { decisions: read(lines), events: MISSING, errors: MISSING }
+  expect(reviewLines(tally(records, NONE_EXEMPT, { now: NOW }))).toContain('  Questions owed to Dan and unanswered: 2 (1 for over a day), and 0 not yet due.')
+  expect(weeklyLine(records, NOW)).toContain('1 question it owes you unanswered for over a day')
 })
 
 test('with no line carrying a time, judgement time prints as not measured', () => {

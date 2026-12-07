@@ -37,6 +37,7 @@ state/
 .last-received
 .hook-tests
 .hook-tests-rerun*
+.hook-tests-suites/
 .resolved/
 .send-suite-verdicts
 .send-suite-output/

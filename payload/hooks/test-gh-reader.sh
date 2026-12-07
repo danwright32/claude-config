@@ -230,7 +230,7 @@ check_eq "#1478 eval that changes directory for the commands after it" "-!eval ;
 check_eq "#1478 a string holding a quote that never closes" "-!bash -c ; $G|push|" "$(records "bash -c \"$G push 'x\"")"
 check_eq "#1478 a shell fed a here string" "-!bash" "$(records "bash <<< '$G push'")"
 check_eq "#1478 a shell fed by a pipe" "- ; -!sh" "$(records "echo '$G push' | sh")"
-check_eq "#1478 a shell fed a heredoc" "-!bash" "$(records "$(printf 'bash <<EOF\n%s push\nEOF' "$G")")"
+check_eq "#1478 a shell fed a heredoc keeps its reason and hands back the body's commands (#4497)" "-!bash ; $G|push|" "$(records "$(printf 'bash <<EOF\n%s push\nEOF' "$G")")"
 check_eq "#1478 wrapped more than five deep" "- ; - ; - ; - ; - ; -!eval" "$(records "eval eval eval eval eval eval $G push")"
 check_eq "#1478 five deep is still read" "- ; - ; - ; - ; - ; $G|push|" "$(records "eval eval eval eval eval $G push")"
 

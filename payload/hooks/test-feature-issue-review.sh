@@ -593,6 +593,45 @@ holds "$(bash "$DIR/lib/issue-spool.sh" archive "$SQ_PROJ" "$TRANSCRIPT" 2>/dev/
   && check "#1020 a folder with a plain apostrophe still gets a line that runs" ok \
   || check "#1020 a folder with a plain apostrophe still gets a line that runs" "line=$sq_line said=${sq_said:0:300}"
 
+# ---------------------------------------------------------------------------
+# The clear line files only the findings the review showed (#4323).
+# ---------------------------------------------------------------------------
+# A review that can carry only part of the spool used to hand the reader a clear line that filed the
+# rest too, unread. Driven through the hook and its own line, run as it stands, with 150 findings and
+# a budget that shows some of them; one more arrives between the review and the clear.
+CAP_PROJ="$(mktemp -d "$WORK/capped.XXXXXX")"
+CAP_PAD="$(printf 'q%.0s' $(seq 1 120))"
+bash "$DIR/lib/issue-spool.sh" note "$CAP_PROJ" "r4323 capped finding 0, $CAP_PAD" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
+python3 - "$(bash "$DIR/lib/issue-spool.sh" path "$CAP_PROJ" "$TRANSCRIPT" 2>/dev/null)" "r4323 capped finding %d, $CAP_PAD" <<'PY_CAP'
+import json, sys
+path, tmpl = sys.argv[1], sys.argv[2]
+lines = [ln for ln in open(path) if ln.strip()]
+template = json.loads(lines[-1])
+with open(path, "a") as fh:
+    for i in range(1, 150):
+        rec = dict(template)
+        rec["findings"] = [tmpl % i]
+        fh.write(json.dumps(rec) + "\n")
+PY_CAP
+cap_file="$(named_in "$(reason_of "$(CLAUDE_ISSUE_SPOOL_FINDING_BUDGET=20000 run_review "$CAP_PROJ")")")"
+if named_file_ok "#4323 a capped review writes a findings file" "$cap_file"; then
+  cap_shown="$(grep -c '^FINDING' "$cap_file" || true)"
+  [ "$cap_shown" -gt 0 ] && [ "$cap_shown" -lt 150 ] \
+    && check "#4323 the capped review shows some of the 150 and not all" ok \
+    || check "#4323 the capped review shows some of the 150 and not all" "shown=$cap_shown"
+  bash "$DIR/lib/issue-spool.sh" note "$CAP_PROJ" "r4323 arrived while the picker was open" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
+  cap_line="$(clear_line_of "$cap_file")"
+  cap_said="$(eval "$cap_line" 2>&1)"
+  cap_raw="$(bash "$DIR/lib/issue-spool.sh" raw "$CAP_PROJ" "$TRANSCRIPT" 2>/dev/null)"
+  cap_left="$(grep -c 'r4323 capped finding' <<< "$cap_raw" || true)"
+  [ "$cap_left" = "$(( 150 - cap_shown ))" ] \
+    && check "#4323 the review's clear line leaves pending the $(( 150 - cap_shown )) it did not show" ok \
+    || check "#4323 the review's clear line leaves pending the $(( 150 - cap_shown )) it did not show" "pending=$cap_left said=${cap_said:0:500}"
+  holds "$cap_raw" "arrived while the picker was open" \
+    && check "#4323 and a finding that arrived while the picker was open survives it" ok \
+    || check "#4323 and a finding that arrived while the picker was open survives it" "said=${cap_said:0:400}"
+fi
+
 # A record written before records carried their project key is attributed by its `cwd`, which the
 # writer stores as JSON, so the curly apostrophe is on disk as a six character JSON escape (backslash,
 # u, then its code point in hex), never as the character itself. Pulled out
@@ -637,6 +676,93 @@ has_line "$(bash "$DIR/lib/issue-spool.sh" read-keys "$WORK/Documents - Dan${CUR
   && check "#1020 and another folder does not read it" "it claimed $KW_KEY" \
   || check "#1020 and another folder does not read it" ok
 rm -f "$CLAUDE_ISSUE_SPOOL_DIR/$KW_KEY.jsonl"
+
+# ---------------------------------------------------------------------------
+# A record already stamped with a project costs no folder lookup (claude-config#4357).
+# ---------------------------------------------------------------------------
+# Working out which spool files a project reads resolved the folder of every record in every file
+# not stamped with this project, through git and shasum, records stamped with ANOTHER project
+# included, and on a large spool that alone ran the review past its time limit. The stamp is made
+# from the same folder by the same key function when the
+# record is written, so it already answers the question. A stand-in for git on PATH counts the
+# lookups; it calls no git and ends by itself.
+SK="$WORK/sk4357"
+SK_PROJ="$SK/project"
+SK_BIN="$SK/bin"
+SK_LOG="$SK/git-calls.log"
+SK_SPOOL="$SK/spool"
+mkdir -p "$SK_PROJ" "$SK_BIN" "$SK/other"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexit 128\n' "$SK_LOG" > "$SK_BIN/git"
+chmod +x "$SK_BIN/git"
+sk_reset() { rm -rf "$SK_SPOOL" "$SK_LOG"; mkdir -p "$SK_SPOOL"; : > "$SK_LOG"; }
+sk_keys() { PATH="$SK_BIN:$PATH" CLAUDE_ISSUE_SPOOL_DIR="$SK_SPOOL" bash "$DIR/lib/issue-spool.sh" read-keys "$SK_PROJ" 2>/dev/null; }
+# sk_record <spool key> <cwd> <project stamp or - for none>: one record appended, as the writers dump it.
+sk_record() {
+  python3 -c '
+import json, sys
+rec = {"ts": "2026-12-05T00:00:00Z", "status": "found", "agent": "tester", "cwd": sys.argv[2],
+       "findings": ["r4357 a finding"], "session": "s4357"}
+if sys.argv[3] != "-":
+    rec["project"] = sys.argv[3]
+print(json.dumps(rec))
+' "$1" "$2" "$3" >> "$SK_SPOOL/$1.jsonl"
+}
+SK_MINE="$(PATH="$SK_BIN:$PATH" bash "$DIR/lib/issue-spool.sh" key "$SK_PROJ" 2>/dev/null)"
+
+sk_reset
+for sk_i in $(seq 1 50); do
+  mkdir -p "$SK/stamped/d$sk_i"
+  sk_record "$(printf '5c%010x' "$sk_i")" "$SK/stamped/d$sk_i" "$(printf '0be%09x' "$sk_i")"
+done
+sk_found="$(sk_keys)"
+sk_lookups="$(grep -c "$SK/stamped/" "$SK_LOG" 2>/dev/null)"
+[ "${sk_lookups:-x}" = 0 ] \
+  && check "read-keys resolves no folder for records stamped with another project" ok \
+  || check "read-keys resolves no folder for records stamped with another project" "expected 0 git lookups of the 50 stamped records' folders, got ${sk_lookups:-none}"
+[ "$(printf '%s\n' "$sk_found" | grep -c '^5c00000000')" != 0 ] \
+  && check "#4357 and offers none of another project's stamped files" "keys=$(printf '%s' "$sk_found" | tr '\n' ' ')" \
+  || check "#4357 and offers none of another project's stamped files" ok
+
+# A record with no stamp (written before #294) is resolved and offered exactly as before.
+sk_reset
+sk_record 5d0000000001 "$SK_PROJ" -
+has_line "$(sk_keys)" 5d0000000001 \
+  && check "#4357 an unstamped record from this project is still offered" ok \
+  || check "#4357 an unstamped record from this project is still offered" "keys=$(sk_keys | tr '\n' ' ')"
+# The control: an unstamped record from another folder is resolved and not offered.
+sk_reset
+sk_record 5d0000000002 "$SK/other" -
+sk_found="$(sk_keys)"
+has_line "$sk_found" 5d0000000002 \
+  && check "#4357 an unstamped record from another folder is not offered" "keys=$(printf '%s' "$sk_found" | tr '\n' ' ')" \
+  || check "#4357 an unstamped record from another folder is not offered" ok
+holds "$(cat "$SK_LOG")" "$SK/other" \
+  && check "#4357 an unstamped record's folder is still looked up" ok \
+  || check "#4357 an unstamped record's folder is still looked up" "git calls: $(tr '\n' ' ' < "$SK_LOG")"
+
+# A record stamped with THIS project is offered, even once the folder it names has gone.
+sk_reset
+sk_record 5d0000000003 "$SK/gone-worktree" "$SK_MINE"
+[ ${#SK_MINE} -eq 12 ] && has_line "$(sk_keys)" 5d0000000003 \
+  && check "#4357 a record stamped with this project is still offered" ok \
+  || check "#4357 a record stamped with this project is still offered" "mine=$SK_MINE keys=$(sk_keys | tr '\n' ' ')"
+
+# A stamp that is not a key never hides a record: it is judged as unstamped.
+sk_reset
+sk_record 5d0000000004 "$SK_PROJ" "not-a-key"
+sk_record 5d0000000005 "$SK_PROJ" ""
+sk_found="$(sk_keys)"
+has_line "$sk_found" 5d0000000004 && has_line "$sk_found" 5d0000000005 \
+  && check "#4357 a record whose stamp is not a key is judged as unstamped" ok \
+  || check "#4357 a record whose stamp is not a key is judged as unstamped" "keys=$(printf '%s' "$sk_found" | tr '\n' ' ')"
+
+# A file mixing another project's stamped record with an unstamped one from here is still offered.
+sk_reset
+sk_record 5d0000000006 "$SK/stamped/d1" 0be000000001
+sk_record 5d0000000006 "$SK_PROJ" -
+has_line "$(sk_keys)" 5d0000000006 \
+  && check "#4357 an unstamped record from here behind a stamped one is still offered" ok \
+  || check "#4357 an unstamped record from here behind a stamped one is still offered" "keys=$(sk_keys | tr '\n' ' ')"
 
 # ---------------------------------------------------------------------------
 # The review's per session bookkeeping is removed once it is spent (claude-config#1019).

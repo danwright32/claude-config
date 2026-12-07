@@ -2757,6 +2757,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A maintenance command lacking privilege (ANALYZE) warns and carries on, so prove its effect by reading it back under the role that runs it.
 - **L797. A test runner told to reuse a server already listening on a fixed port tests whatever build that server is serving, so wherever checkouts run in parallel give each its own port and refuse a server that is not serving this checkout's build, or a run passes or fails for code it never built.** (project-enrollment-tracker#1844, 2026-10-21)
   SHORT: A test runner reusing a server on a fixed port tests whatever build it serves; with parallel checkouts give each its own port.
+- **L888. A function that looks back over past days must be handed data loaded for that whole span, because a loader shared with callers that only look forward drops the past, and a missing past exception then reads as an ordinary day.** (slate#5691, 2026-12-05)
+  NO CHECK: whether data covers the span a caller reads is a property of each call, so no general scan can see it; Slate#5691 adds its own test
+  SHORT: A lookback must get data loaded for its whole span: a loader shared with forward-only callers drops the past, so a missing exception reads as normal.
 
 ## Data safety
 
@@ -3320,6 +3323,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L886. An alert that decides whether a post is new by comparing its text must ignore every per occurrence id (a request id, trace id or hash), not only digits, or each occurrence reads as new and the repeat limit never holds.**
+  (slate#5648, 2026-12-04)
+  NO CHECK: each project's alert sender differs, so the Slate test is filed in #5648
+  SHORT: An alert deduped by its text must ignore per occurrence ids (request id, trace id, hash), not just digits, or every occurrence posts as new.
+
 - **L885. An alert cleared by one clean check posts afresh each time a fault comes and goes, so clear only after a quiet period longer than the firing window.**
   (bidspoke#4422, 2026-12-04)
   NO CHECK: the quiet period is a judgment about each alert, which no scan can read from code
@@ -5830,6 +5838,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L889. Error text from a database, CRM or partner API can repeat the value it refused, so any
+  alert, log or chat post that quotes it must treat it as personal data and post the error kind
+  and record id, never the raw text.**
+  (bidspoke#4502, 2026-12-05)
+  NO CHECK: each project posts errors through its own senders, so no one shared check can see every raw error that reaches a channel
+  SHORT: Upstream error text can repeat the refused value, so an alert quoting it posts the error kind and record id, never the raw text.
 - **L868. A key carried in a page address is read by every script on that page and by any app
   hosting the browser, so swap a link's key for a cookie and redirect to a clean address before
   the page renders. Otherwise whoever those scripts report to holds the key.**
@@ -10434,6 +10448,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Close a PR as contained in main only if its CURRENT head is inside a merged PR; one that says it carried the branch names an older head.
 - **L852. A call the caller stops waiting for is not canceled and may still land, so whenever it takes a lock, lease, claim or reservation, the give up path must release what the late answer shows was taken, or the thing taken must expire before the work it guards does. Otherwise the abandoned call holds the very thing every retry needs, and each retry is refused for as long as it lives.** (bidspoke#3630, 2026-11-12)
   SHORT: A call you stop waiting for may still land, so release the lock, lease or claim its late answer took, or have it expire before the work it guards.
+- **L887. A compare and swap must be conditioned on every value its decision read, not only the values it writes, or a concurrent change to an input it does not write slips through and the write lands on a judgment that no longer holds.** (slate#5686, 2026-12-05)
+  NO CHECK: which values a write decision depended on is semantic, so no scan can list them in general; Slate#5686 adds a test for its own case
+  SHORT: A compare and swap must check every value its decision read, not only those it writes, or a change to an unwritten input lands unseen.
 ## Test speed
 
 Distilled from the 2026-08-29 test speed audit of nine repos (Bidspoke, PET, Slate, NurseDex,

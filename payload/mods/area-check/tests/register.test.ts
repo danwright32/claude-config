@@ -92,28 +92,32 @@ const WRITES: Record<string, unknown> = {
   'for t in "a" "b"; do bash check.sh --like "$t"; done': { files: [], changes: [], unnamed: [], runs: [{ what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: '$t', path: '/w/app/a' }, { word: '$t', path: '/w/app/b' }] }] },
   'for t in $(cat list); do bash check.sh "$t"; done': { files: [], changes: [], unnamed: [], runs: [{ what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: '$t' }] }] },
   // #2823: a test runner handed folders, the same with an update flag or an output option, and a runner
-  // beside a redirect, tee, cp, sed -i or a python heredoc.
-  "npx vitest run src/ src/lib src/big.test.ts | grep -v \"^ok\" | tail -20": {"files":[],"changes":[],"unnamed":[]},
-  "npx jest src/ src/lib": {"files":[],"changes":[],"unnamed":[]},
-  "python3 -m pytest src/ src/lib -q": {"files":[],"changes":[],"unnamed":[]},
-  "python3 -m unittest src/big_test.py src/lib": {"files":[],"changes":[],"unnamed":[]},
-  "bun test src/ src/lib": {"files":[],"changes":[],"unnamed":[]},
-  "node --test src/ src/lib": {"files":[],"changes":[],"unnamed":[]},
-  "npx vitest run -u src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}]}]},
-  "npx vitest run --update src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}]}]},
-  "npx jest --updateSnapshot src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"jest","tool":true,"args":[{"word":"src/","path":"/w/app/src"}]}]},
-  "python3 -m pytest --snapshot-update src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"pytest","tool":true,"args":[{"word":"src/","path":"/w/app/src"}]}]},
-  "bun test --update-snapshots src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner bun test","script":"bun test","tool":true,"args":[{"word":"src/","path":"/w/app/src"}]}]},
-  "npx vitest run src/ --outputFile=src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
-  "npx vitest run src/ --outputFile.junit src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
-  "npx vitest run --outputFile.junit=src/big.ts src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
-  "node --test --test-reporter-destination=src/big.ts src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner node --test","script":"node --test","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
-  "npx vitest run src/ > src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[],"stdout":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]},
-  "python3 -m pytest src/ 2>&1 | tee src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[]},
-  "node --test src/ src/lib >> src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[],"stdout":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]},
-  "npx vitest run src/ && cp /tmp/big.ts src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts","sources":["/tmp/big.ts"],"mayBeFolder":true}],"changes":[],"unnamed":[]},
-  "npx vitest run src/ && sed -i '' 's/a/b/' src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts","edits":true}],"changes":[],"unnamed":[]},
-  "npx vitest run src/ && python3 - <<'EOF'\nopen('src/big.ts', 'w').write('x')\nEOF": {"files":[],"changes":[],"unnamed":[{"what":"a python3 script on standard input","words":["python3","-","<<EOF"],"inputs":[],"targets":["/w/app/src/big.ts"],"program":"open('src/big.ts', 'w').write('x')","folder":"/w/app"}]},
+  // beside a redirect, tee, cp, sed -i or a python heredoc. Since #4332 each run is handed every word
+  // (`args`), and carries what its flags alone say it changes (`tests`), which the area check judges.
+  "npx vitest run src/ src/lib src/big.test.ts | grep -v \"^ok\" | tail -20": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"},{"word":"src/big.test.ts","path":"/w/app/src/big.test.ts"}],"tests":[]}]},
+  "npx jest src/ src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"jest","tool":true,"args":[{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}]},
+  "python3 -m pytest src/ src/lib -q": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"pytest","tool":true,"args":[{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}]},
+  "python3 -m unittest src/big_test.py src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"unittest","tool":true,"args":[{"word":"src/big_test.py","path":"/w/app/src/big_test.py"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}]},
+  "bun test src/ src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner bun test","script":"bun test","tool":true,"args":[{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}]},
+  "node --test src/ src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner node --test","script":"node --test","tool":true,"args":[{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}]},
+  "npx vitest run -u src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}]}]},
+  "npx vitest run --update src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}]}]},
+  "npx jest --updateSnapshot src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"jest","tool":true,"args":[{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"src/","path":"/w/app/src"}]}]},
+  "python3 -m pytest --snapshot-update src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"pytest","tool":true,"args":[{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"src/","path":"/w/app/src"}]}]},
+  "bun test --update-snapshots src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner bun test","script":"bun test","tool":true,"args":[{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"src/","path":"/w/app/src"}]}]},
+  "npx vitest run src/ --outputFile=src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"},{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"tests":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "npx vitest run src/ --outputFile.junit src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"},{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"tests":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "npx vitest run --outputFile.junit=src/big.ts src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/big.ts","path":"/w/app/src/big.ts"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "node --test --test-reporter-destination=src/big.ts src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner node --test","script":"node --test","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"},{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "npx vitest run src/ > src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[]}],"stdout":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]},
+  "python3 -m pytest src/ 2>&1 | tee src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"pytest","tool":true,"args":[{"word":"src/","path":"/w/app/src"}],"tests":[]}]},
+  "node --test src/ src/lib >> src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[],"runs":[{"what":"the test runner node --test","script":"node --test","tool":true,"args":[{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}],"stdout":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]},
+  "npx vitest run src/ && cp /tmp/big.ts src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts","sources":["/tmp/big.ts"],"mayBeFolder":true}],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[]}]},
+  "npx vitest run src/ && sed -i '' 's/a/b/' src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts","edits":true}],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[]}]},
+  "npx vitest run src/ && python3 - <<'EOF'\nopen('src/big.ts', 'w').write('x')\nEOF": {"files":[],"changes":[],"unnamed":[{"what":"a python3 script on standard input","words":["python3","-","<<EOF"],"inputs":[],"targets":["/w/app/src/big.ts"],"program":"open('src/big.ts', 'w').write('x')","folder":"/w/app"}],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[]}]},
+  // #4332: a module or tool that is no test runner, handed a held file, is judged by every word.
+  "python3 -m mytool src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"mytool","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "npx tsx gen.ts src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"tsx","tool":true,"args":[{"word":"gen.ts","path":"/w/app/gen.ts"},{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
   // #3323: a program the reader does not know handed a held file, a folder or words that are no file; a form of a
   // listed one that runs a program; the listed ones reading the same file; an unpack into a folder, one naming a
   // member, and a listing. Measured from the reader on 2026-11-21.
@@ -1689,6 +1693,19 @@ test('a test runner that really writes a held file is still held: a flag that up
   expect(held).toEqual(writers.map(c => `${c}: held`))
 })
 
+// #4332: the test run exemption reads mod-kit's `tests`, which only a test runner's run carries, so a
+// module or tool that is no test runner is still judged by every word it is handed.
+test('a module or tool that is no test runner, handed a held file, is held (#4332)', KIT, async ($, on) => {
+  const w = world($, on)
+  const commands = ['python3 -m mytool src/big.ts', 'npx tsx gen.ts src/big.ts']
+  const held: string[] = []
+  for (const [i, command] of commands.entries()) {
+    const r = await bash($ as never, w, command, {}, `b${i + 1}`)
+    held.push(r.result === 'done' ? `${command}: ran` : `${command}: ${/which writes src\/big\.ts\./.test(refusal(r)) ? 'held' : refusal(r)}`)
+  }
+  expect(held).toEqual(commands.map(c => `${c}: held`))
+})
+
 // #3856: a script in the session's notes folder, handed a checkout to read and a scratch folder to
 // write into, is held for the checkout. Its text is read, and its one write is named by what it is
 // handed, which the reader of a python or node program does not follow to the argument that names
@@ -1700,7 +1717,7 @@ const MEASURE_TS = "import { readdirSync, writeFileSync } from 'node:fs'\nimport
 const PLANT_PY = "import os, sys\nopen(os.path.join(sys.argv[1], 'gen', 'f1.ts'), 'a').write('x')\n"
 const COUNT = `python3 -I -B ${NOTES}/count.py plant /scratch/s1/planted ${APP} /scratch/s1/work`
 const MEASURE_RUN = `node ${NOTES}/measure.ts ${APP} /scratch/s1/measured`
-const handBackFor = (id: string) => ` If your brief does not let you decide a hold on a command, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
+const handBackFor = (id: string) => ` This hold is not a refusal, and it is yours to decide unless your brief keeps holds on commands for the main session. If it does, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
 const notesWorld = ($: unknown, on: Parameters<typeof world>[1]) => {
   const w = genWorld($, on, 26)
   w.ctl.folders.push(APP)

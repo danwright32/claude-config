@@ -5,6 +5,7 @@
 // Pure. Kept here once and copied byte for byte into each mod that asks it
 // (hooks/mod-kit/biggerisbetter.ts, which tools/check-mod-shared-parts.sh holds to this one),
 // since a mod cannot import another mod's files.
+import { RECOMMEND_LINE } from './questionlayout.ts'
 import { rowsAt } from './shown.ts'
 
 /** `metadata.source` of the guard's picker, followed by `:<the offer's id>`. */
@@ -18,14 +19,26 @@ export const BIGGER_IS_BETTER_SOURCE = 'bigger-is-better'
 export const biggerOffer = (source: unknown): string | undefined =>
   typeof source === 'string' && source.startsWith(`${BIGGER_IS_BETTER_SOURCE}:`) ? source.slice(BIGGER_IS_BETTER_SOURCE.length + 1) : undefined
 
+/** `metadata.source` of a question the guard owes Dan, followed by `:<the question's id>`. The offer's own picker has the source above. */
+export const BIGGER_IS_BETTER_OWED_SOURCE = 'bigger-is-better-owed'
+
+/**
+ * The question a picker's `metadata.source` names as one the guard owes Dan, or undefined for any
+ * other picker, the guard's offer of two versions included. Whatever follows the colon is the id,
+ * an empty one included, as biggerOffer reads its own. The guard records his answer to such a
+ * question itself, so a mod that records pickers reads this to leave it alone.
+ */
+export const biggerOwed = (source: unknown): string | undefined =>
+  typeof source === 'string' && source.startsWith(`${BIGGER_IS_BETTER_OWED_SOURCE}:`) ? source.slice(BIGGER_IS_BETTER_OWED_SOURCE.length + 1) : undefined
+
 // How the lines of the guard's picker that the spare rows are for begin. Held here for the guard
 // to word its picker with, so the reader below and the picker cannot come to differ.
 /** The line for what the bigger version's ceiling rests on: this, the ceiling's label, a colon and the basis. */
 export const CEILING_LINE = '  Ceiling, '
 /** The same line in an offer of no bigger version: this and the basis. */
 export const AT_CEILING_LINE = 'Already at its ceiling: '
-/** The line for the recommendation: this, the version recommended, a full stop and the reason. */
-export const REASON_LINE = 'Recommended: '
+/** The line for the recommendation, as the shared layout that draws it begins one. */
+export const REASON_LINE = RECOMMEND_LINE
 
 /**
  * The rows past the limit every picker is held to that this picker's question may take, to hand to
