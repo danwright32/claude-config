@@ -10784,15 +10784,54 @@ parts holds for these.
     case after the colon like every other question (Dan, 2026-12-06:
     "Lower case, like the rest (Recommended)"), with the day it was offered as its first fact and
     each of Risk, Recurring cost and You get for both versions, as the two version picker draws
-    them. His answer is no pick, since picks live in
-    the offer's own store: the session is told to make the offer again, and he picks once more
-    there (#4556 lets the answer count as the pick). It is drawn with no blank line between its
+    them. The version he chooses is his pick of the offer (#4556, "A pick given on return"
+    below). It is drawn with no blank line between its
     parts (Dan, 2026-12-06: "Drop blank lines (Recommended)"), 11 rows where it was 16, so the
     dialog's chip stays in a 24 row window; `closed` on a question's parts says so, the
     constructor draws such a question closed up, and no other question sets it.
   - **Unknown** (Dan, 2026-12-06: "Say it couldn't tell (Recommended)"): the question is never
     worded as built. Its facts say it went ahead as he asked and "The guard could not tell
     whether it was built.", and either answer tells the session to find that out first.
+- **A pick given on return** (#4556; Dan chose it as a follow up to #4403 on 2026-12-06: "Ship
+  it, file a follow-up (Recommended)"). Until then an answer to the nothing built question was
+  no pick, so the session made the offer again and he picked twice. Now "Build the bigger
+  version" and "Build it as asked" there are written to the offer as his pick, and so is "Build
+  it as asked" where no bigger version was offered (the pick that the one version goes ahead).
+  "Look for a bigger version" stays no pick. The offer is then refused a second asking, and the
+  session is told to claim it and build that version.
+  - **One write.** `pickedAt` in `hooks/offer.ts` writes it with the write the offer's own
+    picker uses (`choiceKept`), in the session he answered in, and writes the `picked` line,
+    which holds the question's id (`owed`) and the label and words he read there in place of
+    the picker's.
+  - **Only from his answer.** The one caller is the hook that read his label out of the
+    dialog's own result, after it has stored his answer on the question. A recommendation,
+    words he typed, a call with other words or with answers filled in, a subagent's call, a
+    dialog that closed by itself or answered for other words, and the same words asked under
+    another source all end before that point. A hook cut after he answered writes no pick:
+    it reads the store and says a pick only where the offer holds one.
+  - **Only on the words he read.** The answer is a pick only where the question he answered
+    is, word for word and in what its record says each answer does, the one the guard words
+    now from the offer as the store holds it, still waiting (`pickAnswered`), and the write
+    refuses an offer that is gone, answered, changed since, or without that version. So a
+    question worded while its offer was gone or answered, and one worded from an offer that
+    has changed since, record his answer on the question and no pick: the session is told to
+    make the offer again, and an `owed-pick-none` line in `events.jsonl` says why (`gone`,
+    `unread`, `declined`, `other-words`, `already-picked`, `answered-otherwise`, or
+    `not-written` after a cut).
+  - **What its record says.** While the offer waits, each of the two answers says "recorded
+    as your pick on its offer" in the question's record text, which the night note and the
+    `owed-answered` line hold; with no offer waiting it says "offered to you again first, for
+    your pick", as before. The dialog draws neither, so no question or label Dan reads changed.
+  - **His answer first, then the pick.** The answer is stored on the question by a write only
+    one dialog can win, and the pick is written after it. A pick the store does not keep is
+    said as the guard's own failure, his answer stands, and the session is told to make the
+    offer again: the failure costs him one more pick and never builds on a pick he did not
+    give. Where the offer was already answered through its own picker, nothing on it is
+    changed: the same version is said as the pick it holds, and another is said to him with
+    both answers.
+  - **Not built:** showing the offer's other facts in the question (what each version takes
+    away or deletes, its size and its safety controls). The question draws Risk, Recurring
+    cost and You get, as #4403 settled it, so a pick given there is given on those three.
 - **The list at a session start measures before it names** (Dan, 2026-12-06: "Check at start
   (Recommended)"). Each release the list is about to name is measured and put into words
   first, so git runs once for each waiting release at each start where Dan is at the prompt.

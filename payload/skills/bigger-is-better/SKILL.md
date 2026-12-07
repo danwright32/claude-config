@@ -476,8 +476,11 @@ picker, and the job still goes ahead as it was asked for.
    stops that session's turn end with the question to ask, in its own words: stop at what was
    built, or build the bigger version too. It is asked once you have recommended an answer, and
    the hold says how. Building the bigger version is a new job with an offer of its own. Where
-   git shows nothing was built under the release, the question offers both versions again and his
-   answer is no pick: make the offer again and ask him, before the first change.
+   git shows nothing was built under the release, the question offers both versions again, and
+   the version he chooses there is his pick: the guard records it on the offer and tells you so.
+   Claim the offer with `mcp__bigger-is-better__claim` and build that version, and do not make
+   the offer again. Where the guard says it recorded no pick (the offer was gone, already
+   answered or changed), make the offer again and ask him, before the first change.
 
 ## The result
 
