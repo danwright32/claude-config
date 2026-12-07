@@ -739,6 +739,102 @@ printf 'sub/a.sh: 0\nother/b.sh: 1\n' > "$MINI/baseline.txt"
 OUT="$(python3 "$SCAN" --root "$MINI/sub" --baseline "$MINI/baseline.txt" 2>&1)"; RC=$?
 check "a folder scanned alone still fails on its own growth" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
 
+echo "scan subshell globals: a locale set with local and no -x never reaches the programs it runs (claude-config#3943)"
+
+# A local copy of LC_ALL is not exported, so with the caller's locale in LANG, as in a Mac's
+# Terminal, the Mac's paste still stops at a byte that is not UTF-8. The first case is the opening
+# of reason() in tools/check-mods.sh with its -x taken out.
+LOC="$FIX/locale"; mkdir -p "$LOC"
+printf '# empty\n' > "$FIX/locale-baseline.txt"
+lrun(){ OUT="$(python3 "$SCAN" --root "$LOC" --baseline "$FIX/locale-baseline.txt" 2>&1)"; RC=$?; }
+cat > "$LOC/a.sh" <<'EOF'
+reason(){   # $1 = output  $2 = exit code
+  local r n; local LC_ALL=C   # else the Mac's paste stops at a byte that is not UTF-8
+  r="$(printf '%s\n' "$1" | grep -E '^\(fail\) ' | sed -n '1,3p' | paste -sd';' -)"
+  printf '%s' "$r"
+}
+EOF
+lrun
+check "#3943 a function setting LC_ALL with local and then running paste is refused" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
+says "#3943 and the finding names the function and its line" "$OUT" "a.sh:1  reason"
+says "#3943 and the program the locale does not reach" "$OUT" "runs grep"
+says "#3943 and says what to write instead" "$OUT" "local -x"
+
+sed 's/local LC_ALL=C/local -x LC_ALL=C/' "$LOC/a.sh" > "$LOC/b.sh"; mv "$LOC/b.sh" "$LOC/a.sh"
+lrun
+check "#3943 the same function with local -x passes" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
+says "#3943 and the count is said when it is zero" "$OUT" "0 locale(s) set in a function with local and no -x"
+
+# The shape every payload_match in the hooks holds: bash's own =~ reads a locale set in its shell,
+# exported or not, so a function running no program is right as it is.
+cat > "$LOC/a.sh" <<'EOF'
+payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
+judged_call() {
+  local LC_ALL=C found=1
+  case "$1" in *announce*) found=0 ;; esac
+  printf '%s' "$found"
+  return "$found"
+}
+EOF
+lrun
+check "#3943 a function matching in the shell alone is left as it is" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
+
+cat > "$LOC/a.sh" <<'EOF'
+by_lang(){
+  local LANG=C
+  sort "$1"
+}
+by_ctype(){
+  declare LC_CTYPE=C
+  printf '%s\n' "$1" | tr 'a-z' 'A-Z'
+}
+EOF
+lrun
+check "#3943 LANG and LC_CTYPE, and declare, are judged as LC_ALL is" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
+says "#3943 the one setting LANG is named" "$OUT" "by_lang sets LANG"
+says "#3943 the one setting LC_CTYPE with declare is named" "$OUT" "by_ctype sets LC_CTYPE"
+
+# Nothing a program reads is left without the locale in these: each program gets it by a prefix or
+# env, the locale is exported after, a flag with x exports it, the program runs before it, or the
+# name of a program is only text. The last function is the shape of suite_reference_read in
+# tests/test-claude-sync.sh, which sets the locale for the time keyword's decimal point.
+cat > "$LOC/a.sh" <<'EOF'
+by_prefix(){
+  local LC_ALL=C
+  LC_ALL=C grep -c x "$1"
+  env LC_ALL=C sort "$1"
+}
+exported_after(){
+  local LC_ALL=C
+  export LC_ALL
+  paste -sd, "$1"
+}
+bundled_flag(){
+  local -rx LC_ALL=C
+  awk '{ print }' "$1"
+}
+program_first(){
+  sed -n 1p "$1"
+  local LC_ALL=C
+  [[ $1 =~ x ]]
+}
+only_text(){
+  local LC_ALL=C
+  printf '%s\n' "run grep on it"
+  cat <<'TEXT'
+grep x file
+TEXT
+}
+timed(){
+  local n=0 d LC_ALL=C
+  d="$(mktemp -d)"
+  { TIMEFORMAT='%3R'; time ( work_function "$d" > /dev/null 2>&1 ); } 2> "$d.t"
+  rm -rf "$d" "$d.t"
+}
+EOF
+lrun
+check "#3943 a program that gets the locale another way, or never runs after it, is not a finding" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
+
 echo "scan subshell globals: and the real tree it ships to guard"
 
 # The exact command #443 reported, against the real tree.
@@ -749,6 +845,7 @@ OUT="$(cd "$REPO" && python3 "$SCAN" --root . 2>&1)"; RC=$?
 check "the real tree agrees with its own baseline" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
 _considered="$(printf '%s\n' "$OUT" | sed -n 's/^scan-subshell-globals: \([0-9]*\) function.*/\1/p')"
 check "and it really considered the repo's functions, rather than none" "$([ "${_considered:-0}" -gt 20 ] && echo ok || echo "considered ${_considered:-0}")"
+says "#3943 and no function in it sets a locale with local and no -x before running a program" "$OUT" "scan-subshell-globals: 0 locale(s) set in a function with local and no -x"
 # The defect this scan found on the day it shipped must stay fixed: tip_payload_dir recorded its
 # answer in a global its only caller read through a command substitution, so the cleanup that reads
 # that variable could never fire and every comparison left a copy of the whole shared payload
