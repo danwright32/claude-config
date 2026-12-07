@@ -225,7 +225,7 @@ class Oracle:
             os.makedirs(d, exist_ok=True)
         for name in STUBS:
             path = os.path.join(self.bin, name)
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8", errors="replace") as f:
                 # Writes its words and runs nothing.
                 f.write('#!/bin/sh\nprintf \'%s %s\\n\' "' + name + '" "$*" >> "$FEED_SHAPES_LOG"\nexit 0\n')
             os.chmod(path, 0o755)
@@ -306,7 +306,7 @@ class Hooks:
         self.bin = os.path.join(work, "gate-bin")
         for d in (os.path.join(self.home, ".claude"), self.cwd, self.bin):
             os.makedirs(d, exist_ok=True)
-        with open(os.path.join(self.bin, "gh"), "w") as f:
+        with open(os.path.join(self.bin, "gh"), "w", encoding="utf-8", errors="replace") as f:
             f.write("#!/bin/sh\nexit 1\n")
         os.chmod(os.path.join(self.bin, "gh"), 0o755)
         self.count, self.counting = 0, threading.Lock()
@@ -325,7 +325,7 @@ class Hooks:
                "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "LANG": "en_US.UTF-8"}
         env.update(needs.get("env", {}))
         try:
-            p = subprocess.run(["bash", os.path.join(self.hooks, hook)], input=json.dumps(data).encode(),
+            p = subprocess.run(["bash", os.path.join(self.hooks, hook)], input=json.dumps(data).encode("utf-8", errors="replace"),
                                env=env, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
         except subprocess.TimeoutExpired:
             return "other", "no answer in 300 seconds"
@@ -431,7 +431,7 @@ def run_all(jobs, work):
 
 def note(answers, *fields):
     if answers:
-        with open(answers, "a", encoding="utf-8") as f:
+        with open(answers, "a", encoding="utf-8", errors="replace") as f:
             f.write("\t".join(fields) + "\n")
 
 
@@ -577,10 +577,11 @@ def argument(argv, name):
 
 
 def main(argv):
+    sys.stdout.reconfigure(errors="replace")
     slack = ""
     if argument(argv, "--slack"):
         try:
-            with open(argument(argv, "--slack"), encoding="utf-8") as f:
+            with open(argument(argv, "--slack"), encoding="utf-8", errors="replace") as f:
                 slack = f.read().strip("\n")
         except OSError as e:
             print("shell-feed-shapes.py: the Slack drafts gate's guarded command could not be read: %s" % e, file=sys.stderr)
