@@ -1,7 +1,7 @@
 // The checks a stored value passes as one of the guard's records is read back. Pure, and it imports
 // nothing but a type, so the reader of any record can import it without a cycle.
 
-import type { StoredPick } from './offer-format-3.ts'
+import type { StoredPick } from './offer-format-4.ts'
 
 /** Every pick a claim can be stored with. */
 export const PICKS: readonly StoredPick[] = ['asked', 'bigger', 'none-bigger-confirmed']

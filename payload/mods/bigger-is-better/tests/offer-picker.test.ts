@@ -9,7 +9,7 @@ import offerSample from './bigger-is-better-offer.fixture.ts'
 import { NONE, TWO, TWO_APART, TWO_APART_QUESTION, TWO_DELETES, TWO_DELETES_QUESTION, TWO_QUESTION, settledOffer, withPath } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
 import { FORMAT_3_CHOSE, FORMAT_3_DECLINED, FORMAT_3_PICKED } from './stored-format-3.ts'
-import { DIR, KIT, OLD_RELEASE, T0, ask, engine, handed, offer, offeredUnread, said, start, world, type W } from './world.ts'
+import { DIR, KIT, OLD_RELEASE, T0, ask, atRest, engine, handed, offer, offeredUnread, said, start, world, type W } from './world.ts'
 
 // The picker of two versions, one decision a test, on the settled design's own sample offer
 // (docs/design/bigger-is-better-offer.html). Its facts are labeled lines laid out by mod-kit's
@@ -238,7 +238,7 @@ test('D13: choosing Explain in a page records no pick, writes the page from the 
   const r = await ask($, call)
   expect(r.deny).toBeUndefined()
   expect(w.store['offer:o1']).toMatchObject({ v: STORED_FORMAT, state: 'pending' })
-  expect(STORED_FORMAT).toBe(3)
+  expect(STORED_FORMAT).toBe(4)
   expect((w.store['offer:o1'] as { picked?: unknown }).picked).toBeUndefined()
   expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'explained'])
   expect(w.decisions()[1]).toMatchObject({ kind: 'explained', offer: 'o1', page: PAGE })
@@ -387,9 +387,10 @@ test('the control for the offer changed while its dialog was open: the same answ
   expect(said(r)).toContain('Recorded on offer o1.')
 })
 
-// The offer as another session's dialog on it leaves it in the store once Dan answers there.
-const pickedElsewhere = (stored: unknown, picked: 'asked' | 'bigger'): unknown => ({ ...(stored as object), state: 'picked', picked: { picked, recommended: 'bigger', at: AT, session: 's2' } })
-const declinedElsewhere = (stored: unknown): unknown => ({ ...(stored as object), state: 'declined', declined: { at: AT, session: 's2' } })
+// The offer as another session's dialog on it leaves it in the store once Dan answers there: the
+// write of his answer takes the record of an open dialog off with it.
+const pickedElsewhere = (stored: unknown, picked: 'asked' | 'bigger'): unknown => ({ ...atRest(stored as object), state: 'picked', picked: { picked, recommended: 'bigger', at: AT, session: 's2' } })
+const declinedElsewhere = (stored: unknown): unknown => ({ ...atRest(stored as object), state: 'declined', declined: { at: AT, session: 's2' } })
 const BUILDS = { asked: 'build the version he asked for', bigger: 'build the bigger version' }
 const LABEL = { asked: 'As asked', bigger: 'Bigger (Recommended)' }
 
@@ -426,7 +427,7 @@ for (const [answer, held] of [
       expect(stood).toMatchObject([{ offer: 'o1', picked: held }])
     } else {
       expect(w.logs).toHaveLength(1)
-      expect(w.logs[0]).toContain(`record Dan's choice on offer o1 (the offer was answered while this dialog was open (Offer o1 was already answered: Dan chose ${LABEL[held]}.)), so his choice of ${answer} is not recorded`)
+      expect(w.logs[0]).toContain(`record Dan's choice on offer o1 (the offer was answered while this dialog was open (Offer o1 was already answered: Dan chose ${LABEL[held]}. The answer refused here is ${answer}.)), so his choice of ${answer} is not recorded`)
       expect(told).toContain(`Dan chose ${answer}, and it is not recorded as his pick.`)
       expect(told).not.toMatch(/Recorded on offer o1|already held this choice|build the (bigger version|version he asked for)/)
       expect(stood).toEqual([])
@@ -458,7 +459,7 @@ for (const [answer, same] of [['Look for a bigger version', true], ['Go ahead as
       expect(told).not.toMatch(/is not recorded|ask him again/)
     } else {
       expect(w.logs).toHaveLength(1)
-      expect(w.logs[0]).toContain('the offer was answered while this dialog was open (Offer o1 was already answered: Dan chose Look for a bigger version.)')
+      expect(w.logs[0]).toContain('the offer was answered while this dialog was open (Offer o1 was already answered: Dan chose Look for a bigger version. The answer refused here is Go ahead as asked.)')
       expect(told).toContain('Dan chose Go ahead as asked, and it is not recorded as his pick.')
       expect(told).not.toMatch(/already held this choice|build the version he asked for/)
     }
@@ -467,7 +468,7 @@ for (const [answer, same] of [['Look for a bigger version', true], ['Go ahead as
 // ---- His choice is written only over the offer as this hook read it (#4581) ----
 
 type Hooks = Parameters<typeof world>[1]
-const confirmedElsewhere = (stored: unknown): unknown => ({ ...(stored as object), state: 'picked', picked: { picked: 'none-bigger-confirmed', recommended: 'none-bigger', at: AT, session: 's2' } })
+const confirmedElsewhere = (stored: unknown): unknown => ({ ...atRest(stored as object), state: 'picked', picked: { picked: 'none-bigger-confirmed', recommended: 'none-bigger', at: AT, session: 's2' } })
 
 // A world where another writer gets to offer o1 between this hook's read of it and its write of
 // Dan's choice, before each of the first `times` such writes. `lands` is handed what the store
@@ -519,7 +520,7 @@ for (const [answer, other] of [
       expect(stood).toMatchObject([{ offer: 'o1', picked: other }])
     } else {
       expect(w.logs).toHaveLength(1)
-      expect(w.logs[0]).toContain(`record Dan's choice on offer o1 (the offer was answered while this dialog was open (Offer o1 was already answered: Dan chose ${LABEL[other]}.)), so his choice of ${answer} is not recorded`)
+      expect(w.logs[0]).toContain(`record Dan's choice on offer o1 (the offer was answered while this dialog was open (Offer o1 was already answered: Dan chose ${LABEL[other]}. The answer refused here is ${answer}.)), so his choice of ${answer} is not recorded`)
       expect(told).toContain(`Dan chose ${answer}, and it is not recorded as his pick.`)
       expect(told).not.toMatch(/Recorded on offer o1|already held this choice|build the (bigger version|version he asked for)/)
       expect(stood).toEqual([])
@@ -553,7 +554,7 @@ for (const [answer, lands, held] of [
       expect(told).not.toMatch(/is not recorded|ask him again/)
     } else {
       expect(w.logs).toHaveLength(1)
-      expect(w.logs[0]).toContain(`the offer was answered while this dialog was open (Offer o1 was already answered: Dan chose ${held}.)), so his choice of ${answer} is not recorded`)
+      expect(w.logs[0]).toContain(`the offer was answered while this dialog was open (Offer o1 was already answered: Dan chose ${held}. The answer refused here is ${answer}.)), so his choice of ${answer} is not recorded`)
       expect(told).toContain(`Dan chose ${answer}, and it is not recorded as his pick.`)
       expect(told).not.toMatch(/Recorded on offer o1|already held this choice|build the version he asked for|is closed with no pick/)
     }
@@ -572,7 +573,9 @@ test("#4581 R1 R2: his choice on an offer written in other words between this ho
   expect(seen.landed).toBe(1)
   const now = w.store['offer:o1'] as { state: string; offer: { bigger: { risk: string } } }
   expect({ state: now.state, risk: now.offer.bigger.risk }).toEqual({ state: 'pending', risk: 'every figure on the page is a day old' })
-  expect(w.store['offer:o1']).toEqual(seen.after)
+  // An offer sent again in other words keeps the record of the dialog open on it, and this dialog takes its own off as it ends.
+  expect((seen.after as { asking?: unknown }).asking).toMatchObject({ session: 's1' })
+  expect(w.store['offer:o1']).toEqual(atRest(seen.after))
   expect(w.decisions().map(l => l.kind)).toEqual(['offered'])
   expect(w.logs).toHaveLength(1)
   expect(w.logs[0]).toContain("record Dan's choice on offer o1 (the stored offer changed while this dialog was open), so his choice of Bigger (Recommended) is not recorded")
@@ -602,7 +605,8 @@ test('#4581: a write that leaves the offer waiting as it was asked, landing betw
   w.ctl.answer = 'Bigger (Recommended)'
   const r = await ask($, call)
   expect(seen.landed).toBe(1)
-  expect(w.versions['offer:o1']).toBe(3)
+  // The offer, the record that its dialog is open, the write that landed between, and his choice.
+  expect(w.versions['offer:o1']).toBe(4)
   expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'bigger', session: 's1' } })
   expect(w.decisions().map(l => l.kind)).toEqual(['offered', 'picked'])
   expect(w.logs).toEqual([])

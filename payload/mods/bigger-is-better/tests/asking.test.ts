@@ -206,6 +206,75 @@ test('an offer sent again under its id while a dialog on it is open keeps the re
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending', asking })
 })
 
+// A world where another writer gets to offer o1 between this hook's read of it and its write of
+// the record that its dialog is open, once. `lands` is handed that world and writes what the other
+// writer leaves there.
+const openingRaced = ($: unknown, on: Hooks, lands: (w: W) => void) => {
+  const seen = { landed: 0 }
+  const held: { w?: W } = {}
+  const w = world($, on, {}, {
+    storeSet: e => {
+      const opens = (e.value as Kept | undefined)?.asking !== undefined
+      if (e.key !== 'offer:o1' || !opens || held.w === undefined || seen.landed > 0) return undefined
+      seen.landed += 1
+      lands(held.w)
+      return undefined
+    },
+  })
+  held.w = w
+  return { w, seen }
+}
+
+test("rule 1: of two sessions opening a dialog on one offer at the same moment only one records it: the write that lost reads the other's record and its dialog is refused", KIT, async ($, on) => {
+  const { w, seen } = openingRaced($, on, other => void openElsewhere(other, 'offer:o1', T0))
+  await start($, w)
+  const call = handed(await offer($, TWO))
+  w.ctl.answer = 'As asked'
+  const r = await ask($, call)
+  expect(seen.landed).toBe(1)
+  expect(r.deny).toContain('Dan is already being asked to choose on offer o1 in another session: the one working in /w/other (session s2), where the dialog opened less than a minute ago.')
+  expect(w.asked).toEqual([])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending', asking: { session: 's2', pid: OTHER.pid } })
+  expect(refusals(w, 'picker-refused')).toMatchObject([{ offer: 'o1', session: 's1', asking: { session: 's2' } }])
+  expect(w.logs).toEqual([])
+})
+
+test('an offer answered between the check of its picker and the opening of its dialog is not asked: the session is told to send the call again, which then names his answer', KIT, async ($, on) => {
+  const { w, seen } = openingRaced($, on, other => other.land('offer:o1', pickedElsewhere(other.store['offer:o1'], 'asked')))
+  await start($, w)
+  const call = handed(await offer($, TWO))
+  const r = await ask($, call)
+  expect(seen.landed).toBe(1)
+  expect(r.deny).toBe(
+    'Offer o1 no longer waits as it did when this picker was checked: it was answered, changed or removed since. Nothing was asked and nothing is recorded. ' +
+      'Send the same call again: an offer still waiting is asked then, and one already answered is refused naming his answer.',
+  )
+  expect(w.asked).toEqual([])
+  expect(w.events().filter(l => l.kind === 'picker-refused')).toMatchObject([{ offer: 'o1', why: 'changed' }])
+  expect((await ask($, call)).deny).toContain('Offer o1 was already answered: Dan chose As asked.')
+})
+
+test("a record of an open dialog the store would not let this session take off is said as the guard's own failure, refuses another session while this one's process runs, and never refuses this session", KIT, async ($, on) => {
+  const { w, call } = await offered($, on)
+  w.ctl.whileOpen = () => void (w.ctl.setFails = true)
+  w.ctl.answer = 'afk'
+  await ask($, call)
+  expect(w.logs).toEqual([
+    `${FAILED}clear the record that the dialog on offer o1 is open (the store could not be written), so where this session's record of it is still there, other sessions are refused a dialog on it until this session asks again, its process ends or 2 hours pass; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`,
+  ])
+  w.ctl.whileOpen = undefined
+  w.ctl.setFails = false
+  expect((w.store['offer:o1'] as Kept).asking).toMatchObject({ session: 's1' })
+  const second = await elsewhere(w, undefined, () => ask($, call))
+  expect(second.deny).toContain('Dan is already being asked to choose on offer o1 in another session: the one working in /w/app (session s1)')
+  expect(w.asked).toHaveLength(1)
+  w.ctl.answer = 'As asked'
+  expect((await ask($, call)).deny).toBeUndefined()
+  expect(w.asked).toHaveLength(2)
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'asked', session: 's1' } })
+  expect((w.store['offer:o1'] as Kept).asking).toBeUndefined()
+})
+
 // The picker's catch, asked as Claude Code asks it at a cut (tests/offer.test.ts says why).
 type Catch = ($: unknown, e: unknown, next: unknown) => unknown
 const catchOf = (feature: (on: never, tool: never) => void): Catch => {
@@ -358,6 +427,64 @@ test('rule 2: a question whose dialog was opened by a process that has ended, or
     { owed: 't1', why: 'too-old' },
     { owed: 't1', why: 'process-ended' },
   ])
+})
+
+// ---- Rule 6: the turn end is not held for a question Dan is being asked in another session ----
+
+const HELD = 'The bigger is better guard owes Dan 1 question before this turn ends.'
+const notHeld = (w: TW) => w.events().filter(l => l.kind === 'owed-not-held')
+
+test("rule 6: a turn end is not held for a due question while another session's dialog on it counts as open, and is held for it once that session's process has ended or the dialog is 2 hours old", KIT, async ($, on) => {
+  const { w } = await due($, on)
+  // The control: with nobody asking, this session's turn end is held for the question.
+  expect((await end($, w)).block).toContain(HELD)
+  expect(notHeld(w)).toEqual([])
+  openElsewhere(w, 'owed:t1', T0 - 30 * MINUTE)
+  expect((await end($, w)).block).toBeUndefined()
+  expect(notHeld(w)).toMatchObject([{ owed: ['t1'], why: 'asked-elsewhere', session: 's1' }])
+  // A minute short of 2 hours it still counts, and at 2 hours it does not, though the process runs.
+  openElsewhere(w, 'owed:t1', T0 - 2 * HOUR + MINUTE)
+  expect((await end($, w)).block).toBeUndefined()
+  openElsewhere(w, 'owed:t1', T0 - 2 * HOUR)
+  expect((await end($, w)).block).toContain(HELD)
+  // The session that asked has ended, or its process number runs again as a later process.
+  delete w.ctl.running[OTHER.pid]
+  openElsewhere(w, 'owed:t1', T0 - MINUTE, false)
+  expect((await end($, w)).block).toContain(HELD)
+  openElsewhere(w, 'owed:t1', T0 - MINUTE, 'Mon Dec 7 14:45:10 2026')
+  expect((await end($, w)).block).toContain(HELD)
+  expect(notHeld(w)).toHaveLength(2)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+})
+
+test("rule 6: a turn end is held for a question whose record of an open dialog is this session's own, and for one where ps cannot say whether the other session still runs, which is said", KIT, async ($, on) => {
+  const { w } = await due($, on)
+  const q = question(w)
+  w.land('owed:t1', { ...q, v: 7, under: q.v, asking: { session: 's0', pid: OWN_PROCESS.pid, started: OWN_PROCESS.started, cwd: '/w/app', at: iso(T0 - MINUTE) } })
+  expect((await end($, w)).block).toContain(HELD)
+  openElsewhere(w, 'owed:t1', T0 - MINUTE)
+  w.ctl.psFails = 'ps: operation not permitted'
+  expect((await end($, w)).block).toContain(HELD)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
+  expect(w.logs.find(l => l.startsWith(FAILED))).toContain(`${FAILED}read whether the question on t1 is being asked in another session (ps could not say whether process ${OWN_PROCESS.pid} is running (exit 2: ps: operation not permitted)), so this turn end is held for it like one nobody is asking`)
+  expect(notHeld(w)).toEqual([])
+})
+
+test('rule 6: a turn end held for one question and not for another Dan is being asked elsewhere names only the first, and a later turn end of that chain is held for the second once its dialog there stops counting', KIT, async ($, on) => {
+  const { w } = await due($, on)
+  // A second question of the same kind, due beside the first.
+  const second = { ...atRest(question(w)), id: 't2' }
+  w.land('owed:t2', second)
+  openElsewhere(w, 'owed:t2', T0 - MINUTE)
+  const first = (await end($, w)).block
+  expect(first).toContain(HELD)
+  expect(first).toContain(`"${OWED_SOURCE}:t1"`)
+  expect(first).not.toContain(`"${OWED_SOURCE}:t2"`)
+  delete w.ctl.running[OTHER.pid]
+  const chained = (await ($ as unknown as { classic: { Stop: (e: never) => Promise<unknown> } }).classic.Stop({ hook_event_name: 'Stop', stop_hook_active: true } as never)) as { block?: string }
+  expect(chained.block).toContain(HELD)
+  expect(chained.block).toContain(`"${OWED_SOURCE}:t2"`)
+  expect(chained.block).not.toContain(`"${OWED_SOURCE}:t1"`)
 })
 
 for (const [how, answer, denied] of [
