@@ -20,6 +20,10 @@
 #             not be read)
 #   detail  for untold, the words concerned (the endpoint, the file), for the sentence a gate says
 #
+# The line is printed once, at the end, and a run that finished exits 0. A run that ends without
+# the line, or with any other exit status, is read by mt__read_selector as a reader that stopped,
+# which every gate refuses: never as a command that runs no merge.
+#
 # One reader for both routes, because gh takes the repository and the number from the one command
 # and a gate that reads either without the other asks one repository about another repository's
 # pull request (claude-config#470). The gh api routes were added for claude-config#1181: before,
@@ -395,6 +399,8 @@ NAMES_PR_MERGE = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|enq
 # The most of a document that is read, 1 MiB. A GraphQL document or request body is far smaller,
 # and a file over this is refused as unread, since a part of one says nothing about the rest.
 DOC_MAX_BYTES = 1048576
+# How a JSON string spells a character by its number: a backslash, u and four hex digits.
+JSON_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
 
 def names_device(path):
@@ -415,7 +421,8 @@ def file_document(name, body):
     that could not be read. Only a regular file of at most DOC_MAX_BYTES is read, links followed:
     a device, an open descriptor, a pipe, a folder and a larger file are each one that could not
     be. `body` is true for --input, whose file is the whole request: JSON whose query is the
-    document, read as JSON spells it and as the file's own text."""
+    document, read as the file's own text first, then as JSON spells it. A body whose JSON
+    cannot be parsed is one that could not be read."""
     path = name
     if body and name.startswith("~/"):
         # A word a typed command starts with a tilde is one the shell fills in before gh sees it.
@@ -441,18 +448,28 @@ def file_document(name, body):
         return {"route": "untold", "why": "nofile",
                 "detail": "%s: it holds more than %d bytes, and no more than that is read here" % (path, DOC_MAX_BYTES)}
     text = data.decode("utf-8", "replace")
+    # The text is read before anything parses it, so a body no parser gets through is still read.
+    # A request body is read again with JSON's escapes written out, wherever they stand in it:
+    # which of two keys of one name a parser keeps is the parser's choice, and this reads both.
     texts = [text]
     if body:
-        try:
-            sent = json.loads(text)
-        except ValueError:
-            sent = None
-        if isinstance(sent, dict) and isinstance(sent.get("query"), str):
-            texts.append(sent["query"])
+        texts.append(JSON_ESCAPE.sub(lambda e: chr(int(e.group(1), 16)), text))
     for t in texts:
         m = NAMES_PR_MERGE.search(t)
         if m:
             return {"route": "untold", "why": "filedoc", "detail": "%s: %s" % (path, m.group(1))}
+    if body:
+        # A body that is not JSON this reader can parse (another encoding, nested past what the
+        # parser follows) is one it did not read, whatever kind of error the parser stops with.
+        try:
+            sent = json.loads(text)
+        except Exception as e:  # noqa: BLE001
+            return {"route": "untold", "why": "nofile",
+                    "detail": "%s: it is a request body whose JSON could not be read (%s)" % (path, type(e).__name__)}
+        if isinstance(sent, dict) and isinstance(sent.get("query"), str):
+            m = NAMES_PR_MERGE.search(sent["query"])
+            if m:
+                return {"route": "untold", "why": "filedoc", "detail": "%s: %s" % (path, m.group(1))}
     return None
 
 

@@ -2996,11 +2996,14 @@ to, so none of those calls says merge. Three readings close that:
   (`/dev/stdin`, `/dev/fd/0`): it is a device or an open descriptor, and what the reader would find
   there is its own, never what gh reads. So is anything else that is not a regular file once its
   links are followed, such as a pipe, which is refused without being opened, and a file of more
-  than 1,048,576 bytes, which is never judged on the part that fits. A file that only reads
-  (`mergeable`, `mergeStateStatus`) passes. `-f` sends its text as it is and reads no file, so it is not read as one. A relative
-  name is read in the session's folder, or the one a `cd` in the command moved to. A command that
-  names a merge anywhere and sends a document from a file is refused without the file being read,
-  as it was before.
+  than 1,048,576 bytes, which is never judged on the part that fits. A request body (`--input`)
+  is read as text before it is read as JSON, and again with JSON's escapes written out, so a
+  name spelled with one is found wherever it stands. A body whose JSON cannot be parsed (it is
+  not JSON, it is in another encoding, it is nested past what the parser follows) is refused as
+  unread. A file that only reads (`mergeable`, `mergeStateStatus`) passes. `-f` sends its text as
+  it is and reads no file, so it is not read as one. A relative name is read in the session's
+  folder, or the one a `cd` in the command moved to. A command that names a merge anywhere and
+  sends a document from a file is refused without the file being read, as it was before.
 - Standard input, in the guard only: a typed command's standard input is not there to read. For a
   `gh api` call that names graphql, the guard keeps standard input in a file only this user reads,
   hands the gates the call with that file in its place, removes the file, and gh then reads the
@@ -3012,6 +3015,12 @@ to, so none of those calls says merge. Three readings close that:
   alias that merges. A plain alias that sends GraphQL what is on standard input is refused, in
   each spelling the guard reads as standard input in a call's own words. An alias written behind
   a flag is not read here: the work names judge refuses one whatever it runs.
+
+A reader that stops is not a command that merges nothing. `lib/merge-selector.py` prints one line
+and exits 0 when it has read a command, whether or not the command merges. When it ends any other
+way (an error, no line, a line cut short), `mt__read_selector` in `lib/merge-target.sh` answers
+that the command could not be read, and every gate refuses it, saying the reader stopped and how
+its run ended. A reader that is not installed is refused by name, as before.
 
 What stays unread from a session's side is what was unread before: gh run by its full path, a
 program that takes the guard's folder off its PATH, and the merge API called with curl or another

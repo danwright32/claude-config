@@ -1905,6 +1905,74 @@ doc_passes "echo graphql --input land.graphql" "the words written out, with no g
 doc_passes "gh api graphql --input -" "a request body from standard input"
 doc_passes "gh api graphql -F query=@-" "a document from standard input"
 
+# A request body is read as text before it is read as JSON, and one whose JSON cannot be read
+# is unread, never a body that merges nothing. Nested past what the parser follows, it stopped
+# the reader, whose silence was read as no merge.
+python3 -c 'import json, sys
+folder = sys.argv[1]
+land = "mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"
+look = "query { viewer { login } }"
+deep = "[" * 400000 + "]" * 400000
+for name, query in (("deep.json", land), ("deep-look.json", look)):
+    open(folder + "/" + name, "w").write("{\"query\": " + json.dumps(query) + ", \"variables\": " + deep + "}")
+open(folder + "/wide.json", "wb").write(json.dumps({"query": land}).encode("utf-16"))
+open(folder + "/nested-look.json", "w").write(json.dumps({"query": look, "variables": {"a": {"b": [[[1]]]}}}))' "$DOCS"
+printf 'not json, and it names no merge\n' > "$DOCS/notjson.json"
+# The capital P of the mutation's name is written as JSON's escape for it, a backslash and u0050.
+printf '%s%s%s\n' '{"query": "mutation { merge' '\' 'u0050ullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }", "query": "query { viewer { login } }"}' > "$DOCS/twice.json"
+deep_size="$(wc -c < "$DOCS/deep.json" | tr -d ' ')"
+if [ "$deep_size" -ge 800000 ] && [ "$deep_size" -le "${doc_cap:-0}" ] && [ -s "$DOCS/wide.json" ] && grep -q -F 'u0050ullRequest' "$DOCS/twice.json" && ! grep -q 'mergePullRequest' "$DOCS/twice.json"; then pass
+else fail "#4360 control: the request bodies the rows below ask about were not written as meant, or the nested one ($deep_size bytes) is over the cap (${doc_cap:-unread}) and is refused for its size"; fi
+doc_merges "gh api graphql --input deep.json" "merges a pull request" "a body nested too deep to parse, which names the merge"
+# How deep a parser follows depends on the Python and its stack, so the row of a body it cannot
+# follow is asked only where this one does not follow this body.
+if python3 -c 'import json, sys
+try:
+    json.loads(open(sys.argv[1]).read())
+except RecursionError:
+    sys.exit(0)
+sys.exit(1)' "$DOCS/deep-look.json" 2>/dev/null; then
+  doc_merges "gh api graphql --input deep-look.json" "could not be read" "a body nested too deep to parse, which names no merge"
+else
+  echo "SUITE-PART-UNMEASURED the row of a request body nested too deep to parse that names no merge, because this python3 parsed a body nested 400000 deep"
+fi
+doc_merges "gh api graphql --input notjson.json" "could not be read" "a body that is not JSON and names no merge"
+doc_merges "gh api graphql --input wide.json" "could not be read" "a body written in an encoding the reader does not read"
+doc_merges "gh api graphql --input twice.json" "merges a pull request" "a body that spells the merge with a JSON escape, in a key it writes twice"
+doc_passes "gh api graphql --input nested-look.json" "a body that only reads, with variables nested a few levels"
+
+# The reader's answer is one line of seven fields, and a run that ends any other way did not
+# read the command: it exited with an error, or printed no line, or a line cut short. Every gate
+# must refuse that, saying the reader stopped, where its silence was once read as no merge.
+real_selector="$MT_SELECTOR"
+printf 'import sys\nsys.stderr.write("a reader that broke\\n")\nsys.exit(3)\n' > "$DOCS/stops.py"
+printf 'pass\n' > "$DOCS/silent.py"
+printf 'import sys\nsys.stdout.write("\\t\\tpr")\n' > "$DOCS/short.py"
+printf 'import sys\nsys.stdout.write("\\t\\t\\t\\t\\t\\t")\nsys.exit(1)\n' > "$DOCS/late.py"
+printf 'import sys\nsys.stdout.write("\\t\\t\\t\\t\\t\\t")\n' > "$DOCS/nothing-named.py"
+stopped_row() {  # $1 = the stand in reader, $2 = command, $3 = a word the refusal must hold, $4 = what
+  MT_SELECTOR="$DOCS/$1"
+  if mt_api_merge_untold "$2" </dev/null; then
+    case "$MT_API_WHY" in *"stopped"*"$3"*) pass ;; *) fail "#4360 $4: the refusal does not say the reader stopped, with [$3]: $MT_API_WHY" ;; esac
+  else fail "#4360 $4: no gate would refuse it: $2"; fi
+  MT_SELECTOR="$real_selector"
+}
+api_put="gh api -X PUT repos/acme/widget/pulls/7/merge"
+stopped_row stops.py "$MERGE 7" "exit status 3" "a reader that exits with an error, on gh's own merge command"
+stopped_row stops.py "$api_put" "exit status 3" "the same on a merge through the REST endpoint"
+stopped_row stops.py "gh api graphql -F query=@look.graphql" "exit status 3" "the same on a document from a file"
+stopped_row stops.py "gh api repos/acme/widget/pulls/7 --jq .mergeable" "exit status 3" "the same on a read that names the word merge"
+stopped_row silent.py "$api_put" "printed no answer" "a reader that ends well and prints nothing"
+stopped_row short.py "$api_put" "printed no answer" "a reader that prints a line cut short"
+stopped_row late.py "$api_put" "exit status 1" "a reader that prints an answer naming no merge and then exits with an error"
+MT_SELECTOR="$DOCS/stops.py"
+if mt_runs_merge "$api_put" "$DOCS" </dev/null && mt_is_pr_merge "$api_put" "$DOCS" </dev/null; then pass
+else fail "#4360 a merge through the REST endpoint, with a reader that stopped, is not read as a merge by both questions"; fi
+MT_SELECTOR="$DOCS/nothing-named.py"
+if mt_api_merge_untold "gh api repos/acme/widget/pulls/7 --jq .mergeable" </dev/null; then fail "#4360 control: a reader that ends well and answers that nothing is named was refused: $MT_API_WHY"; else pass; fi
+MT_SELECTOR="$real_selector"
+if mt_api_merge_untold "gh api repos/acme/widget/pulls/7 --jq .mergeable" </dev/null; then fail "#4360 control: with the real reader back, a read that names the word merge is refused: $MT_API_WHY"; else pass; fi
+
 # A command that names a merge and sends a document from a file was refused before any file was
 # read, and still is, whatever the file holds: reading it must let through nothing refused before.
 c="gh api graphql -F query=@status-of-merge.graphql"

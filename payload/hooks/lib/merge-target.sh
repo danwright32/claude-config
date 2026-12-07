@@ -3955,14 +3955,28 @@ mt__doc_dir() {  # $1 = command
 # The selector's one line, read into MT_SEL_REPO, MT_SEL_PR, MT_SEL_ROUTE, MT_SEL_NODE, MT_SEL_PIN,
 # MT_SEL_WHY and MT_SEL_DETAIL (lib/merge-selector.py's header says what each holds). Split by
 # parameter expansion, never `IFS=$'\t' read`, which collapses the empty fields a tab separates.
+#
+# A selector that finished printed its one line, six tabs in it even when the command runs no
+# merge, and exited 0. One that ended any other way did not read the command, and its silence is
+# not the answer that nothing merges: the route is then untold with the why `stopped`, which this
+# function sets and the selector never prints, and MT_SEL_DETAIL says how the run ended. A reader
+# that is not installed is left as it was, since the gates refuse that by name (mt_reader_missing).
 mt__read_selector() {  # $1 = command
-  local sel k files=""
+  local sel k files="" rc tab=$'\t' tabs
   local -a f=()
   # A document file is read only for a command that names no merge: one that does was refused
   # before any file was read, and reading its file must let through nothing refused without it.
   MT__DOC_DIR=""
   if ! mt__might_merge "$1" && mt__gh_may_send_document "$1"; then files=1; mt__doc_dir "$1"; fi
-  sel="$(mt__merge_selector "$(mt__selector_input "$1")" "$files" "$MT__DOC_DIR")"
+  rc=0
+  sel="$(mt__merge_selector "$(mt__selector_input "$1")" "$files" "$MT__DOC_DIR")" || rc=$?
+  tabs="${sel//[!$tab]/}"
+  if { [ "$rc" -ne 0 ] || [ "${#tabs}" -ne 6 ]; } && ! mt_reader_missing; then
+    MT_SEL_REPO=""; MT_SEL_PR=""; MT_SEL_ROUTE=untold; MT_SEL_NODE=""; MT_SEL_PIN=""; MT_SEL_WHY=stopped
+    if [ "$rc" -ne 0 ]; then MT_SEL_DETAIL="exit status $rc"
+    else MT_SEL_DETAIL="it ended with exit status 0 and printed no answer"; fi
+    return 0
+  fi
   for k in 1 2 3 4 5 6; do
     f+=("${sel%%$'\t'*}")
     case "$sel" in *$'\t'*) sel="${sel#*$'\t'}" ;; *) sel="" ;; esac
@@ -4100,6 +4114,7 @@ mt_api_merge_untold() {  # $1 = command
     noid) MT_API_WHY="this command merges a pull request through the GitHub API ($MT_SEL_DETAIL), but the pull request id it names cannot be read here: it is neither written in the mutation nor passed with -f. Write the id into the mutation or pass it with -f, or merge with gh pr merge." ;;
     endpoint) MT_API_WHY="this command merges a pull request through the GitHub API, but which repository its endpoint names ($MT_SEL_DETAIL) cannot be read here. Name it as repos/<owner>/<name>/pulls/<number>/merge, or merge with gh pr merge." ;;
     repo) MT_API_WHY="this command names the repository to merge in as \"$MT_SEL_DETAIL\" (with -R or --repo), which is not a repository gh can read: gh takes owner/name, with a host in front for GitHub Enterprise, and refuses to run anything else. So no gate can tell which pull request it merges, and judging this folder's pull request in its place would judge the wrong one. Name the repository as owner/name." ;;
+    stopped) MT_API_WHY="this command could not be read: the reader of the merge a command runs ($MT_SELECTOR) stopped before it answered ($MT_SEL_DETAIL), so nothing here can say whether this command merges a pull request, or which one. A reader that stopped is not a command that merges nothing. Run the command again. If the reader stops again, write the merge as gh pr merge <number> --repo <owner>/<name> in a command of its own, or reinstall the hooks with claude-sync pull." ;;
     norepo) MT_API_WHY="this command gives -R or --repo no value, so which repository it merges in cannot be read here, and gh refuses to run it. Name the repository as owner/name after the flag, or leave the flag out to merge in this folder's repository." ;;
     *) MT_API_WHY="this command merges a pull request through the GitHub API in a way nothing here can read. Merge with gh pr merge instead." ;;
   esac

@@ -162,6 +162,11 @@ printf 'mutation { mergePullRequest(input: {pullRequestId: "PR_x"}) { clientMuta
 printf 'query { repository(owner: "acme", name: "widget") { pullRequest(number: 7) { mergeStateStatus mergeable } } }\n' > "$FEAT/look.graphql"
 printf '%s\n' '{"query": "mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"}' > "$FEAT/body.json"
 printf '%s\n' '{"query": "query { viewer { login } }"}' > "$FEAT/look.json"
+# A body nested past what the reader's JSON parser follows, which stopped the reader.
+python3 -c 'import sys
+land = "{\"query\": \"mutation { mergePullRequest(input: {pullRequestId: \\\"PR_x\\\"}) { clientMutationId } }\", \"variables\": "
+open(sys.argv[1], "w").write(land + "[" * 400000 + "]" * 400000 + "}")' "$FEAT/deep.json"
+if [ "$(wc -c < "$FEAT/deep.json" | tr -d ' ')" -ge 800000 ] && grep -q mergePullRequest "$FEAT/deep.json"; then pass; else fail "control: the deeply nested request body was not written, so the rows that send it ask about another file"; fi
 
 # Typed, where the hook reads the command: every merge gate refuses a file that merges and a file
 # it cannot read, and none refuses a file that only reads.
@@ -178,6 +183,8 @@ for g in $merge_gates; do
     out="$(gate "$g" "$FEAT" "$c")"
     if refused "$out"; then pass; else fail "$g did not refuse the typed call [$c], whose document is named as the standard input device: $out"; fi
   done
+  out="$(gate "$g" "$FEAT" 'gh api graphql --input deep.json')"
+  if refused "$out"; then pass; else fail "$g did not refuse the typed call [gh api graphql --input deep.json], whose body merges a pull request and is nested too deep to parse: $out"; fi
   for c in 'gh api graphql -F query=@look.graphql' 'gh api graphql --input look.json'; do
     out="$(gate "$g" "$FEAT" "$c")"
     if refused "$out"; then fail "$g refused the typed call [$c], whose file only reads: $out"; else pass; fi
@@ -207,6 +214,8 @@ doc_row "a request body on standard input" "--input -" "standard input" sh -c 'g
 doc_row "a document on standard input" "query=@-" "standard input" sh -c 'gh api graphql -F query=@- < land.graphql'
 doc_row "a request body named as the standard input device" "--input /dev/stdin" "/dev/stdin" sh -c 'gh api graphql --input /dev/stdin < body.json'
 doc_row "a request body that only reads, named as the standard input device" "--input /dev/stdin" "could not be read" sh -c 'gh api graphql --input /dev/stdin < look.json'
+doc_row "a request body nested too deep to parse" "--input deep.json" "merges a pull request" sh -c 'gh api graphql --input deep.json'
+doc_row "the same body on standard input" "--input -" "merges a pull request" sh -c 'gh api graphql --input - < deep.json'
 printf 'land-doc:\n\tgh api graphql -F query=@land.graphql\n' >> "$FEAT/Makefile"
 doc_row "make, whose recipe sends a file" "query=@land.graphql" "land.graphql" make -s land-doc
 cat > "$FEAT/land_doc.py" <<'PY'
@@ -497,14 +506,24 @@ if holds "$out" "exit=0" && called "api graphql --input look.json"; then pass; e
 if asked exits-two.sh; then fail "a document that only reads was put to a merge gate"; else pass; fi
 printf '{"query": "query { viewer { login } }"}\n\000\001 and bytes no text holds, with no newline at the end' > "$TREE/sent"
 if [ "$(wc -c < "$TREE/sent" | tr -d ' ')" -ge 60 ]; then pass; else fail "control: the bytes to send on standard input were not written: $(wc -c < "$TREE/sent")"; fi
+# A request body is JSON, so the bytes sent as one are JSON a parser reads: a tab, a carriage
+# return, text of more than one byte a character, and spaces at the end with no newline.
+printf '{"query":\t"query { viewer { login } }",\r\n "variables": {"note": "caf\303\251 \342\234\223"}}  ' > "$TREE/sent.json"
+if python3 -c 'import json, sys; json.loads(open(sys.argv[1], "rb").read().decode("utf-8"))' "$TREE/sent.json" 2>/dev/null && [ "$(tail -c 1 "$TREE/sent.json")" = " " ]; then pass; else fail "control: the request body to send on standard input is not JSON ending in a space, so the rows below send something else"; fi
 for form in "--input -" "-F query=@-"; do
+  sent="$TREE/sent"
+  [ "$form" = "--input -" ] && sent="$TREE/sent.json"
   tree_gates exits-two.sh
   # shellcheck disable=SC2086 # the form is two words by design
-  out="$(copy gh api graphql $form < "$TREE/sent")"
+  out="$(copy gh api graphql $form < "$sent")"
   if holds "$out" "exit=0" && called "api graphql $form"; then pass; else fail "standard input that only reads ($form) did not reach gh: $out"; fi
-  if cmp -s "$TREE/sent" "$STDIN_SEEN"; then pass; else fail "standard input ($form) did not reach gh byte for byte as it was sent: $(wc -c < "$STDIN_SEEN" 2>/dev/null) bytes of $(wc -c < "$TREE/sent")"; fi
+  if cmp -s "$sent" "$STDIN_SEEN"; then pass; else fail "standard input ($form) did not reach gh byte for byte as it was sent: $(wc -c < "$STDIN_SEEN" 2>/dev/null) bytes of $(wc -c < "$sent")"; fi
   if asked exits-two.sh; then fail "standard input that only reads ($form) was put to a merge gate"; else pass; fi
 done
+# A request body that is not JSON is one the reader did not read, so it is put to the gates.
+tree_gates denies.sh
+out="$(copy gh api graphql --input - < "$TREE/sent")"
+if ! holds "$out" "exit=0" && ! called "api graphql --input -" && asked denies.sh; then pass; else fail "a request body on standard input that is not JSON was not put to the gates, or reached gh: $out"; fi
 # One that merges is put to the gates as a call naming a file that holds what standard input
 # held, and when every gate allows it gh runs with the call as it was made and the same bytes.
 mkdir -p "$TREE/tmp"
@@ -562,6 +581,24 @@ done
 out="$(copy gh api graphql -f query='query { viewer { login } }')"
 if holds "$out" "exit=0"; then pass; else fail "control: with lib/merge-gates.sh gone a GraphQL document written in the call, naming no merge, did not run: $out"; fi
 mv "$T_HOOKS/lib/merge-gates.sh.gone" "$T_HOOKS/lib/merge-gates.sh"
+
+# A reader that stops answers nothing, and a call nothing read is put to the gates as a merge,
+# never run as one that merges nothing (#4360).
+mv "$T_HOOKS/lib/merge-selector.py" "$T_HOOKS/lib/merge-selector.py.kept"
+printf 'import sys\nsys.exit(3)\n' > "$T_HOOKS/lib/merge-selector.py"
+tree_gates denies.sh
+: > "$CALLS"
+out="$(copy gh api -X PUT repos/acme/widget/pulls/7/merge)"
+if ! holds "$out" "exit=0" && ! called "pulls/7/merge" && asked denies.sh; then pass; else fail "with a reader that stops, a merge through the REST endpoint was not put to the gates, or reached gh: $out [$(cat "$CALLS")]"; fi
+tree_gates denies.sh
+: > "$CALLS"
+out="$(copy gh api repos/acme/widget/pulls/7 --jq .mergeable)"
+if ! holds "$out" "exit=0" && asked denies.sh; then pass; else fail "with a reader that stops, a gh api call that names the word merge was run unread: $out"; fi
+mv "$T_HOOKS/lib/merge-selector.py.kept" "$T_HOOKS/lib/merge-selector.py"
+tree_gates exits-two.sh
+: > "$CALLS"
+out="$(copy gh api repos/acme/widget/pulls/7 --jq .mergeable)"
+if holds "$out" "exit=0" && ! asked exits-two.sh; then pass; else fail "control: with the reader back, a gh api call that names the word merge and merges nothing did not run, or was put to a gate: $out"; fi
 
 # gh's own commands, as the guard lists them to skip the alias reader (#4360): each must be one
 # the alias reader itself holds as gh's own, or a word gh lets an alias take would never be asked
