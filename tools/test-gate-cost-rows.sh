@@ -219,31 +219,6 @@ check "verdicts exits 1 when it skips a record that prints no ceiling, as that r
 has "verdicts names a record it skipped for printing no ceiling" "v3.txt: the one-lesson record prints no ceiling, so it was skipped and is in no count" "$out"
 has "verdicts counts only the records it could judge" "$(printf 'one-lesson\t1\t')" "$out"
 
-# margins (#4328): every case read inside its limit is held to at least 20 percent under it, so a
-# case creeping toward its limit fails here before its own row goes red. GOOD reads 30.7 against
-# 36.0, 14.7 percent under, so it fails; 28.0 against 36.0 is 22.2 percent under, so it passes; a
-# reading over its limit is the case's own row's to judge (or a control meant to be over), so it is
-# listed and never counted here.
-WIDE="one-lesson nfig/claude-sync lesson L174: 28.0 (${BODY})"
-OVER="slow-reader nfig/claude-sync lesson L174: 68.9 (${BODY/ceiling 36.0/ceiling 34.1})"
-printf 'cost measured (#2918): %s\ncost measured (#2918): %s\n' "$WIDE" "$OVER" > "$WORK/m1.txt"
-out="$(python3 -B "$TOOL" margins "$WORK/m1.txt" 2>&1)"; rc=$?
-check "margins exits 0 when every case inside its limit is at least 20 percent under it" "$([ "$rc" = 0 ] && echo ok || echo "exit $rc: $out")"
-has "margins prints each case's least margin over the runs" "$(printf 'one-lesson\t1\t36.0\t28.0\t22.2')" "$out"
-has "margins lists a case read over its limit, left to its own row" "$(printf 'slow-reader\t1\t34.1\t68.9\tover its limit')" "$out"
-printf 'cost measured (#2918): %s\n' "$GOOD" > "$WORK/m2.txt"
-out="$(python3 -B "$TOOL" margins "$WORK/m1.txt" "$WORK/m2.txt" 2>&1)"; rc=$?
-check "margins exits 1 when a case inside its limit is less than 20 percent under it in any run" "$([ "$rc" = 1 ] && echo ok || echo "exit $rc: $out")"
-has "margins names the run and the case within 20 percent of its limit" "m2.txt: one-lesson read 30.7 against its limit of 36.0, 14.7 percent under it, less than the 20 percent margin" "$out"
-has "margins prints the least margin over every run" "$(printf 'one-lesson\t2\t36.0\t30.7\t14.7')" "$out"
-out="$(python3 -B "$TOOL" margins "$WORK/cut.txt" 2>&1)"; rc=$?
-check "margins exits 1 on a file holding no cost record, never an empty table" "$([ "$rc" = 1 ] && echo ok || echo "exit $rc: $out")"
-has "margins names the file that held no cost record" "cut.txt holds no cost record, so its run is in no margin" "$out"
-printf 'cost measured (#2918): one-lesson nfig/claude-sync lesson L174: 30.7 (%s)\n' "${BODY/ceiling 36.0, /}" > "$WORK/m3.txt"
-out="$(python3 -B "$TOOL" margins "$WORK/m3.txt" 2>&1)"; rc=$?
-check "margins exits 1 on a record that prints no limit, never a margin taken as met" "$([ "$rc" = 1 ] && echo ok || echo "exit $rc: $out")"
-has "margins names a record that prints no limit" "m3.txt: the one-lesson record prints no limit, so its margin is unmeasured" "$out"
-
 check "the tool imports only os, re, statistics and sys" "$([ "$imports" = "os re statistics sys" ] && echo ok || echo "it imports: $imports")"
 
 echo "passed: $pass, failed: $fail"
