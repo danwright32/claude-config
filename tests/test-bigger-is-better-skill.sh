@@ -27,7 +27,8 @@
 #   - "An urgent patch" names the urgent tool as the mod registers it and every field it takes, and
 #     "While Dan is away" the release tool and its fields; each writes as code nothing else but the
 #     offer tool and, for the urgent patch, the source the guard's own question is asked under,
-#     read from hooks/owed.ts.
+#     read from hooks/owed.ts. Wherever either hands the session a question the guard owes, it says
+#     the question is asked once the session has recommended an answer.
 #   - "The result" names the result tool as the mod registers it, every field and every label it
 #     takes, read from hooks/results.ts, the recommend tool and its fields, read from
 #     hooks/owed.ts, and the offer's field a deleted file is checked against; it writes as code
@@ -63,7 +64,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=18
+EXPECTED=19
 
 cat >"$TMP/run.mjs" <<'JS'
 import { existsSync, readFileSync } from 'node:fs'
@@ -275,6 +276,27 @@ for (const [title, toolName, schema, more] of [
     `"${title}" names its tool as the mod registers it and every field it takes, and writes as code nothing else`,
     body !== '' && typeof toolName === 'string' && toolName.startsWith('mcp__') && fields.length > 0 && typeof W.OWED_SOURCE === 'string' && refused.length === 0 && unnamed.length === 0,
     body === '' ? `the skill has no "${title}" section` : `written as code and not a field, the tool or the offer tool: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}`,
+  )
+}
+// The guard holds a question it owes (the deeper fix, the on return question) until the session has
+// recommended an answer, so a step or paragraph of the two sections that hands the session such a
+// question to ask says it waits for that first. Each section is read in its numbered steps and its
+// paragraphs, and each that names AskUserQuestion or a question handed over is held.
+{
+  n++
+  const handing = /AskUserQuestion|question to ask|hands? (you|back)\b[^.]*question/
+  const blocks = (body) => body.split(/\n(?=\d+\. )|\n\s*\n/).map(b => b.replace(/\s+/g, ' ').trim()).filter(b => b !== '')
+  const seen = {}
+  const missing = []
+  for (const title of ['An urgent patch', 'While Dan is away']) {
+    const held = blocks(section(title)).filter(b => handing.test(b))
+    seen[title] = held.length
+    missing.push(...held.filter(b => !/recommend/.test(b)).map(b => `${title}: ${b.slice(0, 90)}`))
+  }
+  say(
+    '"An urgent patch" and "While Dan is away" say, wherever they hand the session a question the guard owes, that it is asked once the session has recommended an answer',
+    Object.values(seen).every(c => c > 0) && missing.length === 0,
+    `steps or paragraphs that hand over a question seen in each section: ${JSON.stringify(seen)}; those that never say it waits for the recommendation: ${JSON.stringify(missing)}`,
   )
 }
 // "The result": how what a job came to is put on record beside what its bigger version promised.

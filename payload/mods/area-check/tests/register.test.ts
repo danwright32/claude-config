@@ -310,6 +310,44 @@ test('#3321: a restructure question Dan could not read as written is refused bef
   expect(w.store[QKEY]).toMatchObject({ state: 'answered', answer: 'Proceed anyway' })
 })
 
+// #4512: the question is the hook's own, but a fact it carries can hold text set in columns by runs
+// of spaces, here the first line of what a failing gh printed. The phone app shows a question in a
+// font where spaces line nothing up, so it is asked redrawn, and his answer comes back under the
+// question the dialog was handed. Each fact reaches the question as one line, so the redraw here is
+// one space for each run; labeled lines from rows are mod-kit's tests/shown.test.ts.
+test('#4512: a restructure question holding text set in columns by runs of spaces is asked redrawn, and the answer to the redrawn question is recorded', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.gh = () => ({ exitCode: 1, stdout: '', stderr: `${'HTTP 502'.padEnd(12)}${'Bad Gateway'.padEnd(15)}api.github.com\n` })
+  const big = `${APP}/src/big.ts`
+  expect(refusal(await edit($ as never, w, big))).toContain('The area check held this Edit')
+  await decide($ as never, { call: 'c1', decision: 'restructure' })
+  w.ctl.answer = 'Proceed anyway'
+  const q = await askDan($ as never, 'c1')
+  expect(w.asked.length).toBe(1)
+  expect(w.asked[0]?.question).toBe(
+    'Restructure src/big.ts before this work? src/big.ts is among the fastest growing large files in dan/app. Its open issues could not be read (HTTP 502 Bad Gateway api.github.com), so its growth alone decided.',
+  )
+  expect(said(q)).toContain('Dan chose Proceed anyway')
+  expect(Object.values(w.store).filter(v => (v as { state?: string }).state === 'answered')).toMatchObject([{ answer: 'Proceed anyway' }])
+  expect((await edit($ as never, w, big, {}, 'c2')).result).toBe('done')
+})
+
+test('#4512: a held file whose name holds a run of spaces is asked about by that exact name, never closed up', KIT, async ($, on) => {
+  const w = world($, on)
+  const rel = 'src/my  big.ts'
+  w.ctl.tracked = `${TRACKED}\n${rel}`
+  w.ctl.numstat = ['\x1efix: stop the crash (#3)', `900\t100\t${rel}`, '\x1eSmall change', '10\t2\tsrc/lib/slack.ts'].join('\n')
+  w.ctl.lines = `origin/main:${rel}:2400\n`
+  w.files[`${APP}/${rel}`] = 'x'
+  expect(refusal(await edit($ as never, w, `${APP}/${rel}`))).toContain('The area check held this Edit')
+  await decide($ as never, { call: 'c1', decision: 'restructure' })
+  w.ctl.answer = 'Proceed anyway'
+  const q = await askDan($ as never, 'c1')
+  expect(w.asked.length).toBe(1)
+  expect(w.asked[0]?.question.startsWith(`Restructure ${rel} before this work? ${rel} is`)).toBe(true)
+  expect(said(q)).toContain('Dan chose Proceed anyway')
+})
+
 test('a question no edit is held under, or one a subagent tries to ask, is refused', KIT, async ($, on) => {
   const w = world($, on)
   expect(refusal(await askDan($ as never, 'zz'))).toContain('No edit is held under zz')
