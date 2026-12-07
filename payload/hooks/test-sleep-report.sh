@@ -1116,14 +1116,82 @@ check_eq "the wake check's rows are read from its source (#3273)" 5 "$rows_writt
 check_eq "every row the wake check writes leads with a kind it decided on (#3273)" "$rows_written" \
   "$(grep -c -E '(hits|lessonHits|deployHits)\.push\(`\$\{ROW_KINDS[.[]' "$WC")"
 
+# ---- a folded row every refusal of which was finished is marked settled for the morning (#4561) ----
+# The morning tells Dan a row a fact settled in one line and never asks it. The fold already says
+# when every refusal in it only read, ran when sent again or was followed by its work being
+# finished: that is such a fact, so the row carries it. A fold with a refusal still undone does not.
+G=g50
+record g50 '["aaaa1111"]' "$SLEEPDIR/ended/g50.json"
+{
+  nv 1 s1 Bash 'git status' ',"read":true'
+  nv 2 s2 Bash 'git log -5' ',"read":true'
+  nv 3 s3 Bash 'git add a.txt' ''
+  printf '{"v":1,"kind":"redone","at":%s,"by":"aaaa1111","tool":"Bash","redoes":["s3"],"text":"Bash ran after its refusal: git add a.txt","generation":"g50"}\n' "$(fold_at 4)"
+} > "$SLEEPDIR/notes/g50.jsonl"
+NOW=$(fold_at 30) py render --record "$SLEEPDIR/ended/g50.json" >/dev/null 2>&1
+settled_of(){   # $1 = the needs file: one line per row, the fact that settled it (or none), then its first words
+  python3 -c 'import json,sys; [print("%s|%s" % (r.get("settled") or "none", r["text"][:24])) for r in json.load(open(sys.argv[1]))["rows"] if r["section"] == "parked"]' "$1" 2>&1
+}
+check_eq "a fold with nothing left undone is handed to the morning as settled, with the fact (#4561)" \
+  "every one only read, was sent again unchanged and ran, or was followed by its work being finished|3 calls were refused bec" \
+  "$(settled_of "$SLEEPDIR/notes/g50.needs.json")"
+has "and the report still lists it (#4561)" "3 calls were refused because auto mode's safety check gave no verdict" "$(section_rows "$(report_of g50)" 'Parked and failed')"
+check_eq "a fold with refusals still undone is not settled, nor is any row listed after it (#4561)" "" \
+  "$(settled_of "$SLEEPDIR/notes/g31.needs.json" | grep -v '^none|')"
+check_eq "the control: that night's fold is among the rows read (#4561)" 1 "$(settled_of "$SLEEPDIR/notes/g31.needs.json" | grep -c '^none|10 calls were refused')"
+
+# ---- how many pickers the morning before asked (#4561) ----
+# The morning of 2026-12-06 asked 35 pickers. The scope modes mod now keeps how many each session's
+# morning asked, by the night it followed, and the next night's report says it: as a sentence when
+# no session asked more than two, and as a Needs a look row when one did.
+S0=$SINCE
+PICKERS="$SLEEPDIR/morning-pickers"
+mkdir -p "$PICKERS"
+night_after(){   # $1 = generation, $2 = days after the suite's night it began: an ended, quiet night
+  SINCE=$((S0 + 86400000 * $2))
+  record "$1" '["aaaa1111"]' "$SLEEPDIR/ended/$1.json"
+  printf '{"v":1,"kind":"checked","at":%s,"by":"aaaa1111","text":"The overnight check read 1 repository on GitHub.","generation":"%s"}\n{"v":1,"kind":"woke","at":%s,"by":"aaaa1111","generation":"%s"}\n' \
+    "$((SINCE + 60000))" "$1" "$((SINCE + 120000))" "$1" > "$SLEEPDIR/notes/$1.jsonl"
+  NOW=$((SINCE + 180000)) py render --record "$SLEEPDIR/ended/$1.json" --final >/dev/null 2>&1
+  SINCE=$S0
+}
+asked(){ printf '{"at":%s,"by":"%s","asked":%s}\n' "$((S0 + 86400000 * $1 + 36000000))" "$2" "$3"; }   # $1 = the day, $2 = the session, $3 = how many
+# Night g60, then its morning: one session asked the one picker and the read back of its page, another asked one.
+{ asked 1 aaaa1111 1; asked 1 aaaa1111 1; asked 1 bbbb2222 1; } > "$PICKERS/g60.jsonl"
+night_after g60 1
+night_after g61 2
+r="$(report_of g61)"
+has "the report says how many pickers the morning before asked, and the most by one session (#4561)" \
+  "The morning before this night asked 3 pickers across 2 sessions, 2 at most in one session." "$r"
+has "a morning within two a session is a sentence, never a row put to Dan (#4561)" "Nothing needs a look." "$r"
+check_eq "and hands the morning no row (#4561)" "" "$(needs_rows "$SLEEPDIR/notes/g61.needs.json")"
+lacks "the night that morning followed says nothing of its own morning, which had not happened (#4561)" "The morning before this night" "$(report_of g60)"
+# Night g62 follows a morning shaped like 2026-12-06: one session asked 35.
+{ asked 2 aaaa1111 33; asked 2 aaaa1111 2; asked 2 bbbb2222 1; } > "$PICKERS/g61.jsonl"
+night_after g62 3
+r="$(report_of g62)"
+has "a morning where one session asked more than two is a Needs a look row, with the count (#4561)" \
+  "The morning before this night asked 35 pickers in one session (aaaa1111), over the 2 a morning should take, and 36 across 2 sessions." "$(section_rows "$r" 'Needs a look')"
+has "and the row is handed to the morning (#4561)" "look|||The morning before this night asked 35 pickers in one session" "$(needs_rows "$SLEEPDIR/notes/g62.needs.json")"
+lacks "the morning two nights back is never said again (#4561)" "asked 3 pickers" "$r"
+# Night g63 follows a morning that kept no count: nothing is said, and the count from two mornings back is not said in its place.
+night_after g63 4
+lacks "a morning that kept no count is not reported, nor is an older one in its place (#4561)" "The morning before this night" "$(report_of g63)"
+# A count that cannot be read is said, never read as a morning that asked nothing.
+{ asked 4 aaaa1111 1; echo 'not json'; } > "$PICKERS/g63.jsonl"
+night_after g64 5
+has "a count with a line that cannot be read is a Needs a look row saying so (#4561)" \
+  "How many pickers the morning before this night asked could not be read (line 2 of its count is not a count)." "$(section_rows "$(report_of g64)" 'Needs a look')"
+lacks "and no number is made of the lines that could be read (#4561)" "The morning before this night asked" "$(report_of g64)"
+
 # ---- where the writes landed ----
 # The stamp is proved present in what this suite wrote before its absence from the real Downloads is
 # read as evidence (L375): a stamp that had stopped reaching the report would pass the check below.
-check_eq "every report this suite wrote carries its stamp" 20 "$(grep -l -F -- "$STAMP" "$DL"/* 2>/dev/null | wc -l | tr -d ' ')"
+check_eq "every report this suite wrote carries its stamp" 26 "$(grep -l -F -- "$STAMP" "$DL"/* 2>/dev/null | wc -l | tr -d ' ')"
 leaked="$(find "$REAL_DOWNLOADS" -maxdepth 1 -type f -newer "$WORK/began" -size -1024k -exec grep -l -F -- "$STAMP" {} + 2>/dev/null)"
 check_eq "the real Downloads gained nothing this suite wrote" "" "$leaked"
 # Named "Sleep report <night>.md" (Dan, decision 4), a space in the name, so listed one a line.
-check_eq "every report landed in the suite's own Downloads" "Sleep report g1.md|Sleep report g11.md|Sleep report g12.md|Sleep report g13.md|Sleep report g14.md|Sleep report g15.md|Sleep report g2.md|Sleep report g3.md|Sleep report g31.md|Sleep report g32.md|Sleep report g33.md|Sleep report g34.md|Sleep report g35.md|Sleep report g36.md|Sleep report g37.md|Sleep report g5.md|Sleep report g6.md|Sleep report g7.md|Sleep report g8.md|Sleep report g9.md" "$(ls "$DL" | tr '\n' '|' | sed 's/|$//')"
+check_eq "every report landed in the suite's own Downloads" "Sleep report g1.md|Sleep report g11.md|Sleep report g12.md|Sleep report g13.md|Sleep report g14.md|Sleep report g15.md|Sleep report g2.md|Sleep report g3.md|Sleep report g31.md|Sleep report g32.md|Sleep report g33.md|Sleep report g34.md|Sleep report g35.md|Sleep report g36.md|Sleep report g37.md|Sleep report g5.md|Sleep report g50.md|Sleep report g6.md|Sleep report g60.md|Sleep report g61.md|Sleep report g62.md|Sleep report g63.md|Sleep report g64.md|Sleep report g7.md|Sleep report g8.md|Sleep report g9.md" "$(ls "$DL" | tr '\n' '|' | sed 's/|$//')"
 
 echo
 echo "passed: $pass, failed: $fail"
