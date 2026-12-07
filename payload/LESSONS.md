@@ -9142,6 +9142,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L894. A pre-push hook must judge the refs git passes it on standard input, never HEAD, because
+  a push can name a branch other than the one checked out and the hook then passes or blocks the
+  wrong commits.** (new-agent-onboarding#1001, 2026-12-07)
+  NO CHECK: each repository writes its own hook, and reading the pushed ranges correctly is a judgment a scan cannot make
+  SHORT: A pre-push hook must check the refs git gives it on standard input, never HEAD: a push can name a branch that is not checked out.
 - **L892. A scheduler that reports or catches up missed slots must take its floor from the moment
   the job was last switched on, never from when it was created, or every switch-on reports and
   replays slots that were never owed.**
