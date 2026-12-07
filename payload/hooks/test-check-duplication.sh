@@ -389,6 +389,34 @@ W="$(mk_repo nested src/lib/clean.ts 'export const clean = 1;' src/a.tsx "$BOOKE
 run_hook "$W/src" "git push"
 want_eq "#4050 a subfolder holding a folder named like a root is not read as the top" 2 "$HOOK_RC"
 want_has "#4050 and the copies are named from the top of the repository" "src/a.tsx:1" "$HOOK_ERR"
+#     A subfolder that holds source roots of its own (a package of a repository of several) still
+#     has them compared when the push is typed there, as it had before the top was read: a copy
+#     added inside the package is refused, beside whatever the top's own roots hold.
+W="$(mk_repo pkgonly README.md 'just a readme' pkg/lib/a.ts "$BOOKER_A" pkg/lib/b.ts "$BOOKER_B")"
+run_hook "$W" "git push"
+want_eq "#4050 control: a repository whose only source roots are in a package is skipped from the top" 0 "$HOOK_RC"
+want_has "#4050 control: and the skip says the top has none" "skipped, work has none of the source roots" "$HOOK_OUT"
+run_hook "$W/pkg" "git push"
+want_eq "#4050 a copy added in a package's own source root is refused when the push is typed in the package" 2 "$HOOK_RC"
+want_has "#4050 and the refusal names the copy from the package" "lib/a.ts:1" "$HOOK_ERR"
+want_has "#4050 and says which folder those paths are written from" "written from pkg/" "$HOOK_ERR"
+W="$(mk_repo pkgboth src/clean.ts 'export const clean = 1;' src/a.ts "$BOOKER_A" src/b.ts "$BOOKER_B" pkg/lib/c.ts "$SVG_1" pkg/lib/d.ts "$SVG_1")"
+run_hook "$W/pkg" "git push"
+want_eq "#4050 a push typed in a package is refused for the top's roots and the package's" 2 "$HOOK_RC"
+want_has "#4050 and names the copy in the top's source root" "src/a.ts:1" "$HOOK_ERR"
+want_has "#4050 and the copy in the package's own" "lib/c.ts:1" "$HOOK_ERR"
+W="$(mk_repo pkgclean README.md 'just a readme' pkg/lib/a.ts 'export const a = 1;' pkg/lib/b.ts 'export const b = 2;')"
+run_hook "$W/pkg" "git push"
+want_eq "#4050 a package adding no copy passes from the package" 0 "$HOOK_RC"
+want_has "#4050 and the pass says which folder it measured" "no new duplicate groups (in pkg/: files=2" "$HOOK_OUT"
+W="$(mk_repo pkgpending README.md 'just a readme' pkg/lib/clean.ts 'export const clean = 1;')"
+( cd "$W" && printf '%s\n' "$BOOKER_A" > pkg/lib/a.ts && printf '%s\n' "$BOOKER_B" > pkg/lib/b.ts \
+    && printf '%s\n' 'export const mine = 2;' > pkg/lib/mine.ts )
+run_hook "$W/pkg" "git add lib/a.ts lib/b.ts && git commit -qm pair && git push"
+want_eq "#4050 commit and push typed in a package reads what the commit will carry there" 2 "$HOOK_RC"
+want_has "#4050 and names the copies from the package" "lib/a.ts:1" "$HOOK_ERR"
+run_hook "$W/pkg" "git add lib/mine.ts && git commit -qm mine && git push"
+want_eq "#4050 untracked copies in a package that the add does not name are not this commit's" 0 "$HOOK_RC"
 #     The controls from a subfolder: a push adding no copy passes saying what it measured, and a
 #     repository with no source roots is named by its own folder, never by the subfolder.
 W="$(mk_repo subclean src/clean.ts 'export const clean = 1;' src/deep/c.ts 'export const c = 2;')"

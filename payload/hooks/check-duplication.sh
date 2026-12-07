@@ -16,8 +16,10 @@
 # duplication never fails a push (Slate's is #2561 and #2562), and there is no state file to go
 # stale. Source roots are found from the tree itself (src, app, lib, components, worker, scripts,
 # whichever exist), at the top of the repository the push is for, whichever of its folders the
-# command runs in; a repo with none prints ONE line saying so and exits 0, because a silent skip
-# is indistinguishable from a pass (L98).
+# command runs in. A push typed in a subfolder that holds source roots of its own (a package of a
+# repository of several) has those compared as well, in a comparison of their own, and is refused
+# when either comparison finds a new copy. A repo with none in either place prints ONE line saying
+# so and exits 0, because a silent skip is indistinguishable from a pass (L98).
 #
 # THRESHOLDS, measured against Slate main fc7397d7 on 2026-09-18 (796 code files read across
 # src, worker, scripts; test files, fixtures and generated output skipped):
@@ -153,15 +155,31 @@ cd "$top" 2>/dev/null || skip "could not enter $top, so nothing was compared."
 from_worktree=0
 ps_commit_in_chain "$cmd" && from_worktree=1
 
-# Which source roots the pushed side holds. Asked of the detector, so the list exists once.
+# The folder the command runs in, as git names it from the top: empty at the top, otherwise a path
+# ending in a slash. A subfolder that holds source roots of its own is compared as well as the top,
+# in a comparison of its own, so a copy added inside a package is still refused when the push is
+# typed in that package.
+sub="$(cd "$run_dir" 2>/dev/null && git rev-parse --show-prefix 2>/dev/null)"
+
+# Which source roots the pushed side holds in one folder of the repository. Asked of the detector,
+# so the list exists once.
 root_names="$(python3 "$DETECTOR" root-names 2>/dev/null)"
-head_roots="$(git ls-tree --name-only HEAD 2>/dev/null | python3 "$DETECTOR" roots 2>/dev/null)"
-if [ "$from_worktree" -eq 1 ]; then
-  # A commit in this same command may be adding the first source root, which HEAD cannot show.
-  wt_roots="$(ls -1 2>/dev/null | python3 "$DETECTOR" roots 2>/dev/null)"
-  head_roots="$(printf '%s\n%s\n' "$head_roots" "$wt_roots" | awk 'NF && !seen[$0]++')"
+roots_in() {  # $1 = the folder, as sub above names one; nothing for the top
+  local held added
+  held="$(git ls-tree --name-only "HEAD:${1%/}" 2>/dev/null | python3 "$DETECTOR" roots 2>/dev/null)"
+  if [ "$from_worktree" -eq 1 ]; then
+    # A commit in this same command may be adding the first source root, which HEAD cannot show.
+    added="$(ls -1 "$top/$1" 2>/dev/null | python3 "$DETECTOR" roots 2>/dev/null)"
+    held="$(printf '%s\n%s\n' "$held" "$added" | awk 'NF && !seen[$0]++')"
+  fi
+  printf '%s' "$held"
+}
+head_roots="$(roots_in "")"
+sub_roots=""
+[ -n "$sub" ] && sub_roots="$(roots_in "$sub")"
+if [ -z "$head_roots$sub_roots" ]; then
+  skip "$(basename "$top") has none of the source roots this reads ($root_names)${sub:+ at its top or in $sub}."
 fi
-[ -n "$head_roots" ] || skip "$(basename "$top") has none of the source roots this reads ($root_names)."
 
 # What the push is measured against, from the shared helpers (claude-config#339). Where the range
 # starts is the shared contract too (claude-config#441): a command that commits first has its own
@@ -196,57 +214,24 @@ case "${WORK%/}" in
   ''|/|"${HOME%/}") skip "a throwaway directory could not be made, so nothing was compared." ;;
 esac
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/base" "$WORK/head"
 
-# The base tree: only the roots that exist at the merge base (or the tree with main merged in,
-# above). A first push that creates src/ has an empty base, and everything duplicated in it is then
-# genuinely new.
-base_roots="$(git ls-tree --name-only "$from" 2>/dev/null | python3 "$DETECTOR" roots 2>/dev/null)"
-if [ -n "$base_roots" ]; then
-  # shellcheck disable=SC2086
-  if ! git archive "$from" $base_roots 2>/dev/null | tar -x -C "$WORK/base" 2>/dev/null; then
-    skip "the tree at $(git rev-parse --short "$from" 2>/dev/null) could not be read, so nothing was compared."
-  fi
-fi
-
-# The pushed tree.
+# What the commit this command is about to make will take beyond the index, from the shared reader
+# (claude-config#457), read once for both comparisons. The pushed side used to be the whole working
+# tree of the source roots, so a copy in a file the add never named, another session's untracked
+# work included, was blamed on this commit (claude-config#350).
 pending_widened=0
+loop_input=""
 if [ "$from_worktree" -eq 1 ]; then
-  # What the commit this command is about to make will carry: the index, then each file the shared
-  # reader says the commit takes beyond it (claude-config#457). This read the whole working tree of
-  # the source roots, so a copy in a file the add never named, another session's untracked work
-  # included, was blamed on this commit (claude-config#350).
-  # shellcheck disable=SC2086
-  if ! ( cd "$top" && git ls-files -z -- $head_roots | git checkout-index -z -f --stdin --prefix="$WORK/head/" ) 2>/dev/null; then
-    skip "the index could not be read, so nothing was compared."
-  fi
   # Its first line is always a verdict, so an empty answer is a reading that did not happen.
   pending_list="$(cd "$run_dir" 2>/dev/null && ps_pending_files "$cmd")"
   [ -n "$pending_list" ] || skip "what the commit will carry could not be read from $run_dir, so nothing was compared."
   [ "${pending_list%%$'\n'*}" = "WIDENED" ] && pending_widened=1
   loop_input="$(printf '%s\n' "$pending_list" | tail -n +2)" || true
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    # Only the source roots are compared, on both sides.
-    printf '%s\n' "$head_roots" | awk -v r="${f%%/*}" '$0 == r { found = 1 } END { exit !found }' || continue
-    if [ -f "$top/$f" ]; then
-      mkdir -p "$WORK/head/$(dirname "$f")" && cp -P "$top/$f" "$WORK/head/$f" 2>/dev/null
-    else
-      rm -f "$WORK/head/$f"
-    fi
-  done <<LOOP_INPUT
-$loop_input
-LOOP_INPUT
-else
-  # shellcheck disable=SC2086
-  if ! git archive HEAD $head_roots 2>/dev/null | tar -x -C "$WORK/head" 2>/dev/null; then
-    skip "the tree at HEAD could not be read, so nothing was compared."
-  fi
 fi
 
 # Every path each side holds, whole repository, for the generated section markers (#3187): a marker
 # is honoured only when the generator it names is there, and generators often sit outside the
-# source roots the trees above were cut to.
+# source roots the compared trees are cut to.
 if ! git ls-tree -r --full-tree --name-only "$from" > "$WORK/base-files" 2>/dev/null; then
   skip "the file list at $(git rev-parse --short "$from" 2>/dev/null) could not be read, so nothing was compared."
 fi
@@ -266,24 +251,109 @@ else
     || skip "the file list at HEAD could not be read, so nothing was compared."
 fi
 
-report="$(python3 "$DETECTOR" compare "$WORK/base" "$WORK/head" \
-  --base-files "$WORK/base-files" --pushed-files "$WORK/head-files" 2>"$WORK/err")"
-rc=$?
-summary="$(printf '%s\n' "$report" | awk 'NR == 1')"
-# The generated sections it did not read and the markers it did not honour, said on a pass as well
-# as a refusal, so a skip is never silent (L129, L678). The prefixes are MARK_PREFIXES in the detector.
-marks="$(printf '%s\n' "$report" | awk 'NR > 1 && (/^generated section not compared: / || /^marker not honoured: /)')"
-body="$(printf '%s\n' "$report" | awk 'NR > 1 && !(/^generated section not compared: / || /^marker not honoured: /)')"
+# One comparison, of the source roots one folder of the repository holds, with every path the
+# detector names written from that folder. Sets cmp_rc (0 no new group, 1 new groups, 3 not
+# compared, with cmp_unread saying what could not be read), cmp_summary, cmp_marks and cmp_body.
+compare_in() {  # $1 = the folder, as sub names one; $2 = its source roots on the pushed side; $3 = a name for its trees
+  local pre="$1" roots="$2" w="$WORK/$3" base_roots r f rel head_tree report
+  local -a paths=()
+  cmp_rc=3; cmp_unread=""; cmp_summary=""; cmp_marks=""; cmp_body=""
+  mkdir -p "$w/base" "$w/head"
+  # The base tree: only the roots that exist at the merge base (or the tree with main merged in,
+  # above). A first push that creates src/ has an empty base, and everything duplicated in it is
+  # then genuinely new.
+  base_roots="$(git ls-tree --name-only "$from:${pre%/}" 2>/dev/null | python3 "$DETECTOR" roots 2>/dev/null)"
+  if [ -n "$base_roots" ]; then
+    # shellcheck disable=SC2086
+    if ! git archive "$from:${pre%/}" $base_roots 2>/dev/null | tar -x -C "$w/base" 2>/dev/null; then
+      cmp_unread="the tree at $(git rev-parse --short "$from" 2>/dev/null) could not be read"; return 0
+    fi
+  fi
+  # The pushed tree.
+  head_tree="$w/head"
+  if [ "$from_worktree" -eq 1 ]; then
+    # What the commit will carry: the index, then each file it takes beyond it. The index is
+    # written out under each file's path from the top, so the tree the detector reads is this
+    # folder's place inside it.
+    for r in $roots; do paths+=("$pre$r"); done
+    if ! git ls-files -z -- "${paths[@]}" 2>/dev/null | git checkout-index -z -f --stdin --prefix="$w/head/" 2>/dev/null; then
+      cmp_unread="the index could not be read"; return 0
+    fi
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      # Only this folder's source roots are compared, on both sides.
+      case "$f" in "$pre"*) rel="${f#"$pre"}" ;; *) continue ;; esac
+      printf '%s\n' "$roots" | awk -v r="${rel%%/*}" '$0 == r { found = 1 } END { exit !found }' || continue
+      if [ -f "$top/$f" ]; then
+        mkdir -p "$w/head/$(dirname "$f")" && cp -P "$top/$f" "$w/head/$f" 2>/dev/null
+      else
+        rm -f "$w/head/$f"
+      fi
+    done <<LOOP_INPUT
+$loop_input
+LOOP_INPUT
+    head_tree="$w/head/${pre%/}"
+    mkdir -p "$head_tree"
+  else
+    # shellcheck disable=SC2086
+    if ! git archive "HEAD:${pre%/}" $roots 2>/dev/null | tar -x -C "$w/head" 2>/dev/null; then
+      cmp_unread="the tree at HEAD could not be read"; return 0
+    fi
+  fi
+  report="$(python3 "$DETECTOR" compare "$w/base" "$head_tree" \
+    --base-files "$WORK/base-files" --pushed-files "$WORK/head-files" 2>"$w/err")"
+  cmp_rc=$?
+  if [ "$cmp_rc" -gt 1 ]; then
+    cmp_rc=3; cmp_unread="the detector failed ($(awk 'NR == 1' "$w/err" 2>/dev/null))"; return 0
+  fi
+  cmp_summary="$(printf '%s\n' "$report" | awk 'NR == 1')"
+  # The generated sections it did not read and the markers it did not honour, said on a pass as well
+  # as a refusal, so a skip is never silent (L129, L678). The prefixes are MARK_PREFIXES in the detector.
+  cmp_marks="$(printf '%s\n' "$report" | awk 'NR > 1 && (/^generated section not compared: / || /^marker not honoured: /)')"
+  cmp_body="$(printf '%s\n' "$report" | awk 'NR > 1 && !(/^generated section not compared: / || /^marker not honoured: /)')"
+}
 
-if [ "$rc" -eq 0 ]; then
+# The top's source roots, then those of the folder the push was typed in. A folder with none is
+# not compared and is left at 0, which a comparison that found nothing new also is.
+rc=0; unread=""; summary=""; marks=""; body=""
+if [ -n "$head_roots" ]; then
+  compare_in "" "$head_roots" top
+  rc="$cmp_rc"; unread="$cmp_unread"; summary="$cmp_summary"; marks="$cmp_marks"; body="$cmp_body"
+fi
+sub_rc=0; sub_unread=""; sub_summary=""; sub_marks=""; sub_body=""
+if [ -n "$sub_roots" ]; then
+  compare_in "$sub" "$sub_roots" typed
+  sub_rc="$cmp_rc"; sub_unread="$cmp_unread"; sub_summary="$cmp_summary"; sub_marks="$cmp_marks"; sub_body="$cmp_body"
+fi
+all_marks="$(printf '%s\n%s\n' "$marks" "$sub_marks" | awk 'NF')"
+
+if [ "$rc" -ne 1 ] && [ "$sub_rc" -ne 1 ]; then
+  # Nothing new was found. A comparison that could not be made is said, never passed over (L98).
+  [ "$rc" -eq 3 ] && [ -z "$sub_summary" ] && skip "$unread, so nothing was compared."
+  [ "$sub_rc" -eq 3 ] && [ -z "$summary" ] && skip "$sub_unread, so nothing was compared."
   merged_note=""
   [ "$from" != "$mb" ] && merged_note=" with the default branch it merges in"
-  hook_allow_notice "duplication check: no new duplicate groups ($summary; against $(git rev-parse --short "$mb" 2>/dev/null)$merged_note).${marks:+
-$marks}"
+  measured="$summary"
+  [ -n "$sub_summary" ] && measured="${measured:+$measured; }in $sub: $sub_summary"
+  not_made=""
+  [ "$rc" -eq 3 ] && not_made=" The source roots at the top were not compared: $unread."
+  [ "$sub_rc" -eq 3 ] && not_made=" The source roots in $sub were not compared: $sub_unread."
+  hook_allow_notice "duplication check: no new duplicate groups ($measured; against $(git rev-parse --short "$mb" 2>/dev/null)$merged_note).$not_made${all_marks:+
+$all_marks}"
 fi
-if [ "$rc" -ne 1 ]; then
-  skip "the detector failed ($(awk 'NR == 1' "$WORK/err" 2>/dev/null)), so nothing was compared."
+
+# The folder's own comparison is listed unless the top's already lists the same files: a folder
+# inside one of the top's source roots, on a push the top's comparison refuses.
+list_sub=0
+if [ "$sub_rc" -eq 1 ]; then
+  list_sub=1
+  if [ "$rc" -eq 1 ] && printf '%s\n' "$head_roots" | awk -v r="${sub%%/*}" '$0 == r { found = 1 } END { exit !found }'; then
+    list_sub=0
+  fi
 fi
+roots_said() {  # $1 = a list of roots, one a line; $2 = the folder they are in -> "a, b"
+  printf '%s\n' "$1" | awk -v pre="$2" 'NF { printf "%s%s%s", (n++ ? ", " : ""), pre, $0 }'
+}
 
 # The refusal may claim only what it measured (L11).
 {
@@ -299,12 +369,27 @@ fi
   echo "CLAUDE.md asks for one implementation from the start (Consolidate from the start,"
   echo "L613); this is the check behind that rule."
   echo ""
-  echo "Compared against $base_label, in $(printf '%s' "$head_roots" | tr '\n' ' ' | sed 's/ *$//' | sed 's/ /, /g'):"
-  printf '%s\n' "$body"
-  echo ""
-  if [ -n "$marks" ]; then
+  if [ "$rc" -eq 1 ]; then
+    echo "Compared against $base_label, in $(roots_said "$head_roots" ""):"
+    printf '%s\n' "$body"
+    echo ""
+  fi
+  if [ "$list_sub" -eq 1 ]; then
+    echo "Compared against $base_label, in $(roots_said "$sub_roots" "$sub"), the source roots of the"
+    echo "folder this push was typed in (each path below is written from $sub):"
+    printf '%s\n' "$sub_body"
+    echo ""
+  fi
+  if [ "$rc" -eq 3 ]; then
+    echo "The source roots at the top of the repository were not compared: $unread."
+    echo ""
+  elif [ "$sub_rc" -eq 3 ]; then
+    echo "The source roots in $sub were not compared: $sub_unread."
+    echo ""
+  fi
+  if [ -n "$all_marks" ]; then
     echo "Generated sections (claude-config#3187):"
-    printf '%s\n' "$marks"
+    printf '%s\n' "$all_marks"
     echo ""
   fi
   if [ -n "$merge_unsplit" ]; then
