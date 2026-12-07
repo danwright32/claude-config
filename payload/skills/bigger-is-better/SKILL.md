@@ -144,7 +144,8 @@ Hard limits on a bigger version:
 
 The two versions reach Dan as one picker of their own, never folded into another question, and the
 guard words it: you make the offer with its tool and send the call the tool hands back, as "Making
-an offer" below says. Never write this picker yourself. Make the offer even when Dan's message
+an offer" below says. Never write this picker yourself, except where "A session with no offer
+tool" below says to. Make the offer even when Dan's message
 already said how far to go: what he asked for is one of the two versions, and the picker is how he
 sees the other. Only a pick of one of the two settles which version is built. Name the version
 picked in the plan and in the pull request description.
@@ -312,6 +313,20 @@ seconds. The offer it makes:
   "recommended": "bigger"
 }
 ```
+
+## A session with no offer tool
+
+Where `mcp__bigger-is-better__offer` is not among this session's tools and a tool search finds
+none, the guard is not loaded here: most often the session's process started before the mod was on
+this Mac. Offer the two versions anyway, as an ordinary `AskUserQuestion` picker of their own that
+gives each version the same facts "Write the two versions" lists and marks the one you recommend
+with its reason. This is the one case where you write the picker yourself. No guard stores his
+answer here, so record which version Dan picked, in his words, in the plan and in the pull request
+description. The guard's other tools are missing with the offer tool, so every later step of this
+skill that calls one is left out, and the pull request description says so. In the same turn tell Dan in one line that the guard is not loaded in this session,
+because the session predates the mod or the mod is not loaded, and that a new session, or quitting
+and resuming this one in a new process (`claude --resume`), is what brings the guard back, never
+`/reload-plugins`, which loads nothing for a mod the process did not name when it started.
 
 ## Before the first change
 
