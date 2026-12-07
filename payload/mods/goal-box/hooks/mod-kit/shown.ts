@@ -527,9 +527,9 @@ const DIALOG_ROWS = new Set(['header', 'options', 'multiSelect'])
  * header and answers in place. The rows of everything above the answers are counted together, so
  * a description cannot add the rows a question may not take.
  *
- * The question is judged as it is asked, which is redrawn where it was laid out for a fixed width
- * font (drawnQuestion, which a guard that sends the call on puts the question through first): its
- * rows are the redrawn text's, and one that cannot be redrawn is refused with why (#4512; Dan,
+ * The first question is judged as it is asked, which is redrawn where it was laid out for a fixed
+ * width font (drawnQuestion, which a guard that sends the call on puts the question through first):
+ * its rows are the redrawn text's, and one that cannot be redrawn is refused with why (#4512; Dan,
  * 2026-12-05: "Redraw it, refuse if it can't").
  *
  * `files` are the names the save is for. A file's own name is the mod's to show, in the question
@@ -539,36 +539,55 @@ const DIALOG_ROWS = new Set(['header', 'options', 'multiSelect'])
  * `spare` is the rows the question, and so the rows counted together, may take past
  * MAX_QUESTION_ROWS: none unless the caller gives some, and never more than MAX_SPARE_ROWS. Every
  * other text of the call is held to MAX_QUESTION_ROWS by itself whatever is given.
+ *
+ * A call of several questions is judged one question at a time. The dialog draws one question of
+ * a call at a time, each above its own answers (read in Claude Code 2.1.337 on 2026-12-06: it
+ * keeps a current question, moves to the next and the one before, and ends on a screen that
+ * reviews the answers; not seen drawn). So each question is held to the rows of one screen with
+ * the fields beside it, a later one named by its place ("Question 2"), and none adds its rows to
+ * another. A field of the call itself is counted with the first question, and `spare` is the first
+ * question's alone.
  */
 export const askFault = (ask: Record<string, unknown>, files: readonly string[] = [], spare: number = 0): { what: string; fault: string } | undefined => {
   const odd = files.filter(f => f !== '' && shownFault(f) !== undefined)
   const aside = (text: string) => odd.reduce((t, f) => t.split(f).join('x'.repeat(f.length)), text)
   const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(texts) : typeof v === 'object' && v !== null ? Object.values(v).flatMap(texts) : [])
-  const first: unknown = Array.isArray(ask.questions) ? ask.questions[0] : undefined
-  const one = typeof first === 'object' && first !== null ? (first as Record<string, unknown>) : {}
-  const handed = typeof one.question === 'string' ? one.question : ''
-  const drawn = relaid(handed, files)
-  if ('fault' in drawn) return { what: 'The question', fault: drawn.fault }
-  const question = aside(drawn.text)
-  const fault = shownFault(question, spare)
-  if (fault !== undefined) return { what: 'The question', fault: drawn.text === handed ? fault : `once redrawn, ${fault}` }
-  let rows = rowsAt(question)
-  const judged = (what: string, v: unknown, counted: boolean): { what: string; fault: string } | undefined => {
-    for (const text of texts(v).map(aside)) {
-      const why = shownFault(text)
-      if (why !== undefined) return { what, fault: why }
-      if (counted) rows += rowsAt(text)
+  const list: unknown[] = Array.isArray(ask.questions) ? ask.questions : []
+  // A later entry that is no question is text of the call, judged with the call's own fields.
+  const later = (q: unknown): q is Record<string, unknown> => typeof q === 'object' && q !== null && !Array.isArray(q)
+  for (let k = 0; k < Math.max(list.length, 1); k++) {
+    const entry = list[k]
+    if (k > 0 && !later(entry)) continue
+    const one = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : {}
+    const what = k === 0 ? 'The question' : `Question ${k + 1}`
+    const own = k === 0 ? spare : 0
+    const handed = typeof one.question === 'string' ? one.question : ''
+    // A later question is judged as handed, since a guard that sends a picker on redraws only the first.
+    const drawn: { text: string } | { fault: string } = k === 0 ? relaid(handed, files) : { text: handed }
+    if ('fault' in drawn) return { what, fault: drawn.fault }
+    const question = aside(drawn.text)
+    const fault = shownFault(question, own)
+    if (fault !== undefined) return { what, fault: drawn.text === handed ? fault : `once redrawn, ${fault}` }
+    let rows = rowsAt(question)
+    const judged = (named: string, v: unknown, counted: boolean): { what: string; fault: string } | undefined => {
+      for (const text of texts(v).map(aside)) {
+        const why = shownFault(text)
+        if (why !== undefined) return { what: named, fault: why }
+        if (counted) rows += rowsAt(text)
+      }
+      return undefined
     }
-    return undefined
+    for (const [f, v] of Object.entries(one)) {
+      const bad = f === 'question' ? undefined : judged(`Field ${JSON.stringify(f)} of ${k === 0 ? 'the question' : `question ${k + 1}`}`, v, !DIALOG_ROWS.has(f))
+      if (bad !== undefined) return bad
+    }
+    if (k === 0)
+      for (const [f, v] of Object.entries(ask)) {
+        const bad = NOT_DRAWN.has(f) ? undefined : judged(`Field ${JSON.stringify(f)}`, f === 'questions' && Array.isArray(v) ? v.slice(1).filter(q => !later(q)) : v, true)
+        if (bad !== undefined) return bad
+      }
+    const limit = MAX_QUESTION_ROWS + spareRows(own)
+    if (rows > limit) return { what, fault: `with the other text sent beside it, ${tooTall(rows, limit)}` }
   }
-  for (const [k, v] of Object.entries(one)) {
-    const bad = k === 'question' ? undefined : judged(`Field ${JSON.stringify(k)} of the question`, v, !DIALOG_ROWS.has(k))
-    if (bad !== undefined) return bad
-  }
-  for (const [k, v] of Object.entries(ask)) {
-    const bad = NOT_DRAWN.has(k) ? undefined : judged(`Field ${JSON.stringify(k)}`, k === 'questions' && Array.isArray(v) ? v.slice(1) : v, true)
-    if (bad !== undefined) return bad
-  }
-  const limit = MAX_QUESTION_ROWS + spareRows(spare)
-  return rows > limit ? { what: 'The question', fault: `with the other text sent beside it, ${tooTall(rows, limit)}` } : undefined
+  return undefined
 }

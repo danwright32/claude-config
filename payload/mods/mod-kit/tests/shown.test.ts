@@ -104,10 +104,39 @@ test('every text of a call is judged, in whatever field: the question, a field b
   expect(askFault(call({}, { options: [{ label: 'Yes', description: `Bad${zw}` }] }))?.what).toBe('Field "options" of the question')
   expect(askFault(call({}, { header: `Bad${zw}` }))?.what).toBe('Field "header" of the question')
   expect(askFault(call({ title: `Bad${zw}` }))?.what).toBe('Field "title"')
-  // A second question is text the dialog gets too.
-  expect(askFault({ questions: [call().questions[0], { question: `Bad${zw}` }] })?.what).toBe('Field "questions"')
+  // A second question is text the dialog gets too, named by its place in the call.
+  expect(askFault({ questions: [call().questions[0], { question: `Bad${zw}` }] })?.what).toBe('Question 2')
+  expect(askFault({ questions: [call().questions[0], { ...call().questions[0], options: [{ label: 'Yes', description: `Bad${zw}` }] }] })?.what).toBe('Field "options" of question 2')
+  // Something in the list that is no question is still text the dialog is handed.
+  expect(askFault({ questions: [call().questions[0], `Bad${zw}`] })?.what).toBe('Field "questions"')
   // What is never drawn is not judged: the engine's own keys, the metadata, answers already filled in.
   expect(askFault(call({ tool_use_id: `t${zw}`, agentId: `a${zw}`, requestMeta: { x: `y${zw}` }, answers: { q: `a${zw}` }, metadata: { source: 'x', note: `n${zw}` } }))).toBeUndefined()
+})
+
+// The dialog draws one question of a call at a time (read in Claude Code 2.1.337 on 2026-12-06: it
+// keeps a current question, moves to the next and the one before, and ends on a screen that
+// reviews the answers; not seen drawn), so each question is a screen of its own above its answers.
+test('a call of several questions is judged one question at a time: each is held to the rows of one screen, and none adds its rows to another (#4561)', () => {
+  const tall = (rows: number) => Array.from({ length: rows }, (_, k) => `Line ${k + 1}.`).join('\n')
+  const options = Array.from({ length: 4 }, (_, k) => ({ label: `Answer ${k + 1}`, description: 'What it does.' }))
+  const q = (question: string, extra: Record<string, unknown> = {}) => ({ question, header: 'Morning', multiSelect: true, options, ...extra })
+  // Four questions of 12 rows each are four screens of 12 rows.
+  expect(askFault({ questions: [q(tall(12)), q(tall(12)), q(tall(12)), q(tall(12))] })).toBeUndefined()
+  // A later question past the limit is refused by its place, at the limit every question is held to.
+  expect(askFault({ questions: [q('Short.'), q('Short.'), q(tall(MAX_QUESTION_ROWS + 1))] })).toEqual({
+    what: 'Question 3',
+    fault: `it takes ${MAX_QUESTION_ROWS + 1} rows in a window ${QUESTION_COLUMNS} columns wide, and text is asked only up to ${MAX_QUESTION_ROWS} rows, so that no part of it is far above the answers`,
+  })
+  // A field beside a later question is counted with that question, as one beside the first is with the first.
+  expect(askFault({ questions: [q('Short.'), q(tall(12), { description: tall(12) })] })).toEqual({
+    what: 'Question 2',
+    fault: `with the other text sent beside it, it takes 24 rows in a window ${QUESTION_COLUMNS} columns wide, and text is asked only up to ${MAX_QUESTION_ROWS} rows, so that no part of it is far above the answers`,
+  })
+  // The rows a caller gives are the first question's alone.
+  expect(askFault({ questions: [q(tall(MAX_QUESTION_ROWS + 2)), q('Short.')] }, [], 2)).toBeUndefined()
+  expect(askFault({ questions: [q('Short.'), q(tall(MAX_QUESTION_ROWS + 2))] }, [], 2)?.what).toBe('Question 2')
+  // A field of the call itself is counted with the first question, as before.
+  expect(askFault({ title: tall(12), questions: [q(tall(12)), q('Short.')] })?.what).toBe('The question')
 })
 
 test('the rows above the answers are counted together, so a field beside the question cannot add the rows it may not take', () => {

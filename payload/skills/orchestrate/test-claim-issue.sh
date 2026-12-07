@@ -66,6 +66,25 @@ case "$1 $2" in
     [ -e "$FAKE/fail_pr" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
     cat "$FAKE/prs" 2>/dev/null
     exit 0 ;;
+  "issue list")
+    # The search for open issues carrying a claim, as the lapsed read's filter prints it: an
+    # "ISSUE <number> <comment count>" line, then that issue's marker lines.
+    [ -e "$FAKE/fail_search" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
+    cat "$FAKE/claimed" 2>/dev/null
+    exit 0 ;;
+  "pr comment")
+    # A note on a pull request: its number and body, kept as pr_posted.<n>.
+    [ -e "$FAKE/fail_pr_post" ] && { echo "gh: could not post, simulated" >&2; exit 1; }
+    num="$3"; body=""
+    while [ $# -gt 0 ]; do
+      [ "$1" = "--body-file" ] && body="$2"
+      shift
+    done
+    [ -n "$body" ] || { echo "stand in gh: no --body-file" >&2; exit 1; }
+    k=1
+    while [ -e "$FAKE/pr_posted.$k" ]; do k=$((k + 1)); done
+    { echo "PR $num"; cat "$body"; } >"$FAKE/pr_posted.$k"
+    exit 0 ;;
   "issue comment")
     [ -e "$FAKE/fail_post" ] && { echo "gh: could not post, simulated" >&2; exit 1; }
     dest="$FAKE/markers"
@@ -110,6 +129,13 @@ if [ "$1" = api ]; then
     repos/*/branches\?*)
       [ -e "$FAKE/fail_branches" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
       cat "$FAKE/branches" 2>/dev/null
+      exit 0 ;;
+    repos/*/activity\?*)
+      # A branch's pushes, newest first: the newest one's time, in epoch seconds, from "<branch>
+      # <epoch>" lines in pushes, or nothing when none is recorded for the branch.
+      [ -e "$FAKE/fail_activity" ] && { echo "gh: HTTP 502 simulated" >&2; exit 1; }
+      b="${path#*ref=refs/heads/}"; b="${b%%&*}"
+      awk -v b="$b" '$1 == b && (!f || $2 > m) { m = $2; f = 1 } END { if (f) print m }' "$FAKE/pushes" 2>/dev/null
       exit 0 ;;
     repos/*/branches/*)
       # One branch: its last commit's time, in epoch seconds, from "<branch> <epoch>" lines.
@@ -891,13 +917,14 @@ is "#3804 a stale claim with no session recorded, the take over: exit 0" 0 "$cod
 run claim "$REPO" 3674 "$SEEN"
 is "#3804 a stale claim with no session recorded, taken over: exit 0" 0 "$code"
 
-# `takeover` ends a claim from this Mac with no session recorded and no other session's. Under a claim
-# that names another session it posts nothing, and says only that session can release it.
+# `takeover` never ends another session's claim while it counts (it ends one that has lapsed, on Dan's
+# decision, since #4598: section 17). Under a live claim that names another session it posts nothing,
+# and says only that session can release it.
 new_case
 theirs 600 claim >"$FAKE/markers"
 run takeover "$REPO" 3317 "$MINE" "taking over"
 is "#3804 take over under a claim that names another session: exit 1" 1 "$code"
-has "#3804 take over under a claim that names another session: nothing to take over" "NOTHING TO TAKE OVER:" "$out"
+has "#3804 take over under a claim that names another session: refused" "TAKE OVER REFUSED:" "$out"
 has "#3804 take over under a claim that names another session: says only that session can release it" "another session on the personal MacBook holds a claim on that branch, and only that session can release it" "$out"
 lacks "#3804 take over under a claim that names another session: never says taken over" "TAKEN OVER:" "$out"
 is "#3804 take over under a claim that names another session: nothing posted" 0 "$(posted_count)"
@@ -1599,6 +1626,244 @@ echo "fix/3317-left-behind" >"$FAKE/branches"
 run check "$REPO" 3317 "$MINE"
 is "#4040 a held branch whose last commit cannot be read: still exit 1" 1 "$code"
 has "#4040 a held branch whose last commit cannot be read: says so" "last commit time could not be read" "$out"
+
+# ---- 17. taking over another session's lapsed claim and its open pull request (claude-config#4598) ----
+# On 2026-12-07 Dan chose to take over PR #4300 for #4036, on branch sleep/4036, whose claim another
+# session posted on 2026-12-03 and never renewed. claim and check answered HELD for any branch name,
+# and takeover answered NOTHING TO TAKE OVER, since it ended only a claim that records no session.
+# The issue, branch and pull request numbers here are the real ones.
+LAPSED=sleep/4036
+staged_4036() { # staged_4036 <marker lines>: the issue under the given claims, its pull request open
+  new_case
+  printf '%s\n' "$1" >"$FAKE/markers"
+  pr_row 4300 "$LAPSED" "Point program settings at a script that runs no git" "Closes #4036" >"$FAKE/prs"
+  printf 'main\n%s\n' "$LAPSED" >"$FAKE/branches"
+  echo "$LAPSED $((NOW - 4 * 86400))" >"$FAKE/commits"
+  echo "$LAPSED $((NOW - 4 * 86400))" >"$FAKE/pushes"
+}
+pr_posted_count() { local n=0 f; for f in "$FAKE"/pr_posted.*; do [ -e "$f" ] && n=$((n + 1)); done; echo "$n"; }
+WHY="Dan decided to take over this pull request"
+
+# 17a. A stale claim by another session, with its pull request open and nothing pushed for days: the
+# take over ends it, names this session, says so on the pull request, and the next claim is CLAIMED.
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+run claim "$REPO" 4036 "$LAPSED"
+is "#4598 before the take over: the pull request holds" 1 "$code"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 take over of a lapsed claim: exit 0" 0 "$code"
+has "#4598 take over of a lapsed claim: says taken over" "TAKEN OVER:" "$out"
+has "#4598 take over of a lapsed claim: says the claim lapsed" "no release or renewal for more than 24 hours" "$out"
+has "#4598 take over of a lapsed claim: says the branch name passes to this session" "counts the branch and its pull request as its own" "$out"
+has "#4598 take over of a lapsed claim: says the pull request was told" "pull request #4300" "$out"
+is "#4598 take over of a lapsed claim: one comment on the issue" 1 "$(posted_count)"
+rel="$(cat "$FAKE/posted.1" 2>/dev/null)"
+has "#4598 take over of a lapsed claim: ends that session's claim in the words a release uses" "<!-- orchestrate-release branch=$LAPSED host=$THIS_MAC,session=$OSID -->" "$rel"
+has "#4598 take over of a lapsed claim: a line names this session as the one that took it over, and whose it was" "<!-- orchestrate-takeover branch=$LAPSED host=$THIS_MAC,session=$SID from=$THIS_MAC,session=$OSID -->" "$rel"
+has "#4598 take over of a lapsed claim: the comment reads as a release" "Released by a session on the personal MacBook at 11:25 AM ET on 2026-11-19" "$rel"
+has "#4598 take over of a lapsed claim: the comment gives the reason" "$WHY" "$rel"
+has "#4598 take over of a lapsed claim: the comment names this session" "session $SID" "$rel"
+lacks "#4598 take over of a lapsed claim: the comment never carries a session link" "claude.ai/code/session" "$rel"
+lacks "#4598 take over of a lapsed claim: the comment never carries the session's own id" "$SESSION" "$rel"
+# An earlier version of the script reads a marker only when it is six words with the time, and its
+# renewal rule only when the seventh is a renewal's, so the take over line is passed over there.
+is "#4598 the take over line is seven words with the time, which an earlier version passes over" 1 \
+  "$(awk 'NF == 6 && $1 == "<!--" && $2 == "orchestrate-takeover" && $6 == "-->"' "$FAKE/posted.1" 2>/dev/null | wc -l | tr -d ' ')"
+is "#4598 take over of a lapsed claim: one note on the pull request" 1 "$(pr_posted_count)"
+note="$(cat "$FAKE/pr_posted.1" 2>/dev/null)"
+has "#4598 the pull request note is on that pull request" "PR 4300" "$note"
+has "#4598 the pull request note names the issue whose claim was taken over" "#4036" "$note"
+has "#4598 the pull request note says why" "$WHY" "$note"
+has "#4598 the pull request note says the claim lapsed" "no release or renewal for more than 24 hours" "$note"
+lacks "#4598 the pull request note never carries a session link" "claude.ai/code/session" "$note"
+run claim "$REPO" 4036 "$LAPSED"
+is "#4598 the claim after the take over: exit 0" 0 "$code"
+has "#4598 the claim after the take over: claimed" "CLAIMED:" "$out"
+has "#4598 the claim after the take over: the pull request is now this session's" "this session's own, by its claim on the issue: pull request #4300" "$out"
+has "#4598 the claim after the take over: the branch is now this session's" "this session's own, by its claim on the issue: remote branch $LAPSED" "$out"
+# The session whose claim was taken over is held by the new claim, like any other session.
+SESSION_OVERRIDE="$OTHER_SESSION" run check "$REPO" 4036 "$LAPSED"
+is "#4598 the session taken over from, afterwards: held" 1 "$code"
+
+# The other Mac's lapsed claim is another session's too, and is taken over the same way.
+staged_4036 "$(marker $((30 * 3600)) claim "$LAPSED" "Dans-MacBook-Pro,session=$OSID")"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 take over of the other Mac's lapsed claim: exit 0" 0 "$code"
+has "#4598 take over of the other Mac's lapsed claim: ends it in its own words" "<!-- orchestrate-release branch=$LAPSED host=Dans-MacBook-Pro,session=$OSID -->" "$(cat "$FAKE/posted.1" 2>/dev/null)"
+run claim "$REPO" 4036 "$LAPSED"
+is "#4598 the claim after taking over the other Mac's: exit 0" 0 "$code"
+
+# A post on the pull request that fails leaves the take over done, and says so.
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+: >"$FAKE/fail_pr_post"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 the pull request note fails: the take over still stands, exit 0" 0 "$code"
+has "#4598 the pull request note fails: says taken over" "TAKEN OVER:" "$out"
+has "#4598 the pull request note fails: says the note was not posted" "the note on pull request #4300 could not be posted" "$out"
+# A post on the issue that fails takes nothing over and tells the pull request nothing.
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+: >"$FAKE/fail_post"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 the issue post fails: exit 2" 2 "$code"
+has "#4598 the issue post fails: says so" "COULD NOT TAKE OVER" "$out"
+is "#4598 the issue post fails: nothing on the pull request" 0 "$(pr_posted_count)"
+
+# 17b. A live claim by another session is never taken over: inside the stale window, or renewed since.
+staged_4036 "$(theirs 3600 claim "$LAPSED")"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 take over of a live claim: exit 1" 1 "$code"
+has "#4598 take over of a live claim: says it is still live" "TAKE OVER REFUSED:" "$out"
+lacks "#4598 take over of a live claim: never the words that say it was taken over" "TAKEN OVER:" "$out"
+has "#4598 take over of a live claim: says when it stops counting" "stops counting at 10:25 AM ET on 2026-11-20" "$out"
+has "#4598 take over of a live claim: says only that session can release it" "only that session can release it" "$out"
+is "#4598 take over of a live claim: nothing posted" 0 "$(posted_count)"
+is "#4598 take over of a live claim: nothing on the pull request" 0 "$(pr_posted_count)"
+staged_4036 "$(theirs $((30 * 3600)) claim "$LAPSED"; echo "$((NOW - 2 * 3600)) <!-- orchestrate-renewed branch=$LAPSED host=$THIS_MAC,session=$OSID at=$((NOW - 2 * 3600)) -->")"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 take over of a claim renewed 2 hours ago: exit 1" 1 "$code"
+has "#4598 take over of a claim renewed 2 hours ago: says it is still live" "TAKE OVER REFUSED:" "$out"
+is "#4598 take over of a claim renewed 2 hours ago: nothing posted" 0 "$(posted_count)"
+
+# 17c. A lapsed claim whose branch had a push inside the stale window is not taken over: its work
+# may be under way under a session that did not renew.
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+echo "$LAPSED $((NOW - 5 * 3600))" >>"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 a lapsed claim, its pull request pushed 5 hours ago: exit 1" 1 "$code"
+has "#4598 a lapsed claim, its pull request pushed 5 hours ago: not taken over" "TAKE OVER REFUSED:" "$out"
+lacks "#4598 a lapsed claim, its pull request pushed 5 hours ago: never the words that say it was taken over" "TAKEN OVER:" "$out"
+has "#4598 a lapsed claim, its pull request pushed 5 hours ago: says when" "last push 5 hours ago" "$out"
+is "#4598 a lapsed claim, its pull request pushed 5 hours ago: nothing posted" 0 "$(posted_count)"
+is "#4598 a lapsed claim, its pull request pushed 5 hours ago: nothing on the pull request" 0 "$(pr_posted_count)"
+# A commit made inside the window counts the same, whatever the push record says.
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+echo "$LAPSED $((NOW - 3 * 3600))" >"$FAKE/commits"
+: >"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 a lapsed claim, a commit 3 hours ago and no push recorded: exit 1" 1 "$code"
+has "#4598 a lapsed claim, a commit 3 hours ago and no push recorded: says when" "last commit 3 hours ago" "$out"
+# The branch alone, with no pull request, pushed inside the window: not taken over either.
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+: >"$FAKE/prs"
+echo "$LAPSED $((NOW - 3600))" >"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 a lapsed claim, its branch pushed an hour ago, no pull request: exit 1" 1 "$code"
+# A push record that cannot be read is no answer: nothing is taken over.
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+: >"$FAKE/fail_activity"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 the push record cannot be read: exit 2" 2 "$code"
+has "#4598 the push record cannot be read: says it could not take over" "COULD NOT TAKE OVER" "$out"
+is "#4598 the push record cannot be read: nothing posted" 0 "$(posted_count)"
+# Nor is a pull request list that cannot be read.
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+: >"$FAKE/fail_pr"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 the pull requests cannot be read: exit 2" 2 "$code"
+is "#4598 the pull requests cannot be read: nothing posted" 0 "$(posted_count)"
+# A lapsed claim whose branch is gone and whose pull request is not open: nothing was pushed, and the
+# take over goes ahead with no note to post.
+staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
+: >"$FAKE/prs"; printf 'main\n' >"$FAKE/branches"; : >"$FAKE/commits"; : >"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "$WHY"
+is "#4598 a lapsed claim with nothing up: exit 0" 0 "$code"
+is "#4598 a lapsed claim with nothing up: no note on any pull request" 0 "$(pr_posted_count)"
+
+# 17d. A claim with no session recorded behaves as it did: taken over by the session that says it is
+# its own, with no push check and no note on the pull request.
+staged_4036 "$(unnamed $((25 * 3600)) claim "$LAPSED")"
+echo "$LAPSED $((NOW - 3600))" >"$FAKE/pushes"
+run takeover "$REPO" 4036 "$LAPSED" "taking over this session's own claim"
+is "#4598 a claim with no session recorded, pushed an hour ago: taken over as before, exit 0" 0 "$code"
+has "#4598 a claim with no session recorded: the comment it always posted" "Taken over by a session on the personal MacBook" "$(cat "$FAKE/posted.1" 2>/dev/null)"
+is "#4598 a claim with no session recorded: no note on the pull request" 0 "$(pr_posted_count)"
+lacks "#4598 a claim with no session recorded: never the take over line" "orchestrate-takeover" "$(cat "$FAKE/posted.1" 2>/dev/null)"
+
+# ---- 18. the issues held only by a lapsed claim, for the morning report (claude-config#4598) ----
+# claim-issue.sh lapsed <owner/repo> reads every open issue carrying a claim in one search, and the
+# open pull requests and remote branches once, and prints one row for each lapsed claim whose branch
+# is up with nothing live on the issue. It needs no session: it judges claims by their age alone.
+# Dan narrowed it (2026-12-07, "Narrow, then wire it"): only a claim that names its session, and only
+# one that lapsed within the last 7 days. A row is LAPSED, the issue, the branch, when it lapsed (its
+# post or renewal plus 24 hours, epoch seconds) and a sentence.
+claimed_issue() { # claimed_issue <issue> <marker lines>: one issue as the search's filter prints it
+  printf 'ISSUE %s %s\n%s\n' "$1" "$(printf '%s\n' "$2" | wc -l | tr -d ' ')" "$2"
+}
+lapsed_run() { # as run, with no session id at all
+  out="$(PATH="$TMP/bin:$PATH" FAKE="$FAKE" CLAIM_NOW="$NOW" CLAIM_HOST="$THIS_MAC" env -u CLAUDE_CODE_SESSION_ID bash "$SCRIPT" "$@" 2>&1)"
+  code=$?
+}
+new_case
+{
+  claimed_issue 4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"                     # lapsed, pull request open
+  claimed_issue 4100 "$(theirs 3600 claim fix/4100-live)"                            # live, pull request open
+  claimed_issue 4200 "$(theirs $((30 * 3600)) claim fix/4200-nothing-up)"            # lapsed, nothing up
+  claimed_issue 4250 "$(theirs $((30 * 3600)) claim fix/4250-gone; theirs $((29 * 3600)) release fix/4250-gone)" # released
+  claimed_issue 4260 "$(theirs $((30 * 3600)) claim fix/4260-branch; mine 3600 claim fix/4260-mine)" # lapsed, and a live claim
+  claimed_issue 4270 "$(unnamed $((40 * 3600)) claim fix/4270-old)"                  # lapsed, no session recorded, branch up
+  claimed_issue 4280 "$(theirs $((3 * 86400)) claim fix/4280-two-days)"              # lapsed 2 days ago, branch up
+  claimed_issue 4290 "$(theirs $((10 * 86400)) claim fix/4290-nine-days)"            # lapsed 9 days ago, pull request open
+} >"$FAKE/claimed"
+{
+  pr_row 4300 "$LAPSED" "Point program settings" "Closes #4036"
+  pr_row 4301 fix/4100-live "Live work" "Closes #4100"
+  pr_row 4302 fix/4250-gone "Released work" "Closes #4250"
+  pr_row 4303 fix/4260-branch "Older try" "Closes #4260"
+  pr_row 4304 fix/4290-nine-days "Old work" "Closes #4290"
+} >"$FAKE/prs"
+printf 'main\n%s\nfix/4270-old\nfix/4280-two-days\n' "$LAPSED" >"$FAKE/branches"
+lapsed_run lapsed "$REPO"
+is "#4598 lapsed: exit 0, with no session id" 0 "$code"
+is "#4598 lapsed: one row for each issue held only by a session's claim that lapsed in the last 7 days, with something up" "4036|4280" \
+  "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" { print $2 }' | tr '\n' '|' | sed 's/|$//')"
+lacks "#4598 lapsed: a claim lapsed 9 days ago is not listed" "fix/4290-nine-days" "$out"
+lacks "#4598 lapsed: a claim with no session recorded is not listed" "fix/4270-old" "$out"
+is "#4598 lapsed: the row gives the branch" "$LAPSED" "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" && $2 == 4036 { print $3 }')"
+is "#4598 lapsed: the row gives when the claim lapsed, its post plus 24 hours" "$((NOW - 3600))" "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" && $2 == 4036 { print $4 }')"
+is "#4598 lapsed: a claim lapsed 2 days ago gives that time" "$((NOW - 2 * 86400))" "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" && $2 == 4280 { print $4 }')"
+row="$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" && $2 == 4036 { print $5 }')"
+has "#4598 lapsed: the row says when the claim was posted, in ET" "10:25 AM ET on 2026-11-18" "$row"
+has "#4598 lapsed: the row names the branch" "branch $LAPSED" "$row"
+has "#4598 lapsed: the row names the open pull request" "pull request #4300" "$row"
+has "#4598 lapsed: the row names the command that takes it over, on Dan's decision" "claim-issue.sh takeover $REPO 4036 $LAPSED \"<reason>\"" "$row"
+is "#4598 lapsed: nothing posted" 0 "$(posted_count)"
+lacks "#4598 lapsed: never reads an issue one at a time when the search carried its comments" "issue view" "$(cat "$FAKE/calls")"
+
+# An issue with 100 comments may have more than the search carried, so it is read whole by itself.
+new_case
+claimed_issue 4036 "$(theirs 600 claim fix/4036-other)" | sed '1s/ 1$/ 100/' >"$FAKE/claimed"
+theirs $((25 * 3600)) claim "$LAPSED" >"$FAKE/markers"
+pr_row 4300 "$LAPSED" "Point program settings" "Closes #4036" >"$FAKE/prs"
+lapsed_run lapsed "$REPO"
+is "#4598 lapsed: an issue with 100 comments is read whole: exit 0" 0 "$code"
+has "#4598 lapsed: an issue with 100 comments is read whole: by its own read" "issue view 4036" "$(cat "$FAKE/calls")"
+has "#4598 lapsed: an issue with 100 comments is judged by that read" "$(printf 'LAPSED\t4036\t')" "$out"
+
+# A read that fails is never an empty list.
+for f in fail_search fail_pr fail_branches; do
+  new_case
+  claimed_issue 4036 "$(theirs $((25 * 3600)) claim "$LAPSED")" >"$FAKE/claimed"
+  : >"$FAKE/$f"
+  lapsed_run lapsed "$REPO"
+  is "#4598 lapsed, $f: exit 2" 2 "$code"
+  has "#4598 lapsed, $f: says it could not check" "COULD NOT CHECK" "$out"
+  lacks "#4598 lapsed, $f: never a row" "LAPSED" "$out"
+done
+# Something from the search that is not what the filter prints is a failed read too.
+new_case
+echo '[{"number":1}]' >"$FAKE/claimed"
+lapsed_run lapsed "$REPO"
+is "#4598 lapsed: an answer the filter never prints: exit 2" 2 "$code"
+# A search that returned as many issues as it asks for may have left some out, and says so.
+new_case
+seq 1 300 | sed 's/^/ISSUE /; s/$/ 0/' >"$FAKE/claimed"
+lapsed_run lapsed "$REPO"
+is "#4598 lapsed: a full search: exit 0" 0 "$code"
+has "#4598 lapsed: a full search says some may be missing" "$(printf 'PARTIAL\t')" "$out"
+# Bad arguments call nothing.
+new_case
+lapsed_run lapsed "not a repo"
+is "#4598 lapsed with a bad repository: exit 2" 2 "$code"
+is "#4598 lapsed with a bad repository: gh never called" "" "$(cat "$FAKE/calls")"
 
 echo ""
 echo "passed: $pass, failed: $fail"
