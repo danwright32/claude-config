@@ -2985,11 +2985,10 @@ test('a reply naming another session\'s card for a step draws no card request (#
 })
 
 test('a reply leaving in prose a step another live session\'s card holds draws no card request (#4593)', withOwners, async ($, on) => {
-  const { w } = world(on, {}, heldBy('s2', [EDIT]), { OPEN: 's2' })
+  world(on, {}, heldBy('s2', [EDIT]), { OPEN: 's2' })
   await start($)
   const said = `One thing is still yours to approve: Approve the Vercel env edit at ${EDIT.url}.`
   expect((await turnStop($, said)).block).toBeUndefined()
-  void w
 })
 
 test('the same reply draws the ask once the session holding the step has closed (#4593)', withOwners, async ($, on) => {

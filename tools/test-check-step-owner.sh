@@ -99,7 +99,7 @@ chmod 000 "$D/mods/asker/hooks/register.ts"
 if [ -r "$D/mods/asker/hooks/register.ts" ]; then
   # Root reads a file whatever its mode, so the unreadable case cannot be set up here.
   chmod 644 "$D/mods/asker/hooks/register.ts"
-  echo "UNMEASURED: this user can read a mode 000 file, so an unreadable hooks file cannot be made"
+  echo "SUITE-PART-UNMEASURED an unreadable hooks file, because this user can read a mode 000 file (as root can)"
 else
   out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
   chmod 644 "$D/mods/asker/hooks/register.ts"
