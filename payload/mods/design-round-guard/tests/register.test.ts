@@ -6362,8 +6362,8 @@ test('#3416: a shell script whose own text hands a screen file to a program the 
     'var.sh': 'PAGE=/w/slate/app/page.tsx\nmystery "$PAGE"\n',
     'cd.sh': 'cd /w/slate\nmystery app/globals.css\n',
     'here.sh': 'mystery app/globals.css\n',
-    // The same test as `[`, on no list Dan signed off, held as it is typed whole (#3323).
-    'test.sh': '[[ -f /w/slate/app/page.tsx ]] || exit 1\n',
+    // `[[` only reads (#3602), so what holds this one is the program its test lets run.
+    'test.sh': '[[ -f /w/slate/app/page.tsx ]] && mystery /w/slate/app/page.tsx\n',
     // A program that only reads, in a form of it that runs a program.
     'pre.sh': 'rg --pre ./tool x /w/slate/app/page.tsx\n',
     // In a script that script runs, and in a file it reads in.
@@ -7164,8 +7164,9 @@ test('#3323: a program the write reader does not know, handed a screen file, is 
   for (const command of [
     'prettier --write /w/slate/app/page.tsx',
     'cd /w/slate && mystery app/globals.css',
-    // The same test as `[`, and on no list Dan signed off, so it is held until he adds it.
-    '[[ -f /w/slate/app/page.tsx ]]',
+    // `[[` only reads (#3602): a line with one in it is held for the write beside the test.
+    '[[ -f /w/slate/app/page.tsx ]] && mystery /w/slate/app/page.tsx',
+    '[[ -f /w/slate/app/page.tsx ]] > /w/slate/app/page.tsx',
     // A program that only reads, in a form of it that runs a program or writes a file.
     'rg --pre ./tool x /w/slate/app/page.tsx',
     'cd /w/slate && file -C -m app/page.tsx',
@@ -7190,6 +7191,7 @@ test('#3323: a program on the list of those that only read, and an unknown one h
     'rg main /w/slate/app/page.tsx',
     '[ -f /w/slate/app/page.tsx ]',
     'test -f /w/slate/app/page.tsx',
+    '[[ -f /w/slate/app/page.tsx ]] && echo yes',
     'wc -l /w/slate/app/globals.css',
     'jq . /w/slate/data.json',
     // Not on the list, and handed no look changing file: a test, a file of no look kind, no file.

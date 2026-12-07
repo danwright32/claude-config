@@ -701,10 +701,11 @@ const splitInputs = (words: string[], comparing?: ReadonlySet<number>): { rest: 
 // writing that file (Dan, 2026-11-21, picker answer "Turn it round, with the list (Recommended)").
 // Before, such a program was read as writing nothing, so the next writer nobody had listed was
 // exempt from every guard (L96). The programs below are the exemption: the ones that only read, each
-// signed off by Dan by name, thirteen with that answer and nineteen with "Add them now" the same
-// day. NOTHING IS ADDED HERE WITHOUT HIS SIGN OFF: no name, no pattern, no rule that reads some other
-// program as harmless. docs/mods-design.md ("The programs that only read") holds the same list with
-// his words, and tests/test-read-only-programs.sh fails when the two differ or a name has no reason.
+// signed off by Dan by name, thirteen with that answer, nineteen with "Add them now" the same day,
+// and `[[` on 2026-12-06 (#3602). NOTHING IS ADDED HERE WITHOUT HIS SIGN OFF: no name, no pattern,
+// no rule that reads some other program as harmless. docs/mods-design.md ("The programs that only
+// read") holds the same list with his words, and tests/test-read-only-programs.sh fails when the
+// two differ or a name has no reason.
 //
 // `why` is why it only reads, checked against this Mac's own manual page or help text on
 // 2026-11-21: what it sends anywhere goes to standard output, and a redirect is read as the write
@@ -734,6 +735,10 @@ export const READ_ONLY: Readonly<Record<string, ReadOnly>> = {
   head: { why: 'prints the start of a file' },
   cksum: { why: 'prints a checksum' },
   '[': { why: "the shell's test: answers a question about a file with its exit code" },
+  // Signed off by Dan on 2026-12-06 (#3602), picker answer "Add [[ to the read only list and free
+  // disk full; leave the other two held". A redirect after its closing `]]` and a command it runs
+  // to get one of its words are each still read as what they are.
+  '[[': { why: "the shell's own test written with two brackets: answers with its exit code" },
   stat: { why: "prints a file's details" },
   echo: { why: 'prints its words and opens no file at all' },
   cut: { why: 'prints chosen columns or characters' },

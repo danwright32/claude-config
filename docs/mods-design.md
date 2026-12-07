@@ -537,8 +537,9 @@ that compares two strings inside a `[[ ]]` test (`compares`), and the write read
 command as no write, no input and no run, and a marked word as a word of the test like `==`. What
 is kept: a redirect after the test (`(( n > 3 )) > out.txt`, `[[ a > b ]] > out.txt`) is a write; a
 substitution inside either still runs; `((echo a) > f.txt)`, whose two closing parentheses are not
-written together, is two subshells and a write; `[[` stays a program the reader does not know,
-handed each word of its test (#3323); and a name a sum gives a value (`(( F = 2 ))`, `(( F++ ))`) is
+written together, is two subshells and a write; `[[` stayed a program the reader does not know,
+handed each word of its test (#3323), until Dan listed it as one that only reads on 2026-12-06
+(#3602); and a name a sum gives a value (`(( F = 2 ))`, `(( F++ ))`) is
 one whose value the reader no longer knows, so a later `> out$F` is given as written. Only for bash,
 zsh and ksh, measured on this Mac on 2026-11-21 with each case run in an empty folder: dash does
 write the file (to it `((` opens two subshells and `[[` is a program's name), and sh is dash on
@@ -3434,12 +3435,18 @@ Dan's decisions, each a picker answer on #3323:
 - 2026-11-21, 7:44 PM ET: "Leave the area check out for now (Recommended)". The area check does not
   pick the rule up until gh has a reading of its own (#3412, below).
 
-**The list is an exemption list. Dan signed off these 32 programs by name and no others.** Nothing
+And one picker answer on #3602:
+
+- 2026-12-06: "Add [[ to the read only list and free disk full; leave the other two held". `[[`
+  joins the list, and no other name with it (below, "`[[`, added 2026-12-06").
+
+**The list is an exemption list. Dan signed off these 33 programs by name and no others.** Nothing
 is added without his sign off: no name, no wildcard, no path pattern, no rule that reads some other
-program as harmless. `[[` is not on it, so `[[ -f app/page.tsx ]]` is read as a writer while
-`[ -f app/page.tsx ]` and `test -f app/page.tsx` are not. The reason in each row was checked against
-this Mac's own manual page or help text on 2026-11-21: whatever the program sends anywhere goes to
-standard output, and a redirect is read as the write it is.
+program as harmless. Until 2026-12-06 `[[` was not on it, so `[[ -f app/page.tsx ]]` was read as a
+writer while `[ -f app/page.tsx ]` and `test -f app/page.tsx` were not. The reason in each row was
+checked against this Mac's own manual page or help text on 2026-11-21, and the row for `[[` on
+2026-12-06: whatever the program sends anywhere goes to standard output, and a redirect is read as
+the write it is.
 
 | Program | Why it only reads | A form of it that is read as a writer | Signed off |
 | --- | --- | --- | --- |
@@ -3475,12 +3482,36 @@ standard output, and a redirect is read as the write it is.
 | `mdfind` | prints the files Spotlight finds | none | Dan, 2026-11-21, #3323, "Add them now" |
 | `pdfinfo` | prints a PDF's details; it has no output file option | none | Dan, 2026-11-21, #3323, "Add them now" |
 | `ps` | lists processes | none | Dan, 2026-11-21, #3323, "Add them now" |
+| `[[` | the shell's own test written with two brackets: answers with its exit code | none | Dan, 2026-12-06, #3602, "Add [[ to the read only list and free disk full; leave the other two held" |
 
 The list lives in one place, `READ_ONLY` in mod-kit's `hooks/writes.ts`, and
-`tests/test-read-only-programs.sh` holds it to this table both ways: the same 32 names, the same
-reason, the same forms, and a sign off in every row. It also fails when a name the reader compares a
-command against (a table key, a member of one of its sets, a name in one of its branches) is read
-as a program it does not know.
+`tests/test-read-only-programs.sh` holds it to this table both ways: the same 33 names, the same
+reason, the same forms, and a sign off in every row, the one of 2026-12-06 on the row for `[[` and
+on no other. It also fails when a name the reader compares a command against (a table key, a member
+of one of its sets, a name in one of its branches) is read as a program it does not know.
+
+**`[[`, added 2026-12-06 (#3602).** The design round guard held the disk full skill's suite, whose
+helper tests a word with `[[`, and `[ -f app/page.tsx ]` already ran where `[[ -f app/page.tsx ]]`
+was held. The entry takes away that one reason and the suite is still held for a second, which it
+does not touch: the suite's loop words are looked for inside a substitution that holds `||`, read
+as a pattern the guard cannot read. Every guard that asks the reader shares the list, so a `[[` test handed a file by itself
+is also no longer held by scope modes' overnight check of LESSONS.md, nor asked about by ask before
+saving; each of those suites holds a row for it. What is still read as the write it is, each with a
+test: a redirect after the closing `]]`, a command the test runs to get one of its words
+(`[[ -n $(prettier --write app/page.tsx) ]]`), and whatever runs once the test has answered
+(`[[ -f app/page.tsx ]] && prettier --write app/page.tsx`). Two limits, measured on the personal
+MacBook that day and said so they are never claimed (L460):
+
+- In bash a number comparison (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`) works each side out as a
+  sum, so a command written as plain text inside one side runs, single quoted or held in a
+  variable: `[[ 'a[$(touch x)]' -eq 0 ]]` made the file in bash 3.2.57 and not in zsh 5.9, and `[`
+  and `test` refuse the same word in both ("integer expression expected"). The reader reads no
+  command inside a single quoted word, for any program, and before the entry it handed that word
+  to no guard either (only a word that spells a path is handed on), so the entry changes nothing
+  for such a line. It is why the row's reason claims only what the test answers with.
+- Where `[[` is no test of the shell (quoted, after a setting such as `X=1 [[ -f a ]]`, or in what
+  dash runs), the shell looks for a program of that name. This Mac has none (bash and dash answer
+  "not found"), and one installed under the name is the limit every listed name has, below.
 
 **The forms that write.** Five forms of a listed program write a file or run a program, and each is
 read as any program not on the list is, the refusal saying which form and that the program without
@@ -3507,8 +3538,8 @@ writer it already read, git, a script file run by an interpreter, a module or a 
 npx, a command it marks unread, a listed program above, and the few names it reads by a rule of
 their own (`READ_BY_RULE`: `printf`, whose `-v` sets a variable, `npx`, and the words that run text,
 `eval`, `source`, `.`, `trap` and `alias`). `printf` and `npx` are known because the reader has a
-branch for each, not because Dan listed them. No shell word is exempt: `[[`, `set`, `exit` and
-`sleep` are programs on no list.
+branch for each, not because Dan listed them. No shell word is exempt for being one: `set`, `exit`
+and `sleep` are programs on no list, and `[[` was one until Dan listed it by name (#3602).
 
 **Which words are handed on.** Only a word that spells a path. Not a word through a variable the
 command never sets, a pattern, a command's output, a file on standard input, or the files xargs
@@ -3581,7 +3612,7 @@ Two things are left as they were. The area check reads a script's text as before
 run marked unknown counts for nothing there), by Dan's fourth decision above, until #3412. And in
 both guards a script that passes what it was handed on to such a program (`mystery "$1"`) is not
 caught. The reader hands on only a word that spells a path, which `$1` never does, and it gives
-`case`, `[[`, `exit`, `shift` and `basename` as programs it does not know exactly as it gives
+`case`, `exit`, `shift` and `basename` as programs it does not know exactly as it gives
 `mystery`. A rule reading each one handed `$1` as a route would hold nearly every script handed a
 file again, which #2924, #2407 and #2565 ended, and telling the shell's own words from a real
 program takes a list, which only Dan adds to. In the records below, 1 past call handed a file the

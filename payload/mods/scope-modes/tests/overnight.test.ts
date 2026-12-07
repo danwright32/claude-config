@@ -934,9 +934,11 @@ describe('LESSONS.md, written by any route in command position (L673)', () => {
   // listed program in a form of it that runs a program, and an unpack naming the file as a member.
   // One of the programs Dan listed as only reading is not this check's, as before.
   test('a program the write reader does not know handed LESSONS.md is held as a write of it; one that only reads is not (#3323)', async () => {
-    for (const c of ['mystery payload/LESSONS.md', 'prettier --write ~/.claude/LESSONS.md', '[[ -f payload/LESSONS.md ]]', 'rg --pre ./x rule payload/LESSONS.md', 'cd payload && tar -xf /tmp/a.tar LESSONS.md'])
+    // `[[` is one of the programs that only read (#3602): a line with one in it is held for the
+    // program its test lets run, and by itself it is not this check's.
+    for (const c of ['mystery payload/LESSONS.md', 'prettier --write ~/.claude/LESSONS.md', '[[ -f payload/LESSONS.md ]] && mystery payload/LESSONS.md', 'rg --pre ./x rule payload/LESSONS.md', 'cd payload && tar -xf /tmp/a.tar LESSONS.md'])
       expect({ c, r: await bash(c) }).toEqual({ c, r: 'write to LESSONS.md' })
-    for (const c of ['cat payload/LESSONS.md', 'grep -n L174 payload/LESSONS.md', 'rg rule payload/LESSONS.md', 'wc -l ~/.claude/LESSONS.md', '[ -f payload/LESSONS.md ]', 'mystery payload/notes.md', 'sleep 2'])
+    for (const c of ['cat payload/LESSONS.md', 'grep -n L174 payload/LESSONS.md', 'rg rule payload/LESSONS.md', 'wc -l ~/.claude/LESSONS.md', '[ -f payload/LESSONS.md ]', '[[ -f payload/LESSONS.md ]]', 'mystery payload/notes.md', 'sleep 2'])
       expect({ c, r: await bash(c) }).toEqual({ c, r: undefined })
   })
   // #1682: a tool run through npx and a module run with python -m are runs too, so a formatter given
