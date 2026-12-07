@@ -473,7 +473,7 @@ live_store_regenerated_with_lessons(){ # <path> -> 0 when that is the change it 
 #      so a suite bound to the real path, writing it through the code it tests, changes one of the
 #      settings below. Those stay counted whoever changed them, a person's /effort pick on a shared
 #      model included, because the two are indistinguishable there and a suite is the costlier
-#      mistake to excuse. Since the sync adds three deny rules under permissions (#3563), that
+#      mistake to excuse. Since the sync adds the shared deny rules under permissions (#3563), that
 #      covers any change under permissions too: a permission granted for good during a run, or a
 #      rule added by hand, is counted and no longer excused. A real apply is excused already, by
 #      the sync's own record.

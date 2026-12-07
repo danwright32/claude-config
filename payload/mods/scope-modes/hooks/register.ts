@@ -48,7 +48,7 @@ import {
   type NightRepos,
   type Scripts,
 } from './mergedeploy.ts'
-import { NEVER_ASKED, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type GithubOf, type Look } from './overnight.ts'
+import { NEVER_ASKED, awakeMarkRefusal, namesSleepState, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type GithubOf, type Look } from './overnight.ts'
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, type GitRead } from './gitplace.ts'
 import { committedHosts, groupAfter, tabsAfter, type Browser, type BrowserTabs, type TabsAcross, type TestHosts } from './browser.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
@@ -150,7 +150,7 @@ import {
 } from './branchasked.ts'
 import { alreadyPut, ASLEEP_DELIVERY, deliveryOf, heldAsleep, heldUntilWake, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
 import { reportBase, reportTitle } from './reportname.ts'
-import { awakeMark, giveBack, hereNote, herePrompt, hereUndelivered, leaveNight, notPutHere, placeMark, sleepWhileHere, type PutHere, type QueueLeft } from './wakehere.ts'
+import { awakeMark, giveBack, hereMarkDenied, hereMarkUnchecked, hereNote, herePrompt, hereUndelivered, leaveNight, notPutHere, ownMarkFinding, placeMark, sleepWhileHere, unexplainedToast, type PutHere, type QueueLeft } from './wakehere.ts'
 import { scopesAskedOffIn, triggersIn, type Trigger } from './triggers.ts'
 import { acknowledge, ackOff, ackOffSaid, ackOn, ackOnSaid, MODE_DEF } from './modes.ts'
 import { isNewer, placeFile, placeSaid, placeText, readPlace, type PlaceHow, type PlaceOutcome } from './place.ts'
@@ -342,6 +342,23 @@ const setAskedUp = async ($: EngineInterface, generation: string) => {
     await $.state.set(askedUpRef, generation)
   } catch (err) {
     $.ui.log(`scope-modes: could not record that Dan was asked whether he is up: ${msg(err)}`, { to: 'debug' })
+  }
+}
+// The night this session's own /wake-here wrote its awake mark for, and the night whose unexplained
+// mark it has reported (#4498), each by its generation and each kept as the ask above is: in the
+// module, which decides while it holds one, and in $.state for a fresh module after a reload. A
+// record that cannot be written never stops /wake-here; only a reload then loses it. Null is a
+// mark /wake-here set out to write and could not, which is no record of one.
+const markedHereRef = { plugin: 'scope-modes', key: 'markedHere' } as const
+const markReportedRef = { plugin: 'scope-modes', key: 'markReported' } as const
+let markedHere: string | null | undefined
+let markReported: string | undefined
+const setMarkedHere = async ($: EngineInterface, generation: string | null) => {
+  markedHere = generation
+  try {
+    await $.state.set(markedHereRef, generation)
+  } catch (err) {
+    $.ui.log(`scope-modes: could not record ${generation === null ? 'that /wake-here did not write' : 'that /wake-here wrote'} this session's awake mark (${msg(err)}), so a reload may read the mark the other way`, { to: 'debug' })
   }
 }
 
@@ -3223,6 +3240,30 @@ const reportMinute = async ($: EngineInterface, reading: SleepReading) => {
   reportNamed.add(generation)
   const unrendered = await report($, ['render', '--record', (await sleepPaths($)).current])
   if (unrendered) $.ui.log(`scope-modes: this session's sleep report was named but could not be rendered yet (${unrendered})`, { to: 'debug' })
+}
+
+// Each minute in a session that reads as out of the night (#4498): a mark its own /wake-here did
+// not write is put in the night's report once and said to Dan, and left where it is (ownMarkFinding,
+// wakehere.ts). A record that cannot be read throws, so the minute reports nothing it did not
+// measure. A note that cannot be written is said once and tried again at the next minute.
+let markUnwritten: string | undefined
+const markMinute = async ($: EngineInterface, reading: SessionReading) => {
+  if (reading.state !== 'awake-here') return
+  const p = await sleepPaths($)
+  const self = await $.session.id()
+  const marked = markedHere !== undefined ? markedHere : ((await $.state.get(markedHereRef)).value ?? null)
+  const found = ownMarkFinding(reading, marked, markReported ?? (await $.state.get(markReportedRef)).value ?? null, night => awakeFileOf(p.home, night, self))
+  if (!found) return
+  try {
+    await sleepNote($, p.current, { kind: 'finding', at: await $.clock.now(), by: self, text: found.text })
+  } catch (err) {
+    if (markUnwritten !== found.night) $.ui.toast(unexplainedToast(found.text, msg(err)))
+    markUnwritten = found.night
+    return
+  }
+  markReported = found.night
+  await $.state.set(markReportedRef, found.night).catch(err => $.ui.log(`scope-modes: could not record that this session's unexplained awake mark was reported (${msg(err)}), so a reload reports it again`, { to: 'debug' }))
+  $.ui.toast(unexplainedToast(found.text))
 }
 
 // ---- The morning reminder (#1107): its decisions are in hooks/morning.ts ----
@@ -6118,6 +6159,12 @@ export const register: Register = on => {
         } catch (err) {
           $.ui.log(`scope-modes: the minute's check for this session's sleep report failed: ${msg(err)}`, { to: 'debug' })
         }
+        // Out of the night by a mark this session's own /wake-here did not write: reported once (#4498).
+        try {
+          await markMinute($, seen)
+        } catch (err) {
+          $.ui.log(`scope-modes: the minute's check of this session's awake mark failed: ${msg(err)}`, { to: 'debug' })
+        }
         // Once a session, awake: its repository's proposals no session was open to offer (#1286).
         try {
           await offerBacklog($, seen)
@@ -6206,7 +6253,14 @@ export const register: Register = on => {
       mark: async night => {
         const self = await $.session.id()
         const io = { run: (argv: string[]) => run($, argv), write: (path: string, text: string) => $.fs.write(path, text), read: (path: string) => $.fs.read(path) }
-        return placeMark(io, awakeFileOf((await sleepPaths($)).home, night, self), awakeMark(night, self, await $.clock.now()))
+        const mark = awakeFileOf((await sleepPaths($)).home, night, self)
+        const text = awakeMark(night, self, await $.clock.now())
+        // Recorded before the mark is written, so the minute's check never meets this mark with no
+        // record of it (#4498), and taken back when the mark could not be placed.
+        await setMarkedHere($, night)
+        const unwritten = await placeMark(io, mark, text)
+        if (unwritten !== null) await setMarkedHere($, null)
+        return unwritten
       },
       queue: (record, fresh) => leaveQueue($, record, fresh),
       shown: async record => {
@@ -6599,6 +6653,25 @@ export const register: Register = on => {
         }
         await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${over.what}: ${over.why}.`, safeWay: 'Claude leaves it for the morning report.' })
         return { deny: over.deny }
+      }
+    }
+
+    // A session that left the night is past the overnight list, but while the night runs the marks
+    // stay /wake-here's alone (#4498). Dan is at this session, so a check that throws refuses only
+    // a call that names the sleep state folder, never every call as it does in a sleeping one.
+    if (sleeping.state === 'awake-here') {
+      let what: string | undefined
+      try {
+        what = awakeMarkRefusal({ tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd: await $.session.cwd(), home: (await $.env.get('HOME')) ?? '' })
+      } catch (err) {
+        const news = skewNews(err, MOD)
+        if (news) $.ui.toast(news)
+        if (namesSleepState(`${raw} ${String(input.file_path ?? input.notebook_path ?? '')}`)) return { deny: hereMarkUnchecked(msg(err)) }
+        $.ui.log(`scope-modes: a call in a session out of sleep mode could not be checked for a change to an awake mark (${msg(err)}); it names no sleep state folder, so it was let through`, { to: 'debug' })
+      }
+      if (what) {
+        await $.modkit.blocked({ toolUseId, guard: 'Sleep mode', reason: `Sleep mode is still on for the rest of this Mac, so this would not ${what}.`, safeWay: 'Dan types /wake-here in the session he wants awake.' })
+        return { deny: hereMarkDenied(what, readableWay(what)) }
       }
     }
 
