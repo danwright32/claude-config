@@ -429,6 +429,19 @@ case "$MSG" in *"whole working tree"*) check "#4050 push hook: and the add is re
                *) check "#4050 push hook: and the add is read, not widened" ok ;; esac
 run_push "$W/notes" "git add ../src/c.ts && git commit -qm c && git push"
 want_rc 0 "#4050 push hook: an untracked deferral the add from a subfolder does not name is not this commit's"
+# The folder the command was typed in cannot be entered when the add's paths are read there. The
+# push is allowed, as it is for everything this hook cannot measure, and the notice says the commit
+# was not read: it is never taken for a commit that carries nothing. The stand in for git takes the
+# folder away once the hook has asked for the top.
+. "$DIR/lib/test_vanishing_folder_git.sh" || check "#4050 lib/test_vanishing_folder_git.sh loads" "it is missing"
+W="$(mk_repo p6g)"
+commit_file "$W" notes/plain.txt $'nothing to see\n'
+( cd "$W" && mkdir -p src && printf '// TODO wire the retry\n' > src/b.ts )
+vanishing_folder_git "$WORK/vanish-git" "$W/src" || check "#4050 the stand in for git is written" "it could not be"
+PATH="$WORK/vanish-git:$PATH" run_push "$W/src" "git add b.ts && git commit -qm b && git push"
+want_rc 0 "#4050 push hook: a typed folder that cannot be entered when the add is read allows the push"
+want_notice 'skipped, what the commit will carry could not be read from .*/src, so nothing was judged' "#4050 push hook: and says the commit was not read"
+if [ -d "$W/src.gone" ]; then check "#4050 push hook: the stand in took the folder away" ok; else check "#4050 push hook: the stand in took the folder away" "it never did, so the rows above measured nothing"; fi
 
 # Only ADDED lines: a pre-existing deferral untouched by this push is not this push's fault.
 W="$(mk_repo p7)"

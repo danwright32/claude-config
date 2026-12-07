@@ -488,6 +488,22 @@ W="$(mk_repo "$WORKDIR/subcount")"
 run_hook "$W" "git push"
 want_says "weighed $_bb_repos repositor" "#4050 a folder's own record does not count as another repository"
 
+# The folder the push was typed in cannot be entered when the hook goes back for its name, so a
+# build there was never looked for. That is refused: read as a push typed at the top, the top alone
+# was weighed and nothing was said about the folder. The stand in for git takes the folder away
+# once the hook has asked for the top.
+. "$DIR/lib/test_vanishing_folder_git.sh" || bad "#4050 lib/test_vanishing_folder_git.sh is missing"
+W="$(mk_repo "$WORKDIR/subgone")"
+mkdir -p "$W/docs"
+chunk "$W" ".next/static/chunks/main.js" 120000 60
+vanishing_folder_git "$WORKDIR/vanish-git" "$W/docs" || bad "#4050 the stand in for git could not be written"
+PATH="$WORKDIR/vanish-git:$PATH" run_hook "$W/docs" "git push"
+want_rc 2 "#4050 a typed folder that cannot be entered again refuses the push"
+want_says "/docs, the folder this push was typed in" "#4050 and the refusal names the folder"
+want_says "SKIP_BUNDLE_BUDGET_CHECK=1" "#4050 and gives the override"
+[ -z "$(record_total "$W")" ] && ok || bad "#4050 a push that was not weighed must record nothing"
+if [ -d "$W/docs.gone" ]; then ok; else bad "#4050 the stand in never took the folder away, so the rows above measured nothing"; fi
+
 # --- #2600: the measurer leaves no bytecode in lib -------------------------------------------------
 # check-bundle-budget.sh runs it as plain python3, and its ratchet import left
 # lib/__pycache__/ratchet.cpython-*.pyc, which failed test-work-names.sh's #2444 check beside this

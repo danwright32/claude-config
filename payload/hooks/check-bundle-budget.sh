@@ -265,7 +265,14 @@ weighed_line(){  # $1 = its exit code, $2 = what it printed
 
 # The folder the push was typed in, as git names it from the top: empty at the top itself, where
 # there is one folder and one weighing.
-sub="$(cd "$run_dir" 2>/dev/null && git rev-parse --show-prefix 2>/dev/null)"
+sub="$(ps_folder_from_top "$run_dir")" || {
+  # No name is also the answer for the top, so going on would weigh the top alone and say nothing
+  # about the folder the push was typed in. Refused before anything is weighed or recorded.
+  echo "PUSH BLOCKED: check-bundle-budget.sh could not go back to $run_dir, the folder this push was typed in, so a build there was not weighed. A push it cannot judge is not let through as clean." >&2
+  echo "Nothing here is a finding about your change, and nothing was recorded. Push again from a folder that still exists." >&2
+  echo "OVERRIDE, this one push, recording nothing: SKIP_BUNDLE_BUDGET_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
 if [ -z "$sub" ]; then
   weigh "$top" ""
   out="$W_OUT"; rc="$W_RC"

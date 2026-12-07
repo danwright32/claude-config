@@ -80,7 +80,7 @@ did_not_run() {
 # with no error and defines only those above the cut, so the load asks for each one, and
 # test-gates-fail-closed.sh fails on a call this list lacks. ps_base_ref is the last function that
 # library defines, so asking for it also covers, by where it sits, the helpers the others call.
-PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_has_override ps_repo_dir ps_base_ref ps_merge_base ps_merged_apart)
+PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_has_override ps_repo_dir ps_folder_from_top ps_base_ref ps_merge_base ps_merged_apart)
 # shellcheck source=lib/push-scope.sh
 { . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PS_NEEDS[@]}" >/dev/null; } || {
   # Unlike what this check could not measure, this library gone is not let through. Missing, or in
@@ -182,7 +182,14 @@ read_folder(){  # $1 = the folder handed to the detector
 
 # The folder the push was typed in, as git names it from the top: empty at the top itself, where
 # there is one folder and one reading.
-sub="$(cd "$run_dir" 2>/dev/null && git rev-parse --show-prefix 2>/dev/null)"
+sub="$(ps_folder_from_top "$run_dir")" || {
+  # No name is also the answer for the top, so going on would judge the top alone and say nothing
+  # about the folder the push was typed in.
+  echo "PUSH BLOCKED: check-public-assets.sh could not go back to $run_dir, the folder this push was typed in, so public/, static/ and assets/ there were not judged. A push it cannot judge is not let through as clean." >&2
+  echo "Nothing here is a finding about your change. Push again from a folder that still exists." >&2
+  echo "OVERRIDE, this one push: SKIP_ASSET_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
 sub_findings=0
 read_folder "$top"
 if [ -z "$sub" ]; then

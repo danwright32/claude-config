@@ -133,7 +133,7 @@ if ps_has_override "$cmd" SKIP_DUPLICATION_CHECK; then
 fi
 
 # One line on every path that measured nothing, so a skip never reads as a pass (L98).
-skip() { hook_allow_notice "duplication check: skipped, $1"; }
+skip() { hook_allow_notice "duplication check: skipped, $1${typed_note:-}"; }
 
 [ -f "$DETECTOR" ] || skip "the detector $DETECTOR is not installed, so nothing was compared."
 command -v python3 >/dev/null 2>&1 || skip "python3 is not on the PATH, so nothing was compared."
@@ -159,7 +159,14 @@ ps_commit_in_chain "$cmd" && from_worktree=1
 # ending in a slash. A subfolder that holds source roots of its own is compared as well as the top,
 # in a comparison of its own, so a copy added inside a package is still refused when the push is
 # typed in that package.
-sub="$(cd "$run_dir" 2>/dev/null && git rev-parse --show-prefix 2>/dev/null)"
+#
+# No name is also the answer for the top, so a folder that could not be named would read as a push
+# typed there. The top is still compared, and every outcome says the folder's own roots were not.
+typed_note=""
+sub="$(ps_folder_from_top "$run_dir")" || {
+  sub=""
+  typed_note=" The folder this push was typed in, $run_dir, could not be entered, so source roots of its own were not compared."
+}
 
 # Which source roots the pushed side holds in one folder of the repository. Asked of the detector,
 # so the list exists once.
@@ -338,7 +345,7 @@ if [ "$rc" -ne 1 ] && [ "$sub_rc" -ne 1 ]; then
   not_made=""
   [ "$rc" -eq 3 ] && not_made=" The source roots at the top were not compared: $unread."
   [ "$sub_rc" -eq 3 ] && not_made=" The source roots in $sub were not compared: $sub_unread."
-  hook_allow_notice "duplication check: no new duplicate groups ($measured; against $(git rev-parse --short "$mb" 2>/dev/null)$merged_note).$not_made${all_marks:+
+  hook_allow_notice "duplication check: no new duplicate groups ($measured; against $(git rev-parse --short "$mb" 2>/dev/null)$merged_note).$not_made$typed_note${all_marks:+
 $all_marks}"
 fi
 
@@ -385,6 +392,10 @@ roots_said() {  # $1 = a list of roots, one a line; $2 = the folder they are in 
     echo ""
   elif [ "$sub_rc" -eq 3 ]; then
     echo "The source roots in $sub were not compared: $sub_unread."
+    echo ""
+  fi
+  if [ -n "$typed_note" ]; then
+    echo "${typed_note# }"
     echo ""
   fi
   if [ -n "$all_marks" ]; then

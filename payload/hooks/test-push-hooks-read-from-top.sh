@@ -30,6 +30,12 @@
 # could not be entered, and a hook that goes on reads it as a commit taking nothing beyond the
 # index and lets the push through unjudged.
 #
+# The same goes for the folder's name. A hook that asks git what the folder it kept is called from
+# the top (`git rev-parse --show-prefix` in a subshell that enters it, or ps_folder_from_top) tests
+# the answer's exit code on that line, `)" ||`: nothing printed is the answer for the top itself,
+# so a folder that could not be entered reads as a push typed at the top, and the folder's own
+# reading is dropped with nothing said.
+#
 # WHAT IS NOT: a hook that takes ps_repo_dirs (each folder is handed on with git -C), a hook that
 # reads the push some other way than ps_repo_dir, a path read inside a library a hook calls, and a
 # path held in a variable. A hook that stands at the top and then reads the folder the command
@@ -75,6 +81,8 @@ MOVES = re.compile(r'(^|[;&|(\s])pc_resolve\b')
 KEPT = re.compile(r'(\w+)="\$PWD"')
 TAKES = re.compile(r'(\w+)="\$\((?:cd [^&]*&&\s*ps_pending_files|ps_pending_files_in)\b')
 ASK_WITHIN = 8
+NAMES = re.compile(r'\w+="\$\((?:cd [^&]*&&\s*git rev-parse --show-prefix|ps_folder_from_top)\b')
+TESTED = re.compile(r'\)"\s*\|\|')
 
 
 def scan(path):
@@ -106,6 +114,8 @@ def scan(path):
             continue
         if "ps_pending_files" in line and takes_pending is None:
             takes_pending = i
+        if NAMES.search(line) and not TESTED.search(line):
+            found.append((i + 1, "names the folder it kept from the top and never asks whether git answered", line.strip()))
         m = TAKES.search(line)
         if m:
             asks = re.compile(r'\[ -n "\$\{?%s\}?" \] \|\|' % re.escape(m.group(1)))
@@ -216,6 +226,11 @@ to_top(){ printf '%s\n' 'top="$(git rev-parse --show-toplevel 2>/dev/null)" || e
 { head_of; printf '%s\n' 'run_dir="$PWD"'; to_top; printf '%s\n' 'pending_list="$(cd "$run_dir" 2>/dev/null && ps_pending_files "$cmd")"' '[ "${pending_list%%WIDENED*}" = "" ] && scope_unknown=1'; } > "$F/bad-pending-unasked.sh"
 { head_of; printf '%s\n' 'run_dir="$PWD"'; to_top; printf '%s\n' 'pending_list="$(ps_pending_files_in "$run_dir" "$cmd")"' '[ "${pending_list%%WIDENED*}" = "" ] && scope_unknown=1'; } > "$F/bad-pending-in-unasked.sh"
 { head_of; printf '%s\n' 'run_dir="$PWD"'; to_top; printf '%s\n' 'pending_list="$(ps_pending_files_in "$run_dir" "$cmd")"' '# An empty answer is a reading that did not happen.' '[ -n "$pending_list" ] || exit 2' '[ "${pending_list%%WIDENED*}" = "" ] && scope_unknown=1'; } > "$F/good-pending-asked.sh"
+# The kept folder's name from the top, with the answer's exit code never tested: a folder that
+# cannot be entered then reads as the top. Either spelling, and the one that tests it.
+{ head_of; printf '%s\n' 'run_dir="$PWD"'; to_top; printf '%s\n' 'sub="$(cd "$run_dir" 2>/dev/null && git rev-parse --show-prefix 2>/dev/null)"' '[ -z "$sub" ] && exit 0'; } > "$F/bad-name-untested.sh"
+{ head_of; printf '%s\n' 'run_dir="$PWD"'; to_top; printf '%s\n' 'sub="$(ps_folder_from_top "$run_dir")"' '[ -z "$sub" ] && exit 0'; } > "$F/bad-name-in-untested.sh"
+{ head_of; printf '%s\n' 'run_dir="$PWD"'; to_top; printf '%s\n' 'sub="$(ps_folder_from_top "$run_dir")" || exit 2' '[ -z "$sub" ] && exit 0'; } > "$F/good-name-tested.sh"
 # Not a push hook, and a push hook that never asks ps_repo_dir: neither is judged.
 printf '%s\n' '#!/usr/bin/env bash' 'repo_dir="$(ps_repo_dir "$cmd" "$cwd" ps_is_git_add)" || exit 0' '[ -f payload/x ] || exit 0' > "$F/other-action.sh"
 printf '%s\n' '#!/usr/bin/env bash' 'ps_is_git_push "$cmd" || exit 0' '[ -f payload/x ] || exit 0' > "$F/no-folder.sh"
@@ -253,6 +268,8 @@ want_finding bad-dash-c.sh "lists, searches or archives a tree"
 want_finding bad-pc-resolve-at-top.sh "calls pc_resolve from the top"
 want_finding bad-pending-unasked.sh "never asks whether the reading happened"
 want_finding bad-pending-in-unasked.sh "never asks whether the reading happened"
+want_finding bad-name-untested.sh "never asks whether git answered"
+want_finding bad-name-in-untested.sh "never asks whether git answered"
 want_finding bad-read-after-back.sh "tests a file by a path relative to the working folder"
 want_clean good-top-first.sh
 want_clean good-pc-resolve.sh
@@ -262,6 +279,7 @@ want_clean good-dash-c-top.sh
 want_clean good-named-folder.sh
 want_clean good-pc-resolve-back.sh
 want_clean good-pending-asked.sh
+want_clean good-name-tested.sh
 want_unjudged other-action.sh
 want_unjudged no-folder.sh
 want_unjudged test-a-suite.sh
@@ -283,7 +301,7 @@ done
 if [ -z "$findings" ]; then
   ok
 else
-  bad "a push hook reads a path in the repository before it stands at the top, so a push typed in a subfolder is judged on that folder alone, or not at all. After the hook's cd into the folder ps_repo_dir answered, ask git for the top (git rev-parse --show-toplevel), cd there, and read from there; keep the folder the command runs in under a name of its own for what is written relative to it (the paths a git add names), and cd back into it on a line of its own before a call of pc_resolve, which reads those paths where the shell stands and then moves to the top itself. A hook that reads ps_pending_files in that folder from the top asks for it through ps_pending_files_in and refuses, or says it skipped, when the answer is empty: a folder that could not be entered is not a commit that takes nothing."
+  bad "a push hook reads a path in the repository before it stands at the top, so a push typed in a subfolder is judged on that folder alone, or not at all. After the hook's cd into the folder ps_repo_dir answered, ask git for the top (git rev-parse --show-toplevel), cd there, and read from there; keep the folder the command runs in under a name of its own for what is written relative to it (the paths a git add names), and cd back into it on a line of its own before a call of pc_resolve, which reads those paths where the shell stands and then moves to the top itself. A hook that reads ps_pending_files in that folder from the top asks for it through ps_pending_files_in and refuses, or says it skipped, when the answer is empty: a folder that could not be entered is not a commit that takes nothing. And a hook that names that folder from the top asks through ps_folder_from_top and tests its exit code on the same line: nothing printed is the answer for the top, so an unanswered question reads as a push typed there."
   printf '%s\n' "$findings" | sed 's/^FINDING /  /'
 fi
 echo "push hooks judged: $scanned"

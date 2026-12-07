@@ -1981,7 +1981,10 @@ hooks read that folder as well as the top, on purpose and under a name of its ow
 when either reading would: the duplication check also compares the source roots of a subfolder
 the push is typed in (a package of a repository of several), and the bundle budget and the public
 assets check also look for build output and for `public/` there, since an app in a subfolder keeps
-both in it. Each finding is said under the folder its paths are written from. A build below the
+both in it. Each finding is said under the folder its paths are written from. They name that
+folder from the top through `ps_folder_from_top`, and one that cannot be named is never taken for
+the top: the bundle budget and the public assets check refuse, and the duplication check compares
+the top and says the folder's own source roots were not compared. A build below the
 top has a bundle record of its own, so two builds in one repository are never judged against each
 other's total. `test-push-hooks-read-from-top.sh`
 fails when a push hook reads a path before it stands at the top, and its header says what it

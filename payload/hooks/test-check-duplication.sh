@@ -439,6 +439,26 @@ want_lacks "#4050 and reads the add's paths from the folder it runs in, so nothi
 run_hook "$W/src" "git add mine.ts && git commit -qm mine && git push"
 want_eq "#4050 untracked copies an add from a subfolder does not name are not this commit's" 0 "$HOOK_RC"
 want_has "#4050 and that pass is a measurement, not a skip" "no new duplicate groups" "$HOOK_OUT"
+#     The folder the push was typed in cannot be entered when the hook goes back to it. The top's
+#     source roots are still compared and the notice says the folder's own were not, and a commit
+#     and push there is allowed with the notice that the commit was not read. Neither is taken for
+#     a push typed at the top, or for a commit that carries nothing. The stand in for git takes
+#     the folder away once the hook has asked for the top.
+. "$DIR/lib/test_vanishing_folder_git.sh" || bad "#4050 lib/test_vanishing_folder_git.sh is missing"
+W="$(mk_repo subgone src/clean.ts 'export const clean = 1;' pkg/lib/c.ts 'export const c = 2;')"
+vanishing_folder_git "$WORKDIR/vanish-git-a" "$W/pkg" || bad "#4050 the stand in for git could not be written"
+PATH="$WORKDIR/vanish-git-a:$PATH" run_hook "$W/pkg" "git push"
+want_eq "#4050 a typed folder that cannot be entered again still has the top compared" 0 "$HOOK_RC"
+want_has "#4050 and the pass says what it measured at the top" "no new duplicate groups" "$HOOK_OUT"
+want_has "#4050 and says the folder's own source roots were not compared" "pkg, could not be entered, so source roots of its own were not compared" "$HOOK_OUT"
+if [ -d "$W/pkg.gone" ]; then ok; else bad "#4050 the stand in never took the folder away, so the rows above measured nothing"; fi
+W="$(mk_repo subgonepending src/clean.ts 'export const clean = 1;')"
+( cd "$W" && printf '%s\n' 'export const mine = 2;' > src/mine.ts )
+vanishing_folder_git "$WORKDIR/vanish-git-b" "$W/src" || bad "#4050 the stand in for git could not be written"
+PATH="$WORKDIR/vanish-git-b:$PATH" run_hook "$W/src" "git add mine.ts && git commit -qm mine && git push"
+want_eq "#4050 a commit and push typed in a folder that cannot be entered again is allowed" 0 "$HOOK_RC"
+want_has "#4050 and says the commit was not read" "what the commit will carry could not be read from" "$HOOK_OUT"
+if [ -d "$W/src.gone" ]; then ok; else bad "#4050 the stand in never took the folder away, so the rows above measured nothing"; fi
 
 # 3. Existing duplication never fails a push: the base already holds the pair, the push adds a
 #    file that copies nothing. Built by hand because mk_repo's base takes one file.

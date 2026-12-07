@@ -2510,6 +2510,14 @@ ps_pending_files_in() {   # $1 = the folder the command runs in  $2 = command
   ( cd "$1" 2>/dev/null && ps_pending_files "$2" )
 }
 
+# The folder the command runs in as git names it from the top of the repository, for the same hook:
+# nothing for the top itself, otherwise a path ending in a slash. Fails when the folder cannot be
+# entered or git cannot answer. Nothing printed is also the answer for the top, so the caller tests
+# the exit code, or a folder it could not name reads as a push typed at the top.
+ps_folder_from_top() {   # $1 = the folder the command runs in
+  ( cd "$1" 2>/dev/null && git rev-parse --show-prefix 2>/dev/null )
+}
+
 # ---- where a push's range starts: the contract (claude-config#441) ----
 # A push hook meets three situations, and each needs a different answer when the merge base with the
 # base ref comes back as HEAD itself. One helper with one fallback served the first and was wrong

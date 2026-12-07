@@ -180,6 +180,20 @@ want_code 0 "#4050 a clean app at the top passes from docs/"
 want_says "Checked 2 assets under public/" "#4050 and the pass carries the top's summary, so it was judged"
 want_silent_on "ASSET CHECK SKIPPED" "#4050 and is not reported as skipped"
 
+# The folder the push was typed in cannot be entered when the hook goes back for its name, so its
+# own asset folders were never looked for. That is refused: read as a push typed at the top, the
+# top alone was judged and the push went through with nothing said about the folder. The stand in
+# for git takes the folder away once the hook has asked for the top.
+. "$DIR/lib/test_vanishing_folder_git.sh" || bad "#4050 lib/test_vanishing_folder_git.sh is missing"
+W="$(mk_repo subgone)"
+mkdir -p "$W/docs"; echo guide > "$W/docs/guide.md"; commit_all "$W"
+vanishing_folder_git "$WORK/vanish-git" "$W/docs" || bad "#4050 the stand in for git could not be written"
+PATH="$WORK/vanish-git:$PATH" run_hook "$W/docs" "git push"
+want_code 2 "#4050 a typed folder that cannot be entered again refuses the push"
+want_says "/docs, the folder this push was typed in" "#4050 and the refusal names the folder"
+want_says "SKIP_ASSET_CHECK=1" "#4050 and gives the override"
+if [ -d "$W/docs.gone" ]; then ok; else bad "#4050 the stand in never took the folder away, so the rows above measured nothing"; fi
+
 # An app in a subfolder, with the push typed there: refused before this change, and still.
 mk_pkg_app(){  # $1 = repo: adds pkg/, an app of its own with one referenced asset
   mkdir -p "$1/pkg/src" "$1/pkg/public"
