@@ -1126,8 +1126,8 @@ else
   sw_from="$(cd "$DIR/.." && pwd)"; sw_pre=""
 fi
 # How much of the gate's budget each judgement of a real suite or script used (claude-config#4328).
-# Each of these judgements runs on the gate's real clock, and on 2026-12-07 the one of
-# test-pr-review.sh ran out of the gate's 11 seconds on GitHub's runners three times in a row. The
+# Each of these judgements runs on the gate's real clock, so a suite that grows can push its
+# judgement past the budget and the row above it goes red on a change that never touched it. The
 # gate writes the seconds it spent judging, on the clock its budget is held to, to the file
 # SLACK_GATE_TIME_LOG names, and each is held to 80 percent of the budget, so a judgement creeping
 # toward the budget fails here before it fails the row above it. The budget is read from the gate's
