@@ -1760,7 +1760,7 @@ check "F6 naming the agent's record" "RECORD NOT READ: the record of the agent z
 tx bash "${TX%.jsonl}/subagents/agent-shut4.jsonl" "$CALL" "$CREATE"
 chmod 000 "${TX%.jsonl}/subagents/agent-shut4.jsonl"
 if [ -r "${TX%.jsonl}/subagents/agent-shut4.jsonl" ]; then
-  echo "UNMEASURED: a file with no permissions is still readable here (run as root?), so an agent's record that cannot be opened was not tried"
+  echo "SUITE-PART-UNMEASURED a file with no permissions is still readable here (run as root?), so an agent's record that cannot be opened was not tried"
 else
   PAYLOAD_AGENT=shut4 payload_of "$REPO" "$CREATE" | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
   check_eq "F6 a subagent whose own record cannot be opened is refused" "2" "$rc"
