@@ -126,7 +126,7 @@ def main():
             for path, n in asks:
                 refused.append(f'{os.path.relpath(path, payload)}:{n}: asks a session to pin a step, and the {mod} mod reads no step owner helper (none of its hooks imports one and calls it, or it has no copy of the helper to import). Import holderOf or standsDown from its copy of mod-kit\'s hooks/stepowner.ts (cp payload/mods/mod-kit/hooks/stepowner.ts payload/mods/{mod}/hooks/mod-kit/stepowner.ts), call it, and stand down for a step another open session\'s card holds, as manual steps does.')
     hooks = os.path.join(payload, 'hooks')
-    for top, dirs, files in os.walk(hooks):
+    for top, dirs, files in os.walk(hooks, onerror=unlistable):
         dirs.sort()
         for name in sorted(files):
             if not name.endswith(('.sh', '.py')) or name.startswith('test-') or name.startswith('test_'):

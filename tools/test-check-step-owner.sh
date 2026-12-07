@@ -121,6 +121,20 @@ else
     || bad "a hooks folder that cannot be listed exits 2, naming it and saying it could not be listed (rc $rc)" "$out"
 fi
 
+# 14. The same for a folder under the payload's own shell and python hooks.
+D="$(mk unlistable-shell "$ASK" helper)"
+mkdir -p "$D/hooks/deeper"
+chmod 000 "$D/hooks/deeper"
+if ls "$D/hooks/deeper" >/dev/null 2>&1; then
+  chmod 755 "$D/hooks/deeper"
+  echo "SUITE-PART-UNMEASURED an unlistable shell hooks folder, because this user can list a mode 000 folder (as root can)"
+else
+  out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
+  chmod 755 "$D/hooks/deeper"
+  [ "$rc" -eq 2 ] && grep -q 'hooks/deeper' <<< "$out" && grep -q 'could not be listed' <<< "$out" && ok \
+    || bad "a shell hooks folder that cannot be listed exits 2, naming it (rc $rc)" "$out"
+fi
+
 # 7. A payload with no mods folder is a refusal, never a pass over nothing read.
 out="$(python3 "$TOOL" "$TMP/nothing-here" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && ok || bad "a payload that is not there is refused with its own code (rc $rc)" "$out"
