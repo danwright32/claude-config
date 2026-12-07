@@ -102,5 +102,22 @@ warning 1796277000 line
 out="$(say "")"
 check "no session: the warning is still said" has "$out" "9701"
 
+# ==== 8. a byte that is not UTF-8 before the session id does not hide it ====
+odd_locale=""
+if . "$HERE/lib/test_bad_byte_locale.sh"; then odd_locale="$(bad_byte_locale)"
+else fail=$((fail + 1)); echo "FAIL: lib/test_bad_byte_locale.sh is missing, so the rows of a payload that is not UTF-8 have no locale to run under"; fi
+odd_payload="$(printf '{"prompt":"a\377b","session_id":"s9","hook_event_name":"UserPromptSubmit"}')"
+if [ -z "$odd_locale" ]; then :
+elif LC_ALL="$odd_locale" bash -c '[[ $1 =~ \"session_id\" ]]' _ "$odd_payload"; then
+  echo "SUITE-PART-UNMEASURED: under $odd_locale bash's =~ reads past a byte that is not UTF-8 here, so whether the hook finds the session id after one is not measured"
+else
+  warning 1796277000 line
+  out="$(printf '%s' "$odd_payload" | env LC_ALL="$odd_locale" CLAUDE_PROCESS_COUNT_DIR="$COUNT" CLAUDE_PROCESS_NOTICE_STATE_DIR="$TOLD" \
+    CLAUDE_PROCESS_NOTICE_NOW="$NOW" bash "$HOOK" 2>/dev/null)"
+  check "a byte that is not UTF-8 before the session id: the warning is said" has "$out" "9701"
+  out="$(say s9)"
+  check "a byte that is not UTF-8 before the session id: it was told to that session, so its next prompt says nothing" test -z "$out"
+fi
+
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

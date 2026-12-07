@@ -181,6 +181,20 @@ NOW=1796280600 pc "$ORDINARY" poll >/dev/null
 check "the next hour: one row for the hour that ended, with its top count and total" grep -qE '^2026-12-03T00	22	prog1	[0-9a-f]{10}	725	10666	9	2$' "$STATE_DIR/hourly.log"
 check "a row older than 30 days is dropped" test "$(grep -c '^2026-10-01' "$STATE_DIR/hourly.log")" = 0
 
+# A byte that is not UTF-8 in a kept row (a program name, say) leaves that row kept and the new row written.
+fresh hourly-bad-byte
+mkdir -p "$STATE_DIR"
+printf '2026-12-02T10\t5\tz\377sh\tabcdef0123\t300\t10666\t0\t180\n' > "$STATE_DIR/hourly.log"
+odd_locale=""
+if . "$HERE/lib/test_bad_byte_locale.sh"; then odd_locale="$(bad_byte_locale)"
+else fail=$((fail + 1)); echo "FAIL: lib/test_bad_byte_locale.sh is missing, so the hourly row with a byte that is not UTF-8 has no locale to run under"; fi
+if [ -n "$odd_locale" ]; then
+  LC_ALL="$odd_locale" NOW=1796277000 pc "$ORDINARY" poll >/dev/null
+  LC_ALL="$odd_locale" NOW=1796280600 pc "$ORDINARY" poll >/dev/null
+  check "a byte that is not UTF-8 in a kept hourly row: the next hour's row is still written" grep -qE '^2026-12-03T00	22	prog1	' "$STATE_DIR/hourly.log"
+  check "a byte that is not UTF-8 in a kept hourly row: that row is kept" test "$(grep -c '^2026-12-02T10' "$STATE_DIR/hourly.log")" = 1
+fi
+
 # ==== 8. a poll that cannot read the list is recorded as failed, with why ====
 fresh failed
 printf 'not a process list\n' > "$WORK/garbage.tsv"
