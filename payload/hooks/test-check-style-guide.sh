@@ -574,16 +574,6 @@ W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
 run_style_hook "$E2E" "cd $W && git add app/copy.ts && git commit -qm copy && git push"
 want_style_code 2 "a file the add DOES name must still block"
 
-# 2a. The same pair typed from a subfolder (claude-config#4050): the paths the add names are read
-#     from the folder the command runs in, so the named file is judged and nothing is widened.
-W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
-run_style_hook "$W/app" "git add copy.ts && git commit -qm copy && git push"
-want_style_code 2 "#4050 commit and push typed from a subfolder checks the file its add names"
-want_silent_on "whole working tree" "#4050 and reads the add, so nothing is widened"
-W="$(mk_pending_repo "$CLEAN" "$BAD" baseline)"
-run_style_hook "$W/app" "git add copy.ts && git commit -qm copy && git push"
-want_style_code 0 "#4050 an untracked file the add from a subfolder does not name must not block"
-
 # 2b. The remedy the refusal gives matches the global rule (claude-config#3082): text that
 #     must name the character writes it as an escape, and the override is a visible last
 #     resort explained to the user, never the way to name the character. The refusal used to
@@ -598,6 +588,17 @@ case "${STYLE_MSG%%SKIP_STYLE_CHECK=1*}" in
   *'write it as an escape'*) pass=$((pass+1)) ;;
   *) fail=$((fail+1)); echo "FAIL: #3082: the escape advice must come before the override, said: $STYLE_MSG" ;;
 esac
+
+# 2c. Cases 1 and 2 typed from a subfolder (claude-config#4050): the paths the add names are read
+#     from the folder the command runs in, so the named file is judged and nothing is widened.
+#     These stay below 2b, which reads what case 2's refusal said.
+W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
+run_style_hook "$W/app" "git add copy.ts && git commit -qm copy && git push"
+want_style_code 2 "#4050 commit and push typed from a subfolder checks the file its add names"
+want_silent_on "whole working tree" "#4050 and reads the add, so nothing is widened"
+W="$(mk_pending_repo "$CLEAN" "$BAD" baseline)"
+run_style_hook "$W/app" "git add copy.ts && git commit -qm copy && git push"
+want_style_code 0 "#4050 an untracked file the add from a subfolder does not name must not block"
 
 # 3. The same fault on a TRACKED file: modified, not named, so the commit will not take
 #    it. The incident showed only the untracked half; this is the other half (L30).
