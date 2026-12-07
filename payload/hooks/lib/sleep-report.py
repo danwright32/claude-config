@@ -790,7 +790,8 @@ def last_morning(path, record):
         if not name.endswith(".json") or os.path.abspath(at) == os.path.abspath(path):
             continue
         try:
-            with open(at, encoding="utf-8") as f:
+            # Strict: the generation read here names the folder of counts, so it must be exact.
+            with open(at, encoding="utf-8", errors="strict") as f:
                 r = json.load(f)
         except (OSError, ValueError):
             r = None
@@ -820,7 +821,7 @@ def last_morning(path, record):
     for name in names:
         kept = short(name[: -len(".jsonl")])
         try:
-            with open(os.path.join(folder, name), encoding="utf-8") as f:
+            with open(os.path.join(folder, name), encoding="utf-8", errors="strict") as f:
                 lines = [l for l in f.read().split("\n") if l.strip()]
         except OSError as e:
             return {"unread": "the count %s kept: %s" % (kept, e.strerror or e)}
