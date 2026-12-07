@@ -1975,10 +1975,13 @@ reading taken in a subfolder judged that folder alone, or nothing, with nothing 
 the duplication check found no source roots, the style and deferral checks read only `src/`, and
 in this repository the scanners and the Linux sections stood down). The paths a `git add` names
 are still read in the folder the command runs in, which is where they are written from. Three
-readings keep that folder on purpose, each under a name of its own: the duplication check also
-compares the source roots of a subfolder the push is typed in (a package of a repository of
-several), and the bundle budget and the public assets check look for build output and for
-`public/` there, since an app in a subfolder keeps both in it. `test-push-hooks-read-from-top.sh`
+hooks read that folder as well as the top, on purpose and under a name of its own, and refuse
+when either reading would: the duplication check also compares the source roots of a subfolder
+the push is typed in (a package of a repository of several), and the bundle budget and the public
+assets check also look for build output and for `public/` there, since an app in a subfolder keeps
+both in it. Each finding is said under the folder its paths are written from. A build below the
+top has a bundle record of its own, so two builds in one repository are never judged against each
+other's total. `test-push-hooks-read-from-top.sh`
 fails when a push hook reads a path before it stands at the top, and its header says what it
 cannot see.
 

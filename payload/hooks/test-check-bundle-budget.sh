@@ -421,6 +421,73 @@ want_rc 0 "#4050 a push typed from a subfolder of a repository with its own reco
 want_says ".githooks/bundle-budget.txt" "#4050 and the stand down names the record from the top of the repository"
 want_says ".githooks/pre-push" "#4050 and names the file that reads it"
 
+# --- a push typed in a subfolder is weighed at the top and in that folder (claude-config#4050) ----
+# The record a folder below the top keeps for itself, read the way the measurer names it.
+part_total(){  # repo, the folder as git names it from the top -> that folder's total, or empty
+  local remote f
+  remote="$(git -C "$1" remote get-url origin)"
+  f="$STATE/$(BB_R="$remote" BB_P="$2" python3 -c 'import hashlib,os
+h = lambda s: hashlib.sha256(s.encode()).hexdigest()
+print(h(os.environ["BB_R"]) + ".part-" + h(os.environ["BB_P"])[:16])').txt"
+  [ -f "$f" ] && sed -n 's/^total: *//p' "$f"
+}
+# An app at the top, the push typed in docs/: the top's build is weighed. Handed the typed folder
+# alone, the measurer found no build there and nothing was judged.
+W="$(mk_repo "$WORKDIR/subdocs")"
+mkdir -p "$W/docs"
+chunk "$W" ".next/static/chunks/main.js" 120000 60
+run_hook "$W/docs" "git push"
+want_rc 0 "#4050 an app at the top is weighed when the push is typed in docs/"
+want_says "first measurement" "#4050 and its first measurement is recorded"
+want_says "At the top of the repository" "#4050 and the line says which folder was weighed"
+[ -n "$(record_total "$W")" ] && ok || bad "#4050 the top's build must be recorded in the repository's record"
+chunk "$W" ".next/static/chunks/luxon.js" 24000 60
+run_hook "$W/docs" "git push"
+want_rc 2 "#4050 growth past both margins at the top blocks a push typed in docs/"
+want_says "PUSH BLOCKED" "#4050 and the refusal is a refusal"
+want_says "luxon.js" "#4050 and names the planted chunk"
+
+# An app in a package, with the record a push typed there wrote before each folder kept its own:
+# the repository's one. Growth there was refused from the package, and still is.
+W="$(mk_repo "$WORKDIR/subpkg")"
+chunk "$W" "pkg/.next/static/chunks/main.js" 120000 60
+python3 "$DIR/lib/bundle-budget.py" --repo "$W/pkg" --head-time "$(git -C "$W" log -1 --format=%ct)" \
+  --remote "$(git -C "$W" remote get-url origin)" --state-dir "$STATE" >/dev/null 2>&1
+whole_before="$(record_total "$W")"
+[ -n "$whole_before" ] && ok || bad "#4050 the fixture needs the repository's one record written first"
+chunk "$W" "pkg/.next/static/chunks/luxon.js" 24000 60
+run_hook "$W/pkg" "git push"
+want_rc 2 "#4050 control: growth in a package still blocks a push typed there, against the record it had"
+want_says "each path below is written from pkg/" "#4050 and says which folder its paths are written from"
+[ -z "$(part_total "$W" pkg/)" ] && ok || bad "#4050 a refused push must not start the package's own record"
+run_hook "$W/pkg" "ACCEPT_BUNDLE_GROWTH=1 git push"
+want_rc 0 "#4050 accepting the growth lets the push through"
+[ -n "$(part_total "$W" pkg/)" ] && ok || bad "#4050 and records the package's total in a record of its own"
+[ "$(record_total "$W")" = "$whole_before" ] && ok || bad "#4050 and leaves the repository's record where it was"
+
+# A build at the top and one in a package: each is judged against its own total, never the other's.
+W="$(mk_repo "$WORKDIR/subtwo")"
+chunk "$W" ".next/static/chunks/top.js" 200000 60
+chunk "$W" "pkg/.next/static/chunks/pkg.js" 60000 60
+run_hook "$W/pkg" "git push"
+want_rc 0 "#4050 two builds, typed in the package: each gets a first measurement"
+want_silent_on "shrank" "#4050 and the package is not read as the top's build shrinking"
+run_hook "$W/pkg" "git push"
+want_rc 0 "#4050 the next push from the package passes"
+want_silent_on "shrank" "#4050 with neither build judged against the other's total"
+_bb_top="$(record_total "$W")"; _bb_pkg="$(part_total "$W" pkg/)"
+if [ -n "$_bb_top" ] && [ -n "$_bb_pkg" ] && [ "$_bb_top" -gt "$_bb_pkg" ]; then ok; else bad "#4050 the top's record ('$_bb_top') and the package's ('$_bb_pkg') must each hold its own build's total"; fi
+run_hook "$W" "git push"
+want_says "unchanged" "#4050 and a push typed at the top reads the top's record as it left it"
+
+# A folder's own record is not another repository in the lifetime count.
+_bb_files="$(records)"
+_bb_repos="$(find "$STATE" -name '*.txt' 2>/dev/null | sed 's|.*/||; s|\..*||' | sort -u | wc -l | tr -d ' ')"
+[ "$_bb_files" -gt "$_bb_repos" ] && ok || bad "#4050 this row needs a folder's own record on disk to tell records from repositories ($_bb_files records, $_bb_repos repositories)"
+W="$(mk_repo "$WORKDIR/subcount")"
+run_hook "$W" "git push"
+want_says "weighed $_bb_repos repositor" "#4050 a folder's own record does not count as another repository"
+
 # --- #2600: the measurer leaves no bytecode in lib -------------------------------------------------
 # check-bundle-budget.sh runs it as plain python3, and its ratchet import left
 # lib/__pycache__/ratchet.cpython-*.pyc, which failed test-work-names.sh's #2444 check beside this
