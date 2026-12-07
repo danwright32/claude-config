@@ -16025,7 +16025,10 @@ a question already was (`hooks/versions.ts` holds the store's versioned calls fo
 picks written at the same moment one lands, and the other session is told its pick is not
 recorded, or that the offer already holds it where it is the same pick. So the offer's picker
 needs the same Claude Code the passes do, and on an older one it is refused before Dan is
-asked. Any other wording under that source is refused, and only a label Dan chose in the dialog is
+asked. The offer tool's own store of an offer is written the same way, so an offer sent again
+under an id never writes over an answer of his that landed there first: the offer is refused
+naming his answer. On that older Claude Code the offer tool refuses the offer in the one line
+he is shown and stores nothing. Any other wording under that source is refused, and only a label Dan chose in the dialog is
 recorded. The hold is a `classic.Stop` hook, which runs only while the managed
 settings file keeps Claude Code's security default out of first place; without it the list at
 each start still stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away").

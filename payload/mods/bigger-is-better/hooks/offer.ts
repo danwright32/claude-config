@@ -768,16 +768,30 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
     return { deny: refusal }
   }
   const offer = readOffer(input)
+  // The offer is written only over what this read found under its id, so an answer of Dan's that
+  // lands there between the read and the write is met on a fresh read and never written over.
   const storing = await step($, 'store the offer', 'nothing was stored', async (): Promise<{ deny: string } | undefined> => {
-    const before = await storedOffer($, id)
-    if (before !== undefined && before.state !== 'pending') return { deny: `${answeredSaid(before)} Nothing was changed${before.state === 'declined' ? `: ${declinedMeans(id)}` : '. A new job gets a new offer.'}` }
-    const kept: Stored = { v: STORED_FORMAT, id, state: 'pending', at: iso(await $.clock.now()), session: await $.session.id(), headless: await headlessOf($), agent, offer }
-    await $.store.set(keyOf(id), kept)
-    const back = await storedOffer($, id)
-    if (back === undefined || back.state !== 'pending') throw new Error('the store did not keep it')
-    return undefined
+    for (let i = 0; i < TRIES; i++) {
+      const held = await offerAt($, id)
+      const before = held.stored
+      if (before !== undefined && before.state !== 'pending') return { deny: `${answeredSaid(before)} Nothing was changed${before.state === 'declined' ? `: ${declinedMeans(id)}` : '. A new job gets a new offer.'}` }
+      const kept: Stored = { v: STORED_FORMAT, id, state: 'pending', at: iso(await $.clock.now()), session: await $.session.id(), headless: await headlessOf($), agent, offer }
+      if (!(await setAt($, keyOf(id), kept, held.version))) continue
+      const back = await storedOffer($, id)
+      if (back === undefined || back.state !== 'pending') throw new Error('the store did not keep it')
+      return undefined
+    }
+    throw new Error('the offer was changed by another write each time it was tried')
   })
-  if ('said' in storing) return { deny: `${storing.said} Send the offer again, and if it fails again tell Dan.` }
+  if ('said' in storing) {
+    // Sending it again mends nothing on a Claude Code too old to keep his answer to it: the one
+    // line said for that stands alone, and he is never asked for a choice nothing could keep.
+    if (storing.err instanceof TooOld) {
+      await event($, 'refused', { offer: id, agent, problem: 'too-old' })
+      return { deny: storing.said }
+    }
+    return { deny: `${storing.said} Send the offer again, and if it fails again tell Dan.` }
+  }
   if (storing.value !== undefined) return storing.value
   const picker = pickerOf(offer)
   await logged(

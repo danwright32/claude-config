@@ -9,7 +9,7 @@ import offerSample from './bigger-is-better-offer.fixture.ts'
 import { NONE, TWO, TWO_APART, TWO_APART_QUESTION, TWO_DELETES, TWO_DELETES_QUESTION, TWO_QUESTION, settledOffer, withPath } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
 import { FORMAT_3_CHOSE, FORMAT_3_DECLINED, FORMAT_3_PICKED } from './stored-format-3.ts'
-import { DIR, KIT, OLD_RELEASE, T0, ask, engine, handed, offer, said, start, world, type W } from './world.ts'
+import { DIR, KIT, OLD_RELEASE, T0, ask, engine, handed, offer, offeredUnread, said, start, world, type W } from './world.ts'
 
 // The picker of two versions, one decision a test, on the settled design's own sample offer
 // (docs/design/bigger-is-better-offer.html). Its facts are labeled lines laid out by mod-kit's
@@ -632,9 +632,10 @@ const TOO_OLD = tooOldLine(OLD_RELEASE, STORE_VERSIONS_SINCE, 'the error is kept
 test('#4581 R2: on a Claude Code whose store takes no write over a version, the picker is refused before Dan is asked, in the one line he is shown, and the offer still waits', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
-  const call = handed(await offer($, SAMPLE))
+  // The release is read once a load of the mod, so the offer is made with it unread and the world
+  // is put on the old one before the first read of it.
+  const call = handed(await offeredUnread($, w, SAMPLE))
   w.logs.length = 0
-  // The release is read once a load of the mod, so the world is put on the old one before the first read of it.
   w.ctl.release = OLD_RELEASE
   w.ctl.answer = 'Bigger (Recommended)'
   const first = await ask($, call)
@@ -651,7 +652,7 @@ test('#4581 R2: on a Claude Code whose store takes no write over a version, the 
 test('#4581 R2: where the release could not be read before he was asked and is too old once he answers, his choice is said as not recorded, with no advice to ask him again', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
-  const call = handed(await offer($, SAMPLE))
+  const call = handed(await offeredUnread($, w, SAMPLE))
   w.logs.length = 0
   w.ctl.release = null
   w.ctl.whileOpen = () => {
