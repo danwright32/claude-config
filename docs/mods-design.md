@@ -10819,8 +10819,9 @@ parts holds for these.
     case after the colon like every other question (Dan, 2026-12-06:
     "Lower case, like the rest (Recommended)"), with the day it was offered as its first fact and
     each of Risk, Recurring cost and You get for both versions, as the two version picker draws
-    them. The version he chooses is his pick of the offer (#4556, "A pick given on return"
-    below). It is drawn with no blank line between its
+    them. The version he chooses is his pick of the offer where no version of it takes anything
+    away or deletes a file (#4556, "A pick given on return" below). It is drawn with no blank
+    line between its
     parts (Dan, 2026-12-06: "Drop blank lines (Recommended)"), 11 rows where it was 16, so the
     dialog's chip stays in a 24 row window; `closed` on a question's parts says so, the
     constructor draws such a question closed up, and no other question sets it.
@@ -10831,9 +10832,22 @@ parts holds for these.
   it, file a follow-up (Recommended)"). Until then an answer to the nothing built question was
   no pick, so the session made the offer again and he picked twice. Now "Build the bigger
   version" and "Build it as asked" there are written to the offer as his pick, and so is "Build
-  it as asked" where no bigger version was offered (the pick that the one version goes ahead).
-  "Look for a bigger version" stays no pick. The offer is then refused a second asking, and the
-  session is told to claim it and build that version.
+  it as asked" where no bigger version was offered (the pick that the one version goes ahead;
+  Dan, 2026-12-06: "Keep it (Recommended)"), each only where no version of the offer takes
+  anything away or deletes a file. "Look for a bigger version" stays no pick. The offer is then
+  refused a second asking, and the session is told to claim it and build that version.
+  - **Only where nothing is removed** (Dan, 2026-12-06: "Pick only if nothing removed
+    (Recommended)"). The question draws Risk, Recurring cost and You get, and neither what a
+    version takes away nor the files it deletes, which the offer's own picker draws. So an
+    answer is the pick only where every version of the offer says it takes nothing away and
+    deletes no file (`removesNothing` in `hooks/offer.ts`, over each version's `removes` and
+    `removesPaths`); an offer stored before offers listed the files they delete does not say,
+    and counts as one that removes something. Anywhere else the question and its labels are
+    the same, his answer is kept on the question, no pick is written, and the session is told
+    to make the offer again, as before #4556: he picks at the picker that shows him what is
+    removed. Three places hold it, each tested alone: the words (`picksOn`, which
+    `releasedParts` and `pickAnswered` both read), the hook that tells the session, and the
+    write itself (`pickedAt`).
   - **One write.** `pickedAt` in `hooks/offer.ts` writes it with the write the offer's own
     picker uses (`choiceKept`), in the session he answered in, and writes the `picked` line,
     which holds the question's id (`owed`) and the label and words he read there in place of
@@ -10851,12 +10865,13 @@ parts holds for these.
     question worded while its offer was gone or answered, and one worded from an offer that
     has changed since, record his answer on the question and no pick: the session is told to
     make the offer again, and an `owed-pick-none` line in `events.jsonl` says why (`gone`,
-    `unread`, `declined`, `other-words`, `already-picked`, `answered-otherwise`, or
-    `not-written` after a cut).
-  - **What its record says.** While the offer waits, each of the two answers says "recorded
-    as your pick on its offer" in the question's record text, which the night note and the
-    `owed-answered` line hold; with no offer waiting it says "offered to you again first, for
-    your pick", as before. The dialog draws neither, so no question or label Dan reads changed.
+    `unread`, `declined`, `removes` where a version takes something away or deletes a file,
+    `other-words`, `already-picked`, `answered-otherwise`, or `not-written` after a cut).
+  - **What its record says.** While the offer waits and removes nothing, each of the two
+    answers says "recorded as your pick on its offer" in the question's record text, which the
+    night note and the `owed-answered` line hold; with no offer waiting, or one a version of
+    which removes something, it says "offered to you again first, for your pick", as before.
+    The dialog draws neither, so no question or label Dan reads changed.
   - **His answer first, then the pick.** The answer is stored on the question by a write only
     one dialog can win, and the pick is written after it. A pick the store does not keep is
     said as the guard's own failure, his answer stands, and the session is told to make the
@@ -10866,7 +10881,9 @@ parts holds for these.
     both answers.
   - **Not built:** showing the offer's other facts in the question (what each version takes
     away or deletes, its size and its safety controls). The question draws Risk, Recurring
-    cost and You get, as #4403 settled it, so a pick given there is given on those three.
+    cost and You get, as #4403 settled it, so a pick given there is given on those three, for
+    versions that remove nothing. Each version's size and the safety controls it touches are
+    shown only at the offer's own picker and do not decide whether an answer is the pick.
 - **The list at a session start measures before it names** (Dan, 2026-12-06: "Check at start
   (Recommended)"). Each release the list is about to name is measured and put into words
   first, so git runs once for each waiting release at each start where Dan is at the prompt.

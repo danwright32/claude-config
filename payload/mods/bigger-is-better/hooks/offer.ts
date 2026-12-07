@@ -18,8 +18,8 @@
 // shared layout and one version a fact to a line; samePicker being true only for that wording, to
 // the character; an answer being read by its label, never by where it stands; storedOffer
 // giving an offer as the store holds it, with Dan's pick once he chose; and pickedAt writing a
-// pick he gave at another question of the guard's only to an offer that still waits and is the
-// one that question was worded from.
+// pick he gave at another question of the guard's only to an offer that still waits, is the one
+// that question was worded from, and has no version that takes anything away or deletes a file.
 
 import type { EngineInterface, On } from 'claude-code'
 import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
@@ -208,6 +208,16 @@ type OneVersion = Extract<AnyOffer, { noBigger: unknown }>
 type Two = Exclude<AnyOffer, OneVersion>
 // The paths a version lists among the files it deletes: none where its format holds no such list.
 const pathsOf = (v: AnyVersion): readonly string[] => ('removesPaths' in v ? v.removesPaths : [])
+
+/**
+ * Whether every version of an offer says it takes nothing away and deletes no file, by its own two
+ * lists. A version stored before offers listed the files they delete does not say it deletes none,
+ * so its offer is not one that removes nothing.
+ */
+export const removesNothing = (offer: AnyOffer): boolean => {
+  const versions: AnyVersion[] = 'bigger' in offer ? [offer.asked, offer.bigger] : [offer.asked]
+  return versions.every(v => v.removes.length === 0 && 'removesPaths' in v && v.removesPaths.length === 0)
+}
 
 // ---- The picker of an offer of no bigger version ----
 
@@ -659,12 +669,14 @@ async function choiceKept($: EngineInterface, id: string, now: Stored, picked: S
  * written to the offer as his pick by the write the picker's answer takes, with its decisions
  * line. The caller hands over only what the dialog's own result gave: the pick his label stands
  * for, the offer that question was worded from (`read`), and where he answered (`at`). Nothing is
- * written unless the offer still waits in the store, is that offer to the character, and has the
- * version picked. Throws naming what did not hold; a line that could not be written is said and
- * the pick stands.
+ * written unless the offer still waits in the store, is that offer to the character, removes
+ * nothing, and has the version picked: such a question shows him neither what a version takes away
+ * nor the files it deletes, which only the offer's own picker does. Throws naming what did not
+ * hold; a line that could not be written is said and the pick stands.
  */
 export async function pickedAt($: EngineInterface, id: string, picked: StoredPick, read: AnyOffer, at: AnsweredAt): Promise<Stored> {
   const now = await stillWaits($, id, read, 'while his answer was being recorded')
+  if (!removesNothing(now.offer)) throw new Error('a version of the offer takes something away or deletes a file, or does not say, and only its own picker shows him that')
   if (('bigger' in now.offer) === (picked === 'none-bigger-confirmed')) throw new Error('the offer has no such version to pick')
   const kept = await choiceKept($, id, now, picked)
   await decisionLine($, kept, at)

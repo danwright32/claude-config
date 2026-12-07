@@ -15442,12 +15442,15 @@ version too. Since #4403 these questions are built from parts like the result qu
 out of the job's own record, and asked only with the session's recommendation. The on return
 question says what git shows was built under the release: where nothing was, it offers both
 versions again, and where the guard could not tell, it says so and never words the job as
-built. Since #4556 the version Dan chooses at the nothing built question is his pick: the mod
-writes it to the offer, which is still waiting, with the write the offer's own picker uses, so
-the offer is not asked again and the session claims it. It is written only from the label he
-chose in the dialog, and only where the question he read is the one the mod words from that
-offer as the store holds it; otherwise his answer is kept on the question, no pick is, and the
-session is told to make the offer again. The list at a session start measures a release the same way before it names it. Any
+built. Since #4556 the version Dan chooses at the nothing built question is his pick, where no
+version of the offer takes anything away or deletes a file: the mod writes it to the offer,
+which is still waiting, with the write the offer's own picker uses, so the offer is not asked
+again and the session claims it. It is written only from the label he chose in the dialog, and
+only where the question he read is the one the mod words from that offer as the store holds
+it. Where a version takes something away or deletes a file, which that question does not show
+him, and in every other case, his answer is kept on the question, no pick is, and the session
+is told to make the offer again. The list at a session start measures a release the same way
+before it names it. Any
 other wording under that source is refused, and only a label Dan chose in the dialog is
 recorded. The hold is a `classic.Stop` hook, which runs only while the managed
 settings file keeps Claude Code's security default out of first place; without it the list at

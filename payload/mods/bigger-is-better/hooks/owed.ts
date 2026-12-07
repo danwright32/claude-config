@@ -50,7 +50,7 @@ import { askFault, shownFault } from './mod-kit/shown.ts'
 import { errorText, missingOf } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-3.ts'
-import { OFFER_TOOL, OfferUnread, answeredSaid, pickedAt, samePicker, storedOffer, versionBuilt, versionsSaid, type Picker, type Stored } from './offer.ts'
+import { OFFER_TOOL, OfferUnread, answeredSaid, pickedAt, removesNothing, samePicker, storedOffer, versionBuilt, versionsSaid, type Picker, type Stored } from './offer.ts'
 import { statusFiles, statusRun } from './unseen.ts'
 import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
@@ -411,10 +411,17 @@ const labelOf = (o: Owed, chose: string): string =>
 export type Built = 'built' | 'nothing' | 'unknown'
 /**
  * What a release's question takes from its stored offer: the job's subject, each fact of its two
- * versions the offer's own picker draws, and whether the offer still waits on Dan's choice
- * (`waits`), which is when an answer that names a version can be recorded on it as his pick.
+ * versions the offer's own picker draws, whether the offer still waits on Dan's choice (`waits`),
+ * and whether no version of it takes anything away or deletes a file (`removesNothing`).
  */
-export type OfferSaid = { subject?: string; versions?: ReturnType<typeof versionsSaid>; waits?: boolean }
+export type OfferSaid = { subject?: string; versions?: ReturnType<typeof versionsSaid>; waits?: boolean; removesNothing?: boolean }
+
+// Whether an answer that names a version at the nothing built question can be recorded on the
+// offer as his pick: the offer still waits, and no version of it removes anything. That question
+// draws neither what a version takes away nor the files it deletes, so a version that removes
+// something is picked only at the offer's own picker, which does. What the offer does not say
+// counts against it.
+const picksOn = (offer: OfferSaid | undefined): boolean => offer?.waits === true && offer.removesNothing === true
 
 const THEN: Record<Absent, string> = { away: 'while you were away', asleep: 'while you slept', headless: 'with nobody at the prompt' }
 const COULD_NOT_TELL = 'The guard could not tell whether it was built.'
@@ -459,8 +466,8 @@ const AS_ASKED = 'asked'
 /**
  * The on return question of a release's record, by whether anything was built under it. Built, it
  * asks about the bigger version that was kept, or whether to look for one. Nothing built, it says
- * so and offers what was offered as a choice still to make: while the offer waits, an answer that
- * names a version is recorded on it as his pick. Where that could not be read it says
+ * so and offers what was offered as a choice still to make: while the offer waits and removes
+ * nothing, an answer that names a version is recorded on it as his pick. Where that could not be read it says
  * the guard could not tell, and never that it was built. The job is named by its offer's subject;
  * one with no subject is "the job on" its branch, and the day's fact ends with what was asked for.
  */
@@ -475,11 +482,10 @@ export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }):
   // Told with either answer where the guard could not tell: the session finds out before it builds on it.
   const find = unknown ? ' The guard could not tell whether what he asked for was built, so find that first and tell him.' : ''
   const went = [`It went ahead as you asked ${when}`, COULD_NOT_TELL]
-  // An answer that names a version is his pick of the offer while that offer still waits: the hook
-  // that reads his answer writes it there and tells the session so, and what the answer `tells`
-  // here is what the session is told where no pick was written. With no offer waiting the job is
-  // offered again.
-  const picks = at.offer?.waits === true && o.offer !== undefined
+  // An answer that names a version is his pick of the offer where picksOn says so: the hook that
+  // reads his answer writes it there and tells the session so, and what the answer `tells` here is
+  // what the session is told where no pick was written. Anywhere else the job is offered again.
+  const picks = picksOn(at.offer) && o.offer !== undefined
   const again = picks
     ? `nothing was built for it, and this answer could not be recorded as his pick on offer ${o.offer}: make the offer for it again with ${OFFER_TOOL} and ask him, before its first change.`
     : `nothing was built for it, and this answer is no pick the claim tool reads: make the offer for it again with ${OFFER_TOOL} and ask him, before its first change. He picks once more there.`
@@ -1013,7 +1019,7 @@ async function offerSaid($: EngineInterface, id: string | undefined): Promise<Of
 // What a release's question takes from an offer as the store holds it.
 const saidBy = (stored: Stored): OfferSaid => {
   const subject = 'subject' in stored.offer && words(stored.offer.subject) ? stored.offer.subject : undefined
-  return { ...(subject !== undefined ? { subject } : {}), ...('bigger' in stored.offer ? { versions: versionsSaid(stored.offer) } : {}), waits: stored.state === 'pending' }
+  return { ...(subject !== undefined ? { subject } : {}), ...('bigger' in stored.offer ? { versions: versionsSaid(stored.offer) } : {}), waits: stored.state === 'pending', removesNothing: removesNothing(stored.offer) }
 }
 
 // The words the record of a job asks in as things stand now, and what a list calls it.
@@ -1079,13 +1085,15 @@ const pickNamed = (chose: string, stored: Stored): StoredPick | undefined =>
 /**
  * The pick of its offer an answer is, or undefined where it is none. It is one only where the
  * question Dan answered is, to the character and in what its record says each answer does, the one
- * the guard words now for nothing built from the offer as the store holds it, still waiting. So a
- * question about what was built, one worded while its offer was gone or answered, and one worded
- * from an offer that has changed since are each no pick.
+ * the guard words now for nothing built from the offer as the store holds it, and that offer still
+ * waits and removes nothing. So a question about what was built, one worded while its offer was
+ * gone or answered, one worded from an offer that has changed since, and one on an offer a version
+ * of which takes something away or deletes a file are each no pick, whatever words they are in.
  */
 export const pickAnswered = (o: Owed, chose: string, stored: Stored): StoredPick | undefined => {
-  if (!namesVersion(o, chose) || stored.state !== 'pending' || (o.bigger !== undefined) !== ('bigger' in stored.offer)) return undefined
-  const now = asked(releasedParts(o, { built: 'nothing', offer: saidBy(stored) }))
+  const said = saidBy(stored)
+  if (!namesVersion(o, chose) || !picksOn(said) || (o.bigger !== undefined) !== ('bigger' in stored.offer)) return undefined
+  const now = asked(releasedParts(o, { built: 'nothing', offer: said }))
   if ('fault' in now || !sameWords(o.parts, now.asked)) return undefined
   return pickNamed(chose, stored)
 }
@@ -1128,6 +1136,7 @@ async function pickTold($: EngineInterface, o: Owed, chose: string, read?: { lab
       return none('answered-otherwise', both)
     }
     if (stored.state !== 'pending') return none('declined')
+    if (!removesNothing(stored.offer)) return none('removes')
     const pick = pickAnswered(o, chose, stored)
     if (pick === undefined) return none('other-words')
     if (read === undefined) return none('not-written')

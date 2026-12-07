@@ -2,7 +2,8 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { asked, askedPicker } from '../hooks/asked.ts'
 import { pickedAt, storedOffer, versionsSaid } from '../hooks/offer.ts'
-import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, dayOf, fieldsDropped, owed as owedFeature, readOwed, releasedParts, remotelessSaid, urgentParts, type Owed } from '../hooks/owed.ts'
+import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, dayOf, fieldsDropped, owed as owedFeature, pickAnswered, readOwed, releasedParts, remotelessSaid, urgentParts, type Owed } from '../hooks/owed.ts'
+import { FORMAT_1_PICKED } from './stored-format-1.ts'
 import { FORMAT_3_PICKED } from './stored-format-3.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, issueSubject, readPass } from '../hooks/passes.ts'
@@ -1351,12 +1352,27 @@ test('R15: a hook cut after his answer was stored says the answer stands, and on
   expect(context(unread)).toContain('whether his answer is recorded is not known')
 })
 
-test('rule 3: a hook cut after Dan answered the nothing built question writes no pick from what the dialog said, before his answer was stored or after it, and says a pick only where the offer holds it', async () => {
-  const waiting = { ...FORMAT_3_PICKED, id: 'o1', state: 'pending', picked: undefined }
-  const record = { v: 1, id: 't1', kind: 'released', subject: `${APP}@12-faster-report`, main: APP, branch: '12-faster-report', lasting: true, shown: '12-faster-report in app', at: AT, session: 's1', headless: false, offer: 'o1', absent: 'away', asked: waiting.offer.asked.what, bigger: waiting.offer.bigger.what, promises: waiting.offer.bigger.promises.text, due: { at: AT, by: 'released' } }
-  const made = asked({ ...releasedParts(record as Owed, { built: 'nothing', offer: { subject: waiting.offer.subject, versions: versionsSaid(waiting.offer as never), waits: true } }), recommend: { chose: 'bigger', why: 'It removes the slow query.', at: AT, session: 's1' } })
+/** An offer of two versions that waits on Dan's choice, as format 3 stores it: its bigger version takes two things away and deletes two files. */
+const WAITING = { ...FORMAT_3_PICKED, id: 'o1', state: 'pending', picked: undefined }
+/** The same offer where neither version takes anything away or deletes a file. */
+const WAITING_KEEPS = { ...WAITING, offer: { ...WAITING.offer, bigger: { ...WAITING.offer.bigger, removes: [] as string[], removesPaths: [] as string[] } } }
+/**
+ * The question of a release nothing was built under, worded from `stored` with the session's
+ * recommendation of the bigger version. `says` is what the guard read of the offer when it worded
+ * the question: whether it waited, and whether no version of it took anything away.
+ */
+const nothingBuiltOn = (stored: typeof WAITING, says: { waits: boolean; removesNothing: boolean }) => {
+  const record = { v: 1, id: 't1', kind: 'released', subject: `${APP}@12-faster-report`, main: APP, branch: '12-faster-report', lasting: true, shown: '12-faster-report in app', at: AT, session: 's1', headless: false, offer: 'o1', absent: 'away', asked: stored.offer.asked.what, bigger: stored.offer.bigger.what, promises: stored.offer.bigger.promises.text, due: { at: AT, by: 'released' } }
+  const made = asked({ ...releasedParts(record as Owed, { built: 'nothing', offer: { subject: stored.offer.subject, versions: versionsSaid(stored.offer as never), ...says } }), recommend: { chose: 'bigger', why: 'It removes the slow query.', at: AT, session: 's1' } })
   if ('fault' in made) throw new Error(made.fault)
-  const open = { ...record, v: 4, called: 'what was to be built as asked while you were away for 12-faster-report in app', parts: made.asked }
+  return { made, open: { ...record, v: 4, called: 'what was to be built as asked while you were away for 12-faster-report in app', parts: made.asked } }
+}
+const PICK_WORDS = { waits: true, removesNothing: true }
+const doesOf = (open: { parts: { answers: { does: string }[] } }) => open.parts.answers.map(a => a.does)
+
+test('rule 3: a hook cut after Dan answered the nothing built question writes no pick from what the dialog said, before his answer was stored or after it, and says a pick only where the offer holds it', async () => {
+  const waiting = WAITING_KEEPS
+  const { made, open } = nothingBuiltOn(waiting, PICK_WORDS)
   const question = askedPicker(made.asked).question
   const own = { ...OWN, questions: [askedPicker(made.asked)] }
   const BIGGER_LABEL = 'Build the bigger version (Recommended)'
@@ -1383,8 +1399,49 @@ test('rule 3: a hook cut after Dan answered the nothing built question writes no
   expect(after.store['offer:o1']).toEqual(picked)
 })
 
+const PICKED_SINCE = { state: 'picked', picked: { picked: 'asked', recommended: 'bigger', at: AT, session: 's0' } }
+const DECLINED_SINCE = { state: 'declined', declined: { at: AT, session: 's0' } }
+
+test('rule 3: an answer that names a version is the pick only while its offer still waits: on the offer picked or declined since, it is none, whichever words the question was put in', () => {
+  const worded = nothingBuiltOn(WAITING_KEEPS, PICK_WORDS).open
+  expect(doesOf(worded)).toEqual(['recorded as your pick on its offer', 'recorded as your pick on its offer'])
+  // The control: on the offer as it waits, each version he names is that pick.
+  expect(pickAnswered(worded as never, 'bigger', WAITING_KEEPS as never)).toBe('bigger')
+  expect(pickAnswered(worded as never, 'asked', WAITING_KEEPS as never)).toBe('asked')
+  // Worded after the offer was answered, the question says the job is offered again, and the guard words it so still.
+  const wordedAfter = nothingBuiltOn(WAITING_KEEPS, { waits: false, removesNothing: true }).open
+  expect(doesOf(wordedAfter)).toEqual(['offered to you again first, for your pick', 'offered to you again first, for your pick'])
+  for (const since of [PICKED_SINCE, DECLINED_SINCE])
+    for (const open of [worded, wordedAfter])
+      for (const chose of ['bigger', 'asked']) expect(pickAnswered(open as never, chose, { ...WAITING_KEEPS, ...since } as never)).toBeUndefined()
+})
+
+test('rule 4: an answer that names a version is no pick where a version of the offer takes something away or deletes a file, whichever words the question was put in', () => {
+  const deletesOnly = { ...WAITING, offer: { ...WAITING.offer, bigger: { ...WAITING.offer.bigger, removes: [] as string[] } } }
+  const takesOnly = { ...WAITING, offer: { ...WAITING.offer, bigger: { ...WAITING.offer.bigger, removesPaths: [] as string[] } } }
+  const askedTakes = { ...WAITING_KEEPS, offer: { ...WAITING_KEEPS.offer, asked: { ...WAITING_KEEPS.offer.asked, removes: ['the refresh button'] } } }
+  for (const stored of [WAITING, deletesOnly, takesOnly, askedTakes]) {
+    // As the guard words it from this offer: its record does not say the answer is his pick.
+    const worded = nothingBuiltOn(stored, { waits: true, removesNothing: false }).open
+    expect(doesOf(worded)).toEqual(['offered to you again first, for your pick', 'offered to you again first, for your pick'])
+    expect(JSON.stringify(worded.parts.answers)).not.toMatch(/recorded as (your|his) pick/)
+    // And a question that says it is, put in those words by any other route, is still no pick on this offer.
+    const saysPick = nothingBuiltOn(stored, PICK_WORDS).open
+    for (const open of [worded, saysPick]) for (const chose of ['bigger', 'asked']) expect(pickAnswered(open as never, chose, stored as never)).toBeUndefined()
+  }
+  // The control: the same question on the offer with nothing taken away or deleted is the pick.
+  expect(pickAnswered(nothingBuiltOn(WAITING_KEEPS, PICK_WORDS).open as never, 'bigger', WAITING_KEEPS as never)).toBe('bigger')
+})
+
+test('rule 4: the question of a release nothing was built under reads the same to Dan whether or not a version takes something away: only what its record says each answer does differs', () => {
+  const picks = nothingBuiltOn(WAITING_KEEPS, PICK_WORDS).made.asked
+  const offeredAgain = nothingBuiltOn(WAITING_KEEPS, { waits: true, removesNothing: false }).made.asked
+  expect(askedPicker(offeredAgain)).toEqual(askedPicker(picks))
+  expect(offeredAgain.answers.map(a => a.does)).not.toEqual(picks.answers.map(a => a.does))
+})
+
 test("rule 3: the offer's write of a pick given at another question writes nothing unless the offer still waits, is the offer the question was worded from, and has the version picked", async () => {
-  const waiting = { ...FORMAT_3_PICKED, id: 'o1', state: 'pending', picked: undefined }
+  const waiting = WAITING_KEEPS
   const at = { owed: 't1', label: 'Build the bigger version', question: 'No version of making the report page faster was built: build which?' }
   const refused = async (stored: object | undefined, picked: 'bigger' | 'asked' | 'none-bigger-confirmed', read: object, why: string) => {
     const w = engine(stored === undefined ? {} : { 'offer:o1': stored })
@@ -1399,6 +1456,20 @@ test("rule 3: the offer's write of a pick given at another question writes nothi
   await refused({ ...waiting, state: 'picked', picked: { picked: 'asked', recommended: 'bigger', at: AT, session: 's0' } }, 'bigger', read, 'the offer was answered while his answer was being recorded (Offer o1 was already answered: Dan chose As asked.)')
   await refused(waiting, 'bigger', { ...read, bigger: { ...read.bigger, risk: 'another risk' } }, 'the stored offer changed while his answer was being recorded')
   await refused(waiting, 'none-bigger-confirmed', read, 'the offer has no such version to pick')
+  // Rule 4: nor where a version of the offer takes something away or deletes a file, whichever version is picked.
+  const readOf = async (stored: object) => (await storedOffer(engine({ 'offer:o1': stored }).$ as never, 'o1'))?.offer as object
+  const REMOVES = 'a version of the offer takes something away or deletes a file, or does not say'
+  const bigger = WAITING.offer.bigger
+  const removing = [
+    WAITING,
+    { ...WAITING, offer: { ...WAITING.offer, bigger: { ...bigger, removes: [] } } },
+    { ...WAITING, offer: { ...WAITING.offer, bigger: { ...bigger, removesPaths: [] } } },
+    { ...WAITING_KEEPS, offer: { ...WAITING_KEEPS.offer, asked: { ...WAITING_KEEPS.offer.asked, removesPaths: ['src/report/refresh.ts'] } } },
+  ]
+  for (const stored of removing) for (const picked of ['bigger', 'asked'] as const) await refused(stored, picked, await readOf(stored), REMOVES)
+  // An offer stored before offers listed the files they delete does not say it deletes none.
+  const old = { ...FORMAT_1_PICKED, id: 'o1', state: 'pending', picked: undefined, offer: { ...FORMAT_1_PICKED.offer, bigger: { ...FORMAT_1_PICKED.offer.bigger, removes: [] } } }
+  await refused(old, 'bigger', await readOf(old), REMOVES)
   // The control: the same call on the offer as it waits writes the pick, his, with its line.
   const w = engine({ 'offer:o1': waiting })
   expect(await pickedAt(w.$ as never, 'o1', 'bigger', read as never, at)).toMatchObject({ state: 'picked', picked: { picked: 'bigger', recommended: 'bigger', session: 's1' } })
