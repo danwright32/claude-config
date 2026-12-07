@@ -231,18 +231,19 @@ and settles its own surfaces in rounds of its own before it is built.
      block, a decision, a retry, as a key, and at `classic.PreToolUse` a deny or an ask, #4043)
      must end in a catch of the mod's own answered through `neverThrows`, or in the declared
      pass, and fails with neither. A hook there that only watches needs no catch and passes with
-     none; a catch it keeps all the same must still be one of those two or `watchesOnly`. Some
-     hooks are still owed a catch, because pull requests open when the rule was written were
-     rewriting their files. They are listed inside the check (`CATCH_OWED` in
-     `tools/lib/ts_source.py`, each with its mod, event and issue), every run of the check prints
-     the ones it excused, and `python3 -I tools/lib/ts_source.py owed-list` prints them all. The
-     list is an exemption Dan signs off, and it can only shrink: an entry excuses one hook, an
-     entry whose hook ends in a catch, or that names no hook left to excuse, fails the check, and
-     `tests/test-mod-guard-catch.sh` holds the list to the entries it was written with, each
-     naming a mod that is in the mods folder. Nothing there reads a sign off: a new entry fails
-     until its name is added to the suite's own list (`OWED_WRITTEN`), and that added name is the
-     change Dan signs off. An entry taken off leaves that list as it is, and the suite's fixture
-     of the owed hooks loses the same hook in the same change.
+     none; a catch it keeps all the same must still be one of those two or `watchesOnly`. No
+     hook is owed a catch. Four were, listed while pull requests open when the rule was written
+     were rewriting their files: manual steps' and scope modes' hooks at a turn's end, and scope
+     modes' hooks at a permission prompt and at a refused permission. Each now ends in its catch,
+     described below. The list they were on is still inside the check (`CATCH_OWED` in
+     `tools/lib/ts_source.py`, each entry a mod, event and issue) and holds no entry;
+     `python3 -I tools/lib/ts_source.py owed-list` prints it, with a last line counting its
+     entries. An entry there is an exemption Dan signs off, and
+     `tests/test-mod-guard-catch.sh` fails any entry put on it, whichever hook it names. Nothing
+     there reads a sign off: a new entry fails until that suite is changed to allow it, and that
+     change is the one Dan signs off. What an entry would do is as it was, and the suite holds it
+     on a copy of the check with the four planted back: an entry excuses one hook, and an entry
+     whose hook ends in a catch, or that names no hook left to excuse, fails the check.
      What the check cannot see at these events, each of which reads to it as a hook that never
      refuses or as no hook at all: a hook that refuses through a function it calls, a refusal
      under a computed key (`{ ['block']: ... }`), one assigned to a property (`r.block = ...`), a
@@ -349,6 +350,54 @@ and settles its own surfaces in rounds of its own before it is built.
      (mod-kit's `tests/cutpass.test.ts` and is it live's `tests/cut.test.ts`, with a hook that
      throws). Each mod that declares a pass keeps `cutpass.ts` byte for byte, as it keeps
      `hold.ts`.
+     Manual steps' `classic.Stop` hook passes when it is cut too, declared the same way: it sends
+     a turn end back only for a step, a typed command or a refused call it read in the turn, and
+     sending one back unread would cost a turn on a guess. Its `tests/cut.test.ts` asks the catch
+     on its registration directly, since the hook guards each read of its own and no fault the
+     test engine can plant makes it throw.
+     Scope modes' `classic.Stop` hook has a catch of its own (`stopCut`), built as the job
+     watcher's is. A turn end the hook had not answered is refused once where the session is
+     winding down or is one of the night's workers, or where that could not be read ("Blocked:
+     scope modes could not check whether this turn may end (it ran out of time), so the turn's
+     end was refused, once. This is not a finding that anything is unfinished. ..."). In any
+     other session the catch answers nothing, as the hook holds no turn there. The next turn end
+     is judged as any is where the hook can judge it, and where it cannot judge that one either
+     it goes ahead, said in a line to the conversation ("Scope modes could not check this turn's
+     end (it ran out of time), at two turn ends running, so the second went ahead unchecked. What
+     was left of winding down or of the night's work was not read."), so a check that keeps
+     failing never holds a session for good. Once is a count that only grows, kept in `$.state`
+     (`cutStops`, one number for the session, whose turn ends come one at a time), compared again
+     in the write that changes it, with the catch telling the hook's run directly in the module
+     (`hooks/cutstops.ts`), each for the reason given above for the job watcher. A turn end the
+     hook judges ends the run; one where the hook threw does not. A count that cannot be written
+     lets the turn end go ahead, said the same way. Left as they are: a count left odd when the
+     mode was switched off lets one later cut turn end go ahead unrefused; nothing resets the
+     count, and a new session starts with none; a worker the hook would have let stop for the
+     night spends one more turn when the hook is cut; and the cut hook's own late lines still
+     write what they wrote before (the note that the night's check went unmeasured, the end of
+     winding down), since the count only keeps them from undoing the catch's mark.
+     Scope modes' `classic.PermissionRequest` hook has its catch (`promptCut`). Asleep, in a
+     session that is one of the night's workers, a prompt the hook had not answered is denied
+     ("Refused (scope modes, at the permission prompt): Dan is asleep, and scope modes could not
+     judge this prompt for Bash (it ran out of time), so it was denied unjudged rather than left
+     waiting until morning. This is not a judgment of what the call does: send the same call
+     again, once. ..."), since a prompt left up overnight holds the worker until morning. Awake,
+     in a session that is not a worker, with a sleep record that cannot be read, or where the
+     session's id cannot be read, the catch answers nothing and the prompt is shown as it would
+     have been. A prompt the hook had passed on is passed on again. It never approves: its tests
+     ask it over five kinds of session, five prompts, both ways of failing and both points of
+     failure, and the one decision it gives is the denial (`tests/cutevents.test.ts`). Each
+     denial leaves a line in the debug log and no note for the morning report.
+     Scope modes' `classic.PermissionDenied` hook has its catch (`deniedCut`), which does what
+     the hook does: it asks the hooks beneath and, asleep, takes the retry off their answer, so
+     a call the permission check refused overnight is not run again because the hook was cut.
+     Awake, or with a sleep record that cannot be read (which the hook reads as awake too), their
+     answer is left as it is. Where the hooks beneath cannot be asked it answers with no retry.
+     It asks them inside the catch's own 1,000 ms, so it starts through `withinGrace`: with less
+     than half of that left it asks nothing beneath and answers with no retry, awake or asleep,
+     since a catch cut in its turn would leave the retry standing.
+     None of these four catches has been cut in a live session: each is read in the test engine,
+     or by asking the catch on its registration directly.
 
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does

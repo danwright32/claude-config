@@ -5316,6 +5316,43 @@ Three gates close the three parts of that, all reading commands through one libr
   the helper taking only a key typed in front of it, claude-config#1673). A Monitor that watches (a tail of the
   helper's log, a pgrep on a push) is untouched: over the 1,010 distinct Monitor commands on the
   personal MacBook on 2026-10-24 it refused none.
+  It reads a Monitor's command as the merge gates read a Bash command (claude-config#4327). Which
+  payloads are read is the gates' own first filter's answer (`lib/merge-first-words.sh`), and the
+  reader (`mt_runs_merge` in `lib/merge-target.sh`) is asked with the folder the Monitor was started
+  in, as every merge gate asks it. So a merge in a script file the command runs (`bash land.sh`,
+  `./land.sh`, `until bash land.sh; do sleep 60; done`), a merge through a variable, one sent to
+  the GitHub API with curl or wget, and a push that lands a branch on the default branch, written
+  in the command or in a script file, are each found as they are from Bash, and so is a command
+  the reader cannot read where one could hide (a shell fed its commands on its input, `eval` of a
+  file). Before this the guard asked the reader about the command's own words only, and only when
+  those named a merge, a push or a commit, so each script form above was allowed. Where a merge
+  gate goes on to judge the pull request, this guard refuses outright, whatever the gates would say
+  of the same command from Bash: a Monitor is for watching, and no word overrides it. The helper
+  is no exception. The reader lets one script merge from Bash, the helper beside it, and this guard
+  asks with no such script named, so a script file that runs the helper is refused as a script
+  that merges. The refusal quotes what the reader found and says to run the merge from a Bash
+  call, as `bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>`. Every
+  push and every commit typed into a Monitor is still refused, the default branch or not. A
+  payload that cannot be read (python3 missing, a payload that is no call) is refused when it
+  names a merge, a push, a commit or graphql, or may run a script file. So is a command the
+  first filter sends on that `lib/shell-words.py` could not cut into words, the file missing or
+  failing: without it the reader finds a script run only where the command begins with one, and
+  `until bash land.sh; do sleep 60; done` passed unread. What the guard does not
+  see is what the shared reader leaves unread from Bash as well: a script named through a
+  variable (`bash $F`), a script file that is not there when the Monitor starts, one over 256 KiB,
+  a program that is no shell script (a Python file, a Makefile target, a package script), and a
+  merge whose word is never written whole (`A=mer; B=ge`). Nor does it refuse a script file that
+  commits or pushes a branch other than the default one, which typed into the Monitor it does.
+  Counted on the personal MacBook on 2026-12-06 over the 812 Monitor calls its transcripts held
+  (since 2026-10-27, 762 distinct pairs of a command and its folder, 276 of them sent on to the
+  reader by the first filter), the guard before and after this change each refused none. For 164
+  of those pairs the folder is gone, and a script run from one reads as not there, so that count
+  cannot see a Monitor that ran a merging script from a worktree since removed. Read by the
+  reader, a Monitor's check took 192 to 382 ms on 2026-12-06 (the middle run of two commands 197
+  and 252 ms) against 7 ms before, and one that leaves at the first filter 8 to 26 ms (middle
+  run 9 ms) against 7 ms (18 runs of each guard for each, on the personal MacBook with other
+  sessions working, load average 22).
+  The rows are in `hooks/test-agent-bypass-gates.sh`.
 - `handback-claims-gate.sh` (PreToolUse, SubagentHandback) compares a hand-back's claims ("no
   `--no-verify`", "no overrides", "nothing was bypassed", "I never used SKIP_X") with the commands the
   agent's own transcript shows it ran (one a hook refused never ran; one that ran and failed did), and
@@ -16348,13 +16385,19 @@ the hook did before. `tools/check-mod-guard-catch.sh` now holds these events too
 tool call (`classic.PreToolUse`, where a deny or an ask refuses), at a submitted message
 (`classic.UserPromptSubmit`), a turn's end, a subagent's end, a permission prompt or a refused
 permission whose own lines can refuse fails unless it ends in a catch of the mod's own through
-`neverThrows` or in the declared pass. Some hooks are still owed one, because open pull requests
-were rewriting their files when the rule was written. They are listed inside the check
-(`CATCH_OWED` in `tools/lib/ts_source.py`), an exemption Dan signs off: every run prints the ones
-it excused, and
-`python3 -I tools/lib/ts_source.py owed-list` prints them all. An entry whose hook gets a catch
-fails the check until it is taken off, and the check's suite holds the list to the entries it was
-written with, so the list can only shrink (#3655). The whole
+`neverThrows` or in the declared pass. No hook is owed one any more. The last four each have
+theirs (#3655). Manual steps' hook at a turn's end passes when it is cut, declared as is it
+live's is: it sends a turn end back only for something it read in the turn. Scope modes' hook at
+a turn's end, cut while the session is winding down or working overnight, refuses that turn end
+once ("scope modes could not check whether this turn may end") and lets the next one go ahead if
+it cannot check that either, saying so. Its hook at a permission prompt, cut while Dan is asleep
+and the session is one of the night's workers, denies the prompt rather than leave it waiting
+until morning, leaves every other prompt as it was, and never approves one. Its hook at a refused
+permission, cut while asleep, still keeps the refused call from being run again. None of the four
+has been cut in a live session: they are read in the test engine. The list of hooks owed a catch
+is still inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`) and holds no entry:
+`python3 -I tools/lib/ts_source.py owed-list` prints it, and the check's suite fails any entry put
+on it, so a new exemption is a change to that suite for Dan to sign off. The whole
 rule, with what a hook that never yields does to its mod and to the mods beside it, is standing
 rule 7 in `docs/mods-design.md`.
 
