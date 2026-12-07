@@ -70,13 +70,49 @@ uncovered_now() { # uncovered_now <hooks dir>  -> one basename per line, sorted
   # hooks/lib/*.py is in the list since claude-config#246. It was the one combination the glob
   # missed, so a lib Python file with no suite at all was reported as fully covered, which is the
   # exact failure the ratchet exists to prevent, and invisible because the guard passed (L96).
+  local hooks=()
   for f in "$d"/*.sh "$d"/*.py "$d"/lib/*.sh "$d"/lib/*.py; do
     [ -e "$f" ] || continue
     b="$(basename "$f")"
     case "$b" in test-*|run-all-tests.sh) continue ;; esac
-    if ! grep -lE "$(hook_name_pattern "$b")" "${suites[@]}" >/dev/null 2>&1; then
-      printf '%s\n' "$b"
-    fi
+    hooks+=("$b")
+  done
+  [ "${#hooks[@]}" -gt 0 ] || return 0
+  # The suites are read ONCE, not once per hook: one grep per hook over every suite was most of this
+  # suite's time (claude-config#4519). Every run of name characters ([A-Za-z0-9_.-]) in the suites is
+  # listed, and a hook is named when it is one of those runs or a piece of one cut at dots, which is
+  # where hook_name_pattern's boundary falls inside a run: a `.` is no name character to it, and
+  # every other character in a run is. A hook whose own name holds any other character cannot be
+  # found that way, so it is asked by hook_name_pattern itself.
+  # The hook list goes to awk as a file: a process substitution inside a command substitution can
+  # cut the capture short on macOS bash 3.2. With no temp file every hook reads as unnamed, so the
+  # suite fails rather than passing on an empty list.
+  local named="" hooklist
+  if ! hooklist="$(mktemp "${TMPDIR:-/tmp}/hookcov-list.XXXXXXXX")"; then
+    echo "hook coverage: no temp file for the hook list, so every hook reads as unnamed" >&2
+  else
+  printf '%s\n' "${hooks[@]}" > "$hooklist"
+  named="$(LC_ALL=C grep -ahoE '[A-Za-z0-9_.-]+' "${suites[@]}" 2>/dev/null \
+    | awk 'FILENAME == ARGV[1] { want[$0] = 1; next }
+      ($0 in seen) { next }
+      { seen[$0] = 1; n = split($0, seg, ".")
+        for (i = 1; i <= n; i++) {
+          s = seg[i]; if (s in want) print s
+          for (j = i + 1; j <= n; j++) { s = s "." seg[j]; if (s in want) print s }
+        } }' "$hooklist" - | LC_ALL=C sort -u)"
+  rm -f "$hooklist"
+  fi
+  for b in "${hooks[@]}"; do
+    case "$b" in
+      *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-]*)
+        grep -lE "$(hook_name_pattern "$b")" "${suites[@]}" >/dev/null 2>&1 || printf '%s\n' "$b" ;;
+      *)
+        case "
+$named
+" in *"
+$b
+"*) ;; *) printf '%s\n' "$b" ;; esac ;;
+    esac
   done | sort -u
 }
 read_baseline() { grep -vE '^[[:space:]]*(#|$)' "$1" 2>/dev/null | sed 's/[[:space:]]*$//' | sort -u; }
@@ -137,6 +173,32 @@ $got" in *"
 covered-lib.py"*) check "#246 and a lib Python file a suite names is covered" "it was reported uncovered" ;;
   *) check "#246 and a lib Python file a suite names is covered" ok ;;
 esac
+
+# The suites are read once, as runs of name characters cut at dots (claude-config#4519), so the
+# places that reading could differ from hook_name_pattern are held here: a name inside a longer
+# dotted run, a name followed by a name character, and a name holding a character no run is made
+# of, which is asked by the pattern itself. The same tree is then asked hook by hook through
+# hook_name_pattern, and the two answers must be the same set.
+RUNS="$TMPROOT/runs"; mkdir -p "$RUNS/lib"
+for h in dotted.sh tail_ed.sh 'odd+named.sh' 'odd+lone.sh' 'two words.sh'; do printf '#!/usr/bin/env bash\n' > "$RUNS/$h"; done
+printf '#!/usr/bin/env bash\ncp "$DIR/old.dotted.sh.orig" x\nbash "$DIR/tail_ed.sh_x"\nbash "$DIR/odd+named.sh"\n' > "$RUNS/test-runs.sh"
+runs_got="$(uncovered_now "$RUNS")"
+runs_want="$(printf "odd+lone.sh\ntail_ed.sh\ntwo words.sh\n" | sort -u)"
+[ "$runs_got" = "$runs_want" ] \
+  && check "#4519 a name inside a dotted run is covered, one followed by a name character is not, and a name of other characters is asked by the pattern" ok \
+  || check "#4519 a name inside a dotted run is covered, one followed by a name character is not, and a name of other characters is asked by the pattern" "it answered: [$runs_got], wanted: [$runs_want]"
+uncovered_by_pattern(){ # uncovered_by_pattern <hooks dir>: hook_name_pattern asked of each hook in turn
+  local f b
+  for f in "$1"/*.sh; do
+    b="$(basename "$f")"
+    [[ "$b" == test-* ]] && continue
+    grep -lE "$(hook_name_pattern "$b")" "$1"/test-*.sh >/dev/null 2>&1 || printf '%s\n' "$b"
+  done | sort -u
+}
+runs_by_pattern="$(uncovered_by_pattern "$RUNS")"
+[ "$runs_got" = "$runs_by_pattern" ] \
+  && check "#4519 the one reading of the suites gives the set hook_name_pattern gives hook by hook" ok \
+  || check "#4519 the one reading of the suites gives the set hook_name_pattern gives hook by hook" "one reading: [$runs_got], hook by hook: [$runs_by_pattern]"
 
 # ---------------------------------------------------------------------------
 # The comparison itself, both directions, against a fixture before the real tree.
@@ -535,9 +597,20 @@ printf '#!/usr/bin/env bash\nprintf %s\n' "'{\"hookSpecificOutput\": {\"hookEven
 # way in the real tree, so a resolver stopping at the settings would call it unregistered (L96).
 printf '#!/usr/bin/env bash\npython3 "$HERE/helper.py"\n' > "$OUT/hooks/caller.sh"
 printf '#!/usr/bin/env python3\nprint({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "x"}})\n' > "$OUT/hooks/helper.py"
+# Two hops, named so the files are read in the opposite order to the calls: zcaller.sh runs mmid.sh,
+# which runs adeep.py, so the event reaches adeep.py only on a second pass over the pairs. And a
+# hook named only inside longer names (x-lone.py, lone.py_old, lone.pyc) is not reached by the hook
+# naming those.
+printf '#!/usr/bin/env bash\nbash "$HERE/mmid.sh"\n' > "$OUT/hooks/zcaller.sh"
+printf '#!/usr/bin/env bash\npython3 "$HERE/adeep.py"\n' > "$OUT/hooks/mmid.sh"
+printf '#!/usr/bin/env python3\nprint({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "x"}})\n' > "$OUT/hooks/adeep.py"
+printf '#!/usr/bin/env bash\npython3 "$HERE/x-lone.py"\ncp "$HERE/lone.py_old" "$HERE/lone.pyc"\n' > "$OUT/hooks/sfx.sh"
+printf '#!/usr/bin/env python3\nprint({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "x"}})\n' > "$OUT/hooks/lone.py"
 cat > "$OUT/settings.json" <<'JSON'
 {"hooks": {"PreToolUse": [
   {"matcher": "Bash", "hooks": [
+    {"type": "command", "command": "__CLAUDE_HOME__/hooks/zcaller.sh"},
+    {"type": "command", "command": "__CLAUDE_HOME__/hooks/sfx.sh"},
     {"type": "command", "command": "__CLAUDE_HOME__/hooks/nameless.sh"},
     {"type": "command", "command": "__CLAUDE_HOME__/hooks/stranger.sh"},
     {"type": "command", "command": "__CLAUDE_HOME__/hooks/misplaced.sh"},
@@ -583,6 +656,14 @@ esac
 case "$printed" in
   *helper.py*) check "#478 a hook reached through the hook the settings name is not called unregistered" "it answered: [$printed]" ;;
   *) check "#478 a hook reached through the hook the settings name is not called unregistered" ok ;;
+esac
+case "$printed" in
+  *adeep.py*) check "#4519 a hook reached through two hooks, read in the opposite order, is not called unregistered" "it answered: [$printed]" ;;
+  *) check "#4519 a hook reached through two hooks, read in the opposite order, is not called unregistered" ok ;;
+esac
+case "$printed" in
+  *"UNREGISTERED lone.py"*) check "#4519 a hook named only inside a longer name is not reached through it" ok ;;
+  *) check "#4519 a hook named only inside a longer name is not reached through it" "it answered: [$printed]" ;;
 esac
 [ "$printed_rc" -eq 1 ] \
   && check "#478 faults are answered with exit 1" ok \

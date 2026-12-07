@@ -178,7 +178,8 @@ test('D14: a picker whose first line would still be in the window is taken at 15
   expect(fault).toContain('its picker would not reach Dan as written')
   expect(fault).toContain('16 rows')
   expect(fault).toContain('up to 15')
-  expect(fault).toContain('"bigger.removes" (2 rows)')
+  // The Takes away fact is there only for the bigger version's four entries, so their two rows are counted with the row the other version's line takes.
+  expect(fault).toContain(`"bigger.removes" (3 rows, with the other version's line of that fact)`)
   expect(fault).toContain('"asked.risk" (2 rows)')
   expect(fault).toContain('"bigger.risk" (2 rows)')
   expect(fault).toContain('"reason" (2 rows)')

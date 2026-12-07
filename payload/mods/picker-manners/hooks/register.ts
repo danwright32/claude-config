@@ -19,7 +19,8 @@ import { isOwnDialog } from './mod-kit/asked.ts'
 // - One question per call (CLAUDE.md): more are refused, and so is none.
 // - A picker whose answer would be written onto an issue is refused when Dan could not read it as
 //   written (mod-kit's askFault; #3321, Dan, 2026-11-21: "Refuse outright"), unless it is a mod's
-//   own dialog, which is asked and written onto no issue (ownDialog).
+//   own dialog, which is asked and written onto no issue (ownDialog). So is a question the bigger
+//   is better guard owes him that names an issue, though it is written onto none (heldToReadable).
 // - The bigger is better guard's picker, told by its source, may take a second row for what its
 //   ceiling rests on and one for its reason past the rows that check holds every other picker to,
 //   and is written only onto an issue in the session's own repository: onto none where that
@@ -197,7 +198,9 @@ export const register: Register = on => {
     // he could not read as written by the one check of text a person approves in a picker
     // (mod-kit's hooks/shown.ts), is refused before he sees it, as the guards' pickers are (Dan,
     // 2026-11-21: "Refuse outright"; before that it was asked and written onto no issue). A picker
-    // naming no issue is no approval this mod records, so it is asked whatever it holds.
+    // naming no issue is no approval this mod records, so it is asked whatever it holds. A question
+    // the bigger is better guard owes him that names an issue is refused the same way, though this
+    // mod writes it onto none: the guard records his answer against the words he read.
     //
     // A question a mod raises itself through its own dialog (/sleep's before bed round, the
     // keystroke guard's Ready) arrives here like any other, and Dan's answer for those is another

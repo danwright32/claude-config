@@ -8,18 +8,21 @@
 // pairing is exempt on a Mac only once that file is installed there.
 
 import type { EngineInterface, On } from 'claude-code'
+import type { Parts } from './asked.ts'
 import { GUARD, MOD, type OffersTool } from './feature.ts'
-import { cutOwn } from './mod-kit/hold.ts'
+import { among } from './kept-values.ts'
+import { biggerOwed } from './mod-kit/biggerisbetter.ts'
+import { cutCall, cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { KINDS_OF_WORK, WHAT_IT_IS_FOR, isFields } from './offer-format-3.ts'
+import { KINDS_OF_WORK, OFFER_ID, WHAT_IT_IS_FOR, isFields } from './offer-format-3.ts'
 import { OFFER_TOOL } from './offer.ts'
-import { callFor, owe, questionAt, withdrawn, type Owed, type Worded } from './owed.ts'
+import { QuestionUnworded, askSaid, converted, dayOf, oweAsked, questionAt, withdrawn, type Owed } from './owed.ts'
 import { exemptPairings } from './pairings-file.ts'
 import { PAIRINGS_FILE, pairingName, samePairing, type KindOfWork, type Pairing, type WhatItIsFor } from './pairings-format-1.ts'
-import { PASS_FORMAT, SUBAGENT, among, iso, keepPass, oneOf, passKey, pathFault, placed, refusal, refused, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
+import { PASS_FORMAT, SUBAGENT, clip, iso, keepPass, oneOf, passKey, pathFault, placed, refusal, refused, storeRead, storeWrite, strangers, subjectAt, unkept, type Answer } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
-import { MIN_PICKS_TEST_BAR, PAIRING_TOOL, tally } from './review.ts'
-import { step } from './step.ts'
+import { PAIRING_TOOL, tally } from './review.ts'
+import { fault, step } from './step.ts'
 
 /** What Dan can be asked about a pairing. */
 export const ASKS = ['exempt', 'switch back'] as const
@@ -65,59 +68,62 @@ const ONE_SESSION = ' This session only.'
 export const pairingLine = (p: Pairing, where: string, lasting: boolean): string =>
   `No bigger version offered: ${pairingName(p)} jobs are exempt (you decided on ${p.decided}, issue #${p.issue}). For ${where}.${lasting ? '' : ONE_SESSION}`
 
-const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+type Paired = { kindOfWork: KindOfWork; whatItIsFor: WhatItIsFor }
+type Picks = { asked: number; bigger: number; noneBigger: number }
 
-/** The question that asks Dan whether to exempt a pairing, with his picks for it so far. */
-export const exemptQuestion = (p: { kindOfWork: KindOfWork; whatItIsFor: WhatItIsFor }, picks: { asked: number; bigger: number; noneBigger: number }): Worded => {
-  const name = pairingName(p)
-  const total = picks.asked + picks.bigger + picks.noneBigger
+// A pairing as a question opens with it: its jobs, in words Dan would use for them.
+const jobsOf = (p: Paired): string => `${p.kindOfWork.slice(0, 1).toUpperCase()}${p.kindOfWork.slice(1)} jobs on ${p.whatItIsFor}`
+const times = (n: number): string => (n === 0 ? 'never' : n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`)
+
+/** What a list calls each question about a pairing. */
+const CALLED: Record<Ask, (p: Paired) => string> = {
+  exempt: p => `whether ${pairingName(p)} jobs stop getting an offer of two versions`,
+  'switch back': p => `whether ${pairingName(p)} jobs get an offer of two versions again`,
+}
+
+/** The question that asks Dan whether to stop the picker for a pairing's jobs, with his picks for them counted up to `day`. */
+export const exemptParts = (p: Paired, picks: Picks, day: string): Parts => {
   const entry = JSON.stringify({ kindOfWork: p.kindOfWork, whatItIsFor: p.whatItIsFor, decided: 'YYYY-MM-DD', issue: 0 })
+  const none = picks.noneBigger > 0 ? `, no bigger version ${times(picks.noneBigger)}` : ''
   return {
-    about: `whether ${name} jobs stop getting an offer of two versions`,
-    lines: [
-      `Stop offering two versions for ${name} jobs?`,
-      total === 0
-        ? 'No pick of yours is recorded for this pairing yet.'
-        : `Your picks for it so far: ${total} (asked for ${picks.asked}, bigger ${picks.bigger}, no bigger version confirmed ${picks.noneBigger}).${total < MIN_PICKS_TEST_BAR ? ` The review waits for ${MIN_PICKS_TEST_BAR} before it lists a pairing.` : ''}`,
-      'Exempt, a job of this pairing is built as asked with no picker, and you are shown a line each time. Every review lists the pairing, with how many jobs it let through, and offers to ask you again.',
-    ],
     header: 'Pairing',
-    options: [
+    about: { kind: 'happened', what: jobsOf(p), day },
+    facts: [
+      picks.asked + picks.bigger + picks.noneBigger === 0
+        ? `You have picked no version for these jobs up to ${day}.`
+        : `Your picks for these jobs up to ${day}: as asked ${times(picks.asked)}, bigger ${times(picks.bigger)}${none}.`,
+    ],
+    question: 'Stop asking you to pick a version for them?',
+    answers: [
       {
         chose: 'exempt',
-        label: 'Exempt it',
-        description: 'Jobs of this pairing are built as asked, with no picker, once the change is installed on a Mac.',
+        label: 'Stop asking, build as asked',
+        does: 'no picker for these jobs, once installed',
         tells:
           `open a pull request in claude-config that adds an entry shaped ${entry} to the "pairings" list in ${PAIRINGS_IN_REPO}, with "decided" set to the day he answered (US Eastern time) and "issue" to the number of the issue that records this answer. ` +
           `File that issue first if there is none. The pairing is exempt on a Mac once that change is installed there, and not before: until then make the offer with ${OFFER_TOOL} as usual.`,
       },
-      { chose: 'keep-offering', label: 'Keep offering', description: 'Nothing changes: these jobs still get an offer of two versions.', tells: `nothing changes. Make the offer with ${OFFER_TOOL} for a job of this pairing as before.` },
+      { chose: 'keep-offering', label: 'Keep asking each time', does: 'nothing changes', tells: `nothing changes. Make the offer with ${OFFER_TOOL} for a job of this pairing as before.` },
     ],
   }
 }
 
-/** The question that asks Dan whether an exempt pairing gets its offer back, with the jobs it let through. */
-export const switchBackQuestion = (p: Pairing, jobs: number): Worded => {
-  const name = pairingName(p)
-  return {
-    about: `whether ${name} jobs get an offer of two versions again`,
-    lines: [
-      `${name} jobs have been exempt since ${p.decided} (issue #${p.issue}): built as asked, with no picker.`,
-      `${many(jobs, 'job')} went through under the exemption.`,
-      'Switch it back, so these jobs get an offer of two versions again?',
-    ],
-    header: 'Pairing',
-    options: [
-      {
-        chose: 'switch-back',
-        label: 'Switch it back',
-        description: 'These jobs get an offer of two versions again, once the change is installed on a Mac.',
-        tells: `open a pull request in claude-config that takes the entry for ${name} out of the "pairings" list in ${PAIRINGS_IN_REPO}. A job being built under the exemption stops passing on a Mac once that change is installed there, and gets an offer with ${OFFER_TOOL}.`,
-      },
-      { chose: 'keep-exempt', label: 'Keep it exempt', description: 'Nothing changes: these jobs are still built as asked, with no picker.', tells: 'nothing changes. The pairing stays exempt.' },
-    ],
-  }
-}
+/** The question that asks Dan whether a pairing he stopped the picker for gets it back, with the jobs built as asked since the day he decided. */
+export const switchBackParts = (p: Pairing, jobs: number): Parts => ({
+  header: 'Pairing',
+  about: { kind: 'happened', what: jobsOf(p), day: p.decided },
+  facts: [`Since you stopped it on ${p.decided}, ${jobs === 0 ? 'none of these jobs was' : jobs === 1 ? '1 of these jobs was' : `${jobs} of these jobs were`} built as asked.`],
+  question: 'Ask you to pick a version for them again?',
+  answers: [
+    {
+      chose: 'switch-back',
+      label: 'Ask again each time',
+      does: 'these jobs get the picker again, once installed',
+      tells: `open a pull request in claude-config that takes the entry for ${pairingName(p)} out of the "pairings" list in ${PAIRINGS_IN_REPO}. A job being built under the exemption stops passing on a Mac once that change is installed there, and gets an offer with ${OFFER_TOOL}.`,
+    },
+    { chose: 'keep-exempt', label: 'Keep building as asked', does: 'nothing changes', tells: 'nothing changes. The pairing stays exempt.' },
+  ],
+})
 
 // ---- The question a pairing has open ----
 
@@ -137,7 +143,7 @@ export const askedIn = (kept: unknown): string | undefined => {
   return typeof kept.v === 'number' ? ASK_READERS.get(kept.v)?.(kept) : undefined
 }
 
-const HAND = 'Ask him now with AskUserQuestion and exactly this input:'
+const SUBJECT_PREFIX = 'pairing:'
 
 // What follows the guard's own failure line in a refusal. `unkept` leaves it off on a Claude Code
 // too old, which no second send can mend.
@@ -151,7 +157,53 @@ async function openQuestion($: EngineInterface, kept: unknown): Promise<Owed | u
   return q !== undefined && q.answer === undefined ? q : undefined
 }
 
-async function takeAsk($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIsFor: WhatItIsFor }, ask: Ask, list: readonly Pairing[], callId: unknown): Promise<Answer> {
+// The parts of the question `ask` puts about a pairing as the list and the record of his picks stand
+// now, with the counts they were made from, or undefined where the pairing does not stand as `ask`
+// has it: one already in the list has no picker to stop, and one not in it none to give back.
+async function partsNow($: EngineInterface, p: Paired, ask: Ask, list: readonly Pairing[]): Promise<{ parts: Parts; picks: number; jobs: number } | undefined> {
+  const entry = list.find(e => samePairing(e, p))
+  if ((ask === 'exempt') !== (entry === undefined)) return undefined
+  const now = await $.clock.now()
+  const counted = tally({ decisions: { state: 'read', texts: [await readRecords($, DECISIONS)] }, events: { state: 'missing' }, errors: { state: 'missing' } }, { pairings: [...list] }, { now })
+  const picks = counted.pairs.find(t => samePairing(t, p)) ?? { asked: 0, bigger: 0, noneBigger: 0 }
+  const jobs = counted.through.find(t => samePairing(t.pairing, p))?.jobs ?? 0
+  return { parts: entry !== undefined ? switchBackParts(entry, jobs) : exemptParts(p, picks, dayOf(now)), picks: picks.asked + picks.bigger + picks.noneBigger, jobs }
+}
+
+// The pairing and the ask of a question kept under the older format, read from its subject and the
+// choices its answers record, or undefined for any other question.
+const askedOlder = (q: Owed): { p: Paired; ask: Ask } | undefined => {
+  if (q.parts !== undefined || q.answer !== undefined || q.kind !== 'worded' || !q.subject.startsWith(SUBJECT_PREFIX)) return undefined
+  const named = q.subject.slice(SUBJECT_PREFIX.length)
+  const p = KINDS_OF_WORK.flatMap(kindOfWork => WHAT_IT_IS_FOR.map(whatItIsFor => ({ kindOfWork, whatItIsFor }))).find(x => `${x.kindOfWork}/${x.whatItIsFor}` === named)
+  const chose = (q.worded?.options ?? []).map(o => o.chose)
+  const ask: Ask | undefined = chose.includes('exempt') ? 'exempt' : chose.includes('switch-back') ? 'switch back' : undefined
+  return p === undefined || ask === undefined ? undefined : { p, ask }
+}
+
+/**
+ * A pairing's question kept under an older format, rewritten in place as one built from parts,
+ * under the same id. Does nothing for any other question. One whose pairing no longer stands as it
+ * asks, or whose parts make no question, is left as it is stored, where it can still be asked and
+ * answered. Throws where the store or the list cannot be read or the write is refused.
+ */
+export async function pairingConverted($: EngineInterface, id: string, list?: readonly Pairing[]): Promise<void> {
+  const q = await questionAt($, id)
+  const older = q === undefined ? undefined : askedOlder(q)
+  if (older === undefined) return
+  const now = await partsNow($, older.p, older.ask, list ?? (await exemptPairings($)))
+  if (now === undefined) return
+  let unworded: unknown
+  try {
+    await converted($, id, CALLED[older.ask](older.p), now.parts)
+  } catch (err) {
+    if (!(err instanceof QuestionUnworded)) throw err
+    unworded = err
+  }
+  if (unworded !== undefined) await fault($, `word the question on ${id} from its parts`, 'it is asked as it is stored', unworded)
+}
+
+async function takeAsk($: EngineInterface, p: Paired, ask: Ask, list: readonly Pairing[], callId: unknown): Promise<Answer> {
   const name = pairingName(p)
   const entry = list.find(e => samePairing(e, p))
   if (ask === 'exempt' && entry !== undefined)
@@ -160,41 +212,40 @@ async function takeAsk($: EngineInterface, p: { kindOfWork: KindOfWork; whatItIs
   const s = await step($, 'keep its question about this pairing', 'Dan was not asked, and no pairing changed', async (): Promise<Answer> => {
     const key = askKey(ask, p)
     const held = await storeRead($, key)
-    const open = await openQuestion($, held.value)
-    if (open !== undefined) return { result: `Dan already has this question waiting, and nothing new was kept. ${HAND} ${callFor(open)}` }
+    const waiting = async (kept: unknown): Promise<Answer | undefined> => {
+      const open = await openQuestion($, kept)
+      if (open === undefined) return undefined
+      await pairingConverted($, open.id, list)
+      return { result: `Dan already has this question waiting, and nothing new was kept. ${askSaid((await questionAt($, open.id)) ?? open)}` }
+    }
+    const already = await waiting(held.value)
+    if (already !== undefined) return already
     if (held.value !== undefined && held.value !== null && askedIn(held.value) === undefined) await event($, 'pairing-ask-unread', { asking: ask, ...p })
-    const now = await $.clock.now()
-    const counted = tally({ decisions: { state: 'read', texts: [await readRecords($, DECISIONS)] }, events: { state: 'missing' }, errors: { state: 'missing' } }, { pairings: [...list] }, { now })
-    const picks = counted.pairs.find(t => samePairing(t, p)) ?? { asked: 0, bigger: 0, noneBigger: 0 }
-    const jobs = counted.through.find(t => samePairing(t.pairing, p))?.jobs ?? 0
+    const now = await partsNow($, p, ask, list)
+    if (now === undefined) throw new Error('the pairing no longer stands as the call has it')
     const cwd = await $.session.cwd()
     const main = (await subjectAt($, cwd))?.main ?? cwd
-    const asked = await owe($, {
-      id: typeof callId === 'string' ? callId : '',
-      subject: `pairing:${p.kindOfWork}/${p.whatItIsFor}`,
-      main,
-      branch: null,
-      lasting: true,
-      shown: `${name} jobs`,
-      worded: entry !== undefined ? switchBackQuestion(entry, jobs) : exemptQuestion(p, picks),
-    })
+    const called = CALLED[ask](p)
+    const asked = await oweAsked($, { id: typeof callId === 'string' ? callId : '', subject: `${SUBJECT_PREFIX}${p.kindOfWork}/${p.whatItIsFor}`, main, branch: null, lasting: true, shown: `${name} jobs`, called, parts: now.parts })
+    // Never throws: the failure the removal follows is the one the call is refused for, and a
+    // question left with no pointer is asked beside the one a later call keeps.
+    const takenBack = () => step($, `take back question ${asked.id}, kept with no pointer to it`, 'that question still stands, and Dan may be asked it a second time', () => withdrawn($, asked.id))
     // Written over the version the pointer was read at, so of two asks at once one question stands.
     let pointed: boolean
     try {
       pointed = await storeWrite($, key, { v: ASK_FORMAT, question: asked.id }, held.version)
     } catch (err) {
-      // A question with no pointer would be asked, and asked again at the next call.
-      await withdrawn($, asked.id)
+      await takenBack()
       throw err
     }
     if (!pointed) {
-      await withdrawn($, asked.id)
-      const other = await openQuestion($, (await storeRead($, key)).value)
-      if (other !== undefined) return { result: `Dan already has this question waiting, and nothing new was kept. ${HAND} ${callFor(other)}` }
+      await takenBack()
+      const other = await waiting((await storeRead($, key)).value)
+      if (other !== undefined) return other
       return refused($, 'pairing', 'raced', `Another call changed the question about ${name} jobs while this one was being kept, and this one was taken back. Send it again.`, p)
     }
-    await event($, 'pairing-asked', { asking: ask, ...p, owed: asked.id, picks: picks.asked + picks.bigger + picks.noneBigger, jobs })
-    return { result: `Kept as a question for Dan: ${asked.worded?.about ?? name}. The list changes only by a pull request after his answer. ${HAND} ${callFor(asked)}` }
+    await event($, 'pairing-asked', { asking: ask, ...p, owed: asked.id, picks: now.picks, jobs: now.jobs })
+    return { result: `Kept as a question for Dan: ${called}. The list changes only by a pull request after his answer. ${askSaid(asked)}` }
   })
   return 'said' in s ? unkept(s, AGAIN) : s.value
 }
@@ -265,9 +316,22 @@ async function takePairing($: EngineInterface, input: Record<string, unknown>, c
 
 const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId === 'string' ? x.agentId : null)
 
-/** The exempt pairings feature: the pairing tool, and the hook that answers it. */
+const owedIn = (e: unknown): string | undefined => biggerOwed((e as { metadata?: { source?: unknown } } | undefined)?.metadata?.source)
+
+/** The exempt pairings feature: the pairing tool, the hook that answers it, and the hook that words an older question about a pairing from parts before it is asked. */
 export const pairings = (on: On, tool: OffersTool) => {
   tool({ name: 'pairing', description: PAIRING_DESCRIPTION, inputSchema: PAIRING_SCHEMA })
+
+  // Registered ahead of the hook that asks a question the guard owes, so this one is asked first
+  // and that hook reads the question as rewritten. It asks nothing, and refuses the call only where
+  // the question cannot be read or rewritten, when nothing is asked.
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    const id = owedIn(e)
+    if (id === undefined || e.agentId !== undefined || !OFFER_ID.test(id)) return next(e)
+    const worded = await step($, `read the question on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', () => pairingConverted($, id))
+    if ('said' in worded) return unkept(worded, AGAIN)
+    return next(e)
+  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => owedIn(e) !== undefined }))
 
   on('tool.call', { tool: PAIRING_TOOL }, async ($, e) => {
     const refusedBeneath = await $.modkit.screen(e)
