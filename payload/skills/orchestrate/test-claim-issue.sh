@@ -1782,6 +1782,9 @@ lacks "#4598 a claim with no session recorded: never the take over line" "orches
 # claim-issue.sh lapsed <owner/repo> reads every open issue carrying a claim in one search, and the
 # open pull requests and remote branches once, and prints one row for each lapsed claim whose branch
 # is up with nothing live on the issue. It needs no session: it judges claims by their age alone.
+# Dan narrowed it (2026-12-07, "Narrow, then wire it"): only a claim that names its session, and only
+# one that lapsed within the last 7 days. A row is LAPSED, the issue, the branch, when it lapsed (its
+# post or renewal plus 24 hours, epoch seconds) and a sentence.
 claimed_issue() { # claimed_issue <issue> <marker lines>: one issue as the search's filter prints it
   printf 'ISSUE %s %s\n%s\n' "$1" "$(printf '%s\n' "$2" | wc -l | tr -d ' ')" "$2"
 }
@@ -1797,26 +1800,31 @@ new_case
   claimed_issue 4250 "$(theirs $((30 * 3600)) claim fix/4250-gone; theirs $((29 * 3600)) release fix/4250-gone)" # released
   claimed_issue 4260 "$(theirs $((30 * 3600)) claim fix/4260-branch; mine 3600 claim fix/4260-mine)" # lapsed, and a live claim
   claimed_issue 4270 "$(unnamed $((40 * 3600)) claim fix/4270-old)"                  # lapsed, no session recorded, branch up
+  claimed_issue 4280 "$(theirs $((3 * 86400)) claim fix/4280-two-days)"              # lapsed 2 days ago, branch up
+  claimed_issue 4290 "$(theirs $((10 * 86400)) claim fix/4290-nine-days)"            # lapsed 9 days ago, pull request open
 } >"$FAKE/claimed"
 {
   pr_row 4300 "$LAPSED" "Point program settings" "Closes #4036"
   pr_row 4301 fix/4100-live "Live work" "Closes #4100"
   pr_row 4302 fix/4250-gone "Released work" "Closes #4250"
   pr_row 4303 fix/4260-branch "Older try" "Closes #4260"
+  pr_row 4304 fix/4290-nine-days "Old work" "Closes #4290"
 } >"$FAKE/prs"
-printf 'main\n%s\nfix/4270-old\n' "$LAPSED" >"$FAKE/branches"
+printf 'main\n%s\nfix/4270-old\nfix/4280-two-days\n' "$LAPSED" >"$FAKE/branches"
 lapsed_run lapsed "$REPO"
 is "#4598 lapsed: exit 0, with no session id" 0 "$code"
-is "#4598 lapsed: one row for each issue held only by a lapsed claim with something up" "4036|4270" \
+is "#4598 lapsed: one row for each issue held only by a session's claim that lapsed in the last 7 days, with something up" "4036|4280" \
   "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" { print $2 }' | tr '\n' '|' | sed 's/|$//')"
-row="$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" && $2 == 4036 { print $3 }')"
+lacks "#4598 lapsed: a claim lapsed 9 days ago is not listed" "fix/4290-nine-days" "$out"
+lacks "#4598 lapsed: a claim with no session recorded is not listed" "fix/4270-old" "$out"
+is "#4598 lapsed: the row gives the branch" "$LAPSED" "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" && $2 == 4036 { print $3 }')"
+is "#4598 lapsed: the row gives when the claim lapsed, its post plus 24 hours" "$((NOW - 3600))" "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" && $2 == 4036 { print $4 }')"
+is "#4598 lapsed: a claim lapsed 2 days ago gives that time" "$((NOW - 2 * 86400))" "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" && $2 == 4280 { print $4 }')"
+row="$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" && $2 == 4036 { print $5 }')"
 has "#4598 lapsed: the row says when the claim was posted, in ET" "10:25 AM ET on 2026-11-18" "$row"
 has "#4598 lapsed: the row names the branch" "branch $LAPSED" "$row"
 has "#4598 lapsed: the row names the open pull request" "pull request #4300" "$row"
 has "#4598 lapsed: the row names the command that takes it over, on Dan's decision" "claim-issue.sh takeover $REPO 4036 $LAPSED \"<reason>\"" "$row"
-row="$(printf '%s\n' "$out" | awk -F '\t' '$1 == "LAPSED" && $2 == 4270 { print $3 }')"
-has "#4598 lapsed: a claim with no session recorded says so" "with no session recorded" "$row"
-lacks "#4598 lapsed: and offers no take over, which only the session that posted it may run" "claim-issue.sh takeover" "$row"
 is "#4598 lapsed: nothing posted" 0 "$(posted_count)"
 lacks "#4598 lapsed: never reads an issue one at a time when the search carried its comments" "issue view" "$(cat "$FAKE/calls")"
 

@@ -138,9 +138,14 @@
 # A claim with no session recorded is taken over as before, with neither the push check nor the note.
 #
 # The issues held only by a lapsed claim (claude-config#4598). lapsed <owner/repo> prints, for the
-# morning report (hooks/lib/sleep-report.py), every open issue no live claim holds where a lapsed
-# claim's branch has an open pull request or is up on GitHub, so one left stuck is seen:
-#   LAPSED <TAB> <issue> <TAB> <sentence>   one for each lapsed claim with its branch up
+# nightly job that keeps the morning report's list (claude-sync lapsed-claims), every open issue no
+# live claim holds where a lapsed claim's branch has an open pull request or is up on GitHub, so one
+# left stuck is seen. Only a claim that names its session and lapsed within LAPSED_DAYS (7) is
+# listed: on 2026-12-07 the unnarrowed list held 57 issues, 42 of them claims recording no session
+# from November, and Dan chose "Narrow, then wire it".
+#   LAPSED <TAB> <issue> <TAB> <branch> <TAB> <lapsed at> <TAB> <sentence>
+#                                           one for each listed claim with its branch up; lapsed at
+#                                           is its post or renewal plus the stale window, in epoch seconds
 #   PARTIAL <TAB> <why>                     the search returned as many issues as it asks for
 # It reads every open issue carrying a claim, with its comments, in one search by the sentence every
 # claim has carried since the first version, and the open pull requests and remote branches once:
@@ -530,19 +535,25 @@ pr_words() { # pr_words <numbers...>: "pull request #1" or "pull requests #1 and
 # See "The issues held only by a lapsed claim" in the header.
 SEARCH_LIMIT=300
 CLAIM_SENTENCE="Claimed for building by an orchestrating session"
-lapsed_rows() { # lapsed_rows <issue>: from $tmp/live, a LAPSED line for each lapsed claim whose branch is up
-  local kind t b h s r since rec name what up line
+LAPSED_DAYS=7
+lapsed_rows() { # lapsed_rows <issue>: from $tmp/live, a LAPSED line for each listed lapsed claim whose branch is up
+  local kind t b h s r since lapse rec name what up line
   local -a recs=() prs=()
   while read -r kind t b h s r; do
     [ "$kind" = LIVE ] || continue
     since="$t"
     [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -gt "$t" ] && since="$r"
     # A claim that still counts holds the issue, so it is not held only by a lapsed one.
-    [ $((now - since)) -gt $((STALE_HOURS * 3600)) ] || return 0
-    recs+=("$t $b $h $s $r")
+    lapse=$((since + STALE_HOURS * 3600))
+    [ "$now" -gt "$lapse" ] || return 0
+    # Listed only for a claim that names its session and lapsed within LAPSED_DAYS (Dan, 2026-12-07,
+    # "Narrow, then wire it"): the older ones, and those that record no session, are left out.
+    [ "$s" != - ] || continue
+    [ $((now - lapse)) -le $((LAPSED_DAYS * 86400)) ] || continue
+    recs+=("$t $b $h $s $r $lapse")
   done <"$tmp/live"
   for rec in "${recs[@]+"${recs[@]}"}"; do
-    read -r t b h s r <<<"$rec"
+    read -r t b h s r lapse <<<"$rec"
     prs=()
     prs_on "$b" >"$tmp/on"
     while read -r line; do prs+=("$line"); done <"$tmp/on"
@@ -556,23 +567,16 @@ lapsed_rows() { # lapsed_rows <issue>: from $tmp/live, a LAPSED line for each la
     else
       continue
     fi
-    if [ "$s" = - ]; then
-      line="a session on $(mac_name "$h") claimed it at $(et_time "$t"), with no session recorded,"
-    else
-      line="a session on $(mac_name "$h") (session $s) claimed it at $(et_time "$t")"
-    fi
-    line="$line on branch $b"
+    line="a session on $(mac_name "$h") (session $s) claimed it at $(et_time "$t") on branch $b"
     [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -gt "$t" ] && line="$line and renewed it at $(et_time "$r")"
     line="$line. It has had no release or renewal for more than $STALE_HOURS hours, and $what."
     name="$(awk -v b="$b" '$1 == "NAME" && $2 == b { print $3 " " $4 }' "$tmp/live")"
-    if [ "$s" = - ]; then
-      line="$line It records no session, so only the session that posted it can take it over."
-    elif [ "$name" = "$h $s" ]; then
+    if [ "$name" = "$h $s" ]; then
       line="$line If Dan decides to take it over: claim-issue.sh takeover $repo $1 $b \"<reason>\", then claim again."
     else
       line="$line The branch name is not that claim's, so taking the claim over would not free what is up under it."
     fi
-    printf 'LAPSED\t%s\t%s\n' "$1" "$line"
+    printf 'LAPSED\t%s\t%s\t%s\t%s\n' "$1" "$b" "$lapse" "$line"
   done
 }
 if [ "$mode" = lapsed ]; then
