@@ -9103,20 +9103,23 @@ measured and set by #4186.
   condition in a list those types read as empty, and each answer is taken as unknown and checked,
   so the mod type checks against both and a Claude Code without the calls fails in the guard's
   own words. Refreshing the pinned files is a change for every mod and is left to one of its own.
-  The guard needs Claude Code 2.1.333 or newer for its passes, the release `STORE_VERSIONS_SINCE`
-  holds: on an older one the store gives no version and takes a write sent on a condition as a
-  plain write. So `versioned` asks `$.session.version()` ahead of every read that asks the store
+  The guard needs Claude Code 2.1.333 or newer for its passes, its offer tool and an offer's own
+  picker, the release `STORE_VERSIONS_SINCE` holds: on an older one the store gives no version
+  and takes a write sent on a condition as a plain write. So `versioned` asks `$.session.version()` ahead of every read that asks the store
   for a version, which is every read through `readAt`, and throws `TooOld` on an older release,
-  before the store is asked. A read that asks for no version, `storedOffer` in `hooks/offer.ts`
-  among them, goes to the store without it. `failed` says that one failure
+  before the store is asked. `readied` in `hooks/offer.ts` calls `versioned` itself, ahead of the
+  offer read, because the read it makes asks for no version. A read that asks for no version,
+  `storedOffer` among them, goes to the store without it. `failed` says that one failure
   once a session: a line through `$.ui.log` saying this Claude Code is too old for the guard to
   judge changes, the release it is and the release the guard needs, with one `errors.jsonl` line
   and one `too-old` event. A call of any tool of the guard that meets it first is refused with
   that whole line, through `unkept`, which leaves off the advice to send the call again that the
   guard's other failures carry (#4345): a claim, cover or exempt call, a dispatch, a builder
   agent's claim, an urgent patch, a release, a result, a pairing call (to build under one or to
-  have Dan asked about one), and the picker of a question the guard owes, which is then not
-  asked. The design tool words no refusal of its own that an old release can cause: it reads the
+  have Dan asked about one), the picker of a question the guard owes, which is then not
+  asked, the offer tool, which stores an offer only over the version it read and is refused with
+  a `refused` event of problem `too-old`, and the offer's own picker, which is refused before Dan
+  is asked and logged as `picker-refused` with why `too-old`. The design tool words no refusal of its own that an old release can cause: it reads the
   settled file through the design rounds reader and the offer through `storedOffer`, so on an old
   release it is the claim under it that refuses, in the same line. Each such call
   after the telling is refused in a few words that point back to it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
