@@ -488,6 +488,76 @@ for g in $(cat "$WORK/needing"); do
 done
 
 # ---------------------------------------------------------------------------
+echo "a push gate refuses when lib/push-scope.sh is in place and defines no reader (claude-config#4117)"
+
+# The run above takes a library away, which the gates marked allow0 let through saying so. A file
+# that is in place and unusable is another state: one holding nothing loads with no error and
+# defines nothing, and one cut short inside a function fails to load. Neither is a missing file, and
+# with either nothing in the gate can tell a push from any other command. So each allow0 gate that
+# judges a push is run on a copy of the hooks with the library whole, emptied, and cut at the line
+# that opens its reader. It must refuse the push for the last two, naming the file and neither
+# cause that is not the real one, pass any other command in silence, and read no override, since
+# the raw text cannot say where in the command one stands.
+awk -F '\t' '$2 ~ /^git push / && $3 ~ /^allow0/ { print $1 }' "$WORK/table" > "$WORK/unusable-gates"
+for g in require-tests-before-push.sh simplify-before-push.sh check-public-assets.sh; do
+  grep -q -x -F "$g" "$WORK/unusable-gates" && ok \
+    || bad "#4117 $g is not among the allow0 gates this suite's table judges by a push, so nothing runs it with lib/push-scope.sh in place and unusable"
+done
+unusable_override(){ # unusable_override <gate> -> the override the gate reads with its library whole
+  case "$1" in
+    require-tests-before-push.sh) printf 'SKIP_TEST_CHECK' ;;
+    simplify-before-push.sh) printf 'SKIP_SIMPLIFY_CHECK' ;;
+    check-public-assets.sh) printf 'SKIP_ASSET_CHECK' ;;
+  esac
+}
+# The two fixtures are read to be what the rows below say they are (L48), without loading either: the
+# emptied file holds no bytes, and the cut one is the library as far as the line that opens its
+# reader and no further, so it ends inside a function that nothing closes.
+U="$WORK/unusable"
+mkdir -p "$U"
+: > "$U/empty.sh"
+awk '{ print } /^ps_parse_payload\(\) \{/ { exit }' "$DIR/lib/push-scope.sh" > "$U/cut.sh"
+if [ -f "$U/empty.sh" ] && [ ! -s "$U/empty.sh" ]; then ok
+else bad "#4117 the emptied library fixture should be a file of no bytes"; fi
+cut_last="$(tail -n 1 "$U/cut.sh")"
+cut_lines="$(wc -l < "$U/cut.sh" | tr -d ' ')"
+case "$cut_last" in
+  "ps_parse_payload() {"*) [ "$cut_lines" -lt "$(wc -l < "$DIR/lib/push-scope.sh" | tr -d ' ')" ] && ok \
+    || bad "#4117 the cut library fixture is as long as lib/push-scope.sh, so it is not cut short" ;;
+  *) bad "#4117 the cut library fixture should end at the line opening ps_parse_payload, so that it ends inside a function nothing closes; its last line of $cut_lines is: ${cut_last:0:120}" ;;
+esac
+for g in $(cat "$WORK/unusable-gates"); do
+  for state in whole empty cut; do
+    n=$((n + 1))
+    T="$WORK/$n"
+    mkdir -p "$T/repo"
+    cp "$DIR/$g" "$T/$g"
+    cp -R "$DIR/lib" "$T/lib"
+    [ "$state" = whole ] || cp "$U/$state.sh" "$T/lib/push-scope.sh"
+    run_gate "$T/$g" "git push origin feature" "$T/repo"
+    if [ "$state" = whole ]; then
+      # With the library whole the same call in the same folder is not refused, so a refusal below is
+      # about the file and never about the call or the folder (L1).
+      if [ "$RC" -ne 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh whole refused the push the rows below judge, so a refusal with the file unusable would prove nothing: ${OUT:0:200}"; fi
+      continue
+    fi
+    if [ "$RC" -eq 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh in place and unusable ($state): a push should exit 2, exited $RC, said: ${OUT:0:200}"; fi
+    # The gate names its own folder as the shell resolves it, which a throwaway folder's path with a
+    # doubled slash does not spell the same way.
+    named_file="$(cd "$T" && pwd)/lib/push-scope.sh"
+    case "$OUT" in *"$named_file"*) ok ;; *) bad "#4117 $g with lib/push-scope.sh in place and unusable ($state): the refusal should name the file, $named_file, said: ${OUT:0:200}" ;; esac
+    case "$OUT" in
+      *"did not parse"*|*"library missing"*) bad "#4117 $g with lib/push-scope.sh in place and unusable ($state) names a cause that is not the real one, a payload that did not parse or a file that is missing: ${OUT:0:200}" ;;
+      *) ok ;;
+    esac
+    run_gate "$T/$g" "ls -la" "$T/repo"
+    if [ "$RC" -eq 0 ] && [ -z "$OUT" ]; then ok; else bad "#4117 $g with lib/push-scope.sh in place and unusable ($state): a command it does not judge should pass in silence, exited $RC, said: ${OUT:0:200}"; fi
+    run_gate "$T/$g" "$(unusable_override "$g")=1 git push origin feature" "$T/repo"
+    if [ "$RC" -eq 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh in place and unusable ($state): its override should not pass a push the gate could not read, exited $RC, said: ${OUT:0:200}"; fi
+  done
+done
+
+# ---------------------------------------------------------------------------
 echo "every python3 reader of stdin reads what jq reads (claude-config#1900)"
 
 # Measured first, so a red below is about the hooks and not this machine: python3 reading its stdin

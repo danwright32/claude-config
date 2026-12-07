@@ -918,7 +918,12 @@ and is the way on the refusal names, a linked worktree on its own branch, and a 
 check after a Bash call reports a change the same way. Both hooks ask through `sc_watcher_possible`
 in `hooks/lib/sync-clone.sh`, which says no only when none is settled. Every other gate
 that refuses does the same for a library it needs, and `hooks/test-gates-fail-closed.sh` runs each
-one with each such library taken away. A library a gate loads with a stand in function
+one with each such library taken away. The test gate, the simplify gate and the public assets
+check let a missing library through saying so, and that still holds. A `lib/push-scope.sh` that is
+in place and defines no reader, empty or cut short, is another state, since nothing in the gate can
+then tell a push from any other command: all three refuse a command naming a push, naming the file,
+with no override, and pass any other in silence (#4117). The same suite runs each of them with the
+file emptied and with it cut at the line that opens its reader. A library a gate loads with a stand in function
 (`. lib/x.sh || name() {`) is needed too, unless the suite names that stand in as examined:
 `hook_allow_notice` for `lib/hook-notice.sh`, which says the notice as the library does, and
 `this_mac_name` for `lib/this-mac.sh`, which only names the Mac in a record. Each gate is run with

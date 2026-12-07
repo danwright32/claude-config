@@ -48,6 +48,10 @@
 #                  was exit 1, the non-blocking error, until "onFailure": "block" made exit 1 a
 #                  refusal. Reserved for a detector that wanted to decide and could not.
 #   findings       exit 2, the refusal on stderr, naming each file and what to do.
+#   lib/push-scope.sh in place and defining no reader (empty, or cut short)
+#                  exit 2 for a command naming a push, naming the file, with no override: nothing
+#                  can then tell a push from any other command (#4117). The file missing is a
+#                  could not measure, above.
 #
 # Override: SKIP_ASSET_CHECK=1 git push ...  Explain to the user first, never skip silently.
 
@@ -67,7 +71,18 @@ did_not_run() {
 }
 
 # shellcheck source=lib/push-scope.sh
-. "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || did_not_run "shared push-scope library missing"
+{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F ps_parse_payload >/dev/null; } || {
+  # A file that is not there is let through saying so, as with anything this check could not
+  # measure. One that is in place and defines no reader is not a push with nothing to check
+  # (claude-config#4117): nothing here can then tell a push from any other command, so a command
+  # naming one is refused, naming the file, and any other passes. No override is read: the raw text
+  # cannot say where in the command one stands.
+  [ -e "$HOOK_DIR/lib/push-scope.sh" ] || did_not_run "shared push-scope library missing"
+  payload="$(cat)"
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  echo "BLOCKED: check-public-assets.sh has $HOOK_DIR/lib/push-scope.sh beside it, and loading that file did not define ps_parse_payload, which reads whether this command pushes and what the push carries. The file is empty, cut short or not the one this check reads with, so this command could not be checked for unreferenced or oversized assets. A library that defines no reader is not a push with nothing to check. Put the file back by copying payload/hooks/lib/push-scope.sh over it from the clone claude-sync runs from (~/claude-config-sync), in a terminal of your own: from Claude, a command naming this file is refused as this one was. A claude-sync pull can leave the file as it is, since it takes a file changed on this Mac for an edit made here." >&2
+  exit 2
+}
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
