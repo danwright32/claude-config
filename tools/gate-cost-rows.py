@@ -4,6 +4,7 @@
     python3 tools/gate-cost-rows.py rows <log file>...
     python3 tools/gate-cost-rows.py check <cost log>
     python3 tools/gate-cost-rows.py verdicts <log file>...
+    python3 tools/gate-cost-rows.py margins <log file>...
 
 Since 2026-11-21 (Dan's decision that day, "Measure more first") every run of
 payload/hooks/test-slack-drafts-only-gate.sh prints, for each cost case, the gate's processor
@@ -51,6 +52,14 @@ limit alone. A case no reference gate held is left out, and runs holding none ex
 that holds no cost record at all (a log cut short, or the wrong file) is named and exits 1, as its
 run is in no count; a record of a case held to a reference gate that prints no ceiling is named,
 left out of the counts and exits 1 too. The counts of the records it could judge still print.
+
+margins prints, for each case over the runs named, its limit, its least margin under that limit and
+the reading that gave it, and exits 1 when any run read a case inside its limit by less than 20
+percent of it (#4328), naming each such run and case, so a case creeping toward its limit is seen
+before its own row fails. A reading over its limit is listed and not counted: its own row fails on
+it, or it is a control meant to read over (slow-reader, suite-slowed, short-budget-over,
+own-suite-unheld). A file holding no cost record, or a record printing no limit, is named and exits
+1, as its margin is unmeasured.
 
 Reads only the files named; opens no connection.
 """
@@ -294,9 +303,69 @@ def verdicts(paths):
     return status
 
 
+MARGIN = 20  # percent under its limit every case read inside it must be (#4328)
+
+
+def margins(paths):
+    """Each case's margin under its limit over the runs named, failing where any run read a case
+    inside its limit by less than MARGIN percent."""
+    seen, short, status = {}, [], 0
+    for path in paths:
+        try:
+            with open(path, errors="replace") as f:
+                lines, notes = records(f.read())
+        except OSError as e:
+            print("%s could not be read: %s" % (path, e), file=sys.stderr)
+            status = 1
+            continue
+        name = os.path.basename(path)
+        if not (lines or notes):
+            print("%s holds no cost record, so its run is in no margin" % name, file=sys.stderr)
+            status = 1
+            continue
+        for r in lines or notes:
+            if r["ceiling"] is None:
+                print("%s: the %s record prints no limit, so its margin is unmeasured" % (name, r["case"]), file=sys.stderr)
+                status = 1
+                continue
+            least, ceiling = float(r["least"]), float(r["ceiling"])
+            c = seen.setdefault(r["case"], {"runs": 0, "limits": set(), "worst": None})
+            c["runs"] += 1
+            c["limits"].add(r["ceiling"])
+            if least > ceiling:
+                c["over"] = c.get("over", 0) + 1
+                c["over_reading"] = max(c.get("over_reading", least), least)
+                continue
+            margin = 100 * (ceiling - least) / ceiling
+            if c["worst"] is None or margin < c["worst"][0]:
+                c["worst"] = (margin, r["least"])
+            if round(margin, 1) < MARGIN:
+                short.append("%s: %s read %s against its limit of %s, %.1f percent under it, less than the %d percent margin"
+                             % (name, r["case"], r["least"], r["ceiling"], margin, MARGIN))
+    if not seen:
+        print("no run named holds a cost record with a limit, so there is no margin to read", file=sys.stderr)
+        return 1
+    print("case\truns\tlimit\tleast reading at the least margin\tleast margin, percent under the limit")
+    for case in sorted(seen):
+        c = seen[case]
+        # A limit held to a reference gate differs by run, so its range is shown.
+        low, high = min(c["limits"], key=float), max(c["limits"], key=float)
+        limits = low if low == high else "%s to %s" % (low, high)
+        if c["worst"] is None:
+            print("%s\t%d\t%s\t%s\tover its limit in every run, which its own row judges" % (case, c["runs"], limits, "%g" % c["over_reading"]))
+        else:
+            over = "; over its limit in %d, which its own row judges" % c["over"] if c.get("over") else ""
+            print("%s\t%d\t%s\t%s\t%.1f%s" % (case, c["runs"], limits, c["worst"][1], c["worst"][0], over))
+    for line in short:
+        print(line)
+    return 1 if short else status
+
+
 def main(argv):
     if len(argv) >= 2 and argv[0] == "rows":
         return rows(argv[1:])
+    if len(argv) >= 2 and argv[0] == "margins":
+        return margins(argv[1:])
     if len(argv) >= 2 and argv[0] == "verdicts":
         return verdicts(argv[1:])
     if len(argv) == 2 and argv[0] == "check":
