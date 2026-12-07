@@ -80,6 +80,8 @@ export type Parts = {
   question: string
   answers: Answer[]
   step?: Step
+  /** Drawn with no blank line between its parts: for a question whose rows, with them, would put the dialog's chip above the window's edge. */
+  closed?: true
   recommend?: Recommend
   typed?: Typed[]
   wording?: number
@@ -264,6 +266,8 @@ const partsIn = (p: unknown): Asked | Fault => {
   if (p.wording !== undefined && !isCount(p.wording)) return fault('its wording number is no whole number from 0')
   const out: Asked = { header, about, facts: [...(p.facts as string[])], question, answers, typed, wording: p.wording ?? 0 }
   if (p.step !== undefined) out.step = p.step as Step
+  if (p.closed !== undefined && p.closed !== true) return fault('its mark for being drawn with no blank line is not true')
+  if (p.closed === true) out.closed = true
   if (p.recommend !== undefined) {
     const r = recommendIn(p.recommend, answers)
     if ('fault' in r) return r
@@ -446,9 +450,9 @@ const laid = (a: Asked): Laid => {
   }
   const { fits } = at
   // Blank lines are then drawn the first way that still keeps every row in the window, so they
-  // never make a question too tall to ask.
+  // never make a question too tall to ask. A question marked closed takes none.
   let way = closedUp
-  if (fits)
+  if (fits && a.closed !== true)
     for (const blank of BLANK_WAYS) {
       const blanked = seen(blank, facts)
       if (!blanked.fits) continue
@@ -503,7 +507,7 @@ export const asked = (p: Parts): { asked: Asked } | { fault: string } => {
  * and the recommendation last, where one is given. One blank line stands between each two of those
  * parts, each fact a part of its own (mod-kit's partsText), while the first row stays in view in a
  * window WINDOW_ROWS tall. Where it would not, the facts close up, and where that would lose the
- * first row too, no blank line stands anywhere.
+ * first row too, no blank line stands anywhere. None stands in a question marked closed either.
  */
 export const dialogText = (a: Asked): string => laid(a).text
 

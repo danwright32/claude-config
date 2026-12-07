@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ASKED_NAME, BIGGER_NAME } from '../hooks/feature.ts'
-import { NARROW_RULE, RECOMMENDED_MARK, answerLabels, comparedFact, labeledFact, questionText, recommendedFirst, type Fact } from '../hooks/mod-kit/questionlayout.ts'
+import { NARROW_RULE, RECOMMENDED_MARK, answerLabels, comparedFact, labeledFact, partsText, questionText, recommendLine, recommendedFirst, type Fact } from '../hooks/mod-kit/questionlayout.ts'
 import { MAX_QUESTION_ROWS, rowsAt, shownFault } from '../hooks/mod-kit/shown.ts'
 import offerSample from './bigger-is-better-offer.fixture.ts'
 import questionSamples from './bigger-is-better-questions.fixture.ts'
@@ -53,15 +53,22 @@ const redrawn = (lines: readonly string[]): Fact => {
   return rest.length === 0 && colon > 0 ? labeledFact(first.slice(0, colon), first.slice(colon + 2)) : lines
 }
 
-type Sample = { header: string; sentence: string; facts: string[][]; recommended: string; reason: string; answers: string[]; question: string; typed?: { day: string; words: string; reply: string } | null }
+type Sample = { header: string; sentence: string; facts: string[][]; recommended: string; reason: string; answers: string[]; question: string; typed?: { day: string; words: string; reply: string } | null; closed?: boolean }
+
+// A sample marked closed is drawn with no blank line anywhere: every line of it is handed to the
+// layout as one part, each compared fact with its versions apart.
+const closedUp = (q: Sample): string =>
+  partsText([[q.sentence, ...q.facts.map(redrawn).flatMap(fact => ('apart' in fact ? fact.apart : fact)), recommendLine(q.recommended, q.reason)]])
 
 const drawn = (q: Sample): string =>
-  questionText({
-    ...(q.typed ? { lead: [`You typed on ${q.typed.day}: "${q.typed.words}"`, `Reply: ${q.typed.reply}`] } : {}),
-    sentence: q.sentence,
-    facts: q.facts.map(redrawn),
-    recommend: { label: q.recommended, why: q.reason },
-  })
+  q.closed
+    ? closedUp(q)
+    : questionText({
+        ...(q.typed ? { lead: [`You typed on ${q.typed.day}: "${q.typed.words}"`, `Reply: ${q.typed.reply}`] } : {}),
+        sentence: q.sentence,
+        facts: q.facts.map(redrawn),
+        recommend: { label: q.recommended, why: q.reason },
+      })
 
 const OTHER: Record<string, Sample> = questionSamples.questions
 const RESULT: Record<string, Sample> = resultSamples.questions
@@ -70,13 +77,23 @@ const ALL: Sample[] = [...Object.values(OTHER), ...Object.values(RESULT)]
 test('each of the seven other questions is drawn by the layout as its fixture holds it, to the character', () => {
   expect(Object.keys(OTHER).sort()).toEqual(['deeper', 'exempt', 'removal', 'returnBigger', 'returnNone', 'returnNothing', 'switchBack'])
   for (const [name, q] of Object.entries(OTHER)) expect(`${name}\n${drawn(q)}`).toBe(`${name}\n${q.question}`)
-  // The question that compares two versions holds the sample offer's facts, and the layout drew them.
-  expect(OTHER.returnNothing?.facts).toEqual(SAMPLE_FACTS)
-  expect(redrawn(OTHER.returnNothing?.facts[0] ?? [])).toEqual(sampleFacts()[0])
+  // The question that compares two versions holds the day it was offered, then the sample offer's
+  // facts, and the layout drew them.
+  expect(OTHER.returnNothing?.facts).toEqual([['It was offered on 2026-12-03, while you slept.'], ...SAMPLE_FACTS])
+  expect(redrawn(OTHER.returnNothing?.facts[1] ?? [])).toEqual(sampleFacts()[0])
   expect(redrawn(OTHER.returnBigger?.facts[1] ?? [])).toEqual(labeledFact('Risk', 'the new query may get a figure wrong (checked against the old page)'))
+  // It alone is drawn with no blank line, which keeps the dialog's chip in a 24 row window.
+  expect(Object.keys(OTHER).filter(name => OTHER[name]?.closed === true)).toEqual(['returnNothing'])
+  expect(Object.values(RESULT).filter(q => q.closed !== undefined)).toEqual([])
+  expect(OTHER.returnNothing?.question.split('\n')).toEqual([
+    'No version of the faster report page was built: build which?',
+    'It was offered on 2026-12-03, while you slept.',
+    ...SAMPLE_FACTS.flat(),
+    'Recommended: Build the bigger version. As fast as it can go, at no new cost.',
+  ])
   // One written out here by hand, so the fixture is held to more than what the layout made of it.
   expect(OTHER.returnBigger?.question.split('\n')).toEqual([
-    'Build the bigger version of the faster report page as well?',
+    'The bigger version of the faster report page: build it as well?',
     '',
     'What you asked for was built on 2026-12-03, while you slept.',
     '',
@@ -90,7 +107,7 @@ test('each of the seven other questions is drawn by the layout as its fixture ho
   ])
   expect(OTHER.removal?.question.split('\n').slice(4, 6)).toEqual(['src/report/query-loader.ts', 'src/report/query-loader.test.ts'])
   const rows = (name: string) => rowsAt(OTHER[name]?.question ?? '')
-  expect(['removal', 'exempt', 'switchBack', 'deeper', 'returnBigger', 'returnNone', 'returnNothing'].map(rows)).toEqual([9, 6, 5, 7, 11, 7, 14])
+  expect(['removal', 'exempt', 'switchBack', 'deeper', 'returnBigger', 'returnNone', 'returnNothing'].map(rows)).toEqual([9, 6, 5, 8, 11, 8, 11])
 })
 
 test('each of the seven result questions is drawn by the layout as its fixture holds it, the one asked again after he typed included', () => {
