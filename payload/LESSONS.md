@@ -9137,7 +9137,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 ## Cross-system reliability
 - **L891. A person's next step must never wait on a side report (a click report, analytics, a notify call): send it beside the step and log its failure.**
   (trypennie#760, 2026-12-06)
-  NO CHECK: whether a call is the hand off itself or only a report about it is a judgement no scan can make; a failure path test per flow, with the report failing, shows it.
+  NO CHECK: whether a call is the hand off itself or only a report about it is a judgment no scan can make; a failure path test per flow, with the report failing, shows it.
 - **L890. A job reading a capped batch in a fixed order each run must move past items it cannot settle, or they fill every batch and starve the rest.**
   (bidspoke#4544, 2026-12-06)
   NO CHECK: starvation shows only once stuck items reach the cap, which no static scan can see; it needs a test planting more stuck items than the cap
