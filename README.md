@@ -1971,9 +1971,8 @@ does not catch.
 A push is judged the same wherever in its repository it is typed (#4050). Every push hook that
 takes the folder the push runs in stands at the top of the repository before it reads a path:
 git reads a pathspec, lists a tree and archives one relative to the folder it runs in, so a
-reading taken in a subfolder judged that folder alone, or nothing, with nothing said (from `src/`
-the duplication check found no source roots, the style and deferral checks read only `src/`, and
-in this repository the scanners and the Linux sections stood down). The paths a `git add` names
+reading taken in a subfolder judges that folder alone, or nothing, with nothing said. The paths a
+`git add` names
 are still read in the folder the command runs in, which is where they are written from, through
 `ps_pending_files_in`; a hook that cannot enter that folder refuses the push or says it skipped,
 since a reading that did not happen is not a commit that takes nothing. A hook
