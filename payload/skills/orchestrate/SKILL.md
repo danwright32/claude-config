@@ -62,7 +62,9 @@ A claim with no session recorded was posted before claims named their session an
 
     bash ~/.claude/skills/orchestrate/claim-issue.sh takeover <owner/repo> <issue number> <branch> "<reason>"
 
-`takeover` ends a claim from this Mac with no session recorded. It never ends a claim that names another session, and never the other Mac's; this session's own claim on that branch, if it has one, ends with it, because the comment names this session. Never run it to clear a `HELD` or a `NOT RELEASED` for a claim this session does not know to be its own.
+`takeover` ends a claim from this Mac with no session recorded, and never the other Mac's that records none; this session's own claim on that branch, if it has one, ends with it, because the comment names this session. Never run it to clear a `HELD` or a `NOT RELEASED` for a claim this session does not know to be its own.
+
+`takeover` also ends another session's claim on that branch, from either Mac, but only once Dan has decided this session takes that work over, with his decision as the reason (claude-config#4598). It answers `TAKE OVER REFUSED`, exit 1, and posts nothing while that claim still counts (under 24 hours from its post or latest renewal) or while the branch had a push or a commit inside the last 24 hours. Otherwise it ends the claim on the issue in a release's words, names this session, posts a note on each open pull request on the branch, and answers `TAKEN OVER`; the next `claim` on that branch then counts the pull request and the branch as this session's own and answers `CLAIMED`.
 
 A `check` or `investigate` item changes nothing and needs no claim. `claim-issue.sh check` does the same reads and posts nothing, for a look before the board is shown.
 
