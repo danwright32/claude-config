@@ -1628,10 +1628,13 @@ MTEOF
 # command as typed only, which is where the forms were counted and found rare (README):
 # a shell whose commands come down a pipe, from a here document, a here string or a process
 # substitution; commands taken out of a file by a substitution and handed to eval or a shell; a
-# shell on a file that find or xargs names only as it runs. Refused wherever it is: a script file
-# run beneath as many others as are read (the reader's MAX_DEPTH). Not read: a script run by make
-# or npm, one on PATH named with no folder, a file the command writes before it runs it, and the
-# refused forms inside a script file.
+# shell on a file that find or xargs names only as it runs; a file the command writes from
+# another program's output and then runs, sources or feeds a shell (the reader's handed_unread;
+# one it writes with echo, printf or a here document is read, as the reader gives its commands).
+# Refused wherever it is: a script file run beneath as many others as are read (the reader's
+# MAX_DEPTH). Not read: a script run by make or npm, one on PATH named with no folder, a file the
+# command writes with cp, mv or a download before it runs it, and the refused forms inside a
+# script file.
 #
 # With no python3, or a reader that fails, each script is judged by its words: one that names a
 # merge anywhere is refused, which is more scripts than merge wherever the file is found (L42).
@@ -2188,6 +2191,10 @@ def reduced(key):
     return "\n".join(lines)
 def walk(text, d, depth, me):
     every = list(sw.every_command(text, d))
+    # The commands that run a file the text itself writes from a program output. The file as it
+    # is on disk now is not what will run, so such a command is refused unread, in the command
+    # as typed (claude-config#4507).
+    made = set(r.strip() for r, m in sw.handed_unread(text, d) if m) if me == "" else ()
     fields = []
     for rd, t, wrapper, why, _ in every:
         rest, assigns, field = sw.program_field(t)
@@ -2214,6 +2221,9 @@ def walk(text, d, depth, me):
                 unread.append(("found" if name == "{}" else "text", ""))
             continue
         if syntax_only(t, name):
+            continue
+        if f[1] in made:
+            unread.append(("made", ""))
             continue
         got = sw.script_text(name, rd, wrapper)
         founds = [got] if got is not None else []
@@ -2433,16 +2443,18 @@ mt__script_walk() {  # $1 = command ; the scripts are the caller's paths, texts,
 
 # The refusal for a command that runs a shell's commands from somewhere nothing here can read
 # them: it is refused whatever they are, with the way to write it so they can be read.
-mt__route_script_unread() {  # $1 = input | text | found | deep, $2 = for deep, the file and how deep
-  local what
+mt__route_script_unread() {  # $1 = input | text | found | made | deep, $2 = for deep, the file and how deep
+  local what how="Run the script file by its path, as bash <file> or ./<file>, so its commands are read"
   case "$1" in
     input) what="a shell that takes its commands on its input (a pipe, a here document, a here string or a process substitution)" ;;
     text) what="commands taken out of a file by a substitution, as \$(cat <file>) or <(cat <file>)" ;;
     found) what="a shell on a file that find or xargs names only as it runs ({})" ;;
+    made) what="a script file it writes itself from text that is not written in the command (the output of sed or another program, or a copy of other files)"
+          how="Write the script file in a command of its own, and run it in the next one, so its commands are read from the file" ;;
     *) what="the script file $2, which is deeper than script files are read" ;;
   esac
   MT_ROUTE_KIND=script
-  MT_ROUTE_WHY="this command runs $what, so what it runs cannot be read before it runs, and a merge there would be one no gate reads: nothing would have read the pull request's checks, its lessons review or its changelog record. Run the script file by its path, as bash <file> or ./<file>, so its commands are read, and run a merge as a command of its own, gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
+  MT_ROUTE_WHY="this command runs $what, so what it runs cannot be read before it runs, and a merge there would be one no gate reads: nothing would have read the pull request's checks, its lessons review or its changelog record. $how, and run a merge as a command of its own, gh pr merge <number> --repo <owner>/<name>, or bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo <owner>/<name>."
 }
 
 # rtk in front of a command, with an option of rtk's own the reading does not know.

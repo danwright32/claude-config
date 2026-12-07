@@ -9637,13 +9637,16 @@ for such a job is held until it has. What ran in real sessions is under
 [what was measured](#what-was-measured-of-results-and-the-merge-hold).
 
 - **`mcp__bigger-is-better__result`** takes `offer`, `path`, `label` (measured, estimated or
-  after-ship), `basis`, and `measured` with an optional `number`, or with after-ship the `date`
-  it can be measured and no measurement. Only the main session calls it, and only for an offer a
+  after-ship), `basis`, and `measured` with a `number` (required where the promise has one) or
+  `parts` (for a promise in words), or with after-ship the `date` it can be measured and no
+  measurement. Only the main session calls it, and only for an offer a
   job was claimed under as a bigger pick in the repository `path` is in, whatever claimed its
   branch since ("The jobs claimed under each offer" below). The promise is read
-  from the stored offer, never from the call. Where the promise and the result both carry a
-  number the mod works out the verdict, `met` or `short`, by the promise's direction; otherwise
-  the verdict is `unjudged`, and with after-ship `pending`. Dan is shown one line for every
+  from the stored offer, never from the call. Where the promise has a number the mod works out
+  the verdict, `met` or `short`, by the promise's direction, and with after-ship it is
+  `pending`. Since #4552 a result that leaves the number out is refused, and a promise in words
+  is judged from the `parts` the call carries ("A promise in words, judged from its parts"
+  below); before then both were stored `unjudged`. Dan is shown one line for every
   result. The `result` line in `decisions.jsonl` carries the two labels (R11).
 - **A result is stored under `result:<offer>`**, one an offer, as format 1 (`Result`), and read
   back field by field by the reader of the format it names. It holds its own copy of the
@@ -10730,7 +10733,9 @@ whose frames and fixture disagree.
   is shown when he types comes from mod-kit's `typedAnswer` with `kept` set, the one option
   added there: it says what he typed is kept with the question and counts as no choice. Every
   other guard leaves the option out and still says a typed answer was not recorded.
-- **Two steps where the guard cannot judge** (R5). First only whether it met what it promised:
+- **Two steps where the guard cannot judge** (R5). Since #4552 that is only a result an earlier
+  version stored not judged, or one whose promise holds no word to quote ("A promise in words,
+  judged from its parts" below). First only whether it met what it promised:
   "Yes, it met it" (with ", let it ship" before the job ships) or "Partly or no, ask me what
   next". Yes settles the result. Partly or no records his judgment and owes the second step at
   once, "what now?", with the day he judged as its one fact and the three answers a short
@@ -10784,6 +10789,65 @@ whose frames and fixture disagree.
   many he chose as recommended, with the judge step's two answers apart, and the times he
   typed. A question built from parts is dated from the moment it is kept, like every worded
   question, so one left a day prints as unanswered for over a day.
+
+### A promise in words, judged from its parts (#4552), built 2026-12-07
+
+`hooks/promise-parts.ts` and `tests/promise-parts.test.ts`, wired in `hooks/results.ts`. Before
+this a result was judged only where the promise and the call both carried a number, and every
+other result was stored `unjudged` and asked of Dan in two steps, with its merge held until he
+answered. On the personal MacBook 7 of 18 stored results went that way between 2026-12-03 and
+2026-12-06, and Dan answered met on all 7: 5 had a promise in words, and 2 had a promise with a
+number and a call that left `number` out.
+
+- **A promise with a number needs the number.** A measured or estimated result that leaves
+  `number` out is refused, and the refusal names the target, its unit and its direction.
+  `parts` sent for such a promise is refused too: the number judges it.
+- **A promise in words is judged from `parts`.** The session that records the result splits
+  the promise into 1 to 12 parts. Each holds `quote`, words of the promise, `mark`, `met` or
+  `short`, and `evidence`, what was measured or read for that part and where. Every part marked
+  `met` is `met`: nothing is asked and the merge is not held for the result. Any part marked
+  `short` is `short`, the one question a short result always asked, and its facts are the
+  promise and the parts marked short, a row each with its evidence, under a row that says the
+  marks are the session's.
+- **What "the parts cover the promise" means.** A word is a run of letters and digits, with an
+  apostrophe, a period, an underscore or a hyphen kept where it sits inside one. Case and the
+  kind of apostrophe are not compared, and punctuation between words is not counted. A quote
+  must be words of the promise in a row, in the promise's order. A word of the promise is
+  covered where a quote stands over it, counted by place and not by spelling, so a clause that
+  repeats words quoted elsewhere is still its own. Every word must be covered but for six that
+  join two parts and claim nothing: a, an, the, and, or, but. "No", "not", "never", "every" and
+  "only" count like any other word, since leaving one out turns the promise round.
+- **What is refused, and never asked of Dan.** No `parts` for a promise in words; a part
+  missing its quote, its mark or its evidence, or with evidence the dialog could not show; a
+  quote that is not words of the promise, or holds only the six words; and parts that leave
+  words of the promise out, which the refusal names as the promise writes them. Nothing is
+  stored on a refusal, so the merge stays held for want of a result and the call is sent again
+  whole.
+- **What the guard does not check.** Whether the evidence is true, and whether the split is a
+  fair one: the session grades itself. So the line Dan is shown says "as the session marked
+  each part" and lists each part with its evidence, the `result` line in `decisions.jsonl`
+  carries the parts, and the skill tells the session to mark a part `short` when it cannot show
+  it was met. This changes when the merge hold lets a job through, from Dan's answer to the
+  session's evidenced marks, so it is a change to what a safety control decides.
+- **The format stays 1.** `parts` is one more field of a stored result, there where the
+  verdict came from them, and a result without it reads as it always did. The reader refuses
+  parts whose marks do not go with the verdict. A new format was built first and taken out: a
+  session still running the guard as it was reads format 1 alone, throws on any other, and a
+  failure while a merge is judged passes that merge unheld. It ignores a field it does not
+  know, so it holds for a result short by a part as for any short result.
+- **What the two step question is still for.** A result an earlier version stored `unjudged`
+  is still asked about and still holds its merge, by the same code as before. The only new
+  result stored `unjudged` is one whose promise in words holds no word a part could quote,
+  which would otherwise be refused for good.
+- **Measured.** The 7 stored results were replayed through `judged` on 2026-12-07, read only.
+  As the calls were sent then, 0 of 7 are judged and 7 of 7 are refused (5 for parts, 2 for the
+  number). Sent again as the refusal asks, with the number the stored sentence states or with
+  the promise split and each part's evidence taken from the result's own stored text, 7 of 7
+  are judged met with no question, the answer Dan gave each time. The splits were written by
+  the builder, so this shows the rules can judge those promises, and says nothing yet about how
+  sessions split in practice.
+- **Not built.** The weekly review counts a result met from parts with every other met result.
+  Counting them apart, so a rise in self graded results is seen, is not part of this change.
 
 ### The deleted file and pairing questions, asked from parts (#4402, stage 1), built 2026-12-06
 

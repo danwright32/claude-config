@@ -2,10 +2,13 @@
 // that version promised, and the hold of a merge the session runs for such a job.
 //
 // The result tool records one result an offer. The guard reads the promise from the stored offer,
-// never from the call: where the promise and the result both carry a number it works out whether
-// the promise was met, and otherwise it is not judged. A result short of its promise, and one not
-// judged, is a question the guard owes Dan, kept and asked through owed.ts. A result that can only
-// be measured after shipping is kept with its day, and listed at each session start in its
+// never from the call, and judges the result by promise-parts.ts: a promise with a number by the
+// number the result carries, and a promise in words from the parts the session quotes from it,
+// each marked met or short with its evidence. A call that leaves the number out, or whose parts
+// leave words of the promise out, is refused. A result short of its promise is a question the
+// guard owes Dan, kept and asked through owed.ts, and so is one not judged: a result an earlier
+// guard stored that way, or one whose promise holds no word to quote. A result that can only be
+// measured after shipping is kept with its day, and listed at each session start in its
 // repository from the day after, until a result is recorded.
 //
 // A merge is held before it runs, by a hook on Bash: only a command mod-kit reads as merging a
@@ -49,6 +52,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick } from './offer-format-3.ts'
 import { KINDS_OF_WORK, OfferUnread, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { handedOf } from './handed.ts'
+import { PARTS_SCHEMA, partsFaults, readParts, verdictFrom, type PromisePart } from './promise-parts.ts'
 import { OFFER_FIRST, QuestionUnread, QuestionUnworded, absence, askSaid, converted, dayOf, oweAsked, questionAt, releasedFrom, withdrawn, type Owed, type Waiting } from './owed.ts'
 import {
   KEEP_DAYS,
@@ -128,7 +132,8 @@ type Chosen = { at: string; chose: string }
  * `verdict` is the guard's own: `pending` for one not measured yet. `shipped` says the job had
  * merged when it was written. `question` is the question it owes Dan and `answer` what he chose.
  * `removal` is the question about files a pull request deletes that the picked version did not
- * name, and `allowed` the deletions he allowed.
+ * name, and `allowed` the deletions he allowed. `parts` is there where the verdict was worked out
+ * from the parts of a promise in words, as the session marked them.
  */
 export type Result = {
   v: 1
@@ -153,6 +158,7 @@ export type Result = {
   answer?: Chosen
   removal?: { question: string; pr: number; files: string[]; answer?: Chosen }
   allowed?: string[]
+  parts?: PromisePart[]
 }
 
 const words = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
@@ -258,6 +264,17 @@ const readResult1: ResultReader = (offer, x) => {
     const allowed = texts(x.allowed)
     if (allowed === undefined) return { unread: 'its list of the deletions Dan allowed does not read' }
     r.allowed = allowed
+  }
+  // Parts are read where a result holds them, and one without them reads as it always did, so the
+  // format stays 1. A session still running the guard as it was before parts reads such a result
+  // too, where it would fail to read a new format and pass that job's merge unheld.
+  if (x.parts !== undefined) {
+    const parts = readParts(x.parts)
+    if (parts === undefined) return { unread: 'its parts of the promise do not read' }
+    if (r.verdict !== 'met' && r.verdict !== 'short') return { unread: 'it holds parts, which only a result judged from them has' }
+    // A verdict from parts is met only where every part is, so one that says otherwise was not written by the guard.
+    if ((r.verdict === 'met') !== parts.every(p => p.mark === 'met')) return { unread: 'its verdict does not go with its parts' }
+    r.parts = parts
   }
   return { result: r }
 }
@@ -387,12 +404,6 @@ const placedIn = (subject: string, main: string): { branch: string | null; shown
 
 const promisedSaid = (p: Promises, max: number) => `${quoted(p.text, max)}${p.number !== undefined ? ` (target ${p.number} ${p.unit ?? ''}, ${p.direction ?? ''} is better)` : ''}`
 
-/** Whether a result met its promise, where both carry a number; `unjudged` where either does not. */
-export const verdictOf = (promised: Promises, measured: number | undefined): 'met' | 'short' | 'unjudged' => {
-  if (promised.number === undefined || promised.direction === undefined || measured === undefined) return 'unjudged'
-  return (promised.direction === 'higher' ? measured >= promised.number : measured <= promised.number) ? 'met' : 'short'
-}
-
 export const RESULT_TOOL = `mcp__${MOD}__result`
 
 /**
@@ -442,10 +453,18 @@ const figures = (r: Result): string[] => {
   return [`Promised: ${promisedSaid(r.promised, QUOTED_MAX)}`, `${r.label === 'estimated' ? 'Estimated' : 'Measured'}: ${measured}; ${quoted(r.basis ?? '')}`]
 }
 
+// What was promised beside the parts that came in short, a row each, for a result judged from its
+// parts. The marks are the session's, and the fact says so.
+const shortFigures = (r: Result, parts: readonly PromisePart[]): string[] => {
+  const rows = parts.filter(p => p.mark === 'short').map(p => `"${quoted(p.quote, QUOTED_TIGHT)}": ${quoted(p.evidence)}`)
+  return [`Promised: ${promisedSaid(r.promised, QUOTED_MAX)}`, rowsFact([`Short on ${rows.length} of ${many(parts.length, 'part')}, as the session marked them`, ...rows])]
+}
+
 /**
  * The parts of a result's question. `judge` asks only whether it met what it promised, where the
  * guard cannot tell. `decide` asks what happens to one that fell short: with the figures where the
- * guard judged it short by its number, and with the day Dan judged it (`judgedDay`) where he did.
+ * guard judged it short by its number, with the parts marked short where it was judged from its
+ * parts, and with the day Dan judged it (`judgedDay`) where he did.
  */
 export const resultParts = (r: Result, step: Step, opening: Opening, askedWhat: string | undefined, judgedDay?: string): Parts => {
   const state = r.shipped ? 'is live' : 'is not live yet'
@@ -466,7 +485,7 @@ export const resultParts = (r: Result, step: Step, opening: Opening, askedWhat: 
   const what = `${opening.name} ${state} and short of its promise`
   const answers = decideAnswers(r.shipped, askedWhat)
   if (judgedDay !== undefined) return { header: 'Result', about: { kind: 'happened', what, day: judgedDay }, facts: [`You judged it partly or not met on ${judgedDay}.`], question: 'What now?', step, answers }
-  return { header: 'Result', about: { kind: 'happened', what, day: opening.day }, facts: [opening.fact, ...figures(r)], question: 'What now?', step, answers }
+  return { header: 'Result', about: { kind: 'happened', what, day: opening.day }, facts: [opening.fact, ...(r.parts !== undefined ? shortFigures(r, r.parts) : figures(r))], question: 'What now?', step, answers }
 }
 
 // What a list calls a result's question.
@@ -527,8 +546,15 @@ const resultLine = (r: Result): string => {
   const promise = `Promised: ${quoted(r.promised.text)}.`
   if (r.label === 'after-ship') return `Result for ${r.shown} (offer ${r.offer}) can only be measured after it ships: ${quoted(r.basis ?? '')}. Due after ${r.date ?? ''}. ${promise}`
   const head = `Result for ${r.shown} (offer ${r.offer}), ${r.label}: ${quoted(r.measured?.text ?? '')}. ${promise}`
+  const asks = `session asks you ${r.shipped ? 'whether to keep it' : 'before it ships'}.`
+  if (r.parts !== undefined) {
+    // The guard read the marks and did not check them, so the line says whose they are.
+    const marked = (mark: PromisePart['mark']) => r.parts?.filter(p => p.mark === mark).map(p => `"${quoted(p.quote, QUOTED_TIGHT)}" ${mark} (${quoted(p.evidence, QUOTED_TIGHT)})`) ?? []
+    if (r.verdict === 'met') return `${head} Met, as the session marked each part: ${some(marked('met'))}.`
+    return `${head} Short of what was promised, as the session marked ${marked('short').length} of ${many(r.parts.length, 'part')}: ${some(marked('short'))}. The ${asks}`
+  }
   if (r.verdict === 'met') return `${head} Met.`
-  if (r.verdict === 'short') return `${head} Short of what was promised: the session asks you ${r.shipped ? 'whether to keep it' : 'before it ships'}.`
+  if (r.verdict === 'short') return `${head} Short of what was promised: the ${asks}`
   return `${head} The guard cannot compare the two, so the session asks you.`
 }
 
@@ -543,7 +569,8 @@ export const RESULT_SCHEMA = {
     path: text('The absolute path of a file or folder in the repository the job is in. It says which repository the result is for.'),
     label: { type: 'string', enum: [...TOOL_LABELS], description: 'Whether the result was measured, is an estimate, or can only be measured after shipping.' },
     measured: text('What was measured or estimated, in a sentence Dan reads beside what was promised. Left out with after-ship.'),
-    number: { type: 'number', description: 'The measured or estimated number, in the unit the promise names, where the promise has a number. Left out with after-ship.' },
+    number: { type: 'number', description: 'The measured or estimated number, in the unit the promise names. Needed where the promise has a number: a result without it is refused. Left out with after-ship.' },
+    parts: PARTS_SCHEMA,
     basis: text('What the result rests on: how it was measured or estimated, or with after-ship what will be measured and where.'),
     date: text('With after-ship only: the day it can be measured, as YYYY-MM-DD.'),
   },
@@ -551,8 +578,10 @@ export const RESULT_SCHEMA = {
 }
 export const RESULT_DESCRIPTION =
   "Record what a job built under Dan's pick of a bigger version came to, before its pull request merges. " +
-  'The guard reads what was promised from the offer and shows Dan a line with the two side by side. Where both carry a number it works out whether the promise was met. ' +
-  'Where the result is short of the promise, or the two cannot be compared, it hands you the question to ask Dan. ' +
+  'The guard reads what was promised from the offer and shows Dan a line with the two side by side. A promise with a number is judged by the number you send, and a result that leaves it out is refused. ' +
+  'A promise in words alone is judged from parts: split the promise into parts, each quoting words of it, mark each met or short, and give its evidence, what was measured or read and where. ' +
+  'Every part met is recorded as met and nothing is asked. Parts that leave words of the promise out are refused, and the refusal names the words. ' +
+  'Where the number or a part is short of the promise, it hands you the question to ask Dan. ' +
   'A number that can only be measured after shipping is recorded with the label after-ship and the day it can be measured, and measured and recorded again once that day has passed. ' +
   'The guard holds a merge this session runs for such a job while no result is recorded, or a short one waits on his answer.'
 
@@ -574,12 +603,14 @@ export const resultProblem = (input: Record<string, unknown>, today: string): st
   ]
   if (input.label === 'after-ship') {
     if (input.measured !== undefined || input.number !== undefined) faults.push('with after-ship nothing is measured yet, so "measured" and "number" are left out')
+    if (input.parts !== undefined) faults.push('with after-ship nothing is measured yet, so "parts" is left out')
     if (!isDay(input.date)) faults.push('"date" must be the day it can be measured, as YYYY-MM-DD')
     else if (input.date < today) faults.push('"date" is a day already past')
   } else if (input.label === 'measured' || input.label === 'estimated') {
     faults.push(...saidFault('measured', input.measured, 'must say what was measured, in a sentence'))
     if (input.number !== undefined && (typeof input.number !== 'number' || !Number.isFinite(input.number))) faults.push('"number" must be the measured number, written as a number')
     if (input.date !== undefined) faults.push('"date" is given only with the label after-ship')
+    if (input.parts !== undefined) faults.push(...partsFaults(input.parts))
   }
   return faults.length ? refusal('result', faults) : undefined
 }
@@ -1066,6 +1097,10 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
 
   const label = input.label as (typeof TOOL_LABELS)[number]
   const number = typeof input.number === 'number' ? input.number : undefined
+  // Refused before anything is written: a call the guard cannot judge from is sent again whole, and is never kept as a question for Dan.
+  const judging = label === 'after-ship' ? { verdict: 'pending' as const } : verdictFrom(promised, number, input.parts)
+  if ('faults' in judging) return refused($, 'result', judging.why, refusal('result', judging.faults), { offer })
+  const parts = 'parts' in judging ? judging.parts : undefined
   const shipped = prior?.shipped === true || prior?.label === UNRECORDED || (prior?.label === 'after-ship' && prior.date !== undefined && now >= dueFrom(prior.date)) || job.ended
   const r: Result = {
     v: RESULT_FORMAT,
@@ -1080,13 +1115,14 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     whatItIsFor,
     promised,
     label,
-    verdict: label === 'after-ship' ? 'pending' : verdictOf(promised, number),
+    verdict: judging.verdict,
     shipped,
     basis: (input.basis as string).trim(),
     ...(label === 'after-ship' ? { date: input.date as string } : { measured: { text: (input.measured as string).trim(), ...(number !== undefined ? { number } : {}) } }),
     ...(prior?.pr !== undefined ? { pr: prior.pr } : {}),
     ...(prior?.removal !== undefined ? { removal: prior.removal } : {}),
     ...(prior?.allowed !== undefined ? { allowed: prior.allowed } : {}),
+    ...(parts !== undefined ? { parts } : {}),
   }
   const asks = r.verdict === 'short' || r.verdict === 'unjudged'
   let asked: Owed | undefined
@@ -1150,6 +1186,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
       promised,
       basis: kept.basis,
       ...(kept.measured !== undefined ? { measured: kept.measured } : {}),
+      ...(kept.parts !== undefined ? { parts: kept.parts } : {}),
       ...(kept.date !== undefined ? { date: kept.date } : {}),
       ...(old !== undefined ? { replaced: old.label } : {}),
     },
@@ -1180,7 +1217,8 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     return {
       result: `${where}: it can only be measured after it ships, and Dan was shown a line. The guard does not hold its merge for a result. It is listed at each session start in ${base(main)} from ${dayOf(dueFrom(kept.date ?? ''))} until a result is recorded with ${RESULT_TOOL}.${also}`,
     }
-  return { result: `${where}: it met what was promised, and Dan was shown a line. Nothing is asked${shipped ? '' : ', and the guard does not hold its merge for a result'}.${also}` }
+  const met = kept.parts !== undefined ? 'it met what was promised, by the parts you marked, and Dan was shown a line with each part and its evidence' : 'it met what was promised, and Dan was shown a line'
+  return { result: `${where}: ${met}. Nothing is asked${shipped ? '' : ', and the guard does not hold its merge for a result'}.${also}` }
 }
 
 // ---- A merge, before it runs ----
