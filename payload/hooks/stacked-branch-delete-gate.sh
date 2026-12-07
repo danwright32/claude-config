@@ -121,9 +121,11 @@ cwd="${parsed#*$'\x1f'}"
 [ -n "$cmd" ] || exit 0
 ps_has_override "$cmd" SKIP_STACKED_CHECK && exit 0
 
+read_crudely=0
 ps__read "$cmd"
 case $? in
-  0|3) ;;
+  0) ;;
+  3) read_crudely=1 ;;
   *)
     [ -f "$PS_SHELL_WORDS" ] && cannot_read "$PS_SHELL_WORDS could not read the command"
     cannot_read "$PS_SHELL_WORDS, the reader of the command, is missing" ;;
@@ -689,6 +691,12 @@ while [ "$i" -lt "$end" ]; do
   if [ "${#targets[@]}" -gt 0 ]; then for t in "${targets[@]}"; do judge_target "$t"; done; fi
   i=$((i + 1))
 done
+# A reading only the crude cut could make may leave out a command the line hands a shell, so a
+# delete it found none of is judged by the words the call holds (claude-config#4507).
+if [ -z "$refusals" ] && [ "$read_crudely" = 1 ] && looks_like_delete; then
+  echo "BLOCKED: this command looks like it deletes a branch on GitHub, and only a crude cut can read it (it hands a shell commands made as the line runs or deeper than the reader follows, or it holds a quote that never closes), so which branch it deletes, and whether an open pull request is based on that branch (and would be closed by deleting it), cannot be told (claude-config#1723). Run the delete as a command of its own, written out in the command line. If this refusal is wrong, say so and add SKIP_STACKED_CHECK=1 to that one command." >&2
+  exit 2
+fi
 [ -n "$refusals" ] || exit 0
 printf '%s' "$refusals" >&2
 exit 2
