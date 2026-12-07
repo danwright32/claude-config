@@ -1087,14 +1087,19 @@ def lapsed_claim_rows(now):
     """The issues held only by a claim another session let lapse (claude-config#4598), as rows of
     Needs a look. Read from the list `claude-sync lapsed-claims` writes each night, so the morning
     asks GitHub nothing: one row per issue, then one when the night's read failed. Nothing when the
-    list is empty or missing; a job that has not run is said by `claude-sync stuck`."""
+    list is empty or missing; a job that has not run is said by `claude-sync stuck`. A file that is
+    there and cannot be read is said as a row, never read as an empty list or an absent marker."""
     folder = os.path.join(os.path.expanduser("~"), ".claude", "state", "lapsed-claims")
     rows = []
     try:
         with open(os.path.join(folder, "list.tsv"), errors="replace") as f:
             lines = f.read().splitlines()
-    except OSError:
+    except FileNotFoundError:
         lines = []
+    except OSError as e:
+        lines = []
+        rows.append("Lapsed claims not listed: the nightly list is there but could not be read (%s), so an issue held only by a lapsed claim may be missing."
+                    % (e.strerror or type(e).__name__))
     for line in lines:
         parts = line.split("\t")
         if len(parts) < 4 or not parts[1].isdigit() or not parts[3].isdigit() or not parts[2]:
@@ -1105,8 +1110,10 @@ def lapsed_claim_rows(now):
     try:
         with open(os.path.join(folder, "failed"), errors="replace") as f:
             why = "; ".join(l.strip() for l in f.read().splitlines() if l.strip())
-    except OSError:
+    except FileNotFoundError:
         why = None
+    except OSError as e:
+        why = "its failure marker is there but could not be read: %s" % (e.strerror or type(e).__name__)
     if why is not None:
         rows.append("Lapsed claims not fully listed: the nightly list could not be read (%s), so an issue held only by a lapsed claim may be missing."
                     % (why or "it gave no reason"))

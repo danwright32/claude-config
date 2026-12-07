@@ -800,6 +800,16 @@ rm -rf "$LC"
 NOW=$WOKE py render --record "$SLEEPDIR/ended/g7.json" --final >/dev/null 2>&1
 r="$(report_of g7)"
 lacks "#4598 no list at all says nothing here (claude-sync stuck says a job that has not run)" "lapsed claim" "$r"
+# A list or a marker that is there and cannot be read is said, never read as empty or absent: a
+# folder in each one's place cannot be opened as a file by anyone, root included.
+mkdir -p "$LC/list.tsv" "$LC/failed"
+NOW=$WOKE py render --record "$SLEEPDIR/ended/g7.json" --final >/dev/null 2>&1
+r="$(report_of g7)"
+look="$(section_rows "$r" 'Needs a look')"
+has "#4598 a list that is there and cannot be read is a row saying so" "Lapsed claims not listed: the nightly list is there but could not be read (Is a directory)" "$look"
+has "#4598 a failure marker that is there and cannot be read is a row saying so" "Lapsed claims not fully listed: the nightly list could not be read (its failure marker is there but could not be read: Is a directory)" "$look"
+lacks "#4598 and the night does not read as nothing to look at" "Nothing needs a look." "$r"
+rm -rf "$LC"
 
 # ---- each worker's goal (#1242) ----
 # Sleep mode works only a goal Dan set, kept per worker in the record's goals. A worker left without

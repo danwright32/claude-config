@@ -107,20 +107,19 @@
 # on the issue are the only evidence there is. A pull request or a remote branch under the name
 # being claimed is this session's when the last claim on that name that held the issue (one posted
 # while no other session's live claim stood on it, so never one that lost a race) is this session's
-# own, live, stale or released; a claim with no session recorded that this session took over counts
-# as its own. Anything else under that name, such as a branch another session pushed and left with
+# own, live, stale or released; a claim this session took over counts as its own, whether it
+# recorded no session or was another session's lapsed claim. Anything else under that name, such as a branch another session pushed and left with
 # no claim (#3546, 2026-11-26, answered CLAIMED), is not this session's, or cannot be told to be,
 # and holds.
 #
-# Taking over another session's lapsed claim (claude-config#4598). On 2026-12-07 Dan chose to take
-# over pull request #4300 (#4036, branch sleep/4036), whose claim another session posted on
-# 2026-12-03 and never renewed or released. The claim no longer counted, but its pull request and
-# branch held every other session for as long as they were up, and only the session that made the
-# claim could release it. So takeover, run on Dan's decision with that as its reason, also ends a
-# claim on the branch that names another session, from either Mac, once it has lapsed:
+# Taking over another session's lapsed claim (claude-config#4598). A claim that has lapsed no longer
+# counts, but its pull request and branch hold every other session for as long as they are up, and
+# only the session that made the claim can release it. So takeover, run on Dan's decision with that
+# as its reason, also ends a claim on the branch that names another session, from either Mac, once
+# it has lapsed:
 #   - Lapsed is older than CLAIM_STALE_HOURS, counted from its renewal or else its post: the age
-#     claim and check judge it by. While any such claim on the branch counts the answer is NOT TAKEN
-#     OVER, exit 1, and a session the registry says has closed does not change that.
+#     claim and check judge it by. While any such claim on the branch counts the answer is TAKE OVER
+#     REFUSED, exit 1, and a session the registry says has closed does not change that.
 #   - Nor while the branch had a push, or its last commit was made, inside the same window: a session
 #     can work on under a claim it never renewed. The push is GitHub's record of the branch's pushes
 #     (repos/<repo>/activity, which records a branch's creation as one too, measured on sleep/4036),
@@ -141,16 +140,15 @@
 # nightly job that keeps the morning report's list (claude-sync lapsed-claims), every open issue no
 # live claim holds where a lapsed claim's branch has an open pull request or is up on GitHub, so one
 # left stuck is seen. Only a claim that names its session and lapsed within LAPSED_DAYS (7) is
-# listed: on 2026-12-07 the unnarrowed list held 57 issues, 42 of them claims recording no session
-# from November, and Dan chose "Narrow, then wire it".
+# listed, so old claims that record no session, which no session can be asked about, do not bury
+# the ones a session can still act on.
 #   LAPSED <TAB> <issue> <TAB> <branch> <TAB> <lapsed at> <TAB> <sentence>
 #                                           one for each listed claim with its branch up; lapsed at
 #                                           is its post or renewal plus the stale window, in epoch seconds
 #   PARTIAL <TAB> <why>                     the search returned as many issues as it asks for
 # It reads every open issue carrying a claim, with its comments, in one search by the sentence every
 # claim has carried since the first version, and the open pull requests and remote branches once:
-# three reads for the whole repository, measured on claude-config on 2026-12-07 at about 6, 0.7 and
-# 1.1 seconds with 130 such issues (the search without its comments took 1.6). The claims are read by
+# three reads for the whole repository, whatever the number of claimed issues. The claims are read by
 # live_claims, the one reader of them. gh's list is taken to carry an issue's first 100 comments
 # only (not measured: no open claimed issue had that many), so an issue it carried 100 of is read
 # whole by itself. It needs no session, judging every claim by its age alone.
@@ -309,14 +307,15 @@ read_issue() { # fills $tmp/issue; returns non zero, with the reason in $tmp/iss
 # and session; a release ends the claim with the same three. A host word that is not a Mac's name
 # alone, or a Mac's name and ",session=" and 12 hex digits, is read whole as a Mac nobody here is.
 # A branch name passes to the session whose claim on it held the issue: one posted while no other
-# claim stood live on it (within the stale window of its own time). And it passes from a claim with
-# no session recorded to the session that took that claim over: a release that ended it, followed
-# in the same comment by the release naming the session.
+# claim stood live on it (within the stale window of its own time). And it passes from a claim the
+# session took over: one with no session recorded, by a release that ended it followed in the same
+# comment by the release naming the session, or another session's lapsed claim, by the
+# orchestrate-takeover line.
 # awk, not a bash associative array, which the bash 3.2 macOS ships does not have.
 live_claims() {
   awk -v window="$((STALE_HOURS * 3600))" -v again="$AGAIN_SECONDS" '
     function since(k) { return ((k in renewed) && renewed[k] > when[k]) ? renewed[k] : when[k] }
-    # A take over of another session claim (see "Taking over another session lapsed claim" in the
+    # A take over of another session claim (see the header paragraph that begins "Taking over" in the
     # header): the branch name passes from that claim to the session taking it over, when it was
     # that claim name. The release line beside it is what ends the claim.
     NF == 7 && $2 == "<!--" && $3 == "orchestrate-takeover" && $7 == "-->" &&
@@ -521,9 +520,10 @@ read_branches() {
   gh api --paginate "repos/$repo/branches?per_page=100" --jq '.[].name' \
     >"$tmp/branches" 2>"$tmp/branches.err" </dev/null || fail_read "the remote branches" "$tmp/branches.err"
 }
-# The open pull requests on a branch, as their numbers, one per line.
-prs_on() { # prs_on <branch>
-  awk -F '\t' -v b="$1" '$2 == b && $1 ~ /^[0-9]+$/ { print $1 }' "$tmp/prs" 2>"$tmp/prs_on.err" ||
+# The open pull requests on a branch, as their numbers, one per line, into <file>. The file is named
+# here rather than redirected by the caller, so a failed read's reason reaches the terminal.
+prs_on() { # prs_on <branch> <file>
+  awk -F '\t' -v b="$1" '$2 == b && $1 ~ /^[0-9]+$/ { print $1 }' "$tmp/prs" >"$2" 2>"$tmp/prs_on.err" ||
     fail_read "the open pull requests on branch $1" "$tmp/prs_on.err"
 }
 pr_words() { # pr_words <numbers...>: "pull request #1" or "pull requests #1 and #2"
@@ -556,7 +556,7 @@ lapsed_rows() { # lapsed_rows <issue>: from $tmp/live, a LAPSED line for each li
   for rec in "${recs[@]+"${recs[@]}"}"; do
     read -r t b h s r lapse <<<"$rec"
     prs=()
-    prs_on "$b" >"$tmp/on"
+    prs_on "$b" "$tmp/on"
     while read -r line; do prs+=("$line"); done <"$tmp/on"
     up=no
     grep -q -x -F -- "$b" "$tmp/branches" 2>/dev/null && up=yes
@@ -645,7 +645,7 @@ take_over_lapsed() {
   # Whether the branch's work may still be under way: its last push, by GitHub's record of pushes,
   # and its last commit. A branch that is gone has neither; a read that fails is no answer.
   read_prs
-  prs_on "$branch" >"$tmp/on"
+  prs_on "$branch" "$tmp/on"
   while read -r n; do prs+=("$n"); done <"$tmp/on"
   push_at="$(gh api "repos/$repo/activity?ref=refs/heads/$branch&per_page=100" \
     --jq '[.[] | select(.activity_type == "push" or .activity_type == "force_push" or .activity_type == "branch_creation") | .timestamp | fromdateiso8601] | max // empty' \
