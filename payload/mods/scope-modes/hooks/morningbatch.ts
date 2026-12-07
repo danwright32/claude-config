@@ -78,11 +78,14 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered): { rows
     const merge = r.kind === 'merge'
     if (merge && !(typeof r.pr === 'number' && Number.isInteger(r.pr) && r.pr > 0 && oneLine(r.control, 80) && typeof r.workCount === 'boolean'))
       faults.push(`row ${n}, a merge, needs "pr" (its number), "control" (the control it changes, in a few words) and "workCount" (whether it also needs the work MacBook count)`)
-    if (n.startsWith('3.')) {
-      const choices = offered.required.get(n)
-      const fits = typeof r.yes === 'string' && typeof r.no === 'string' && r.yes !== r.no && (choices === undefined || !choices.length || (choices.includes(r.yes) && choices.includes(r.no)))
-      if (choices !== undefined && choices.length > 0 && choices.length !== 2) faults.push(`row ${n} was noted with ${choices.length} choices, so it is no row to tick: name it in "alone" and ask it in its own picker`)
-      else if (!fits) faults.push(`row ${n}, a question noted overnight, needs "yes" and "no": the choice a tick records and the one no tick records${choices?.length ? `, word for word from its two (${choices.join(' / ')})` : ''}`)
+    // A row that is no row this morning offered is refused above.
+    if (n.startsWith('3.') && (offered.required.has(n) || offered.optional.has(n))) {
+      // A tick records one of the two choices the note itself gave, and a question noted with none
+      // has no words of its own to record.
+      const choices = offered.required.get(n) ?? []
+      const fits = typeof r.yes === 'string' && typeof r.no === 'string' && r.yes !== r.no && choices.includes(r.yes) && choices.includes(r.no)
+      if (choices.length !== 2) faults.push(`row ${n} was noted with ${choices.length || 'no'} choices, so it is no row to tick: name it in "alone" and ask it in its own picker`)
+      else if (!fits) faults.push(`row ${n}, a question noted overnight, needs "yes" and "no": the choice a tick records and the one no tick records, word for word from its two (${choices.join(' / ')})`)
     }
     rows.push({
       n,

@@ -141,6 +141,14 @@ test('the tool takes rows only where every row that needs Dan is there once, eac
   expect(problem({ rows: [], alone: ['3.1', '3.2'] }, three)).toContain('row 3.2 has two choices, so it is a row to tick')
 })
 
+test('a question noted with no choices is never a row to tick: a tick would record words the session chose, so it is asked alone', () => {
+  const open: Offered = { required: new Map<string, readonly string[] | undefined>([['3.1', []], ['3.2', MERGE_CHOICES]]), optional: new Set() }
+  const problem = (input: Record<string, unknown>) => (rowsOf(input, open) as { problem?: string }).problem ?? ''
+  const made = { n: '3.1', kind: 'look', says: 'Which locale the export uses', recommend: true, yes: 'US English', no: 'Leave it' }
+  expect(problem({ rows: [made, merge(2)] })).toContain('row 3.1 was noted with no choices, so it is no row to tick: name it in "alone" and ask it in its own picker')
+  expect(rowsOf({ rows: [merge(2)], alone: ['3.1'] }, open)).toEqual({ rows: [merge(2)], alone: ['3.1'] })
+})
+
 test('a question another guard worded is carried only where it reads as one under that guard\'s own source', () => {
   expect(besideOf(JSON.parse(JSON.stringify(BESIDE)))).toEqual(BESIDE)
   expect(besideOf({ ...BESIDE, rows: undefined })).toEqual({ source: BESIDE.source, question: BESIDE.question })
