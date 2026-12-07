@@ -551,6 +551,9 @@ def questions_of(notes):
 # to carried on after it (#3223, carried_on below). The line names the issues being worked while the
 # refusals fell. Anything the notes cannot show was done, or went on, stays listed.
 FOLD_AT = 3
+# What a fold says when no refusal in it is left undone, which is also the fact the morning gives
+# for not asking about it (#4561).
+FOLD_SETTLED = "every one only read, was sent again unchanged and ran, or was followed by its work being finished"
 KIND_NOUNS = {"Bash": ("command", "commands"), "Write": ("file write", "file writes"),
               "Edit": ("edit", "edits"), "MultiEdit": ("edit", "edits"), "NotebookEdit": ("edit", "edits"),
               "Agent": ("agent launch", "agent launches"), "Task": ("agent launch", "agent launches"),
@@ -741,7 +744,7 @@ def no_verdict_folds(notes):
             rest = "the other %d %s listed next" % (len(undone), "is" if len(undone) == 1 else "are")
             tail = "%s; %s." % (and_list(done), rest) if done else "None was sent again unchanged or followed by its work being finished, so each is listed next."
         else:
-            tail = "Every one only read, was sent again unchanged and ran, or was followed by its work being finished."
+            tail = FOLD_SETTLED[0].upper() + FOLD_SETTLED[1:] + "."
         if not worked:
             during = ", while no claimed issue was being worked"
         else:
@@ -760,12 +763,106 @@ def no_verdict_folds(notes):
     return folds
 
 
-def build(record, notes, bad, final, now, github, session=None, all_notes=None, needs=None):
+MORNING_PICKERS_MAX = 2
+
+
+def last_morning(path, record):
+    """How many pickers the morning before this night asked (#4561), from what the scope modes mod
+    kept when each session's morning turn ended: None when no earlier night is on record or its
+    morning kept no count, {"unread": why} when the count cannot be read, else {"total", "most",
+    "by", "sessions"}. The night before is the ended record that began latest before this one, so a
+    morning is reported by one night's report and no other. A record that cannot be read may be
+    that night, so it makes the count unread unless it was last written before the night found
+    began: an older night's morning is never said as the morning before."""
+    since = record.get("since")
+    sleep_dir = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+    ended = os.path.join(sleep_dir, "ended")
+    try:
+        names = sorted(os.listdir(ended))
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return {"unread": "the nights before it could not be listed: %s" % (e.strerror or e)}
+    before = None
+    unplaced = []
+    for name in names:
+        at = os.path.join(ended, name)
+        if not name.endswith(".json") or os.path.abspath(at) == os.path.abspath(path):
+            continue
+        try:
+            # Strict: the generation read here names the folder of counts, so it must be exact.
+            with open(at, encoding="utf-8", errors="strict") as f:
+                r = json.load(f)
+        except (OSError, ValueError):
+            r = None
+        if not isinstance(r, dict) or not num(r.get("since")) or not isinstance(r.get("generation"), str):
+            # When its night began cannot be read, so the file's last write stands for when it ended.
+            try:
+                unplaced.append((name, os.stat(at).st_mtime * 1000))
+            except OSError:
+                unplaced.append((name, None))
+            continue
+        if num(since) and r["since"] < since and r["generation"] != record.get("generation") and (before is None or r["since"] > before["since"]):
+            before = r
+    for name, written in unplaced:
+        if written is None or before is None or written > before["since"]:
+            return {"unread": "the record of a night that may be the one before it, %s, could not be read" % name}
+    if before is None:
+        return None
+    # One count file a session, since each session's mod writes only its own.
+    folder = os.path.join(sleep_dir, "morning-pickers", re.sub(r"[^A-Za-z0-9._-]", "_", before["generation"]))
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".jsonl"))
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return {"unread": e.strerror or str(e)}
+    by = {}
+    for name in names:
+        kept = short(name[: -len(".jsonl")])
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8", errors="strict") as f:
+                lines = [l for l in f.read().split("\n") if l.strip()]
+        except OSError as e:
+            return {"unread": "the count %s kept: %s" % (kept, e.strerror or e)}
+        except ValueError:
+            # Bytes that are not UTF-8 raise a ValueError, never an OSError.
+            return {"unread": "the count %s kept is not text" % kept}
+        for k, line in enumerate(lines, 1):
+            try:
+                c = json.loads(line)
+            except ValueError:
+                c = None
+            if not isinstance(c, dict) or not isinstance(c.get("by"), str) or isinstance(c.get("asked"), bool) or not isinstance(c.get("asked"), int) or c["asked"] < 0:
+                return {"unread": "line %d of the count %s kept is not a count" % (k, kept)}
+            by[c["by"]] = by.get(c["by"], 0) + c["asked"]
+    if not by:
+        return None
+    top = max(sorted(by), key=lambda s: by[s])
+    return {"total": sum(by.values()), "most": by[top], "by": top, "sessions": len(by)}
+
+
+def morning_said(morning):
+    """What the report says of the morning before: (a Needs a look row or None, a sentence or None).
+    A session that asked more than MORNING_PICKERS_MAX pickers is a row; fewer is a sentence."""
+    if morning is None:
+        return None, None
+    if "unread" in morning:
+        return "How many pickers the morning before this night asked could not be read (%s)." % morning["unread"], None
+    across = "%d across %d session%s" % (morning["total"], morning["sessions"], "" if morning["sessions"] == 1 else "s")
+    if morning["most"] > MORNING_PICKERS_MAX:
+        return "The morning before this night asked %d pickers in one session (%s), over the %d a morning should take, and %s." % (
+            morning["most"], short(morning["by"]), MORNING_PICKERS_MAX, across), None
+    return None, "The morning before this night asked %d picker%s across %d session%s, %d at most in one session." % (
+        morning["total"], "" if morning["total"] == 1 else "s", morning["sessions"], "" if morning["sessions"] == 1 else "s", morning["most"])
+
+
+def build(record, notes, bad, final, now, github, session=None, all_notes=None, needs=None, morning=None):
     """The report. `session`, since #1287, is the one session it covers: `notes` are then its own
     with the whole Mac's kinds, and `all_notes` every note, read for which sessions went quiet.
     `needs`, when given, is a list each row of Needs a look and Parked and failed is added to, as
     the morning reads them (#1665): a Parked and failed row with the session, repository and folder
-    of the note it came from."""
+    of the note it came from. `morning` is what last_morning read of the morning before (#4561)."""
     every = notes if all_notes is None else all_notes
     since = record["since"]
     end_at, end_note = night_end(record, notes, now)
@@ -866,12 +963,17 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
         look.insert(0, "The overnight check left no record that it ran, so what was done on GitHub overnight was not read.")
     if bad:
         look.append("%d line%s of the notes could not be read." % (bad, "" if bad == 1 else "s"))
+    morning_row, morning_line = morning_said(morning)
+    if morning_row:
+        look.append(morning_row)
     checked = [text_of(n) for n in notes if n["kind"] == "checked"]
-    if final or look or checked:
+    if final or look or checked or morning_line:
         section("Needs a look", look, "Nothing needs a look.")
         # What the check read and left out as healthy (#2766): a sentence, never a row put to Dan.
         if checked:
             out.extend([checked[-1], ""])
+        if morning_line:
+            out.extend([morning_line, ""])
     if needs is not None:
         needs.extend({"section": "look", "text": t} for t in look)
 
@@ -922,7 +1024,10 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
             if fold["first"] is n:
                 pf.append(fold["line"])
                 if needs is not None:
-                    needs.append(dict({"section": "parked", "text": fold["line"]}, **fold["where"]))
+                    # With nothing left undone the line itself is the fact that settles it, so the
+                    # morning tells Dan the row and does not ask it (#4561).
+                    done = {} if fold["undone"] else {"settled": FOLD_SETTLED}
+                    needs.append(dict({"section": "parked", "text": fold["line"]}, **dict(fold["where"], **done)))
                 for u, held in fold["undone"]:
                     row = undone_row(u, held)
                     pf.append(row)
@@ -1513,6 +1618,7 @@ def _render_once(path, record, final, github):
     now = now_ms()
     dests = session_reports(path, record)
     needs = []
+    morning = last_morning(path, record)
     if dests is not None:
         dests = fallback_reports(path, record, notes, dests, final, now)
         # One report per session with news (#1287): its own notes, with the whole Mac's sections.
@@ -1520,15 +1626,15 @@ def _render_once(path, record, final, github):
         for sid, dest in dests.items():
             mine = [n for n in notes if n.get("by") == sid or n["kind"] in MAC_WIDE]
             repos = {n["repo"] for n in notes if n.get("by") == sid and isinstance(n.get("repo"), str)}
-            texts[dest] = build(record, mine, bad, final, now, scoped(github, repos), session=sid, all_notes=notes)
+            texts[dest] = build(record, mine, bad, final, now, scoped(github, repos), session=sid, all_notes=notes, morning=morning)
         # What needs Dan is the whole night's, once, never once per report (#1665).
-        build(record, notes, bad, final, now, github, needs=needs)
+        build(record, notes, bad, final, now, github, needs=needs, morning=morning)
         _pause()
         for dest, text in texts.items():
             _write(dest, text)
         _write_needs(path, record, needs, final, now)
         return "\n".join(texts) if texts else "no session has a report for this night yet"
-    text = build(record, notes, bad, final, now, github, needs=needs)
+    text = build(record, notes, bad, final, now, github, needs=needs, morning=morning)
     _pause()
     dest = record["report"]
     _write(dest, text)
