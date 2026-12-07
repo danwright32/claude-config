@@ -107,6 +107,20 @@ else
     || bad "a hooks file that cannot be read exits 2, naming it and saying it could not be read (rc $rc)" "$out"
 fi
 
+# 13. A hooks folder that cannot be listed is a scan that could not run too, never a pass over less.
+D="$(mk unlistable "$ASK")"
+mkdir -p "$D/mods/asker/hooks/deeper"
+chmod 000 "$D/mods/asker/hooks/deeper"
+if ls "$D/mods/asker/hooks/deeper" >/dev/null 2>&1; then
+  chmod 755 "$D/mods/asker/hooks/deeper"
+  echo "SUITE-PART-UNMEASURED an unlistable hooks folder, because this user can list a mode 000 folder (as root can)"
+else
+  out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
+  chmod 755 "$D/mods/asker/hooks/deeper"
+  [ "$rc" -eq 2 ] && grep -q 'mods/asker/hooks/deeper' <<< "$out" && grep -q 'could not be listed' <<< "$out" && ok \
+    || bad "a hooks folder that cannot be listed exits 2, naming it and saying it could not be listed (rc $rc)" "$out"
+fi
+
 # 7. A payload with no mods folder is a refusal, never a pass over nothing read.
 out="$(python3 "$TOOL" "$TMP/nothing-here" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && ok || bad "a payload that is not there is refused with its own code (rc $rc)" "$out"

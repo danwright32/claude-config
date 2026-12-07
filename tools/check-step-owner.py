@@ -17,7 +17,7 @@ holding such a line is refused outright; its ask belongs in a mod.
 
 Exit codes: 0 every surface that asks reads the helper (the count is printed, so a scan that matched
 nothing is seen as such); 1 a surface asks without it, each named with its file and line; 2 the
-payload has no mods folder to read, or a file in it could not be read.
+payload has no mods folder to read, or a file in it could not be read, or a folder could not be listed.
 """
 import os
 import re
@@ -79,9 +79,15 @@ def helper_file(mod_dir, mod):
     return os.path.isfile(os.path.join(mod_dir, 'hooks', own))
 
 
+def unlistable(err):
+    # os.walk skips a folder it cannot list unless told; a skipped folder would pass unread.
+    print(f'check-step-owner: {err.filename} could not be listed ({err.strerror}), so whether it asks for a card cannot be told. Nothing was passed.')
+    sys.exit(2)
+
+
 def mod_sources(mod_dir):
     hooks = os.path.join(mod_dir, 'hooks')
-    for top, dirs, files in os.walk(hooks):
+    for top, dirs, files in os.walk(hooks, onerror=unlistable):
         dirs[:] = sorted(d for d in dirs if not (top == hooks and d == 'mod-kit'))
         for name in sorted(files):
             if name.endswith(SOURCES):
