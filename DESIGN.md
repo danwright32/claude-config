@@ -1668,7 +1668,7 @@ this config writes. claude-sync is the only writer of that file in the repositor
 it writes (the hooks block, `env` for the mods, `statusLine`, and every key `SHARED_SETTINGS_ALLOWED`
 admits) are listed in `LIVE_SETTINGS_CONFIG_KEYS` and stay counted whoever changed them;
 `test-live-settings-edit.sh` fails when claude-sync writes a setting the list does not name. That
-list holds `permissions` since #3563, because the sync adds three deny rules under it, so a change
+list holds `permissions` since #3563, because the sync adds the shared deny rules under it, so a change
 under `permissions` during a run (a permission granted for good, or a rule added by hand) is counted
 too, as a person's /effort pick on a shared model already was. The name
 of a setting alone would excuse a suite that writes that name, so it is never the only test. What the

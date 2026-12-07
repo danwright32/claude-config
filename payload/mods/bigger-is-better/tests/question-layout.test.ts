@@ -90,7 +90,7 @@ test('each of the seven other questions is drawn by the layout as its fixture ho
   ])
   expect(OTHER.removal?.question.split('\n').slice(4, 6)).toEqual(['src/report/query-loader.ts', 'src/report/query-loader.test.ts'])
   const rows = (name: string) => rowsAt(OTHER[name]?.question ?? '')
-  expect(['removal', 'exempt', 'switchBack', 'deeper', 'returnBigger', 'returnNone', 'returnNothing'].map(rows)).toEqual([8, 5, 5, 7, 11, 7, 14])
+  expect(['removal', 'exempt', 'switchBack', 'deeper', 'returnBigger', 'returnNone', 'returnNothing'].map(rows)).toEqual([9, 6, 5, 7, 11, 7, 14])
 })
 
 test('each of the seven result questions is drawn by the layout as its fixture holds it, the one asked again after he typed included', () => {

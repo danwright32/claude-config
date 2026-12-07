@@ -14,9 +14,11 @@ import {
   SWEEP_EVERY_MS,
   changedLines,
   isDocs,
+  passKey,
   readPass,
   uncovered,
 } from '../hooks/passes.ts'
+import { readClaimed } from '../hooks/claimed.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { APP, T0, KIT, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
@@ -279,6 +281,7 @@ test('R13: a claim the store does not keep is refused in a line of its own, ever
 test('R13: a cover the store stops keeping part way takes back the pass it had written, so no issue is covered', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1')
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writesLeft = 1
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
   expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store could not be written)`)
@@ -294,6 +297,7 @@ test('R13: a cover that fails part way puts back the pass an issue had before it
   const before = JSON.parse(JSON.stringify(passesKept(w)))
   await answered($, w, 'o2')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writeFailsAt = 3
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
   expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[`issue:${APP}#12`, 'o1']])
@@ -311,6 +315,7 @@ test('R13: a cover that fails part way leaves the ended pass an issue had as it 
   w.store[key] = { ...kept, ended: { at: '2026-12-01T10:00:00.000Z', why: 'merged', pr: 5 } }
   const before = JSON.parse(JSON.stringify(passesKept(w)))
   await answered($, w, 'o2')
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writeFailsAt = 3
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
   expect(r.deny).toContain('so no issue was covered and issue #12 keeps the pass it had before')
@@ -322,6 +327,7 @@ test('R13: when a pass a failed cover wrote cannot be taken back, the failure li
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writeFailsAt = 2
   w.tctl.deleteFails = true
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
@@ -355,6 +361,7 @@ test('R13: when the pass an issue had before a failed cover cannot be put back e
   expect((await tool($, COVER, { offer: 'o1', issues: [12], path: FILE })).deny).toBeUndefined()
   await answered($, w, 'o2')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.writesLeft = 2
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
   expect(r.deny).toContain('so issue #12 may still stand under offer o2, since the pass it had before could not be put back, and no other issue was covered')
@@ -371,7 +378,8 @@ test('R13: a pass a cover wrote and could not read back is taken back when the c
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
-  // The fourth read is the one that reads issue #14's write back.
+  // The fourth read of a pass is the one that reads issue #14's write back.
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readFailsAt = 4
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
   expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store could not be read), so no issue was covered;`)
@@ -387,6 +395,7 @@ test('R13: a failed cover puts back the pass an issue had before a write it coul
   const before = JSON.parse(JSON.stringify(passesKept(w)))
   await answered($, w, 'o2')
   await w.clock.advance(5000)
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readFailsAt = 2
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13], path: FILE })
   expect(r.deny).toContain('so no issue was covered and issue #12 keeps the pass it had before')
@@ -398,6 +407,7 @@ test('R13: when a pass a cover could not read back cannot be taken back either, 
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readFailsAt = 4
   w.tctl.deleteFails = true
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14, 15], path: FILE })
@@ -410,7 +420,8 @@ test('R13: when the store cannot say whether a pass a failed cover wrote was kep
   const w = await app($, on)
   await answered($, w, 'o1')
   w.logs.length = 0
-  // Three reads are answered: the fourth, which reads issue #14's write back, and every one after it are refused.
+  // Three reads of a pass are answered: the fourth, which reads issue #14's write back, and every one after it are refused.
+  w.tctl.faultsOn = 'pass:'
   w.tctl.readsLeft = 3
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14, 15], path: FILE })
   expect(standing(w, 'o1')).toEqual([14])
@@ -424,6 +435,7 @@ test('a failed cover leaves alone a pass another writer put where its own write 
   const w = await app($, on)
   await answered($, w, 'o1')
   const theirs = { ...PASS, subject: `issue:${APP}#13`, offer: 'o9', session: 's7', at: '2026-12-02T16:00:00.000Z' }
+  w.tctl.faultsOn = 'pass:'
   w.tctl.over = { value: theirs }
   const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
   expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store did not keep it), so no issue was covered;`)
@@ -432,6 +444,7 @@ test('a failed cover leaves alone a pass another writer put where its own write 
 
 test('after a cover fails, every issue that still has a pass under its offer is named in the failure line, however the store failed', KIT, async ($, on) => {
   const w = await app($, on)
+  w.tctl.faultsOn = 'pass:'
   let n = 0
   for (const breakIt of [
     () => void (w.tctl.writeFailsAt = 2),
@@ -695,4 +708,198 @@ test('on a Claude Code too old for the guard, a session start with an offer in t
   expect(w.logs).toEqual([TOO_OLD])
   expect(Object.keys(w.store)).toContain('offer:o1')
   expect(w.errors()).toHaveLength(1)
+})
+
+// ---- The jobs claimed under each offer ----
+
+const jobsKept = (w: TW) => w.kept('claimed:')
+const BRANCH_SUBJECT = `${APP}@12-faster-report`
+
+test('a claim and a cover each keep their job under the offer, and a stored record of an offer is read back whole or not at all', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect((await tool($, COVER, { offer: 'o1', issues: [13], path: APP })).deny).toBeUndefined()
+  const kept = jobsKept(w)[0] as Record<string, unknown>
+  expect(jobsKept(w)).toHaveLength(1)
+  expect(kept).toMatchObject({
+    v: 1,
+    offer: 'o1',
+    jobs: [
+      { subject: BRANCH_SUBJECT, at: new Date(T0).toISOString(), session: 's1', agent: null, lasting: true, picked: 'bigger', kindOfWork: TWO.kindOfWork, whatItIsFor: TWO.whatItIsFor },
+      { subject: `issue:${APP}#13`, lasting: true, picked: 'bigger' },
+    ],
+  })
+  expect(readClaimed('o1', kept)).toEqual({ claimed: kept })
+  const job = (kept.jobs as Record<string, unknown>[])[0]
+  for (const [bad, why] of [
+    ['a pass', 'it is not a record'],
+    [{ ...kept, v: 2 }, 'it was written under format 2, and this version of the guard reads only format 1'],
+    [{ ...kept, offer: 'o2' }, 'it is the record of another offer'],
+    [{ ...kept, jobs: 'none' }, 'it holds no list of jobs'],
+    [{ ...kept, jobs: [{ ...job, picked: 'largest' }] }, 'one of its jobs does not read as one'],
+    [{ ...kept, jobs: [{ ...job, at: 'yesterday' }] }, 'one of its jobs does not read as one'],
+    [{ ...kept, jobs: [{ ...job, over: { kind: 'claimed' } }] }, 'one of its jobs does not read as one'],
+    [{ ...kept, jobs: [job, job] }, 'it holds one subject twice'],
+  ] as const)
+    expect(readClaimed('o1', bad)).toEqual({ unread: why })
+})
+
+test('a claim whose pass the store does not keep leaves no job under its offer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.lost = 'pass:'
+  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store did not keep it)`)
+  expect(jobsKept(w)).toEqual([])
+  expect(passesKept(w)).toEqual([])
+})
+
+test('a claim whose job the store does not keep under its offer is refused, and no pass is written for it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.faultsOn = 'claimed:'
+  w.tctl.writesLeft = 0
+  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store could not be written)`)
+  expect(passesKept(w)).toEqual([])
+  expect(jobsKept(w)).toEqual([])
+  w.tctl.writesLeft = undefined
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  expect(jobsKept(w)).toMatchObject([{ offer: 'o1', jobs: [{ subject: BRANCH_SUBJECT }] }])
+})
+
+test('a claim whose job the store keeps under its offer and cannot read back is refused, and leaves neither the job nor a pass', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.faultsOn = 'claimed:'
+  w.tctl.readFailsAt = 2
+  const r = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store could not be read)`)
+  expect(passesKept(w)).toEqual([])
+  expect(jobsKept(w)).toEqual([])
+})
+
+test('a claim that fails over a job of another offer leaves that job with no mark of being written over', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  const before = JSON.parse(JSON.stringify(jobsKept(w)))
+  await w.clock.advance(5000)
+  w.tctl.lost = 'pass:'
+  expect((await tool($, CLAIM, { offer: 'o2', path: FILE })).deny).toContain(`${FAILED}keep the pass for this claim (the store did not keep it)`)
+  expect(jobsKept(w)).toEqual(before)
+  expect(passesKept(w).map(p => p.offer)).toEqual(['o1'])
+})
+
+test('when the mark a failed claim put on a job of another offer cannot be taken off, the failure line says the job is still marked', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  await w.clock.advance(5000)
+  w.tctl.lost = 'pass:'
+  // The writes of a record of claimed jobs, in order: the claim's own job, the mark, and the mark taken off.
+  w.tctl.faultsOn = 'claimed:'
+  w.tctl.writeFailsAt = 3
+  const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the pass for this claim (the store did not keep it, and the job kept under offer o1 is still marked written over (the store could not be written))`)
+  expect(jobsKept(w)).toMatchObject([{ offer: 'o1', jobs: [{ subject: BRANCH_SUBJECT, over: { kind: 'claimed', offer: 'o2' } }] }])
+  expect(passesKept(w).map(p => p.offer)).toEqual(['o1'])
+})
+
+test('an exemption refused for a claim that landed while it was being written leaves no mark of its own on the job of the ended claim it had read', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  const [key, claim] = Object.entries(w.store).find(([k]) => k.startsWith('pass:')) as [string, object]
+  w.store[key] = { ...claim, ended: { at: '2026-12-02T16:00:00.000Z', why: 'merged', pr: 5 } }
+  await w.clock.advance(2 * 60 * 60 * 1000)
+  w.tctl.race = { key, value: claim }
+  expect((await tool($, EXEMPT, SMALL)).deny).toContain("already being built under Dan's pick (offer o1)")
+  expect(w.store[key]).toEqual(claim)
+  const job = (jobsKept(w)[0]?.jobs as Record<string, unknown>[])[0]
+  expect(job).toMatchObject({ subject: BRANCH_SUBJECT })
+  expect(job?.over).toBeUndefined()
+})
+
+test('a cover that fails part way takes the mark of being written over off the job of an issue whose earlier pass it put back', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: APP })).deny).toBeUndefined()
+  const before = JSON.parse(JSON.stringify(jobsKept(w)))
+  await w.clock.advance(5000)
+  w.tctl.lost = await passKey(`issue:${APP}#14`, true, 's1')
+  expect((await tool($, COVER, { offer: 'o2', issues: [12, 14], path: APP })).deny).toContain(`${FAILED}keep the passes for this cover (the store did not keep it)`)
+  expect(jobsKept(w)).toEqual(before)
+  expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[`issue:${APP}#12`, 'o1']])
+})
+
+test('a claim that fails over a job of the same offer puts that job back as it was', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  const before = JSON.parse(JSON.stringify(jobsKept(w)))
+  await w.clock.advance(5000)
+  w.tctl.lost = 'pass:'
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toContain(`${FAILED}keep the pass for this claim`)
+  expect(jobsKept(w)).toEqual(before)
+})
+
+test('a cover that fails part way leaves no job under its offer for an issue whose pass it took back', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.tctl.lost = await passKey(`issue:${APP}#14`, true, 's1')
+  const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store did not keep it)`)
+  expect(passesKept(w)).toEqual([])
+  expect(jobsKept(w)).toEqual([])
+})
+
+test('a claim written over by another offer is kept under its own offer first, with the offer that replaced it, and a cover says in its decisions line which offers it replaced', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await answered($, w, 'o2')
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: APP })).deny).toBeUndefined()
+  await w.clock.advance(5000)
+  expect((await tool($, COVER, { offer: 'o2', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  expect(jobsKept(w).find(j => j.offer === 'o1')).toMatchObject({
+    jobs: [{ subject: `issue:${APP}#12`, at: new Date(T0).toISOString(), over: { at: new Date(T0 + 5000).toISOString(), kind: 'claimed', offer: 'o2' } }],
+  })
+  expect(w.decisions().filter(l => l.kind === 'covered').at(-1)).toMatchObject({ offer: 'o2', issues: [12, 13], replaced: [{ issue: 12, kind: 'claimed', offer: 'o1' }] })
+  expect(w.decisions().filter(l => l.kind === 'covered')[0]?.replaced).toBeUndefined()
+})
+
+test('the jobs kept under an offer go with the offer, and an offer stays while a branch claimed under it still has a pass', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  await answered($, w, 'o2')
+  expect((await tool($, CLAIM, { offer: 'o2', path: FILE })).deny).toBeUndefined()
+  await answered($, w, 'gone')
+  // A job whose branch holds no pass any more, under an offer nothing else names.
+  w.store['claimed:gone'] = {
+    v: 1,
+    offer: 'gone',
+    jobs: [{ subject: `${APP}@9-long-merged`, at: new Date(T0).toISOString(), session: 's1', agent: null, lasting: true, picked: 'bigger', kindOfWork: TWO.kindOfWork, whatItIsFor: TWO.whatItIsFor }],
+  }
+  w.store['claimed:orphan'] = { v: 1, offer: 'orphan', jobs: [] }
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  await start($, w)
+  expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[BRANCH_SUBJECT, 'o2']])
+  expect(Object.keys(w.store).filter(k => k.startsWith('offer:')).sort()).toEqual(['offer:o1', 'offer:o2'])
+  expect(Object.keys(w.store).filter(k => k.startsWith('claimed:')).sort()).toEqual(['claimed:o1', 'claimed:o2'])
+  expect(sweepLine(w).at(-1)).toMatchObject({ offers: 1, passes: 0, jobs: 2, unread: 0 })
+})
+
+test('a record of claimed jobs the sweep cannot read is left where it is and counted, and its offer is not cleared out', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.store['claimed:o1'] = { v: 9, offer: 'o1', jobs: [] }
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  await start($, w)
+  expect(Object.keys(w.store).filter(k => k.startsWith('offer:') || k.startsWith('claimed:')).sort()).toEqual(['claimed:o1', 'offer:o1'])
+  expect(sweepLine(w).at(-1)).toMatchObject({ offers: 0, jobs: 0, unread: 1 })
 })

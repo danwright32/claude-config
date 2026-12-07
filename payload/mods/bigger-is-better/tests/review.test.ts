@@ -253,6 +253,54 @@ test('changes seen afterwards, questions owed, merges with no result, judgement 
   expect(out).toContain("  Errors of the mod's own: 2.")
 })
 
+const answeredAt = (at: number, owed: string, rest: Record<string, unknown>) => rec('owed-answered', at, 's2', { owed, owedKind: 'worded', label: 'a label', question: 'a question', subject: Y, wording: 1, typed: 0, ...rest })
+const typedLine = (at: number, owed: string, step?: string) => rec('owed-typed', at, 's2', { owed, owedKind: 'worded', subject: Y, ...(step !== undefined ? { step } : {}) })
+
+test('R12: the review counts the answers the session recommended and how many Dan chose as recommended, and at the judge step each of its two answers apart', () => {
+  const lines = [
+    answeredAt(NOW - 3 * DAY, 'r1', { step: 'judge', chose: 'met', recommended: 'met' }),
+    answeredAt(NOW - 3 * DAY, 'r2', { step: 'judge', chose: 'not-met', recommended: 'met' }),
+    answeredAt(NOW - 2 * DAY, 'r3', { step: 'judge', chose: 'met', recommended: 'met' }),
+    answeredAt(NOW - 2 * DAY, 'r4', { step: 'judge', chose: 'not-met', recommended: 'not-met' }),
+    answeredAt(NOW - 2 * DAY, 'r5', { step: 'decide', chose: 'ship', recommended: 'keep-going' }),
+    answeredAt(NOW - DAY, 'r6', { chose: 'keep-going', recommended: 'keep-going' }),
+    // An answer to a question asked with no recommendation is in neither count.
+    rec('owed-answered', NOW - DAY, 's2', { owed: 'q9', owedKind: 'urgent', chose: 'leave', label: 'Leave it at the patch', question: 'a question', subject: Y }),
+    // One answered before the period is left out of a review since a day.
+    answeredAt(NOW - 9 * DAY, 'r0', { step: 'judge', chose: 'met', recommended: 'met' }),
+  ]
+  const records: Records = { decisions: read(lines), events: MISSING, errors: MISSING }
+  const t = tally(records, NONE_EXEMPT, { now: NOW, since: NOW - 7 * DAY })
+  expect(t.recommended).toEqual({ answered: 6, followed: 4, judge: { met: 3, metFollowed: 2, notMet: 1, notMetFollowed: 1 } })
+  const out = reviewLines(t)
+  expect(out).toContain('  Answers the session recommended to Dan: 6 answered, 4 as recommended.')
+  expect(out).toContain('  Where the guard could not judge a result: the session recommended "it met it" 3 times and Dan chose it 2 times, and "partly or no" 1 time and Dan chose it 1 time.')
+  expect(tally(records, NONE_EXEMPT, { now: NOW }).recommended.judge.met).toBe(4)
+})
+
+test('R12: with no answer to a recommended question in the period the review says so, never a count of zero followed', () => {
+  const out = printed()
+  expect(out).toContain('  Answers the session recommended to Dan: none answered in this period.')
+  expect(out.some(l => l.includes('Where the guard could not judge'))).toBe(false)
+})
+
+test('R6, R7: the review counts the times Dan typed in place of choosing and the questions he typed at, from lines that hold none of his words', () => {
+  const lines = [typedLine(NOW - 2 * DAY, 'r1', 'judge'), typedLine(NOW - 2 * DAY + MIN, 'r1', 'judge'), typedLine(NOW - DAY, 'r5', 'decide'), typedLine(NOW - 9 * DAY, 'r0')]
+  const records: Records = { decisions: read(lines), events: MISSING, errors: MISSING }
+  const t = tally(records, NONE_EXEMPT, { now: NOW, since: NOW - 7 * DAY })
+  expect(t.typed).toEqual({ times: 3, questions: 2 })
+  expect(reviewLines(t)).toContain("  Dan typed in place of choosing: 3 times, at 2 questions. His words are kept in the guard's store on this Mac and in no record this review reads.")
+  expect(printed()).toContain('  Dan typed in place of choosing: 0 times.')
+})
+
+test('R14: a question built from parts that is owed and left a day prints as unanswered for over a day, and typing at it does not answer it', () => {
+  const owedLine = (at: number, owed: string) => rec('owed', at, 's2', { owed, owedKind: 'worded', about: 'the result for 13-export-rows in app the guard cannot judge', subject: Y, lasting: true, step: 'judge', offer: 'oX1' })
+  const lines = [owedLine(NOW - DAY - MIN, 'r1'), typedLine(NOW - DAY, 'r1', 'judge'), owedLine(NOW - HOUR, 'r2'), owedLine(NOW - 2 * DAY, 'r3'), answeredAt(NOW - DAY, 'r3', { step: 'judge', chose: 'met', recommended: 'met' })]
+  const records: Records = { decisions: read(lines), events: MISSING, errors: MISSING }
+  expect(reviewLines(tally(records, NONE_EXEMPT, { now: NOW }))).toContain('  Questions owed to Dan and unanswered: 2 (1 for over a day), and 0 not yet due.')
+  expect(weeklyLine(records, NOW)).toContain('1 question it owes you unanswered for over a day')
+})
+
 test('with no line carrying a time, judgement time prints as not measured', () => {
   const untimed = EVENTS.filter(l => !l.includes('"ms":'))
   expect(printed({ ...RECORDS, events: read(untimed) })).toContain('  Judgement time: not measured (no line in these records carries a time).')

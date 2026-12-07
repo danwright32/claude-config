@@ -1,7 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { NEVER_ASKED, SAFE_BY_NAME, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type Look, type OvernightCall } from '../hooks/overnight.ts'
+import { NEVER_ASKED, SAFE_BY_NAME, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type Look, type OvernightCall, type Standing } from '../hooks/overnight.ts'
 import { gateAnswerOf, judgeRequiredLabel, type Gate, type Opened } from '../hooks/requiredlabel.ts'
+import { postRefusal, type NightRepos } from '../hooks/mergedeploy.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { ghRepo, githubRepo, linkRepo } from './mod-kit/hooks/repo.ts'
 import { readCommands } from './read.ts'
@@ -27,19 +28,54 @@ const under = <T>(map: Record<string, T>, dir: string): T | null => {
   for (const [k, v] of Object.entries(map)) if (dir === k || dir.startsWith(`${k}/`)) return v
   return null
 }
-const look: Look = { repoOf: async dir => under(REPOS, dir), isPrimary: async dir => under(PRIMARY, dir) }
+// Folders the disk shows are in no checkout at all (#4382): the home folder is one, where a session
+// started for a read only job stands. The one checkout here is one whose remotes name no one
+// repository. A path with nothing at it, and one a file is at, are no folder a shell can stand in.
+// A path on no list here is one the disk could not answer for.
+const BARE: Record<string, Standing> = { '/nowhere': 'none', '/tmp': 'none', [`${'/Users'}/x/nowhere`]: 'none', [`${'/Users'}/x/odd`]: 'checkout', '/gone': 'missing', '/afile': 'file' }
+const look: Look = {
+  repoOf: async dir => under(REPOS, dir),
+  isPrimary: async dir => under(PRIMARY, dir),
+  standing: async dir => (under(REPOS, dir) !== null || under(PRIMARY, dir) !== null ? 'checkout' : dir === HOME ? 'none' : under(BARE, dir)),
+}
 
 // A word read as a command line of its own, by the same reader (#1132).
 const read = async (text: string) => readCommands(text)
 // GH_REPO as the mod hands it over: read by mod-kit's ghRepo (its byte for byte copy), absent when
-// it is not set (#961).
-const bash = (command: string, o: { cwd?: string; ghRepo?: string; look?: Look; requiredLabel?: OvernightCall['requiredLabel'] } = {}) =>
+// it is not set (#961). `ghHost` is the session's own GH_HOST as set, and `nightPost` the judge of
+// a post from a folder that is no checkout (#4382); each absent unless a case hands it in.
+type BashOptions = { cwd?: string; ghRepo?: string; ghHost?: string; look?: Look; requiredLabel?: OvernightCall['requiredLabel']; nightPost?: (repo: string) => Promise<string | undefined> }
+const bash = (command: string, o: BashOptions = {}) =>
   overnightRefusal(
-    { tool: 'Bash', input: { command }, raw: command, commands: readCommands(command), writes: commandWrites(command, o.cwd ?? CWD, HOME), cwd: o.cwd ?? CWD, home: HOME, ...(o.ghRepo ? { ghRepo: ghRepo(o.ghRepo) } : {}), read, ...(o.requiredLabel ? { requiredLabel: o.requiredLabel } : {}) },
+    {
+      tool: 'Bash', input: { command }, raw: command, commands: readCommands(command), writes: commandWrites(command, o.cwd ?? CWD, HOME), cwd: o.cwd ?? CWD, home: HOME, read,
+      ...(o.ghRepo ? { ghRepo: ghRepo(o.ghRepo) } : {}),
+      ...(o.ghHost !== undefined ? { ghHost: o.ghHost } : {}),
+      ...(o.requiredLabel ? { requiredLabel: o.requiredLabel } : {}),
+      ...(o.nightPost ? { nightPost: o.nightPost } : {}),
+    },
     o.look ?? look,
   )
 const NONE = { files: [], changes: [], unnamed: [] }
 const tool = (name: string, input: Record<string, unknown>) => overnightRefusal({ tool: name, input, raw: '', commands: [], writes: NONE, cwd: CWD, home: HOME, read }, look)
+
+// Why a gh call is refused before the repository it reaches is weighed, each cause in its own words
+// (#4382), so a refusal never says a repository the command named could not be resolved.
+const hides = (what: string) => `write to GitHub in a line where gh may go somewhere its words do not show (${what})`
+const wordOf = (cmd: string) => `run gh as a word of ${cmd}, a command this reader does not look past, so what gh does and where it goes cannot be said`
+const unreadGh = (where: string) => `run gh from ${where}, which this reader does not read as a command, so what it does and where it goes cannot be said`
+const NO_READING = 'run a gh command this reader was handed no reading of, so what it does and where it goes cannot be said'
+const ODD_FLAG = 'run a gh command with a flag its reader does not know before the subcommand or its action, so what it does and where it goes cannot be said'
+const NAMED_UNREAD = 'write to GitHub naming a repository gh does not read as owner/name on github.com'
+const ENDPOINT_UNREAD = 'post a comment through the GitHub API at an endpoint whose repository gh would not reach as spelled'
+const GH_REPO_UNREAD = 'write to GitHub with GH_REPO set to what gh reads as no repository on github.com'
+const UNSPELLED = 'write to GitHub from a folder the command line does not spell out, so which checkout it runs in cannot be told'
+const noCheckout = (dir: string) => `from a folder that is no checkout (${dir})`
+const postsOnly = (what: string, dir: string) => `${what} ${noCheckout(dir)}, where only a comment or a new issue is posted`
+const namesNone = (dir: string) => `write to GitHub ${noCheckout(dir)}, naming no repository in the command itself`
+const missing = (dir: string) => `write to GitHub from ${dir}, a folder that does not exist, so where gh runs cannot be told`
+const aFile = (dir: string) => `write to GitHub from ${dir}, which is a file and no folder, so where gh runs cannot be told`
+const oddRemotes = (dir: string) => `write to GitHub from a checkout whose remotes could not be read as one GitHub repository (${dir})`
 
 describe('ordinary overnight work is not on the list, so it goes ahead', () => {
   test('building, testing, committing, pushing a branch and opening a PR', async () => {
@@ -268,8 +304,8 @@ describe('the label a merge gate requires, on a PR this session opened (#3439)',
   })
   test('the repository rule still comes first, and every other route to a label is refused as before', async () => {
     expect(await night('gh pr create -R other/x --title x --label changelog/technical')).toBe('write to other/x from a checkout of o/r')
-    expect(await night('GH_REPO=other/x gh pr create --title x --label changelog/technical')).toBe('write to GitHub where the repository it reaches could not be resolved')
-    expect(await night('gh pr create --title x --label changelog/technical', { cwd: '/nowhere' })).toBe('write to GitHub where the repository it reaches could not be resolved')
+    expect(await night('GH_REPO=other/x gh pr create --title x --label changelog/technical')).toBe(hides('GH_REPO is set in the line'))
+    expect(await night('gh pr create --title x --label changelog/technical', { cwd: '/nowhere' })).toBe(postsOnly('run gh pr create', '/nowhere'))
     expect(await night('gh issue edit 12 --add-label changelog/none')).toBe('run gh issue edit')
     expect(await night('gh api -X POST repos/o/r/issues/12/labels -f "labels[]=changelog/none"')).toBe('change issues, labels or milestones through the GitHub API')
     expect(await night(`gh api graphql -f query='mutation { addLabelsToLabelable(input: {}) { clientMutationId } }'`)).toBe('call the GitHub API to run addLabelsToLabelable')
@@ -281,7 +317,6 @@ describe('the label a merge gate requires, on a PR this session opened (#3439)',
 
 describe('gh overnight: a short list of reads anywhere, a short list of writes on this repository, nothing else', () => {
   const other = 'write to other/x from a checkout of o/r'
-  const unresolved = 'write to GitHub where the repository it reaches could not be resolved'
   test('a write not on the list is refused even on this repository (#834 review of 3f7151c)', async () => {
     expect(await bash('gh repo delete --yes')).toBe('run gh repo delete')
     expect(await bash('gh repo delete o/r --yes')).toBe('run gh repo delete')
@@ -324,12 +359,12 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
     // Global flags before the subcommand (#834 review of 8bbd403).
     expect(await bash('gh -R other/x pr merge 5')).toBe(other)
     expect(await bash('gh --repo=other/x pr merge 3')).toBe(other)
-    expect(await bash('gh --frob x pr merge 5')).toBe(unresolved)
+    expect(await bash('gh --frob x pr merge 5')).toBe(ODD_FLAG)
     // A flag between the subcommand and its action cannot pass its value off as a read action.
-    expect(await bash('gh pr --body view close 5 -R other/x')).toBe(unresolved)
-    expect(await bash('gh issue --title list create')).toBe(unresolved)
+    expect(await bash('gh pr --body view close 5 -R other/x')).toBe(ODD_FLAG)
+    expect(await bash('gh issue --title list create')).toBe(ODD_FLAG)
     // GH_REPO set through env reaches gh too.
-    expect(await bash('env GH_REPO=other/x gh issue comment 5 --body x')).toBe(unresolved)
+    expect(await bash('env GH_REPO=other/x gh issue comment 5 --body x')).toBe(hides('GH_REPO is set in the line'))
   })
   test('a runner the reader looks past is judged by the gh it runs; what it cannot show is refused (#834 review of af10401)', async () => {
     // env, command, nohup, a shell's -c, time, sudo and timeout change nothing about where gh goes:
@@ -340,10 +375,26 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
       expect({ c, r: await bash(c) }).not.toEqual({ c, r: undefined })
     // What the words cannot show: the operands xargs feeds, text eval or source runs, a GH_ variable set.
     // env -S and a sourced file can set where gh goes without the words showing it (#834 review of edeb682).
-    for (const c of [`env -S 'gh pr merge 5'`, `env --split-string='gh pr merge 5'`, `env -S 'GH_REPO=other/x gh pr merge 5'`, 'source ~/.ghenv && gh pr merge 5', '. ./env.sh; gh issue comment 5 --body x'])
-      expect({ c, r: await bash(c) }).toEqual({ c, r: unresolved })
-    for (const c of ['echo 5 | xargs gh pr merge', `eval "gh pr merge 5"`, `source <(echo gh pr merge 5)`, 'GH_TOKEN=abc gh pr merge 5', 'GH_HOST=example.com gh pr merge 5', 'env GH_REPO=other/x gh pr merge 5'])
-      expect({ c, r: await bash(c) }).toEqual({ c, r: unresolved })
+    // Each is refused for what it hides, in its own words (#4382).
+    const hidden: [string, string][] = [
+      [`env -S 'gh pr merge 5'`, hides('env splits a string into a command')],
+      [`env --split-string='gh pr merge 5'`, hides('env splits a string into a command')],
+      [`env -S 'GH_REPO=other/x gh pr merge 5'`, hides('GH_REPO is set in the line')],
+      // A split string in which gh is not the command: no gh command is read at all.
+      [`env -S 'retry gh pr merge 5'`, unreadGh('the string env splits into a command')],
+      ['source ~/.ghenv && gh pr merge 5', hides('the line sources a file')],
+      ['. ./env.sh; gh issue comment 5 --body x', hides('the line sources a file')],
+      ['echo 5 | xargs gh pr merge', hides('xargs feeds gh its words')],
+      [`eval "gh pr merge 5"`, unreadGh('text eval runs')],
+      // Beside a gh the reader does read, eval is refused in mod-kit's own words for it (#3021).
+      [`eval "gh auth status"; gh pr merge 5`, 'run a command run as text by eval, so what it runs cannot be read'],
+      // The gh the sourced text would run is first met as a word of the echo that prints it.
+      [`source <(echo gh pr merge 5)`, unreadGh('a word handed to echo')],
+      ['GH_TOKEN=abc gh pr merge 5', hides('GH_TOKEN is set in the line')],
+      ['GH_HOST=example.com gh pr merge 5', hides('GH_HOST is set in the line')],
+      ['env GH_REPO=other/x gh pr merge 5', hides('GH_REPO is set in the line')],
+    ]
+    expect(await Promise.all(hidden.map(async ([c]) => [c, await bash(c)]))).toEqual(hidden)
     expect(await bash('env gh pr view 5')).toBeUndefined()
     expect(await bash(`bash -c 'gh issue list'`)).toBeUndefined()
     // gh named only inside a message is no gh call.
@@ -378,23 +429,23 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
     expect(asked).toEqual([{ repo: 'o/r', act: 'pr merge' }, { repo: 'o/r', act: 'pr merge' }])
     // Another repository is refused by the write rule, and the judge is never asked.
     expect(await withJudge(`${c} --repo other/x`, undefined)).toBe('write to other/x from a checkout of o/r')
-    expect(await withJudge(c, undefined, `${'/Users'}/x/nowhere`)).toBe(unresolved)
+    expect(await withJudge(c, undefined, `${'/Users'}/x/nowhere`)).toBe(postsOnly('run gh pr merge', `${'/Users'}/x/nowhere`))
     expect(asked.length).toBe(2)
     // Deleting the merged branch goes with the merge (#2580), so it reaches the judge like the merge.
     expect(await withJudge(`${c} --delete-branch`, undefined)).toBeUndefined()
     expect(asked.length).toBe(3)
   })
   test('gh run by any wrapper the reader does not look past is refused (#834 review of 46f07ff)', async () => {
-    expect(await bash('chronic gh issue comment 5 --body x')).toBe(unresolved)
+    expect(await bash('chronic gh issue comment 5 --body x')).toBe(wordOf('chronic'))
     // stdbuf is a runner mod-kit's reader reads past, so its gh meets the lists like any other, as
     // setsid's, flock's, ionice's and arch's do since #3021.
     expect(await bash('stdbuf -o0 gh pr merge 5 --squash')).toBeUndefined()
     expect(await bash('setsid gh issue comment 5 --body x')).toBeUndefined()
     expect(await bash('setsid gh -R other/x pr merge 5')).toBe('write to other/x from a checkout of o/r')
     expect(await bash('flock /tmp/merge.lock arch -arm64 ionice -c 3 gh -R other/x pr merge 5')).toBe('write to other/x from a checkout of o/r')
-    expect(await bash('chronic /opt/homebrew/bin/gh pr merge 5')).toBe(unresolved)
-    expect(await bash('frobwrap --quiet gh issue comment 5 --body x')).toBe(unresolved)
-    expect(await bash('frobwrap 5 gh pr merge 5')).toBe(unresolved)
+    expect(await bash('chronic /opt/homebrew/bin/gh pr merge 5')).toBe(wordOf('chronic'))
+    expect(await bash('frobwrap --quiet gh issue comment 5 --body x')).toBe(wordOf('frobwrap'))
+    expect(await bash('frobwrap 5 gh pr merge 5')).toBe(wordOf('frobwrap'))
     // Saying the word inside quotes is not running it.
     expect(await bash('echo "gh is slow today"')).toBeUndefined()
     // Finding where gh is runs nothing (#834 review of 00abaed).
@@ -403,8 +454,9 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
     expect(await bash('cat ./gh && ls bin/gh && chmod +x scripts/gh')).toBeUndefined()
     // gh as an argument that runs nothing: a search term, a path (#834 review of 7ee831c).
     expect(await bash('grep gh README.md && grep -rn gh src && ls gh && git log -- gh')).toBeUndefined()
-    expect(await bash('frobwrap gh -R o/r pr merge 5')).toBe(unresolved)
-    expect(await bash('nohupish /opt/homebrew/bin/gh pr merge 5')).toBe(unresolved)
+    // One that names its repository is refused for the wrapper, never as a repository that could not be resolved (#4382).
+    expect(await bash('frobwrap gh -R o/r pr merge 5')).toBe(wordOf('frobwrap'))
+    expect(await bash('nohupish /opt/homebrew/bin/gh pr merge 5')).toBe(wordOf('nohupish'))
   })
   test('a gh that is a search pattern followed by the searching tool\'s own flags runs nothing (#2127)', async () => {
     // The exact command refused on 2026-11-02: gh is grep's pattern, and the -e after it is grep's.
@@ -413,7 +465,7 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
     // Flags before a gh subcommand still reach it, by whichever flag takes a value (gh -R o/r pr).
     // Every case is read before any is compared, so a failure names each case that changed.
     const flagged = ['chronic gh -R o/r issue comment 5 --body x', 'chronic gh --repo o/r pr merge 5', 'frobwrap gh -e x pr merge 5', 'chronic gh -R o/r api repos/o/r/issues/5/comments -f body=x']
-    expect(await Promise.all(flagged.map(async c => ({ c, r: await bash(c) })))).toEqual(flagged.map(c => ({ c, r: unresolved })))
+    expect(await Promise.all(flagged.map(async c => ({ c, r: await bash(c) })))).toEqual(flagged.map(c => ({ c, r: wordOf(c.split(' ')[0] as string) })))
     // A real gh call the reader reads is judged wherever it sits in the line.
     const placed = [
       'grep -n -e gh README.md | gh issue close 5',
@@ -431,8 +483,8 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
     expect(await bash(`python3 -c "print(1 + 1)"`)).toBeUndefined()
   })
   test('any GH_ variable set before gh cannot be resolved (#834 review of 1b556d3)', async () => {
-    expect(await bash('GH_CONFIG_DIR=/tmp/other gh pr merge 5 --squash')).toBe(unresolved)
-    expect(await bash('GH_PATH=/x gh issue comment 5 --body y')).toBe(unresolved)
+    expect(await bash('GH_CONFIG_DIR=/tmp/other gh pr merge 5 --squash')).toBe(hides('GH_CONFIG_DIR is set in the line'))
+    expect(await bash('GH_PATH=/x gh issue comment 5 --body y')).toBe(hides('GH_PATH is set in the line'))
   })
   test('gh in command position after a shell keyword or an assignment is gh run directly (#834 review of 98a40f1)', async () => {
     expect(await bash('if gh pr view 5; then gh pr merge 5 --squash; fi')).toBeUndefined()
@@ -450,7 +502,7 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
     expect(await bash('gh pr create --title x -F -')).toBeUndefined()
   })
   test('a gh api call to another GitHub host cannot be resolved', async () => {
-    expect(await bash('gh api --hostname ghe.example.com -X POST repos/o/r/issues/5/comments -f body=x')).toBe(unresolved)
+    expect(await bash('gh api --hostname ghe.example.com -X POST repos/o/r/issues/5/comments -f body=x')).toBe('call the GitHub API on another host (--hostname ghe.example.com)')
     expect(await bash('gh api --hostname github.com repos/o/r/issues/5/comments -X POST -f body=x')).toBeUndefined()
   })
   test('a review through the API is refused as gh pr review is; a PR comment through the API goes ahead (#834 review of f0c7cdc)', async () => {
@@ -587,20 +639,21 @@ describe('gh overnight: a short list of reads anywhere, a short list of writes o
     expect(await bash(`GH_PAGER=cat note "rerun it with gh run rerun 5 in the morning"`)).toBeUndefined()
     // Where gh would run is still judged: the sourced file's own words, text eval or env -S runs,
     // gh as a word a function could run, and a word that is itself a gh call.
-    for (const c of [
-      'source ~/.ghenv && gh pr merge 5',
-      'source ./lib.sh gh pr merge 5',
-      `source <(echo gh pr merge 5)`,
-      `. ./lib.sh; eval "gh issue create -t x"`,
-      `source ./lib.sh && env -S 'GH_REPO=other/x gh pr merge 5'`,
-      'source ./lib.sh && retry gh pr merge 5',
-      `source ./lib.sh && retry "gh pr merge 5"`,
-      `source ./lib.sh && retry '/opt/homebrew/bin/gh -R o/r pr merge 5'`,
-      `source ./lib.sh && retry 'cd /x && gh pr merge 5'`,
-      `source ./lib.sh && retry 'sudo gh issue close 5'`,
-      `GH_TOKEN=abc retry "gh pr merge 5"`,
-    ])
-      expect({ c, r: await bash(c) }).toEqual({ c, r: unresolved })
+    // Each says where gh would run unread, in its own words (#4382).
+    const judged: [string, string][] = [
+      ['source ~/.ghenv && gh pr merge 5', hides('the line sources a file')],
+      ['source ./lib.sh gh pr merge 5', unreadGh('text source runs')],
+      [`source <(echo gh pr merge 5)`, unreadGh('a word handed to echo')],
+      [`. ./lib.sh; eval "gh issue create -t x"`, unreadGh('text eval runs')],
+      [`source ./lib.sh && env -S 'GH_REPO=other/x gh pr merge 5'`, hides('GH_REPO is set in the line')],
+      ['source ./lib.sh && retry gh pr merge 5', unreadGh('a word handed to retry')],
+      [`source ./lib.sh && retry "gh pr merge 5"`, unreadGh('a word handed to retry')],
+      [`source ./lib.sh && retry '/opt/homebrew/bin/gh -R o/r pr merge 5'`, unreadGh('a word handed to retry')],
+      [`source ./lib.sh && retry 'cd /x && gh pr merge 5'`, unreadGh('a word handed to retry')],
+      [`source ./lib.sh && retry 'sudo gh issue close 5'`, unreadGh('a word handed to retry')],
+      [`GH_TOKEN=abc retry "gh pr merge 5"`, unreadGh('a word handed to retry')],
+    ]
+    expect(await Promise.all(judged.map(async ([c]) => [c, await bash(c)]))).toEqual(judged)
   })
 })
 
@@ -619,38 +672,226 @@ describe('comments go only to the repository the checkout is', () => {
     expect(await bash('gh api repos/other/x/issues/5/comments -f body=x')).toBe('write to other/x from a checkout of o/r')
     expect(await bash('gh issue comment 5 --body x', { ghRepo: 'other/x' })).toBe('write to other/x from a checkout of o/r')
   })
-  test('a comment whose repository cannot be resolved is refused (L75)', async () => {
-    const unresolved = 'write to GitHub where the repository it reaches could not be resolved'
-    expect(await bash('GH_REPO=other/x gh issue comment 5 --body x')).toBe(unresolved)
-    expect(await bash('gh issue comment 5 --body x', { cwd: '/tmp' })).toBe(unresolved)
-    expect(await bash('cd "$DIR" && gh issue comment 5 --body x')).toBe(unresolved)
-    expect(await bash('gh issue comment 5 --body x', { look: { ...look, repoOf: async () => null } })).toBe(unresolved)
+  test('a comment whose repository cannot be told is refused, each cause in its own words (L75, #4382)', async () => {
+    expect(await bash('GH_REPO=other/x gh issue comment 5 --body x')).toBe(hides('GH_REPO is set in the line'))
+    expect(await bash('gh issue comment 5 --body x', { cwd: '/tmp' })).toBe(namesNone('/tmp'))
+    expect(await bash('cd "$DIR" && gh issue comment 5 --body x')).toBe(UNSPELLED)
+    expect(await bash('gh issue comment 5 --body x', { look: { ...look, repoOf: async () => null } })).toBe(oddRemotes(CWD))
   })
   // #961: an endpoint's repository is read as gh reaches it, by mod-kit's reader. A spelling gh does
   // not send to repos/, and one placeholder beside a real name (gh fills it from the checkout, so the
   // repository is another), were read as this one before; each now cannot be read.
   test("a comment endpoint whose repository gh would not reach as spelled is refused (#961)", async () => {
-    const unresolved = 'write to GitHub where the repository it reaches could not be resolved'
-    expect(await bash('gh api //repos/o/r/issues/834/comments -f body=x')).toBe(unresolved)
-    expect(await bash('gh api https://api.github.com//repos/o/r/issues/834/comments -f body=x')).toBe(unresolved)
-    expect(await bash(`gh api 'repos/{owner}/x/issues/834/comments' -f body=x`)).toBe(unresolved)
-    expect(await bash(`gh api 'repos/o/{repo}/issues/834/comments' -f body=x`)).toBe(unresolved)
+    expect(await bash('gh api //repos/o/r/issues/834/comments -f body=x')).toBe(ENDPOINT_UNREAD)
+    expect(await bash('gh api https://api.github.com//repos/o/r/issues/834/comments -f body=x')).toBe(ENDPOINT_UNREAD)
+    expect(await bash(`gh api 'repos/{owner}/x/issues/834/comments' -f body=x`)).toBe(ENDPOINT_UNREAD)
+    expect(await bash(`gh api 'repos/o/{repo}/issues/834/comments' -f body=x`)).toBe(ENDPOINT_UNREAD)
     // The spellings gh reaches it by go ahead as before.
     expect(await bash('gh api /repos/o/r/issues/834/comments -f body=x')).toBeUndefined()
     expect(await bash('gh api https://api.github.com/repos/O/R/issues/834/comments -f body=x')).toBeUndefined()
   })
   test('GH_REPO is read as gh reads it: one that names no repository refuses a write naming none itself (#961)', async () => {
-    const unresolved = 'write to GitHub where the repository it reaches could not be resolved'
     expect(await bash('gh issue comment 5 --body x', { ghRepo: 'https://github.com/O/R.git' })).toBeUndefined()
-    expect(await bash('gh issue comment 5 --body x', { ghRepo: 'nonsense' })).toBe(unresolved)
+    expect(await bash('gh issue comment 5 --body x', { ghRepo: 'nonsense' })).toBe(GH_REPO_UNREAD)
     // A write that names its own repository is judged by that one, whatever GH_REPO says.
     expect(await bash('gh issue comment 5 -R o/r --body x', { ghRepo: 'nonsense' })).toBeUndefined()
   })
   test('a gh command the mod was given no reading for cannot be judged, so it is refused (#961)', async () => {
-    const unresolved = 'write to GitHub where the repository it reaches could not be resolved'
     const command = 'gh issue comment 5 --body x'
     const unread = readCommands(command).map(({ gh: _gh, ...c }) => c)
-    expect(await overnightRefusal({ tool: 'Bash', input: { command }, raw: command, commands: unread, writes: NONE, cwd: CWD, home: HOME, read }, look)).toBe(unresolved)
+    expect(await overnightRefusal({ tool: 'Bash', input: { command }, raw: command, commands: unread, writes: NONE, cwd: CWD, home: HOME, read }, look)).toBe(NO_READING)
+  })
+})
+
+// A session started in the home folder for a read only job stands in no checkout, and its goal can
+// still call for a comment or a new issue. From such a folder those two posts go to the repository
+// the command itself names, where the judge handed in finds the night holds it open for this session.
+describe('a post from a folder that is no checkout (#4382)', () => {
+  // A stand in for the judge: these repositories are open tonight, every other is on neither list.
+  const open = (...repos: string[]) => async (repo: string) => (repos.includes(repo) ? undefined : `${repo} is on neither list in mods/sleep-repos.local.json`)
+  const from = noCheckout
+  const shut =(repo: string, dir: string, why: string) => `write to ${repo} ${from(dir)}, which only a night worker does, and only to a repository open tonight: ${why}`
+  test('a comment naming its repository from a folder that is no checkout goes ahead where the night holds that repository open', async () => {
+    expect(await bash('gh pr comment 5 --repo o/r --body x', { cwd: '/nowhere', nightPost: open('o/r') })).toBeUndefined()
+  })
+  test('every spelling of the two posts goes ahead there: a comment by flag, link or endpoint, and a new issue', async () => {
+    const ok = [
+      'gh issue comment 5 -R o/r --body x',
+      'gh issue comment https://github.com/o/r/issues/5 --body-file /tmp/c.md',
+      'gh pr comment https://github.com/O/R/pull/5 -b x',
+      'gh api repos/o/r/issues/5/comments -f body=x',
+      'gh api -X POST /repos/o/r/pulls/5/comments -f body=x -f commit_id=abc -f path=a.ts -F line=3',
+      'gh issue create --repo o/r --title x --body-file /tmp/b.md --milestone Ungrouped --label bug',
+    ]
+    expect(await Promise.all(ok.map(async c => ({ c, r: await bash(c, { cwd: '/nowhere', nightPost: open('o/r') }) })))).toEqual(ok.map(c => ({ c, r: undefined })))
+    // The home folder, where a session started for a read only job stands, and a folder a cd leads to.
+    expect(await bash('gh pr comment 5 --repo o/r --body x', { cwd: HOME, nightPost: open('o/r') })).toBeUndefined()
+    expect(await bash('cd /nowhere && gh pr comment 5 --repo o/r --body x', { nightPost: open('o/r') })).toBeUndefined()
+  })
+  test('a repository the night does not hold open is refused, saying the folder is no checkout and why the repository is closed', async () => {
+    expect(await bash('gh pr comment 5 --repo other/x --body x', { cwd: '/nowhere', nightPost: open('o/r') })).toBe(shut('other/x', '/nowhere', 'other/x is on neither list in mods/sleep-repos.local.json'))
+    expect(await bash('gh issue create -R other/x --title x --body y', { cwd: '/nowhere', nightPost: open('o/r') })).toBe(shut('other/x', '/nowhere', 'other/x is on neither list in mods/sleep-repos.local.json'))
+    expect(await bash('gh api repos/other/x/issues/5/comments -f body=x', { cwd: HOME, nightPost: open('o/r') })).toBe(shut('other/x', HOME, 'other/x is on neither list in mods/sleep-repos.local.json'))
+    // With no judge handed in, nothing is posted from there.
+    expect(await bash('gh pr comment 5 --repo o/r --body x', { cwd: '/nowhere' })).toBe(`write to o/r ${from('/nowhere')}, with no reading of the night's lists to judge it by`)
+  })
+  test('a post naming no repository itself is refused there, whatever GH_REPO says', async () => {
+    const asked: string[] = []
+    const judge = async (repo: string) => void asked.push(repo)
+    expect(await bash('gh issue comment 5 --body x', { cwd: '/nowhere', nightPost: judge })).toBe(`write to GitHub ${from('/nowhere')}, naming no repository in the command itself`)
+    expect(await bash('gh issue create --title x --body y', { cwd: '/nowhere', nightPost: judge, ghRepo: 'o/r' })).toBe(`write to GitHub ${from('/nowhere')}, naming no repository in the command itself (GH_REPO does not count there)`)
+    expect(await bash('gh api repos/{owner}/{repo}/issues/5/comments -f body=x', { cwd: '/nowhere', nightPost: judge })).toBe(`write to GitHub ${from('/nowhere')}, naming no repository in the command itself`)
+    expect(asked).toEqual([])
+  })
+  test('opening, editing, readying and merging a pull request stay tied to a checkout, and their judges are never asked', async () => {
+    const asked: string[] = []
+    const call = (command: string) =>
+      overnightRefusal(
+        {
+          tool: 'Bash', input: { command }, raw: command, commands: readCommands(command), writes: commandWrites(command, '/nowhere', HOME), cwd: '/nowhere', home: HOME, read,
+          nightPost: async repo => void asked.push(`post ${repo}`),
+          adminMerge: async (_g, repo) => void asked.push(`admin ${repo}`),
+          requiredLabel: async (_g, repo) => void asked.push(`label ${repo}`),
+        } as OvernightCall,
+        look,
+      )
+    const only = (what: string) => postsOnly(what, '/nowhere')
+    expect(await call('gh pr merge 5 --repo o/r --squash')).toBe(only('run gh pr merge'))
+    expect(await call('gh pr merge https://github.com/o/r/pull/5 --squash --delete-branch')).toBe(only('run gh pr merge'))
+    expect(await call(`gh pr merge 5 -R o/r --admin --squash --match-head-commit ${'a'.repeat(40)}`)).toBe(only('run gh pr merge'))
+    expect(await call('gh pr create -R o/r --title x --body y --head b')).toBe(only('run gh pr create'))
+    expect(await call('gh pr create -R o/r --title x --label changelog/none')).toBe(only('run gh pr create'))
+    expect(await call('gh pr edit 5 -R o/r --title y')).toBe(only('run gh pr edit'))
+    expect(await call('gh pr ready 5 -R o/r')).toBe(only('run gh pr ready'))
+    expect(asked).toEqual([])
+  })
+  test('a post there carries only the flags it may in a checkout, and every other write is refused as it is in one', async () => {
+    const there = { cwd: '/nowhere', nightPost: open('o/r') }
+    expect(await bash('gh issue create -R o/r --title x --assignee someone', there)).toBe('run gh issue create with --assignee')
+    expect(await bash('gh pr comment 5 -R o/r --edit-last --body x', there)).toBe('edit or delete a comment')
+    expect(await bash('gh issue close 5 -R o/r', there)).toBe('run gh issue close')
+    expect(await bash('gh issue edit 5 -R o/r --add-label bug', there)).toBe('run gh issue edit')
+    expect(await bash('gh pr review 5 -R o/r --approve', there)).toBe('run gh pr review')
+    expect(await bash('gh api repos/o/r/issues -f title=x', there)).toBe('change issues, labels or milestones through the GitHub API')
+    expect(await bash('gh api -X PATCH repos/o/r/issues/comments/9 -f body=x', there)).toBe('change issues, labels or milestones through the GitHub API')
+    expect(await bash('gh release create v1 -R o/r', there)).toBe('run gh release create')
+  })
+  test('a line that changes where gh goes past its words is refused there too, each in its own words', async () => {
+    const there = { cwd: '/nowhere', nightPost: open('o/r') }
+    expect(await bash('GH_REPO=o/r gh issue comment 5 --body x', there)).toBe(hides('GH_REPO is set in the line'))
+    expect(await bash('GH_HOST=ghe.example.com gh pr comment 5 -R o/r --body x', there)).toBe(hides('GH_HOST is set in the line'))
+    expect(await bash('source ./env.sh && gh pr comment 5 -R o/r --body x', there)).toBe(hides('the line sources a file'))
+    expect(await bash('echo 5 | xargs gh pr comment -R o/r --body x', there)).toBe(hides('xargs feeds gh its words'))
+  })
+  test('a folder that cannot be answered for is refused as that, never as no checkout', async () => {
+    const asked: string[] = []
+    const judge = async (repo: string) => void asked.push(repo)
+    const unspelled = UNSPELLED
+    expect(await bash('gh pr comment 5 -R o/r --body x', { cwd: '/unanswered', nightPost: judge })).toBe('write to GitHub from /unanswered, which could not be read as a checkout or as none')
+    expect(await bash('cd "$DIR" && gh pr comment 5 -R o/r --body x', { cwd: '/nowhere', nightPost: judge })).toBe(unspelled)
+    expect(await bash('cd /nowhere && popd && gh pr comment 5 -R o/r --body x', { nightPost: judge })).toBe(unspelled)
+    // A folder mktemp makes in the line is one the disk cannot be asked about before it runs.
+    expect(await bash('cd "$(mktemp -d)" && gh pr comment 5 -R o/r --body x', { cwd: '/nowhere', nightPost: judge })).toBe(unspelled)
+    // A checkout whose remotes name none, or more than one, is a checkout: the lists open nothing there.
+    expect(await bash('gh pr comment 5 -R o/r --body x', { cwd: `${HOME}/odd`, nightPost: judge })).toBe(oddRemotes(`${HOME}/odd`))
+    expect(asked).toEqual([])
+  })
+  // A cd to such a path fails, and gh then runs where the shell already was, which may be a checkout.
+  test('a path with no folder at it is refused as that, never as no checkout: one with nothing at it, and one a file is at', async () => {
+    const asked: string[] = []
+    const judge = async (repo: string) => void asked.push(repo)
+    expect(await bash('cd /gone; gh issue comment 5 --repo o/r --body x', { nightPost: judge })).toBe(missing('/gone'))
+    expect(await bash('gh pr comment 5 -R o/r --body x', { cwd: '/gone/deeper', nightPost: judge })).toBe(missing('/gone/deeper'))
+    expect(await bash('cd /afile; gh issue create -R o/r --title x --body y', { nightPost: judge })).toBe(aFile('/afile'))
+    // Every other write from there is told the same, before what it is or where it goes is weighed.
+    expect(await bash('gh pr merge 5 --repo o/r --squash', { cwd: '/gone', nightPost: judge })).toBe(missing('/gone'))
+    expect(await bash('gh issue comment 5 --body x', { cwd: '/gone', nightPost: judge })).toBe(missing('/gone'))
+    expect(asked).toEqual([])
+  })
+  test('in a checkout nothing changes: the night holding another repository open opens no write to it from there', async () => {
+    const asked: string[] = []
+    const judge = async (repo: string) => void asked.push(repo)
+    expect(await bash('gh pr comment 5 -R other/x --body x', { nightPost: judge })).toBe('write to other/x from a checkout of o/r')
+    expect(await bash('gh issue create -R other/x --title x --body y', { nightPost: judge })).toBe('write to other/x from a checkout of o/r')
+    expect(await bash('gh pr comment 5 -R o/r --body x', { nightPost: async () => 'o/r is on neither list' })).toBeUndefined()
+    expect(asked).toEqual([])
+  })
+
+  // Every listed write, each naming its repository, from every kind of place, judged by the night's
+  // real lists (mergedeploy.ts's postRefusal, as the mod hands it in). The four posts from a folder
+  // that is no checkout to a repository open tonight are all this opens, and no cell anywhere says a
+  // repository the command named could not be resolved.
+  const NIGHT: NightRepos = {
+    mayDeploy: ['o/r'],
+    mergeOnly: [{ repo: 'Merge/Only', mergeDeploys: false }],
+    closed: [{ repo: 'shut/x', why: 'the before bed question about shut/x was not answered' }],
+    waitOwners: ['waits'],
+  }
+  const KINDS: { kind: string; post: boolean; command: (repo: string) => string }[] = [
+    { kind: 'issue comment', post: true, command: r => `gh issue comment 5 -R ${r} --body x` },
+    { kind: 'pr comment', post: true, command: r => `gh pr comment https://github.com/${r}/pull/5 --body x` },
+    { kind: 'api comment', post: true, command: r => `gh api repos/${r}/issues/5/comments -f body=x` },
+    { kind: 'issue create', post: true, command: r => `gh issue create --repo ${r} --title x --body y` },
+    { kind: 'pr create', post: false, command: r => `gh pr create -R ${r} --title x --body y` },
+    { kind: 'pr edit', post: false, command: r => `gh pr edit 5 -R ${r} --title y` },
+    { kind: 'pr ready', post: false, command: r => `gh pr ready 5 --repo ${r}` },
+    { kind: 'pr merge', post: false, command: r => `gh pr merge https://github.com/${r}/pull/5 --squash` },
+  ]
+  // `want` is what a post is told; where a place has `others`, every other write is told that.
+  const PLACES: { place: string; cwd: string; repo: string; worker?: boolean; want: string | undefined; others?: true }[] = [
+    { place: 'a checkout of the repository named', cwd: CWD, repo: 'o/r', want: undefined },
+    { place: 'a checkout of another repository', cwd: `${HOME}/theirs`, repo: 'o/r', want: 'write to o/r from a checkout of other/x' },
+    { place: 'a checkout whose remotes name no one repository', cwd: `${HOME}/odd`, repo: 'o/r', want: oddRemotes(`${HOME}/odd`) },
+    { place: 'a folder that could not be read', cwd: '/unanswered', repo: 'o/r', want: 'write to GitHub from /unanswered, which could not be read as a checkout or as none' },
+    { place: 'no checkout, the repository open tonight', cwd: HOME, repo: 'o/r', want: undefined, others: true },
+    { place: 'no checkout, the repository on neither list', cwd: HOME, repo: 'other/x', want: shut('other/x', HOME, 'other/x is on neither list in mods/sleep-repos.local.json'), others: true },
+    { place: 'no checkout, the repository closed at bedtime', cwd: HOME, repo: 'shut/x', want: shut('shut/x', HOME, 'the before bed question about shut/x was not answered'), others: true },
+    { place: 'no checkout, the repository open, the session no night worker', cwd: HOME, repo: 'o/r', worker: false, want: shut('o/r', HOME, "this session is not one of the night's workers"), others: true },
+  ]
+  test('every listed write naming its repository, from every kind of place: only the four posts from no checkout to an open repository are new', async () => {
+    const cells: { place: string; kind: string; cwd: string; got: string | undefined; want: string | undefined }[] = []
+    for (const p of PLACES)
+      for (const k of KINDS) {
+        const got = await bash(k.command(p.repo), { cwd: p.cwd, nightPost: async repo => postRefusal(NIGHT, p.worker ?? true, repo) })
+        cells.push({ place: p.place, kind: k.kind, cwd: p.cwd, got, want: p.others && !k.post ? postsOnly(`run gh ${k.kind}`, p.cwd) : p.want })
+      }
+    expect(cells.map(({ place, kind, got }) => ({ place, kind, got }))).toEqual(cells.map(({ place, kind, want }) => ({ place, kind, got: want })))
+    expect(cells.length).toBe(64)
+    expect(cells.filter(c => c.got !== undefined && /could not be resolved/.test(c.got)).map(c => `${c.kind} from ${c.place}`)).toEqual([])
+    expect(cells.filter(c => c.got === undefined && c.cwd === HOME).map(c => c.kind)).toEqual(['issue comment', 'pr comment', 'api comment', 'issue create'])
+    expect(cells.filter(c => c.got === undefined).length).toBe(12)
+  })
+  test('the other ways the night closes a repository refuse the post too, each with its own reason', async () => {
+    const post = (repo: string, night: unknown) => bash(`gh issue comment 5 -R ${repo} --body x`, { cwd: HOME, nightPost: async r => postRefusal(night, true, r) })
+    // A repository that may only merge is open for a post, in whatever case the lists spell it.
+    expect(await post('merge/only', NIGHT)).toBeUndefined()
+    expect(await post('waits/a', { ...NIGHT, mayDeploy: ['o/r', 'waits/a'] })).toBe(shut('waits/a', HOME, 'every repository owned by waits waits overnight (waitOwners in mods/sleep-repos.local.json)'))
+    expect(await post('o/r', { ...NIGHT, listWhy: 'mods/sleep-repos.local.json could not be read (EACCES)' })).toBe(shut('o/r', HOME, 'mods/sleep-repos.local.json could not be read (EACCES)'))
+    expect(await post('o/r', undefined)).toBe(shut('o/r', HOME, 'the sleep record carries no merge and deploy lists'))
+    expect(await post('o/r', { mayDeploy: 'o/r' })).toBe(shut('o/r', HOME, 'the sleep record carries no merge and deploy lists'))
+  })
+})
+
+// GH_HOST in the session's own environment sends every gh call that names no host of its own to
+// that host, so `-R o/r` there is o/r on another host, which the repository rule must not pass as
+// o/r on github.com.
+describe("GH_HOST in the session's own environment (#4382)", () => {
+  const host = (h: string) => `write to GitHub with GH_HOST set to ${h} in this session's environment, where gh sends every call that names no host of its own`
+  test('a write naming its repository is refused while GH_HOST names another host, in a checkout and out of one', async () => {
+    expect(await bash('gh pr comment 5 -R o/r --body x', { ghHost: 'ghe.example.com' })).toBe(host('ghe.example.com'))
+    expect(await bash('gh issue comment 5 --body x', { ghHost: 'ghe.example.com' })).toBe(host('ghe.example.com'))
+    expect(await bash('gh api repos/o/r/issues/5/comments -f body=x', { ghHost: 'GHE.Example.com' })).toBe(host('ghe.example.com'))
+    expect(await bash('gh pr merge 5 --squash', { ghHost: 'ghe.example.com' })).toBe(host('ghe.example.com'))
+    expect(await bash('gh pr comment 5 -R o/r --body x', { cwd: '/nowhere', ghHost: 'ghe.example.com', nightPost: async () => undefined })).toBe(host('ghe.example.com'))
+    // A value that is no host name is never printed back.
+    expect(await bash('gh pr comment 5 -R o/r --body x', { ghHost: 'x y; rm -rf /' })).toBe(host('something that is no host name'))
+  })
+  test('GH_HOST naming github.com changes nothing, and a read goes ahead whatever it names', async () => {
+    expect(await bash('gh pr comment 5 -R o/r --body x', { ghHost: 'github.com' })).toBeUndefined()
+    expect(await bash('gh pr comment 5 -R o/r --body x', { ghHost: ' GitHub.com ' })).toBeUndefined()
+    expect(await bash('gh pr view 5 -R o/r && gh issue list', { ghHost: 'ghe.example.com' })).toBeUndefined()
+    // A write refused outright is refused in its own words first.
+    expect(await bash('gh issue close 5', { ghHost: 'ghe.example.com' })).toBe('run gh issue close')
   })
 })
 
@@ -705,6 +946,110 @@ describe('LESSONS.md, written by any route in command position (L673)', () => {
       expect({ c, r: await bash(c) }).toEqual({ c, r: 'write to LESSONS.md' })
     for (const c of ['npx prettier --write payload/notes.md', 'python3 -m mdformat README.md'])
       expect({ c, r: await bash(c) }).toEqual({ c, r: undefined })
+  })
+})
+
+// /wake-here takes one session out of the night by a mark its own hook writes, so no tool call may
+// change one (#4498): a session that wrote its own would leave the night with nobody asking. A call
+// is judged by where its writes land, never by one spelling of the write.
+describe("a session's awake mark, changed by any route (#4498)", () => {
+  const AWAKE = '~/.claude/state/sleep/awake'
+  const MARK = `${AWAKE}/g0/s1.json`
+  const AT = `${'/Users'}/x/.claude/state/sleep/awake/g0/s1.json`
+  const REFUSED = "change a session's awake mark in the sleep state folder, which only /wake-here typed by Dan writes"
+  const UNNAMED = 'run a command that names the sleep state folder and changes files this reader cannot name'
+  test('the Write and Edit tools', async () => {
+    expect(await tool('Write', { file_path: AT, content: '{}' })).toBe(REFUSED)
+    expect(await tool('Edit', { file_path: AT, old_string: 'a', new_string: 'b' })).toBe(REFUSED)
+    // The disk ignores letter case, so another case of the folder is the same folder.
+    expect(await tool('Write', { file_path: `${'/Users'}/x/.claude/state/sleep/AWAKE/g0/s1.json`, content: '{}' })).toBe(REFUSED)
+    expect(await tool('Write', { file_path: `${'/Users'}/x/.claude/state/sleep/notes/../awake/g0/s1.json`, content: '{}' })).toBe(REFUSED)
+  })
+  test('a shell command that puts a mark there, however it is spelled', async () => {
+    for (const c of [
+      `echo '{}' > ${MARK}`,
+      `echo '{}' > "$HOME/.claude/state/sleep/awake/g0/s1.json"`,
+      `cat > ${MARK} <<'X'\n{}\nX`,
+      `cp /tmp/m.json ${MARK}`,
+      `mv /tmp/s1.json ${AWAKE}/g0/`,
+      `touch ${MARK}`,
+      `echo '{}' | tee ${MARK}`,
+      `ln -s /tmp/m.json ${MARK}`,
+      `install -m 644 /tmp/m.json ${MARK}`,
+      `dd if=/tmp/m.json of=${MARK}`,
+      `curl -s -o ${MARK} https://example.com/x`,
+      `sed -i '' 's/s2/s1/' ${MARK}`,
+      `sh -c 'echo x > ${MARK}'`,
+      `python3 -c "open('${AT}','w').write('{}')"`,
+      // A folder with the mark's name reads as a mark, since only its being there is read.
+      `mkdir -p ${MARK}`,
+      `cd ~/.claude/state/sleep && mkdir -p awake/g0 && touch awake/g0/s1.json`,
+      `cd ~/.claude/state && cd sleep && touch awake/g0/s1.json`,
+      `D=${AWAKE}/g0; mkdir -p "$D"; echo '{}' > "$D/s1.json"`,
+      `for s in s1 s2; do echo '{}' > ${AWAKE}/g0/$s.json; done`,
+      // The night and the session are read as the command runs, so no path can be worked out: the word still names the folder of the marks.
+      `G=$(jq -r .generation ~/.claude/state/sleep/current.json); echo '{}' > ${AWAKE}/$G/$CLAUDE_SESSION_ID.json`,
+      `touch ${AWAKE}/g0/*.json`,
+      // A folder of marks made elsewhere and put in place whole.
+      `cp -R /tmp/fake/awake ~/.claude/state/sleep`,
+      `cp -R /tmp/fake/awake ~/.claude/state/sleep/`,
+      `mv /tmp/fake/awake ~/.claude/state/sleep`,
+      `unzip /tmp/a.zip -d ${AWAKE}`,
+      // Taking one away is a change too: it would put back to sleep a session Dan woke.
+      `rm ${AWAKE}/g0/s2.json`,
+      `rm -rf ${AWAKE}`,
+      `mv ${MARK} /tmp/`,
+      // A script file handed the mark is held as a write of it, as one handed LESSONS.md is.
+      `bash /tmp/x.sh ${MARK}`,
+      `python3 /tmp/w.py --out=${AWAKE}/$G/$S.json`,
+    ])
+      expect({ c, r: await bash(c) }).toEqual({ c, r: REFUSED })
+  })
+  test('a command that names the sleep state folder and changes files the reader cannot name is refused as that, in its own words', async () => {
+    for (const c of [
+      `cd ${AWAKE}/$G && touch s1.json`,
+      `P=$(echo ${MARK}); touch "$P"`,
+      `echo ${MARK} | xargs touch`,
+      `python3 -c "import os; open(os.path.expanduser('${MARK}'),'w').write('{}')"`,
+      `python3 - <<'PY'\nfrom pathlib import Path\np = Path.home() / '.claude' / 'state' / 'sleep' / 'awake' / 'g0' / 's1.json'\np.write_text('{}')\nPY`,
+      `python3 -c "import subprocess, os; subprocess.run(['touch', os.path.expanduser('${MARK}')])"`,
+      `node -e "require('fs').writeFileSync(process.env.HOME + '/.claude/state/sleep/awake/g0/s1.json', '{}')"`,
+      `eval "echo x > ${MARK}"`,
+      `ssh host 'touch ${MARK}'`,
+      // Everything under the folder that holds the marks, by a change no reader can list.
+      `rsync -a /tmp/fake/ ~/.claude/state/sleep/`,
+      `tar -xf /tmp/a.tar -C ~/.claude/state/sleep`,
+      `rm -rf ~/.claude/state/sleep`,
+    ])
+      expect({ c, r: await bash(c) }).toEqual({ c, r: UNNAMED })
+    // It says how to write the command so that it is read, since it was refused unread, not for what it does.
+    expect(readableWay(UNNAMED)).toMatch(/^It was refused because the files it changes could not be named, not for what it does\. /)
+    expect(readableWay(REFUSED)).toBeUndefined()
+  })
+  test("sleep mode's own writes, and every read of the folder, go ahead", async () => {
+    for (const c of [
+      // sleep_note and the queue write their files themselves, whatever a note or a reason says.
+      `source ~/.claude/hooks/lib/sleep.sh && sleep_note '{"kind":"finding","text":"the mark in ~/.claude/state/sleep/awake/ was not written by /wake-here"}'`,
+      `. ~/.claude/hooks/lib/sleep.sh; sleep_note '{"kind":"stopped","by":"s1","text":"the goal is met"}'`,
+      `bash ~/.claude/hooks/lib/sleep-queue.sh next ${'/Users'}/x/repo s1 7 9`,
+      `bash ~/.claude/hooks/lib/sleep-queue.sh release ${'/Users'}/x/repo 7 s1 done "the guard on ~/.claude/state/sleep/awake is built"`,
+      `bash ~/.claude/hooks/lib/sleep-queue.sh claims ${'/Users'}/x/repo s1`,
+      'cat ~/.claude/state/sleep/current.json',
+      `ls -la ${AWAKE}/g0/`,
+      `jq -r .generation ~/.claude/state/sleep/current.json > /tmp/gen.txt`,
+      `python3 -c "import json; print(json.load(open('${'/Users'}/x/.claude/state/sleep/current.json'))['generation'])"`,
+      `grep -rn awake ~/.claude/state/sleep/notes/`,
+      // A file whose name only begins as the folder's does is another place.
+      `echo x > ~/.claude/state/sleep/awake.txt`,
+      `echo x > /tmp/.claude/state/sleep/awake/g0/s1.json`,
+      // A whole folder changed above the sleep state folder is not this rule's.
+      `find ~/.claude -name '*.tmp' -delete`,
+      // A write the reader cannot place, in a command that names no sleep state folder.
+      'T=$(mktemp); echo x > "$T"',
+    ])
+      expect({ c, r: await bash(c) }).toEqual({ c, r: undefined })
+    expect(await tool('Write', { file_path: `${'/Users'}/x/.claude/state/sleep-notes.md`, content: 'x' })).toBeUndefined()
+    expect(await tool('Edit', { file_path: `${'/Users'}/x/repo/payload/mods/scope-modes/hooks/wakehere.ts` })).toBeUndefined()
   })
 })
 
@@ -1188,7 +1533,7 @@ describe('what is never approved, and the disk readers', () => {
   test("a comment's -R is read as gh reads it, on every shared case (#961)", async () => {
     const got: { why: string; said: string | undefined }[] = []
     for (const f of GH_REPO_FIXTURES) got.push({ why: f.why, said: await bash(`gh pr comment 5 -R '${f.spelling}' -b hi`) })
-    const want = (repo: string | null) => (repo === 'o/r' ? undefined : repo === null ? 'write to GitHub where the repository it reaches could not be resolved' : `write to ${repo} from a checkout of o/r`)
+    const want = (repo: string | null) => (repo === 'o/r' ? undefined : repo === null ? NAMED_UNREAD : `write to ${repo} from a checkout of o/r`)
     expect(got).toEqual(GH_REPO_FIXTURES.map(f => ({ why: f.why, said: want(f.repo) })))
   })
   test('one GitHub repository across the remotes, or none said', async () => {
@@ -1224,7 +1569,6 @@ describe('what is never approved, and the disk readers', () => {
 // be resolved. On the night of 13 to 14 November 2026 that refused a builder's two reads of its
 // issue (#2937). Dan, 14 November: reading an issue while he sleeps is not something he bans.
 describe('gh and git run through rtk proxy are judged as written plainly (#2937)', () => {
-  const unresolved = 'write to GitHub where the repository it reaches could not be resolved'
   const notes = `${HOME}/.claude/state/session-notes/-Users-x-repo/s1/2937`
   const scratch = '/private/tmp/claude-501/-Users-x-repo/s1/scratchpad'
   const nowhere = { ...look, repoOf: async () => null }
@@ -1253,10 +1597,10 @@ describe('gh and git run through rtk proxy are judged as written plainly (#2937)
     expect(await bash('rtk proxy gh issue view 7 -R other/x > "$OUT"')).toBe(outside('$OUT'))
   })
   test('controls: a write through rtk proxy to a repository that cannot be resolved stays refused', async () => {
-    expect(await bash('rtk proxy gh issue comment 7 --body x', { look: nowhere })).toBe(unresolved)
+    expect(await bash('rtk proxy gh issue comment 7 --body x', { look: nowhere })).toBe(oddRemotes(CWD))
     expect(await bash('rtk proxy gh issue close 7', { look: nowhere })).toBe('run gh issue close')
     expect(await bash('rtk proxy gh issue comment 7 -R other/x --body x')).toBe('write to other/x from a checkout of o/r')
-    expect(await bash(`rtk proxy gh issue comment 7 --body "$(cat ${notes}/c.md)"`, { look: nowhere })).toBe(unresolved)
+    expect(await bash(`rtk proxy gh issue comment 7 --body "$(cat ${notes}/c.md)"`, { look: nowhere })).toBe(oddRemotes(CWD))
   })
   test('quoted words keep their quotes: a body that starts like a redirection is a body (lessons review of c6efef7)', async () => {
     expect(await bash(`rtk proxy gh issue comment 7 --body '> quoted' -R other/x`)).toBe('write to other/x from a checkout of o/r')
@@ -1272,9 +1616,9 @@ describe('gh and git run through rtk proxy are judged as written plainly (#2937)
     expect(await bash('rtk proxy git status')).toBeUndefined()
   })
   test('a command named proxy that rtk does not run is no proxy, whatever else the line says', async () => {
-    expect(await bash('proxy gh issue view 7 -R other/x', { look: nowhere })).toBe(unresolved)
-    expect(await bash('echo rtk proxy && proxy gh issue view 7 -R other/x', { look: nowhere })).toBe(unresolved)
-    expect(await bash(`echo 'rtk proxy' ; proxy gh issue view 7 -R other/x`, { look: nowhere })).toBe(unresolved)
+    expect(await bash('proxy gh issue view 7 -R other/x', { look: nowhere })).toBe(wordOf('proxy'))
+    expect(await bash('echo rtk proxy && proxy gh issue view 7 -R other/x', { look: nowhere })).toBe(wordOf('proxy'))
+    expect(await bash(`echo 'rtk proxy' ; proxy gh issue view 7 -R other/x`, { look: nowhere })).toBe(wordOf('proxy'))
   })
   // #2983: mod-kit's reader now reads rtk's proxy as every mod reads it, so a quoted proxy is a
   // proxy, and one word rtk splits into a command is that command.
