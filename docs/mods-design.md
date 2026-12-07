@@ -2470,7 +2470,8 @@ morning offers what the night proposed, filing nothing he has not picked.
   whether it also needs the work MacBook count. A 3.n row shows its two noted choices word for word:
   a tick records one and no tick the other, each recorded and posted as a single answer is
   (`questionAnswered`). A 3.n question with more or fewer than two choices, one noted with none included, is refused as
-  a row and is still its own picker,
+  a row and is still its own picker (on a night with no other row the tool builds no call and
+  answers with which to ask),
   as are the proposed issues and lessons (1.n, 2.n) and the paths taken when the notes or the needs
   file cannot be read. Rows past the four questions go on a page the tool writes at
   `~/.claude/state/sleep/morning/<id>.html`, opened in Chrome as the bigger is better explain page

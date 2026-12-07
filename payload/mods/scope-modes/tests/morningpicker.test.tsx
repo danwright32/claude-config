@@ -167,6 +167,29 @@ test("the guard's own question noted by a session that has closed is counted lik
   expect(m).not.toContain('build it as well?')
 })
 
+test('a night whose only rows are questions asked alone gets an answer from the tool, never a refusal: no one picker is built and each question is asked in its own picker (#4561)', withDeps, async ($, on) => {
+  const answers: Record<string, unknown> = {}
+  const notes = [noted4561({ cwd: '/repo', text: 'Which locale does the export use?', options: ['US English', 'UK English', 'Decide later'] }), noted4561({ cwd: '/repo', text: 'What should the archive be called?' })]
+  const { w, clock } = world(on, { pickerAnswers: answers, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${notes.join('\n')}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).toContain('3.1 /repo: Which locale does the export use? (choices: US English / UK English / Decide later)')
+  expect(m).toContain('3.2 /repo: What should the archive be called? (noted with no choices)')
+  // Named as rows they are still refused, each sent to its own picker.
+  expect((await tool4561($, { rows: [{ n: '3.1', kind: 'look', says: 'Which locale the export uses', recommend: false, yes: 'US English', no: 'UK English' }], alone: ['3.2'] }, 'm0')).deny).toContain('row 3.1 was noted with 3 choices')
+  const told = await tool4561($, { rows: [], alone: ['3.1', '3.2'] }, 'm1')
+  expect(told.deny).toBeUndefined()
+  expect(told.result).toBe('No row of this morning is one to tick, so there is no one picker to build and nothing was kept. Ask 3.1 and 3.2 now, each in its own AskUserQuestion picker, as the morning says.')
+  // A call that names no row at all is still refused: every row that needs Dan is asked.
+  expect((await tool4561($, { rows: [] }, 'm2')).deny).toContain('every row that needs Dan is asked: 3.1 and 3.2 are missing')
+  const own = { questions: [{ question: '3.1 Which locale does the export use?', header: 'Locale', multiSelect: false, options: ['US English', 'UK English', 'Decide later'].map(label => ({ label, description: 'As noted overnight.' })) }] }
+  answers[own.questions[0]?.question as string] = 'UK English'
+  expect((await askPicker($, own as never, 'q1')).deny).toBeUndefined()
+  expect(w.asked).toHaveLength(1)
+})
+
 test('a subagent, a picker of several questions this mod did not build, and a row with no plain words never reach Dan as the morning picker (#4561)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }) } })
   await start($ as never, clock)

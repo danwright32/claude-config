@@ -202,6 +202,12 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   if (morningRows === undefined) return { deny: 'There is no morning to ask about in this session: sleep mode handed it no rows.' }
   const read = rowsOf(input, morningRows)
   if ('problem' in read) return { deny: read.problem }
+  // A night whose every row is a question asked alone has no call to build, and the morning sent
+  // the session here all the same: it is answered with what to ask, never refused.
+  if (!read.rows.length && beside === undefined && read.alone.length) {
+    const several = read.alone.length > 1
+    return { result: `No row of this morning is one to tick, so there is no one picker to build and nothing was kept. Ask ${several ? `${read.alone.slice(0, -1).join(', ')} and ${read.alone.at(-1)}` : read.alone[0]} now, ${several ? 'each in its own AskUserQuestion picker' : 'in its own AskUserQuestion picker'}, as the morning says.` }
+  }
   const kept = morningCall(id, read.rows, beside)
   if (kept === undefined) return { deny: 'The morning picker was not built: there is no row to ask and no question beside it.' }
   const fault = unread(kept)
