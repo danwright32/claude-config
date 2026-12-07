@@ -27,7 +27,7 @@
 // and takeOffer storing an offer only over what it read under its id, so an answer of his that
 // landed there first is never written over and the offer is refused naming it.
 
-import type { EngineInterface, On } from 'claude-code'
+import type { EngineInterface, On, ToolCallResult } from 'claude-code'
 import { LEFT_OPEN, dialogClosed, dialogOpened, elsewhereSaid, type Dialog, type Process } from './asking.ts'
 import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { cutCall, cutOwn, cutRefusal, cutWhy, type Caught } from './mod-kit/hold.ts'
@@ -1024,7 +1024,7 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
 // What the picker's catch answers when the hook was cut before it passed the call on: the refusal
 // every cut call gets. No dialog of this call's is open, so this session's record of one is taken
 // off the offer first.
-const unopened = async ($: EngineInterface, e: unknown, cut: Caught): Promise<{ deny: string }> => {
+const unopened = async ($: EngineInterface, e: unknown, cut: Caught): Promise<ToolCallResult> => {
   const id = offerOf(e)
   if (id !== undefined && ID.test(id)) await closedOn($, id)
   return { deny: cutRefusal(GUARD, cut.error) }

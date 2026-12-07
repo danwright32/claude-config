@@ -36,7 +36,7 @@
 // has given its recommendation through the `recommend` tool, and after Dan typed at it only with a
 // reply to his words, which are kept with it.
 
-import type { EngineInterface, On } from 'claude-code'
+import type { EngineInterface, On, ToolCallResult } from 'claude-code'
 import type { BiggerIsBetterOwed } from '../types/index.d.ts'
 import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
@@ -2294,7 +2294,7 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
 // What the question's catch answers when the hook was cut before it passed the call on: the
 // refusal every cut call gets. No dialog of this call's is open, so this session's record of one
 // is taken off the question first.
-async function unopened($: EngineInterface, e: unknown, cut: Caught): Promise<{ deny: string }> {
+async function unopened($: EngineInterface, e: unknown, cut: Caught): Promise<ToolCallResult> {
   const id = owedOf(e)
   if (id !== undefined && OFFER_ID.test(id)) await closedOn($, id)
   return { deny: cutRefusal(GUARD, cut.error) }
