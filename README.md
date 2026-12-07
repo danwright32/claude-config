@@ -2996,11 +2996,14 @@ to, so none of those calls says merge. Three readings close that:
   (`/dev/stdin`, `/dev/fd/0`): it is a device or an open descriptor, and what the reader would find
   there is its own, never what gh reads. So is anything else that is not a regular file once its
   links are followed, such as a pipe, which is refused without being opened, and a file of more
-  than 1,048,576 bytes, which is never judged on the part that fits. A request body (`--input`)
-  is read as text before it is read as JSON, and again with JSON's escapes written out, so a
-  name spelled with one is found wherever it stands. A body whose JSON cannot be parsed (it is
-  not JSON, it is in another encoding, it is nested past what the parser follows) is refused as
-  unread. A file that only reads (`mergeable`, `mergeStateStatus`) passes. `-f` sends its text as
+  than 1,048,576 bytes, which is never judged on the part that fits. The three names are looked
+  for as plain text with no edge of a word asked for, so a file that holds one inside a longer
+  word is refused too: what stands beside a name is the writer's to choose, and that is the safe
+  side to be wrong on. A request body (`--input`) has its bytes searched first, and then every
+  key and every string a JSON parser reads from it, at any depth, both values of a key written
+  twice included. The parser reads the escapes, and nothing here reads one itself. A body whose
+  JSON cannot be parsed (it is not JSON, it is not UTF-8, it is nested past what the parser
+  follows) is refused as unread. A file that only reads (`mergeable`, `mergeStateStatus`) passes. `-f` sends its text as
   it is and reads no file, so it is not read as one. A relative name is read in the session's
   folder, or the one a `cd` in the command moved to. A command that names a merge anywhere and
   sends a document from a file is refused without the file being read, as it was before.

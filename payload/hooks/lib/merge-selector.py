@@ -392,15 +392,48 @@ def read_api(front, after):
 # cannot be told. -f sends the text after the equals sign as it is, so it names no file.
 READ_DOCS = os.environ.get("MT_DOC_FILES") == "1"
 DOC_DIR = os.environ.get("MT_DOC_DIR", "")
-# Matched as text anywhere in what the file holds, comments and strings included: a fragment a
-# mutation spreads is written in the same document, so a merge reached through one is found
-# without following it, and a read of mergeable or mergeStateStatus is not one of these names.
-NAMES_PR_MERGE = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b")
+# Looked for as plain text anywhere in what the file holds, comments and strings included: a
+# fragment a mutation spreads is written in the same document, so a merge reached through one is
+# found without following it, and a read of mergeable or mergeStateStatus is not one of these
+# names. No edge of a word is asked for on either side, because what stands beside a name is the
+# writer's to choose (the last letter of an escape, say). A document that holds a name inside a
+# longer word is refused with the rest, which is the safe side to be wrong on.
+MERGE_NAMES = ("mergePullRequest", "enablePullRequestAutoMerge", "enqueuePullRequest")
 # The most of a document that is read, 1 MiB. A GraphQL document or request body is far smaller,
 # and a file over this is refused as unread, since a part of one says nothing about the rest.
 DOC_MAX_BYTES = 1048576
-# How a JSON string spells a character by its number: a backslash, u and four hex digits.
-JSON_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+
+
+def merge_name_in(held):
+    """The first merge name `held` holds, text or bytes, or None."""
+    for name in MERGE_NAMES:
+        if (name if isinstance(held, str) else name.encode()) in held:
+            return name
+    return None
+
+
+class Pairs(list):
+    """A JSON object as the parser read it: its keys and values in the order written, so a key
+    written twice keeps both of its values."""
+
+
+def body_strings(text):
+    """Every key and every string a JSON text holds, at any depth, as the parser read them: the
+    parser reads the escapes, and no value is dropped for a later one of the same key. Raises
+    what the parser raises. It walks with a list of its own, so nesting the parser followed does
+    not stop it."""
+    out, todo = [], [json.loads(text, object_pairs_hook=Pairs)]
+    while todo:
+        value = todo.pop()
+        if isinstance(value, str):
+            out.append(value)
+        elif isinstance(value, Pairs):
+            for key, inner in value:
+                out.append(key)
+                todo.append(inner)
+        elif isinstance(value, list):
+            todo.extend(value)
+    return out
 
 
 def names_device(path):
@@ -420,8 +453,8 @@ def file_document(name, body):
     request, else an untold merge, `filedoc` for a document that merges one and `nofile` for a file
     that could not be read. Only a regular file of at most DOC_MAX_BYTES is read, links followed:
     a device, an open descriptor, a pipe, a folder and a larger file are each one that could not
-    be. `body` is true for --input, whose file is the whole request: JSON whose query is the
-    document, read as the file's own text first, then as JSON spells it. A body whose JSON
+    be. `body` is true for --input, whose file is the whole request, JSON: its bytes are
+    searched first, then every key and every string a parser reads from it. A body whose JSON
     cannot be parsed is one that could not be read."""
     path = name
     if body and name.startswith("~/"):
@@ -447,29 +480,24 @@ def file_document(name, body):
     if len(data) > DOC_MAX_BYTES:
         return {"route": "untold", "why": "nofile",
                 "detail": "%s: it holds more than %d bytes, and no more than that is read here" % (path, DOC_MAX_BYTES)}
-    text = data.decode("utf-8", "replace")
-    # The text is read before anything parses it, so a body no parser gets through is still read.
-    # A request body is read again with JSON's escapes written out, wherever they stand in it:
-    # which of two keys of one name a parser keeps is the parser's choice, and this reads both.
-    texts = [text]
-    if body:
-        texts.append(JSON_ESCAPE.sub(lambda e: chr(int(e.group(1), 16)), text))
-    for t in texts:
-        m = NAMES_PR_MERGE.search(t)
-        if m:
-            return {"route": "untold", "why": "filedoc", "detail": "%s: %s" % (path, m.group(1))}
-    if body:
-        # A body that is not JSON this reader can parse (another encoding, nested past what the
-        # parser follows) is one it did not read, whatever kind of error the parser stops with.
+    # The bytes are searched before anything parses them, so a body no parser gets through is
+    # still read.
+    found = merge_name_in(data)
+    if not found and body:
+        # A body that is not JSON this reader can parse (bytes that are not UTF-8, another
+        # encoding, nesting past what the parser follows) is one it did not read, whatever kind
+        # of error it stops with. Nothing here reads an escape itself: the parser does.
         try:
-            sent = json.loads(text)
+            strings = body_strings(data.decode("utf-8"))
         except Exception as e:  # noqa: BLE001
             return {"route": "untold", "why": "nofile",
                     "detail": "%s: it is a request body whose JSON could not be read (%s)" % (path, type(e).__name__)}
-        if isinstance(sent, dict) and isinstance(sent.get("query"), str):
-            m = NAMES_PR_MERGE.search(sent["query"])
-            if m:
-                return {"route": "untold", "why": "filedoc", "detail": "%s: %s" % (path, m.group(1))}
+        for held in strings:
+            found = merge_name_in(held)
+            if found:
+                break
+    if found:
+        return {"route": "untold", "why": "filedoc", "detail": "%s: %s" % (path, found)}
     return None
 
 

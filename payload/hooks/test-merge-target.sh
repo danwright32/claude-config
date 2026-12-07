@@ -1939,6 +1939,42 @@ fi
 doc_merges "gh api graphql --input notjson.json" "could not be read" "a body that is not JSON and names no merge"
 doc_merges "gh api graphql --input wide.json" "could not be read" "a body written in an encoding the reader does not read"
 doc_merges "gh api graphql --input twice.json" "merges a pull request" "a body that spells the merge with a JSON escape, in a key it writes twice"
+
+# The names are looked for as plain text, with no edge of a word asked for on either side, in the
+# file's bytes and in every key and every string the body's JSON holds once a parser has read its
+# escapes. A JSON escape for a newline or a tab ends in a letter, which stood right in front of
+# the name and hid it from a search for a whole word, and a key written twice hid the first
+# value from a reader that kept the last.
+land_args='(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }'
+second=', "query": "query { viewer { login } }"}'
+printf '%s%s%s\n' '{"query": "mutation {\nmergePullRequest' "$land_args\"" "$second" > "$DOCS/after-newline.json"
+printf '%s%s%s\n' '{"query": "mutation {\tenablePullRequestAutoMerge' "$land_args\"" "$second" > "$DOCS/after-tab.json"
+printf '%s%s%s\n' '{"query": "mutation { mergePullRequest' "$land_args\"" "$second" > "$DOCS/first-of-two.json"
+printf '%s%s%s%s%s\n' '{"query": "mutation {\nmerge' '\' 'u0050ullRequest' "$land_args\"" "$second" > "$DOCS/escape-and-newline.json"
+printf '%s\n' '{"query": "query { viewer { login } }", "variables": {"a": [{"b": ["x", "y\nenqueuePullRequest"]}]}}' > "$DOCS/nested-value.json"
+printf '%s\n' '{"query": "query { viewer { login } }", "variables": {"a": {"b": "mergePullRequest"}}}' > "$DOCS/nested-plain.json"
+printf '%s\n' '{"x\nmergePullRequest": 1, "query": "query { viewer { login } }"}' > "$DOCS/in-a-key.json"
+printf '%s\n' '{"query": "query { premergePullRequests }"}' > "$DOCS/longer-word.json"
+printf 'query { premergePullRequests }\n' > "$DOCS/longer-word.graphql"
+printf '{"query": "mutation { merge\377PullRequest(input: {pullRequestId: \\"PR_x\\"}) { clientMutationId } }"}\n' > "$DOCS/bad-bytes.json"
+if grep -q -F '{\nmergePullRequest' "$DOCS/after-newline.json" && grep -q -F '{\tenablePullRequestAutoMerge' "$DOCS/after-tab.json" \
+  && grep -q -F 'u0050ullRequest' "$DOCS/escape-and-newline.json" && ! grep -q 'mergePullRequest' "$DOCS/escape-and-newline.json" \
+  && grep -q -F 'y\nenqueuePullRequest' "$DOCS/nested-value.json" \
+  && [ "$(grep -o '"query"' "$DOCS/after-newline.json" | grep -c .)" = 2 ] \
+  && python3 -c 'import json, sys
+for name in sys.argv[2:]:
+    json.loads(open(sys.argv[1] + "/" + name).read())' "$DOCS" after-newline.json after-tab.json first-of-two.json escape-and-newline.json nested-value.json nested-plain.json in-a-key.json longer-word.json 2>/dev/null; then pass
+else fail "#4360 control: the request bodies with JSON escapes and keys written twice were not written as meant, or are not JSON a parser reads, so the rows below ask about other files"; fi
+doc_merges "gh api graphql --input after-newline.json" "merges a pull request" "a body whose first of two query keys names the merge right after a newline escape"
+doc_merges "gh api graphql --input after-tab.json" "merges a pull request" "the same after a tab escape, turning auto merge on"
+doc_merges "gh api graphql --input escape-and-newline.json" "merges a pull request" "the same with part of the name spelled as an escape too"
+doc_merges "gh api graphql --input nested-value.json" "merges a pull request" "a merge name after a newline escape in a string nested in the variables"
+doc_merges "gh api graphql --input in-a-key.json" "merges a pull request" "a merge name after a newline escape in a key"
+doc_merges "gh api graphql --input longer-word.json" "merges a pull request" "a body whose query holds a merge name inside a longer word, refused on the safe side"
+doc_merges "gh api graphql -F query=@longer-word.graphql" "merges a pull request" "a document file that holds a merge name inside a longer word"
+doc_merges "gh api graphql --input bad-bytes.json" "could not be read" "a body with a byte that is no text inside the name"
+doc_merges "gh api graphql --input first-of-two.json" "merges a pull request" "a body whose first of two query keys names the merge plainly"
+doc_merges "gh api graphql --input nested-plain.json" "merges a pull request" "a merge name written plainly in a string nested in the variables"
 doc_passes "gh api graphql --input nested-look.json" "a body that only reads, with variables nested a few levels"
 
 # The reader's answer is one line of seven fields, and a run that ends any other way did not

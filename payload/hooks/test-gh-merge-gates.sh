@@ -168,6 +168,10 @@ land = "{\"query\": \"mutation { mergePullRequest(input: {pullRequestId: \\\"PR_
 open(sys.argv[1], "w").write(land + "[" * 400000 + "]" * 400000 + "}")' "$FEAT/deep.json"
 if [ "$(wc -c < "$FEAT/deep.json" | tr -d ' ')" -ge 800000 ] && grep -q mergePullRequest "$FEAT/deep.json"; then pass; else fail "control: the deeply nested request body was not written, so the rows that send it ask about another file"; fi
 
+# A body whose first of two query keys names the merge right after JSON's escape for a newline.
+printf '%s\n' '{"query": "mutation {\nmergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }", "query": "query { viewer { login } }"}' > "$FEAT/after-newline.json"
+if grep -q -F '{\nmergePullRequest' "$FEAT/after-newline.json" && [ "$(grep -o '"query"' "$FEAT/after-newline.json" | grep -c .)" = 2 ]; then pass; else fail "control: the body with a newline escape and a key written twice was not written as meant, so the rows that send it ask about another file"; fi
+
 # Typed, where the hook reads the command: every merge gate refuses a file that merges and a file
 # it cannot read, and none refuses a file that only reads.
 n_gates="$(printf '%s\n' "$merge_gates" | grep -c .)"
@@ -185,6 +189,8 @@ for g in $merge_gates; do
   done
   out="$(gate "$g" "$FEAT" 'gh api graphql --input deep.json')"
   if refused "$out"; then pass; else fail "$g did not refuse the typed call [gh api graphql --input deep.json], whose body merges a pull request and is nested too deep to parse: $out"; fi
+  out="$(gate "$g" "$FEAT" 'gh api graphql --input after-newline.json')"
+  if refused "$out"; then pass; else fail "$g did not refuse the typed call [gh api graphql --input after-newline.json], whose first of two query keys names the merge after a newline escape: $out"; fi
   for c in 'gh api graphql -F query=@look.graphql' 'gh api graphql --input look.json'; do
     out="$(gate "$g" "$FEAT" "$c")"
     if refused "$out"; then fail "$g refused the typed call [$c], whose file only reads: $out"; else pass; fi
@@ -216,6 +222,8 @@ doc_row "a request body named as the standard input device" "--input /dev/stdin"
 doc_row "a request body that only reads, named as the standard input device" "--input /dev/stdin" "could not be read" sh -c 'gh api graphql --input /dev/stdin < look.json'
 doc_row "a request body nested too deep to parse" "--input deep.json" "merges a pull request" sh -c 'gh api graphql --input deep.json'
 doc_row "the same body on standard input" "--input -" "merges a pull request" sh -c 'gh api graphql --input - < deep.json'
+doc_row "a body whose first of two query keys names the merge after a newline escape" "--input after-newline.json" "merges a pull request" sh -c 'gh api graphql --input after-newline.json'
+doc_row "the same body on standard input" "--input -" "merges a pull request" sh -c 'gh api graphql --input - < after-newline.json'
 printf 'land-doc:\n\tgh api graphql -F query=@land.graphql\n' >> "$FEAT/Makefile"
 doc_row "make, whose recipe sends a file" "query=@land.graphql" "land.graphql" make -s land-doc
 cat > "$FEAT/land_doc.py" <<'PY'
