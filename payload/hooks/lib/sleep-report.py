@@ -771,7 +771,9 @@ def last_morning(path, record):
     kept when each session's morning turn ended: None when no earlier night is on record or its
     morning kept no count, {"unread": why} when the count cannot be read, else {"total", "most",
     "by", "sessions"}. The night before is the ended record that began latest before this one, so a
-    morning is reported by one night's report and no other."""
+    morning is reported by one night's report and no other. A record that cannot be read may be
+    that night, so it makes the count unread unless it was last written before the night found
+    began: an older night's morning is never said as the morning before."""
     since = record.get("since")
     sleep_dir = os.path.dirname(os.path.dirname(os.path.abspath(path)))
     ended = os.path.join(sleep_dir, "ended")
@@ -782,20 +784,28 @@ def last_morning(path, record):
     except OSError as e:
         return {"unread": "the nights before it could not be listed: %s" % (e.strerror or e)}
     before = None
+    unplaced = []
     for name in names:
-        if not name.endswith(".json"):
+        at = os.path.join(ended, name)
+        if not name.endswith(".json") or os.path.abspath(at) == os.path.abspath(path):
             continue
         try:
-            with open(os.path.join(ended, name), encoding="utf-8") as f:
+            with open(at, encoding="utf-8") as f:
                 r = json.load(f)
         except (OSError, ValueError):
-            # A record that cannot be read is no night this one can be placed after. The line names
-            # no night, so the worst this costs is an older morning said in place of the last one.
-            continue
+            r = None
         if not isinstance(r, dict) or not num(r.get("since")) or not isinstance(r.get("generation"), str):
+            # When its night began cannot be read, so the file's last write stands for when it ended.
+            try:
+                unplaced.append((name, os.stat(at).st_mtime * 1000))
+            except OSError:
+                unplaced.append((name, None))
             continue
         if num(since) and r["since"] < since and r["generation"] != record.get("generation") and (before is None or r["since"] > before["since"]):
             before = r
+    for name, written in unplaced:
+        if written is None or before is None or written > before["since"]:
+            return {"unread": "the record of a night that may be the one before it, %s, could not be read" % name}
     if before is None:
         return None
     # One count file a session, since each session's mod writes only its own.

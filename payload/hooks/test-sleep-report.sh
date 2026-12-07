@@ -1194,15 +1194,31 @@ night_after g65 6
 has "a count that is not text is a Needs a look row, and the report is still written (#4561)" \
   "How many pickers the morning before this night asked could not be read (the count aaaa1111 kept is not text)." "$(section_rows "$(report_of g65)" 'Needs a look')"
 has "and the rest of that night's report is there (#4561)" "# Sleep report, night of" "$(report_of g65)"
+# A night's record that cannot be read may be the night before, so no older night's morning is said
+# in its place. The record's modified time stands for when its night ended, set here as the suite's
+# nights are: by the clock the suite hands the script.
+modified(){ python3 -c 'import os, sys; t = int(sys.argv[2]) / 1000; os.utime(sys.argv[1], (t, t))' "$1" "$2"; }   # $1 = a file, $2 = its modified time in ms
+printf '{"at":1,"by":"aaaa1111","asked":1}\n' > "$PICKERS/g64/aaaa1111.jsonl"
+echo 'not json' > "$SLEEPDIR/ended/g65.json"
+modified "$SLEEPDIR/ended/g65.json" "$((S0 + 86400000 * 6 + 180000))"
+night_after g66 7
+has "a night's record that cannot be read, and may be the night before, is a Needs a look row saying so (#4561)" \
+  "How many pickers the morning before this night asked could not be read (the record of a night that may be the one before it, g65.json, could not be read)." "$(section_rows "$(report_of g66)" 'Needs a look')"
+lacks "and the morning of an older night is not said in its place (#4561)" "The morning before this night asked" "$(report_of g66)"
+# Once a later night is on record the unreadable one is older than the night before, and is passed over.
+asked g66 7 aaaa1111 2
+night_after g67 8
+has "a record that cannot be read and ended before the night before began is passed over (#4561)" \
+  "The morning before this night asked 2 pickers across 1 session, 2 at most in one session." "$(report_of g67)"
 
 # ---- where the writes landed ----
 # The stamp is proved present in what this suite wrote before its absence from the real Downloads is
 # read as evidence (L375): a stamp that had stopped reaching the report would pass the check below.
-check_eq "every report this suite wrote carries its stamp" 27 "$(grep -l -F -- "$STAMP" "$DL"/* 2>/dev/null | wc -l | tr -d ' ')"
+check_eq "every report this suite wrote carries its stamp" 29 "$(grep -l -F -- "$STAMP" "$DL"/* 2>/dev/null | wc -l | tr -d ' ')"
 leaked="$(find "$REAL_DOWNLOADS" -maxdepth 1 -type f -newer "$WORK/began" -size -1024k -exec grep -l -F -- "$STAMP" {} + 2>/dev/null)"
 check_eq "the real Downloads gained nothing this suite wrote" "" "$leaked"
 # Named "Sleep report <night>.md" (Dan, decision 4), a space in the name, so listed one a line.
-check_eq "every report landed in the suite's own Downloads" "Sleep report g1.md|Sleep report g11.md|Sleep report g12.md|Sleep report g13.md|Sleep report g14.md|Sleep report g15.md|Sleep report g2.md|Sleep report g3.md|Sleep report g31.md|Sleep report g32.md|Sleep report g33.md|Sleep report g34.md|Sleep report g35.md|Sleep report g36.md|Sleep report g37.md|Sleep report g5.md|Sleep report g50.md|Sleep report g6.md|Sleep report g60.md|Sleep report g61.md|Sleep report g62.md|Sleep report g63.md|Sleep report g64.md|Sleep report g65.md|Sleep report g7.md|Sleep report g8.md|Sleep report g9.md" "$(ls "$DL" | tr '\n' '|' | sed 's/|$//')"
+check_eq "every report landed in the suite's own Downloads" "Sleep report g1.md|Sleep report g11.md|Sleep report g12.md|Sleep report g13.md|Sleep report g14.md|Sleep report g15.md|Sleep report g2.md|Sleep report g3.md|Sleep report g31.md|Sleep report g32.md|Sleep report g33.md|Sleep report g34.md|Sleep report g35.md|Sleep report g36.md|Sleep report g37.md|Sleep report g5.md|Sleep report g50.md|Sleep report g6.md|Sleep report g60.md|Sleep report g61.md|Sleep report g62.md|Sleep report g63.md|Sleep report g64.md|Sleep report g65.md|Sleep report g66.md|Sleep report g67.md|Sleep report g7.md|Sleep report g8.md|Sleep report g9.md" "$(ls "$DL" | tr '\n' '|' | sed 's/|$//')"
 
 echo
 echo "passed: $pass, failed: $fail"
