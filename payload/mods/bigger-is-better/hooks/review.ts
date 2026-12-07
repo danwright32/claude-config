@@ -228,8 +228,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       if (offer !== undefined && (results.get(offer)?.t ?? -1) <= t) results.set(offer, { t, verdict: l.verdict })
     } else if (kind === 'owed') {
       const id = text(l.owed)
-      // A worded question is due from the moment it is kept; the other two come due by a line of their own.
-      if (id !== undefined && !owed.has(id)) owed.set(id, { kind: l.owedKind, due: l.owedKind === 'worded' ? t : undefined })
+      // A worded question and a released job's are due from the moment they are kept; an urgent patch's comes due by a line of its own.
+      if (id !== undefined && !owed.has(id)) owed.set(id, { kind: l.owedKind, due: l.owedKind === 'worded' || l.owedKind === 'released' ? t : undefined })
     } else if (kind === 'owed-due') {
       const q = owed.get(text(l.owed) ?? '')
       if (q !== undefined && q.due === undefined) q.due = t

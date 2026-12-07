@@ -9485,8 +9485,10 @@ due, and records only his own choice.
   words he typed, an empty answer and a dialog that closed by itself record nothing, and the
   question is still owed. His answer is written on the store's version and read back, then
   logged as `owed-answered` with `chose` one of `patch`, `deeper`, `keep`, `bigger` or
-  `look-again`. "Build the deeper fix" and "Build the bigger one next" are each a new job that
-  gets an offer of its own; neither is counted as a pick of a version.
+  `look-again`, and since #4403 `asked` where nothing was built. "Start the deeper fix" and
+  "Build the bigger version too" (until #4403 "Build the deeper fix" and "Build the bigger one
+  next") are each a new job that gets an offer of its own; neither is counted as a pick of a
+  version.
 - **Volume.** A question is written for each urgent patch and each release, so a handful a week
   is expected; no rate is measured and no cap is built. An unanswered question is kept until
   Dan answers it. `swept`'s count of the store's bytes does not include `owed:` records.
@@ -9536,8 +9538,8 @@ for such a job is held until it has. What ran in real sessions is under
   as `roll-back`, on the question and then on the result, and the session is told the rollback
   is a new job: it works out what rolling back takes, makes the offer and asks him, before the
   job's first change, and is told that nothing is rolled back on this answer. "Close the gap,
-  two versions first" on a shipped result, "Build the deeper fix" and "Build the bigger one
-  next" say the same in one phrase, `OFFER_FIRST` in `hooks/owed.ts`. The answer writes no pass
+  two versions first" on a shipped result, "Start the deeper fix" and "Build the bigger version
+  too" say the same in one phrase, `OFFER_FIRST` in `hooks/owed.ts`. The answer writes no pass
   and is no pick of a version, so a change made for the rollback is judged as any other job's is.
 - **Whether a job has shipped** is the guard's own reading: its pass ended as merged, a session
   start wrote it down as merged with no result, an earlier result for it was already marked
@@ -10262,11 +10264,46 @@ every guard's picker, a scan, and renders of the phone.
   replay. What a record keeps of a question has no blank line. The second part of #4375 changed
   the order of the parts and kept this rule; what it draws now is under
   "The four result pickers, asked from parts" below, and the grid was not drawn again for it.
-- **Not held.** The scan reads source, so text a mod is handed at run time and passes through
-  as lines is not seen, and `shownFault` refuses no column or rule at run time: that would change
-  what every guard's picker is refused for, and was left for Dan to decide. The picker of no
-  bigger version keeps its wording (his decision of 2026-12-05, on #4364): it pads nothing and
-  draws no rule, and its facts begin with a two space indent.
+- **Held when a question is asked, too (#4512).** The scan reads source, so text a mod is handed
+  at run time (a model's words, a stored record) was not seen. Dan decided on 2026-12-05, by
+  picker, "Redraw it, refuse if it can't (Recommended)". So `askFault` in `hooks/shown.ts` judges
+  a question as `relaid` redraws it, and refuses one that cannot be redrawn, with its line and the
+  reason. What a column and a rule are is one function, `laidOut`, in that file: a line with a
+  run of two or more spaces between two characters that are not spaces, or one character that is
+  no letter, digit or space more than `NARROW_RULE` times running (the constant moved there from
+  the layout, which hands it on). The scan no longer keeps a reading of its own: its Python
+  reader hands every text a mod writes out, and every text a repeat draws, to `laidOut` through
+  `tools/lib/question-text.mjs`, the way `hooks/lib/picker-check.mjs` runs `askFault` for the
+  hooks that are not mods, so the two give one verdict on one text and section 8 of
+  `tests/test-mod-question-layout.sh` holds that. Measured before the scan was widened to
+  columns typed out as spaces, 2026-12-06: of the 33,156 texts in the 23 mods' own code none
+  holds such a line and none a rule past the limit, so the list of excused lines did not grow.
+  Counting a run of spaces between two values a template inserts would have named one line, the
+  goals pane's, which draws no question, so the scan still does not see that.
+  - **What is redrawn.** Rows of two texts become "Label: value". Rows of three or more under a
+    first row naming them become the row's first text on a line of its own and a "Name: value"
+    line for each of the others, a blank line between rows, as the layout draws a compared fact.
+    A line set in to where one of a row's texts starts carries that text on. A line of marks
+    alone holding a long rule, or standing between two rows, is taken out. A run of spaces after
+    the end of a sentence or clause, after a list's mark, or in a line no row stands beside
+    becomes one space, so no colon is ever put into prose. Spaces at the start of a line are
+    left: the picker of no bigger version keeps its two space indent (Dan, 2026-12-05, #4364).
+  - **What is refused.** Rows that do not each hold as many texts as the row naming them, a
+    long rule beside words, a line set in under a row where none of its texts starts, and a
+    question past its rows once redrawn. The first row of a table is read as its names: a table
+    of three or more columns with no such row is redrawn with its first row's texts as names.
+  - **Who redraws.** A guard that sends the call on puts the question through `drawnQuestion`
+    first: the area check, the design round guard, and picker manners for a session's own
+    picker whose answer goes onto an issue (never a picker under a guard's source or a mod's own
+    dialog). Ask before saving, sleep mode's morning pickers and the bigger is better guard each
+    hold the question word for word against something Dan approves (a rule and its SHORT line,
+    the numbers offered, the guard's stored picker), so where the redraw goes there is a
+    decision for each and they are not wired: a question that can be redrawn is asked as written
+    there, as before, and one that cannot is refused. A mod's own dialog (`recordedAsk`) is still
+    only recorded, and its record now counts one that cannot be redrawn as refused.
+  - **A name the caller shows is left alone.** `askFault` hands its `files` on, and nothing
+    inside one is read as a column or a rule, so a file whose name holds two spaces can still
+    be asked about.
 - **The settled designs were redrawn to match, on Dan's answer.** Dan chose "1.1 Update the design
   pages" on 2026-12-05, in the main session's picker "Which of these should I act on?", under the
   line "the settled design pages for the offer picker (docs/design/bigger-is-better-offer.html and
@@ -10474,8 +10511,8 @@ installed on both Macs. What is live after this part:
 The second part turns the writers on for the four questions a result asks: a result the guard
 cannot judge (live, and not live yet) and a result short of its promise (live, and not live
 yet). The deleted file and pairing questions moved after it, under #4402 (the section after
-this one). The deeper fix and on return questions (#4403) are still worded whole and stay on
-the check's list of pickers not moved yet. The
+this one), and the deeper fix and on return questions under #4403 (the section after that),
+which left no picker on the check's list of pickers not moved yet. The
 settled design is `docs/design/bigger-is-better-results.html`, with the seven sample questions
 it is drawn from in `docs/design/bigger-is-better-results.fixture.json`. The design was settled
 on 2026-12-04 as the table #4364 made, each fact a padded row with a rule between facts, before
@@ -10699,8 +10736,8 @@ whose frames and fixture disagree.
 - **The check's list.** `tests/test-bigger-is-better-asked.sh` lists the parts of the three
   as PARTS, fails on a list that relists a picker #4375 or #4402 has already moved, and in
   every run sees a copy fail that owes the deleted file question or a pairing question through
-  `owe` again. `owe` itself has no caller left in the mod; its entry on the list names #4403,
-  which takes it out.
+  `owe` again. `owe` itself had no caller left in the mod after this stage, and #4403 deleted
+  it.
 - **The reader of what he typed** (R7; Dan, 2026-12-06: "A reader inside the mod
   (Recommended)"). `typedShown` in `hooks/results.ts` runs last at a session start. With Dan at
   the prompt (`absence`, the reading the start's list uses: not headless, not away, not asleep)
@@ -10729,6 +10766,87 @@ whose frames and fixture disagree.
   - **What it does not show**: words at a question he has not answered yet, which stand with
     the question and open its next asking, and words at the deleted file and pairing questions,
     which are kept with the question only and go when it is removed.
+
+### The deeper fix and on return questions, asked from parts (#4403), built 2026-12-06
+
+The third and last change of the plan on #4375, under the version Dan picked there on
+2026-12-04, "Bigger: every guard picker (Recommended)". The deeper fix question of an urgent
+patch and the on return questions of a release are built by the one constructor in
+`hooks/asked.ts` (`urgentParts` and `releasedParts` in `hooks/owed.ts`), asked only once the
+session recommends, and answer what he typed at the next asking. `owe`, the writer that kept a
+question in words a feature handed it, is deleted with its `Asking` type, so no question of the
+guard is worded whole any more. Everything the two sections above say of a question built from
+parts holds for these.
+
+- **A job's record holds no words; its question is built from the record.** The urgent tool and
+  the release tool still keep a record of the job in format 1, since nothing can be asked yet.
+  The question is put into words from that record, in place and under the same id (`wordedAs`,
+  through `ownWorded`): in the write that marks an urgent patch due (`markDue`), and for any
+  record without words the first time a turn end is held for it, it is noted for the night, it
+  is asked, a recommendation is taken on it, or a session start lists it. A record that cannot
+  be worded is not asked or held for, and the failure is said. A record waiting in format 1, 3
+  or 5 from before this change is put into words the same way, once, and keeps what its format
+  held (R9).
+- **Format 6** (`TIED_ASKED_FORMAT`) holds format 4's fields and the tie a dispatch writes onto
+  an urgent question, so a question with parts keeps them when a dispatch ties it to an issue
+  and a tied one keeps its tie when it is worded. Formats 1 to 5 are read as before.
+- **The deeper fix question** opens with the patch, by its branch and repository ("The urgent
+  patch for fix-export in app: build the deeper fix, now that it is merged?"). Its facts are
+  the day the patch merged (the merge's own day where the guard read it, else the day it saw
+  the merge), was live by its is it live card, or was declared where it is asked before either,
+  and what broke. Answers: "Start the deeper fix", a new job with an offer of its own, and
+  "Keep the patch" (Dan, 2026-12-06: "Shorten to 'Keep the patch' (Recommended)"; it read "Keep
+  the patch, skip the deeper fix", which left a recommendation of it 26 characters of reason).
+  One asked before the patch was seen to merge is worded again when it is, at a new wording
+  number and without its recommendation.
+- **Whether anything was built under a release is measured** (`builtUnder`): a branch an agent
+  was handed under the release, a commit on the job's branch since the release
+  (`git rev-list -n 1 --since=<the release's time> <branch>`), or a checkout of that branch with
+  a changed file. It answers built, nothing or unknown, unknown where git does not answer or the
+  branch is gone. Until Dan is first shown the question it is measured again each time it is
+  about to be held for, noted, asked, recommended on or listed, and worded again where its
+  words changed, at a new wording number and without its recommendation; a recommendation sent
+  for the older words is refused with the question as it now stands.
+  - **Built, a bigger version kept:** "The bigger version of <job>: build it as well?", with
+    the day it was built, the bigger version's Risk and Recurring cost in the offer's words
+    (`versionsSaid`, a read only export of `hooks/offer.ts`) and what it promises. "Build the
+    bigger version too" is a new job with an offer of its own.
+  - **Built, no bigger version offered:** "<Job>: look for a bigger version of it?", with why
+    none was offered. An offer of no bigger version holds no name for its job, so the job is
+    "the job on <branch> in <repository>" and the day's fact ends with what was asked for.
+  - **Nothing built** (Dan, 2026-12-06: "Ship it, file a follow-up (Recommended)" and "Day as
+    the first fact (Recommended)"): "No version of <job> was built: build which?", in lower
+    case after the colon like every other question (Dan, 2026-12-06:
+    "Lower case, like the rest (Recommended)"), with the day it was offered as its first fact and
+    each of Risk, Recurring cost and You get for both versions, as the two version picker draws
+    them. His answer is no pick, since picks live in
+    the offer's own store: the session is told to make the offer again, and he picks once more
+    there (#4556 lets the answer count as the pick). It is drawn with no blank line between its
+    parts (Dan, 2026-12-06: "Drop blank lines (Recommended)"), 11 rows where it was 16, so the
+    dialog's chip stays in a 24 row window; `closed` on a question's parts says so, the
+    constructor draws such a question closed up, and no other question sets it.
+  - **Unknown** (Dan, 2026-12-06: "Say it couldn't tell (Recommended)"): the question is never
+    worded as built. Its facts say it went ahead as he asked and "The guard could not tell
+    whether it was built.", and either answer tells the session to find that out first.
+- **The list at a session start measures before it names** (Dan, 2026-12-06: "Check at start
+  (Recommended)"). Each release the list is about to name is measured and put into words
+  first, so git runs once for each waiting release at each start where Dan is at the prompt.
+  The list says "what was built as asked ..." only where something was built, and "what was to
+  be built as asked ..." where nothing was, where the guard could not tell, and where the
+  question could not be put into words.
+- **The weekly review counts an on return question from the day it is kept.** A `released`
+  line was never counted as due, so one left unanswered never showed as overdue (R14).
+- **The settled design** is the same page as #4402's, `docs/design/bigger-is-better-questions.html`,
+  redrawn for these four as the guard words them. The decisions that changed (D4, D8, D9, D11,
+  D12, D21 and D28 to D31) keep what they said before in their reasons. The fixture marks the
+  nothing built sample `closed`, and `tests/owed-asked.test.ts` holds the four samples to what
+  the guard draws for them, to the character.
+- **The check's list.** `tests/test-bigger-is-better-asked.sh` lists the parts of these
+  questions and the write that words a record as PARTS, and the writes of a job's own record
+  under a kind of their own, RECORD. No picker is listed as not moved, and a list that relists
+  a picker #4375, #4402 or #4403 has already moved fails. The scan also finds a format chosen
+  between two on one line and a header set as a constant, and in every run sees a copy fail for
+  each.
 
 ### One step helper and one program runner (#4344, with #4407's deeper fix), built 2026-12-04
 
