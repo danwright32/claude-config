@@ -15520,8 +15520,13 @@ each start still stands (`docs/mods-design.md`, "Urgent patches and work while D
 Since #4182 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a
 bigger version came to, for the main session only: `label` (measured, estimated or after-ship),
 `measured`, `number`, `basis`, and with after-ship the `date` it can be measured. The mod reads
-what was promised from the stored offer, shows Dan one line with the two, and where both carry
-a number works out whether the promise was met. A short result, and one it cannot compare, is
+what was promised from the stored offer, shows Dan one line with the two, and where the promise
+has a number works out whether it was met. Since #4552 a result that leaves that number out is
+refused, and a promise in words is judged from `parts` the session sends: the promise split
+into parts, each quoting words of it, marked met or short, with its evidence. Every part met is
+met with nothing asked; parts that leave words of the promise out are refused, naming the
+words (`docs/mods-design.md`, "A promise in words, judged from its parts"). A short result, and
+one an earlier version could not compare, is
 a question it owes him, asked in the mod's own words like the others. Since #4375 these four
 questions are built from parts and can be answered from what they say: each names the job, the
 day, what was promised and what was measured, each answer's label says what it does, and each
