@@ -39,6 +39,7 @@
 #   claude-sync leftovers         # read-only: what the daily removal of leftovers would remove (#3235)
 #   claude-sync remove-leftovers  # remove it now; the launch agent runs this once a day
 #   claude-sync nightly-suite     # run every installed hook suite now; the launch agent runs this nightly (#4432)
+#   claude-sync lapsed-claims     # list the open issues held only by a lapsed claim; the launch agent runs this nightly (#4598)
 #   claude-sync help
 #
 # Env overrides (mainly for tests): CLAUDE_HOME, SYNC_REPO, SYNC_NO_GIT=1,
@@ -15818,6 +15819,7 @@ sync_stuck_records(){
   hook_suite_unverified_record "$now"
   leftovers_stuck_records "$now"
   nightly_suite_stuck_records "$now"
+  lapsed_claims_stuck_records "$now"
   return 0
 }
 
@@ -16725,6 +16727,7 @@ report_automatic_jobs(){
     [ -f "$wp" ] && left="${left:+$left, }com.claudesync.watch"
     [ -f "$agentdir/$LEFTOVERS_LABEL.plist" ] && left="${left:+$left, }$LEFTOVERS_LABEL"
     [ -f "$agentdir/$NIGHTLY_SUITE_LABEL.plist" ] && left="${left:+$left, }$NIGHTLY_SUITE_LABEL"
+    [ -f "$agentdir/$LAPSED_CLAIMS_LABEL.plist" ] && left="${left:+$left, }$LAPSED_CLAIMS_LABEL"
     if [ -z "$left" ]; then
       echo "automatic sync: off, because this Mac is retired (said at the top): no claude-sync launch agent is installed, which is how retire leaves it."
     else
@@ -16737,6 +16740,7 @@ report_automatic_jobs(){
     echo "automatic sync: neither launch agent is installed on this Mac, so nothing here sends or receives on its own and every sync is one somebody typed. Install both with: claude-sync install-autosync"
     report_leftovers_job "$agentdir"
     report_nightly_suite_job "$agentdir"
+    report_lapsed_claims_job "$agentdir"
     return 0
   fi
 
@@ -16778,6 +16782,7 @@ report_automatic_jobs(){
   # subject split across two places reads as two subjects (L118).
   report_leftovers_job "$agentdir"
   report_nightly_suite_job "$agentdir"
+  report_lapsed_claims_job "$agentdir"
   local stale_agents
   stale_agents="$(agents_out_of_date | tr '\n' ' ' | sed 's/ $//')"
   if [ -n "$stale_agents" ]; then
@@ -17848,6 +17853,137 @@ report_nightly_suite_job(){   # $1 = the agents folder
   case "$when" in ''|*[!0-9]*) echo "nightly full suite run: installed, but its record at $rec cannot be read."; return 0 ;; esac
   case "$seconds" in ''|*[!0-9]*) seconds=0 ;; esac
   echo "nightly full suite run: installed, last ran $(age_in_words "$(( $(date +%s) - when ))") and $( [ "$outcome" = passed ] && echo "passed, in $(duration_in_words "$seconds")" || echo "ended $outcome: ${reason:-no reason recorded}"). To run it now: claude-sync nightly-suite"
+}
+
+# ---------- the nightly list of issues held only by a lapsed claim (claude-config#4598) ----------
+# The launch agent com.claudesync.lapsed-claims runs `lapsed-claims` at 3:00 each morning. It asks
+# the claim script (skills/orchestrate/claim-issue.sh lapsed, the one reader of claims) about every
+# repository this Mac's sleep mode works in (mods/sleep-repos.local.json, its mergeOnly and mayDeploy
+# lists), and keeps the answer in state/lapsed-claims/ for the morning report
+# (hooks/lib/sleep-report.py), which then spends no GitHub time at wake (Dan, 2026-12-07: "Narrow,
+# then wire it"). The files, each written whole:
+#   list.tsv  one row per issue: <repo> TAB <issue> TAB <branch> TAB <lapsed at, epoch> TAB <sentence>;
+#             empty when no repository has one
+#   failed    present only when a read failed or came back partial, one line per reason; the rows
+#             in list.tsv are then only those of the reads that worked, never a list read as whole
+#   last-run  <epoch> TAB passed|failed TAB <seconds> TAB <repositories> TAB <reason>, for `stuck`
+# A failed run says so in the morning report and in `stuck`, and posts nothing: the report line is
+# what Dan reads. A run missed for two days is said by `stuck`, as for the other nightly jobs.
+LAPSED_CLAIMS_LABEL="com.claudesync.lapsed-claims"
+LAPSED_CLAIMS_OVERDUE=172800
+lapsed_claims_dir(){ printf '%s' "$CLAUDE_HOME/state/lapsed-claims"; }
+
+do_lapsed_claims(){
+  local dir script repofile started repos repo out rc n=0 outcome reason="-" rows fails accounts="" acct tok again
+  dir="$(lapsed_claims_dir)"
+  mkdir -p "$dir" 2>/dev/null || true
+  script="$CLAUDE_HOME/skills/orchestrate/claim-issue.sh"
+  repofile="$CLAUDE_HOME/mods/sleep-repos.local.json"
+  started="$(date +%s)"
+  rows="$dir/list.tsv.$$"; fails="$dir/failed.$$"
+  : > "$rows"; : > "$fails"
+  if [ ! -f "$script" ]; then
+    printf 'the claim script is not at %s\n' "$script" >> "$fails"
+  elif ! repos="$(jq -r '[((.mergeOnly // [])[] | .repo?), (.mayDeploy // [])[]] | map(strings) | unique | .[]' "$repofile" 2>&1)"; then
+    printf 'the list of repositories at %s could not be read: %s\n' "$repofile" "${repos%%$'\n'*}" >> "$fails"
+  else
+    for repo in $repos; do
+      n=$((n + 1)); rc=0
+      out="$(bash "$script" lapsed "$repo" 2>&1)" || rc=$?
+      # A repository the active account cannot see is read with each other logged in account's
+      # token in turn, the active account never switched: sleep mode lists the work and personal
+      # repositories together, and on 2026-12-07 the active account could not read 6 of 16.
+      if [ "$rc" -ne 0 ]; then
+        [ -n "$accounts" ] || accounts="$("$(sync_gh)" auth status 2>/dev/null | grep -oE 'account [A-Za-z0-9_.-]+' | awk '{print $2}' | sort -u | tr '\n' ' ' || true)"
+        [ -n "$accounts" ] || accounts=" "
+        for acct in $accounts; do
+          tok="$("$(sync_gh)" auth token -u "$acct" 2>/dev/null)" || continue
+          [ -n "$tok" ] || continue
+          if again="$(GH_TOKEN="$tok" bash "$script" lapsed "$repo" 2>&1)"; then
+            out="$again"; rc=0
+            break
+          fi
+        done
+        tok=""
+      fi
+      if [ "$rc" -ne 0 ]; then
+        printf '%s: %s\n' "$repo" "${out%%$'\n'*}" >> "$fails"
+        continue
+      fi
+      printf '%s\n' "$out" | awk -F'\t' -v r="$repo" '$1 == "LAPSED" && NF >= 5 { print r "\t" $2 "\t" $3 "\t" $4 "\t" $5 }' >> "$rows"
+      printf '%s\n' "$out" | awk -F'\t' -v r="$repo" '$1 == "PARTIAL" { print r ": " $2 }' >> "$fails"
+    done
+    [ "$n" -gt 0 ] || printf '%s names no repository, so there was nothing to read\n' "$repofile" >> "$fails"
+  fi
+  if [ -s "$fails" ]; then
+    outcome=failed; reason="$(tr '\n' ';' < "$fails" | sed 's/;$//; s/;/; /g' | tr '\t' ' ')"
+    mv -f "$fails" "$dir/failed"
+  else
+    outcome=passed; rm -f "$fails" "$dir/failed"
+  fi
+  mv -f "$rows" "$dir/list.tsv"
+  echo "The list of issues held only by a lapsed claim: $(awk 'END { print NR }' "$dir/list.tsv") issue(s) from $n repositor$([ "$n" -eq 1 ] && echo y || echo ies), $outcome$([ "$outcome" = failed ] && echo ": $reason")."
+  if ! { printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$outcome" "$(( $(date +%s) - started ))" "$n" "$reason" > "$dir/last-run.$$" && mv -f "$dir/last-run.$$" "$dir/last-run"; } 2>/dev/null; then
+    rm -f "$dir/last-run.$$" 2>/dev/null || true
+    echo "claude-sync: the list of issues held only by a lapsed claim could not record its run in $dir" >&2
+    return 1
+  fi
+  [ "$outcome" = passed ]
+}
+
+# The records `stuck` prints about this job (see sync_stuck_records for the format). Nothing for a
+# fixture home or a retired Mac.
+lapsed_claims_stuck_records(){   # $1 = now
+  local now="$1" agentdir plist rec when outcome seconds repos reason installed
+  agentdir="$(launchagents_for_this_home)"
+  [ -n "$agentdir" ] || return 0
+  this_mac_is_retired && return 0
+  plist="$agentdir/$LAPSED_CLAIMS_LABEL.plist"
+  if [ ! -f "$plist" ]; then
+    if [ -f "$agentdir/com.claudesync.timer.plist" ] || [ -f "$agentdir/com.claudesync.watch.plist" ]; then
+      printf 'lapsed-claims-not-installed\t-\t-\t%s\n' "the nightly list of issues held only by a lapsed claim (#4598) is not installed on this Mac, so the morning report cannot name one left stuck. Install it with: claude-sync install-autosync"
+    fi
+    return 0
+  fi
+  rec="$(lapsed_claims_dir)/last-run"
+  if [ ! -f "$rec" ]; then
+    installed="$(file_mtime "$plist")"
+    case "$installed" in ''|*[!0-9]*) return 0 ;; esac
+    if [ $(( now - installed )) -ge "$LAPSED_CLAIMS_OVERDUE" ]; then
+      printf 'lapsed-claims-overdue\t-\t%s\t%s\n' "$installed" "the nightly list of issues held only by a lapsed claim has never finished a run on this Mac, and its launch agent was installed $(age_in_words "$(( now - installed ))"). Its own output is in ~/.claude-sync.log. Run it now with: claude-sync lapsed-claims"
+    fi
+    return 0
+  fi
+  IFS=$'\t' read -r when outcome seconds repos reason < "$rec" 2>/dev/null || true
+  case "$when" in
+    ''|*[!0-9]*)
+      printf 'lapsed-claims-unreadable\t-\t-\t%s\n' "the record of the nightly list of issues held only by a lapsed claim, at $rec, could not be read, so whether it is running cannot be told from it. The next run rewrites it; to run it now: claude-sync lapsed-claims"
+      return 0 ;;
+  esac
+  if [ "$outcome" = failed ]; then
+    printf 'lapsed-claims-failed\t1\t%s\t%s\n' "$when" "the nightly list of issues held only by a lapsed claim could not read everything on its last run, $(age_in_words "$(( now - when ))"): ${reason:-it gave no reason}. It runs again by itself tonight; to run it now: claude-sync lapsed-claims"
+  elif [ $(( now - when )) -ge "$LAPSED_CLAIMS_OVERDUE" ]; then
+    printf 'lapsed-claims-overdue\t-\t%s\t%s\n' "$when" "the nightly list of issues held only by a lapsed claim last finished a run $(age_in_words "$(( now - when ))"), and it runs once a night, so at least one run was missed. Its launch agent is $plist and its own output is in ~/.claude-sync.log. Run it now with: claude-sync lapsed-claims"
+  fi
+  return 0
+}
+
+# Status's one line about this job.
+report_lapsed_claims_job(){   # $1 = the agents folder
+  local plist="$1/$LAPSED_CLAIMS_LABEL.plist" rec when outcome seconds repos reason
+  rec="$(lapsed_claims_dir)/last-run"
+  if [ ! -f "$plist" ]; then
+    echo "nightly list of lapsed claims: not installed, so the morning report cannot name an issue held only by a lapsed claim. Install it with: claude-sync install-autosync"
+    return 0
+  fi
+  if [ ! -f "$rec" ]; then
+    echo "nightly list of lapsed claims: installed (once a night), and has not finished a run yet. To run it now: claude-sync lapsed-claims"
+    return 0
+  fi
+  IFS=$'\t' read -r when outcome seconds repos reason < "$rec" 2>/dev/null || true
+  case "$when" in ''|*[!0-9]*) echo "nightly list of lapsed claims: installed, but its record at $rec cannot be read."; return 0 ;; esac
+  case "$seconds" in ''|*[!0-9]*) seconds=0 ;; esac
+  echo "nightly list of lapsed claims: installed, last ran $(age_in_words "$(( $(date +%s) - when ))") over ${repos:-0} repositories in $(duration_in_words "$seconds") and $( [ "$outcome" = passed ] && echo "read them all" || echo "could not read everything: ${reason:-no reason recorded}"). To run it now: claude-sync lapsed-claims"
 }
 
 # ---------- the daily removal of leftovers (claude-config#3235) ----------
@@ -19005,7 +19141,7 @@ watch_park(){
 # One definition, read by the installer that WRITES them and by the check that asks whether what is
 # installed still matches. Two copies would drift and the check would then be about a definition
 # nobody installs (L41, L70).
-agent_labels(){ printf '%s\n' com.claudesync.timer com.claudesync.watch com.claudesync.leftovers com.claudesync.nightly-suite; }
+agent_labels(){ printf '%s\n' com.claudesync.timer com.claudesync.watch com.claudesync.leftovers com.claudesync.nightly-suite com.claudesync.lapsed-claims; }
 # The agents these two replaced: install-autosync removes them wherever it finds them, and so does
 # retire, so one list serves both.
 legacy_agent_labels(){ printf '%s\n' com.claudesync.pull com.claudesync.auto; }
@@ -19030,6 +19166,7 @@ agent_arg(){
     *.watch) printf 'watch' ;;
     *.leftovers) printf 'remove-leftovers' ;;
     *.nightly-suite) printf 'nightly-suite' ;;
+    *.lapsed-claims) printf 'lapsed-claims' ;;
   esac
 }
 agent_extra(){
@@ -19042,6 +19179,8 @@ agent_extra(){
     # At 3:30 in the morning, when this Mac is least likely to be busy; launchd runs a time missed
     # while the Mac slept once it wakes.
     *.nightly-suite) printf '  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>' ;;
+    # At 3:00, so the list is a few hours old when a morning report reads it.
+    *.lapsed-claims) printf '  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>' ;;
   esac
 }
 
@@ -19219,6 +19358,9 @@ do_install_autosync(){
   # The nightly full run of the hook suite (claude-config#4432), on every Mac this installs on.
   writeplist "$NIGHTLY_SUITE_LABEL" "$(agent_arg "$NIGHTLY_SUITE_LABEL")" "$(agent_extra "$NIGHTLY_SUITE_LABEL")"
   echo "Installed the nightly full run of the hook suite: at 3:30 each morning it runs every installed suite, since a receive runs only the ones what landed touches, and you are told only when one fails or the run cannot finish."
+  # The nightly list of issues held only by a lapsed claim (claude-config#4598), on every Mac this installs on.
+  writeplist "$LAPSED_CLAIMS_LABEL" "$(agent_arg "$LAPSED_CLAIMS_LABEL")" "$(agent_extra "$LAPSED_CLAIMS_LABEL")"
+  echo "Installed the nightly list of lapsed claims: at 3:00 each morning it lists the open issues held only by another session's claim that lapsed in the last 7 days, for the morning report."
   say_not_loaded
   ensure_zsh_alias
   echo "Log: $HOME/.claude-sync.log   (change interval: SYNC_INTERVAL=<seconds> claude-sync install-autosync)"
@@ -19375,6 +19517,7 @@ case "$cmd" in
   leftovers) do_leftovers ;;                  # read-only: lists, writes nothing (#3235)
   remove-leftovers) do_remove_leftovers ;;    # what com.claudesync.leftovers runs once a day
   nightly-suite) do_nightly_suite ;;          # what com.claudesync.nightly-suite runs once a night (#4432)
+  lapsed-claims) do_lapsed_claims ;;          # what com.claudesync.lapsed-claims runs once a night (#4598)
   # Not locked: it removes copies beside the config that nothing else reads or writes, and the one
   # thing it must never do is queue behind a long send while somebody waits to reclaim disk.
   clean-backups) do_clean_backups ;;

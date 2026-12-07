@@ -856,6 +856,7 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
                 continue
             look.append("%s, claimed by %s at %s, ended unexpectedly: no done, parked or failed note." % (where(c), short(c.get("by")), et_time(c["at"]) if num(c.get("at")) else "an unknown time"))
         look.extend(github["flags"])
+        look.extend(lapsed_claim_rows(now))
     # The overnight check (#834) leads: what a text match could not stop, read from the real state.
     look[:0] = ["Done overnight, check it: %s" % text_of(n) for n in notes if n["kind"] == "outward"] + \
                ["Not checked overnight: %s" % text_of(n) for n in notes if n["kind"] == "unmeasured"]
@@ -1080,6 +1081,43 @@ def credit(repo, p, who):
         if key in claims:
             return session_name(claims[key]), "it closes %s#%d, which that session claimed" % key
     return None, ("its body names %s, which wrote no note tonight" % " and ".join(named)) if named else None
+
+
+def lapsed_claim_rows(now):
+    """The issues held only by a claim another session let lapse (claude-config#4598), as rows of
+    Needs a look. Read from the list `claude-sync lapsed-claims` writes each night, so the morning
+    asks GitHub nothing: one row per issue, then one when the night's read failed. Nothing when the
+    list is empty or missing; a job that has not run is said by `claude-sync stuck`. A file that is
+    there and cannot be read is said as a row, never read as an empty list or an absent marker."""
+    folder = os.path.join(os.path.expanduser("~"), ".claude", "state", "lapsed-claims")
+    rows = []
+    try:
+        with open(os.path.join(folder, "list.tsv"), errors="replace") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    except OSError as e:
+        lines = []
+        rows.append("Lapsed claims not listed: the nightly list is there but could not be read (%s), so an issue held only by a lapsed claim may be missing."
+                    % (e.strerror or type(e).__name__))
+    for line in lines:
+        parts = line.split("\t")
+        if len(parts) < 4 or not parts[1].isdigit() or not parts[3].isdigit() or not parts[2]:
+            continue
+        hours = max(0, (int(now) // 1000 - int(parts[3])) // 3600)
+        ago = "%d hour%s" % (hours, "" if hours == 1 else "s") if hours < 48 else "%d days" % (hours // 24)
+        rows.append("Held only by a lapsed claim: %s#%s, branch %s, lapsed %s ago." % (parts[0], parts[1], parts[2], ago))
+    try:
+        with open(os.path.join(folder, "failed"), errors="replace") as f:
+            why = "; ".join(l.strip() for l in f.read().splitlines() if l.strip())
+    except FileNotFoundError:
+        why = None
+    except OSError as e:
+        why = "its failure marker is there but could not be read: %s" % (e.strerror or type(e).__name__)
+    if why is not None:
+        rows.append("Lapsed claims not fully listed: the nightly list could not be read (%s), so an issue held only by a lapsed claim may be missing."
+                    % (why or "it gave no reason"))
+    return rows
 
 
 def github_done(record, notes, now):

@@ -600,7 +600,7 @@ lists the security default in it. Set `SYNC_MANAGED_SETTINGS` to check another p
 
 ## Automatic sync
 
-`install-autosync` sets up four launchd agents (and retires older ones), and installs
+`install-autosync` sets up five launchd agents (and retires older ones), and installs
 the `claudesync` shell alias:
 
 - **`com.claudesync.watch`** — an fswatch process that runs a two-way `sync` on
@@ -622,6 +622,14 @@ the `claudesync` shell alias:
   installed hook suite, since a receive runs only the suites what landed touches (claude-config#4432),
   described under "A receive runs the suites what landed touches, and every suite runs each night"
   below.
+- **`com.claudesync.lapsed-claims`**, at 3:00 each morning, runs `claude-sync lapsed-claims`: for
+  every repository in `mods/sleep-repos.local.json` it asks `skills/orchestrate/claim-issue.sh lapsed`
+  which open issues are held only by another session's claim that lapsed in the last 7 days
+  (claude-config#4598), reading a repository the active GitHub account cannot see with each other
+  logged in account's token. It writes `state/lapsed-claims/list.tsv` (empty when there are none),
+  a `failed` file beside it only when a read failed, and a `last-run` record that `stuck` reads for a
+  failed or missed run. The morning sleep report reads those files and asks GitHub nothing. One run
+  over 16 repositories took 67 s on 2026-12-07, with the Mac's load average near 70.
 
 ### Removing old leftovers by itself (#3235)
 
