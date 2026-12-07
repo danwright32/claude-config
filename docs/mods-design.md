@@ -172,7 +172,10 @@ and settles its own surfaces in rounds of its own before it is built.
    the call was refused and did not run. This is not a judgement of what the call does: send the
    same call again. If it keeps happening, tell Dan." It says "(it failed)" for a throw, and never
    quotes the failure's own words, which can hold the input the guard could not read, a secret
-   included (the lessons review of #1298). A guard that does more in its catch (ask before saving
+   included (the lessons review of #1298). For the heartbeat's throw it says "(Claude Code
+   restarted the hooks worker every mod shares, which a slow hook in any mod can cause)" (#4591):
+   the restart fails every hook in flight in every mod, so the guard whose catch answers is not
+   shown to be the one that ran long, and is never said to have run out of time. A guard that does more in its catch (ask before saving
    judges the call once more inside the catch's 1,000 ms, five other mods answer in their own
    words) hands that in as `work`, `held` and `last`, and it runs inside `neverThrows` there, so a mod's
    own catch code can still never be the reason a call ran. The handler is written out at each
@@ -7815,6 +7818,39 @@ first, with the merge command itself an ordinary one, and each was run with real
     engine), the work MacBook, and a git other than 2.51.1. `git check-attr --source` needs git
     2.40; on an older git that question fails, so a checkout holding a merge program is asked
     about every file, and one holding none is not affected.
+
+### What #4591 changed: a mod's hook files read once each, a file at a time, 2026-12-07
+
+Judging one change to a mod's hook file read every hook file of the mod four times over, in one
+stretch of plain code: 112 readings for the 28 hook files (765 KB) of the biggest mod. Inside the
+hooks worker that took 3,486 and 3,994 ms on a busy Mac (load 75 and 113), against 78 ms for a
+comment only edit of the same file, and at load 139 it ran past the worker's 5 second heartbeat:
+the debug log of a headless session named this guard in the heartbeat verdict. Claude Code then
+restarts the one worker every mod shares, so the edit was refused in whichever guard's words
+answered first, most often the area check's.
+
+- **A file's reading is kept** (rules.ts `readMod`), by the file's name and text, which are all a
+  reading depends on, and nothing changes a reading once made. Up to `READS_KEPT_CHARS` (2,000,000
+  characters of names and text) are kept, the readings asked for longest ago let go first, and the
+  newest always stays.
+- **The mod is read ahead of each rule, a file at a time** (register.ts `readAhead`, rules.ts
+  `readEach`), with the pause #2948 built (`pauseTurn`, a call of the engine's clock) after every
+  file actually read. The rule asked next finds each reading kept, so no stretch of plain code holds
+  more than one file's reading. Measured on a copy, in a process of its own: 275 ms to read ahead,
+  the longest file 55 ms, then 135 ms for the rule with no file read.
+- **Nothing the guard decides changed.** The same rules are asked of the same files and texts, in
+  the same order. A pause that fails fails the reading, so the hook fails and its catch refuses the
+  call, as for any failure before the call runs.
+- **Only before a rule, never when the folder is listed**, so an edit the guard passes without
+  reading the mod (a comment only one) costs what it did.
+- **A worker restart is said to be one.** mod-kit's `cutWhy` and this guard's `cannotCheck` told a
+  missed heartbeat as the guard having run out of time or timed out. Both now say Claude Code
+  restarted the hooks worker every mod shares, which a slow hook in any mod can cause, and keep
+  the advice to send the same call again. A hook cut at its own 10 seconds still says it ran out
+  of time.
+- **Not built: a case in `tests/test-large-git-apply-engine.sh`** for an edit in a mod big enough
+  to stall the unfixed guard in the real engine. The mod's tests count files read and pauses taken.
+- **Not changed: the area check's read of a file's growth** (#4595), which is its own time.
 
 ## Picker manners (#615), built 2026-10-04
 

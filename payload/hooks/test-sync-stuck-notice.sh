@@ -104,6 +104,9 @@ agent_for() { # agent_for <clone dir>  -> a launch agent plist naming that clone
   # And so is the nightly full run of the hook suite (claude-config#4432), for the same reason.
   printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.nightly-suite</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>nightly-suite</string>\n</array>\n</dict></plist>\n' "$1" \
     > "$WORK/agents/com.claudesync.nightly-suite.plist"
+  # And the nightly list of lapsed claims (claude-config#4598).
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.lapsed-claims</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>lapsed-claims</string>\n</array>\n</dict></plist>\n' "$1" \
+    > "$WORK/agents/com.claudesync.lapsed-claims.plist"
 }
 agent_for "$CLONE"
 

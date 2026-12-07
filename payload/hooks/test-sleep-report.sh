@@ -769,6 +769,48 @@ has "a read it could not make is under Needs a look too" "Not checked overnight:
 lacks "neither is left for Other notes" "## Other notes" "$r"
 lacks "a check that wrote what it found is not said to have missed its run (#2766)" "left no record that it ran" "$r"
 
+# ---- the issues held only by a lapsed claim (claude-config#4598) ----
+# The nightly job (claude-sync lapsed-claims) keeps the list in ~/.claude/state/lapsed-claims, and
+# the final render reads that file, asking GitHub nothing: one row per issue, then one row when a
+# read failed, and nothing at all when the list is empty or not there.
+LC="$WORK/hm/.claude/state/lapsed-claims"; mkdir -p "$LC"
+printf 'o/deploys\t4036\tsleep/4036\t%s\ta sentence.\no/r\t4280\tfix/4280-two-days\t%s\tanother.\nnot a row\no/r\tx\tb\t1\ts\n' \
+  "$(( WOKE / 1000 - 26 * 3600 ))" "$(( WOKE / 1000 - 3 * 86400 ))" > "$LC/list.tsv"
+NOW=$WOKE py render --record "$SLEEPDIR/ended/g7.json" --final >/dev/null 2>&1
+r="$(report_of g7)"
+look="$(section_rows "$r" 'Needs a look')"
+has "#4598 an issue held only by a lapsed claim is a row, naming the issue, branch and how long" "Held only by a lapsed claim: o/deploys#4036, branch sleep/4036, lapsed 26 hours ago." "$look"
+has "#4598 one lapsed for days says days" "Held only by a lapsed claim: o/r#4280, branch fix/4280-two-days, lapsed 3 days ago." "$look"
+check_eq "#4598 one row per issue, a line that is not a row skipped" 2 "$(printf '%s\n' "$look" | grep -c '^Held only by a lapsed claim: ')"
+lacks "#4598 a list read whole says nothing of a failed read" "not fully listed" "$r"
+has "#4598 the rows reach the morning with the rest of Needs a look" "look|||Held only by a lapsed claim: o/deploys#4036" "$(needs_rows "$SLEEPDIR/notes/g7.needs.json")"
+printf 'o/x: CANNOT READ: the search failed: HTTP 502\n' > "$LC/failed"
+NOW=$WOKE py render --record "$SLEEPDIR/ended/g7.json" --final >/dev/null 2>&1
+r="$(report_of g7)"
+look="$(section_rows "$r" 'Needs a look')"
+has "#4598 a failed read is one row saying the list could not be read" "Lapsed claims not fully listed: the nightly list could not be read (o/x: CANNOT READ: the search failed: HTTP 502), so an issue held only by a lapsed claim may be missing." "$look"
+check_eq "#4598 the rows that were read come first, then the failed read" "Held only by a lapsed claim|Held only by a lapsed claim|Lapsed claims not fully listed" \
+  "$(printf '%s\n' "$look" | grep -E '^(Held only by a lapsed claim|Lapsed claims not fully listed): ' | sed 's/: .*//' | tr '\n' '|' | sed 's/|$//')"
+: > "$LC/list.tsv"; rm -f "$LC/failed"
+NOW=$WOKE py render --record "$SLEEPDIR/ended/g7.json" --final >/dev/null 2>&1
+r="$(report_of g7)"
+lacks "#4598 an empty list says nothing" "lapsed claim" "$r"
+has "#4598 and the night still reads as nothing to look at" "Nothing needs a look." "$r"
+rm -rf "$LC"
+NOW=$WOKE py render --record "$SLEEPDIR/ended/g7.json" --final >/dev/null 2>&1
+r="$(report_of g7)"
+lacks "#4598 no list at all says nothing here (claude-sync stuck says a job that has not run)" "lapsed claim" "$r"
+# A list or a marker that is there and cannot be read is said, never read as empty or absent: a
+# folder in each one's place cannot be opened as a file by anyone, root included.
+mkdir -p "$LC/list.tsv" "$LC/failed"
+NOW=$WOKE py render --record "$SLEEPDIR/ended/g7.json" --final >/dev/null 2>&1
+r="$(report_of g7)"
+look="$(section_rows "$r" 'Needs a look')"
+has "#4598 a list that is there and cannot be read is a row saying so" "Lapsed claims not listed: the nightly list is there but could not be read (Is a directory)" "$look"
+has "#4598 a failure marker that is there and cannot be read is a row saying so" "Lapsed claims not fully listed: the nightly list could not be read (its failure marker is there but could not be read: Is a directory)" "$look"
+lacks "#4598 and the night does not read as nothing to look at" "Nothing needs a look." "$r"
+rm -rf "$LC"
+
 # ---- each worker's goal (#1242) ----
 # Sleep mode works only a goal Dan set, kept per worker in the record's goals. A worker left without
 # one does no work, so the report says so once, in its header, and never calls its silence a session

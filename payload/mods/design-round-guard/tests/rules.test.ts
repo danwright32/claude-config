@@ -2738,8 +2738,11 @@ test('#2223: four times as much mod hook code takes under six times as long to r
   const file = (n: number) =>
     "import type { Register } from 'claude-code'\n" + Array.from({ length: n }, (_, i) => chunk(i)).join('') +
     "export const register: Register = on => {\n  on('tool.call', async ($, e) => { await show0($, []) })\n}\n"
+  // A file's reading is kept by its name and text (#4591), so each timing reads a text no earlier
+  // one read: the same text again would time the kept reading, not the reading.
+  let timings = 0
   const timed = (n: number) => {
-    const before = file(n)
+    const before = `// timing ${++timings}\n${file(n)}`
     const after = before.replace('rows.map(r => r.trim())', 'rows.map(r => r.trim() + "")')
     const start = performance.now()
     expect(modHookTsChange([], 'rows.ts', before, after)).toBeUndefined()
@@ -2763,13 +2766,16 @@ test('#2223: four times as much mod hook code takes under six times as long to r
 // guard itself passes on its tool and input alone. The catch now answers those as the hook would, and
 // still refuses every call the guard would have to read to judge.
 const WEDGED = 'no answer to a heartbeat within 5000ms: the hooks worker is wedged (a hook spinning without yielding)'
-// Since #2727 said to have timed out and to be no refusal, so it is told apart from one that repeats.
-const HELD_WEDGED = `Blocked: the design round guard could not check this call because it timed out (${WEDGED}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`
+// Since #2727 said to be no refusal, so it is told apart from one that repeats. Since #4591 it says
+// the hooks worker was restarted, which any mod's hook can cause, and never that this guard timed out.
+const HELD_WEDGED = `Blocked: the design round guard could not check this call because Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause (${WEDGED}), so it was stopped. This is not a refusal: try the same call again; if it keeps happening, tell Dan.`
 // #2727: only a timeout is said to be one; every other failure keeps its words and says nothing of
 // timing out, since the guard measured no such thing (L11).
-test('#2727: a failure that timed out says so and that it is no refusal; any other failure does not', () => {
-  for (const why of [WEDGED, 'the hook timed out after 1000ms'])
-    expect([why, cannotCheck(why).includes('timed out'), cannotCheck(why).includes('This is not a refusal')]).toEqual([why, true, true])
+test('#2727, #4591: a hook that timed out says so, a restarted hooks worker says that and never that the guard timed out, and both say it is no refusal; any other failure does not', () => {
+  const timedOut = 'the hook timed out after 1000ms'
+  expect(cannotCheck(timedOut)).toBe(`Blocked: the design round guard could not check this call because it timed out (${timedOut}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`)
+  expect(cannotCheck(WEDGED)).toBe(HELD_WEDGED)
+  expect(HELD_WEDGED.replace(WEDGED, '')).not.toMatch(/timed out|timing out|out of time/)
   // Nor a failure that only names something holding the word (lessons review of 68267d7).
   for (const why of ['EACCES: /w/locked', 'mod-kit: the branch reader failed', 'unknown failure', 'EACCES: /w/timeout/page.tsx', "the hook 'heartbeat' threw: x is undefined"])
     expect([why, cannotCheck(why)]).toEqual([why, `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`])
