@@ -123,7 +123,7 @@ const WRITES: Record<string, unknown> = {
   // member, and a listing. Measured from the reader on 2026-11-21.
   "prettier --write src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a program the write reader does not know","script":"prettier","tool":true,"unknown":true,"why":"prettier is a program the mods do not know, so what it does with a file it is handed cannot be read before it runs","remedy":"To only read a file, use a program the mods know only reads (cat, grep, head, tail, wc, diff and the others listed under \"The programs that only read\" in claude-config's docs/mods-design.md). If prettier only reads too, ask Dan to add it to that list: only he may.","args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
   "mystery src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a program the write reader does not know","script":"mystery","tool":true,"unknown":true,"why":"mystery is a program the mods do not know, so what it does with a file it is handed cannot be read before it runs","remedy":"To only read a file, use a program the mods know only reads (cat, grep, head, tail, wc, diff and the others listed under \"The programs that only read\" in claude-config's docs/mods-design.md). If mystery only reads too, ask Dan to add it to that list: only he may.","args":[{"word":"src/","path":"/w/app/src"}]}]},
-  "[[ -f src/big.ts ]]": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a program the write reader does not know","script":"[[","tool":true,"unknown":true,"why":"[[ is a program the mods do not know, so what it does with a file it is handed cannot be read before it runs","remedy":"To only read a file, use a program the mods know only reads (cat, grep, head, tail, wc, diff and the others listed under \"The programs that only read\" in claude-config's docs/mods-design.md). If [[ only reads too, ask Dan to add it to that list: only he may.","args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "[[ -f src/big.ts ]]": {"files":[],"changes":[],"unnamed":[]},
   "rg --pre ./tool x src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"rg with --pre, which runs a program on each file","script":"rg","tool":true,"unknown":true,"why":"rg with --pre runs a program on each file","remedy":"Without --pre, rg only reads.","args":[{"word":"./tool","path":"/w/app/tool"},{"word":"x","path":"/w/app/x"},{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
   "cat src/big.ts": {"files":[],"changes":[],"unnamed":[]},
   "grep -n x src/big.ts": {"files":[],"changes":[],"unnamed":[]},
@@ -739,7 +739,6 @@ const MAIN_WRITES: Record<string, unknown> = {
   'swiftc -o out App/Main.swift': MAIN_NOTHING,
   'prettier --write src/big.ts': MAIN_NOTHING,
   'mystery src/': MAIN_NOTHING,
-  '[[ -f src/big.ts ]]': MAIN_NOTHING,
   'rg --pre ./tool x src/big.ts': MAIN_NOTHING,
   "sed -i '' 's/a/b/' src/lib/slack.ts": MAIN_SLACK,
   "prettier --write src/big.ts && sed -i '' 's/a/b/' src/lib/slack.ts": MAIN_SLACK,
@@ -767,7 +766,7 @@ test('a command with a program the write reader does not know gets the verdict i
       errors: w.records(ERRORS).length - from.errors,
     }
   }
-  const unknown = ['gh pr view 5 --json state', 'claude plugin test src', 'swiftc -o out App/Main.swift', 'prettier --write src/big.ts', 'mystery src/', '[[ -f src/big.ts ]]', 'rg --pre ./tool x src/big.ts']
+  const unknown = ['gh pr view 5 --json state', 'claude plugin test src', 'swiftc -o out App/Main.swift', 'prettier --write src/big.ts', 'mystery src/', 'rg --pre ./tool x src/big.ts']
   // Controls, so the comparison is seen to carry a hold: a write the reader named before #3323 is
   // held with either reader, alone and beside a program the reader does not know.
   const writes = ["sed -i '' 's/a/b/' src/lib/slack.ts", "prettier --write src/big.ts && sed -i '' 's/a/b/' src/lib/slack.ts"]

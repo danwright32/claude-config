@@ -11985,7 +11985,7 @@ the collision guard and scope modes' overnight LESSONS.md check judge as a write
 (#1592), as winding down counts each among this session's uncommitted work (#1664), and which no
 build reads; since #3323 also, in `runs` and marked `unknown`, a program on none of the reader's
 lists that is handed a word that spells a path, read as a writer of that file and carrying `why` it
-was and the `remedy`, unless it is one of the 32 programs Dan signed off by name as only reading
+was and the `remedy`, unless it is one of the 33 programs Dan signed off by name as only reading
 (`READ_ONLY`, an exemption list nothing joins without his sign off; the five forms of them that
 write a file or run a program, `rg --pre` and `file -C` among them, are read as writers), which the
 same guards judge as they do a script's arguments, while the area check leaves those runs out until
