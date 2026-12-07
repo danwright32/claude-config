@@ -1,0 +1,242 @@
+import { expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { asleepRecord, bash, call, closingChecks, command, CURRENT, MIN, SLEEP, start, T0, type $T, withDeps, world } from './engine-harness.tsx'
+
+const NOTES = `${SLEEP}/notes/g0.jsonl`
+const NEEDS_AT = `${SLEEP}/notes/g0.needs.json`
+const needsFixture = (rows: Record<string, unknown>[], final = false) => JSON.stringify({ v: 1, generation: 'g0', final, rows })
+const CLOSED_NIGHT = { mayDeploy: [], mergeOnly: [], closed: [{ repo: 'o/r', why: 'o/r waits overnight' }] }
+const morningOf = (w: { prompts: string[] }) => w.prompts.filter(p => p.startsWith('Dan is up'))
+type Turns = { turn: { start: (e: never) => Promise<unknown>; complete: (e: never) => Promise<unknown> } }
+const turnStart = ($: unknown, turnId: string, text = 'go') => ($ as Turns).turn.start({ text, turnId } as never)
+const turnEnd = ($: unknown, turnId: string, reason = 'answer') => ($ as Turns).turn.complete({ answer: 'Done.', durationMs: 1, isAborted: false, turnId, reason } as never)
+
+// #4561: the morning of 2026-12-06 asked 35 pickers, one a row: 16 keep or build bigger, 8 merge sign
+// offs, 6 held commands, 3 refused actions, and 2 asked again after a typed reply. A morning of that
+// shape, in words of its own, replayed here: every AskUserQuestion call that reaches the dialog is
+// counted, and the count the next night's report reads is kept.
+const MORNING_PICKER = 'mcp__scope-modes__morning_picker'
+const SIGN_OFF = ['Merge it once green', 'Hold it for me to read']
+const noted4561 = (n: Record<string, unknown>) => JSON.stringify({ v: 1, generation: 'g0', at: T0 - MIN, kind: 'question', by: 's1', ...n })
+const NIGHT_4561 = [
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map(k => noted4561({ cwd: '/repo', text: `PR #${4520 + k} changes what gate ${k} decides. Merge it once green?`, options: SIGN_OFF })),
+  noted4561({ cwd: '/repo', text: 'PR #4540 changes what the push gate decides. Merge it once green?', options: SIGN_OFF }),
+  ...Array.from({ length: 16 }, (_, i) => noted4561({ cwd: '/repo', text: `The bigger version of job ${i + 1}: build it as well?`, options: ['Build the bigger version too', 'Stop at what was built'], guard: 'bigger-is-better', owed: `t${i + 1}` })),
+]
+const NEEDS_4561 = [
+  { section: 'look', text: 'Not checked overnight: GitHub was not checked at all: the gh login could not be read (error connecting to api.github.com)' },
+  { section: 'look', text: 'Done overnight, check it: Milestone touched overnight: o/r "Ungrouped"' },
+  { section: 'parked', text: '24 calls were refused because auto mode\'s safety check gave no verdict. Every one only read, was sent again unchanged and ran, or was followed by its work being finished.', by: 's1', cwd: '/repo', settled: 'every one only read, ran when sent again, or had its work finished' },
+]
+// What the bigger is better guard's batch tool hands over for sixteen such rows, as its own tests pin it.
+const GUARD_BESIDE = {
+  source: 'bigger-is-better-owed:b1',
+  question: {
+    question: ['16 jobs were built as you asked while you were gone, each with a bigger version on offer:', ...[1, 2, 3, 4, 5, 6, 7, 8].map(k => `${k}. Job ${k}`), "and 8 more, named in the guard's line above.", '', 'Recommended: keep all 16 as built. Each was a small fix.'].join('\n'),
+    header: 'On return',
+    multiSelect: false,
+    options: [
+      { label: 'Keep all 16 as built (Recommended)', description: 'No bigger version is built.' },
+      { label: 'Choose which myself', description: 'Nothing is recorded yet: you tick or name them, then confirm that here.' },
+    ],
+  },
+  rows: Array.from({ length: 16 }, (_, i) => ({ key: `t${i + 1}`, label: `Job ${i + 1}`, description: 'You get: a faster page' })),
+}
+type Built4561 = { questions: { question: string; options: { label: string }[] }[]; metadata: { source: string; parts: string[] } }
+const tool4561 = async ($: unknown, input: Record<string, unknown>, id: string) => (await ($ as $T).tool.call({ tool: MORNING_PICKER, tool_use_id: id, ...input } as never)) as { deny?: string; result?: string; context?: string[] }
+const inputIn = (r: { result?: string }): Built4561 => {
+  const line = String(r.result).split('\n').find(l => l.includes('exactly this input:')) ?? ''
+  return JSON.parse(line.slice(line.indexOf('exactly this input:') + 'exactly this input:'.length))
+}
+const askPicker = async ($: unknown, built: Built4561, id: string) => (await ($ as $T).tool.call({ tool: 'AskUserQuestion', tool_use_id: id, ...built } as never)) as { deny?: string; result?: unknown; context?: string[] }
+
+test('a morning shaped like 2026-12-06, which asked 35 pickers, asks 2: the one picker and the read back of its page, with every row a fact settled said and never asked (#4561)', withDeps, async ($, on) => {
+  const answers: Record<string, unknown> = {}
+  const { w, clock } = world(on, {
+    pickerAnswers: answers,
+    gh: { pr: null, issues: { 4540: 'MERGED', 4601: 'MERGED', 4602: 'CLOSED', 44: 'CLOSED' } },
+    files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${NIGHT_4561.join('\n')}\n`, [NEEDS_AT]: needsFixture(NEEDS_4561, true) },
+  })
+  await start($ as never, clock)
+  for (const n of [4601, 4602, 4603, 4604, 4605, 4606]) expect(await call($ as never, bash(`gh pr merge ${n} --squash`, `m${n}`))).toMatch(/^Blocked overnight/)
+  expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b1'))).toMatch(/^Refused: sleep mode is on/)
+  expect(await call($ as never, bash('gh pr close 44', 'b2'))).toMatch(/^Refused: sleep mode is on/)
+  expect(await call($ as never, bash('gh run rerun 9001', 'b3'))).toMatch(/^Refused: sleep mode is on/)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  // One picker, built by the tool, in place of a picker a row.
+  expect(m).toContain("This morning's one picker: every row above that needs Dan is asked in ONE AskUserQuestion call, never a picker a row.")
+  expect(m).not.toMatch(/in its own AskUserQuestion picker, one at a time, whether to do each now/)
+  // The guard's sixteen are asked through the guard, and are no rows of this mod's.
+  expect(m).toContain("16 of the night's questions are the bigger is better guard's own")
+  expect(m).not.toContain('The bigger version of job 1: build it as well?')
+  expect(m).toContain('3.8 /repo: PR #4528 changes what gate 8 decides. Merge it once green?')
+  expect(m).not.toContain('3.9 ')
+  // What a fact settled is said with the fact, and is no row to ask.
+  expect(m).toContain('Rows a fact settled since they were noted, numbered 11.n in the block below')
+  for (const fact of ['PR #4540 changes what the push gate decides. Merge it once green?: not asked, since everything it names is closed or merged', 'not asked, since #4601 is closed or merged', 'not asked, since #4602 is closed or merged', 'run gh pr close: not asked, since #44 is closed or merged', 'GitHub was not checked at all: the gh login could not be read (error connecting to api.github.com): not asked, since GitHub answers now', 'not asked, since every one only read, ran when sent again, or had its work finished'])
+    expect(m).toContain(fact)
+  expect(m).toContain('4.4 ')
+  expect(m).not.toContain('4.5 ')
+  expect(m).toContain('9.2 ')
+  expect(m).not.toContain('9.3 ')
+  expect(m).toContain('7.1 Done overnight, check it: Milestone touched overnight')
+  expect(m).not.toContain('7.2 ')
+  expect(m).not.toContain('8.1 ')
+
+  await turnStart($, 'morning')
+  const rows = [
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map(k => ({ n: `3.${k}`, kind: 'merge', says: `Pull request ${4520 + k} changes gate ${k}`, recommend: true, pr: 4520 + k, control: `what gate ${k} decides`, workCount: k === 2, yes: SIGN_OFF[0], no: SIGN_OFF[1] })),
+    ...[1, 2, 3, 4].map(k => ({ n: `4.${k}`, kind: 'do', says: `Merge pull request ${4602 + k}, held overnight`, recommend: false })),
+    { n: '7.1', kind: 'look', says: 'A milestone was touched overnight: look into it now', recommend: false },
+    { n: '9.1', kind: 'do', says: 'Delete the branch replaced-fix', recommend: false },
+    { n: '9.2', kind: 'do', says: 'Rerun the failed check run', recommend: false },
+  ]
+  // A row left out is refused: nothing that needs Dan is dropped.
+  expect((await tool4561($, { rows: rows.slice(1), beside: GUARD_BESIDE }, 'm0')).deny).toContain('every row that needs Dan is asked: 3.1 is missing')
+  const made = await tool4561($, { rows, beside: GUARD_BESIDE }, 'm1')
+  expect(made.deny).toBeUndefined()
+  const built = inputIn(made)
+  expect(built.questions).toHaveLength(4)
+  expect(built.metadata.parts).toEqual(['bigger-is-better-owed:b1', 'scope-modes-morning:m1', 'scope-modes-morning:m1', 'scope-modes-morning:m1'])
+  expect(String(made.result)).toContain('7 rows do not fit in the picker (4.1, 4.2, 4.3, 4.4, 9.1, 9.2, 7.1) and are on a page')
+  const pagePath = `${SLEEP}/morning/m1.html`
+  expect(w.files[pagePath]).toContain('value="9.2"')
+  // Picker 1: he keeps all sixteen, ticks two of the first three merges, holds the next three, and types into the last question.
+  answers[String(built.questions[0]?.question)] = 'Keep all 16 as built (Recommended)'
+  answers[String(built.questions[1]?.question)] = ['3.1 Merge #4521 (Recommended)', '3.3 Merge #4523 (Recommended)']
+  answers[String(built.questions[2]?.question)] = 'None: hold each one'
+  answers[String(built.questions[3]?.question)] = 'what does gate 7 guard?'
+  const first = await askPicker($, built, 'q1')
+  expect(first.deny).toBeUndefined()
+  const said = (first.context ?? []).join('\n')
+  expect(said).toContain('Dan ticked 3.1 (Pull request 4521 changes gate 1); 3.3 (Pull request 4523 changes gate 3).')
+  expect(said).toContain('Dan left 3.2, 3.4, 3.5, 3.6 unticked: do none of them.')
+  expect(said).toContain('Nothing is recorded for 3.7, 3.8: he typed "what does gate 7 guard?" in place of ticking')
+  // His answers are on record as the noted choices, word for word, and what he typed recorded nothing.
+  const recorded = Object.entries(w.files).filter(([path]) => path.startsWith(`${SLEEP}/answered/`)).map(([, text]) => JSON.parse(String(text)) as { text: string; answer: string })
+  expect(recorded.map(r => [r.text.slice(0, 8), r.answer]).sort()).toEqual([
+    ['PR #4521', 'Merge it once green'],
+    ['PR #4522', 'Hold it for me to read'],
+    ['PR #4523', 'Merge it once green'],
+    ['PR #4524', 'Hold it for me to read'],
+    ['PR #4525', 'Hold it for me to read'],
+    ['PR #4526', 'Hold it for me to read'],
+  ])
+  // The same call sent again is refused: an answered picker is spent.
+  expect((await askPicker($, built, 'q1b')).deny).toBeDefined()
+  // The morning turn ends with the page open. His paste is a message of its own, so the read back
+  // is asked in a later turn, and is counted with the morning all the same.
+  await turnEnd($, 'morning')
+  await clock.settle()
+  await turnStart($, 'paste', 'Morning ticks m1: 4.3 | other: none')
+  // The page: he ticks one held merge, copies and pastes, and the read back is the second picker.
+  expect((await tool4561($, { pasted: '4.3 please' }, 'm2')).deny).toContain('it begins "Morning ticks m1:"')
+  const back = await tool4561($, { pasted: 'Morning ticks m1: 4.3 | other: none' }, 'm2')
+  expect(back.deny).toBeUndefined()
+  const read = inputIn(back)
+  expect(read.questions).toHaveLength(1)
+  expect(read.questions[0]?.question).toContain('From the page, you ticked 1 of its 7 rows:\n4.3 Merge pull request 4605, held overnight\nLeft unticked: 4.1, 4.2, 4.4, 9.1, 9.2 and 7.1.')
+  answers[String(read.questions[0]?.question)] = 'Record these ticks'
+  const second = await askPicker($, read, 'q2')
+  expect((second.context ?? []).join('\n')).toContain('Dan ticked 4.3 (Merge pull request 4605, held overnight).')
+  await turnEnd($, 'paste')
+  await clock.settle()
+  // Thirty five pickers on the morning this replays; two here, with the two refused calls never reaching him.
+  expect(w.asked).toHaveLength(2)
+  // Kept for the next night's report: the morning turn's one, then the read back asked after it.
+  const counted = String(w.files[`${SLEEP}/morning-pickers/g0/s1.jsonl`] ?? '').trim().split('\n').map(l => JSON.parse(l) as { asked: number; by: string })
+  expect(counted.map(c => [c.by, c.asked])).toEqual([['s1', 1], ['s1', 1]])
+})
+
+test("the guard's own question noted by a session that has closed is counted like any other question of one: asked through the guard here when it is this repository's, said as waiting when it is no open session's, and left to an open session that noted it (#4561)", withDeps, async ($, on) => {
+  const guardNote = (n: Record<string, unknown>) => noted4561({ text: `The bigger version of job ${String(n.owed)}: build it as well?`, options: ['Build the bigger version too', 'Stop at what was built'], guard: 'bigger-is-better', ...n })
+  const notes = [guardNote({ by: 's5', cwd: '/repo', owed: 't1' }), guardNote({ by: 's5', cwd: '/gone', owed: 't2' }), guardNote({ by: 's2', cwd: '/repo', owed: 't3' })]
+  const { w, clock } = world(on, {
+    open: [{ sessionId: 's2', extra: { 'scope-modes': { isInteractive: true } } }] as never,
+    files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${notes.join('\n')}\n` },
+  })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).toContain("1 of the night's questions is the bigger is better guard's own")
+  expect(m).toContain('1 keep or build bigger question of the bigger is better guard was noted by a session that has closed, in the folder numbered 12.n in the block below.')
+  expect(m).toContain('\n12.1 /gone: 1 question\n')
+  expect(m).not.toContain('build it as well?')
+})
+
+test('a night whose only rows are questions asked alone gets an answer from the tool, never a refusal: no one picker is built and each question is asked in its own picker (#4561)', withDeps, async ($, on) => {
+  const answers: Record<string, unknown> = {}
+  const notes = [noted4561({ cwd: '/repo', text: 'Which locale does the export use?', options: ['US English', 'UK English', 'Decide later'] }), noted4561({ cwd: '/repo', text: 'What should the archive be called?' })]
+  const { w, clock } = world(on, { pickerAnswers: answers, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${notes.join('\n')}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).toContain('3.1 /repo: Which locale does the export use? (choices: US English / UK English / Decide later)')
+  expect(m).toContain('3.2 /repo: What should the archive be called? (noted with no choices)')
+  // Named as rows they are still refused, each sent to its own picker.
+  expect((await tool4561($, { rows: [{ n: '3.1', kind: 'look', says: 'Which locale the export uses', recommend: false, yes: 'US English', no: 'UK English' }], alone: ['3.2'] }, 'm0')).deny).toContain('row 3.1 was noted with 3 choices')
+  const told = await tool4561($, { rows: [], alone: ['3.1', '3.2'] }, 'm1')
+  expect(told.deny).toBeUndefined()
+  expect(told.result).toBe('No row of this morning is one to tick, so there is no one picker to build and nothing was kept. Ask 3.1 and 3.2 now, each in its own AskUserQuestion picker, as the morning says.')
+  // A call that names no row at all is still refused: every row that needs Dan is asked.
+  expect((await tool4561($, { rows: [] }, 'm2')).deny).toContain('every row that needs Dan is asked: 3.1 and 3.2 are missing')
+  const own = { questions: [{ question: '3.1 Which locale does the export use?', header: 'Locale', multiSelect: false, options: ['US English', 'UK English', 'Decide later'].map(label => ({ label, description: 'As noted overnight.' })) }] }
+  answers[own.questions[0]?.question as string] = 'UK English'
+  expect((await askPicker($, own as never, 'q1')).deny).toBeUndefined()
+  expect(w.asked).toHaveLength(1)
+})
+
+test('a subagent, a picker of several questions this mod did not build, and a row with no plain words never reach Dan as the morning picker (#4561)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 4603 --squash', 'm1'))).toMatch(/^Blocked overnight/)
+  await command($ as never, 'wake')
+  await clock.settle()
+  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }], agentId: 'a1' }, 'm1')).deny).toContain('Only the main session')
+  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: '', recommend: false }] }, 'm1')).deny).toContain('row 4.1 needs "says"')
+  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }], beside: { source: 'scope-modes-morning:x', question: {} } }, 'm1')).deny).toContain('"beside" is not a question a guard handed over')
+  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }] }, 'm1')
+  const built = inputIn(made)
+  expect(built.questions[0]?.options.map(o => o.label)).toEqual(['None: run nothing (Recommended)', '4.1 Merge pull request 4603'])
+  // A call of several questions under the morning's source that is not the one this mod built and keeps.
+  const several = { questions: [built.questions[0], { ...built.questions[0], question: 'Run the merge too?' }], metadata: { source: built.metadata.source, parts: [built.metadata.source, built.metadata.source] } }
+  expect((await askPicker($, several as never, 'q1')).deny).toContain('This is not the morning picker scope modes built, to the letter')
+  expect(w.asked).toEqual([])
+})
+
+test("a page that holds only the other guard's rows, pasted with none ticked, is answered in words: no picker with no question is built (#4561)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 4603 --squash', 'm1'))).toMatch(/^Blocked overnight/)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }], beside: GUARD_BESIDE }, 'm1')
+  expect(made.deny).toBeUndefined()
+  expect(made.result).toContain("The other guard's rows are on a page")
+  const back = await tool4561($, { pasted: 'Morning ticks m1: none | other: none' }, 'm2')
+  expect(back.deny).toBeUndefined()
+  expect(back.result).toBe(
+    'Nothing was built to ask: the page held no row of this morning\'s own, and Dan ticked none of the bigger is better guard\'s rows on it. If he chose to pick those himself, call mcp__bigger-is-better__batch again with "ticked": [] beside the same "bigger" and "why", and ask with the input it hands back: his answer there is what keeps each as built. If he already answered the guard\'s question in the picker, nothing more is needed.',
+  )
+  // A tick on one of the guard's rows is still read back by that guard alone.
+  expect((await tool4561($, { pasted: 'Morning ticks m1: none | other: t3' }, 'm3')).deny).toContain('call mcp__bigger-is-better__batch again with "ticked": ["t3"]')
+  expect(w.asked).toEqual([])
+})
+
+test('a merge held in a worktree that is gone by the morning is still asked, and a path a held call only mentions settles nothing: the pull request outlives the worktree (#4561)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { gh: { pr: null, issues: { 4601: 'OPEN' } }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('cd /repo/.claude/worktrees/fix-9 && gh pr merge 4601 --squash', 'm1'))).toMatch(/^Blocked overnight/)
+  expect(await call($ as never, bash('gh pr merge 4602 --squash --body "built in /repo/.claude/worktrees/fix-9"', 'm2'))).toMatch(/^Blocked overnight/)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).toContain('4.2 ')
+  expect(m).not.toContain('is gone')
+})
+// The last line of the file (#3446): its closing checks read every world above.
+closingChecks({ holds: ['morning'] })

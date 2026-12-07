@@ -576,9 +576,11 @@ export const mergeRunOf = (h: ModKitGh | undefined, moved = false): MergeRun | u
 }
 
 const MOVES_FOLDER = new Set(['cd', 'pushd'])
+/** Whether a command line changes folder, after which the repository a command of it runs in cannot be told. */
+export const movesFolder = (cmds: readonly Pick<Cmd, 'words'>[]): boolean => cmds.some(c => MOVES_FOLDER.has(c.words[0] ?? ''))
 /** The merge runs one command line starts, from mod-kit's reading of each of its commands. */
 export const mergeRunsIn = (cmds: readonly Pick<Cmd, 'words' | 'mergeHelper'>[]): MergeRun[] => {
-  const moved = cmds.some(c => MOVES_FOLDER.has(c.words[0] ?? ''))
+  const moved = movesFolder(cmds)
   return cmds.flatMap(c => {
     const run = mergeRunOf(c.mergeHelper, moved)
     return run ? [run] : []
