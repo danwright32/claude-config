@@ -3151,9 +3151,16 @@ claude-config project's own sessions. A pipe into a shell that is handed a strin
 '...'`), a find or an xargs that hands a shell a string, and eval of a program's output (`eval
 "$(ssh-agent -s)"`) are read as they were and are not refused. Left allowed and not read, each
 held by a row: a script run by `make` or by `npm run` and its kin (328 and 332 recorded calls), a
-script on PATH named with no folder, a script file the same command writes before it runs it (494
-recorded calls, 72 of them with a here document), and each of the refused forms inside a script
-file, where only the typed command is refused. rtk in front of a script or a push is read
+script on PATH named with no folder, a script file the same command copies into place with `cp`,
+`mv` or a download before it runs it, and each of the refused forms inside a script file, where
+only the typed command is refused. A script file the same command writes before it runs it (494
+recorded calls, 72 of them with a here document) was left unread too until #4507: it is now read
+where its text is written in the command (`echo`, `printf`, a here document, `cat` or `tee` of
+those), and refused unread, with the instruction to write the file in a command of its own and
+run it in the next, where the text is made as the command runs (the output of `sed` or another
+program, a copy of other files, a `printf` format the reader does not fill in); a file that is
+only checked (`bash -n`) is not refused. Over the Bash commands of the week before 2026-12-05, 60,033 distinct, 11
+write a script that way and then run it, 4 of them only to check it. rtk in front of a script or a push is read
 through: `rtk`, `rtk proxy`, and `rtk err`, `rtk test` and `rtk summary`, which hand their words to
 sh (rtk 0.31.0). An option of rtk's own the reading does not know (it knows `-v`, `-u`,
 `--verbose`, `--ultra-compact` and `--skip-env`) could take the next word as its value, so a
@@ -4491,6 +4498,370 @@ the finding was about. The other 10 did neither and stay unplaced. Each review r
 `across` and `past_end` in `placement=`, and the report counts them under how placed; a mark now only
 ever says neither, and the report's shape count reads the older marks.
 
+#### A pull request opens only once its branch's reviews are done (#4358)
+
+A fix for what a review finds, pushed after the pull request opened, starts every check again.
+Counted over 7 days of one Mac's session records (November 26 to December 3, 2026, 318 pull requests
+followed from `gh pr create` to merged): 234 had no push after they opened and took a median 23
+minutes to merge, and 84 had at least one and took a median 110. So the order is review, then the
+first push, then the opening, for every change, with no size below which a push may come first
+(Dan, 2026-12-03: "Review first for every change"). The orchestrate skill's section 5 runs in that
+order, a builder commits and hands back without pushing (`agent-rules.md`), and after it a push to
+an open pull request has two causes left: a failing check, or a base that moved.
+
+`review-before-pr-gate.sh` (PreToolUse on Bash, blocking, 60 seconds) holds `gh pr create` to that
+order (Dan, 2026-12-03: "Refuse"). It reads two reviews of the branch the pull request opens on,
+each from a record it does not write:
+
+- **The lessons review of the head.** It asks `lib/pr-review.sh check --gate push`, the push
+  gate's question, of the pull request's branch and head, then the read only `outcome` verb, which
+  prints what the record holds (none, running or finished; the finished review's status; seconds;
+  deadline) and starts nothing. The push gate always names the base the review reads from (the
+  branch it is stacked on, else the default branch); this hook names one only when the command
+  does, with `--base`. A review that has not finished is STILL RUNNING, and one that did not exist
+  is started. A finished review whose findings no push or merge has read is FINDINGS UNREAD, shown
+  with the findings and their read key as the push gate words them, and with the push that reads
+  them: the push gate judges a push by its folder's own head, so the refusal names the folder
+  standing on the branch (`git -C <that folder> push origin HEAD:<branch>`), or says that none
+  does. A review that ended as anything other than a review (too large, failed, timed out, or a
+  status this hook has never met) is neither case: the pull request is not held for it, the hook
+  says so, and the merge gate asks for it again.
+- **The review agents the session declared for the branch.** Nothing in an `Agent` call says which
+  branch it reviews (over 14 days of one Mac's records, 354 of 1,669 calls had "review" in their
+  description, builders of review work among them), so a reviewer's brief carries a line of its
+  own, `REVIEWS BRANCH: <branch>`, and `lib/review-agents.py` reads only that, from the session's
+  own transcript. A line is an attempt at that line only where it BEGINS with the label and
+  either a colon follows the label or the label is written in capitals. It is written by a model,
+  so it is read past the marks one puts around it: letter case (where the colon is there),
+  backticks, quotes, bold marks, a list, quote or heading mark in front, a full stop after the
+  branch, `origin/` or `refs/heads/` in front of it, and a near form of the label's first word
+  (`REVIEW BRANCH`, `REVIEWING BRANCH`, `REVIEWS_BRANCH`). A name that carries a mark (an opening
+  bracket before it, round or square; a comma, semicolon, colon, exclamation mark or closing
+  bracket after it) is read as written and also with the mark taken off, and with only the marks
+  after it that are not brackets taken off, so `fix/x(y);` is also a review of `fix/x(y)`. The
+  reading with the marks off says whether the line names one branch. Behind a bracket in front, a bracket or a
+  comma still inside it is a link or a list (`[feat/x](../tree/feat/x)`, `[feat/x,feat/y]`), and
+  the word `branch` or `branch-name` inside round or square brackets is the line left unfilled,
+  a model having changed the brackets of `<branch>` and kept the word, so each is an attempt
+  that names no one branch. With no bracket in front, a comma or a bracket inside may be part of
+  a branch's own name (git takes `feat/a,b`, `fix/x(y)` and `rel]1` as names) or stand between
+  names, and the line cannot say which. So it is read as a review of every name that stands
+  whole in it, from its start or just after such a mark to its end or just before one: the whole
+  value, and each name of `feat/x,feat/y`. Each of those names is read as a single name is, as
+  written and with the marks after it taken off, wherever in the list the mark stands, so
+  `feat/x!,feat/y;` is a review of `feat/x` and of `feat/y`. A colon is the one such mark that
+  stays inside the value when it comes before a comma or a bracket (`feat/x:,feat/y`,
+  `see:(above)`), and git refuses a colon in a branch's name, so that line names no one branch
+  and is unclear for every branch. Otherwise no reading of the line is left out, so no review it may
+  declare passes in silence, and it is unclear for no other branch (the suite makes 2,352 lists
+  of two and three names, with every mark of one or two characters the single name rule takes off
+  after one name or every name, bare or quoted, on the label's line and inside a sentence, and
+  asks of each list every name in it and a branch it does not name, 8,400 questions in all; the
+  210 lists on the label's line with a colon after a name that is not the last are unclear for
+  every branch asked, and the 210 such lists inside a sentence hold each name). A value with more than 8
+  such marks is not read that way and names no one branch. The words anywhere else in a line are
+  prose about the line, or ordinary English, and are not read, and neither is a line that begins
+  with them in ordinary letters with no colon after them (`Review branch feat/x against main and
+  report.` is a sentence), with one exception that holds no branch but the ones it names: `REVIEWS BRANCH` in capitals, a colon and a name inside a sentence is read as a review
+  of that name, and of every name that stands whole in it where it holds a comma or a bracket,
+  each read the same way.
+  An agent with no result yet, or launched in the background with no notice shown,
+  is STILL RUNNING. One whose notice is queued and not yet shown to the session is FINDINGS
+  UNREAD, which for an agent means only that: a report shown and not acted on holds nothing. One
+  that ran in the foreground, whose notice was shown, or that a `TaskStop` ended while it was
+  still running, holds nothing.
+  A reviewer that has finished and is then sent a message (`SendMessage`, naming it by its agent
+  id or by the name its call gave) is running again, and STILL RUNNING until the report of that
+  run is shown, or the run is stopped: a send answered without an error starts a run where the
+  answer names the agent as resumed, whatever the send's `to` held, or where the `to` is the
+  agent's id and the record says its
+  last run had ended (measured 2026-12-04 over 14 days of one Mac's records: 280 of 771 sends to
+  an agent the record launched were answered as having resumed it, and each such run's report
+  named the agent's id as its task id). A send to an agent still running, one not yet answered
+  and one answered with an error start nothing, and runs are counted, so a reviewer resumed twice
+  is held until both reports are shown. Once the report of such a run is shown and none is left
+  open, the agent has reported, whatever its first run came to: a reviewer that was stopped,
+  then asked again, holds nothing after that report, and only a report queued and not
+  shown still does, its first or one with no message of this session behind it. A notice shown for the agent that is not its call's own report, while its
+  first run is read as running and no message has set it running again, says that run is over:
+  it is read as stopped before it reported, and said so, though the session made no `TaskStop`
+  (counted 2026-12-04 over 14 days of one Mac's records, 10,430 of them: read without the
+  reader, 3 notices with the status stopped named an agent the same record launched and carried
+  no tool use id, each queued and then shown, none named by a `TaskStop`. The reader itself, with
+  every `Agent` call followed, ended 5 first runs on 2 notices of a stop, recounted at 12:37 PM
+  ET the same day over 14 days, 10,499 records and 1,771 `Agent` calls (the 12:37 PM count):
+  one of the two names 2 agents and the other 3, as task ids one after
+  another behind the block's opening tag, which a count of one task id for each notice does not
+  see. For the 3 agents not named first, no report of the first run was ever shown, and a later
+  message was answered as having resumed each, so the notice was theirs too).
+  Whom a notice is for is read from the notification block's OWN ids, on a queue line and on a
+  shown line alike: the task ids that follow the block's opening tag one after another, or
+  follow the block's own tags written before them (a task type, a status, a tool use id: any
+  tag but a summary or a result), since one notice can name several tasks and is each one's
+  notice; and the tool use id before its summary or result, with the status of that block. A
+  call's id or an agent's task id anywhere else in the line (in the summary or result of another
+  task's notice, in a block quoted whole inside one where the tags pair, or outside every block)
+  is a mention: a notice for nobody, which ends no run and is no report waiting. A line that holds two blocks is read block by block
+  (in the 12:37 PM count: 1,988 queue lines and 1,988 shown lines held a followed call's id or
+  its agent's task id tag somewhere, and the reading by a block's own ids takes every one of
+  them for a followed call, so in those records no line only mentioned an agent; 1,955 of the
+  shown ones are attachment lines and 33 are user lines of plain text).
+  Which run a stop's notice is for is settled where it is QUEUED, not where it is shown: one
+  that names the agent and not the call belongs to the run going at its queue line, since a
+  message answered before it is shown starts another run. Queued with no counted run open (one
+  a message started, or one whose report is queued with no message behind it), it is the first
+  run's, and shown it ends that run only where it is still read as running and takes nothing
+  off the later runs. Where a first run's and a later run's are both
+  owed, the first run's is paid first, the reading that ends no run that may be going. One shown
+  that the record never held queued, with a counted run open, ends nothing: a reviewer sent
+  another message holds as that, and the `TaskStop` that refusal names ends the wait, and one
+  whose report is queued holds as FINDINGS UNREAD until the report is shown
+  (in those records, 0 of the 3 had a message answered as resumed between its queue line and
+  its showing, and none was shown without being queued first, so neither order was met).
+  A stop is read from `TaskStop`'s answer, never from the call alone: the stop names the agent's
+  id, and the answer must say that it stopped the agent, or that no task by that id is there or
+  running in this session (the agent is over, or was lost with a restarted session). A `TaskStop`
+  a hook refused, or one not yet answered, ends nothing. A stop ends the hold only for a run
+  that has not reported (a reviewer that reported, was sent another message and was then stopped
+  holds nothing, and is said as stopped before it reported again): an agent whose report is
+  queued and not shown, its first or a later run's, stays FINDINGS UNREAD whatever `TaskStop`
+  answered
+  (Claude Code answers a stop of a finished agent with "is not running", which would otherwise
+  open the pull request with the report unread), and its refusal names no stop. The notice a stop
+  itself leaves is told from a report by its status, never by its place: measured 2026-12-04
+  over 14 days of one Mac's records, each of 10 stops of an agent answered as stopped had a
+  notice of its own queued by the time of the answer, its status killed, 3 of them written
+  before the `TaskStop` call, and no notice with that status belonged to anything else. That
+  notice, and one whose status is stopped (a run ended by something other than `TaskStop`), is
+  no report: queued it holds nothing, so the stop a STILL RUNNING refusal names does pass the
+  opening, and shown it ends the run it is for as stopped. A report, of any other status, is
+  still asked before the stop. The refusal says that report is
+  shown when the turn ends (not measured as such: counted on 2026-12-04, 0 of 1,727 agents in 14
+  days of one Mac's records ended a record with a report queued and never shown), so to end the
+  turn and run the command again, and
+  where the report was lost with a restart of the session, that Dan opens the pull request from
+  a new session. `TaskStop` takes a task's id and never a
+  call's (measured 2026-12-04: naming a running task's own tool use id was answered "No task
+  found with ID"), so a call the record holds no agent id for, one with no result line or a
+  launch in a shape the reader does not know that names none, is ended by nothing a session can
+  call: it ends when its result or its report is written to the record, or when the notice of
+  a stop that carries the call's id is shown, which says that call's run was stopped whatever
+  shape its launch had, and where none of those ever
+  will be the refusal says the one way left, which is Dan opening the pull request from a new
+  session. Each refusal for an agent still running names the id to stop, or says that there is
+  none.
+
+Which branch: the pull request's own, never the folder's. `--head` is resolved in a checkout of the
+repository the command names (`mt_review_checkout`, the merge gate's lookup), and with no `--head`
+the folder's branch is the one. `gh` is read in any letter case, since the file system a Mac ships
+with runs gh for `GH` and `Gh` too. A `gh pr create` that only prints (`--help`, `-h` or
+`--dry-run` standing as a flag of its own, where no flag before it could take it as a value) opens
+nothing and passes before any review is asked or started. The same word standing where gh hands it
+to another flag as its value (`--title --help`), switched off (`--dry-run=false`), written with a
+value or in a cluster (`--dry-run=true`, `-dh`), after a bare `--`, or in a call any word of which
+the shell expands first (`$X --dry-run`), is read as an opening, the reading that holds more.
+
+What it cannot read it refuses as RECORD NOT READ, never as one of the two cases: a payload naming
+no transcript or carrying no id for the call, an opening whose payload names no folder (an empty
+one or none, which would otherwise be judged in the folder the hook's own process stands in), a
+transcript that cannot be opened, that does not
+hold the call being judged (an empty file, or another session's record; a subagent's call is
+looked for in the agent's own record beside it, and a call not yet written is waited for, about a
+second and a half), or that holds a declared review on a line that will not parse, an agent not
+yet reported whose brief has a line that begins with the label and names no one branch (words
+after the branch, a placeholder in angle brackets or the word branch in round or square ones, a
+link, two names joined by a comma behind a bracket, the label in capitals with no colon), a launch
+in a shape it does not
+know, a repository with no checkout on this Mac, a branch that checkout does not hold (where the
+command wrote it as something the shell expands, the refusal says to write the name out), git
+missing, two openings in one command, a library missing beside it. With a library (the shared
+reading's word file `lib/shell-words.py` among them, without which that reading takes every
+`gh pr` command for an opening) or both of jq and python3 missing it refuses only a command whose own text holds gh as a word and then pr, so
+the command that repairs the install (`claude-sync pull`) is never refused; that refusal is of
+"this command", since it cannot tell whether the command opens a pull request, and `gh pr view`
+is refused by it too. STILL RUNNING and FINDINGS UNREAD say what to do next in the command's own
+words; RECORD NOT READ says what could not be read, and the next step where there is one. There
+is no override: an agent that will never report, because the session was restarted under it, is
+ended with a `TaskStop` naming its agent id, read from the answer as above.
+
+A payload that does not hold gh as a word of its own with pr after it leaves at the first test,
+before any library is loaded, which is nearly every command. One that does hold them (`gh pr
+view`, a command quoting those words) goes on to the libraries and is let go by the shared
+reading, and a payload holding a backslash and line break, which can split a word in two, is
+never answered at the first test. The letters alone would decide nothing, since every payload
+names the session's record, under a home folder whose name can hold gh, then a folder named
+projects. The first test is one pass over the payload, whatever its size, and so is each cut the
+guard itself makes of the command: out of the payload where a library is missing, and out of the
+shared reading past the first test (removing a suffix there took 36.7 s at 216 KB, measured
+2026-12-04, and ran past the hook's 60 seconds at 467 KB). Past those the cost is the shared
+libraries' own reading, which the guard does not bound: measured on 2026-12-04, a command of
+1.4 MB written across a line break that opens nothing was answered in 2.3 s, and an opening with
+a body of 1.4 MB in 14.6 s.
+
+Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
+`pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
+(`STILL RUNNING`, `FINDINGS UNREAD`, `RECORD NOT READ`, two joined by a comma), the repository as
+GitHub names it, the branch, the head. Only what resolved is written: the repository once a
+checkout of it was found, the branch and its head once the branch was found there, and a dash
+before that, so a word of the command that named nothing is never written, and no path. The line
+is written after the refusal is printed, in a shell of its own with every error dropped, and the
+write is stopped at a bound the code sets (5 seconds, not measured) if it has not returned, so a
+write that fails or hangs changes neither the answer nor the exit. Past 2 MB the file is set aside as
+`pr-opening-refusals.tsv.1`, replacing the one before, and a new one begun, so the two together
+stay under 4 MB (a line is about 125 bytes, so each file holds about 16,000 refusals). A refusal
+made before the command could be read (the hook's time limit, a payload no reader takes) leaves
+Claude Code's words, or the shared reader's with this guard's next step after them, and a line
+only in the second case.
+
+What it does not see: a reviewer dispatched without the line, a reviewer a subagent dispatched
+(its call is in the subagent's transcript), findings that were shown and not fixed, and the
+session's own reading of the diff, which has no running state. Nor an opening the shared reader `ps_is_gh_pr_create` does not
+read as one, which no gate that reads an opening sees: gh or one of its words held in a variable
+or made by a command substitution, a backslash inside the word gh, `gh api` or curl writing to the
+pulls endpoint, `hub pull-request`, a script or another program that runs gh, a gh alias. One
+cost of reading `GH` as gh: a word of the command that is itself gh in another letter case is
+read as `gh` wherever it stands, so a branch named exactly `GH` after `--head` is read as `gh`
+and refused when the checkout holds no such branch.
+
+Four more it does not see, named with what an independent review measured on 2026-12-04 over 14
+days of one Mac's records (10,318 records, 1,727 `Agent` calls, 586 openings of one pull
+request):
+
+- **A message to a finished reviewer that is not answered yet.** A send starts a run only once
+  it is answered, so an opening made in the same response as the message passes. For an `Agent`
+  call the rule is the other way round (no result yet is running). Measured: 0 openings.
+- **A reviewer's line the reader does not take as the line.** Read as no review, in silence: a
+  sentence with no colon and not in capitals (`Reviewing branch feat/x against main.`), the
+  label in the plural (`REVIEWS BRANCHES: feat/x, feat/y`), a name in curly brackets, and a name
+  with a slash or a bar after it, which is read as a branch of that longer name. Read as an
+  attempt that names no one branch, which refuses every opening while that agent has not
+  reported: words after the branch (`REVIEWS BRANCH: feat/x (head 0123abc)`, a comment after
+  it), the label in capitals with no colon, a heading in capitals that begins with the label's
+  words, and an English sentence that begins `Review branch:`. Measured: of the 1,727 calls, 11
+  held the label's words, 10 read as a review, 1 as prose, and none was unclear or held only a
+  near form.
+- **A reviewer set running again by something this session did not send, while it runs.** The
+  reader counts a later run from the answer to a `SendMessage` in the session's own record, so
+  an agent can be running again with nothing in the record that says so. That review measured
+  31 notices shown that named a followed agent and not its call with no counted run open, 19 of
+  them after no message to the agent at all. What the reader does see is the end of such a run:
+  its report, queued, holds as FINDINGS UNREAD until it is shown, whatever was shown or
+  answered before it (in the 12:37 PM count of 2026-12-04, 10,499 records, every `Agent` call
+  followed: of 312 reports naming the agent only that were queued, 25 on 23 calls came with no
+  counted run open and the first run over, each shown later in the same record). A second one
+  queued while every counted run already has a report waiting is another run's where its
+  notice's text is not that of a report still waiting, and is counted too, so the showing of one
+  leaves the other unread. One whose text is that of a report still waiting is that report
+  queued again, and its one showing ends it (the same count: 1 report queued while every counted
+  run had one waiting, its text not one of theirs, and none queued again with the text of one
+  still waiting. Read by each block's text on the line as the reader reads it, without the
+  reader's state, and recounted at 1:34 PM ET on 2026-12-04 over 14 days, 10,511 records: 411
+  distinct reports with no tool use id of their own were enqueued, 3 of them on two or more
+  queue lines, and all 3 were shown on no line, so none was shown on one or more lines but fewer
+  than it was enqueued on). A stop's notice queued for the first
+  run, naming the agent only or carrying the call's id, says that run is over before the notice
+  is shown, so a report queued behind it is held the same way, whatever the notice's showing or
+  a stop's answer says. Not held: the time between that run starting and its report being
+  queued, and such a report queued while the call's first run is still read as running with no
+  stop's notice queued for it, which holds as STILL RUNNING and is said as stopped once the
+  report is shown.
+- **Which run a stop's notice is for, where its queue line follows a message's answer.** A
+  notice of a stop that names the agent and not the call is read as the run's that was going at
+  its queue line. One queued after a message was answered as having resumed the agent is read
+  as the resumed run's, and shown it ends that run, said as stopped. The record cannot say
+  whether it is that run's (a true stop) or the first run's, queued late, in which case the
+  opening passes while the resumed run may be going. The count owed to the later runs is not
+  tied to the run a notice was queued in either, so one queued in one resumed run can be paid
+  by the next. And a notice queued for the first run is not read as that run being over when a
+  message is judged, so a message answered with no resumed field after it starts no run.
+  Measured: in the 3 real notices with the status stopped the queue line came first and no
+  message lay between it and the showing (0 of 3), and whether Claude Code can write the queue
+  line after a message's answer is not established.
+
+Two more, in how a notification block is read, named with what a seventh independent review
+measured on 2026-12-04 over 14 days of one Mac's records:
+
+- **A block quoted inside another whose tags do not pair.** A block runs to the closing tag that
+  pairs with its opening tag, so a notice quoted whole inside a report is content. Where the
+  report's text also holds a lone opening or closing tag, the tags do not pair, the block ends
+  at its first closing tag, and a notice quoted after that point is read as a notice of its own:
+  a stop's notice of a running reviewer quoted there passes the opening. Reading such a block to
+  the line's end instead would make a real notice after it on the same line a notice for nobody,
+  which the suite pins as read. Measured on 2026-12-04: of 3,939 lines the reader takes for a followed call,
+  each holds one opening tag in its own text, so no quoted block was met.
+- **A block with no summary and no result.** Its tool use id and status are the ones before its
+  summary or result, which for such a block is the whole block, so a call's id written in its
+  words after the status is read as the block's own. Measured on 2026-12-04: all 8,677 queued notices that
+  name a task hold a summary or a result.
+
+Two more an eighth independent review named on 2026-12-04 from made up records:
+
+- **A report queued again after it was shown, or queued a second time with a text that differs
+  from the first.** Each is read as the report of another run, waiting, so the reviewer holds as
+  FINDINGS UNREAD until that queue line is shown, and where Claude Code never shows it the
+  opening stays refused until Dan opens the pull request: it holds, and never passes. Not
+  measured as such: in the 1:34 PM count of 2026-12-04, the 3 reports queued on two or more
+  queue lines were shown on no line.
+- **A report whose own text holds a lone closing tag, with a stop's notice for another reviewer
+  after it on the same line, its own tags written before its task id.** The report's block ends
+  at that lone closing tag, so the stop's notice after it is read as that reviewer's own, its run
+  is ended as stopped, and the opening passes while it may be running. So does a notice written
+  into a block in a layout or letter case Claude Code does not write (`<Summary>` first, holding
+  a call's id). It is the class of the first entry above, tags that do not pair, in another
+  spelling, and it was not met for the same reason.
+
+Tests: `payload/hooks/test-review-before-pr-gate.sh`.
+
+`review-after-pr-nudge.sh` (PreToolUse on Agent, advisory, 15 seconds) meets the same rule from the
+other side. When a session starts a review agent, an `Agent` call whose brief carries
+`REVIEWS BRANCH: <branch>` read by `lib/review-agents.py` exactly as the gate reads it, on a branch
+whose pull request is already open, the session is told as additional context, never as a refusal,
+that the review should have come before the pull request opened, since a fix pushed for what it
+finds starts every check again. It covers the openings the gate never saw: a pull request opened
+by hand, from another session, or before the gate was installed. The repository is the one the
+session's folder is a checkout of, found by `po_checkout_slug` in `lib/pr-opening.sh`, the gate's
+own lookup, and the open pull requests come from `gh pr list --state open`, bounded at 8 seconds
+(that bound and the 15 second hook limit are set in the code, not measured).
+It says nothing wherever it cannot tell: no such line, a folder that is no checkout of a GitHub
+repository, gh failing, slow or answering in another shape, a merged or closed pull request, or an
+open one from a fork's branch of the same name. Silence never claims the branch has no pull
+request. It is registered without `onFailure` block, so a crash or a timeout lets the Agent call
+go ahead. Tests: section 7 of `payload/hooks/test-review-before-pr-gate.sh`.
+
+Whether the change worked is judged by two figures the issue names, printed by
+`python3 -I tools/review-before-pr-count.py --pr-figures --from YYYY-MM-DD --to YYYY-MM-DD`: of
+the pull requests `gh pr create` opened in this Mac's records whose opening falls in the window
+(US Eastern, the second day not included), the share of the merged ones with a push after they
+opened, with its n, and the median minutes from opened to merged, with its n. Each pull request's
+state, times and commit dates come from `gh pr view`, read only. A push after opening is a commit
+whose commit date is after the opening; a second share leaves out merges that bring the base branch
+in, which come from the base moving. A commit made before the opening and pushed after it is not
+seen. The issue's own baseline (26%, 41 minutes, measured over 2026-11-26 to 2026-12-03) came from a count over session records whose
+script was not kept, so the figures are compared against the same tool run over the week before
+the change, not against those numbers.
+
+How often it would have held on a Mac's own history is counted by
+`python3 -I tools/review-before-pr-count.py --days 14`, read only, printing counts under fixed
+labels and never a word from a record. The counts come from the guard's own code: an opening is
+what `ps_is_gh_pr_create` reads as one, its branch is what `lib/pr-opening.sh` reads (the function
+the guard calls), and a review agent's state is what `lib/review-agents.py` reads from the record
+up to that opening. Before any record is read, records the script writes itself, with known
+answers, go through the same counting, and one wrong count stops the run. It counts the declared
+reviews the guard reads, which are zero by construction over history older than the line, the
+briefs that hold the label's words anywhere with how many of them the guard reads no review from
+(the words are prose there), and as an upper bound the agents with the word review in their
+description. For an agent still running at
+an opening it says whether it reported later, was stopped, or did neither by the end of the
+record (an agent lost with a restarted session reads that way, and so does a record that simply
+ends), and on a line of its own how many of those openings met an agent that had finished and
+was running again after a message. On another line it counts the openings, not held, met by an
+agent whose first run ended with no report of its own and whose later run had reported, whether
+a message of the record started that run or its report was queued with no message behind it.
+The lessons review's state at a
+past opening is recorded nowhere and is not counted from records. What the guard itself refused
+once installed is counted from its ledger, by case and for both halves, and a Mac with no ledger
+is said to have none (`--ledger` names another file). Tests: `tools/test-review-before-pr-count.sh`.
+
 #### Scoring the review itself
 
 `tools/review-score.py` (claude-config#1355) measures how good the review is, not whether it ran:
@@ -5123,6 +5494,69 @@ Reading an old checkout is the other half, and that one is said rather than refu
   It is wired to SessionStart only, never to a prompt.
   Tests: `hooks/test-repo-visibility-notice.sh`.
 
+### Commands a shell is handed without a string
+
+A gate reads the commands in a string a shell is handed, `bash -c '...'`. A shell takes its
+commands in other ways, and the reader gave a gate none of them: `echo '...' | bash` ran a guarded
+command past every gate that reads records (#4507). Measured on 2026-12-05 against real bash and
+zsh, with stand in programs recording what ran: of 652 generated calls, each of which runs its
+guarded command, the reader read 18, and across eleven gates 867 of 1,628 answers passed a call
+that ran the command.
+
+`lib/shell-words.py` now reads the text as the shell's commands, one wrapper deeper, wherever the
+line itself states it: the words of an `echo` or a `printf`, a heredoc or a here string, any of
+those through `cat`, `tee`, a `{ }` group or a subshell, a process substitution given to the shell
+as its input or as its script, and a file the line writes with a redirection or `tee` and then
+runs, sources or hands to a shell. `builtin` in front of `command`, `eval`, `source` or `.` is
+read as those words are without it. The shell's own record keeps the reason it is not read by its
+words, so a gate that refuses a shell beside its guarded command still does.
+
+A text made as the line runs cannot be read: the output of `sed` or any other filter, piped to the
+shell or written to the file it then runs, and an `echo` holding a backslash. The reading then
+says it may leave a command out (`read` exits 3, and `read_crudely()` answers for a caller of
+`every_command()`), as it already did for a quote that never closes, and every gate judges such a
+call by the words it holds. The merge gates refuse every shell fed such a text on its input, as
+they did, and since #4507 every command that runs, sources or feeds a shell a file the same
+command wrote with such a text, which they used to read as the file on disk before the command
+ran (`handed_unread()` in the reader gives each command that hands a shell such a text, and says
+which read a file the line wrote). The Slack drafts gate judges what each shell is handed by its
+own walk, which reads more than the reader does (a file `cat` copies, a script on disk), reads it
+with the rules of a script, and refuses a shell fed a text it cannot read. So it asks the reader
+for the reading without those texts (`every_command(..., feed="builtin")`). Given them, it judged
+a script's lines a second time as commands typed on the line, and refused 9 of the 39 real
+commands below, all of which it passes on main. That walk sees no shell behind `builtin`, so
+there, and only there, the gate takes the reader's records of what the shell is handed, refuses
+where the reader cannot read the text, and judges a command behind `builtin` a second time with
+no wrapper named, as it did before the reader named one.
+`temp-worktree-gate.sh` already judged it by its words, and since #4507 so do `no-verify-gate.sh`
+and `amend-force-push-gate.sh` (`lib/agent-overrides.py` exits 3 where it found nothing in such a
+reading), `db-write-ask.sh` (asks, and `read-only-query-allow.sh` approves none),
+`payload-write-gate.sh` (every payload path the call holds is taken for a write) and
+`stacked-branch-delete-gate.sh`. Over the 70,059 distinct Bash commands sessions ran in the week
+before, 20 are read that way (4 before the change), and no command lost a record. None of the 20
+names a skip, a rewrite, a database client or a branch delete; 6 name a payload path (1 before).
+The 39 commands of that week whose reading the change touches (13 hand a shell such a text, 23
+gained a record, 16 are newly read that way, some in more than one group) get the answer from the
+Slack drafts gate that they got before.
+
+What keeps it true is a generator, `lib/shell-feed-shapes.py`. It combines 32 ways of feeding a
+shell, the shells `bash`, `sh`, `zsh` and `dash` behind nothing, `command`, `exec`, `env` and
+`builtin command`, and 12 forms with no shell of their own (`eval`, `source`, a file run by its
+path) into 652 calls, a fixed list. Each call is run under real bash and zsh in an empty folder
+with stand ins for `git`, `gh`, `psql`, `curl` and `cp` that record their words and run nothing.
+`test-shell-feed-shapes.sh` asks the reader about every call; `test-shell-feed-shapes-gates.sh`
+and `test-shell-feed-shapes-merge-gates.sh` ask eleven gates about 148 calls each, chosen so that
+every feeder, every shell and every word in front is asked of every gate, and the two feeders
+whose text is made as the line runs are asked behind every shell and word in front. A call a shell
+ran its guarded command from, which the reader did not read or a gate passed, fails the suite. A
+shell this machine lacks is named on a `SUITE-PART-UNMEASURED` line and its calls are not counted.
+`FEED_SHAPES_ALL=1` asks each gate about all 652.
+
+Not read, and passed by the gates that judge by words: a filter that makes a command none of whose
+words the call holds (`rev`, `base64 -d`), and a script written by `cp`, `mv`, `curl -o` or an
+inline script and then run, which the reader still gives as a script file whose commands are in
+the file.
+
 ### Gates that ask the reader which lines it is unsure of
 
 Every gate reads a Bash command through one reader, `lib/shell-words.py`. It took a `#` for a
@@ -5197,7 +5631,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-four PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 300 seconds,
+Forty-five PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 300 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -5488,6 +5922,18 @@ start reads the payload and finds no skip
 2026-11-05: 0.007 to 0.008 seconds on `git push -u origin fix/2302-slack-drafts-only`, five readings
 at load average 48 by bash's timer around the gate alone, since a command naming no Slack endpoint,
 script file or interpreter is answered before anything loads; it acts on a Slack send, not a push
+
+</td></tr>
+<tr><td>
+
+`review-before-pr-gate.sh` (#4358)
+
+</td><td>
+
+2026-12-06: 0.0058 to 0.0061 seconds on `git push -u origin fix/4358-review-before-pr-create`,
+five readings at load average 15 by a python timer around the gate alone, since a payload naming
+no gh word with pr after it is answered by one expression before anything loads; it acts on
+`gh pr create`, not a push
 
 </td></tr>
 <tr><td>
@@ -9953,6 +10399,24 @@ a merge no longer runs the suites twice on the same files (claude-config#2717, D
 2026-11-10). Every tree on main still has a verdict of its own, which is what #594 kept every main
 run for: a sync push from a Mac, or any commit whose tree no pull request passed, runs in full, and
 so does a push to another branch or a run by hand.
+
+A pull request whose commits credit Claude as an author is red, wherever the commits were made
+(claude-config#4173). On the Macs the `attribution` setting in `settings.json` is the only thing
+that keeps that credit off commits and pull requests, and no hook checks it; a cloud thread loads
+none of the Mac's setup, writes the credit, and GitHub copies it onto main when the pull request is
+squashed. So the last step of the `deal` job runs `tools/ci-commit-credit.sh` over exactly the
+commits the pull request adds, on every pull request run, a run that stands on an earlier green
+tree included, since a tree says nothing about what its commits' messages hold. A commit credits
+Claude when a line of its message is a co-author trailer naming Claude, when a line opens with the
+harness's "Generated with" sentence naming Claude Code, or when its author or committer is Claude,
+which a squash would write onto main as a co-author. A `Claude-Session:` line is not credit and
+passes, and so does the sync's own name, which begins with the same letters. The failing step names
+each commit and the line or name that does it, and a run that could not read the commits fails in
+its own words and is never a pass. Clearing it means the commit has to leave the pull request: a
+new branch from main with the same changes in commits made without the credit, and a new pull
+request from it. What it does not cover: a pull request's description, a push straight to main, and
+a merge made without waiting for the checks, since nothing on main requires one. Suites:
+`tools/test-ci-commit-credit.sh` and the #4173 section of `tests/test-ci-workflow.sh`.
 
 Run ONE section while iterating, which is the fast path:
 
@@ -15512,7 +15976,19 @@ version too. Since #4403 these questions are built from parts like the result qu
 out of the job's own record, and asked only with the session's recommendation. The on return
 question says what git shows was built under the release: where nothing was, it offers both
 versions again, and where the guard could not tell, it says so and never words the job as
-built. The list at a session start measures a release the same way before it names it. Any
+built. Since #4556 the version Dan chooses at the nothing built question is his pick, where no
+version of the offer takes anything away or deletes a file: the mod writes it to the offer,
+which is still waiting, with the write the offer's own picker uses, so the offer is not asked
+again and the session claims it. It is written only from the label he chose in the dialog, and
+only where the question he read is the one the mod words from that offer as the store holds
+it. Where a version takes something away or deletes a file, which that question does not show
+him, and where the offer is gone, unread, declined or changed or the pick is not written, his
+answer is kept on the question, no pick is, and the session is told to make the offer again.
+An offer he already answered at its own picker is left as it is: the same version is told as
+the pick that stands, and another with both answers, nothing built until he says which stands.
+The line for his answer in `decisions.jsonl` is written after the pick and says what came of
+it, so it says "recorded as your pick on its offer" only where the pick was written. The list
+at a session start measures a release the same way before it names it. Any
 other wording under that source is refused, and only a label Dan chose in the dialog is
 recorded. The hold is a `classic.Stop` hook, which runs only while the managed
 settings file keeps Claude Code's security default out of first place; without it the list at
