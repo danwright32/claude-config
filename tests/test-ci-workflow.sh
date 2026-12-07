@@ -1589,6 +1589,110 @@ grep -qE '^[[:space:]]+DEVELOPER_DIR:[[:space:]]*/Applications/Xcode_[0-9][0-9.]
   && check "#3981 the job names its Xcode by version, never the image's default" ok \
   || check "#3981 the job names its Xcode by version, never the image's default" "no DEVELOPER_DIR naming /Applications/Xcode_<version>.app in the app job"
 
+# ---------------------------------------------------------------------------
+# #4173: a pull request whose commits credit Claude as an author is red, wherever they were made.
+# ---------------------------------------------------------------------------
+# One step of the deal job, the one job that runs in full on every pull request run: the parts and
+# the fan in skip their work when the tree already passed, and a tree says nothing about what its
+# commits' messages hold. So the step's only condition is the event, and it can fail the job.
+CREDIT_STEP="No commit of this pull request credits Claude as an author"
+credit_wiring(){ # credit_wiring <workflow> -> ok, or each thing wrong
+  local out="" s
+  s="$(step_lines "$1" deal "$CREDIT_STEP")"
+  [ -n "$s" ] || { echo "no deal step named '$CREDIT_STEP';"; return; }
+  { [ "$(grep -cE '^[[:space:]]*if:' <<< "$s")" -eq 1 ] && grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'pull_request'[[:space:]]*$" <<< "$s"; } \
+    || out="$out the step's condition is not the pull request event alone, so some pull request run would go unread;"
+  grep -qE '^[[:space:]]*continue-on-error:' <<< "$s" && out="$out the step can fail without failing its job;"
+  grep -qE '^[[:space:]]*bash tools/ci-commit-credit\.sh ' <<< "$s" || out="$out the step does not run tools/ci-commit-credit.sh;"
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+r="$(credit_wiring "$REAL")"
+[ "$r" = ok ] \
+  && check "#4173 the deal job reads every pull request run's commits for credit to Claude, a run standing on an earlier green tree included" ok \
+  || check "#4173 the deal job reads every pull request run's commits for credit to Claude, a run standing on an earlier green tree included" "$r"
+# The controls: the step gone, the step skipped on a reuse, and the step unable to fail its job.
+awk -v drop="$CREDIT_STEP" '/^      - / { s = 0 } /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == drop) } !s' "$REAL" > "$TMPROOT/no-credit-step.yml"
+r="$(credit_wiring "$TMPROOT/no-credit-step.yml")"
+case "$r" in
+  "no deal step named"*) check "#4173 a workflow without the credit step is refused, naming it" ok ;;
+  *) check "#4173 a workflow without the credit step is refused, naming it" "got: $r" ;;
+esac
+awk -v at="$CREDIT_STEP" '
+  /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == at) }
+  s && /^        if:/ { sub(/[[:space:]]*$/, ""); $0 = $0 " && steps.reuse.outputs.reused-run == \047\047" }
+  { print }' "$REAL" > "$TMPROOT/credit-skipped-on-reuse.yml"
+r="$(credit_wiring "$TMPROOT/credit-skipped-on-reuse.yml")"
+case "$r" in
+  *"not the pull request event alone"*) check "#4173 a credit step skipped on a reused tree is refused" ok ;;
+  *) check "#4173 a credit step skipped on a reused tree is refused" "got: $r" ;;
+esac
+awk -v at="$CREDIT_STEP" '
+  { print }
+  /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); if (l == at) print "        continue-on-error: true" }' "$REAL" > "$TMPROOT/credit-cannot-fail.yml"
+r="$(credit_wiring "$TMPROOT/credit-cannot-fail.yml")"
+case "$r" in
+  *"can fail without failing its job"*) check "#4173 a credit step that cannot fail its job is refused" ok ;;
+  *) check "#4173 a credit step that cannot fail its job is refused" "got: $r" ;;
+esac
+
+# The step's own script, as a pull request run runs it: in a checkout one commit deep of GitHub's
+# merge of the pull request into its base, fetched from a repository standing for GitHub, with the
+# real tool. The base holds an old credited commit, which is main's and never the pull request's.
+credit_body="$(step_run_body "$REAL" deal "$CREDIT_STEP")"
+CREDIT_TOOL="$DIR/../tools/ci-commit-credit.sh"
+CW="Clau""de"; CT="Co-authored""-by"
+cr_git(){ GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=Dan GIT_AUTHOR_EMAIL=dan@example.invalid GIT_COMMITTER_NAME=Dan GIT_COMMITTER_EMAIL=dan@example.invalid git "$@"; }
+CO="$TMPROOT/credit-origin"; mkdir -p "$CO"
+cr_git -C "$CO" init -q -b main
+cr_git -C "$CO" config uploadpack.allowFilter true
+cr_git -C "$CO" config uploadpack.allowAnySHA1InWant true
+cr_git -C "$CO" commit -q --allow-empty -m "Start"
+cr_git -C "$CO" commit -q --allow-empty -m "Old, on main before the rule"$'\n\n'"$CT: $CW <old@example.invalid>"
+credit_old="$(cr_git -C "$CO" rev-parse HEAD)"
+cr_git -C "$CO" branch clean; cr_git -C "$CO" branch credited; cr_git -C "$CO" branch lone
+cr_git -C "$CO" commit -q --allow-empty -m "Main moves on"
+# credit_pull <branch> <number> <message of its second commit>: two commits on the branch, then the
+# merge GitHub would make of it into main, under the ref GitHub keeps it at.
+credit_pull(){
+  cr_git -C "$CO" checkout -q "$1"
+  cr_git -C "$CO" commit -q --allow-empty -m "First of $1"$'\n\n'"$CW-Session: https://example.invalid/code/session_1"
+  cr_git -C "$CO" commit -q --allow-empty -m "$3"
+  cr_git -C "$CO" checkout -q --detach main
+  cr_git -C "$CO" merge -q --no-ff -m "Merge $1 into main" "$1"
+  cr_git -C "$CO" update-ref "refs/pull/$2/merge" HEAD
+}
+credit_pull clean 1 "Second of clean"
+credit_pull credited 2 "Second of credited"$'\n\n'"$CT: $CW <new@example.invalid>"
+credit_new="$(cr_git -C "$CO" rev-parse credited)"
+# credit_run <name> <ref to check out, one commit deep>: sets credit_out and credit_rc.
+credit_run(){
+  local c="$TMPROOT/credit-$1"
+  mkdir -p "$c/tools" && cp "$CREDIT_TOOL" "$c/tools/" 2>/dev/null
+  cr_git -C "$c" init -q
+  cr_git -C "$c" remote add origin "file://$CO"
+  cr_git -C "$c" fetch -q --no-tags --depth=1 origin "$2" && cr_git -C "$c" checkout -q --detach FETCH_HEAD
+  credit_out="$(cd "$c" && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GITHUB_ACTIONS="" bash -e -c "$credit_body" 2>&1)"; credit_rc=$?
+}
+if [ -z "$credit_body" ]; then
+  check "#4173 the credit step was found to run" "no run body under '$CREDIT_STEP'"
+else
+  credit_run clean refs/pull/1/merge
+  [ "$credit_rc" -eq 0 ] && grep -q '2 commit(s)' <<< "$credit_out" \
+    && check "#4173 from a checkout one commit deep the step reads the pull request's two commits, and a session line passes" ok \
+    || check "#4173 from a checkout one commit deep the step reads the pull request's two commits, and a session line passes" "exit $credit_rc: $credit_out"
+  credit_run credited refs/pull/2/merge
+  if [ "$credit_rc" -ne 0 ] && grep -qF "commit ${credit_new:0:12} " <<< "$credit_out" && grep -qF "$CT: $CW <new@example.invalid>" <<< "$credit_out" && ! grep -qF "${credit_old:0:12}" <<< "$credit_out"; then
+    check "#4173 a pull request with a credited commit fails the step, naming that commit and line and not main's old one" ok
+  else
+    check "#4173 a pull request with a credited commit fails the step, naming that commit and line and not main's old one" "exit $credit_rc: $credit_out"
+  fi
+  # A checkout that is no merge of two parents names no pull request's commits, and is never a pass.
+  credit_run lone refs/heads/lone
+  [ "$credit_rc" -ne 0 ] && grep -qi 'nothing was checked' <<< "$credit_out" \
+    && check "#4173 a checkout that is not a pull request's merge fails the step, saying nothing was checked" ok \
+    || check "#4173 a checkout that is not a pull request's merge fails the step, saying nothing was checked" "exit $credit_rc: $credit_out"
+fi
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
