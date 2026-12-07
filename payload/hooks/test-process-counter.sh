@@ -188,7 +188,7 @@ printf '2026-12-02T10\t5\tz\377sh\tabcdef0123\t300\t10666\t0\t180\n' > "$STATE_D
 odd_locale=""
 if . "$HERE/lib/test_bad_byte_locale.sh"; then odd_locale="$(bad_byte_locale)"
 else fail=$((fail + 1)); echo "FAIL: lib/test_bad_byte_locale.sh is missing, so the hourly row with a byte that is not UTF-8 has no locale to run under"; fi
-if [ -n "$odd_locale" ]; then
+if [ -n "$odd_locale" ] && bad_byte_measured python-file "the hourly row with a byte that is not UTF-8"; then
   LC_ALL="$odd_locale" NOW=1796277000 pc "$ORDINARY" poll >/dev/null
   LC_ALL="$odd_locale" NOW=1796280600 pc "$ORDINARY" poll >/dev/null
   check "a byte that is not UTF-8 in a kept hourly row: the next hour's row is still written" grep -qE '^2026-12-03T00	22	prog1	' "$STATE_DIR/hourly.log"
