@@ -402,13 +402,15 @@ class Reader:
     def feed(self, number, raw):
         reviews = self.reviews
         declares_one = self.hint(raw)
-        ids = [i for i in reviews if i.encode() in raw]
+        # An id holding a lone surrogate encodes to bytes no line holds, so it matches nothing
+        # rather than raising or matching another id's text.
+        ids =[i for i in reviews if i.encode("utf-8", "surrogatepass") in raw]
         stops = bool(reviews) and b'"TaskStop"' in raw
         # A send may name the agent by a name, so every send is read once an agent is followed.
         sends = bool(self.agents) and b'"SendMessage"' in raw
-        answers = any(i.encode() in raw for i in self.stops) or any(i.encode() in raw for i in self.sends)
+        answers = any(i.encode("utf-8", "surrogatepass") in raw for i in self.stops) or any(i.encode("utf-8", "surrogatepass") in raw for i in self.sends)
         # A resumed run's report names the agent as its task id.
-        named = [a for a in self.agents if a.encode() in raw]
+        named = [a for a in self.agents if a.encode("utf-8", "surrogatepass") in raw]
         if not (declares_one or ids or stops or sends or answers or named):
             return
         text = raw.decode("utf-8", "replace")
@@ -689,7 +691,7 @@ def read_reviews(path, branch, call=None, agent=None):
     read like the rest, since an Agent call made just before it is written just before it.
     """
     reader = Reader(lambda prompt, description: follows(prompt, branch), declares, path)
-    needle = call.encode() if call else None
+    needle = call.encode("utf-8", "surrogatepass") if call else None
     own = agent_records(path, agent) if agent else None
     seen = needle is None
     offset, number = 0, 0

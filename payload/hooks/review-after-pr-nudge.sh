@@ -50,6 +50,7 @@ command -v python3 >/dev/null 2>&1 \
 
 payload="$(ps_clean_payload "$payload")"
 cwd="$(printf '%s' "$payload" | python3 -c 'import json, sys
+sys.stdout.reconfigure(errors="replace")
 try:
     d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
 except ValueError:
