@@ -200,7 +200,30 @@ test('a subagent, a picker of several questions this mod did not build, and a ro
   expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: '', recommend: false }] }, 'm1')).deny).toContain('row 4.1 needs "says"')
   expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }], beside: { source: 'scope-modes-morning:x', question: {} } }, 'm1')).deny).toContain('"beside" is not a question a guard handed over')
   const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }] }, 'm1')
-  expect(inputIn(made).questions[0]?.options.map(o => o.label)).toEqual(['None: run nothing (Recommended)', '4.1 Merge pull request 4603'])
+  const built = inputIn(made)
+  expect(built.questions[0]?.options.map(o => o.label)).toEqual(['None: run nothing (Recommended)', '4.1 Merge pull request 4603'])
+  // A call of several questions under the morning's source that is not the one this mod built and keeps.
+  const several = { questions: [built.questions[0], { ...built.questions[0], question: 'Run the merge too?' }], metadata: { source: built.metadata.source, parts: [built.metadata.source, built.metadata.source] } }
+  expect((await askPicker($, several as never, 'q1')).deny).toContain('This is not the morning picker scope modes built, to the letter')
+  expect(w.asked).toEqual([])
+})
+
+test("a page that holds only the other guard's rows, pasted with none ticked, is answered in words: no picker with no question is built (#4561)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 4603 --squash', 'm1'))).toMatch(/^Blocked overnight/)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false }], beside: GUARD_BESIDE }, 'm1')
+  expect(made.deny).toBeUndefined()
+  expect(made.result).toContain("The other guard's rows are on a page")
+  const back = await tool4561($, { pasted: 'Morning ticks m1: none | other: none' }, 'm2')
+  expect(back.deny).toBeUndefined()
+  expect(back.result).toBe(
+    'Nothing was built to ask: the page held no row of this morning\'s own, and Dan ticked none of the bigger is better guard\'s rows on it. If he chose to pick those himself, call mcp__bigger-is-better__batch again with "ticked": [] beside the same "bigger" and "why", and ask with the input it hands back: his answer there is what keeps each as built. If he already answered the guard\'s question in the picker, nothing more is needed.',
+  )
+  // A tick on one of the guard's rows is still read back by that guard alone.
+  expect((await tool4561($, { pasted: 'Morning ticks m1: none | other: t3' }, 'm3')).deny).toContain('call mcp__bigger-is-better__batch again with "ticked": ["t3"]')
   expect(w.asked).toEqual([])
 })
 // The last line of the file (#3446): its closing checks read every world above.

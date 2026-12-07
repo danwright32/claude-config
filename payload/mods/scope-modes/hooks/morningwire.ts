@@ -45,7 +45,7 @@ export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges:
   lookKinds(o.look).forEach((_, k) => required.set(`7.${k + 1}`, undefined))
   sameRows(o.parked).forEach((_, k) => required.set(`8.${k + 1}`, undefined))
   for (let k = 1; k <= o.banned; k++) required.set(`9.${k}`, undefined)
-  morningRows = { required, optional: new Set() }
+  morningRows = { required }
 }
 
 // A held or refused call whose label says the reader could not tell what it does: the only kind a green pull request settles.
@@ -54,6 +54,9 @@ const HELD_WORKTREE = /(\/[^\s"'`;|&]+\/\.claude\/worktrees\/[A-Za-z0-9._-]+)/g
 const CALL_MERGES = /merge/i
 // gh's subcommands whose one number is a pull request or an issue: a run's or a release's number is neither.
 const NAMES_ITEM = new Set(['pr', 'issue'])
+// The gh actions a closed pull request or issue leaves nothing to do. Any other (a reopen, a
+// comment, an edit) still acts on a closed one, so its row is asked.
+const MOOT_WHEN_CLOSED: Readonly<Record<string, ReadonlySet<string>>> = { pr: new Set(['merge', 'close', 'ready', 'update-branch']), issue: new Set(['close']) }
 
 const prOpenAndGreen = async (io: MorningIo, repo: string, n: number): Promise<boolean> => {
   const r = await io.gh(['pr', 'view', String(n), '--repo', repo, '--json', 'state,statusCheckRollup'])
@@ -68,7 +71,8 @@ const prOpenAndGreen = async (io: MorningIo, repo: string, n: number): Promise<b
 }
 
 // Whether a held or refused call is still needed (#4561), or the fact that settles it: the worktree
-// it ran in is gone, everything it names on GitHub is closed or merged, or, for a call the reader
+// it ran in is gone, everything it names on GitHub is closed or merged and no command of it still
+// acts on a closed pull request or issue (MOOT_WHEN_CLOSED), or, for a call the reader
 // could not tell the effect of and whose words name no merge, the pull request it names is open with
 // every check green (a merge still waits on Dan however green its pull request is). What a call
 // names is read as the mod's other rules read it: the one pull request or issue each gh command or
@@ -98,6 +102,7 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
     return null
   }
   const moved = movesFolder(cmds)
+  const actsWhenClosed = new Set<string>()
   for (const c of cmds) {
     const reading = c.mergeHelper ?? (c.gh && NAMES_ITEM.has(c.gh.sub) ? c.gh : undefined)
     if (!reading) continue
@@ -105,6 +110,7 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
     const repo = run?.repo ?? own
     if (!run || !repo) return null
     named.push({ repo, number: run.number })
+    if (c.mergeHelper === undefined && !MOOT_WHEN_CLOSED[reading.sub]?.has(reading.act)) actsWhenClosed.add(`${repo}#${run.number}`)
   }
   const said: string[] = []
   const seen = new Set<string>()
@@ -114,7 +120,7 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
     seen.add(key)
     const name = item.repo === own ? `#${item.number}` : key
     const state = await io.itemState(item).catch((): ItemState => ({ state: 'unchecked', why: 'not read' }))
-    if (state.state === 'closed') said.push(`${name} is closed or merged`)
+    if (state.state === 'closed' && !actsWhenClosed.has(key)) said.push(`${name} is closed or merged`)
     else if (state.state === 'open' && UNCERTAIN_CALL.test(h.label) && !CALL_MERGES.test(text) && (await prOpenAndGreen(io, item.repo, item.number))) said.push(`pull request ${name} is open with every check green`)
     else return null
   }
@@ -193,6 +199,10 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     if (ticks.other.some(k => !other.some(r => r.key === k))) return { deny: 'The pasted line names a row of another guard that is not on this morning\'s page.' }
     if (ticks.other.length && beside === undefined)
       return { deny: `The page also holds the bigger is better guard's rows, which only that guard reads back: call mcp__bigger-is-better__batch again with "ticked": ${JSON.stringify(ticks.other)} beside the same "bigger" and "why", then call this tool again with the same "pasted" and what it answers as "beside".` }
+    // A page of the other guard's rows alone, with none ticked, leaves this mod nothing to read back:
+    // a call of no questions is never built. Only that guard's own picker keeps or builds its rows.
+    if (!morningPage.page.length && beside === undefined)
+      return { result: 'Nothing was built to ask: the page held no row of this morning\'s own, and Dan ticked none of the bigger is better guard\'s rows on it. If he chose to pick those himself, call mcp__bigger-is-better__batch again with "ticked": [] beside the same "bigger" and "why", and ask with the input it hands back: his answer there is what keeps each as built. If he already answered the guard\'s question in the picker, nothing more is needed.' }
     const kept = readBackCall(id, morningPage, ticks.rows, beside)
     const fault = unread(kept)
     if (fault !== undefined) return { deny: `${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked.` }
@@ -264,7 +274,7 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
   if (morningRows !== undefined) {
     const still = new Set(t.open.flatMap(o => o.rows))
     const required = new Map([...morningRows.required].filter(([n]) => !(t.ticked.includes(n) || t.left.includes(n)) || still.has(n)))
-    morningRows = { required, optional: morningRows.optional }
+    morningRows = { required }
   }
   return said
 }

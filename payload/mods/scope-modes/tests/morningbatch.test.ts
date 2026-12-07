@@ -17,7 +17,7 @@ const BESIDE: Beside = {
   question: { question: '16 jobs were built as you asked while you were gone.', header: 'On return', multiSelect: false, options: [{ label: 'Keep all 16 as built (Recommended)', description: 'No bigger version is built.' }, { label: 'Choose which myself', description: 'Nothing is recorded yet.' }] },
   rows: [{ key: 't1', label: 'Making report 1 faster', description: 'You get: a faster report' }],
 }
-const offeredFor = (rows: readonly TickRow[], optional: string[] = []): Offered => ({ required: new Map(rows.map(r => [r.n, r.n.startsWith('3.') ? MERGE_CHOICES : undefined])), optional: new Set(optional) })
+const offeredFor = (rows: readonly TickRow[]): Offered => ({ required: new Map(rows.map(r => [r.n, r.n.startsWith('3.') ? MERGE_CHOICES : undefined])) })
 const answersOf = (kept: { questions: { question: string }[] }, given: Record<number, unknown>) => Object.fromEntries(Object.entries(given).map(([i, a]) => [kept.questions[Number(i)]?.question, a]))
 
 test('a morning shaped like 2026-12-06 is one call of four questions: the other guard\'s question, then the eight merges as ticks, and the nine held rows on the page', () => {
@@ -122,7 +122,7 @@ test('what Dan ticked on the page is read back to him, and only his choice to re
 
 test('the tool takes rows only where every row that needs Dan is there once, each said in plain words with a recommendation, a merge naming its control and the work MacBook count', () => {
   const rows = [merge(1), held(1)]
-  const offered = offeredFor(rows, ['7.1'])
+  const offered = offeredFor(rows)
   expect(rowsOf({ rows }, offered)).toEqual({ rows, alone: [] })
   const problem = (input: Record<string, unknown>, of: Offered = offered) => (rowsOf(input, of) as { problem?: string }).problem ?? ''
   expect(problem({ rows: [merge(1)] })).toContain('every row that needs Dan is asked: 4.1 is missing')
@@ -135,14 +135,14 @@ test('the tool takes rows only where every row that needs Dan is there once, eac
   expect(problem({ rows: [merge(1), { ...held(1), says: 'two\nlines' }] })).toContain('row 4.1 needs "says"')
   expect(problem({ rows: 'x' })).toContain('"rows" must be a list of rows')
   // A question noted with more or fewer than two choices is asked alone, and one with two is always a row.
-  const three: Offered = { required: new Map<string, readonly string[] | undefined>([['3.1', ['A', 'B', 'C']], ['3.2', MERGE_CHOICES]]), optional: new Set() }
+  const three: Offered = { required: new Map<string, readonly string[] | undefined>([['3.1', ['A', 'B', 'C']], ['3.2', MERGE_CHOICES]]) }
   expect(rowsOf({ rows: [merge(2)], alone: ['3.1'] }, three)).toEqual({ rows: [merge(2)], alone: ['3.1'] })
   expect(problem({ rows: [merge(1), merge(2)] }, three)).toContain('row 3.1 was noted with 3 choices')
   expect(problem({ rows: [], alone: ['3.1', '3.2'] }, three)).toContain('row 3.2 has two choices, so it is a row to tick')
 })
 
 test('a question noted with no choices is never a row to tick: a tick would record words the session chose, so it is asked alone', () => {
-  const open: Offered = { required: new Map<string, readonly string[] | undefined>([['3.1', []], ['3.2', MERGE_CHOICES]]), optional: new Set() }
+  const open: Offered = { required: new Map<string, readonly string[] | undefined>([['3.1', []], ['3.2', MERGE_CHOICES]]) }
   const problem = (input: Record<string, unknown>) => (rowsOf(input, open) as { problem?: string }).problem ?? ''
   const made = { n: '3.1', kind: 'look', says: 'Which locale the export uses', recommend: true, yes: 'US English', no: 'Leave it' }
   expect(problem({ rows: [made, merge(2)] })).toContain('row 3.1 was noted with no choices, so it is no row to tick: name it in "alone" and ask it in its own picker')

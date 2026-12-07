@@ -29,8 +29,8 @@ export type RowKind = (typeof KINDS)[number]
 export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string }
 /** A question another guard worded, with the rows it offers on the page where it has more than it can list. */
 export type Beside = { source: string; question: MorningQuestion; rows?: { key: string; label: string; description: string }[] }
-/** What the morning offered: the rows that must be asked, each with the choices its note gave, and the rows that may be. */
-export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; optional: ReadonlySet<string> }
+/** What the morning offered: the rows that must be asked, a question noted overnight with the choices its note gave. */
+export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined> }
 /**
  * The picker as scope modes keeps it while it is asked: the call to the letter, its rows, which
  * rows each question holds (none for a question that is another guard's), the rows on the page,
@@ -71,7 +71,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered): { rows
     }
     if (seen.has(n)) faults.push(`row ${n} is given twice`)
     seen.add(n)
-    if (!offered.required.has(n) && !offered.optional.has(n)) faults.push(`row ${n} is no row this morning offered`)
+    if (!offered.required.has(n)) faults.push(`row ${n} is no row this morning offered`)
     if (!KINDS.includes(r.kind as RowKind)) faults.push(`row ${n} needs "kind": merge, do or look`)
     if (!oneLine(r.says, SAYS_MAX)) faults.push(`row ${n} needs "says": what it is in one plain line of at most ${SAYS_MAX} characters`)
     if (typeof r.recommend !== 'boolean') faults.push(`row ${n} needs "recommend": true where you recommend ticking it, false where you do not`)
@@ -79,7 +79,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered): { rows
     if (merge && !(typeof r.pr === 'number' && Number.isInteger(r.pr) && r.pr > 0 && oneLine(r.control, 80) && typeof r.workCount === 'boolean'))
       faults.push(`row ${n}, a merge, needs "pr" (its number), "control" (the control it changes, in a few words) and "workCount" (whether it also needs the work MacBook count)`)
     // A row that is no row this morning offered is refused above.
-    if (n.startsWith('3.') && (offered.required.has(n) || offered.optional.has(n))) {
+    if (n.startsWith('3.') && offered.required.has(n)) {
       // A tick records one of the two choices the note itself gave, and a question noted with none
       // has no words of its own to record.
       const choices = offered.required.get(n) ?? []

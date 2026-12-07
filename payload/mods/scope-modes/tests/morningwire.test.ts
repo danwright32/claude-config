@@ -205,3 +205,12 @@ test('one session keeping two counts at once keeps both, and a night with no gen
   await noteMorningCount(a.$, a.io, null, 5)
   expect(countsIn(files)).toEqual(['sa:1', 'sa:2'])
 })
+
+test('a command that still acts on a closed pull request or issue is asked: only a merge, a close, a ready or a branch update is settled by the item being closed', async () => {
+  const closed = { 'o/r#44': 'closed' as const }
+  const one = (sub: string, act: string) => settledBy({ cmds: [gh(sub, act, { positionals: ['44'] })], states: closed }, `${act} it`)
+  for (const [sub, act] of [['pr', 'reopen'], ['issue', 'reopen'], ['pr', 'comment'], ['issue', 'comment'], ['pr', 'edit'], ['issue', 'edit'], ['issue', 'delete'], ['pr', 'review']] as const) expect(await one(sub, act)).toBeNull()
+  for (const [sub, act] of [['pr', 'merge'], ['pr', 'close'], ['pr', 'ready'], ['pr', 'update-branch'], ['issue', 'close']] as const) expect(await one(sub, act)).toBe('#44 is closed or merged')
+  // One number named by a command the closing settles and by one it does not is still asked.
+  expect(await settledBy({ cmds: [gh('pr', 'close', { positionals: ['44'] }), gh('pr', 'reopen', { positionals: ['44'] })], states: closed }, 'close a pull request')).toBeNull()
+})

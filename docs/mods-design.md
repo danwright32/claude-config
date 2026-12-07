@@ -2487,7 +2487,9 @@ morning offers what the night proposed, filing nothing he has not picked.
   told to Dan as waiting in that folder (12.n), where that guard asks it. Before a row
   is asked it is checked (`heldSettled`, `githubSettles`, `stillOpen`, the report's `settled` mark).
   Settled are: a held or refused call whose worktree is gone, or whose every named pull request and
-  issue is closed or merged, or, only for a call whose effect could not be told and whose words
+  issue is closed or merged (unless a command of it still acts on a closed one: only `gh pr merge`,
+  `close`, `ready` and `update-branch`, `gh issue close` and a merge helper run are settled that
+  way, so a reopen, a comment or an edit is asked), or, only for a call whose effect could not be told and whose words
   name no merge, whose pull request is open with every check green; a row saying GitHub could not be
   read, once the same read answers; a question whose issues have all closed; a fold of refused calls
   with nothing left undone. Each is told to Dan in one line under 11.n with the fact and never
@@ -2500,7 +2502,8 @@ morning offers what the night proposed, filing nothing he has not picked.
   `~/.claude/state/sleep/morning-pickers/<generation>/<session>.jsonl`, one file a session because
   every session writes in the same minute and a write replaces the whole file. The next night's
   report sums the files and says the count, as a Needs a look row when one session asked more than
-  two or a file cannot be read (`last_morning` in `hooks/lib/sleep-report.py`). `tests/morningpicker.test.tsx` replays a morning of that shape and
+  two, a file cannot be read, or the record of a night that may be the one before cannot be read
+  (`last_morning` in `hooks/lib/sleep-report.py`). `tests/morningpicker.test.tsx` replays a morning of that shape and
   counts 2 pickers.
 - Its own morning turn (`morningPrompt` in `hooks/wake.ts`) is a turn of its own after `/wake`,
   started with `$.prompt.submit` once the command is done, or the turn "I'm up" starts: its summary,
