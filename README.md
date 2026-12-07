@@ -10432,6 +10432,24 @@ a merge no longer runs the suites twice on the same files (claude-config#2717, D
 run for: a sync push from a Mac, or any commit whose tree no pull request passed, runs in full, and
 so does a push to another branch or a run by hand.
 
+A pull request whose commits credit Claude as an author is red, wherever the commits were made
+(claude-config#4173). On the Macs the `attribution` setting in `settings.json` is the only thing
+that keeps that credit off commits and pull requests, and no hook checks it; a cloud thread loads
+none of the Mac's setup, writes the credit, and GitHub copies it onto main when the pull request is
+squashed. So the last step of the `deal` job runs `tools/ci-commit-credit.sh` over exactly the
+commits the pull request adds, on every pull request run, a run that stands on an earlier green
+tree included, since a tree says nothing about what its commits' messages hold. A commit credits
+Claude when a line of its message is a co-author trailer naming Claude, when a line opens with the
+harness's "Generated with" sentence naming Claude Code, or when its author or committer is Claude,
+which a squash would write onto main as a co-author. A `Claude-Session:` line is not credit and
+passes, and so does the sync's own name, which begins with the same letters. The failing step names
+each commit and the line or name that does it, and a run that could not read the commits fails in
+its own words and is never a pass. Clearing it means the commit has to leave the pull request: a
+new branch from main with the same changes in commits made without the credit, and a new pull
+request from it. What it does not cover: a pull request's description, a push straight to main, and
+a merge made without waiting for the checks, since nothing on main requires one. Suites:
+`tools/test-ci-commit-credit.sh` and the #4173 section of `tests/test-ci-workflow.sh`.
+
 Run ONE section while iterating, which is the fast path:
 
 ```bash
