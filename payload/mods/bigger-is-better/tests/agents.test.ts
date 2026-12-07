@@ -17,7 +17,7 @@ import * as A from '../hooks/agents.ts'
 import { CLAIM_SCHEMA, EXEMPT_REASONS, KEEP_DAYS, PASS_KINDS, issueSubject } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, answeredUnread, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
@@ -1204,7 +1204,7 @@ const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Co
 
 test('R28: on a Claude Code too old for the guard, a first dispatch is refused in the one line Dan is shown, with no advice to send it again, and every dispatch and claim after it in a few words that point back to it', KIT, async ($, on) => {
   const w = await app($, on)
-  await answered($, w, 'o1')
+  await answeredUnread($, w, 'o1')
   w.logs.length = 0
   w.ctl.release = OLD_RELEASE
   expect((await tool($, DISPATCH, { issue: 15, exempt: SMALL, path: APP })).deny).toBe(TOO_OLD)

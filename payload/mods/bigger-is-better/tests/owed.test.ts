@@ -8,7 +8,7 @@ import { FORMAT_3_PICKED } from './stored-format-3.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, issueSubject, readPass } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
-import { APP, HANDED, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, T0_DAY, answered, ask, daysMeasured, engine, offer, onBranch, said, start, treeWorld, zoneUnmeasured, type R, type T$, type TW } from './world.ts'
+import { APP, HANDED, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, T0_DAY, answered, ask, daysMeasured, engine, offer, offeredUnread, onBranch, said, start, treeWorld, zoneUnmeasured, type R, type T$, type TW } from './world.ts'
 
 daysMeasured()
 
@@ -1672,7 +1672,7 @@ test('R28: on a Claude Code too old for the guard, a first urgent patch is refus
 
 test('R28: on a Claude Code too old for the guard, a first release with nobody at the prompt is refused in the one line Dan is shown, with no advice to send it again, and the one after it in a few words', KIT, async ($, on) => {
   const w = await app($, on, '12-faster-report', [12], false)
-  expect((await offer($, TWO, 'o1')).deny).toBeUndefined()
+  expect((await offeredUnread($, w, TWO, 'o1')).deny).toBeUndefined()
   w.logs.length = 0
   w.ctl.release = OLD_RELEASE
   expect((await tool($, RELEASE, { offer: 'o1', path: FILE })).deny).toBe(TOO_OLD)
