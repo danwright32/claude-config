@@ -78,11 +78,17 @@ back.
   Code 2.1.332 with stand in files: refused in 3 of 3 runs per rule, read in 3 of 3 without. They
   do not stop a program that opens the file itself (`git`, `ssh`, the CLIs, a script), nor a
   recursive search started from the home folder: both read the stand in with the rules in force.
+  A fourth rule, `Read(~/.claude/state/merge-readings.key)` (#4504), names one file and no folder:
+  the key the merge gates sign their shared readings with. The hook that refuses a session's Edit,
+  Write and Bash calls on that key never sees a Read call, so this rule is what keeps the Read
+  tool off it. The readings folder beside the key stays readable, since a reading made without
+  the key is taken by no gate. No run with a stand in file has been made for this rule, and like
+  the other three it does not stop a program that opens the file itself.
   Unlike every other shared setting this one is ADDED, never written whole: a pull adds each rule
   a Mac's `permissions.deny` lacks and leaves that Mac's own allow, ask and deny rules, its mode
   and the rest of `permissions` exactly as they were. A rule is never removed, so taking one out
   of this file leaves it on each Mac. Only `deny` may sit under `permissions` here, and only these
-  three rules: anything else is refused whole, since a wider rule would stop sessions on both Macs
+  four rules: anything else is refused whole, since a wider rule would stop sessions on both Macs
   reading their own files. `claude-sync status` names a rule a Mac's `settings.json` lacks.
 - `payload/rtk-exclude-commands.txt`: the commands rtk leaves alone on every Mac, one per line
   (claude-config#1427). rtk keeps that list in its own config outside `~/.claude`
@@ -3204,10 +3210,14 @@ already refuses a session's writes to the record of Dan's lesson answers, refuse
 its key the same way: an Edit, Write, MultiEdit or NotebookEdit that lands in the folder or on the
 key, followed on disk through `..`, another case and links, and a Bash command that names either,
 a read as much as a write. That guard is a tripwire on what a call names and no sandbox: a path a
-script builds as it runs is not named, the Read tool passes through no hook, and a process outside
-Claude Code running as the same user reads the key freely. What the key changes is that planting a
-reading now takes reading the key first, where it took one write into the folder. A claim file is
-not signed, and one put there by hand can only make gates wait before they read for themselves.
+script builds as it runs is not named, and a process outside Claude Code running as the same user
+reads the key freely. The Read tool passes through no hook, so a Read deny rule both Macs share,
+`Read(~/.claude/state/merge-readings.key)`, is what refuses it the key (#4504, under
+`permissions.deny` in "What syncs"). The readings folder has no such rule: a reading holds a gate's
+answer and no secret, and one made without the key is taken by no gate. What the key changes is
+that planting a reading now takes reading the key first, where it took one write into the folder.
+A claim file is not signed, and one put there by hand can only make gates wait before they read
+for themselves.
 `lib/merge-reading-share.py` keeps the records and `test-merge-reading-share.sh` holds the cases.
 Measured on 2026-12-05, on one command that runs `test-scanners-before-push.sh` (3,084 lines) through
 the merge gates started together, five samples each with a load average between 9 and 21: a median
@@ -6065,6 +6075,25 @@ name with none of its text, and a push run from a subdirectory showed both judge
 that subdirectory, so it went through unjudged. `test-push-changes.sh` fails if either gate grows
 its own copy again. Only the test gate asks the library to start a stacked branch's range at its
 base (`pc_resolve "$cmd" stacked`, the section above, #3444); the simplify gate does not.
+
+The judge call always has a time limit (#4528). `pc_judge` runs `claude -p` under `timeout` or
+`gtimeout` for the seconds its gate hands it, and where neither is installed, under
+`hooks/lib/run-with-limit.sh` ("A time limit that ends the whole process group", above), which
+comes back with the same 124 at the limit. Stock macOS ships neither command, and until this the
+call then ran with no limit at all: on the personal MacBook, which had neither on 2026-12-06, a
+judge that never answered held the hook until Claude Code stopped it at the 120 seconds of its
+registration. A call the limit ends is named as timed out, and each gate does with that what it
+does on a Mac that has `timeout`: the simplify gate and a full length first reading of the test
+gate allow the push unjudged and say so, and a shortened first reading or a further reading
+refuses as could not judge. So on a Mac with neither command, a judge that hangs past its 90
+seconds now ends as that notice or that refusal, where the hook's own stop at 120 used to refuse
+the push. The runner sends KILL 2 seconds after its TERM, so a call can end up to 2 seconds past
+its limit, still inside the 110 the test gate keeps to. The judge is never started with no
+limit: with no `timeout` command and no runner beside the library, or with a runner that starts
+nothing (a limit that is not a whole number of seconds from 1, no usable `python3`), the error
+names which, and no call is counted. One real haiku call through the runner answered in 3
+seconds and one given a limit of 1 second came back as timed out after 2 (2026-12-06, one run
+each).
 
 The simplify judge is shown the diff's hunks, never whole files, so it cannot see a use on an
 unchanged line away from them. On 2026-10-25 it blocked a work project's push calling an import unused
@@ -13875,6 +13904,11 @@ reading, and what belongs to the Mac (the keep awake hold, the night's report, e
 asks `macReading`. What leaving does, and in what order, is `leaveNight` in `hooks/wakehere.ts`:
 the mark first, then a night worker's claims given back as free, the band and held card redrawn,
 and what the session held put to Dan once (`hereDelivered` keeps it out of that night's morning).
+Only that command's own hook writes a mark (#4498): while the night runs, a tool call that would
+change anything under `awake/` is refused in every session, judged by where its changes land
+(`awakeMarkRefusal` in `hooks/overnight.ts`), and a session that reads as out of a night its own
+`/wake-here` wrote no mark for reports that once in the night's report and leaves the mark alone
+(`ownMarkFinding` in `hooks/wakehere.ts`).
 While asleep nothing pages Dan (#841) except the power change
 notification above (#1545): a question (AskUserQuestion, or `switch_to_build`) is refused in every
 session and noted for his morning report in the night's notes, Claude told to leave what needs him
@@ -15973,7 +16007,10 @@ nothing. Two hooks ask whether you are asleep before they have read which sessio
 they keep to the Mac's answer there too: the merge quiz stays off, and a failure to record a usage
 limit message is noted for the morning instead of printed. What records it is one mark for that
 session and night under `~/.claude/state/sleep/awake/`, which counts for nothing once the night is
-over.
+over. Only your typing `/wake-here` writes one (#4498): a session that tries to write, change or
+remove a mark itself, with the Write or Edit tool or a shell command, is refused for as long as the
+night runs. Should a mark get there some other way, the session it wakes says so once in the
+night's report, under Findings, and leaves the mark where it is: removing one is yours to decide.
 
 **What it does overnight.** Each enrolled session works only toward its goal, never any other open
 issue. Sessions with a goal that are sitting idle at their prompt are told to start as sleep begins. A goal that names issues or a milestone is worked one of its issues at a time, each in a

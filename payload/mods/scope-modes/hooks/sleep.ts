@@ -237,8 +237,11 @@ export type SessionReading = SleepReading | { state: 'awake-here'; record: Sleep
 // underscore here as it is in the shell reader's python.
 const onDisk = (name: string) => name.replace(/[^\w.-]/gu, '_')
 
+/** The folder every mark lives under, which no tool call may change (overnight.ts, awakeMarkRefusal). */
+export const awakeDirOf = (home: string) => `${sleepDir(home)}/awake`
+
 /** The mark of a session that left a night: one file per night and session, beside the record. */
-export const awakeFileOf = (home: string, generation: string, session: string) => `${sleepDir(home)}/awake/${onDisk(generation)}/${onDisk(session)}.json`
+export const awakeFileOf = (home: string, generation: string, session: string) => `${awakeDirOf(home)}/${onDisk(generation)}/${onDisk(session)}.json`
 
 /**
  * The Mac's reading as one session reads it. `session` and `exists` are the caller's own calls,

@@ -102,6 +102,48 @@ export const placeMark = async (io: MarkIo, mark: string, text: string): Promise
   }
 }
 
+// ---- The mark is /wake-here's alone (#4498) ----
+// placeMark above is the one writer of a mark. A tool call that would change one is refused in
+// every session while the night runs (overnight.ts, awakeMarkRefusal); a mark that got there some
+// way no reader of a call can see is found by the session it marks, which reports it and leaves it
+// where it is.
+
+/**
+ * What a session that left the night is told when a call would change a mark; `what` and `way` are
+ * awakeMarkRefusal's and readableWay's. The overnight list no longer holds for it, but the night
+ * goes on, and a mark it wrote would take another session out with nobody asking.
+ */
+export const hereMarkDenied = (what: string, way: string | undefined) =>
+  `Refused: sleep mode is still on for the rest of this Mac, so this did not ${what}. ${way ?? 'Do it no other way: Dan takes a session out of the night by typing /wake-here in it, and every mark stops counting when the night ends.'}`
+
+/** Said in such a session when the check itself failed on a call that names the sleep state folder: unchecked, it does not run. */
+export const hereMarkUnchecked = (why: string) =>
+  `Blocked: sleep mode is still on for the rest of this Mac, and this call names the sleep state folder but could not be checked for a change to an awake mark (${why}), so it did not run. Try it again; if it fails the same way, tell Dan.`
+
+/**
+ * The finding for a session that reads as out of the night while holding no record of its own
+ * /wake-here writing the mark. It claims only that: the record is missing, so something else may
+ * have written the mark. Whether a mark is removed is Dan's decision, so nothing here removes one.
+ */
+export const unexplainedMark = (mark: string) =>
+  `this session reads as out of sleep mode tonight, but it holds no record of /wake-here writing its awake mark (${mark}), so something else may have written it. The mark is left in place and the session stays out of sleep mode until the night ends: removing a mark is Dan's decision`
+
+/**
+ * Whether a session has an unexplained mark to report, and for which night: only one that reads as
+ * out of a night its own /wake-here wrote no mark for (`marked` is the night it did, as the session
+ * recorded it before writing), and only once a night (`reported`). `markOf` spells where the mark is.
+ */
+export const ownMarkFinding = (reading: SessionReading, marked: string | null, reported: string | null, markOf: (night: string) => string): { night: string; text: string } | null => {
+  if (reading.state !== 'awake-here') return null
+  const night = reading.record.generation
+  if (typeof night !== 'string' || !night || marked === night || reported === night) return null
+  return { night, text: unexplainedMark(markOf(night)) }
+}
+
+/** The finding as Dan is told it at the session; `unwritten` is why it is not yet in the night's report. */
+export const unexplainedToast = (finding: string, unwritten?: string) =>
+  `Sleep mode: ${finding}. ${unwritten === undefined ? "It is in the night's report." : `It could not be written to the night's report (${unwritten}), and is tried again each minute.`}`
+
 // ---- A night worker leaving the queue ----
 
 /** What giving back needs: the claims this session holds, the queue's own release of one as free, the night's notes, and its repository. */
