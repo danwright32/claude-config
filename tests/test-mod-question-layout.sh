@@ -26,6 +26,7 @@ suite_deadline_arm || exit $?
 CHECK="$ROOT/tools/check-mod-question-layout.sh"
 MODS="$ROOT/payload/mods"
 LAYOUT="$MODS/mod-kit/hooks/questionlayout.ts"
+SHOWN="$MODS/mod-kit/hooks/shown.ts"
 OLD_TABLE="$DIR/fixtures/mod-question-layout/table-before-4501.ts.txt"
 pass=0; fail=0
 check(){   # $1 = name  $2 = "ok" or the evidence of failure
@@ -40,10 +41,11 @@ mkmod(){   # $1 = mods dir  $2 = name  $3 = file under the mod (default hooks/re
   printf '{ "name": "%s", "version": "0.1.0", "description": "t" }\n' "$2" > "$1/$2/.claude-plugin/plugin.json"
   cat > "$1/$2/$file"
 }
-mkkit(){   # $1 = mods dir: a mod-kit holding the real layout, which carries the limit a rule is held to
+mkkit(){   # $1 = mods dir: a mod-kit holding the real layout and the real reading of a column and a rule, with the limit a rule is held to
   mkdir -p "$1/mod-kit/.claude-plugin" "$1/mod-kit/hooks"
   printf '{ "name": "mod-kit", "version": "0.1.0", "description": "t" }\n' > "$1/mod-kit/.claude-plugin/plugin.json"
   cp "$LAYOUT" "$1/mod-kit/hooks/questionlayout.ts"
+  cp "$SHOWN" "$1/mod-kit/hooks/shown.ts"
 }
 run(){ out="$(bash "$CHECK" "$1" 2>&1)"; code=$?; }
 named(){ printf '%s\n' "$out" | grep -F "check-mod-question-layout: $1's "; }
@@ -53,8 +55,8 @@ fails_with(){   # $1 = mod  $2 = words its line must carry  $3 = the case's name
 
 [ -f "$LAYOUT" ] && check "mod-kit's hooks/questionlayout.ts is where the fixtures copy the layout from" ok || check "mod-kit's hooks/questionlayout.ts is where the fixtures copy the layout from" "no $LAYOUT"
 [ -f "$OLD_TABLE" ] && check "the table as it stood before this check is kept as a fixture" ok || check "the table as it stood before this check is kept as a fixture" "no $OLD_TABLE"
-limit="$(sed -n 's/^export const NARROW_RULE = \([0-9][0-9]*\)$/\1/p' "$LAYOUT")"
-[ "$limit" = 12 ] && check "the layout holds a rule to 12 characters, the number the fixtures below are written to" ok || check "the layout holds a rule to 12 characters, the number the fixtures below are written to" "NARROW_RULE reads '$limit'"
+limit="$(sed -n 's/^export const NARROW_RULE = \([0-9][0-9]*\)$/\1/p' "$SHOWN")"
+[ "$limit" = 12 ] && check "mod-kit holds a rule to 12 characters, the number the fixtures below are written to" ok || check "mod-kit holds a rule to 12 characters, the number the fixtures below are written to" "NARROW_RULE reads '$limit' in $SHOWN"
 
 # 1. What is no column and no rule passes, and the files are counted.
 OK="$TMP/ok"; mkkit "$OK"
@@ -89,9 +91,16 @@ TS
 mkmod "$OK" in-tests 'tests/layout.test.ts' <<'TS'
 export const padded = `${'Risk'.padEnd(16)}${' '.repeat(4)}`
 TS
+# Text written out as labeled lines, or set in from the left, places nothing by a run of spaces.
+mkmod "$OK" labeled-lines <<'TS'
+export const facts = 'Which should I build?\n\n  Size: 2 files\n  Risk: low'
+export const lines = (a: string) => `Keep it
+  Cost: ${a}
+  Risk: stale data`
+TS
 run "$OK"
 [ "$code" -eq 0 ] && check "mods that pad nothing and draw no long rule pass" ok || check "mods that pad nothing and draw no long rule pass" "exit=$code out=$out"
-case "$out" in *"8 mods and 6 files read, a rule held to 12 characters, 0 lines excused by the list: none lays text out"*) check "and the mods and files read are counted, a mod's copies of mod-kit and its tests left out" ok ;; *) check "and the mods and files read are counted, a mod's copies of mod-kit and its tests left out" "$out" ;; esac
+case "$out" in *"9 mods and 8 files read, a rule held to 12 characters, 0 lines excused by the list: none lays text out"*) check "and the mods and files read are counted, a mod's copies of mod-kit and its tests left out" ok ;; *) check "and the mods and files read are counted, a mod's copies of mod-kit and its tests left out" "$out" ;; esac
 
 # 2. Each way of padding text or drawing a rule fails, named by its mod, file and line.
 BAD="$TMP/bad"; mkkit "$BAD"
@@ -138,6 +147,14 @@ export const text = (a: string) => `${a}
 =============
 Recommended`
 TS
+mkmod "$BAD" columns-written-out <<'TS'
+export const text = 'Size        2 files\nRisk        low'
+TS
+mkmod "$BAD" columns-in-template <<'TS'
+export const text = (a: string) => `Which option?
+Option     Cost      Risk
+Keep it    ${a}`
+TS
 mkmod "$BAD" repeats-unread <<'TS'
 export const draw = (piece: string, n: number) => piece.repeat(n)
 TS
@@ -159,6 +176,8 @@ fails_with rule-by-const "hooks/register.ts:3 draws a rule of 76 characters" "a 
 fails_with rule-unknown-length "draws a rule whose length is not a number written in this file" "a rule as long as a number from another file is named, never passed over"
 fails_with rule-written-out "hooks/register.ts:1 holds a rule of 13 characters written out" "a rule written out in a text is named"
 fails_with rule-in-template "holds a rule of 13 characters written out" "and one on a line of a template"
+fails_with columns-written-out "hooks/register.ts:1 holds text set apart by a run of spaces written out, which lines up only in a fixed width font" "text set in columns by spaces typed out is named"
+fails_with columns-in-template "hooks/register.ts:1 holds text set apart by a run of spaces written out" "and in the lines of a template"
 fails_with repeats-unread "so what it draws cannot be read" "a repeat of something that is no text of the file, an unread number of times, is named"
 fails_with beside-hooks "lib/table.ts:1 pads text with spaces" "a mod's code outside hooks/ is read"
 fails_with old-table "hooks/table.ts:26 draws a rule whose length is not a number written in this file" "the table as it stood on main fails by its rule"
@@ -201,15 +220,24 @@ mkmod "$NOKIT" clean <<'TS'
 export const a = 1
 TS
 run "$NOKIT"
-[ "$code" -eq 1 ] && check "with no layout to read the limit from, the run fails" ok || check "with no layout to read the limit from, the run fails" "exit=$code out=$out"
+[ "$code" -eq 1 ] && check "with no mod-kit to read a text with, the run fails" ok || check "with no mod-kit to read a text with, the run fails" "exit=$code out=$out"
 case "$out" in *"so the widest rule a question may hold is not known and nothing was checked"*) check "and says nothing was checked" ok ;; *) check "and says nothing was checked" "$out" ;; esac
 NOLIMIT="$TMP/nolimit"
-mkmod "$NOLIMIT" mod-kit 'hooks/questionlayout.ts' <<'TS'
-export const NARROW_RULE = Math.floor(30 / 2)
+mkmod "$NOLIMIT" mod-kit 'hooks/shown.ts' <<'TS'
+export const NARROW_RULE = 'twelve'
+export const laidOut = () => undefined
 TS
 run "$NOLIMIT"
-[ "$code" -eq 1 ] && check "a limit that is not a number written out fails the run" ok || check "a limit that is not a number written out fails the run" "exit=$code out=$out"
-EMPTY="$TMP/empty"; mkdir -p "$EMPTY/mod-kit/hooks"; cp "$LAYOUT" "$EMPTY/mod-kit/hooks/questionlayout.ts"
+[ "$code" -eq 1 ] && check "a limit that is no whole number fails the run" ok || check "a limit that is no whole number fails the run" "exit=$code out=$out"
+case "$out" in *"exports no NARROW_RULE that is a whole number above zero"*"nothing was checked"*) check "and says which export is at fault" ok ;; *) check "and says which export is at fault" "$out" ;; esac
+NOREADER="$TMP/noreader"
+mkmod "$NOREADER" mod-kit 'hooks/shown.ts' <<'TS'
+export const NARROW_RULE = 12
+TS
+run "$NOREADER"
+[ "$code" -eq 1 ] && check "a mod-kit with no reading of a column and a rule fails the run" ok || check "a mod-kit with no reading of a column and a rule fails the run" "exit=$code out=$out"
+case "$out" in *"exports no laidOut"*"nothing was checked"*) check "and says the reading is missing" ok ;; *) check "and says the reading is missing" "$out" ;; esac
+EMPTY="$TMP/empty"; mkdir -p "$EMPTY/mod-kit/hooks"; cp "$LAYOUT" "$EMPTY/mod-kit/hooks/questionlayout.ts"; cp "$SHOWN" "$EMPTY/mod-kit/hooks/shown.ts"
 run "$EMPTY"
 [ "$code" -eq 1 ] && check "a folder holding no mod fails the run" ok || check "a folder holding no mod fails the run" "exit=$code out=$out"
 case "$out" in *"no mod's source was found"*) check "and says no source was found" ok ;; *) check "and says no source was found" "$out" ;; esac
@@ -262,6 +290,111 @@ still="$(grep -cE '"decision": "[^"]*([Tt]able|[Cc]olumn names|label column|both
 [ "$still" -eq 0 ] && check "and no decision of it still speaks of a table or its columns" ok || check "and no decision of it still speaks of a table or its columns" "$still decisions do"
 has "$EXPLAINER" 'The question is waiting in the Claude session that asked it.' && check "the page's settled closing line names the Claude session that asked" ok || check "the page's settled closing line names the Claude session that asked" "the line is not there"
 has "$EXPLAINER" 'waiting: \"The question is waiting in the terminal.' && check "and its builder no longer says the question waits in the terminal" "the builder still holds the old line" || check "and its builder no longer says the question waits in the terminal" ok
+
+# 8. The settled design of the result pickers shows what ships too (claude-config#4545): each fact
+# one line that starts with its label, a blank line between parts, no column and no rule. The mod's
+# tests hold the fixture's questions to the code's drawing and tests/test-mods-fixtures.sh holds the
+# mod's copy to docs/design's, so here the page is held to that fixture: its frames carry it whole,
+# and its builder draws no frame whose question differs from it.
+RESULTS="$ROOT/docs/design/bigger-is-better-results.html"
+RESULTS_FIXTURE="$ROOT/docs/design/bigger-is-better-results.fixture.json"
+name="$(basename "$RESULTS")"
+sealed="$(python3 "$SEALED" --sealed < "$RESULTS" 2>&1)" && check "$name is as make-settled.py sealed it" ok || check "$name is as make-settled.py sealed it" "$sealed"
+has "$RESULTS" 'Redraw it (Recommended)' && check "$name quotes the answer of Dan's that let it change" ok || check "$name quotes the answer of Dan's that let it change" "it does not name his answer"
+has "$RESULTS" '2026-12-06' && check "$name gives that answer's day" ok || check "$name gives that answer's day" "it names no 2026-12-06"
+has "$RESULTS" 'claude-config#4545' && check "$name names the issue that records the answer" ok || check "$name names the issue that records the answer" "it names no claude-config#4545"
+still="$(grep -cE '"decision": "[^"]*([Tt]able|box drawing|label column|sentence.s rule|then a rule|rule counted)' "$RESULTS")"
+[ "$still" -eq 0 ] && check "no decision of $name still speaks of a table, a label column or a rule across the question" ok || check "no decision of $name still speaks of a table, a label column or a rule across the question" "$still decisions do"
+has "$RESULTS" '"decision": "Promised and Measured are one line each' && check "and its decisions say Promised and Measured are one line each" ok || check "and its decisions say Promised and Measured are one line each" "no decision says so"
+ruled="$(grep -c "$(printf '\342\224\200')" "$RESULTS_FIXTURE")"
+[ "$ruled" -eq 0 ] && check "no line of the result pickers' fixture holds a rule of box drawing" ok || check "no line of the result pickers' fixture holds a rule of box drawing" "$ruled lines do"
+padded="$(grep -cE '[^ ]  +[^ ]' "$RESULTS_FIXTURE")"
+[ "$padded" -eq 0 ] && check "and none pads a label out to a column with spaces" ok || check "and none pads a label out to a column with spaces" "$padded lines do"
+cat > "$TMP/carried-fixture.py" <<'PY'
+import json
+import sys
+
+page = open(sys.argv[1], encoding="utf-8").read()
+lead = "var DR_TEMPLATE = "
+templates = [line for line in page.split("\n") if line.startswith(lead)]
+if len(templates) != 1:
+    sys.exit("the page holds %d frame templates, wanted 1" % len(templates))
+template, _ = json.JSONDecoder().raw_decode(templates[0][len(lead):])
+mark = "window.DESIGN_FIXTURE = "
+if template.count(mark) != 1:
+    sys.exit("the frame template sets its fixture %d times, wanted once" % template.count(mark))
+carried, _ = json.JSONDecoder().raw_decode(template[template.index(mark) + len(mark):])
+if carried != json.load(open(sys.argv[2], encoding="utf-8")):
+    sys.exit("the fixture the page's frames carry is not docs/design's")
+PY
+drawn="$(python3 -I "$TMP/carried-fixture.py" "$RESULTS" "$RESULTS_FIXTURE" 2>&1)" && check "the fixture $name's frames carry is docs/design's, value for value" ok || check "the fixture $name's frames carry is docs/design's, value for value" "$drawn"
+has "$RESULTS" 'What he typed, the reply and the recommendation take one row each' && check "$name says what he typed, the reply and the recommendation take one row each" ok || check "$name says what he typed, the reply and the recommendation take one row each" "its idioms do not say so"
+has "$RESULTS" 'Change it to one row (Recommended)' && check "and quotes the answer of Dan's that let that sentence change" ok || check "and quotes the answer of Dan's that let that sentence change" "it does not name his answer"
+has "$RESULTS" 'is not the one this frame draws' && check "and its builder draws no frame whose question is not the fixture's" ok || check "and its builder draws no frame whose question is not the fixture's" "the builder's refusal is not in the page"
+
+# 9. The settled design of the guard's other questions (claude-config#4402 and #4403) is in
+# docs/design as labeled lines too, held the way section 8 holds the result pickers' page. The mod's
+# tests hold the deleted file sample and both pairing samples to what the guard itself draws.
+QUESTIONS="$ROOT/docs/design/bigger-is-better-questions.html"
+QUESTIONS_FIXTURE="$ROOT/docs/design/bigger-is-better-questions.fixture.json"
+name="$(basename "$QUESTIONS")"
+if [ -f "$QUESTIONS" ] && [ -f "$QUESTIONS_FIXTURE" ]; then
+  check "$name and its fixture are in docs/design" ok
+  sealed="$(python3 "$SEALED" --sealed < "$QUESTIONS" 2>&1)" && check "$name is as make-settled.py sealed it" ok || check "$name is as make-settled.py sealed it" "$sealed"
+  has "$QUESTIONS" 'Redraw and add it (Recommended)' && check "$name quotes the answer of Dan's that let it change" ok || check "$name quotes the answer of Dan's that let it change" "it does not name his answer"
+  has "$QUESTIONS" '2026-12-06' && check "$name gives that answer's day" ok || check "$name gives that answer's day" "it names no 2026-12-06"
+  has "$QUESTIONS" 'claude-config#4402' && check "$name names the issue that records the answer" ok || check "$name names the issue that records the answer" "it names no claude-config#4402"
+  still="$(grep -cE '"decision": "[^"]*([Tt]able|box drawing|label column|16 spaces|two columns|first rule|then a rule|rule counted)' "$QUESTIONS")"
+  [ "$still" -eq 0 ] && check "no decision of $name still speaks of a table, a label column or a rule across the question" ok || check "no decision of $name still speaks of a table, a label column or a rule across the question" "$still decisions do"
+  has "$QUESTIONS" '"decision": "One blank line stands under the opening sentence' && check "and its decisions say a blank line stands between the parts" ok || check "and its decisions say a blank line stands between the parts" "no decision says so"
+  ruled="$(grep -c "$(printf '\342\224\200')" "$QUESTIONS_FIXTURE")"
+  [ "$ruled" -eq 0 ] && check "no line of the other questions' fixture holds a rule of box drawing" ok || check "no line of the other questions' fixture holds a rule of box drawing" "$ruled lines do"
+  padded="$(grep -cE '[^ ]  +[^ ]' "$QUESTIONS_FIXTURE")"
+  [ "$padded" -eq 0 ] && check "and none pads a label out to a column with spaces" ok || check "and none pads a label out to a column with spaces" "$padded lines do"
+  drawn="$(python3 -I "$TMP/carried-fixture.py" "$QUESTIONS" "$QUESTIONS_FIXTURE" 2>&1)" && check "the fixture $name's frames carry is docs/design's, value for value" ok || check "the fixture $name's frames carry is docs/design's, value for value" "$drawn"
+  has "$QUESTIONS" 'is not the one this frame draws' && check "and its builder draws no frame whose question is not the fixture's" ok || check "and its builder draws no frame whose question is not the fixture's" "the builder's refusal is not in the page"
+  has "$QUESTIONS_FIXTURE" 'The bigger version of making the report page faster: let it delete 2 files it never said it would remove?' && check "the deleted file sample opens as the guard words it, the job named first" ok || check "the deleted file sample opens as the guard words it, the job named first" "the fixture holds another sentence"
+else
+  check "$name and its fixture are in docs/design" "one of them is missing, so the settled design of #4402 and #4403 is not in the repository"
+fi
+
+# 10. The scan and mod-kit give the same verdict on the same text (#4512). Each text is written out
+# in a mod's source, where the scan names it or does not, and handed to mod-kit as a question,
+# where it is redrawn or refused, or asked as it stands. The two read a text through one function
+# (laidOut in mod-kit's hooks/shown.ts), so a text the scan names is one mod-kit will not ask as
+# written, and a text the scan passes is asked unchanged. Both verdicts must be seen, each way.
+SAME="$TMP/same"; mkkit "$SAME"
+KIT_SAYS="$TMP/kit-says.mjs"
+cat > "$KIT_SAYS" <<'JS'
+import { pathToFileURL } from 'node:url'
+const { relaid, askFault } = await import(pathToFileURL(process.argv[2]).href)
+const text = JSON.parse(process.argv[3])
+const drawn = relaid(text)
+const refused = askFault({ questions: [{ question: text, header: 'T', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }], multiSelect: false }] }) !== undefined
+process.stdout.write('fault' in drawn ? (refused ? 'refused' : 'unrefused') : drawn.text === text ? 'as written' : 'redrawn')
+JS
+same_names=0; same_passes=0
+same(){   # $1 = a name for the text  $2 = the text as a JSON string, which is a TypeScript text too  $3 = what mod-kit must do with it
+  local kit scan
+  kit="$(node --experimental-strip-types --no-warnings "$KIT_SAYS" "$SHOWN" "$2" 2>&1)"
+  rm -rf "$SAME/one"; printf 'export const text = %s\n' "$2" | mkmod "$SAME" one
+  run "$SAME"
+  if named one >/dev/null; then scan=named; same_names=$((same_names + 1)); else scan=passed; same_passes=$((same_passes + 1)); fi
+  [ "$kit" = "$3" ] && check "mod-kit, asked $1: $3" ok || check "mod-kit, asked $1: $3" "it answered '$kit'"
+  case "$scan/$kit" in
+    named/redrawn|named/refused|"passed/as written") check "and the scan gives the same verdict on $1 ($scan)" ok ;;
+    *) check "and the scan gives the same verdict on $1" "the scan $scan it and mod-kit answered '$kit' | $out" ;;
+  esac
+}
+same "rows of a label and a value set in columns" '"Which should I build?\nSize        2 files\nRisk        low"' redrawn
+same "a table under a line naming its columns" '"Option     Cost      Risk\nKeep it    $0        stale data\nRebuild    2 days    new bugs"' redrawn
+same "a rule of 13 characters on a line of its own" '"One.\n-------------\nTwo."' redrawn
+same "rows that do not hold as many texts as the line naming them" '"Option     Cost      Risk\nKeep it    $0\nRebuild    2 days    new bugs"' refused
+same "a rule of 16 characters beside words" '"Risk ================ low"' refused
+same "the same facts as labeled lines" '"Which should I build?\n\nSize: 2 files\nRisk: low"' "as written"
+same "facts set in from the left" '"Facts:\n  Size: 2 files\n  Risk: low"' "as written"
+same "a rule of 12 characters, the limit" '"One.\n------------\nTwo."' "as written"
+[ "$same_names" -eq 5 ] && [ "$same_passes" -eq 3 ] && check "the scan named five of those texts and passed three, so each verdict was seen" ok || check "the scan named five of those texts and passed three, so each verdict was seen" "named $same_names, passed $same_passes"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

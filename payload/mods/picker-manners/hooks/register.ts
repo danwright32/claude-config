@@ -6,7 +6,7 @@ import { asksQuiet, heldToReadable, issuesNamedIn, leftOffIssues, owedLeftOff, o
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
-import { askFault } from './mod-kit/shown.ts'
+import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 import { biggerOffer, biggerOwed, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { isOwnDialog } from './mod-kit/asked.ts'
 
@@ -19,7 +19,8 @@ import { isOwnDialog } from './mod-kit/asked.ts'
 // - One question per call (CLAUDE.md): more are refused, and so is none.
 // - A picker whose answer would be written onto an issue is refused when Dan could not read it as
 //   written (mod-kit's askFault; #3321, Dan, 2026-11-21: "Refuse outright"), unless it is a mod's
-//   own dialog, which is asked and written onto no issue (ownDialog).
+//   own dialog, which is asked and written onto no issue (ownDialog). So is a question the bigger
+//   is better guard owes him that names an issue, though it is written onto none (heldToReadable).
 // - The bigger is better guard's picker, told by its source, may take a second row for what its
 //   ceiling rests on and one for its reason past the rows that check holds every other picker to,
 //   and is written only onto an issue in the session's own repository: onto none where that
@@ -190,13 +191,16 @@ export const register: Register = on => {
       source: (e.metadata as { source?: string } | undefined)?.source,
     })
     if (why) return { deny: why }
-    const question = String(e.questions?.[0]?.question ?? '')
+    let question = String(e.questions?.[0]?.question ?? '')
+    let sent = e
     // #3321: a checked box on an issue reads as settled by Dan, and his answer covers a question
     // only because he read it. So a picker whose answer would be written onto an issue, and which
     // he could not read as written by the one check of text a person approves in a picker
     // (mod-kit's hooks/shown.ts), is refused before he sees it, as the guards' pickers are (Dan,
     // 2026-11-21: "Refuse outright"; before that it was asked and written onto no issue). A picker
-    // naming no issue is no approval this mod records, so it is asked whatever it holds.
+    // naming no issue is no approval this mod records, so it is asked whatever it holds. A question
+    // the bigger is better guard owes him that names an issue is refused the same way, though this
+    // mod writes it onto none: the guard records his answer against the words he read.
     //
     // A question a mod raises itself through its own dialog (/sleep's before bed round, the
     // keystroke guard's Ready) arrives here like any other, and Dan's answer for those is another
@@ -217,9 +221,20 @@ export const register: Register = on => {
       if (unread !== undefined) {
         if (!(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unreadRefusal(unread, question, source) }
         ownUnread = true
+      } else if (typeof source !== 'string') {
+        // #4512: a session's own picker set in columns is asked as labeled lines, which is what
+        // the check above judged, and that text is the question from here on: the one his answer
+        // comes back under and the one written onto the issue. A picker under a guard's source is
+        // worded by that guard, and a mod's own dialog is asked as the mod asks it.
+        const drawn = drawnQuestion(question)
+        const [first, ...rest] = e.questions ?? []
+        if (drawn !== question && first !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
+          sent = { ...e, questions: [{ ...first, question: drawn }, ...rest] } as typeof e
+          question = drawn
+        }
       }
     }
-    const r = await next(e)
+    const r = await next(sent)
     // #1279: a question about an issue goes into that issue's Open questions.
     const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
     // A multi-select answer arrives as a list, and is an answer all the same (lessons review).

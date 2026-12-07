@@ -153,8 +153,9 @@ for s in "$DIR"/test-merge-when-ready*.sh; do
 done
 files="$(scanned_files "$DIR" "${suites[@]}")"
 # What was read, so a scan that reached nothing cannot pass for one that found nothing (L98): the
-# suites the helper's tests were cut into (claude-config#3572) and the helpers they source.
-for want in test-merge-when-ready.sh test-merge-when-ready-heads.sh test-merge-when-ready-turn.sh test-merge-when-ready-line.sh \
+# suites the helper's tests were cut into (claude-config#3572, #4519) and the helpers they source.
+for want in test-merge-when-ready.sh test-merge-when-ready-ci.sh test-merge-when-ready-heads.sh test-merge-when-ready-turn.sh \
+  test-merge-when-ready-line.sh \
   test-merge-when-ready-untested.sh test-merge-when-ready-bypass.sh lib/merge-when-ready-harness.sh lib/suite-deadline.sh lib/hang-wait.sh \
   lib/merge-turn.sh; do
   case $'\n'"$files"$'\n' in *$'\n'"$DIR/$want"$'\n'*) got=read ;; *) got="not reached; read: $(printf '%s\n' "$files" | sed "s|^$DIR/||" | paste -sd ' ' -)" ;; esac

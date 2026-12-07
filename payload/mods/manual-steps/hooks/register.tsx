@@ -479,13 +479,18 @@ const pressCopy = async ($: EngineInterface, i: number, field: keyof typeof COPI
 // is one argument with no shell between, and was refused at handover unless it is a whole http or
 // https address with no space or control character (card.ts), so open only ever gets a web address. Bounded well inside the
 // 10 s a press has, and said either way: opening is not doing the step, so the card stays as it was.
+// open is started from the home folder, or / without one, never the session's working folder: that
+// folder can be removed under a running session (a swept worktree), and a process cannot be started
+// from a folder that is gone, so every press would fail (#4516).
 const OPEN_TIMEOUT_MS = 5000
 const pressOpen = async ($: EngineInterface, i: number) => {
   const url = await fieldOf($, i, 'url')
   if (!url) return
   const failed = (why: string) => $.ui.toast(`Could not open the link for step ${i + 1} (${why}). Copy link still has it.`)
   try {
-    const r = await $.process.run(['/usr/bin/open', url], { timeoutMs: OPEN_TIMEOUT_MS })
+    const home = await $.env.get('HOME').catch(() => undefined)
+    const cwd = typeof home === 'string' && home.startsWith('/') ? home : '/'
+    const r = await $.process.run(['/usr/bin/open', url], { cwd, timeoutMs: OPEN_TIMEOUT_MS })
     if (r.exitCode === 0) $.ui.toast(`Opened the link for step ${i + 1} in your browser.`)
     else failed(r.stderr.trim().split('\n')[0] || `open exited ${r.exitCode}`)
   } catch (err) {

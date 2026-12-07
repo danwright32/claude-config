@@ -13,7 +13,7 @@
 #   claude-sync watch             # foreground: sync on every change (needs fswatch)
 #   claude-sync status            # show what differs, no changes
 #   claude-sync stuck             # whether sending or receiving is stuck, lock free, one record per line
-#   claude-sync recheck           # run the hook suite and record what it said, so a fixed failure stops being reported
+#   claude-sync recheck           # run every hook suite, under the nightly run's three hour limit, and record what it said, so a fixed failure stops being reported
 #   claude-sync forget-clone DIR  # drop one checkout from the register, when it has gone for good
 #   claude-sync hold 30 "why"     # stop the watcher committing for 30 minutes, so you can commit (length and label optional)
 #   claude-sync hold --help       # these hold and release lines, taking no hold
@@ -7010,7 +7010,8 @@ SHARED_SETTINGS_FILE="settings.shared.json"
 # #3635), so the shared file cannot be used to stop any other rules file. The list is written
 # whole, as every shared value is.
 #
-# THE READ DENY RULES ARE SHARED (#3563, on Dan's sign off, recorded on that issue's pull request).
+# THE READ DENY RULES ARE SHARED (#3563, on Dan's sign off for the name permissions and the three
+# login folder rules, recorded on that issue's pull request).
 # Measured on both Macs (2026-11-24 and 2026-11-25), neither settings.json held one deny rule, so a
 # session's file tools could open an SSH private key or a stored Cloudflare or Salesforce CLI
 # login. permissions is the one name on SHARED_SETTINGS_ALLOWED whose setting is not written as
@@ -7022,12 +7023,17 @@ SHARED_SETTINGS_FILE="settings.shared.json"
 # own deny rules exactly as they were. A rule a Mac already holds is not added twice, so a second
 # pull changes nothing. A rule is never removed: taking one out of the shared file leaves it on
 # each Mac, so this file can make a Mac refuse more and never less. Only permissions.deny may be
-# in the shared file, and only the rules on SHARED_DENY_RULES. Each of those names one folder of
-# stored logins under ~/, which Claude Code reads as the home folder of whoever runs it, so the
-# text is the same on both Macs. Any other key under permissions (an allow or ask rule, a mode) and
-# any other rule is refused whole: Read(~/**) would stop every session on both Macs reading its
-# own project, and would stay until removed by hand on each.
-SHARED_DENY_RULES="Read(~/.ssh/**) Read(~/.sfdx/**) Read(~/Library/Preferences/.wrangler/config/**)"
+# in the shared file, and only the rules on SHARED_DENY_RULES. Three of those name one folder of
+# stored logins each. The fourth names one file, the key the merge gates sign their shared readings
+# with (#4504): the hook that refuses a session's Edit, Write and Bash calls on that key never sees
+# a Read call, so only a deny rule keeps the Read tool off it, and a session that had read it
+# could sign a reading of its own. The readings folder beside the key stays readable, since a
+# reading made without the key is taken by no gate. Every rule starts at ~/, which Claude Code
+# reads as the home folder of whoever runs it, so the text is the same on both Macs. Any other key
+# under permissions (an allow or ask rule, a mode) and any other rule is refused whole: Read(~/**)
+# would stop every session on both Macs reading its own project, and would stay until removed by
+# hand on each. The list is split on spaces, so a rule on it holds none.
+SHARED_DENY_RULES="Read(~/.ssh/**) Read(~/.sfdx/**) Read(~/Library/Preferences/.wrangler/config/**) Read(~/.claude/state/merge-readings.key)"
 #
 # The main conversation's prompt cache length is shared (#4409). Claude Code keeps the main
 # conversation, headless -p runs included, on the 1 hour cache only inside the plan's included
@@ -7131,7 +7137,7 @@ shared_settings_wanted(){
           (if has("deny") | not then "permissions holds no deny list, the one thing under it the sync shares" else
             (.deny | if type != "array" or length == 0 then "permissions.deny is \(tojson), not a list of rules" else
               (.[] | select(. as $r | ($r | type) != "string" or ($denyok | split(" ") | any(.[]; . == $r) | not)) |
-                "permissions.deny holds \(tojson), not one of the rules the sync shares (\($denyok | split(" ") | join(", "))); each names one folder of stored logins under ~/, and a wider rule would stop sessions on both Macs reading their own files")
+                "permissions.deny holds \(tojson), not one of the rules the sync shares (\($denyok | split(" ") | join(", "))); each names one folder of stored logins under ~/, or the key the merge gates sign their readings with, and a wider rule would stop sessions on both Macs reading their own files")
             end)
           end)
         end)
@@ -7216,12 +7222,12 @@ report_shared_deny_rules(){
   fi
   if [ "$rc" -ne 0 ]; then
     echo "--- the deny rules both Macs share ---"
-    echo "  claude-sync could not check whether $settings holds the deny rules $SHARED_SETTINGS_FILE lists: it is not valid JSON, or its permissions is not an object holding a list of deny rules (jq exit $rc). Until it is fixed no pull can add them, so Claude Code's file tools may open the stored logins they cover."
+    echo "  claude-sync could not check whether $settings holds the deny rules $SHARED_SETTINGS_FILE lists: it is not valid JSON, or its permissions is not an object holding a list of deny rules (jq exit $rc). Until it is fixed no pull can add them, so Claude Code's file tools may open the files they cover."
     return 0
   fi
   [ -n "$missing" ] || return 0
   echo "--- the deny rules both Macs share ---"
-  echo "  permissions.deny in $settings lacks: $(printf '%s\n' "$missing" | paste -sd',' - | sed 's/,/, /g'). $SHARED_SETTINGS_FILE lists each as a deny rule for both Macs, so on this Mac Claude Code's file tools can open the stored logins it covers. Run 'claude-sync pull' to put back what is missing."
+  echo "  permissions.deny in $settings lacks: $(printf '%s\n' "$missing" | paste -sd',' - | sed 's/,/, /g'). $SHARED_SETTINGS_FILE lists each as a deny rule for both Macs, so on this Mac Claude Code's file tools can open the files it covers. Run 'claude-sync pull' to put back what is missing."
   return 0
 }
 report_settings_extras(){
@@ -17711,9 +17717,10 @@ reap_scratch_if_due(){
 # ---------- the nightly full run of the hook suite (claude-config#4432) ----------
 # A receive runs only the installed suites what landed touches (hook_suite_select), so every suite is
 # run once a night by the launch agent com.claudesync.nightly-suite, which runs `nightly-suite`. It is
-# `recheck` with its own limit: every suite, recorded in .hook-tests as any run is, so a suite it
-# fails is run again by every receive until one passes it (hook_suite_select carries it). The limit
-# is far past what a whole run takes on a busy Mac (DESIGN.md), since nobody waits on it.
+# `recheck` on a schedule: every suite, under the same limit (nightly_suite_limit), recorded in
+# .hook-tests as any run is, so a suite it fails is run again by every receive until one passes it
+# (hook_suite_select carries it). The limit is far past what a whole run takes on a busy Mac
+# (DESIGN.md), since nobody waits on it.
 #
 # This script, not the job, writes the record of each run (state/nightly-suite/last-run), so a run
 # that dies without a word still leaves its outcome, and `stuck` reads that record and the agent's
@@ -17725,13 +17732,21 @@ reap_scratch_if_due(){
 NIGHTLY_SUITE_LABEL="com.claudesync.nightly-suite"
 NIGHTLY_SUITE_OVERDUE=172800
 nightly_suite_dir(){ printf '%s' "$CLAUDE_HOME/state/nightly-suite"; }
+# The limit for a run of every suite asked for on purpose, this one and `recheck` alike. The
+# receive's SYNC_HOOK_TESTS_TIMEOUT is sized for a run of the few suites what landed touches, and a
+# whole run does not fit in it on a busy Mac (DESIGN.md), so a recheck held to it fails the way the
+# receive it is sent to settle did (claude-config#4514).
+nightly_suite_limit(){
+  local v
+  if v="$(whole_above_zero "${SYNC_NIGHTLY_SUITE_TIMEOUT:-}")"; then printf '%s' "$v"; else printf '10800'; fi
+}
 
 do_nightly_suite(){
   local dir rec runner limit started line at outcome seconds reason="-" verdict_at="" prev="" clause rc=0 told=0
   dir="$(nightly_suite_dir)"; rec="$dir/last-run"
   mkdir -p "$dir" 2>/dev/null || true
   runner="$CLAUDE_HOME/hooks/run-all-tests.sh"
-  limit="$(whole_above_zero "${SYNC_NIGHTLY_SUITE_TIMEOUT:-}")" || limit=10800
+  limit="$(nightly_suite_limit)"
   [ ! -f "$rec" ] || IFS=$'\t' read -r _ _ _ prev _ < "$rec" 2>/dev/null || true
   case "$prev" in ''|*[!0-9]*) prev="" ;; esac
   started="$(date +%s)"
@@ -18073,7 +18088,12 @@ do_recheck(){
   if [ ! -f "$runner" ]; then
     die "there is no $runner on this Mac, so the hook suite could not be run and nothing was recorded. A pull that carries the hooks puts it there."
   fi
-  echo "Running the hook suite from $runner; this takes a few minutes."
+  # Every suite, under the nightly run's limit (nightly_suite_limit). Set as this function's own
+  # variable, so the report below judges the run against the same limit, and never as a prefix on
+  # the call, which would export it to the runner and every suite it starts.
+  local SYNC_HOOK_TESTS_TIMEOUT
+  SYNC_HOOK_TESTS_TIMEOUT="$(nightly_suite_limit)"
+  echo "Running every hook suite from $runner, for at most $(duration_in_words "$SYNC_HOOK_TESTS_TIMEOUT")."
   HOOK_SUITE_FORCE=1 hook_suite_verdict >/dev/null
   # Reported by READING the record just written, through the same reporter `status` uses, so the
   # two can never describe the same run differently (L70).

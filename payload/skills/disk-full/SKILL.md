@@ -78,6 +78,20 @@ first lines hold the first verdict, the exit code and the settings it was judged
 after them is one reading, epoch seconds then free bytes, oldest first, with a `# exit N at <epoch>`
 line where a later warning began.
 
+When the warning fires it also says how much of the disk Claude Code's own files took when they
+were last measured (transcripts, temp folders and scratchpads, `~/.claude`, installed versions,
+worktrees), as GB and as a share of the space in use, with how old that figure is, and starts the
+next measure in the background (#3235). To read the last figure without starting anything:
+
+```bash
+bash ~/.claude/hooks/claude-share.sh --last
+```
+
+It says "at least" and names the part it could not measure, says the last measure failed or
+stopped partway, or prints nothing when none has finished. It is a total of Claude's files, not a
+rate: a large share says where to look in step 5, never that those files are what is filling the
+disk now.
+
 ### 3. Swap, which no folder size reaches
 
 On 2026-10-26 the disk on Daniels-MacBook-Pro-2 reached 1.1 GB free and the cause was 95 GB of
