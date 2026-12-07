@@ -2028,8 +2028,10 @@ if (cd "$DOCS" && mt_runs_merge "gh api graphql -F query=@land.graphql" </dev/nu
 # is made: APFS refuses the name, so the answer is that the file could not be read.
 odd_cmd="gh api graphql -F query=@land-$(printf '\377').graphql"
 odd_locale=""
-if . "$HOOK_DIR/lib/test_bad_byte_locale.sh"; then odd_locale="$(bad_byte_locale)"; fi
-if [ -z "$odd_locale" ] || [ "$(LC_ALL="$odd_locale" python3 -c 'import sys; print(sys.stdout.errors)')" != "strict" ]; then
+if . "$HOOK_DIR/lib/test_bad_byte_locale.sh"; then odd_locale="$(bad_byte_locale)"
+else fail "#4360 lib/test_bad_byte_locale.sh is missing, so the rows of a command that is not UTF-8 have no locale to run under"; fi
+if [ -z "$odd_locale" ]; then :
+elif [ "$(LC_ALL="$odd_locale" python3 -c 'import sys; print(sys.stdout.errors)')" != "strict" ]; then
   echo "SUITE-PART-UNMEASURED the rows of a command that is not UTF-8, because python3 does not print strictly under a UTF-8 locale here (locale [$odd_locale])"
 else
   odd_rc=0
