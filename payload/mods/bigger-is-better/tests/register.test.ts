@@ -5,14 +5,14 @@ import { KIT, start, world } from './world.ts'
 const FAILED = 'The bigger is better guard could not '
 
 const TOOLS = ['offer', 'dispatch', 'claim', 'cover', 'exempt', 'design']
-TOOLS.push('urgent', 'release')
 TOOLS.push('result')
 TOOLS.push('pairing')
+TOOLS.push('urgent', 'release', 'recommend')
 
 // Every tool but offer, claim and result, the ones UP_FRONT in hooks/feature.ts keeps in full.
-const LOADED_ON_DEMAND = ['dispatch', 'cover', 'exempt', 'design', 'urgent', 'release', 'pairing']
+const LOADED_ON_DEMAND = ['dispatch', 'cover', 'exempt', 'design', 'urgent', 'release', 'recommend', 'pairing']
 
-test('a session start registers offer, claim and result in full and the seven others to load through tool search, the offer tool with its fields in their order', KIT, async ($, on) => {
+test('a session start registers offer, claim and result in full and every other tool to load through tool search, the offer tool with its fields in their order', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
   expect(w.tools.map(t => t.name)).toEqual(TOOLS)
