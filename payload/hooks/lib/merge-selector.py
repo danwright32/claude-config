@@ -393,11 +393,24 @@ DOC_DIR = os.environ.get("MT_DOC_DIR", "")
 NAMES_PR_MERGE = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b")
 
 
+def names_device(path):
+    """Whether `path` is under /dev or /proc, as written or once its links are followed: a device
+    or an open descriptor (/dev/stdin, /dev/fd/0). What this reader would find there is its own,
+    which holds nothing when a command is typed, and gh reads the call's. Capitals count as the
+    same name, as they do on a disk that does not tell them apart."""
+    for p in (os.path.normpath(path), os.path.realpath(path)):
+        p = "/" + p.lstrip("/").lower()
+        if p in ("/dev", "/proc") or p.startswith(("/dev/", "/proc/")):
+            return True
+    return False
+
+
 def file_document(name, body):
     """What a GraphQL document in the file `name` makes of the call: None when it merges no pull
     request, else an untold merge, `filedoc` for a document that merges one and `nofile` for a file
-    that could not be read. `body` is true for --input, whose file is the whole request: JSON whose
-    query is the document, read as JSON spells it and as the file's own text."""
+    that could not be read, which a device or an open descriptor is. `body` is true for --input,
+    whose file is the whole request: JSON whose query is the document, read as JSON spells it and
+    as the file's own text."""
     path = name
     if body and name.startswith("~/"):
         # A word a typed command starts with a tilde is one the shell fills in before gh sees it.
@@ -407,6 +420,9 @@ def file_document(name, body):
             return {"route": "untold", "why": "nofile",
                     "detail": "%s: the folder it is read from cannot be told from the command" % name}
         path = os.path.join(DOC_DIR, path)
+    if names_device(path):
+        return {"route": "untold", "why": "nofile",
+                "detail": "%s: it is a device or an open descriptor, and what gh reads from one is not here to read" % path}
     try:
         with open(path, "rb") as f:
             text = f.read().decode("utf-8", "replace")

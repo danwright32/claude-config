@@ -150,7 +150,8 @@ printf '%s\n' 'cm: issue comment $1 --repo danwright-test/public-notes --body "$
   'ml: |-' '    issue comment 5 --repo danwright-test/public-notes --body "line one' '    the zephyr board"' \
   "sx: '!python3 inner.py'" 'vx: notely' 'vz: ext exec notely' \
   'd1: issue comment 5 --repo danwright-test/public-notes --body "$1"' 'd2: d1' \
-  'pp: api graphql --input -' > "$ALIASES"
+  'pp: api graphql --input -' 'ppq: api graphql --input=-' 'ppf: api graphql -F query=@-' \
+  'ppn: api graphql --input=body.json' > "$ALIASES"
 
 # ================================================================ 1. the guard on PATH
 guard(){   # $1 = a python script body run with the guard first on PATH; output in out, code in rc
@@ -308,6 +309,12 @@ check "#4360 a shell alias given no arguments is sh -c with its text alone: $(al
   [ "$(alias_of sx)" = $'shell\nsx\n-\nsh -c \'python3 inner.py\'' ]
 check "#4360 a plain alias whose own words read standard input says so: $(alias_of pp)" \
   [ "$(alias_of pp)" = $'plain\npp\nstdin\ngh api graphql --input -' ]
+check "#4360 and so does one that writes the flag and the dash as one word: $(alias_of ppq)" \
+  [ "$(alias_of ppq)" = $'plain\nppq\nstdin\ngh api graphql --input=-' ]
+check "#4360 and one whose field reads it: $(alias_of ppf)" \
+  [ "$(alias_of ppf)" = $'plain\nppf\nstdin\ngh api graphql -F query=@-' ]
+check "#4360 (control) a plain alias whose --input names a file does not: $(alias_of ppn)" \
+  [ "$(alias_of ppn)" = $'plain\nppn\n-\ngh api graphql --input=body.json' ]
 check "#4360 one of gh's own commands is no alias: $(alias_of pr view 5)" [ "$(alias_of pr view 5)" = $'none\n\n-' ]
 check "#4360 a first word that is no alias is none: $(alias_of notely 5)" [ "$(alias_of notely 5)" = $'none\n\n-' ]
 ALIAS_SRC="$WORK/no-such-aliases"

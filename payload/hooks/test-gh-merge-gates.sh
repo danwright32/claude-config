@@ -172,6 +172,12 @@ for g in $merge_gates; do
     out="$(gate "$g" "$FEAT" "$c")"
     if refused "$out"; then pass; else fail "$g did not refuse the typed call [$c], whose merge is in a file or whose file cannot be read: $out"; fi
   done
+  # A document named as the standard input device is the call's when it runs and the gate's own
+  # here, where it holds nothing: unread, never a document that merges nothing.
+  for c in 'gh api graphql --input /dev/stdin' 'gh api graphql -F query=@/dev/fd/0'; do
+    out="$(gate "$g" "$FEAT" "$c")"
+    if refused "$out"; then pass; else fail "$g did not refuse the typed call [$c], whose document is named as the standard input device: $out"; fi
+  done
   for c in 'gh api graphql -F query=@look.graphql' 'gh api graphql --input look.json'; do
     out="$(gate "$g" "$FEAT" "$c")"
     if refused "$out"; then fail "$g refused the typed call [$c], whose file only reads: $out"; else pass; fi
@@ -181,6 +187,8 @@ out="$(gate block-red-merge.sh "$FEAT" 'gh api graphql -F query=@land.graphql')"
 if holds "$out" "land.graphql" && holds "$out" "merges a pull request"; then pass; else fail "the typed refusal does not name the file and say it merges a pull request: $out"; fi
 out="$(gate block-red-merge.sh "$FEAT" 'gh api graphql -F query=@gone.graphql')"
 if holds "$out" "gone.graphql" && holds "$out" "could not be read"; then pass; else fail "the typed refusal does not name the file that could not be read: $out"; fi
+out="$(gate block-red-merge.sh "$FEAT" 'gh api graphql --input /dev/stdin')"
+if holds "$out" "/dev/stdin" && holds "$out" "could not be read"; then pass; else fail "the typed refusal does not name the standard input device as what could not be read: $out"; fi
 
 # Through the guard, where a program runs the call.
 doc_row() {  # $1 = what, $2 = words of the call that must not reach gh, $3 = a word the refusal must hold, the rest = the command
@@ -197,6 +205,8 @@ doc_row "a request body from a file" "--input body.json" "body.json" sh -c 'gh a
 doc_row "a document file that does not exist" "query=@gone.graphql" "gone.graphql" sh -c 'gh api graphql -F query=@gone.graphql'
 doc_row "a request body on standard input" "--input -" "standard input" sh -c 'gh api graphql --input - < body.json'
 doc_row "a document on standard input" "query=@-" "standard input" sh -c 'gh api graphql -F query=@- < land.graphql'
+doc_row "a request body named as the standard input device" "--input /dev/stdin" "/dev/stdin" sh -c 'gh api graphql --input /dev/stdin < body.json'
+doc_row "a request body that only reads, named as the standard input device" "--input /dev/stdin" "could not be read" sh -c 'gh api graphql --input /dev/stdin < look.json'
 printf 'land-doc:\n\tgh api graphql -F query=@land.graphql\n' >> "$FEAT/Makefile"
 doc_row "make, whose recipe sends a file" "query=@land.graphql" "land.graphql" make -s land-doc
 cat > "$FEAT/land_doc.py" <<'PY'
@@ -214,7 +224,8 @@ if holds "$out" "was not sent to GitHub"; then fail "control: a document that on
 
 # gh aliases, as gh alias list prints them.
 printf '%s\n' 'land: pr merge --squash' "shland: '!gh pr merge \"\$1\" --squash'" 'lv: run list' \
-  'bydoc: api graphql -F query=@land.graphql' 'bypipe: api graphql --input -' > "$ALIAS_FILE"
+  'bydoc: api graphql -F query=@land.graphql' 'bypipe: api graphql --input -' \
+  'bypipeq: api graphql --input=-' 'bypipef: api graphql -F query=@-' 'bydev: api graphql --input /dev/stdin' > "$ALIAS_FILE"
 typed_alias="$(gate block-red-merge.sh "$FEAT" 'gh pr merge --squash 7' | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)"
 if [ "${#typed_alias}" -ge 40 ] && holds "$typed_alias" "FAILURE"; then pass; else fail "control: the typed refusal of what the alias runs was not read, so the row below compares with nothing: [$typed_alias]"; fi
 : > "$CALLS"
@@ -225,7 +236,34 @@ if holds "$out" "the gh alias land"; then pass; else fail "a gh alias that merge
 doc_row "a shell alias that merges" "shland 7" "the gh alias shland" gh shland 7
 doc_row "an alias that sends a document file" "bydoc" "land.graphql" gh bydoc
 doc_row "an alias that sends GraphQL what is on standard input" "bypipe" "standard input" sh -c 'gh bypipe < body.json'
+doc_row "an alias that sends GraphQL what is on standard input, written --input=-" "bypipeq" "standard input" sh -c 'gh bypipeq < body.json'
+doc_row "an alias that sends GraphQL a document on standard input" "bypipef" "standard input" sh -c 'gh bypipef < land.graphql'
+doc_row "an alias whose request body is named as the standard input device" "bydev" "/dev/stdin" sh -c 'gh bydev < body.json'
 doc_row "an alias run by make" "land 7" "the gh alias land" sh -c 'printf "viaalias:\n\tgh land 7\n" > alias.mk && make -s -f alias.mk viaalias'
+# Each spelling of standard input the guard reads in a call's own words (mg__sends_stdin) must be
+# one the alias reader answers stdin for, or an alias written with it sends GraphQL a document
+# nothing read. The spellings are taken from the guard's own source, so one added there is asked
+# of the reader here.
+stdin_forms="$(sed -n '/^mg__sends_stdin() {/,/^}/p' "$HOOK_DIR/lib/merge-gates.sh" | sed -n 's/^ *\(.*\)) reads=1 ;;.*$/\1/p')"
+# The harness loaded lib/merge-gates.sh, so the guard's reader is asked as the guard asks it.
+if declare -F mg__sends_stdin >/dev/null; then pass; else fail "control: mg__sends_stdin is not defined here, so the rows below ask the guard's reader nothing"; fi
+guard_reads() { mg__sends_stdin "$@" 2>/dev/null; }
+alias_reads() { (cd "$FEAT" && HOME="$WORK/home" PATH="$WORK/real:$PATH" python3 "$HOOK_DIR/work_names_publish_gate.py" --alias -- "$1" 2>&1 </dev/null) | sed -n 3p; }
+n_forms=0
+IFS='|' read -r -a forms <<< "$stdin_forms"
+for form in "${forms[@]}"; do
+  n_forms=$((n_forms + 1))
+  word="${form//\*/query}"
+  printf 'form%s: api graphql %s\n' "$n_forms" "$word" >> "$ALIAS_FILE"
+  if guard_reads api graphql "$word"; then pass; else fail "control: the guard's own reader does not read [$word], made from its spelling [$form], as standard input, so the row below asks about a word that is no spelling of it"; fi
+  said="$(alias_reads "form$n_forms")"
+  if [ "$said" = stdin ]; then pass; else fail "the guard reads [$word] as standard input in a call's own words, and the alias reader answers [$said] for an alias written with it, so that alias's standard input is read by nothing"; fi
+done
+if [ "$n_forms" -ge 3 ]; then pass; else fail "control: $n_forms spellings of standard input were read from mg__sends_stdin in lib/merge-gates.sh, so the rows above held few of them or none: [$stdin_forms]"; fi
+printf 'formfile: api graphql --input=look.json\n' >> "$ALIAS_FILE"
+if guard_reads api graphql --input=look.json; then fail "control: the guard's own reader reads --input=look.json as standard input"; else pass; fi
+said="$(alias_reads formfile)"
+if [ "$said" = "-" ]; then pass; else fail "control: the alias reader answers [$said] for an alias that names a file, where it answers - for one that does not read standard input"; fi
 : > "$CALLS"
 out="$(through gh lv)"
 if holds "$out" "was not sent to GitHub"; then fail "control: an alias that only lists runs was refused as a merge: $out"; else pass; fi

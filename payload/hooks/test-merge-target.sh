@@ -1824,12 +1824,38 @@ else
   doc_merges "cd two && gh api graphql -F query=@look.graphql" "could not be read" "a file this user may not read"
 fi
 chmod 644 "$DOCS/two/look.graphql"
+# A name under /dev is a device or an open descriptor. What this reader finds there is its own,
+# which is nothing when a command is typed, and gh reads the call's. So it is refused by its
+# name, however the name is spelled, never read as a document that holds nothing.
+doc_merges "gh api graphql --input /dev/stdin" "/dev/stdin" "a request body named as the standard input device"
+doc_merges "gh api graphql --input /dev/stdin" "could not be read" "and the refusal says it could not be read"
+doc_merges "gh api graphql --input=/dev/stdin" "/dev/stdin" "the same with the value attached"
+doc_merges "gh api graphql -F query=@/dev/stdin" "/dev/stdin" "a document named as the standard input device"
+doc_merges "gh api graphql --input /dev/fd/0" "/dev/fd/0" "a request body named as descriptor 0"
+doc_merges "gh api graphql -F query=@/dev/fd/0" "/dev/fd/0" "a document named as descriptor 0"
+doc_merges "gh api graphql --input /dev/null" "/dev/null" "a request body named as a device"
+doc_merges "gh api graphql --input /dev/../dev/stdin" "could not be read" "the device named by a path that steps out and back"
+doc_merges "gh api graphql --input //dev/stdin" "could not be read" "the device named with two slashes in front"
+doc_merges "cd /dev && gh api graphql --input stdin" "could not be read" "the device named from the folder a cd moved to"
+ln -s /dev/stdin "$DOCS/piped.json"
+doc_merges "gh api graphql --input piped.json" "piped.json" "a link in the session's folder that leads to the device"
+if [ -e /DEV/stdin ]; then
+  doc_merges "gh api graphql --input /DEV/stdin" "could not be read" "the device named in capitals, on a disk that reads them as the same name"
+else
+  echo "SUITE-PART-UNMEASURED the row of the standard input device named in capitals, because this disk tells /DEV from /dev"
+fi
+# A file of the session's own in a folder named dev is a file like any other.
+mkdir -p "$DOCS/dev"
+cp "$DOCS/look.graphql" "$DOCS/dev/stdin"
+cp "$DOCS/land.graphql" "$DOCS/dev/land"
 
 # The harmless side: a document that merges nothing passes, whatever its fields are named.
 doc_passes "gh api graphql -F query=@look.graphql" "a query that reads mergeStateStatus and mergeable"
 doc_passes "gh api graphql -F query=@q.graphql" "a query in the session's folder, beside a mutation of the same name in another"
 doc_passes "cd sub && gh api graphql -F query=@look.graphql" "a query read in the folder a cd moved to"
 doc_passes "gh api graphql --input look.json" "a request body that only reads"
+doc_passes "gh api graphql -F query=@dev/stdin" "a query in a folder of the session's own named dev"
+doc_merges "gh api graphql -F query=@dev/land" "dev/land" "control: a merge mutation in that folder is read"
 doc_passes "gh api graphql -F query=@look.graphql -F owner=@gone.txt" "a variable from a file, which is not the document"
 doc_passes "gh api graphql -f query='query { viewer { login } }' -F owner=@gone.txt" "a document written in the command, beside a variable from a file"
 doc_passes "gh api graphql -f query=@land.graphql" "-f, which sends the text after the equals sign as it is and reads no file"

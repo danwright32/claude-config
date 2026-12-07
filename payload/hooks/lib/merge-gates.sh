@@ -235,6 +235,8 @@ mg__alias() {  # gh's arguments
 # Does this call send GitHub's GraphQL address what it reads on standard input (--input -, or a
 # field of =@-)? Only such a call has its standard input read here: a document on it names no
 # merge in the call's words and may hold one. Any other call's standard input is left alone.
+# The alias reader answers for the same spellings in an alias's words (alias_word_reads_stdin in
+# work_names_publish_gate.py), and test-gh-merge-gates.sh asks it about each one written here.
 mg__sends_stdin() {  # gh's arguments
   local a api=0 reads=0
   case " $* " in *graphql*) ;; *) return 1 ;; esac
