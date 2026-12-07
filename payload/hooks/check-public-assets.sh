@@ -48,6 +48,10 @@
 #                  was exit 1, the non-blocking error, until "onFailure": "block" made exit 1 a
 #                  refusal. Reserved for a detector that wanted to decide and could not.
 #   findings       exit 2, the refusal on stderr, naming each file and what to do.
+#   lib/push-scope.sh missing, or in place and leaving a function this check calls undefined
+#   (empty, or cut short)
+#                  exit 2 for a command naming a push, naming the file, with no override: the
+#                  check cannot then tell a push from any other command (#4117).
 #
 # Override: SKIP_ASSET_CHECK=1 git push ...  Explain to the user first, never skip silently.
 
@@ -66,8 +70,32 @@ did_not_run() {
   hook_allow_notice "ASSET CHECK DID NOT RUN ($1). Push allowed ungated."
 }
 
+# Every function of lib/push-scope.sh this check calls. A library cut between two functions loads
+# with no error and defines only those above the cut, so the load asks for each one, and
+# test-gates-fail-closed.sh fails on a call this list lacks. ps_base_ref is the last function that
+# library defines, so asking for it also covers, by where it sits, the helpers the others call.
+PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_has_override ps_repo_dir ps_base_ref ps_merge_base ps_merged_apart)
 # shellcheck source=lib/push-scope.sh
-. "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || did_not_run "shared push-scope library missing"
+{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PS_NEEDS[@]}" >/dev/null; } || {
+  # Unlike what this check could not measure, this library gone is not let through. Missing, or in
+  # place and leaving a function this check calls undefined, it is not a push with nothing to
+  # check (claude-config#4117): the check can then not tell a push from any other command, so a
+  # command naming one is refused, naming the file, and any other passes. No override is read: the
+  # raw text cannot say where in the command one stands.
+  payload="$(cat)"
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  if [ ! -e "$HOOK_DIR/lib/push-scope.sh" ]; then
+    echo "BLOCKED: check-public-assets.sh has no $HOOK_DIR/lib/push-scope.sh beside it. The file is missing, and this check reads whether a command pushes and what the push carries with it, so this command could not be checked for unreferenced or oversized assets. A library that is not there is not a push with nothing to check. Put the file back by copying payload/hooks/lib/push-scope.sh to that path from the clone claude-sync runs from (~/claude-config-sync), in a terminal of your own: from Claude, a command naming this file is refused as this one was." >&2
+    exit 2
+  fi
+  lacks=""
+  for needed in "${PS_NEEDS[@]}"; do declare -F "$needed" >/dev/null || lacks="$lacks $needed"; done
+  # With every name defined the load itself ended in an error, which a cut below them all does.
+  if [ -n "$lacks" ]; then why="loading that file did not define$lacks, which this check calls to read whether this command pushes and what the push carries"
+  else why="loading that file ended in an error, so what it defines cannot be relied on to read whether this command pushes and what the push carries"; fi
+  echo "BLOCKED: check-public-assets.sh has $HOOK_DIR/lib/push-scope.sh beside it, and $why. The file is empty, cut short or not the one this check reads with, so this command could not be checked for unreferenced or oversized assets. A library this check cannot rely on is not a push with nothing to check. Put the file back by copying payload/hooks/lib/push-scope.sh over it from the clone claude-sync runs from (~/claude-config-sync), in a terminal of your own: from Claude, a command naming this file is refused as this one was. A claude-sync pull can leave the file as it is, since it takes a file changed on this Mac for an edit made here." >&2
+  exit 2
+}
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's

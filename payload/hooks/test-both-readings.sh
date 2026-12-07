@@ -43,10 +43,12 @@ scan_file() {
     /^[[:space:]]*#/ { next }
     /^ps_both_readings "\$payload" [0-9]+( after)?[[:space:]]*$/ { calls++; if (!read_at) before = 1; next }
     # A name given only to declare -F asks whether the library loaded and reads nothing, so it is
-    # neither a call nor a stray one; a line that also calls it is still stray.
+    # neither a call nor a stray one; a line that also calls it is still stray. So is a line that
+    # only sets a list of names for declare -F (claude-config#4117), and nothing else.
     /ps_both_readings/ {
       line = $0
       if (gsub(/ps_both_readings/, "&", line) == 1 && $0 ~ /declare -F( [A-Za-z_]+)* ps_both_readings( [A-Za-z_]+)* >\/dev\/null/) next
+      if (gsub(/ps_both_readings/, "&", line) == 1 && $0 ~ /^[A-Z_]+_NEEDS=\(([a-z_][a-z0-9_]* )*ps_both_readings( [a-z_][a-z0-9_]*)*\)[[:space:]]*$/) next
       stray = NR
     }
     /ps_parse_payload[[:space:]]+"/ && !/ps_parse_payload[[:space:]]+"[^"]*"[[:space:]]+raw/ { if (!read_at) read_at = NR }
@@ -105,11 +107,13 @@ printf '%s\n' 'payload="$(cat)"' 'ps_both_readings "$payload" 30' 'parsed="$(ps_
 printf '%s\n' 'payload="$(cat)"' 'parsed="$(ps_parse_payload "$payload" raw)"' 'declare -F ps_parse_payload >/dev/null' > "$T/scan/raw.sh"
 printf '%s\n' 'payload="$(cat)"' 'if ! declare -F ps_clean_payload ps_both_readings >/dev/null; then exit 0; fi' 'ps_both_readings "$payload" 30' 'parsed="$(ps_parse_payload "$payload" segmented)"' > "$T/scan/presence-checked.sh"
 printf '%s\n' 'payload="$(cat)"' 'declare -F ps_both_readings >/dev/null && ps_both_readings "$payload" 30' 'ps_both_readings "$payload" 30' 'parsed="$(ps_parse_payload "$payload" segmented)"' > "$T/scan/presence-and-call.sh"
-for f in none default-mode after nested twice commented no-limit limit-not-written presence-and-call; do
+printf '%s\n' 'payload="$(cat)"' 'PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload)' '{ . lib/push-scope.sh && declare -F "${PS_NEEDS[@]}" >/dev/null; } || exit 0' 'ps_both_readings "$payload" 30' 'parsed="$(ps_parse_payload "$payload" segmented)"' > "$T/scan/needs-list.sh"
+printf '%s\n' 'payload="$(cat)"' 'PS_NEEDS=(ps_read_payload ps_both_readings) && ps_both_readings "$payload" 30' 'parsed="$(ps_parse_payload "$payload" segmented)"' > "$T/scan/needs-list-and-call.sh"
+for f in none default-mode after nested twice commented no-limit limit-not-written presence-and-call needs-list-and-call; do
   why="$(scan_file "$T/scan/$f.sh")"
   [ -n "$why" ] && check "the scan fails a hook that gets it wrong ($f)" ok || check "the scan fails a hook that gets it wrong ($f)" "it passed"
 done
-for f in right raw presence-checked; do
+for f in right raw presence-checked needs-list; do
   why="$(scan_file "$T/scan/$f.sh")"
   [ -z "$why" ] && check "the scan passes a hook that has it right ($f)" ok || check "the scan passes a hook that has it right ($f)" "$why"
 done
