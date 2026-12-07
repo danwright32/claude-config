@@ -3151,9 +3151,16 @@ claude-config project's own sessions. A pipe into a shell that is handed a strin
 '...'`), a find or an xargs that hands a shell a string, and eval of a program's output (`eval
 "$(ssh-agent -s)"`) are read as they were and are not refused. Left allowed and not read, each
 held by a row: a script run by `make` or by `npm run` and its kin (328 and 332 recorded calls), a
-script on PATH named with no folder, a script file the same command writes before it runs it (494
-recorded calls, 72 of them with a here document), and each of the refused forms inside a script
-file, where only the typed command is refused. rtk in front of a script or a push is read
+script on PATH named with no folder, a script file the same command copies into place with `cp`,
+`mv` or a download before it runs it, and each of the refused forms inside a script file, where
+only the typed command is refused. A script file the same command writes before it runs it (494
+recorded calls, 72 of them with a here document) was left unread too until #4507: it is now read
+where its text is written in the command (`echo`, `printf`, a here document, `cat` or `tee` of
+those), and refused unread, with the instruction to write the file in a command of its own and
+run it in the next, where the text is made as the command runs (the output of `sed` or another
+program, a copy of other files, a `printf` format the reader does not fill in); a file that is
+only checked (`bash -n`) is not refused. Over the Bash commands of the week before 2026-12-05, 60,033 distinct, 11
+write a script that way and then run it, 4 of them only to check it. rtk in front of a script or a push is read
 through: `rtk`, `rtk proxy`, and `rtk err`, `rtk test` and `rtk summary`, which hand their words to
 sh (rtk 0.31.0). An option of rtk's own the reading does not know (it knows `-v`, `-u`,
 `--verbose`, `--ultra-compact` and `--skip-env`) could take the next word as its value, so a
@@ -5122,6 +5129,69 @@ Reading an old checkout is the other half, and that one is said rather than refu
   with no file and 0.05 over three outside one, at a load average near 40.
   It is wired to SessionStart only, never to a prompt.
   Tests: `hooks/test-repo-visibility-notice.sh`.
+
+### Commands a shell is handed without a string
+
+A gate reads the commands in a string a shell is handed, `bash -c '...'`. A shell takes its
+commands in other ways, and the reader gave a gate none of them: `echo '...' | bash` ran a guarded
+command past every gate that reads records (#4507). Measured on 2026-12-05 against real bash and
+zsh, with stand in programs recording what ran: of 652 generated calls, each of which runs its
+guarded command, the reader read 18, and across eleven gates 867 of 1,628 answers passed a call
+that ran the command.
+
+`lib/shell-words.py` now reads the text as the shell's commands, one wrapper deeper, wherever the
+line itself states it: the words of an `echo` or a `printf`, a heredoc or a here string, any of
+those through `cat`, `tee`, a `{ }` group or a subshell, a process substitution given to the shell
+as its input or as its script, and a file the line writes with a redirection or `tee` and then
+runs, sources or hands to a shell. `builtin` in front of `command`, `eval`, `source` or `.` is
+read as those words are without it. The shell's own record keeps the reason it is not read by its
+words, so a gate that refuses a shell beside its guarded command still does.
+
+A text made as the line runs cannot be read: the output of `sed` or any other filter, piped to the
+shell or written to the file it then runs, and an `echo` holding a backslash. The reading then
+says it may leave a command out (`read` exits 3, and `read_crudely()` answers for a caller of
+`every_command()`), as it already did for a quote that never closes, and every gate judges such a
+call by the words it holds. The merge gates refuse every shell fed such a text on its input, as
+they did, and since #4507 every command that runs, sources or feeds a shell a file the same
+command wrote with such a text, which they used to read as the file on disk before the command
+ran (`handed_unread()` in the reader gives each command that hands a shell such a text, and says
+which read a file the line wrote). The Slack drafts gate judges what each shell is handed by its
+own walk, which reads more than the reader does (a file `cat` copies, a script on disk), reads it
+with the rules of a script, and refuses a shell fed a text it cannot read. So it asks the reader
+for the reading without those texts (`every_command(..., feed="builtin")`). Given them, it judged
+a script's lines a second time as commands typed on the line, and refused 9 of the 39 real
+commands below, all of which it passes on main. That walk sees no shell behind `builtin`, so
+there, and only there, the gate takes the reader's records of what the shell is handed, refuses
+where the reader cannot read the text, and judges a command behind `builtin` a second time with
+no wrapper named, as it did before the reader named one.
+`temp-worktree-gate.sh` already judged it by its words, and since #4507 so do `no-verify-gate.sh`
+and `amend-force-push-gate.sh` (`lib/agent-overrides.py` exits 3 where it found nothing in such a
+reading), `db-write-ask.sh` (asks, and `read-only-query-allow.sh` approves none),
+`payload-write-gate.sh` (every payload path the call holds is taken for a write) and
+`stacked-branch-delete-gate.sh`. Over the 70,059 distinct Bash commands sessions ran in the week
+before, 20 are read that way (4 before the change), and no command lost a record. None of the 20
+names a skip, a rewrite, a database client or a branch delete; 6 name a payload path (1 before).
+The 39 commands of that week whose reading the change touches (13 hand a shell such a text, 23
+gained a record, 16 are newly read that way, some in more than one group) get the answer from the
+Slack drafts gate that they got before.
+
+What keeps it true is a generator, `lib/shell-feed-shapes.py`. It combines 32 ways of feeding a
+shell, the shells `bash`, `sh`, `zsh` and `dash` behind nothing, `command`, `exec`, `env` and
+`builtin command`, and 12 forms with no shell of their own (`eval`, `source`, a file run by its
+path) into 652 calls, a fixed list. Each call is run under real bash and zsh in an empty folder
+with stand ins for `git`, `gh`, `psql`, `curl` and `cp` that record their words and run nothing.
+`test-shell-feed-shapes.sh` asks the reader about every call; `test-shell-feed-shapes-gates.sh`
+and `test-shell-feed-shapes-merge-gates.sh` ask eleven gates about 148 calls each, chosen so that
+every feeder, every shell and every word in front is asked of every gate, and the two feeders
+whose text is made as the line runs are asked behind every shell and word in front. A call a shell
+ran its guarded command from, which the reader did not read or a gate passed, fails the suite. A
+shell this machine lacks is named on a `SUITE-PART-UNMEASURED` line and its calls are not counted.
+`FEED_SHAPES_ALL=1` asks each gate about all 652.
+
+Not read, and passed by the gates that judge by words: a filter that makes a command none of whose
+words the call holds (`rev`, `base64 -d`), and a script written by `cp`, `mv`, `curl -o` or an
+inline script and then run, which the reader still gives as a script file whose commands are in
+the file.
 
 ### Gates that ask the reader which lines it is unsure of
 
