@@ -3,8 +3,8 @@
 # detached-start.sh: start a job the low free space warning must never wait on, one at a time.
 #
 # Sourced, never run. Shared by derived-data-sweep.sh's automatic sweep and claude-share.sh's measure,
-# both started from the prompt hook, which has 10 seconds in all and is killed with its process group
-# when they run out.
+# both started from the prompt hook, which has 10 seconds in all (the timeout its registration sets,
+# not measured) and is killed with its process group when they run out.
 #
 #   detached_start <name> <lock> <mark> <record> <log> <now> <env prefix> <command...>
 #     Takes an flock on <lock> BEFORE handing off, so a second start is refused from that instant
