@@ -23,6 +23,7 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import { GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
+import { among, isCount, isTime } from './kept-values.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-3.ts'
@@ -44,15 +45,13 @@ import {
   SWEEP_EVERY_MS,
   TRIES,
   ago,
-  among,
   bare,
   base,
   claimLine,
+  claimedUnder,
   deleteAt,
   exemptLine,
   heldAt,
-  isCount,
-  isTime,
   iso,
   issueSubject,
   keepPass,
@@ -66,6 +65,7 @@ import {
   readAt,
   refusal,
   refused,
+  replacedSaid,
   setAt,
   sha256,
   strangers,
@@ -396,6 +396,21 @@ export async function sweptDispatches($: EngineInterface): Promise<void> {
   })
 }
 
+/**
+ * The issues the store holds a dispatch for under Dan's pick of `offer`, each by its subject. A
+ * dispatch a later one replaced is no longer held, and one that does not read is passed over: this
+ * is for saying what was found, never for passing a builder. Throws when the store fails.
+ */
+export async function dispatchedUnder($: EngineInterface, offer: string): Promise<{ subject: string; issue: number }[]> {
+  const found: { subject: string; issue: number }[] = []
+  for (const key of (await $.store.keys()).filter(k => k.startsWith(DISPATCH_PREFIX))) {
+    const v: unknown = (await readAt($, key)).value
+    const read = isFields(v) && typeof v.subject === 'string' ? readDispatch(v.subject, v) : undefined
+    if (read !== undefined && 'dispatch' in read && read.dispatch.offer === offer) found.push({ subject: read.dispatch.subject, issue: read.dispatch.issue })
+  }
+  return found
+}
+
 // ---- The tools ----
 
 const asked = (s: Stored): string => versionOf(s).name.replace('you asked', 'Dan asked')
@@ -474,7 +489,14 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
   let tieTo: string | undefined
   if (route === 'offer') {
     const id = input.offer as string
-    const offer = await pickedHere($, id, 'dispatch', covered?.kind === 'claimed' && covered.offer === id)
+    // An issue another offer has covered since is still one this offer covered while that cover has
+    // not merged: the issue's one pass names the later offer, so the jobs kept under this one say it.
+    const boundStep = await step($, `read whether offer ${id} covered issue #${issue}`, 'nothing was dispatched', async (): Promise<boolean> => {
+      if (covered?.kind !== 'claimed') return false
+      return covered.offer === id || (await claimedUnder($, id)).jobs.some(j => j.subject === name && j.ended === undefined)
+    })
+    if ('said' in boundStep) return unkept(boundStep, DISPATCH_AGAIN)
+    const offer = await pickedHere($, id, 'dispatch', boundStep.value)
     if (!('stored' in offer)) return offer
     const stored = offer.stored
     const v = versionOf(stored)
@@ -695,7 +717,7 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
       $,
       DECISIONS,
       'claimed',
-      { offer: id, subject: subject.key, picked: pass.picked, kindOfWork: pass.kindOfWork, whatItIsFor: pass.whatItIsFor, lasting: subject.lasting, issue, agent, ...(kept.replaced !== undefined ? { replaced: kept.replaced.kind } : {}) },
+      { offer: id, subject: subject.key, picked: pass.picked, kindOfWork: pass.kindOfWork, whatItIsFor: pass.whatItIsFor, lasting: subject.lasting, issue, agent, ...replacedSaid(kept.replaced) },
       `write the decisions line for the claim of offer ${id}`,
       `the claim stands in the guard's store and is missing from ${DECISIONS}`,
     )

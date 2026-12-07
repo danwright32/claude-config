@@ -7,12 +7,12 @@
 #
 # test-merge-when-ready.sh ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners
 # on 2026-11-24 (exit 124), which stopped the config sync between the two Macs: one piece held
-# against a fixed deadline had grown to most of it (L315). Its sections are now six suites, each
-# dealt to a part by its own measured cost (claude-config#3572): test-merge-when-ready.sh (its
-# documentation checks and sections 1 to 10), -heads (11 to 21), -turn (22 to 26b), -line (27 to
-# 30), -untested (31 to 33) and -bypass (the bypass merge and sleep mode). Every check is as it was,
-# and each section keeps its number, so "section N" in a comment names the section of that number
-# in whichever of the six holds it.
+# against a fixed deadline had grown to most of it (L315). Its sections are now seven suites, each
+# dealt to a part by its own measured cost (claude-config#3572, #4519): test-merge-when-ready.sh (its
+# documentation checks and sections 1 to 9b), -ci (9c to 10), -heads (11 to 21), -turn (22 to 26b),
+# -line (27 to 30), -untested (31 to 33) and -bypass (the bypass merge and sleep mode). Every check is
+# as it was, and each section keeps its number, so "section N" in a comment names the section of that
+# number in whichever of the seven holds it.
 #
 # The world they run in (the fake gh, the injected clock and sleep, the stub gates and review
 # checker, the checkout, the counters and the result line) is lib/merge-when-ready-harness.sh, the
@@ -704,6 +704,10 @@ check "#1476 default: at two minutes" "[2m 00s] Head ${OLD:0:7}: waiting" "$(gre
 #     that landed into a failure.
 # =================================================================================================
 G(){ git -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+# The check reads where each open session is working (#4516): from an empty registry of its own, so
+# no session on this Mac is read and none is open here.
+export CLAUDE_SESSION_REGISTRY_DIR="$WORKDIR/sessions" CLAUDE_PROJECTS_DIR="$WORKDIR/projects"
+mkdir -p "$CLAUDE_SESSION_REGISTRY_DIR" "$CLAUDE_PROJECTS_DIR"
 WREPO="$(cd "$WORKDIR" && pwd -P)/wtrepo"
 G init -q -b main "$WREPO"
 G -C "$WREPO" remote add origin https://github.com/acme/widget.git

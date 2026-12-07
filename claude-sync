@@ -7010,7 +7010,8 @@ SHARED_SETTINGS_FILE="settings.shared.json"
 # #3635), so the shared file cannot be used to stop any other rules file. The list is written
 # whole, as every shared value is.
 #
-# THE READ DENY RULES ARE SHARED (#3563, on Dan's sign off, recorded on that issue's pull request).
+# THE READ DENY RULES ARE SHARED (#3563, on Dan's sign off for the name permissions and the three
+# login folder rules, recorded on that issue's pull request).
 # Measured on both Macs (2026-11-24 and 2026-11-25), neither settings.json held one deny rule, so a
 # session's file tools could open an SSH private key or a stored Cloudflare or Salesforce CLI
 # login. permissions is the one name on SHARED_SETTINGS_ALLOWED whose setting is not written as
@@ -7022,12 +7023,17 @@ SHARED_SETTINGS_FILE="settings.shared.json"
 # own deny rules exactly as they were. A rule a Mac already holds is not added twice, so a second
 # pull changes nothing. A rule is never removed: taking one out of the shared file leaves it on
 # each Mac, so this file can make a Mac refuse more and never less. Only permissions.deny may be
-# in the shared file, and only the rules on SHARED_DENY_RULES. Each of those names one folder of
-# stored logins under ~/, which Claude Code reads as the home folder of whoever runs it, so the
-# text is the same on both Macs. Any other key under permissions (an allow or ask rule, a mode) and
-# any other rule is refused whole: Read(~/**) would stop every session on both Macs reading its
-# own project, and would stay until removed by hand on each.
-SHARED_DENY_RULES="Read(~/.ssh/**) Read(~/.sfdx/**) Read(~/Library/Preferences/.wrangler/config/**)"
+# in the shared file, and only the rules on SHARED_DENY_RULES. Three of those name one folder of
+# stored logins each. The fourth names one file, the key the merge gates sign their shared readings
+# with (#4504): the hook that refuses a session's Edit, Write and Bash calls on that key never sees
+# a Read call, so only a deny rule keeps the Read tool off it, and a session that had read it
+# could sign a reading of its own. The readings folder beside the key stays readable, since a
+# reading made without the key is taken by no gate. Every rule starts at ~/, which Claude Code
+# reads as the home folder of whoever runs it, so the text is the same on both Macs. Any other key
+# under permissions (an allow or ask rule, a mode) and any other rule is refused whole: Read(~/**)
+# would stop every session on both Macs reading its own project, and would stay until removed by
+# hand on each. The list is split on spaces, so a rule on it holds none.
+SHARED_DENY_RULES="Read(~/.ssh/**) Read(~/.sfdx/**) Read(~/Library/Preferences/.wrangler/config/**) Read(~/.claude/state/merge-readings.key)"
 #
 # The main conversation's prompt cache length is shared (#4409). Claude Code keeps the main
 # conversation, headless -p runs included, on the 1 hour cache only inside the plan's included
@@ -7131,7 +7137,7 @@ shared_settings_wanted(){
           (if has("deny") | not then "permissions holds no deny list, the one thing under it the sync shares" else
             (.deny | if type != "array" or length == 0 then "permissions.deny is \(tojson), not a list of rules" else
               (.[] | select(. as $r | ($r | type) != "string" or ($denyok | split(" ") | any(.[]; . == $r) | not)) |
-                "permissions.deny holds \(tojson), not one of the rules the sync shares (\($denyok | split(" ") | join(", "))); each names one folder of stored logins under ~/, and a wider rule would stop sessions on both Macs reading their own files")
+                "permissions.deny holds \(tojson), not one of the rules the sync shares (\($denyok | split(" ") | join(", "))); each names one folder of stored logins under ~/, or the key the merge gates sign their readings with, and a wider rule would stop sessions on both Macs reading their own files")
             end)
           end)
         end)
@@ -7216,12 +7222,12 @@ report_shared_deny_rules(){
   fi
   if [ "$rc" -ne 0 ]; then
     echo "--- the deny rules both Macs share ---"
-    echo "  claude-sync could not check whether $settings holds the deny rules $SHARED_SETTINGS_FILE lists: it is not valid JSON, or its permissions is not an object holding a list of deny rules (jq exit $rc). Until it is fixed no pull can add them, so Claude Code's file tools may open the stored logins they cover."
+    echo "  claude-sync could not check whether $settings holds the deny rules $SHARED_SETTINGS_FILE lists: it is not valid JSON, or its permissions is not an object holding a list of deny rules (jq exit $rc). Until it is fixed no pull can add them, so Claude Code's file tools may open the files they cover."
     return 0
   fi
   [ -n "$missing" ] || return 0
   echo "--- the deny rules both Macs share ---"
-  echo "  permissions.deny in $settings lacks: $(printf '%s\n' "$missing" | paste -sd',' - | sed 's/,/, /g'). $SHARED_SETTINGS_FILE lists each as a deny rule for both Macs, so on this Mac Claude Code's file tools can open the stored logins it covers. Run 'claude-sync pull' to put back what is missing."
+  echo "  permissions.deny in $settings lacks: $(printf '%s\n' "$missing" | paste -sd',' - | sed 's/,/, /g'). $SHARED_SETTINGS_FILE lists each as a deny rule for both Macs, so on this Mac Claude Code's file tools can open the files it covers. Run 'claude-sync pull' to put back what is missing."
   return 0
 }
 report_settings_extras(){

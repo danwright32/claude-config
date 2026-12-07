@@ -165,6 +165,24 @@ test('what a bigger version promises may carry a number, and then carries its un
   expect(offerProblem(withPath(TWO, 'bigger.promises.number', 'fast'))).toContain('"bigger.promises.number" is "fast"')
 })
 
+test("a new offer that gives a version's change and no figure both start from is refused, and one already stored that way still reads", () => {
+  const wordsOnly = withPath(withPath(TWO, 'now', undefined), 'asked.gets', { text: 'the page loads in 3.1 seconds' })
+  const both = offerProblem(wordsOnly)
+  expect(both).toContain('"asked.change" is given and "now" is not')
+  expect(both).toContain('"bigger.change" is given and "now" is not')
+  expect(both).toContain('Nothing was stored.')
+  expect(() => readOffer(wordsOnly)).toThrow('"asked.change" is given and "now" is not')
+  // One change is refused by its own name, and none is no fault.
+  const biggerOnly = offerProblem(withPath(wordsOnly, 'asked.change', undefined))
+  expect(biggerOnly).toContain('"bigger.change" is given and "now" is not')
+  expect(biggerOnly).not.toContain('"asked.change"')
+  expect(offerProblem(withPath(withPath(wordsOnly, 'asked.change', undefined), 'bigger.change', undefined))).toBeUndefined()
+  // A figure in words alone is a figure to change from.
+  expect(offerProblem(WORDS_ONLY)).toBeUndefined()
+  // The format's own reader, which reads an offer the store already holds, is not tightened.
+  expect(currentFormat.readOffer3(wordsOnly, () => undefined).problems).toEqual([])
+})
+
 test('what a version removes is a list, empty when it removes nothing, and never a sentence or a blank entry', () => {
   expect(offerProblem(withPath(TWO, 'asked.removes', 'nothing'))).toContain('"asked.removes" is "nothing"')
   expect(offerProblem(withPath(TWO, 'bigger.removes', ['the live query path', ' ']))).toContain('"bigger.removes"')
@@ -320,8 +338,21 @@ test('the Deletes fact is a fact like any other: the picker with it fits its row
   const fault = pickerFault(readOffer(offer))
   expect(fault).toContain('its picker would not reach Dan as written')
   expect(fault).toContain('Its facts and recommendation take 18 rows')
-  expect(fault).toContain('"bigger.removesPaths" (2 rows)')
+  // The count beside the list is what the list adds to the question, measured here as the question
+  // with it less the question without it, both closed up: the fact is there only for it, so its
+  // two rows and the row of the other version's line.
+  const adds = pickerRows(pickerOf(readOffer(offer))).question - pickerRows(pickerOf(readOffer(FIFTEEN_ROWS))).question
+  expect(adds).toBe(3)
+  expect(fault).toContain(`"bigger.removesPaths" (${adds} rows, with the other version's line of that fact)`)
+  expect(fault).not.toContain('"asked.removesPaths"')
   expect(fault).toContain('Nothing was stored')
+  // Where both versions list files the fact is there for either, so each list is counted by its own rows like any field.
+  const both = pickerFault(readOffer(withPath(offer, 'asked.removesPaths', ['src/legacy/old-query.ts', 'src/legacy/old-range.ts'])))
+  expect(both).toContain('"bigger.removesPaths" (2 rows)')
+  expect(both).not.toContain("with the other version's line of that fact")
+  // What a version alone takes away is counted the same way: its two rows and the row of the other version's line.
+  const takes = pickerFault(readOffer(withPath(offer, 'bigger.removes', ['the CSV export of the old report page', 'the print view of the old report page'])))
+  expect(takes).toContain(`"bigger.removes" (3 rows, with the other version's line of that fact)`)
 })
 
 test('the recommendation is marked on the version it names, and nowhere else', () => {
@@ -423,6 +454,8 @@ test('a recommendation that runs to a second row is counted with the facts: the 
   expect(fault).toContain('"asked.risk" (3 rows)')
   expect(fault).toContain('"asked.recurringCost" (2 rows)')
   expect(fault).not.toContain('"bigger.recurringCost"')
+  // What the bigger version alone takes away is one row here, so it is not named.
+  expect(fault).not.toContain('"bigger.removes"')
 })
 
 test('an offer of no bigger version gets the second row of what its ceiling rests on, and has no reason to give one to', () => {

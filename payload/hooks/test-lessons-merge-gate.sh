@@ -470,6 +470,18 @@ said asleep
 run_hook "$MERGE 7 --squash"; answer "$reason"
 run_hook "$MERGE 7 --squash" CLAUDE_SLEEP_RECORD="$WORK/asleep.json"
 expect_allow "an answer he gave before the night still covers the merge while he sleeps"
+# In the session Dan took out of the night with /wake-here (claude-config#4437) he is there to ask,
+# so the same merge is put to him as when he is awake; in any other session it still waits.
+fresh; pull add:900
+mkdir -p "$WORK/left/awake/g-left"
+printf '{"v":1,"generation":"g-left","until":%s000,"bootTime":%s}\n' "$(( $(date +%s) + 3600 ))" "${boot:-0}" > "$WORK/left/current.json"
+printf '{"v":1,"generation":"g-left","session":"sess-1","at":0}\n' > "$WORK/left/awake/g-left/sess-1.json"
+run_hook "$MERGE 7 --squash" CLAUDE_SLEEP_RECORD="$WORK/left/current.json"
+expect_deny "in the session that left the night, the merge is put to Dan as when he is awake" "Dan has not answered the lesson picker"
+if says "Dan is asleep"; then fail "and the refusal does not say he is asleep: $reason"; else pass; fi
+mv "$WORK/left/awake/g-left/sess-1.json" "$WORK/left/awake/g-left/another-session.json"
+run_hook "$MERGE 7 --squash" CLAUDE_SLEEP_RECORD="$WORK/left/current.json"
+expect_deny "with only another session out of the night, the merge still waits" "Dan is asleep (sleep mode), so he is not asked tonight: this merge waits for him."
 
 # --- it refuses whenever it cannot tell (fail closed) -----------------------------------------------------------------
 fresh; pull add:900
