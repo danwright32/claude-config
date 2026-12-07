@@ -2257,7 +2257,7 @@ const placed = (p: string | undefined): boolean => p !== undefined && p !== UNPL
  * counting each as a route would hold every script handed a file, which is what #2924 ended.
  * One limit is left (#3416): a script that passes what it was handed on to such a program
  * (`mystery "$1"`) is not caught. The reader hands on only a word that spells a path, which `$1`
- * never does, and it gives `case`, `[[`, `exit`, `shift` and `basename` as programs it does not
+ * never does, and it gives `case`, `exit`, `shift` and `basename` as programs it does not
  * know as it does `mystery`, so reading each one handed `$1` as a route would hold nearly every
  * script again. Telling them apart takes a list of the shell's own words, which only Dan may add.
  */
