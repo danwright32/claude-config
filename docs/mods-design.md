@@ -9589,8 +9589,9 @@ for such a job is held until it has. What ran in real sessions is under
 [what was measured](#what-was-measured-of-results-and-the-merge-hold).
 
 - **`mcp__bigger-is-better__result`** takes `offer`, `path`, `label` (measured, estimated or
-  after-ship), `basis`, and `measured` with an optional `number`, or with after-ship the `date`
-  it can be measured and no measurement. Only the main session calls it, and only for an offer a
+  after-ship), `basis`, and `measured` with a `number` (required where the promise has one) or
+  `parts` (for a promise in words), or with after-ship the `date` it can be measured and no
+  measurement. Only the main session calls it, and only for an offer a
   job was claimed under as a bigger pick in the repository `path` is in, whatever claimed its
   branch since ("The jobs claimed under each offer" below). The promise is read
   from the stored offer, never from the call. Where the promise has a number the mod works out
