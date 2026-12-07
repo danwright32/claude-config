@@ -5822,6 +5822,54 @@ stopped. In a shared checkout that made four stops in one day.
   times is taken as never written, whatever happened between them. A record that already lists
   such a word keeps stopping other sessions until its session ends.
 
+### What #4014 changed, 2026-12-07
+
+A script run through `find -exec` is handed each thing find finds, one at a time. mod-kit's reader
+writes the command `-exec` runs with the folder find starts from standing where `{}` stood, so
+`find . -name '*.md' -exec bash tools/x.sh {} \;` was read as `bash tools/x.sh .`, and the collision
+guard noted the session's own checkout root as a file it had edited.
+
+- **What changed is only what is noted, never what is judged.** mod-kit's reader marks such a word
+  `found` on the run's argument (`writes.ts` `handedOf`): a word that is a folder find starts from,
+  alone or as the value of an option, in a command its `-exec`, `-execdir`, `-ok` or `-okdir` runs,
+  whether that is a script file, a module, a tool or a program the reader does not know. The guard
+  takes the paths that are only such a word (`collide.ts` `foundOnly`) and, once the call has run,
+  leaves out each one the disk says is a folder (`register.ts` `isFolder`). The path is still put
+  to the judge before the call when another session's record lists it, as it was.
+- **Still noted.** A start that is a file, which is then the one thing find hands on; a word the
+  same script is handed by name beside `{}`; a folder a script is handed by name through no find
+  (`bash x.sh docs`), which no part of this changes; a start the disk cannot answer for; and a
+  start that is gone once the call has run, whose own name is then what changed.
+- **What a folder on a record does, measured.** A recorded path is matched by its own name alone
+  (`collide.ts` `othersEditing`). With another session's record holding the checkout root, an Edit
+  of a file in that checkout and a shell write of one ran without a question, and the same `find
+  -exec` of a script was put to the judge as a write of the root (the row "a folder on another
+  session's record is asked about only by a call that names the folder itself" in the guard's
+  `tests/register.test.ts`). So a root on one session's record never stopped every other session
+  in the checkout: it raised a question only before a call that named the root itself.
+- **What a session is no longer asked about.** After one session runs a script over a folder
+  through find, a second session that does the same, hands that folder to a script by name, or
+  removes it, is no longer asked on account of that run, because the run leaves no record. Which
+  files the script changed cannot be read before or after it runs, so they are on no record
+  either, as they were not before.
+- **Not changed.** A program the reader knows writes (`sed -i`, `rm`, `cp`) run through `find
+  -exec` is read as a write reaching the tree (#760), judged against every file another session
+  edited under the folder, and still noted as the folder. A script through `xargs`, `xargs -I{}`
+  or a `for` loop over a pattern is handed no word the reader can place, so nothing is judged or
+  noted for it, and `parallel` is a program the reader does not know, judged and never noted.
+  A folder already on a record stays there until its session ends.
+- **Known limits.** The reader compares the word alone, so a word the command `-exec` runs spells
+  exactly as the folder find starts from (`find docs -exec bash x.sh docs \;`) is read as where
+  `{}` stood, and that folder is not noted either. find hands on the starting folder itself as its
+  first entry unless a test rules it out (`-name '*.md'`, `-type f`; measured with macOS find), and
+  that is not noted.
+- **A second reader of the record.** While the Mac is asleep, the stale worktree check keeps a
+  worktree an overnight session has worked in, read from that session's working folder and its
+  recorded edits (`check-stale-worktrees.sh` rule 7, `lib/sleep-worker-places.py`). A worktree's
+  root on the record counted as work in it. A session whose only recorded place in a worktree was
+  a script run over it through find is no longer kept by that rule; the rules for uncommitted
+  work, a recent change, an open pull request and a session's working folder are as they were.
+
 ### What #1576 changed, 2026-10-23
 
 Building #1483, an Edit to scope modes' `nobuild.ts` was refused as a look change, and the builder
