@@ -922,11 +922,14 @@ one with each such library taken away. The test gate, the simplify gate and the 
 check let a missing library through saying so, and that still holds. A `lib/push-scope.sh` that is
 in place and leaves a function the gate calls undefined, empty or cut short, is another state, since
 the gate cannot then tell a push from any other command: all three refuse a command naming a push,
-naming the file, with no override, and pass any other in silence (#4117). Each keeps the functions
-it calls in `PS_NEEDS` and asks for every one on the line that loads the library, because a file
-cut between two functions loads with no error and defines only those above the cut. The same suite
-runs each of them with the file emptied, cut inside a function and cut between two, and fails on a
-call to the library that a gate's `PS_NEEDS` lacks. A library a gate loads with a stand in function
+naming the file, with no override, and pass any other in silence (#4117). Each asks, on the line
+that loads the library, for every function of it the gate reaches, because a file cut between two
+functions loads with no error and defines only those above the cut. The test and simplify gates ask
+for one shared list, `PC_PS_NEEDS` in `lib/push-changes.sh`, which they load first, and the assets
+check for its own `PS_NEEDS`. Each list holds the last function the library defines, which covers
+the helpers the others call by where it sits. The same suite runs each gate with the file emptied,
+cut inside a function, cut between two and cut below them all, and fails on a call to the library
+that a gate's list lacks or a list that drops that last function. A library a gate loads with a stand in function
 (`. lib/x.sh || name() {`) is needed too, unless the suite names that stand in as examined:
 `hook_allow_notice` for `lib/hook-notice.sh`, which says the notice as the library does, and
 `this_mac_name` for `lib/this-mac.sh`, which only names the Mac in a record. Each gate is run with

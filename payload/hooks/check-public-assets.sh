@@ -72,7 +72,8 @@ did_not_run() {
 
 # Every function of lib/push-scope.sh this check calls. A library cut between two functions loads
 # with no error and defines only those above the cut, so the load asks for each one, and
-# test-gates-fail-closed.sh fails on a call this list lacks.
+# test-gates-fail-closed.sh fails on a call this list lacks. ps_base_ref is the last function that
+# library defines, so asking for it also covers, by where it sits, the helpers the others call.
 PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_has_override ps_repo_dir ps_base_ref ps_merge_base ps_merged_apart)
 # shellcheck source=lib/push-scope.sh
 { . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PS_NEEDS[@]}" >/dev/null; } || {

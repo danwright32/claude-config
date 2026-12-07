@@ -74,12 +74,16 @@ allow() {   # $1 = outcome  $2 = detail  $3 = judged
   hook_allow_notice "SIMPLIFY GATE allowed this push ($1), but its record could not be written to $(pc_ledger_path)."
 }
 
-# Every function of lib/push-scope.sh this gate calls, itself or through a library it loads. A
-# library cut between two functions loads with no error and defines only those above the cut, so
-# the load asks for each one, and test-gates-fail-closed.sh fails on a call this list lacks.
-PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_repo_dir ps_has_override ps_commit_in_chain ps_pending_files ps_pending_base ps_merged_apart ps_base_ref)
+# What the push carries, the judge call and the record, shared with the test gate (#1076). Loaded
+# first because it holds PC_PS_NEEDS, the functions of lib/push-scope.sh this gate reaches, which
+# the load of that library asks for. Asked with no names, declare -F answers yes, so a copy of this
+# library that holds no such list is said and let through, as with the file missing.
+# shellcheck source=lib/push-changes.sh
+. "$HOOK_DIR/lib/push-changes.sh" 2>/dev/null || fail_open "shared push-changes library missing"
+PC_GATE=simplify
+[ -n "${PC_PS_NEEDS+set}" ] || fail_open "shared push-changes library is older than this gate, or cut short, and holds no list of the push-scope functions to ask for"
 # shellcheck source=lib/push-scope.sh
-{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PS_NEEDS[@]}" >/dev/null; } || {
+{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PC_PS_NEEDS[@]}" >/dev/null; } || {
   # A file that is not there is let through saying so, as with every library this gate loads. One
   # that is in place and leaves a function this gate calls undefined is not a push with nothing to
   # check (claude-config#4117): the gate can then not tell a push from any other command, so a
@@ -90,7 +94,7 @@ PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_re
   payload="$(cat)"
   case "$payload" in *push*) ;; *) exit 0 ;; esac
   lacks=""
-  for needed in "${PS_NEEDS[@]}"; do declare -F "$needed" >/dev/null || lacks="$lacks $needed"; done
+  for needed in "${PC_PS_NEEDS[@]}"; do declare -F "$needed" >/dev/null || lacks="$lacks $needed"; done
   # With every name defined the load itself ended in an error, which a cut below them all does.
   if [ -n "$lacks" ]; then why="loading that file did not define$lacks, which this gate calls to read whether this command pushes and what the push carries"
   else why="loading that file ended in an error, so what it defines cannot be relied on to read whether this command pushes and what the push carries"; fi
@@ -99,10 +103,6 @@ PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_re
 }
 # shellcheck source=lib/source-class.sh
 . "$HOOK_DIR/lib/source-class.sh" 2>/dev/null || fail_open "shared source-class library missing"
-# What the push carries, the judge call and the record, shared with the test gate (#1076).
-# shellcheck source=lib/push-changes.sh
-. "$HOOK_DIR/lib/push-changes.sh" 2>/dev/null || fail_open "shared push-changes library missing"
-PC_GATE=simplify
 
 # ---------------------------------------------------------------------------
 # 1. Parse the hook payload (JSON on stdin) -> command + cwd.

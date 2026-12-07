@@ -515,48 +515,94 @@ unusable_override(){ # unusable_override <gate> -> the override the gate reads w
     *) return 1 ;;
   esac
 }
-# The check a gate makes after loading must ask for every function of the library the gate calls: one
-# cut cleanly between two functions loads with no error and defines the ones above the cut, so a
+# The check a gate makes after loading must ask for every function of the library the gate reaches:
+# one cut cleanly between two functions loads with no error and defines the ones above the cut, so a
 # check that asks for one of those passes it, and the first call to one below the cut is a command
-# not found the gate carries on past. Each gate keeps the names it asks for in PS_NEEDS and hands
-# that list to declare -F on the line that loads the library.
-# A gate also calls the library through the other libraries it loads, which run in the gate's shell
-# with whatever the load left defined, so their calls count as the gate's.
-# unchecked_ps_calls <gate file> <library> [<another library the gate loads>...] -> each function
-# the library defines that the gate's code, or one of those libraries, names outside PS_NEEDS and
-# PS_NEEDS does not hold
+# not found the gate carries on past. Each gate hands a list of names to declare -F on the line
+# that loads the library: its own PS_NEEDS, or PC_PS_NEEDS in lib/push-changes.sh for the two gates
+# that judge through that library, which must not each keep a copy of it. A gate also calls the
+# library through the other libraries it loads, which run in the gate's shell with whatever the
+# load left defined, so their calls count as the gate's.
+# needs_list_name <gate file> -> the array the gate's load of lib/push-scope.sh hands to declare -F
+needs_list_name(){
+  sed -n -E 's/^\{ \. "\$HOOK_DIR\/lib\/push-scope\.sh" 2>\/dev\/null && declare -F "\$\{([A-Z_]+)\[@\]\}" >\/dev\/null; \} \|\| \{$/\1/p' "$1"
+}
+# needs_list <list name> <file>... -> the names the list holds, read from the one line that sets it
+needs_list(){
+  local name="$1"
+  shift
+  cat "$@" | grep -E "^$name=\\(" | tr -cs 'a-z0-9_' '\n' | grep '^ps_' | sort -u
+}
+# unchecked_ps_calls <list name> <library> <gate file> [<another library the gate loads>...] -> each
+# function the library defines that the gate's code, or one of those libraries, names outside the
+# line setting the list and the list does not hold
 unchecked_ps_calls(){
-  local defined needs called f gate="$1" lib="$2"
+  local defined needs called f name="$1" lib="$2"
   shift 2
   defined="$(grep -o -E '^ps_[a-z][a-z0-9_]*\(\)' "$lib" | sed 's/()$//' | sort -u)"
-  needs="$(grep -E '^PS_NEEDS=\(' "$gate" | tr -cs 'a-z0-9_' '\n' | grep '^ps_' | sort -u)"
-  called="$(cat "$gate" "$@" | grep -v -E '^[[:space:]]*#' | grep -v -E '^PS_NEEDS=\(' | grep -o -E '(^|[^A-Za-z0-9_])ps_[a-z][a-z0-9_]*' | sed 's/^[^p]//' | sort -u)"
+  needs="$(needs_list "$name" "$@")"
+  called="$(cat "$@" | grep -v -E '^[[:space:]]*#' | grep -v -E "^$name=\\(" | grep -o -E '(^|[^A-Za-z0-9_])ps_[a-z][a-z0-9_]*' | sed 's/^[^p]//' | sort -u)"
   for f in $called; do
-    printf '%s\n' "$defined" | grep -q -x -F "$f" || continue
-    printf '%s\n' "$needs" | grep -q -x -F "$f" || printf '%s\n' "$f"
+    case $'\n'"$defined"$'\n' in *$'\n'"$f"$'\n'*) ;; *) continue ;; esac
+    case $'\n'"$needs"$'\n' in *$'\n'"$f"$'\n'*) ;; *) printf '%s\n' "$f" ;; esac
   done
 }
+# The last function the library defines, of any name. A list that holds it refuses every cut above
+# it, which covers the helpers the listed functions call further down the file.
+last_defined="$(grep -o -E '^[a-z_][a-z0-9_]*\(\)' "$DIR/lib/push-scope.sh" | tail -n 1 | sed 's/()$//')"
 for g in $(cat "$WORK/unusable-gates"); do
-  if grep -q -E '^\{ \. "\$HOOK_DIR/lib/push-scope\.sh" 2>/dev/null && declare -F "\$\{PS_NEEDS\[@\]\}" >/dev/null; \} \|\| \{$' "$DIR/$g"; then ok
-  else bad "#4117 $g does not load lib/push-scope.sh on a line that asks declare -F for every name in PS_NEEDS, so nothing holds that the library defined what the gate calls"; fi
+  list="$(needs_list_name "$DIR/$g")"
+  if [ -n "$list" ]; then ok
+  else bad "#4117 $g does not load lib/push-scope.sh on a line that hands declare -F a list of names, so nothing holds that the library defined what the gate calls"; continue; fi
   also=()
   for l in $(grep -E "$SRC_RE" "$DIR/$g" | grep -o -E 'lib/[a-z-]+\.sh' | sort -u); do
     [ "$l" = lib/push-scope.sh ] || [ ! -f "$DIR/$l" ] || also+=("$DIR/$l")
   done
-  unchecked="$(unchecked_ps_calls "$DIR/$g" "$DIR/lib/push-scope.sh" ${also[@]+"${also[@]}"} | tr '\n' ' ')"
+  held="$(needs_list "$list" "$DIR/$g" ${also[@]+"${also[@]}"} | tr '\n' ' ')"
+  if [ -n "$held" ]; then ok
+  else bad "#4117 $g asks declare -F for the names in $list, and no line in the gate or a library it loads sets that list, so the check asks for nothing"; fi
+  unchecked="$(unchecked_ps_calls "$list" "$DIR/lib/push-scope.sh" "$DIR/$g" ${also[@]+"${also[@]}"} | tr '\n' ' ')"
   if [ -z "$unchecked" ]; then ok
-  else bad "#4117 $g calls a function of lib/push-scope.sh, itself or through a library it loads, that its PS_NEEDS does not hold, so a library cut above that function passes the gate's check: $unchecked"; fi
+  else bad "#4117 $g calls a function of lib/push-scope.sh, itself or through a library it loads, that $list does not hold, so a library cut above that function passes the gate's check: $unchecked"; fi
+  case " $held" in
+    *" $last_defined "*) ok ;;
+    *) bad "#4117 $list, which $g asks for, does not hold $last_defined, the last function lib/push-scope.sh defines, so a cut below the listed functions and above a helper they call passes the gate's check" ;;
+  esac
+done
+# The two gates that judge through lib/push-changes.sh ask for its one list, never a copy each.
+for g in require-tests-before-push.sh simplify-before-push.sh; do
+  [ "$(needs_list_name "$DIR/$g")" = PC_PS_NEEDS ] && ok \
+    || bad "#4117 $g should ask for PC_PS_NEEDS, the list lib/push-changes.sh holds for both gates that judge through it, and asks for: $(needs_list_name "$DIR/$g")"
+done
+# A copy of lib/push-changes.sh that holds no list would leave declare -F asked with no names, which
+# answers yes whatever the other library defines. The two gates say the list is not there and let the
+# call through, as they do with that file missing, and never go on to a check that asks for nothing.
+for g in require-tests-before-push.sh simplify-before-push.sh; do
+  n=$((n + 1))
+  T="$WORK/$n"
+  mkdir -p "$T/repo"
+  cp "$DIR/$g" "$T/$g"
+  cp -R "$DIR/lib" "$T/lib"
+  : > "$T/lib/push-changes.sh"
+  run_gate "$T/$g" "git push origin feature" "$T/repo"
+  case "$RC:$OUT" in
+    0:*push-changes*"holds no list"*) ok ;;
+    *) bad "#4117 $g with lib/push-changes.sh emptied should let the push through saying that library holds no list of the functions to ask for, exited $RC, said: ${OUT:0:300}" ;;
+  esac
 done
 # The scan is seen to fire on a call the list lacks, and to stay quiet on a comment, on a function
 # another library defines and on a call the list holds.
 printf '%s\n' 'ps_alpha() { :; }' 'ps_beta() { :; }' 'ps_gamma() { :; }' > "$WORK/probe-needs-lib"
-printf '%s\n' 'PS_NEEDS=(ps_alpha)' '# ps_gamma is named in a comment' 'x="$(ps_alpha)"' 'ps_beta "$x" || exit 0' 'ps_elsewhere "$x"' > "$WORK/probe-needs-gate"
-[ "$(unchecked_ps_calls "$WORK/probe-needs-gate" "$WORK/probe-needs-lib" | tr '\n' ' ')" = "ps_beta " ] && ok \
-  || bad "#4117 the scan for a library function a gate calls and does not check should report ps_beta alone for the probe, reported: $(unchecked_ps_calls "$WORK/probe-needs-gate" "$WORK/probe-needs-lib" | tr '\n' ' ')"
+printf '%s\n' 'PS_NEEDS=(ps_alpha)' '# ps_gamma is named in a comment' 'x="$(ps_alpha)"' 'ps_beta "$x" || exit 0' 'ps_elsewhere "$x"' \
+  '{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PS_NEEDS[@]}" >/dev/null; } || {' '}' > "$WORK/probe-needs-gate"
+[ "$(needs_list_name "$WORK/probe-needs-gate")" = PS_NEEDS ] && ok \
+  || bad "#4117 the probe gate's load line should be read as asking for PS_NEEDS, read: $(needs_list_name "$WORK/probe-needs-gate")"
+[ "$(unchecked_ps_calls PS_NEEDS "$WORK/probe-needs-lib" "$WORK/probe-needs-gate" | tr '\n' ' ')" = "ps_beta " ] && ok \
+  || bad "#4117 the scan for a library function a gate calls and does not check should report ps_beta alone for the probe, reported: $(unchecked_ps_calls PS_NEEDS "$WORK/probe-needs-lib" "$WORK/probe-needs-gate" | tr '\n' ' ')"
 # And on a call made through another library the gate loads.
 printf '%s\n' 'helper() { ps_gamma "$1"; }' > "$WORK/probe-needs-also"
-[ "$(unchecked_ps_calls "$WORK/probe-needs-gate" "$WORK/probe-needs-lib" "$WORK/probe-needs-also" | tr '\n' ' ')" = "ps_beta ps_gamma " ] && ok \
-  || bad "#4117 the scan should also report ps_gamma, which the probe gate calls through another library it loads, reported: $(unchecked_ps_calls "$WORK/probe-needs-gate" "$WORK/probe-needs-lib" "$WORK/probe-needs-also" | tr '\n' ' ')"
+[ "$(unchecked_ps_calls PS_NEEDS "$WORK/probe-needs-lib" "$WORK/probe-needs-gate" "$WORK/probe-needs-also" | tr '\n' ' ')" = "ps_beta ps_gamma " ] && ok \
+  || bad "#4117 the scan should also report ps_gamma, which the probe gate calls through another library it loads, reported: $(unchecked_ps_calls PS_NEEDS "$WORK/probe-needs-lib" "$WORK/probe-needs-gate" "$WORK/probe-needs-also" | tr '\n' ' ')"
 # The fixtures are read to be what the rows below say they are (L48), without loading any: the
 # emptied file holds no bytes, the cut one is the library as far as the line that opens its reader
 # and no further, so it ends inside a function that nothing closes, and the one cut between
