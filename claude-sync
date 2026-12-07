@@ -17730,7 +17730,10 @@ nightly_suite_dir(){ printf '%s' "$CLAUDE_HOME/state/nightly-suite"; }
 # receive's SYNC_HOOK_TESTS_TIMEOUT is sized for a run of the few suites what landed touches, and a
 # whole run does not fit in it on a busy Mac (DESIGN.md), so a recheck held to it fails the way the
 # receive it is sent to settle did (claude-config#4514).
-nightly_suite_limit(){ whole_above_zero "${SYNC_NIGHTLY_SUITE_TIMEOUT:-}" || printf '10800'; }
+nightly_suite_limit(){
+  local v
+  if v="$(whole_above_zero "${SYNC_NIGHTLY_SUITE_TIMEOUT:-}")"; then printf '%s' "$v"; else printf '10800'; fi
+}
 
 do_nightly_suite(){
   local dir rec runner limit started line at outcome seconds reason="-" verdict_at="" prev="" clause rc=0 told=0
