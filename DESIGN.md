@@ -1956,6 +1956,32 @@ straight to main, which is how `claude-sync` publishes (46 of the 348 commits on
 weeks to 2026-12-05), so who is on its bypass list decides what it stops, and applying it is
 Dan's decision.
 
+Who made a merge call (#4610). Asking the gates from the guard put the call a repository's own
+merge tool makes in front of `block-red-merge.sh`'s rule that such a repository merges only
+through that tool, in the same words as a typed merge, so the rule refused the tool it names and
+the repository could not merge. Measured on 2026-12-07 in a fixture repository carrying each
+declared tool, with every gate the guard asks, that rule was the only refusal: each other gate
+allowed the tool's call, as `test-merge-tool-caller.sh` now holds every gate to. The rule needs to
+know who is calling, and there were two ways to tell it. A marker
+(the tool exporting a word, or the guard setting one for the gates) is something any program or
+session can set, which is the reason the guard already hands the gates no override word. So the
+gate reads the processes the call came through, which a caller does not choose by typing a
+command: `ps -A -o pid=,ppid=,command=`, once, by its full path, walked up from the gate itself.
+The guard is not asked to do the reading and pass the answer on, because the answer would then be
+a word in the gate's environment again; each gate that needs it asks `mc_tool_caller` from its own
+process, under the guard or as a hook. A process counts as the tool when its command line is an
+interpreter with the tool's path as its first word and that path is the repository's own file
+(the same file, not a file of the same name), and the file is the blob the commit at HEAD holds.
+HEAD, not the default branch, so a pull request that changes the tool can be merged by the tool it
+carries, as committed. No option of the interpreter is read past, since some make the file a mere
+word of another command (`bash -c`); a tool started behind one is refused in words that say so.
+The limits are written in the header of `lib/merge-caller.sh` and each takes building on purpose:
+a relative path is read against where the process is now, not where it started; an interpreter's
+environment and start files are not read; and the file is compared when the gate runs, not when
+the process read it. The rule it lifts chooses the route and nothing else, so what such a
+construction gains is a merge that is still green, level with its base and pinned to the commit
+that was judged, made without the tool's own waiting and its check afterwards.
+
 A merge the call's words do not name (#4360). The issue's own routes (a Makefile, a Python file, a
 package script) were closed by the guard, wherever gh is found by name. What was left through gh
 was a document `gh api graphql` reads from a file or standard input, and a gh alias. Reading each

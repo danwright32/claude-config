@@ -50,6 +50,10 @@
 #                      Its header lists them
 #   mt_pinned_tool_remote
 #                    the same question as mt_pinned_tool, asked of GitHub
+#   lib/merge-caller.sh
+#                    not sourced here: whether a merge call was made by the
+#                      repository's own pinned tool (mc_tool_caller), for a gate
+#                      whose rule is about the route a merge takes (#4610)
 #   mt_push_gate_scope
 #                    whether the push gate holds a push for the lessons review of
 #                      the whole branch, the one answer that gate and the
