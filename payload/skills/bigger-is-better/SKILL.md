@@ -443,8 +443,9 @@ Something live is harming people now, so the patch does not wait on a picker.
 3. Leave the deeper fix to the guard. It does not take your word that the patch is live. It asks
    once it has seen the patch merge (the merge command run in this session, or GitHub listing the
    branch's pull request as merged) or the is it live card for that pull request say live. At that
-   turn's end it stops you and hands you the question to ask, in its own words: call
-   AskUserQuestion with exactly that input and nothing beside it.
+   turn's end it stops you with the question to ask, in its own words. It is asked once you have
+   recommended an answer, and the hold says how: then call AskUserQuestion with exactly the input
+   handed back and nothing beside it.
 4. Dan chooses between leaving it at the patch and building the deeper fix. The deeper fix is a new
    job: work out the fix, make the offer for it with `mcp__bigger-is-better__offer`, and ask him.
 
@@ -453,7 +454,9 @@ which the guard tells Dan once, comes due only from a merge the guard sees itsel
 checkout's, or the branch an agent built the patch on). The guard lists each to Dan at every session start
 in that repository. When he asks to settle one, call AskUserQuestion with
 `metadata` set to `{"source": "bigger-is-better-owed:"}`: the guard refuses that call and hands
-back each question that waits, with the call that asks it.
+back each question that waits. A deeper fix or on return question is asked once you have
+recommended an answer, so one still waiting on your recommendation comes with the call that gives
+it, and is asked with the input that call hands back; any other comes with the call that asks it.
 
 ## While Dan is away
 
@@ -470,8 +473,11 @@ picker, and the job still goes ahead as it was asked for.
    offer still waits, and nothing built under a release counts as his choice of a version. Say in
    your report that the bigger version waits as the guard's question.
 4. On his return the guard lists the question at the next session start in that repository, and
-   stops that session's turn end with the question to ask, in its own words: keep what was built,
-   or build the bigger one next. Building the bigger one next is a new job with an offer of its own.
+   stops that session's turn end with the question to ask, in its own words: stop at what was
+   built, or build the bigger version too. It is asked once you have recommended an answer, and
+   the hold says how. Building the bigger version is a new job with an offer of its own. Where
+   git shows nothing was built under the release, the question offers both versions again and his
+   answer is no pick: make the offer again and ask him, before the first change.
 
 ## The result
 
