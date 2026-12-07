@@ -490,15 +490,37 @@ record beside that promise before it merges, and the guard holds the merge until
      measured, as YYYY-MM-DD.
 2. The guard reads the promise from the stored offer, never from your call, and shows Dan one line
    with the two side by side. Where both carry a number it works out whether the promise was met.
-3. A result short of the promise, and one the guard cannot compare, is Dan's to answer. The tool
-   hands you the question in the guard's own words: call AskUserQuestion with exactly that input
-   and nothing beside it. Before the job ships he chooses between shipping it as it is, keeping
-   going, and falling back to the version he asked for. Keeping going means building toward the
-   promise and recording a new result with the same tool.
+3. A result short of the promise, and one the guard cannot compare, is Dan's to answer, and he is
+   asked only with your recommendation on the question. The tool shows you the question as it
+   stands, with its id and the answers it offers. Load `mcp__bigger-is-better__recommend` with
+   ToolSearch, then call it with `question`, that id, `why`, one short line of why, `recommend`,
+   the answer you recommend, and, only after Dan typed at the question, `reply`, one line that
+   answers what he typed. Write the why from the facts the question shows him, and keep it and the
+   reply short: each shares one row of the dialog, and the tool refuses one that would be cut and
+   says how many characters fit. The tool hands back the question in the guard's own words: call
+   AskUserQuestion with exactly that input and nothing beside it.
+   - A result short by its number is one question. Before the job ships he chooses between
+     keeping building until it meets the promise, shipping it as it is, and shipping what he asked
+     for instead. Keeping building means building toward the promise and recording a new result
+     with the same tool.
+   - A result the guard cannot compare is two. First he is asked only whether it met what it
+     promised. Yes settles it. Partly or no records his judgment, and the guard owes him the
+     second question at once, what happens to it, which takes a recommendation of its own.
+   - When he types in place of choosing, nothing is recorded as his answer. His words are kept
+     with the question on this Mac only. Call the recommend tool again with a `reply` to them, and
+     ask again: the dialog then opens with what he typed and your reply.
+   - A recommendation stands once the question has been asked with it: the tool takes another
+     only after he types at it.
 4. The guard holds a merge this session runs for the job while no result is recorded, while a short
-   or uncompared result waits on his answer, and after he chose to keep going. It also holds a
+   or uncompared result waits on his answer, at either of its two questions, and after he chose to
+   keep building. Where it cannot read or word the question a result waits on, it holds the merge
+   and says so, and never lets it through. It also holds a
    merge whose pull request deletes a file whose exact path the picked version did not list under
-   `removesPaths`, and hands you that question: allow the deletion, or keep the files. A file of
+   `removesPaths`, and shows you that question: delete the files, or put them back. It is asked
+   as step 3 says, only with your recommendation on it, and what he types at it is answered with
+   a `reply` the same way. Where the guard cannot keep, read or word that question, the merge
+   stays held and the refusal says so. After "Put it back", restore the files on the branch,
+   then send the merge again. A file of
    the same name in another folder is another file, and a sentence of what the version removes
    lists none. So when you make an offer, list every file its bigger version deletes, by its path
    from the root of the repository, under `removesPaths`. An offer Dan answered before offers
@@ -506,9 +528,9 @@ record beside that promise before it merges, and the guard holds the merge until
    is no failure: do what the refusal says, then send the same merge again.
 5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
    its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it
-   then and record it with the same tool. A shortfall found after shipping is his to answer too:
-   keep it, keep going, or roll it back. Keeping going and rolling it back are then each a new job
-   with an offer of its own. When he chooses to roll it back, change nothing yet: work out what
+   then and record it with the same tool. A shortfall found after shipping is his to answer too,
+   asked the same way: close the gap, keep it as shipped, or roll it back. Closing the gap and
+   rolling it back are then each a new job with an offer of its own. When he chooses to roll it back, change nothing yet: work out what
    rolling it back takes, make its offer, ask him, and build the version he picks.
 
 The guard also writes down the size of each merged pull request beside the size the version Dan
@@ -533,9 +555,12 @@ there.
   is refused too: carry on under the pick.
 - **Asking Dan about a pairing.** Call the same tool with `kindOfWork`, `whatItIsFor` and `asking`
   in place of `path`. `asking` is `exempt`, for whether its jobs stop getting an offer, or
-  `switch back`, for whether an exempt pairing gets its offer back. The tool hands you the
-  question in the guard's own words, with his picks for the pairing or the jobs it let through:
-  call AskUserQuestion with exactly that input and nothing beside it. His answer comes back with
+  `switch back`, for whether an exempt pairing gets its offer back. The tool shows you the
+  question as it stands, with his picks for the pairing or the jobs it let through, its id and
+  the answers it offers. He is asked only with your recommendation on it: give it as step 3 of
+  "The result" says, with the tool that step names, then call AskUserQuestion with exactly the
+  input it hands back and nothing beside it. What he types in place of choosing is answered
+  with a reply, the same way. His answer comes back with
   what to do next. A yes is a pull request that changes the list, never a change of your own to
   the file on this Mac.
 - **When to ask.** When Dan raises it, or when the review lists the pairing. Never ask to get a

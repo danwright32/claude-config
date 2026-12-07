@@ -29,8 +29,9 @@
 #     offer tool and, for the urgent patch, the source the guard's own question is asked under,
 #     read from hooks/owed.ts.
 #   - "The result" names the result tool as the mod registers it, every field and every label it
-#     takes, read from hooks/results.ts, and the offer's field a deleted file is checked against;
-#     it writes as code nothing else.
+#     takes, read from hooks/results.ts, the recommend tool and its fields, read from
+#     hooks/owed.ts, and the offer's field a deleted file is checked against; it writes as code
+#     nothing else.
 #   - "A better idea found mid-build" sends a session to the offer tool, and writes as code
 #     nothing else.
 #   - "A session with no offer tool" still has the two versions offered in a picker, the pick
@@ -285,14 +286,26 @@ const Z = await import(passesPath.replace(/passes\.ts$/, 'results.ts'))
   const labels = Z.RESULT_SCHEMA?.properties?.label?.enum ?? []
   // The offer's field a deleted file is checked against, named as the offer tool takes it.
   const removes = 'removesPaths' in (O.OFFER_SCHEMA?.properties?.bigger?.properties ?? {}) ? ['removesPaths'] : []
+  // The tool that gives the session's recommendation on a result's question, and its fields.
+  const advising = Object.keys(W.RECOMMEND_SCHEMA?.properties ?? {})
   const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
-  const taken = new Set([...fields, ...labels, ...removes, Z.RESULT_TOOL])
+  const taken = new Set([...fields, ...labels, ...removes, Z.RESULT_TOOL, W.RECOMMEND_TOOL, ...advising])
   const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
-  const unnamed = [Z.RESULT_TOOL, ...fields, ...labels, 'removesPaths'].filter(f => !ticked.includes(f))
+  const unnamed = [Z.RESULT_TOOL, ...fields, ...labels, 'removesPaths', W.RECOMMEND_TOOL, ...advising].filter(f => !ticked.includes(f))
   say(
-    '"The result" names the result tool as the mod registers it, every field and label it takes and the offer\'s removesPaths, and writes as code nothing else',
-    body !== '' && typeof Z.RESULT_TOOL === 'string' && Z.RESULT_TOOL.startsWith('mcp__') && fields.length > 0 && labels.length > 0 && removes.length === 1 && refused.length === 0 && unnamed.length === 0,
-    body === '' ? 'the skill has no "The result" section' : `written as code and not a field, a label, the tool or the offer's removesPaths: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; the offer tool takes removesPaths for its bigger version: ${removes.length === 1}`,
+    '"The result" names the result tool and the recommend tool as the mod registers them, every field and label they take and the offer\'s removesPaths, and writes as code nothing else',
+    body !== '' &&
+      typeof Z.RESULT_TOOL === 'string' &&
+      Z.RESULT_TOOL.startsWith('mcp__') &&
+      typeof W.RECOMMEND_TOOL === 'string' &&
+      W.RECOMMEND_TOOL.startsWith('mcp__') &&
+      fields.length > 0 &&
+      labels.length > 0 &&
+      advising.length > 0 &&
+      removes.length === 1 &&
+      refused.length === 0 &&
+      unnamed.length === 0,
+    body === '' ? 'the skill has no "The result" section' : `written as code and not a field, a label, a tool or the offer's removesPaths: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; the offer tool takes removesPaths for its bigger version: ${removes.length === 1}`,
   )
 }
 // "An exempt pairing": the tool that builds under one or has Dan asked, the list, and the review.

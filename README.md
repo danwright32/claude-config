@@ -7366,6 +7366,15 @@ variable or a substitution whose value it cannot work out, a build or git comman
 disk or a package script, and an endpoint assembled from pieces on purpose. The threat it answers is
 a session that means well choosing the quickest way to post. It fails closed: a python that is
 missing or crashes, or a payload it cannot read that names a send route, is refused with the reason.
+So is a call the wrapper cannot place because one of its own patterns does not compile
+(claude-config#4048). The wrapper starts the rule only for a call that one of its own patterns in
+`slack-drafts-only-gate.sh` names, and bash answers 2 for a pattern it cannot compile, which the wrapper read as no match: an edit that left one invalid passed, in
+silence, every call only that pattern names. Now each match is read three ways, a match, a miss or
+a pattern that does not compile, and the last refuses the call, naming the pattern and the file to
+repair. With a pattern broken that is every call that reaches it, the ordinary ones included, on
+purpose: starting the rule for every call instead would hide the broken line behind a slower gate.
+`test-gates-fail-closed.sh` runs the wrapper with each pattern broken two ways, and holds that no
+match in the wrapper is read any other way.
 A file sourced through a path it cannot work out is refused too, unread, since claude-config#2538:
 the refusal names the script, the line and what it could not follow, so the path can be written
 plainly (a file run through such a path stays unread and allowed, behind the #2683 switch).
@@ -11902,7 +11911,9 @@ from his phone through Remote Control, never a handoff's opening prompt or any o
 by every mod that needs it), of what Dan and Claude are told when he types an answer to a mod's
 question instead of choosing one (`$.modkit.typedAnswer({ guard, typed, still, again })`, #1145: a
 toast saying it was not recorded, and Claude told to say so, answer what he said and ask the same
-question again, used by the design round guard and ask before saving), of git commands
+question again, used by the design round guard and ask before saving; with `kept: true`, which the
+bigger is better guard passes for a question it keeps his typed words with, both say his words are
+kept and count as no choice, #4375), of git commands
 (`$.modkit.git({ words, env })`: the subcommand, its arguments, the folder `-C` names and, since
 #3337, the repository and the working folder the command names apart from that folder, by
 `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`, each as written, the two variables read
@@ -15347,15 +15358,33 @@ bigger version came to, for the main session only: `label` (measured, estimated 
 `measured`, `number`, `basis`, and with after-ship the `date` it can be measured. The mod reads
 what was promised from the stored offer, shows Dan one line with the two, and where both carry
 a number works out whether the promise was met. A short result, and one it cannot compare, is
-a question it owes him, asked in the mod's own words like the others: ship as is, keep going
-or fall back before the job ships, and keep it, keep going or roll it back after. Once the job
-has shipped, keeping going and rolling it back are each a new job: the session is told to make
+a question it owes him, asked in the mod's own words like the others. Since #4375 these four
+questions are built from parts and can be answered from what they say: each names the job, the
+day, what was promised and what was measured, each answer's label says what it does, and each
+is asked only with the session's recommendation and one line of why, given through
+`mcp__bigger-is-better__recommend` (`question`, `why`, `reply`, `recommend`), a tool that loads
+on demand. A result the mod cannot compare is asked in two steps: whether it met what it
+promised, then, only where Dan says partly or no, what happens to it. Before the job ships the
+answers are keep building until it meets it, ship it as it is, or ship what he asked for
+instead, and after it they are close the gap, keep it as shipped or roll it back. Words Dan
+types in place of choosing are never a choice: they are kept with the question in the mod's
+store on this Mac, the session replies through the same tool, and the next asking opens with
+both. They reach no issue, no record file and no night note. Once he has answered, the mod
+shows them back to him itself: at a session start with him at the prompt, no more than once a
+week, it lists each result question he typed at with his words, the reply and how he answered,
+read from its store. The guard writes them to none of its logs, and they stay on this Mac:
+Claude Code keeps what a session start shows in that session's transcript file (#4402). Once the
+job has shipped, closing the gap and rolling it back are each a new job: the session is told to make
 an offer for it and ask him before its first change, and his answer writes no pass. A hook on
 Bash holds a merge before it runs, only for a command read as merging a pull request and only
 where the store holds a live pass under a bigger pick in the repository the command runs in.
-It holds with no result on record, with a short or uncompared result Dan has not answered,
-after he chose Keep going, and where the pull request deletes a file whose exact path the picked
-version did not list among the files it deletes (asked as allow the deletion or keep the files).
+It holds with no result on record, with a short or uncompared result Dan has not answered at
+either step, where the mod cannot read or word the question such a result waits on, after he
+chose to keep building, and where the pull request deletes a file whose exact path the picked
+version did not list among the files it deletes (asked as delete it or put it back, the files
+a row each, and since #4402 built from parts and asked only with the session's recommendation,
+like a result's question). Where the mod cannot keep, read or word that question the merge
+stays held and the refusal says why.
 A file of the same name in another folder is another file, and a sentence of what the version
 removes lists none. An offer is stored under format 2, which carries that list; one stored under
 format 1 holds none and still reads, so every file deleted under it is asked about (Dan, by picker
@@ -15368,13 +15397,21 @@ asked too. One past `GREW_TEST_BAR` (three times its lines or its files) is a `g
 `decisions.jsonl`, and nothing is held for size until #4186 sets the bar. Each session start
 in a repository lists the results due after shipping whose day has passed and the bigger picks
 whose pull request merged with no result, until one is recorded (`docs/mods-design.md`,
-"Results and the merge hold").
+"Results and the merge hold"). Since #4500 the mod keeps the jobs claimed under each offer in a
+record of the offer's own, beside the passes: a branch holds one pass, which names only the offer
+that claimed it last, so a result is recorded for a job whatever claimed its branch since, a
+refused result says what the mod found (the offer and its pick, each dispatch that names it, each
+claim under it and what replaced that claim), and a merge is held until every bigger pick its
+branch was claimed under has a result (Dan, 2026-12-05: "1.1 Wait for both (Recommended)"), each
+of them listed at a session start if the branch merged without one (`docs/mods-design.md`, "The
+jobs claimed under each offer").
 Since #4184 the pairings Dan exempted are a list in the mod, `pairings.json`, each entry with
 the day he decided and its issue, changed only by a pull request after his answer and never
 written by the mod. An entry with no day or no issue makes the whole file unread, and an unread
 file exempts nothing. `mcp__bigger-is-better__pairing`, for the main session only, builds a job
 of a listed pairing as asked, with a line to Dan each time, or keeps a question for him about
-exempting a pairing or switching one back; a pass under a pairing stops passing once its entry
+exempting a pairing or switching one back, built from parts and asked only with the session's
+recommendation since #4402; a pass under a pairing stops passing once its entry
 is gone. The review is a script, run by hand or by a session Dan asks:
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file:
