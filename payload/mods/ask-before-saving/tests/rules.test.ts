@@ -1428,7 +1428,7 @@ test('every text a picker hands the dialog is judged by the one function, not on
     ['text nested in a field', call({ annotations: { [question]: { notes: [`Note${zw}`] } } }), 'Field "annotations"', unseen('Note')],
     ['the header as handed down', call({}, { header: `Les${zw}son` }), 'Field "header" of the question', unseen('Les')],
     ['an answer as handed down', call({}, { options: [{ label: 'Add', description: `Saved${zw}` }] }), 'Field "options" of the question', unseen('Saved')],
-    ['a second question', { ...call(), questions: [call().questions[0], { question: `Also${zw}` }] }, 'Field "questions"', unseen('Also')],
+    ['a second question', { ...call(), questions: [call().questions[0], { question: `Also${zw}` }] }, 'Question 2', unseen('Also')],
   ]
   for (const [name, input, what, fault] of fields) expect(`${name}: ${JSON.stringify(askFault(input))}`).toBe(`${name}: ${JSON.stringify({ what, fault })}`)
   // The same function, so markup, a run of blank lines and the length cap are refused there as well.
