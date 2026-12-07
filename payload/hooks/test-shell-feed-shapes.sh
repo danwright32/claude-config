@@ -170,6 +170,18 @@ feeds "feed=builtin gives a process substitution a shell behind builtin reads" "
 feeds "feed=builtin gives a file the line writes and then sources behind builtin" "echo 'git status' > f.sh; builtin source f.sh" builtin "echo 'git status' > f.sh | builtin source f.sh | git status"
 feeds "feed=builtin inside a string reads the same way" "bash -c \"echo 'git status' | builtin command bash; echo 'git log' | sh\"" builtin "bash -c \"echo 'git status' | builtin command bash; echo 'git log' | sh\" | echo 'git status' | builtin command bash | git status | echo 'git log' | sh"
 
+# A guarded command file holding a byte that is not UTF-8 is refused in words, never with a traceback.
+bad_slack="$(mktemp "${TMPDIR:-/tmp}/feed-bad-slack.XXXXXX")"
+printf 'gh pr merge \377 7\n' > "$bad_slack"
+bad_err="$(python3 -B "$DIR/lib/shell-feed-shapes.py" count --slack "$bad_slack" 2>&1 >/dev/null)"; bad_rc=$?
+rm -f "$bad_slack"
+if [ "$bad_rc" = 2 ]; then check "a guarded command with a byte that is not text exits 2" ok; else check "a guarded command with a byte that is not text exits 2" "exit $bad_rc"; fi
+case "$bad_err" in
+  *Traceback*) check "a byte that is not text raises no traceback" "got: ${bad_err:0:200}" ;;
+  *"does not stand whole"*) check "a byte that is not text raises no traceback" ok ;;
+  *) check "a byte that is not text is named as a character that does not stand whole" "got: ${bad_err:0:200}" ;;
+esac
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
