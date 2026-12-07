@@ -17,13 +17,17 @@
 #                                   returns 1. <kind> is python-stdin (reading stdin in text mode
 #                                   raises), python-file (reading a file open() gave in text mode
 #                                   raises), awk (a pattern stops at it), grep (skips the line), sed
-#                                   (refuses it) or regex (bash's =~ does not match past it).
+#                                   (refuses it), regex (bash's =~ does not match past it) or paste
+#                                   (stops at it, dropping the rest of the input).
 #   bad_byte_kinds                  prints those kinds on one line, separated by spaces.
 #
 # python is two kinds because its two reads part under UTF-8 mode (claude-config#1957), which Python
 # 3.15 turns on by default and PYTHONUTF8=1 turns on before it: stdin then reads such a byte as a
 # surrogate, while open() still decodes strictly and raises. So on such a Python the stdin cases are
 # UNMEASURED and the file cases are not, and a suite names the kind matching the read its fault is in.
+#
+# The Mac's paste stops at such a byte and Linux's reads past it under every locale, so the paste
+# cases are UNMEASURED on Linux (claude-config#3943).
 
 bad_byte_locale(){
   local have l
@@ -40,7 +44,7 @@ bad_byte_locale(){
 }
 
 bad_byte_kinds(){
-  printf '%s\n' 'python-stdin python-file awk grep sed regex'
+  printf '%s\n' 'python-stdin python-file awk grep sed regex paste'
 }
 
 bad_byte_measured(){
@@ -64,6 +68,7 @@ bad_byte_measured(){
     grep)   [ "$(printf 'a\377b x\n' | LC_ALL="$loc" grep -c x 2>/dev/null)" = 1 ] || tripped=0 ;;
     sed)    printf 'a\377b\n' | LC_ALL="$loc" sed 's/b/c/' >/dev/null 2>&1 || tripped=0 ;;
     regex)  LC_ALL="$loc" bash -c '[[ "$0" =~ x ]]' $'\377x' || tripped=0 ;;
+    paste)  [ "$(printf 'a\377b\nc\n' | LC_ALL="$loc" paste -sd';' - 2>/dev/null)" = $'a\377b;c' ] || tripped=0 ;;
     *)
       printf 'SUITE-PART-UNMEASURED %s: bad_byte_measured was asked about %s, which it does not know how to measure\n' "$what" "$kind"
       return 1
