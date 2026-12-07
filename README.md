@@ -78,11 +78,17 @@ back.
   Code 2.1.332 with stand in files: refused in 3 of 3 runs per rule, read in 3 of 3 without. They
   do not stop a program that opens the file itself (`git`, `ssh`, the CLIs, a script), nor a
   recursive search started from the home folder: both read the stand in with the rules in force.
+  A fourth rule, `Read(~/.claude/state/merge-readings.key)` (#4504), names one file and no folder:
+  the key the merge gates sign their shared readings with. The hook that refuses a session's Edit,
+  Write and Bash calls on that key never sees a Read call, so this rule is what keeps the Read
+  tool off it. The readings folder beside the key stays readable, since a reading made without
+  the key is taken by no gate. No run with a stand in file has been made for this rule, and like
+  the other three it does not stop a program that opens the file itself.
   Unlike every other shared setting this one is ADDED, never written whole: a pull adds each rule
   a Mac's `permissions.deny` lacks and leaves that Mac's own allow, ask and deny rules, its mode
   and the rest of `permissions` exactly as they were. A rule is never removed, so taking one out
   of this file leaves it on each Mac. Only `deny` may sit under `permissions` here, and only these
-  three rules: anything else is refused whole, since a wider rule would stop sessions on both Macs
+  four rules: anything else is refused whole, since a wider rule would stop sessions on both Macs
   reading their own files. `claude-sync status` names a rule a Mac's `settings.json` lacks.
 - `payload/rtk-exclude-commands.txt`: the commands rtk leaves alone on every Mac, one per line
   (claude-config#1427). rtk keeps that list in its own config outside `~/.claude`
@@ -3204,10 +3210,14 @@ already refuses a session's writes to the record of Dan's lesson answers, refuse
 its key the same way: an Edit, Write, MultiEdit or NotebookEdit that lands in the folder or on the
 key, followed on disk through `..`, another case and links, and a Bash command that names either,
 a read as much as a write. That guard is a tripwire on what a call names and no sandbox: a path a
-script builds as it runs is not named, the Read tool passes through no hook, and a process outside
-Claude Code running as the same user reads the key freely. What the key changes is that planting a
-reading now takes reading the key first, where it took one write into the folder. A claim file is
-not signed, and one put there by hand can only make gates wait before they read for themselves.
+script builds as it runs is not named, and a process outside Claude Code running as the same user
+reads the key freely. The Read tool passes through no hook, so a Read deny rule both Macs share,
+`Read(~/.claude/state/merge-readings.key)`, is what refuses it the key (#4504, under
+`permissions.deny` in "What syncs"). The readings folder has no such rule: a reading holds a gate's
+answer and no secret, and one made without the key is taken by no gate. What the key changes is
+that planting a reading now takes reading the key first, where it took one write into the folder.
+A claim file is not signed, and one put there by hand can only make gates wait before they read
+for themselves.
 `lib/merge-reading-share.py` keeps the records and `test-merge-reading-share.sh` holds the cases.
 Measured on 2026-12-05, on one command that runs `test-scanners-before-push.sh` (3,084 lines) through
 the merge gates started together, five samples each with a load average between 9 and 21: a median
