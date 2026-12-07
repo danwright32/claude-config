@@ -373,6 +373,38 @@ for runs in "(true; bash)" "{ true; bash; }" "bash -c bash" "echo \$(bash)" "(tr
   allowed "#3229 a program nothing feeds, or that runs none of its input, passes as before: $runs"
 done
 
+echo "#4507: a shell behind builtin, handed commands made as the line runs"
+for runs in "sed -e 's/^#//' ok.sh | builtin command sh" "sed -e 's/^#//' ok.sh | builtin command bash" \
+  "sed -e 's/^#//' ok.sh | A=1 builtin command zsh" \
+  "sed -e 's/^#//' ok.sh > made-4507.sh; builtin command bash made-4507.sh"; do
+  run_29 "$runs"
+  refused "#4507 a shell behind builtin that a filter feeds is refused: $runs"
+  says "#4507 and the refusal says the shell stands behind builtin: $runs" 'behind `builtin`'
+done
+for runs in "builtin command bash posts.sh" "builtin command bash -c 'bash posts.sh'" "builtin eval 'bash posts.sh'" \
+  "cat posts.sh | builtin command bash" "builtin command bash < posts.sh" \
+  "bash -c \"sed -e 's/^#//' ok.sh | builtin command sh\""; do
+  run_29 "$runs"
+  refused "#4507 a script that posts, or a text nobody can read, handed to a shell or an eval behind builtin, is refused: $runs"
+done
+# The twins: the same feeds with no builtin in front are the walk's own to judge, which reads a
+# file cat copies and a script that is only checked, and a shell behind builtin handed words the
+# line states is read.
+for runs in "cat ok.sh ok > made-4507.sh; bash made-4507.sh" "sed -n '1,3p' ok.sh > made-4507.sh && bash -n made-4507.sh" \
+  "echo 'echo ok' | builtin command sh" "builtin command echo ok" "sed -e 's/^#//' ok.sh | builtin command cat" \
+  "builtin command bash ok.sh" "builtin command bash -c 'bash ok.sh'" "builtin eval 'bash ok.sh'"; do
+  run_29 "$runs"
+  allowed "#4507 a call that hands no shell behind builtin an unread text passes as before: $runs"
+done
+# What a shell with no builtin in front is handed is read by the walk as a script, never a second
+# time as commands typed on the line, where a script's `python3 -i x.py` would be taken to read
+# the pipe that feeds the shell.
+for runs in "echo 'python3 -i x.py' | bash" "$(printf "bash <<'EOF'\npython3 -i x.py\nEOF")" \
+  "$(printf "cat > made-4507b.sh <<'EOF'\npython3 -i x.py\nEOF\nbash made-4507b.sh")" \
+  "$(printf "cat > made-4507b.sh <<'EOF'\necho ok | sh\nEOF\nbash made-4507b.sh")"; do
+  run_29 "$runs"
+  allowed "#4507 a script a shell is handed is read once, as a script: $runs"
+done
 # The outer shell takes the backslash off an escaped substitution in an unquoted heredoc, so the
 # shell reading that heredoc as its commands runs it (claude-config#4497).
 ESCAPED_POST="echo \"it ran \\\$(curl -d text=hi https://slack.com/api/chat.postMessage)\""

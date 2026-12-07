@@ -231,18 +231,19 @@ and settles its own surfaces in rounds of its own before it is built.
      block, a decision, a retry, as a key, and at `classic.PreToolUse` a deny or an ask, #4043)
      must end in a catch of the mod's own answered through `neverThrows`, or in the declared
      pass, and fails with neither. A hook there that only watches needs no catch and passes with
-     none; a catch it keeps all the same must still be one of those two or `watchesOnly`. Some
-     hooks are still owed a catch, because pull requests open when the rule was written were
-     rewriting their files. They are listed inside the check (`CATCH_OWED` in
-     `tools/lib/ts_source.py`, each with its mod, event and issue), every run of the check prints
-     the ones it excused, and `python3 -I tools/lib/ts_source.py owed-list` prints them all. The
-     list is an exemption Dan signs off, and it can only shrink: an entry excuses one hook, an
-     entry whose hook ends in a catch, or that names no hook left to excuse, fails the check, and
-     `tests/test-mod-guard-catch.sh` holds the list to the entries it was written with, each
-     naming a mod that is in the mods folder. Nothing there reads a sign off: a new entry fails
-     until its name is added to the suite's own list (`OWED_WRITTEN`), and that added name is the
-     change Dan signs off. An entry taken off leaves that list as it is, and the suite's fixture
-     of the owed hooks loses the same hook in the same change.
+     none; a catch it keeps all the same must still be one of those two or `watchesOnly`. No
+     hook is owed a catch. Four were, listed while pull requests open when the rule was written
+     were rewriting their files: manual steps' and scope modes' hooks at a turn's end, and scope
+     modes' hooks at a permission prompt and at a refused permission. Each now ends in its catch,
+     described below. The list they were on is still inside the check (`CATCH_OWED` in
+     `tools/lib/ts_source.py`, each entry a mod, event and issue) and holds no entry;
+     `python3 -I tools/lib/ts_source.py owed-list` prints it, with a last line counting its
+     entries. An entry there is an exemption Dan signs off, and
+     `tests/test-mod-guard-catch.sh` fails any entry put on it, whichever hook it names. Nothing
+     there reads a sign off: a new entry fails until that suite is changed to allow it, and that
+     change is the one Dan signs off. What an entry would do is as it was, and the suite holds it
+     on a copy of the check with the four planted back: an entry excuses one hook, and an entry
+     whose hook ends in a catch, or that names no hook left to excuse, fails the check.
      What the check cannot see at these events, each of which reads to it as a hook that never
      refuses or as no hook at all: a hook that refuses through a function it calls, a refusal
      under a computed key (`{ ['block']: ... }`), one assigned to a property (`r.block = ...`), a
@@ -349,6 +350,54 @@ and settles its own surfaces in rounds of its own before it is built.
      (mod-kit's `tests/cutpass.test.ts` and is it live's `tests/cut.test.ts`, with a hook that
      throws). Each mod that declares a pass keeps `cutpass.ts` byte for byte, as it keeps
      `hold.ts`.
+     Manual steps' `classic.Stop` hook passes when it is cut too, declared the same way: it sends
+     a turn end back only for a step, a typed command or a refused call it read in the turn, and
+     sending one back unread would cost a turn on a guess. Its `tests/cut.test.ts` asks the catch
+     on its registration directly, since the hook guards each read of its own and no fault the
+     test engine can plant makes it throw.
+     Scope modes' `classic.Stop` hook has a catch of its own (`stopCut`), built as the job
+     watcher's is. A turn end the hook had not answered is refused once where the session is
+     winding down or is one of the night's workers, or where that could not be read ("Blocked:
+     scope modes could not check whether this turn may end (it ran out of time), so the turn's
+     end was refused, once. This is not a finding that anything is unfinished. ..."). In any
+     other session the catch answers nothing, as the hook holds no turn there. The next turn end
+     is judged as any is where the hook can judge it, and where it cannot judge that one either
+     it goes ahead, said in a line to the conversation ("Scope modes could not check this turn's
+     end (it ran out of time), at two turn ends running, so the second went ahead unchecked. What
+     was left of winding down or of the night's work was not read."), so a check that keeps
+     failing never holds a session for good. Once is a count that only grows, kept in `$.state`
+     (`cutStops`, one number for the session, whose turn ends come one at a time), compared again
+     in the write that changes it, with the catch telling the hook's run directly in the module
+     (`hooks/cutstops.ts`), each for the reason given above for the job watcher. A turn end the
+     hook judges ends the run; one where the hook threw does not. A count that cannot be written
+     lets the turn end go ahead, said the same way. Left as they are: a count left odd when the
+     mode was switched off lets one later cut turn end go ahead unrefused; nothing resets the
+     count, and a new session starts with none; a worker the hook would have let stop for the
+     night spends one more turn when the hook is cut; and the cut hook's own late lines still
+     write what they wrote before (the note that the night's check went unmeasured, the end of
+     winding down), since the count only keeps them from undoing the catch's mark.
+     Scope modes' `classic.PermissionRequest` hook has its catch (`promptCut`). Asleep, in a
+     session that is one of the night's workers, a prompt the hook had not answered is denied
+     ("Refused (scope modes, at the permission prompt): Dan is asleep, and scope modes could not
+     judge this prompt for Bash (it ran out of time), so it was denied unjudged rather than left
+     waiting until morning. This is not a judgment of what the call does: send the same call
+     again, once. ..."), since a prompt left up overnight holds the worker until morning. Awake,
+     in a session that is not a worker, with a sleep record that cannot be read, or where the
+     session's id cannot be read, the catch answers nothing and the prompt is shown as it would
+     have been. A prompt the hook had passed on is passed on again. It never approves: its tests
+     ask it over five kinds of session, five prompts, both ways of failing and both points of
+     failure, and the one decision it gives is the denial (`tests/cutevents.test.ts`). Each
+     denial leaves a line in the debug log and no note for the morning report.
+     Scope modes' `classic.PermissionDenied` hook has its catch (`deniedCut`), which does what
+     the hook does: it asks the hooks beneath and, asleep, takes the retry off their answer, so
+     a call the permission check refused overnight is not run again because the hook was cut.
+     Awake, or with a sleep record that cannot be read (which the hook reads as awake too), their
+     answer is left as it is. Where the hooks beneath cannot be asked it answers with no retry.
+     It asks them inside the catch's own 1,000 ms, so it starts through `withinGrace`: with less
+     than half of that left it asks nothing beneath and answers with no retry, awake or asleep,
+     since a catch cut in its turn would leave the retry standing.
+     None of these four catches has been cut in a live session: each is read in the test engine,
+     or by asking the catch on its registration directly.
 
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does
@@ -10850,15 +10899,83 @@ parts holds for these.
     case after the colon like every other question (Dan, 2026-12-06:
     "Lower case, like the rest (Recommended)"), with the day it was offered as its first fact and
     each of Risk, Recurring cost and You get for both versions, as the two version picker draws
-    them. His answer is no pick, since picks live in
-    the offer's own store: the session is told to make the offer again, and he picks once more
-    there (#4556 lets the answer count as the pick). It is drawn with no blank line between its
+    them. The version he chooses is his pick of the offer where no version of it takes anything
+    away or deletes a file (#4556, "A pick given on return" below). It is drawn with no blank
+    line between its
     parts (Dan, 2026-12-06: "Drop blank lines (Recommended)"), 11 rows where it was 16, so the
     dialog's chip stays in a 24 row window; `closed` on a question's parts says so, the
     constructor draws such a question closed up, and no other question sets it.
   - **Unknown** (Dan, 2026-12-06: "Say it couldn't tell (Recommended)"): the question is never
     worded as built. Its facts say it went ahead as he asked and "The guard could not tell
     whether it was built.", and either answer tells the session to find that out first.
+- **A pick given on return** (#4556; Dan chose it as a follow up to #4403 on 2026-12-06: "Ship
+  it, file a follow-up (Recommended)"). Until then an answer to the nothing built question was
+  no pick, so the session made the offer again and he picked twice. Now "Build the bigger
+  version" and "Build it as asked" there are written to the offer as his pick, and so is "Build
+  it as asked" where no bigger version was offered (the pick that the one version goes ahead;
+  Dan, 2026-12-06: "Keep it (Recommended)"), each only where no version of the offer takes
+  anything away or deletes a file. "Look for a bigger version" stays no pick. The offer is then
+  refused a second asking, and the session is told to claim it and build that version.
+  - **Only where nothing is removed** (Dan, 2026-12-06: "Pick only if nothing removed
+    (Recommended)"). The question draws Risk, Recurring cost and You get, and neither what a
+    version takes away nor the files it deletes, which the offer's own picker draws. So an
+    answer is the pick only where every version of the offer says it takes nothing away and
+    deletes no file (`removesNothing` in `hooks/offer.ts`, over each version's `removes` and
+    `removesPaths`); an offer stored before offers listed the files they delete does not say,
+    and counts as one that removes something. Anywhere else the question and its labels are
+    the same, his answer is kept on the question, no pick is written, and the session is told
+    to make the offer again, as before #4556: he picks at the picker that shows him what is
+    removed. Three places hold it, each tested alone: the words (`picksOn`, which
+    `releasedParts` and `pickAnswered` both read), the hook that tells the session, and the
+    write itself (`pickedAt`).
+  - **One write.** `pickedAt` in `hooks/offer.ts` writes it with the write the offer's own
+    picker uses (`choiceKept`), in the session he answered in, and writes the `picked` line,
+    which holds the question's id (`owed`) and the label and words he read there in place of
+    the picker's.
+  - **Only from his answer.** The one caller is the hook that read his label out of the
+    dialog's own result, after it has stored his answer on the question. A recommendation,
+    words he typed, a call with other words or with answers filled in, a subagent's call, a
+    dialog that closed by itself or answered for other words, and the same words asked under
+    another source all end before that point. A hook cut after he answered writes no pick:
+    it reads the store and says a pick only where the offer holds one.
+  - **Only on the words he read.** The answer is a pick only where the question he answered
+    is, word for word and in what its record says each answer does, the one the guard words
+    now from the offer as the store holds it, still waiting (`pickAnswered`), and the write
+    refuses an offer that is gone, answered, changed since, or without that version. So a
+    question worded while its offer was gone or answered, and one worded from an offer that
+    has changed since, record his answer on the question and no pick: the session is told to
+    make the offer again, and an `owed-pick-none` line in `events.jsonl` says why (`gone`,
+    `unread`, `declined`, `removes` where a version takes something away or deletes a file,
+    `other-words`, `already-picked`, `answered-otherwise`, or `not-written` after a cut).
+  - **What its record says.** While the offer waits and removes nothing, each of the two
+    answers says "recorded as your pick on its offer" in the question's record text, which the
+    night note holds before he answers; with no offer waiting, or one a version of
+    which removes something, it says "offered to you again first, for your pick", as before.
+    The dialog draws neither, so no question or label Dan reads changed.
+  - **What the record of his answer says.** The question's record text says what an answer
+    does before he gives it, and the pick is written after his answer, by a write that can
+    find the offer gone, answered or changed. So the `owed-answered` line is written once
+    `pickTold` knows what came of the answer, and says that in the line of the answer he chose
+    (`answeredText`): "recorded as your pick on its offer" only where the pick was written
+    from it, "already your pick on its offer" where the offer held that pick already, "no
+    pick, as its offer holds another pick of yours" where it held the other, and "offered to
+    you again first, for your pick" in every case the session is told to make the offer
+    again. An answer he did not choose that the question worded as his pick reads "not
+    chosen". The `picked` line holds the same text. A hook cut before the line was written
+    leaves it to the catch, which reads what came of the answer from the store and writes no
+    pick.
+  - **His answer first, then the pick.** The answer is stored on the question by a write only
+    one dialog can win, and the pick is written after it. A pick the store does not keep is
+    said as the guard's own failure, his answer stands, and the session is told to make the
+    offer again: the failure costs him one more pick and never builds on a pick he did not
+    give. Where the offer was already answered through its own picker, nothing on it is
+    changed: the same version is said as the pick it holds, and another is said to him with
+    both answers.
+  - **Not built:** showing the offer's other facts in the question (what each version takes
+    away or deletes, its size and its safety controls). The question draws Risk, Recurring
+    cost and You get, as #4403 settled it, so a pick given there is given on those three, for
+    versions that remove nothing. Each version's size and the safety controls it touches are
+    shown only at the offer's own picker and do not decide whether an answer is the pick.
 - **The list at a session start measures before it names** (Dan, 2026-12-06: "Check at start
   (Recommended)"). Each release the list is about to name is measured and put into words
   first, so git runs once for each waiting release at each start where Dan is at the prompt.
