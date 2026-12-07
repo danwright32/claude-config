@@ -291,8 +291,9 @@ export REVIEW_BEFORE_PR_RECORD_SLEEP="$FAKEBIN/no-sleep"
 # loaded Mac never loses a line a case reads. The one case of a write that never returns sets its own.
 export REVIEW_BEFORE_PR_LEDGER_SECONDS="$HANG_S"
 WHY_LINE="A fix pushed after a pull request opens starts every check again, so every review of a branch finishes before its pull request opens (claude-config#4358)."
-# A real session's record holds the call before its hooks run, so each call fired here is written
-# to the record it names first, unless NO_CALL_LINE is set.
+# Each call fired here is written to the record it names first, so the gate reads up to it with no
+# wait. A real session's record rarely holds the call when its hook starts (0 of 23 calls measured
+# 2026-12-07, #4585), and the cases that set NO_CALL_LINE stand in for that.
 fire(){ # <cwd> <command> [transcript] -> sets rc, out (stdout), err (stderr)
   calln=$((calln + 1)); CALL="toolu_call$calln"
   local t="${3:-$TX}"
