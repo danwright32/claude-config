@@ -2621,8 +2621,10 @@ const namedState = async ($: EngineInterface, item: Named): Promise<ItemState> =
 }
 
 // The questions still open, each once, with the repository each is in (its own, or its folder's),
-// which its answer is kept by. One answered on record, or whose every named issue and pull request
-// is closed or merged, is left out and logged; one GitHub could not be asked about is kept, saying so.
+// which its answer is kept by. One answered on record is left out and logged. One whose every named
+// issue and pull request is closed or merged is left out, logged, and added to `settled` where
+// that is given, so the morning tells Dan of it with the fact (11.n) and does not ask it. One GitHub
+// could not be asked about is kept, saying so.
 const stillOpen = async ($: EngineInterface, qs: readonly NightQuestion[], settled?: string[]): Promise<{ q: NightQuestion; repo: string | null }[]> => {
   const dir = (await sleepPaths($)).dir
   const looked = new Map<string, Promise<ItemState>>()

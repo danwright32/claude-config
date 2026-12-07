@@ -1,6 +1,12 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { BBEDIT, morningPrompt, needsIn, openers, othersSaid, pickerTags, proposalsIn, type ProposedIssue } from '../hooks/wake.ts'
+import { BBEDIT, MORNING_UNANSWERED, morningPrompt, needsIn, openers, othersSaid, pickerTags, proposalsIn, type ProposedIssue } from '../hooks/wake.ts'
+
+test('a morning picker left unanswered is asked again through the tool that built it, and a question asked alone in its own picker (#4561)', () => {
+  expect(MORNING_UNANSWERED).toBe(
+    "Some of this session's morning pickers came back unanswered (dismissed, closed by itself, refused, or the morning turn ended first). Before anything else, put what was left unanswered to Dan again, from the morning turn above: for rows of the morning's one picker, call mcp__scope-modes__morning_picker again with the rows still open and ask with the input it hands back, and for a question asked alone, ask it again in its own AskUserQuestion picker.",
+  )
+})
 
 // Sleep mode phase 9 (#837): what wake does once the record is moved aside, as pure decisions.
 

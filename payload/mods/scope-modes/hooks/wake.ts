@@ -43,7 +43,9 @@ export type GuardedQuestion = { guard: string; id: string; by: string | null; re
 
 /**
  * The proposed issues and lessons in the night's notes, in the order written. A line that is not a
- * note, or a lesson with no text, is counted in `bad` (L215: never dropped as though absent).
+ * note, or a lesson with no text, is counted in `bad` (L215: never dropped as though absent). A
+ * question another guard noted as its own (it carries `guard` and `owed`) is in `guarded` and not
+ * in `questions`, since that guard asks it and records the answer.
  */
 export const proposalsIn = (notes: string): { issues: ProposedIssue[]; lessons: string[]; questions: NightQuestion[]; skipped: NightQuestion[]; bad: number; guarded?: GuardedQuestion[] } => {
   const guarded: GuardedQuestion[] = []
@@ -166,9 +168,9 @@ export const othersSaid = (t: { open: number; closed: number; unknown?: string }
 /**
  * Carried by Dan's next message in a session whose morning turn left a picker unanswered (#1285): the
  * item stays with the session that asked, so it is asked again here, by the mod, not left to memory.
+ * Rows of the one morning picker (#4561) are asked again through the tool that built it.
  */
-export const MORNING_UNANSWERED =
-  "Some of this session's morning pickers came back unanswered (dismissed, closed by itself, refused, or the morning turn ended first). Before anything else, put each unanswered one to Dan again, one AskUserQuestion picker at a time, from the morning turn above."
+export const MORNING_UNANSWERED = `Some of this session's morning pickers came back unanswered (dismissed, closed by itself, refused, or the morning turn ended first). Before anything else, put what was left unanswered to Dan again, from the morning turn above: for rows of the morning's one picker, call ${MORNING_TOOL} again with the rows still open and ask with the input it hands back, and for a question asked alone, ask it again in its own AskUserQuestion picker.`
 
 /** Asked once a night per session, of a message from Dan in the daytime while asleep (#837, decision 9). */
 export const awakeAsk = (when: string) =>
