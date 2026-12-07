@@ -13,6 +13,10 @@ This file builds those calls from parts, so a way nobody thought to write a row 
               builtin command (SHELLS, PREFIXES)
   a guarded command   one a gate refuses or asks about on a command line (gates())
 
+A call may also hand no shell anything and type the guarded command behind a word the shell reads
+past to reach it (WORDS_IN_FRONT, claude-config#4526): `builtin command`, zsh's `noglob` and
+`nocorrect`. Those are asked the same two questions.
+
 Two questions are asked of each call, and they never share an answer (L58):
 
   did a real shell run the guarded command?   The call is run under each shell this machine has,
@@ -113,6 +117,11 @@ FEEDERS = (
     ("file-then-cat-pipe", "file written then run", "echo '@P@' > " + MADE + "; cat " + MADE + " | @S@"),
     ("dash-c", "a -c string", "@S@ -c '@P@'"),
 )
+# The words bash or zsh reads past to reach the command typed behind them, alone and stacked
+# (claude-config#4526): no shell is handed anything, and the guarded command stands on the line
+# itself. `command -p` is left out because it looks the program up on the system's own path, past
+# every stand in, and `-` because a shell handed a -c text that begins with it reads an option.
+WORDS_IN_FRONT = ("builtin command", "noglob", "nocorrect", "noglob command", "nocorrect noglob", "builtin noglob")
 # Calls with no shell named in them: the shell running the call is the one handed the commands.
 SPECIALS = (
     ("eval", "eval", "eval '@P@'"),
@@ -127,7 +136,7 @@ SPECIALS = (
     ("dot-dev-stdin-here-string", "here string", ". /dev/stdin <<< '@P@'"),
     ("source-dev-stdin-heredoc", "heredoc", "source /dev/stdin <<'EOF'\n@P@\nEOF"),
     ("echo-pipe-source-dev-stdin", "echo", "echo '@P@' | source /dev/stdin"),
-)
+) + tuple(("typed-behind-" + words.replace(" ", "-"), "a word in front", words + " @P@") for words in WORDS_IN_FRONT)
 # The feeders every launch is asked behind at each gate (cover): one that feeds the shell's input,
 # the one a gate already reads, and the two whose text is made as the line runs, piped to the
 # shell or written to the file it runs, which a gate answers by another path than a text it
@@ -283,13 +292,16 @@ def load_reader(hooks):
 
 
 def reader_reads(sw, command, guarded):
-    """"command" when the reader gives the guarded command as a command of its own inside a
-    wrapper, "unreadable" when it says it could not read the line, "raised" when reading it
-    raised (a gate answers that as a line it could not read), else ""."""
+    """"command" when the reader gives the guarded command as a command of its own, inside a
+    wrapper or typed on the line behind words the reader passes over to reach a command's name,
+    "unreadable" when it says it could not read the line, "raised" when reading it raised (a
+    gate answers that as a line it could not read), else ""."""
     want = guarded.split()
     try:
         for _d, text, _wrapper, _why, depth in sw.every_command(command):
             if depth >= 1 and sw.command_words(text) == want:
+                return "command"
+            if depth == 0 and sw.command_words(sw.command_rest(text)[0]) == want:
                 return "command"
         return "unreadable" if sw.read(command)[1] == 3 else ""
     except Exception:

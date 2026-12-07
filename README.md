@@ -3631,8 +3631,31 @@ merge 7 }`) opens a group. A script's path or a merge by curl glued to an openin
 (`{./ship.sh }`, `{curl -X PUT .../merge }`) is not read. The forms were asked of zsh 5.9 with `zsh -n`, which reads a command and
 runs nothing, and that suite holds every form zsh runs a command behind to both of the reader's
 questions. A form zsh runs no command behind (`noglob -- cmd`, `"repeat" 1 cmd`) may be read
-through all the same, which can only refuse more. Every other caller of the reader is answered
-as before.
+through all the same, which can only refuse more.
+
+The precommand modifiers are read past for every caller, not only the merge gates
+(claude-config#4526). bash runs `builtin command git push --force origin main` and zsh `noglob git
+push --force origin main`, and to every gate but the merge gates each was a command named builtin
+or noglob: the force push gate, the no verify gate, the worktree gate, the database ask, the
+payload write gate and the stacked branch delete gate each passed the command behind the word
+(measured 2026-12-07 with stand in programs under real bash and zsh; test-shell-feed-shapes.sh and
+its two gate suites hold every one of those gates to six such calls). The reader now passes
+`-`, `builtin`, `nocorrect` and `noglob` over for every caller as it always passed `command` and
+`exec`, alone, stacked, with their quotes off, and in front of a runner, a wrapper's string or a
+script file, and a `cd` behind one that leaves it running in the shell (`builtin cd x && git
+push`) moves the commands after it. `command -v` and `command -V` only look a program up, and
+they are read as they were before this change, as the program with its words (`command -v gh`
+is gh with no subcommand, which no gate asks about); the same lookup behind `builtin` reads the
+same way. `repeat`, `coproc` and the short forms above are still read past for the merge gates
+alone, and every other caller is answered about those as before.
+
+One caller asks for the modifiers as the command's name, in its own call as `coproc` is asked
+for (`--modifiers=name` among the reader's first arguments, or `MODIFIERS_NAME` set on the module
+before it loads): the Slack drafts gate. It refuses a program it does not know and reads
+`builtin` and `command` with its own code, so passing a word over there would let through what it
+refuses today: with the words passed over, four calls of a shell behind `builtin` that
+test-slack-drafts-code-loaders-shell-input.sh holds it to refusing were let through. What it
+reads behind these words is claude-config#4049.
 
 It also reads through the programs that run a command for you (claude-config#1478), so each gate
 judges a wrapped command exactly as the bare one: the launchers that run their arguments (nohup,

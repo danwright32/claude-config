@@ -68,6 +68,47 @@ check_eq "an opener glued to git, as the crude cut leaves it" "$G|push||" "$(rea
 check_eq "a mention inside echo is no command of gh" "" "$(reading 'echo gh pr create')"
 check_eq "command -v names gh without running a subcommand" "gh|||" "$(reading 'command -v gh')"
 check_eq "another program" "" "$(reading 'ls -la')"
+
+# --- the words a shell reads past to reach the command (claude-config#4526) ----------------------
+# bash runs the command behind `builtin command`, and zsh behind each of its precommand modifiers
+# (builtin, noglob, nocorrect, -), alone or stacked, with their quotes off. Read as the command's
+# name, each hid the command behind it from every gate that asks for a command by its name.
+check_eq "#4526 builtin command in front of git" "$G|push||--force,origin,main" "$(reading "builtin command $G push --force origin main")"
+check_eq "#4526 noglob in front of git" "$G|push||--force,origin,main" "$(reading "noglob $G push --force origin main")"
+check_eq "#4526 nocorrect in front of git" "$G|push||--force" "$(reading "nocorrect $G push --force")"
+check_eq "#4526 zsh's - in front of git" "$G|push||--force" "$(reading "- $G push --force")"
+check_eq "#4526 command -p in front of git" "$G|push||origin" "$(reading "command -p $G push origin")"
+check_eq "#4526 every modifier stacked in front of gh" "gh|pr|merge|7" "$(reading 'nocorrect noglob builtin command gh pr merge 7')"
+check_eq "#4526 a quoted modifier, read with its quotes off" "gh|pr|merge|7" "$(reading '"noglob" gh pr merge 7')"
+check_eq "#4526 an escaped modifier" "gh|pr|merge|7" "$(reading '\noglob gh pr merge 7')"
+check_eq "#4526 a modifier, then a runner with a setting" "$G|commit||-m,x" "$(reading "noglob env A=1 $G commit -m x")"
+check_eq "#4526 a setting, then a modifier" "$G|commit||-m,x" "$(reading "A=1 noglob $G commit -m x")"
+check_eq "#4526 a reserved word, then a modifier" "gh|pr|create|" "$(reading 'then noglob gh pr create')"
+check_eq "#4526 a modifier in front of rtk's own subcommand" "rtk|init||-g" "$(reading 'noglob rtk init -g')"
+check_eq "#4526 a redirection between the modifier and the command" "gh|pr|merge|7" "$(reading 'noglob >/dev/null gh pr merge 7')"
+check_eq "#4526 a lookup behind builtin names gh without running a subcommand, as command -v does alone" "gh|||" "$(reading 'builtin command -v gh')"
+check_eq "#4526 control: a modifier in front of another program runs no gh" "" "$(reading 'noglob ls gh pr create')"
+check_eq "#4526 control: a modifier that is an argument is passed over by nothing" "" "$(reading 'echo noglob gh pr create')"
+check_eq "#4526 control: a modifier with nothing behind it runs neither" "" "$(reading 'noglob')"
+# A cd behind a modifier that leaves it running in the shell itself moves the commands after it;
+# zsh runs a cd behind `command` as a program, which moves nothing.
+where(){ printf '%s' "$1" | python3 -B "$SW" commands | tr '\037\036' '|;'; }
+check_eq "#4526 a cd behind builtin moves the commands after it" "|builtin cd /x ;/x| $G push;" "$(where "builtin cd /x && $G push")"
+check_eq "#4526 a cd behind noglob moves the commands after it" "|noglob cd /x ;/x| $G push;" "$(where "noglob cd /x && $G push")"
+check_eq "#4526 a cd behind an assignment and a modifier moves them too, as zsh runs it" "|A=1 noglob cd /x ;/x| $G push;" "$(where "A=1 noglob cd /x && $G push")"
+check_eq "#4526 and does for a caller that has coproc passed over" "|A=1 noglob cd /x ;/x| $G push;" "$(printf '%s' "A=1 noglob cd /x && $G push" | python3 -B "$SW" --coproc=past commands | tr '\037\036' '|;')"
+check_eq "#4526 control: a cd behind command moves none, as before" "|command cd /x ;| $G push;" "$(where "command cd /x && $G push")"
+check_eq "#4526 control: a modifier in front of another program moves none" "|noglob ls /x ;| $G push;" "$(where "noglob ls /x && $G push")"
+# A caller that judges these words itself asks for them as the command's name, in its own call.
+named(){ printf '%s' "$1" | python3 -B "$SW" --modifiers=name tool | tr '\035\037' '|,'; }
+check_eq "#4526 asked for as names, noglob is the command's name" "" "$(named "noglob $G push --force")"
+check_eq "#4526 asked for as names, builtin is the command's name" "" "$(named 'builtin gh pr merge 7')"
+check_eq "#4526 asked for as names, command is still passed over, as it always was" "$G|push||" "$(named "command $G push")"
+check_eq "#4526 asked for as names, a cd behind builtin moves none" "|builtin cd /x ;| $G push;" "$(printf '%s' "builtin cd /x && $G push" | python3 -B "$SW" --modifiers=name commands | tr '\037\036' '|;')"
+printf 'ls' | python3 -B "$SW" --modifiers=name tool >/dev/null; check_eq "#4526 the asking is taken off the arguments, so the mode still answers with exit 0" "0" "$?"
+# A caller that has coproc passed over has the modifiers passed over whatever else it asks.
+check_eq "#4526 the merge gates' asking still passes a modifier over" "gh|pr|merge|7" "$(printf 'coproc noglob gh pr merge 7' | python3 -B "$SW" --coproc=past tool | tr '\035\037' '|,')"
+check_eq "#4526 and does with both askings given" "gh|pr|merge|7" "$(printf 'coproc noglob gh pr merge 7' | python3 -B "$SW" --coproc=past --modifiers=name tool | tr '\035\037' '|,')"
 # --- rtk's own subcommand, where rtk runs no other program (claude-config#1468) -------------------
 # rtk is read as a runner in front of gh and git (`rtk git push` is git push), so a command whose
 # rtk runs a subcommand of its own, `rtk init`, used to read as a command named init. The reading
