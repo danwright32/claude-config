@@ -188,13 +188,17 @@ want_finding(){  # $1 = fixture, $2 = words its finding must carry
   esac
 }
 want_clean(){  # $1 = fixture
-  if printf '%s\n' "$out" | grep -q -F "FINDING $1:"; then
-    bad "the scan must pass $1; it said: $(printf '%s\n' "$out" | grep -F "FINDING $1:" | tr '\n' ' ')"
-  elif printf '%s\n' "$out" | grep -q -x -F "SCANNED $1"; then ok
-  else bad "the scan must have judged $1, and did not list it as scanned"; fi
+  case $'\n'"$out"$'\n' in
+    *"FINDING $1:"*) bad "the scan must pass $1; it said: $(printf '%s\n' "$out" | grep -F "FINDING $1:" | tr '\n' ' ')" ;;
+    *$'\n'"SCANNED $1"$'\n'*) ok ;;
+    *) bad "the scan must have judged $1, and did not list it as scanned" ;;
+  esac
 }
 want_unjudged(){  # $1 = fixture
-  if printf '%s\n' "$out" | grep -q -F "$1"; then bad "the scan must leave $1 alone; it said: $(printf '%s\n' "$out" | grep -F "$1" | tr '\n' ' ')"; else ok; fi
+  case "$out" in
+    *"$1"*) bad "the scan must leave $1 alone; it said: $(printf '%s\n' "$out" | grep -F "$1" | tr '\n' ' ')" ;;
+    *) ok ;;
+  esac
 }
 want_finding bad-marker.sh "tests a file by a path relative to the working folder"
 want_finding bad-pathspec.sh "hands git a pathspec"
@@ -223,8 +227,10 @@ findings="$(printf '%s\n' "$real" | grep '^FINDING ' || true)"
 # A scan that judged nothing reads the same as one that judged everything clean (L98), so the hooks
 # this was written for must be among the ones it judged.
 for must in check-duplication.sh check-style-guide.sh check-deferrals.sh scanners-before-push.sh linux-sections-before-push.sh; do
-  if printf '%s\n' "$real" | grep -q -x -F "SCANNED $must"; then ok
-  else bad "the scan did not judge $must, a push hook that takes ps_repo_dir's answer, so its clean result covers less than it reads as covering"; fi
+  case $'\n'"$real"$'\n' in
+    *$'\n'"SCANNED $must"$'\n'*) ok ;;
+    *) bad "the scan did not judge $must, a push hook that takes ps_repo_dir's answer, so its clean result covers less than it reads as covering" ;;
+  esac
 done
 if [ -z "$findings" ]; then
   ok
