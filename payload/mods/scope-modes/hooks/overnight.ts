@@ -2,6 +2,7 @@ import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/ind
 import { DEPLOYERS, EDITORS, databaseRefusal, dbToolRefusal, flagOf, hasFlag, inScratch, operations, type Cmd } from './nobuild.ts'
 import { browserRefusal, type Browser } from './browser.ts'
 import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from './gitplace.ts'
+import { awakeDirOf, sleepDir } from './sleep.ts'
 
 // Sleep mode phase 3 (#834): what is refused while the Mac sleeps, judged by what a call DOES and
 // by the repository it reaches, never by a phrase anywhere in it (L673). Dan's decision, 2026-10-06
@@ -25,6 +26,8 @@ import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from '
 //   files only into the session notes folder or the scratchpad (#2937, recorded on its PR);
 // - LESSONS.md written by any route in command position, a script file handed it as its argument
 //   included (#1592);
+// - a session's awake mark changed by any route, which only /wake-here's own hook writes (#4498,
+//   awakeMarkRefusal below);
 // - every write tool under mcp__claude_ai_* and mcp__posthog__*, and Supabase and psql writes;
 // - on every other MCP server too, any tool whose own name says it deletes, removes or pauses
 //   (#3740); every other tool on a server those two families do not hold is on no list;
@@ -1093,7 +1096,83 @@ const unreadCode = (c: Cmd): string | undefined => {
 export const readableWay = (what: string): string | undefined =>
   what.startsWith(UNREAD_CODE)
     ? 'It was refused because it could not be read, not for what it does. Written so that it can be read, you may send it again, and it is then judged by what it does: put the code in the command itself, with nothing built or loaded as it runs (no exec, eval or compile, no module loaded by a name worked out as it runs). Do it no other way.'
-    : undefined
+    : what === MARK_UNNAMED
+      ? 'It was refused because the files it changes could not be named, not for what it does. You may send it again written so that every file it changes is a plain path in the command itself (in code, written out where the file is opened; in the shell, no variable the command does not set, no output of another command, no pattern and no whole folder), or make the change with the Edit or Write tool; either is then judged by the file it changes. Do it no other way.'
+      : undefined
+
+// ---- the awake marks (#4498) ----
+
+// /wake-here takes one session out of the night by a mark its own hook writes (wakehere.ts), and a
+// session that wrote its own would leave the night with nobody asking. So no tool call may change
+// a mark, in a sleeping session or in one that left the night, judged by where the call's changes
+// land as mod-kit's write reader finds them, never by one spelling of the write. Only the marks are
+// held: every other file of the sleep state folder is written by sleep mode's own scripts, which a
+// call runs and does not spell. What a script file writes is read by nobody before it runs, so a
+// mark one puts there is found afterwards, by the session it marks (wakehere.ts, unexplainedMark).
+
+export const MARK_REFUSAL = "change a session's awake mark in the sleep state folder, which only /wake-here typed by Dan writes"
+/** In words of its own: the call may land on a mark, and no reader can say. */
+export const MARK_UNNAMED = 'run a command that names the sleep state folder and changes files this reader cannot name'
+
+// The folder of the marks, spelled in a word no path could be worked out for.
+const AWAKE_WORD = /\.claude\/state\/sleep\/awake(?![\w.-])/i
+// The sleep state folder named anywhere in a command: as a path, or as the parts code joins into one.
+const SLEEP_NAMED = /(?<![\w-])state\/sleep(?![\w-]|\.\w)|['"]state['"]\s*[,/+]\s*['"]sleep['"]/i
+/** Whether a call's text names the sleep state folder, for the caller whose own check of the call failed. */
+export const namesSleepState = (text: string): boolean => SLEEP_NAMED.test(text)
+
+type Landing = { word: string; path?: string; folder?: string; tree?: true; mayBeFolder?: true; sources?: string[] }
+
+/**
+ * Why a call may not run because of the marks, or undefined: MARK_REFUSAL where a change lands on
+ * one, MARK_UNNAMED where the call changes the whole sleep state folder at once, or names that
+ * folder and holds a change no path can be given for.
+ */
+export const awakeMarkRefusal = (call: Pick<OvernightCall, 'tool' | 'input' | 'raw' | 'commands' | 'writes' | 'cwd' | 'home'>): string | undefined => {
+  // The disk ignores letter case, so another case of the folder is the same folder.
+  const flat = (p: string) => p.replace(/\/+$/, '').toLowerCase()
+  const sleep = flat(sleepDir(call.home))
+  const awake = flat(awakeDirOf(call.home))
+  const marked = (p: string) => flat(p) === awake || flat(p).startsWith(`${awake}/`)
+  if (EDITORS.has(call.tool)) {
+    const file = String(call.input.file_path ?? call.input.notebook_path ?? '')
+    return file && marked(resolveDir(file, call.cwd || null, call.home) ?? file) ? MARK_REFUSAL : undefined
+  }
+  if (call.tool !== 'Bash') return undefined
+  const w = call.writes
+  // A change no path can be given for, and one that reaches everything under the sleep state folder.
+  let unnamed = false
+  let whole = false
+  const onMark = (e: Landing): boolean => {
+    const p = e.path ?? e.folder
+    if (p === undefined) {
+      if (AWAKE_WORD.test(e.word)) return true
+      unnamed = true
+      return false
+    }
+    if (marked(p)) return true
+    if (flat(p) !== sleep) return false
+    // A source put into the sleep state folder keeps its own name, so one named as the marks' folder becomes it.
+    if (e.mayBeFolder && (e.sources ?? []).some(s => marked(`${p}/${base(s)}`))) return true
+    if (e.tree) whole = true
+    return false
+  }
+  if ([...w.files, ...w.changes].some(onMark)) return MARK_REFUSAL
+  // A script file handed a mark is held as a write of it, as one handed LESSONS.md is. A word of
+  // prose that mentions the folder (a note's text, a release's reason) is no file.
+  const handed = (a: { word: string; path?: string; folder?: string }) => {
+    const p = a.path ?? a.folder
+    return p !== undefined ? marked(p) : !/\s/.test(a.word) && AWAKE_WORD.test(a.word)
+  }
+  if ((w.runs ?? []).some(r => r.args.some(handed))) return MARK_REFUSAL
+  for (const u of w.unnamed) {
+    if ((u.targets ?? []).some(marked) || (u.into !== undefined && marked(u.into))) return MARK_REFUSAL
+    if (u.into !== undefined) whole ||= flat(u.into) === sleep
+    else if (!u.targets) unnamed = true
+  }
+  if (w.unread?.length || call.commands.some(c => c.unread || c.verdict?.does === 'unreadable' || (c.program && 'unreadable' in c.program))) unnamed = true
+  return whole || (unnamed && SLEEP_NAMED.test(call.raw)) ? MARK_UNNAMED : undefined
+}
 
 /**
  * What the call would have done, when it is on the overnight list ("run gh issue create", "force
@@ -1102,7 +1181,7 @@ export const readableWay = (what: string): string | undefined =>
  */
 export const overnightRefusal = async (call: OvernightCall, look: Look): Promise<string | undefined> => {
   const { tool, input } = call
-  if (EDITORS.has(tool)) return isLessons(String(input.file_path ?? input.notebook_path ?? '')) ? 'write to LESSONS.md' : undefined
+  if (EDITORS.has(tool)) return isLessons(String(input.file_path ?? input.notebook_path ?? '')) ? 'write to LESSONS.md' : awakeMarkRefusal(call)
   const db = dbToolRefusal(tool, input)
   if (db && db !== 'reads') return db.what
   if (db === 'reads') return undefined
@@ -1120,6 +1199,8 @@ export const overnightRefusal = async (call: OvernightCall, look: Look): Promise
   // A script file the command runs, handed LESSONS.md as its argument (mod-kit's `runs`, #1586): what
   // it does with the file cannot be read before it runs, so it is held as an Edit of it is (#1592).
   if ((w.runs ?? []).some(r => r.args.some(a => isLessons(a.path ?? a.word)))) return 'write to LESSONS.md'
+  const mark = awakeMarkRefusal(call)
+  if (mark) return mark
 
   // Each command in order, in the folder it runs in: a cd moves it, a subshell keeps its own.
   // gh run where this reader reads no gh command at all (eval, a string it cannot open): neither
