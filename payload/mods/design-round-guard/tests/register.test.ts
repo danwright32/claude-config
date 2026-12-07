@@ -3896,6 +3896,16 @@ test('#4512: a skip question whose sentence sets facts in columns is asked as la
   expect(refusalOf(await call($, PAGE))).toBe('')
 })
 
+test('#4512: a skip question about a file whose name holds a run of spaces names that file exactly, never closed up', withKit, async ($, on) => {
+  const w = world($, on)
+  const spaced = { ...PAGE, file_path: '/w/slate/app/my  page.tsx' }
+  const why = refusalOf(await call($, spaced))
+  await askSkip($, w, why, SKIP_YES, {}, { onScreen: 'The Save button on the invoice screen turns blue.' })
+  expect(w.asked.length).toBe(1)
+  expect(questionOf(w)).toContain('app/my  page.tsx')
+  expect(w.store['record:/w/slate|issue:978']).toMatchObject({ kind: 'skipped' })
+})
+
 test('#1138: a no visible change edit: the question leads with that, and Not a look change keeps the sentence with his word', withKit, async ($, on) => {
   const w = world($, on, { files: { [RESULT]: RESULT_TEXT } })
   const edit = { tool: 'Edit', file_path: RESULT, old_string: 'variant={plain}', new_string: 'variant={lead.variant}' }

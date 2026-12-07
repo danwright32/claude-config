@@ -1441,10 +1441,12 @@ export const register: Register = on => {
     // so what a session can change is a field it sent; a name the question shows that is itself
     // at fault cannot be asked about, which is said and never hidden (L111).
     // Asked as labeled lines where a name the question shows set it in columns (#4512), which is
-    // the text the check below judges and the one his answer comes back under.
-    const asked = drawnQuestion(q.question)
+    // the text the check below judges and the one his answer comes back under. The held files'
+    // names are kept exactly as they are, so a name holding a run of spaces is never closed up.
+    const names = heldFiles(h).map(f => f.rel)
+    const asked = drawnQuestion(q.question, names)
     const sent = { ...e, questions: [{ question: asked, header: HEADER, options: q.options, multiSelect: false }] } as typeof e
-    const unread = askFault(sent as unknown as Record<string, unknown>)
+    const unread = askFault(sent as unknown as Record<string, unknown>, names)
     if (unread !== undefined)
       return {
         deny: `${unread.what} would not reach Dan as written: ${unread.fault}. He decides on the words he can read whole, so nothing was asked, nothing is recorded and ${heldNames(h)} ${h.more?.length ? 'stay' : 'stays'} held. The area check words this question and its answers, so send it with no field beside the questions that holds what is at fault. Where what is at fault is a name the question shows (a file's or an issue's), it cannot be asked as it stands: tell Dan in one line what is held and why.`,

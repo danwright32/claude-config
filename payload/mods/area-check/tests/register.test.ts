@@ -332,6 +332,22 @@ test('#4512: a restructure question holding text set in columns by runs of space
   expect((await edit($ as never, w, big, {}, 'c2')).result).toBe('done')
 })
 
+test('#4512: a held file whose name holds a run of spaces is asked about by that exact name, never closed up', KIT, async ($, on) => {
+  const w = world($, on)
+  const rel = 'src/my  big.ts'
+  w.ctl.tracked = `${TRACKED}\n${rel}`
+  w.ctl.numstat = ['\x1efix: stop the crash (#3)', `900\t100\t${rel}`, '\x1eSmall change', '10\t2\tsrc/lib/slack.ts'].join('\n')
+  w.ctl.lines = `origin/main:${rel}:2400\n`
+  w.files[`${APP}/${rel}`] = 'x'
+  expect(refusal(await edit($ as never, w, `${APP}/${rel}`))).toContain('The area check held this Edit')
+  await decide($ as never, { call: 'c1', decision: 'restructure' })
+  w.ctl.answer = 'Proceed anyway'
+  const q = await askDan($ as never, 'c1')
+  expect(w.asked.length).toBe(1)
+  expect(w.asked[0]?.question.startsWith(`Restructure ${rel} before this work? ${rel} is`)).toBe(true)
+  expect(said(q)).toContain('Dan chose Proceed anyway')
+})
+
 test('a question no edit is held under, or one a subagent tries to ask, is refused', KIT, async ($, on) => {
   const w = world($, on)
   expect(refusal(await askDan($ as never, 'zz'))).toContain('No edit is held under zz')
