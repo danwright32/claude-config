@@ -19,6 +19,11 @@
 # And a hook that takes ps_pending_files, whose paths are written from the top, must find the top
 # somewhere after it asks ps_repo_dir.
 #
+# One reading goes the other way. pc_resolve reads the paths a git add names in the folder the
+# shell stands in, and those are written from the folder the command was typed in. So a hook that
+# has moved to the top goes back to the folder it kept (a cd, on a line of its own, into a variable
+# filled from "$PWD") before it calls pc_resolve, which moves to the top itself.
+#
 # WHAT IS NOT: a hook that takes ps_repo_dirs (each folder is handed on with git -C), a hook that
 # reads the push some other way than ps_repo_dir, a path read inside a library a hook calls, and a
 # path held in a variable. A hook that stands at the top and then reads the folder the command
@@ -61,6 +66,7 @@ LISTS = re.compile(r'(?<![-\w])(ls-files|ls-tree|grep|archive|checkout-index|sta
 PATHSPEC = re.compile(r'\s--\s+\S')
 FILE_TEST = re.compile(r'\[\[?\s+-[fxdersL]\s+"?([^"$/~\s\]][^\s\]"]*)')
 MOVES = re.compile(r'(^|[;&|(\s])pc_resolve\b')
+KEPT = re.compile(r'(\w+)="\$PWD"')
 
 
 def scan(path):
@@ -81,8 +87,10 @@ def scan(path):
         return None
     found = []
     tops = set()
+    kept = set()
     found_top = False
     stands = False
+    moved = False
     takes_pending = None
     for i in range(start + 1, len(lines)):
         line = lines[i]
@@ -94,11 +102,20 @@ def scan(path):
         if m:
             tops.add(m.group(1))
             found_top = True
+        m = KEPT.search(line)
+        if m:
+            kept.add(m.group(1))
+        if kept and re.match(r'\s*cd "\$\{?(%s)\}?"' % "|".join(sorted(kept)), line):
+            stands = False
+            moved = False
         if MOVES.search(line) and "()" not in line:
+            if moved:
+                found.append((i + 1, "calls pc_resolve from the top, where a path a git add names is not the file the command typed", line.strip()))
             found_top = True
             stands = True
         if tops and re.search(r'\bcd "\$\{?(%s)\}?"' % "|".join(sorted(tops)), line):
             stands = True
+            moved = True
         if stands:
             continue
         for g in GIT.finditer(line):
@@ -174,6 +191,12 @@ to_top(){ printf '%s\n' 'top="$(git rev-parse --show-toplevel 2>/dev/null)" || e
 { head_of; printf '%s\n' 'repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0' 'pending_list="$(ps_pending_files "$cmd")"' 'one="$(git -C "$repo_root" diff -- "$f" 2>/dev/null)"' '[ -f "$repo_root/$f" ] || exit 0'; } > "$F/good-dash-c-top.sh"
 # The folder the command runs in, read on purpose under a name of its own, after the top.
 { head_of; printf '%s\n' 'run_dir="$PWD"'; to_top; printf '%s\n' 'out="$(python3 "$SCANNER" --repo "$run_dir" 2>&1)"'; } > "$F/good-named-folder.sh"
+# pc_resolve called once the hook has moved to the top reads a git add's paths there, and called
+# after going back to the folder the hook kept, it reads them where they were typed.
+{ head_of; printf '%s\n' 'run_dir="$PWD"'; to_top; printf '%s\n' '[ -f payload/hooks/run-all-tests.sh ] || exit 0' 'pc_resolve "$cmd"'; } > "$F/bad-pc-resolve-at-top.sh"
+{ head_of; printf '%s\n' 'run_dir="$PWD"'; to_top; printf '%s\n' '[ -f payload/hooks/run-all-tests.sh ] || exit 0' 'cd "$run_dir" 2>/dev/null || exit 0' 'pc_resolve "$cmd"'; } > "$F/good-pc-resolve-back.sh"
+# Back in the folder it kept, the hook no longer stands at the top, so a path read there is refused.
+{ head_of; printf '%s\n' 'run_dir="$PWD"'; to_top; printf '%s\n' 'cd "$run_dir" 2>/dev/null || exit 0' '[ -f payload/hooks/run-all-tests.sh ] || exit 0' 'pc_resolve "$cmd"'; } > "$F/bad-read-after-back.sh"
 # Not a push hook, and a push hook that never asks ps_repo_dir: neither is judged.
 printf '%s\n' '#!/usr/bin/env bash' 'repo_dir="$(ps_repo_dir "$cmd" "$cwd" ps_is_git_add)" || exit 0' '[ -f payload/x ] || exit 0' > "$F/other-action.sh"
 printf '%s\n' '#!/usr/bin/env bash' 'ps_is_git_push "$cmd" || exit 0' '[ -f payload/x ] || exit 0' > "$F/no-folder.sh"
@@ -208,12 +231,15 @@ want_finding bad-handed.sh "hands the folder the push runs in to a program"
 want_finding bad-pending.sh "never finds the top"
 want_finding bad-top-late.sh "hands git a pathspec"
 want_finding bad-dash-c.sh "lists, searches or archives a tree"
+want_finding bad-pc-resolve-at-top.sh "calls pc_resolve from the top"
+want_finding bad-read-after-back.sh "tests a file by a path relative to the working folder"
 want_clean good-top-first.sh
 want_clean good-pc-resolve.sh
 want_clean good-same-name.sh
 want_clean good-no-path.sh
 want_clean good-dash-c-top.sh
 want_clean good-named-folder.sh
+want_clean good-pc-resolve-back.sh
 want_unjudged other-action.sh
 want_unjudged no-folder.sh
 want_unjudged test-a-suite.sh
@@ -235,7 +261,7 @@ done
 if [ -z "$findings" ]; then
   ok
 else
-  bad "a push hook reads a path in the repository before it stands at the top, so a push typed in a subfolder is judged on that folder alone, or not at all. After the hook's cd into the folder ps_repo_dir answered, ask git for the top (git rev-parse --show-toplevel), cd there, and read from there; keep the folder the command runs in under a name of its own for what is written relative to it (the paths a git add names)."
+  bad "a push hook reads a path in the repository before it stands at the top, so a push typed in a subfolder is judged on that folder alone, or not at all. After the hook's cd into the folder ps_repo_dir answered, ask git for the top (git rev-parse --show-toplevel), cd there, and read from there; keep the folder the command runs in under a name of its own for what is written relative to it (the paths a git add names), and cd back into it on a line of its own before a call of pc_resolve, which reads those paths where the shell stands and then moves to the top itself."
   printf '%s\n' "$findings" | sed 's/^FINDING /  /'
 fi
 echo "push hooks judged: $scanned"

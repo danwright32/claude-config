@@ -382,6 +382,16 @@ o2s="$(fire "$R2/payload/hooks" "git push")"; c2s=$?
                  || check "#4050 a failing scanner blocks a push typed from a subfolder" "exit=$c2s out=$o2s"
 grep -q 'gamma' <<< "$o2s" \
   && check "#4050 and names the scanner that failed" ok || check "#4050 and names the scanner that failed" "out=$o2s"
+# A commit and push typed there, adding a suite by a path written from that folder, is refused as it
+# is at the top: the message of a commit the command has not made yet cannot be read. That refusal
+# comes before the gate lists the push's files, so a path a git add names is never resolved by this
+# gate; test-push-hooks-read-from-top.sh holds the gate to the folder it would be resolved in.
+printf '#!/usr/bin/env bash\necho new\n' > "$R2/payload/hooks/test-x.sh"
+o2c="$(fire "$R2/payload/hooks" "git add test-x.sh && git commit -q -m suite && git push")"; c2c=$?
+[ "$c2c" -eq 2 ] && grep -q -F "commits before it pushes" <<< "$o2c" \
+  && check "#4050 a commit and push typed from a subfolder, adding a suite by a path written from it, is refused before the push" ok \
+  || check "#4050 a commit and push typed from a subfolder, adding a suite by a path written from it, is refused before the push" "exit=$c2c out=$o2c"
+rm -f "$R2/payload/hooks/test-x.sh"
 
 # --- a suite that reads only its own fixtures is not a scanner and must not be run, or this gate
 #     becomes the whole suite and costs what the whole suite costs.
