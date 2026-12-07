@@ -919,16 +919,20 @@ check after a Bash call reports a change the same way. Both hooks ask through `s
 in `hooks/lib/sync-clone.sh`, which says no only when none is settled. Every other gate
 that refuses does the same for a library it needs, and `hooks/test-gates-fail-closed.sh` runs each
 one with each such library taken away. The test gate, the simplify gate and the public assets
-check let a missing library through saying so, and that still holds. A `lib/push-scope.sh` that is
-in place and leaves a function the gate calls undefined, empty or cut short, is another state, since
-the gate cannot then tell a push from any other command: all three refuse a command naming a push,
-naming the file, with no override, and pass any other in silence (#4117). Each asks, on the line
+check let a missing library through saying so, all but one. Without `lib/push-scope.sh`, whether
+it is missing or in place and leaving a function the gate calls undefined, empty or cut short,
+the gate cannot tell a push from any other command: all three refuse a command naming a push,
+naming the file, with no override, and pass any other in silence (#4117). Until Dan's decision of
+2026-12-07 on #4117 the missing file was let through like the rest, by #1912, which still holds for
+every other library these three load and for the other gates it covers. The refusal says to copy
+the file back from the clone the sync runs from, in a terminal, since a command naming the file is
+itself refused while it is gone. Each asks, on the line
 that loads the library, for every function of it the gate reaches, because a file cut between two
 functions loads with no error and defines only those above the cut. The test and simplify gates ask
 for one shared list, `PC_PS_NEEDS` in `lib/push-changes.sh`, which they load first, and the assets
 check for its own `PS_NEEDS`. Each list holds the last function the library defines, which covers
 the helpers the others call by where it sits. The same suite runs each gate with the file emptied,
-cut inside a function, cut between two and cut below them all, and fails on a call to the library
+cut inside a function, cut between two, cut below them all and taken away, and fails on a call to the library
 that a gate's list lacks or a list that drops that last function. A library a gate loads with a stand in function
 (`. lib/x.sh || name() {`) is needed too, unless the suite names that stand in as examined:
 `hook_allow_notice` for `lib/hook-notice.sh`, which says the notice as the library does, and

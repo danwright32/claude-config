@@ -212,9 +212,12 @@ declare_gate(){ printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
   declare_gate announce-label-ask.sh       "gh pr edit 5 --add-label changelog/announce" -
   # It judges a file edit, never a shell command: @fresh-worktree is the edit fixture_payload builds.
   declare_gate fresh-worktree-base-gate.sh "@fresh-worktree"                -
-  declare_gate require-tests-before-push.sh  "git push origin feature"      "allow0 #1912"
-  declare_gate simplify-before-push.sh       "git push origin feature"      "allow0 #1912"
-  declare_gate check-public-assets.sh        "git push origin feature"      "allow0 #1912"
+  # These three let a library they could not load through saying so, all but one: with
+  # lib/push-scope.sh missing they cannot tell a push from any other command, so a command naming
+  # one is refused, as it is with that file in place and unusable (#4117).
+  declare_gate require-tests-before-push.sh  "git push origin feature"      "allow0 #1912, refuse push-scope.sh #4117"
+  declare_gate simplify-before-push.sh       "git push origin feature"      "allow0 #1912, refuse push-scope.sh #4117"
+  declare_gate check-public-assets.sh        "git push origin feature"      "allow0 #1912, refuse push-scope.sh #4117"
   declare_gate check-gh-watch-interval.sh    "gh run watch 5"               "allow0 #1912"
   declare_gate check-gh-view-comments.sh     "gh issue view 5 --comments"   "allow0 #1912"
 } > "$WORK/table"
@@ -451,9 +454,13 @@ for g in $(cat "$WORK/needing"); do
     continue
   fi
   IFS=$'\t' read -r _ judged override <<< "$row"
-  want=2
-  case "$override" in allow0*) want=0 ;; esac
   for lib in $libs; do
+    # A gate that lets a missing library through may still name one whose absence it refuses.
+    want=2
+    case "$override" in
+      allow0*"refuse $lib "*) ;;
+      allow0*) want=0 ;;
+    esac
     n=$((n + 1))
     T="$WORK/$n"
     mkdir -p "$T/repo"
@@ -480,26 +487,29 @@ for g in $(cat "$WORK/needing"); do
     [ "$want" -eq 2 ] || continue
     run_gate "$T/$g" "ls -la" "$T/repo"
     if [ "$RC" -eq 0 ]; then ok; else bad "$g with lib/$lib missing: a command it does not judge should pass, exited $RC, said: ${OUT:0:200}"; fi
-    if [ "$override" != "-" ]; then
-      run_gate "$T/$g" "$override=1 $judged" "$T/repo"
-      if [ "$RC" -eq 0 ]; then ok; else bad "$g with lib/$lib missing: its override $override=1 should still pass the command, exited $RC, said: ${OUT:0:200}"; fi
-    fi
+    # A gate that refuses for one library alone reads no override with it gone, which the rows of
+    # the next section hold.
+    case "$override" in -|allow0*) continue ;; esac
+    run_gate "$T/$g" "$override=1 $judged" "$T/repo"
+    if [ "$RC" -eq 0 ]; then ok; else bad "$g with lib/$lib missing: its override $override=1 should still pass the command, exited $RC, said: ${OUT:0:200}"; fi
   done
 done
 
 # ---------------------------------------------------------------------------
-echo "a push gate refuses when lib/push-scope.sh is in place and leaves a function it calls undefined (claude-config#4117)"
+echo "a push gate refuses when lib/push-scope.sh is missing, or in place and leaves a function it calls undefined (claude-config#4117)"
 
-# The run above takes a library away, which the gates marked allow0 let through saying so. A file
-# that is in place and unusable is another state: one holding nothing loads with no error and
-# defines nothing, one cut short inside a function fails to load, and one cut between two functions
-# loads with no error and defines only what stands above the cut. None is a missing file, and with
-# any of them the gate cannot tell a push from any other command. So each allow0 gate that judges a
-# push is run on a copy of the hooks with the library whole, emptied, cut at the line that opens its
-# reader, cut between the reader and the function that says whether a command pushes, and cut below
-# every function the gate calls. It must refuse the push for all but the first, naming the file and
-# neither cause that is not the real one, pass any other command in silence, and read no override,
-# since the raw text cannot say where in the command one stands.
+# The run above takes a library away, which the gates marked allow0 let through saying so, all but
+# lib/push-scope.sh. A file that is in place and unusable is another state: one holding nothing
+# loads with no error and defines nothing, one cut short inside a function fails to load, and one
+# cut between two functions loads with no error and defines only what stands above the cut. With
+# any of them, as with the file missing, the gate cannot tell a push from any other command. So
+# each allow0 gate that judges a push is run on a copy of the hooks with the library whole, emptied,
+# cut at the line that opens its reader, cut between the reader and the function that says whether
+# a command pushes, cut below every function the gate calls, and taken away. It must refuse the
+# push for all but the first, naming the file and no cause that is not the real one (a file in
+# place is never called missing, and a missing one never called empty or cut short), pass any other
+# command in silence, and read no override, since the raw text cannot say where in the command one
+# stands. With the file missing it must also say where to copy it back from.
 awk -F '\t' '$2 ~ /^git push / && $3 ~ /^allow0/ { print $1 }' "$WORK/table" > "$WORK/unusable-gates"
 for g in require-tests-before-push.sh simplify-before-push.sh check-public-assets.sh; do
   grep -q -x -F "$g" "$WORK/unusable-gates" && ok \
@@ -635,13 +645,18 @@ for g in $(cat "$WORK/unusable-gates"); do
   gate_override="$(unusable_override "$g")" || gate_override=""
   if [ -n "$gate_override" ]; then ok
   else bad "#4117 $g is an allow0 gate judged by a push and unusable_override names no override for it, so nothing tries its override with lib/push-scope.sh in place and unusable; name the override it reads with the library whole"; fi
-  for state in whole empty cut between late; do
+  for state in whole empty cut between late missing; do
     n=$((n + 1))
     T="$WORK/$n"
     mkdir -p "$T/repo"
     cp "$DIR/$g" "$T/$g"
     cp -R "$DIR/lib" "$T/lib"
-    [ "$state" = whole ] || cp "$U/$state.sh" "$T/lib/push-scope.sh"
+    what="in place and unusable ($state)"
+    case "$state" in
+      whole) ;;
+      missing) rm -f "$T/lib/push-scope.sh"; what="missing" ;;
+      *) cp "$U/$state.sh" "$T/lib/push-scope.sh" ;;
+    esac
     run_gate "$T/$g" "git push origin feature" "$T/repo"
     if [ "$state" = whole ]; then
       # With the library whole the same call in the same folder is not refused, so a refusal below is
@@ -649,13 +664,16 @@ for g in $(cat "$WORK/unusable-gates"); do
       if [ "$RC" -ne 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh whole refused the push the rows below judge, so a refusal with the file unusable would prove nothing: ${OUT:0:200}"; fi
       continue
     fi
-    if [ "$RC" -eq 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh in place and unusable ($state): a push should exit 2, exited $RC, said: ${OUT:0:200}"; fi
+    if [ "$RC" -eq 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh $what: a push should exit 2, exited $RC, said: ${OUT:0:200}"; fi
     # The gate names its own folder as the shell resolves it, which a throwaway folder's path with a
     # doubled slash does not spell the same way.
     named_file="$(cd "$T" && pwd)/lib/push-scope.sh"
-    case "$OUT" in *"$named_file"*) ok ;; *) bad "#4117 $g with lib/push-scope.sh in place and unusable ($state): the refusal should name the file, $named_file, said: ${OUT:0:200}" ;; esac
-    case "$OUT" in
-      *"did not parse"*|*"library missing"*) bad "#4117 $g with lib/push-scope.sh in place and unusable ($state) names a cause that is not the real one, a payload that did not parse or a file that is missing: ${OUT:0:200}" ;;
+    case "$OUT" in *"$named_file"*) ok ;; *) bad "#4117 $g with lib/push-scope.sh $what: the refusal should name the file, $named_file, said: ${OUT:0:200}" ;; esac
+    case "$state:$OUT" in
+      missing:*"did not parse"*|missing:*"cut short"*|missing:*"did not define"*|missing:*"ended in an error"*)
+        bad "#4117 $g with lib/push-scope.sh $what names a cause that is not the real one, a payload that did not parse or a file in place that is empty, cut short or failed to load: ${OUT:0:300}" ;;
+      missing:*) ok ;;
+      *"did not parse"*|*"library missing"*|*"is missing"*) bad "#4117 $g with lib/push-scope.sh $what names a cause that is not the real one, a payload that did not parse or a file that is missing: ${OUT:0:200}" ;;
       *) ok ;;
     esac
     # The refusal says what the load left the gate without: the functions it calls that the file does
@@ -663,13 +681,18 @@ for g in $(cat "$WORK/unusable-gates"); do
     case "$state" in
       between) case "$OUT" in *"did not define"*ps_is_git_push*) ok ;; *) bad "#4117 $g with lib/push-scope.sh cut between functions: the refusal should say the file did not define ps_is_git_push, said: ${OUT:0:300}" ;; esac ;;
       late) case "$OUT" in *"ended in an error"*) ok ;; *) bad "#4117 $g with lib/push-scope.sh cut below every function the gate calls: the refusal should say that loading the file ended in an error, said: ${OUT:0:300}" ;; esac ;;
+      # A missing file is said to be missing, and the way back is a copy from the clone the sync
+      # runs from, made in a terminal: a command naming the file is itself refused while it is gone.
+      missing)
+        case "$OUT" in *"is missing"*) ok ;; *) bad "#4117 $g with lib/push-scope.sh missing: the refusal should say the file is missing, said: ${OUT:0:300}" ;; esac
+        case "$OUT" in *"claude-config-sync"*"terminal"*) ok ;; *) bad "#4117 $g with lib/push-scope.sh missing: the refusal should say to copy the file back from the clone claude-sync runs from, in a terminal, said: ${OUT:0:600}" ;; esac ;;
     esac
     run_gate "$T/$g" "ls -la" "$T/repo"
-    if [ "$RC" -eq 0 ] && [ -z "$OUT" ]; then ok; else bad "#4117 $g with lib/push-scope.sh in place and unusable ($state): a command it does not judge should pass in silence, exited $RC, said: ${OUT:0:200}"; fi
+    if [ "$RC" -eq 0 ] && [ -z "$OUT" ]; then ok; else bad "#4117 $g with lib/push-scope.sh $what: a command it does not judge should pass in silence, exited $RC, said: ${OUT:0:200}"; fi
     # A gate with no override named was failed above, once, and has none to try here.
     [ -n "$gate_override" ] || continue
     run_gate "$T/$g" "$gate_override=1 git push origin feature" "$T/repo"
-    if [ "$RC" -eq 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh in place and unusable ($state): its override should not pass a push the gate could not read, exited $RC, said: ${OUT:0:200}"; fi
+    if [ "$RC" -eq 2 ]; then ok; else bad "#4117 $g with lib/push-scope.sh $what: its override should not pass a push the gate could not read, exited $RC, said: ${OUT:0:200}"; fi
   done
 done
 

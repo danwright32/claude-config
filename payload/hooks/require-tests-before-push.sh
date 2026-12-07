@@ -39,11 +39,10 @@
 # before #1998 that alone refused the push, so failing open there would loosen the gate. And the
 # first call refuses when too little time is left to start it, or when it runs to a timeout the
 # deadline shortened (#2249): the hook used to be killed there, which refused with no reason.
-# One more refuses before anything is read: a lib/push-scope.sh that is in place and leaves a
-# function this gate calls undefined, empty or cut short, where the gate cannot tell a push from
-# any other command. A command naming
-# a push is refused then, naming the file, with no override (#4117). The file missing is still let
-# through saying so.
+# One more refuses before anything is read: a lib/push-scope.sh that is missing, or in place and
+# leaving a function this gate calls undefined, empty or cut short, where the gate cannot tell a
+# push from any other command. A command naming a push is refused then, naming the file, with no
+# override (#4117). Any other library missing is still let through saying so.
 #
 # Every push it reaches is recorded, override included, in the ledger the simplify gate writes too
 # (claude-config#1075, #1077): lib/push-gate-report.py reads it.
@@ -158,15 +157,18 @@ PC_GATE=tests
 [ -n "${PC_PS_NEEDS+set}" ] || fail_open "shared push-changes library is older than this gate, or cut short, and holds no list of the push-scope functions to ask for"
 # shellcheck source=lib/push-scope.sh
 { . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F "${PC_PS_NEEDS[@]}" >/dev/null; } || {
-  # A file that is not there is let through saying so, as with every library this gate loads. One
-  # that is in place and leaves a function this gate calls undefined is not a push with nothing to
-  # check (claude-config#4117): the gate can then not tell a push from any other command, so a
-  # command naming one is refused, naming the file, and any other passes. No override is read: the
-  # raw text cannot say where in the command one stands, and an override is recorded, which takes
-  # this library.
-  [ -e "$HOOK_DIR/lib/push-scope.sh" ] || fail_open "shared push-scope library missing"
+  # Unlike the other libraries this gate loads, this one is not let through when it is gone.
+  # Missing, or in place and leaving a function this gate calls undefined, it is not a push with
+  # nothing to check (claude-config#4117): the gate can then not tell a push from any other
+  # command, so a command naming one is refused, naming the file, and any other passes. No override
+  # is read: the raw text cannot say where in the command one stands, and an override is recorded,
+  # which takes this library.
   payload="$(cat)"
   case "$payload" in *push*) ;; *) exit 0 ;; esac
+  if [ ! -e "$HOOK_DIR/lib/push-scope.sh" ]; then
+    echo "BLOCKED: require-tests-before-push.sh has no $HOOK_DIR/lib/push-scope.sh beside it. The file is missing, and this gate reads whether a command pushes and what the push carries with it, so this command could not be checked for tests. A library that is not there is not a push with nothing to check. Put the file back by copying payload/hooks/lib/push-scope.sh to that path from the clone claude-sync runs from (~/claude-config-sync), in a terminal of your own: from Claude, a command naming this file is refused as this one was." >&2
+    exit 2
+  fi
   lacks=""
   for needed in "${PC_PS_NEEDS[@]}"; do declare -F "$needed" >/dev/null || lacks="$lacks $needed"; done
   # With every name defined the load itself ended in an error, which a cut below them all does.
