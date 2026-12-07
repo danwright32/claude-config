@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { heldSettled, githubSettles, type MorningIo } from '../hooks/morningwire.ts'
 
-const ROOT = '/Users/dan/Apps/config'
+const ROOT = '/w/apps/config'
 const TREE = `${ROOT}/.claude/worktrees/fix-4605`
 const GREEN = JSON.stringify({ state: 'OPEN', statusCheckRollup: [{ conclusion: 'SUCCESS' }, { conclusion: 'SKIPPED' }] })
 const UNCERTAIN = 'run a gh command whose flags cannot be read'
@@ -108,7 +108,7 @@ test('a number is read in the repository its command names, and a command whose 
   // A repository the reader could not read, a call it could not read, a line that changes folder first, and a call naming no one number.
   expect(await settledBy({ cmds: [gh('pr', 'merge', { positionals: ['44'], named: null })], states: here }, 'merge a PR')).toBeNull()
   expect(await settledBy({ cmds: [helper({ positionals: ['44'], unreadable: true })], states: here }, 'merge a PR')).toBeNull()
-  expect(await settledBy({ cmds: [words('cd', '/Users/dan/Apps/other'), gh('pr', 'merge', { positionals: ['44'] })], states: here }, 'merge a PR')).toBeNull()
+  expect(await settledBy({ cmds: [words('cd', '/w/apps/other'), gh('pr', 'merge', { positionals: ['44'] })], states: here }, 'merge a PR')).toBeNull()
   expect(await settledBy({ cmds: [gh('pr', 'merge', { positionals: [] })], states: here }, 'merge a PR')).toBeNull()
   expect(await settledBy({ cmds: [gh('pr', 'merge', { positionals: ['44', '45'] })], states: { ...here, 'o/r#45': 'closed' } }, 'merge a PR')).toBeNull()
   // One command that can be read beside one that cannot is still not settled.
