@@ -1,0 +1,264 @@
+// The morning picker's wiring (claude-config#4561): the tool that builds the one call, the checks
+// that settle a row before it is asked, the record of what Dan ticked, and the count of pickers a
+// morning asked. What it needs of the mod around it (the sleep folder, a whole file write, gh, the
+// record of an answered question) is handed in already bound to the session, so it can be read
+// without the rest of the mod. The words Dan reads and what his answers tick are morningbatch.ts's.
+import type { EngineInterface } from 'claude-code'
+import { sameCall } from './mod-kit/morningpicker.ts'
+import { askFault } from './mod-kit/shown.ts'
+import { MORNING_TOOL, besideOf, morningCall, pageOf, pastedTicks, readBackCall, rowsOf, tickedIn, type KeptMorning, type Offered } from './morningbatch.ts'
+import type { HeldDelivery } from './nightheld.ts'
+import type { ItemState, Named } from './settled.ts'
+import { lookKinds, sameRows, type NightQuestion } from './wake.ts'
+
+/** Rows of the night's report that say GitHub could not be read overnight: settled once it answers. */
+export const GITHUB_UNREAD_ROW = /GitHub was not checked at all|could not be read from GitHub for /
+
+/** What the wiring needs of the mod around it, each already bound to the session. */
+export type MorningIo = {
+  /** The sleep folder under the home folder. */
+  sleepDir: () => Promise<string>
+  /** Writes a file whole, or says why it could not. */
+  writeWhole: (path: string, text: string) => Promise<string | null>
+  /** gh under any account that answers. */
+  gh: (args: string[]) => Promise<{ stdout: string } | { failures: unknown[] }>
+  /** What GitHub says of one issue or pull request. */
+  itemState: (item: Named) => Promise<ItemState>
+  /** The session's checkout and its repository as owner/name, each null where it could not be told. */
+  repo: () => Promise<{ root: string | null; slug: string | null }>
+  /** Records Dan's answer to question `n` of this morning, and says what came of it. */
+  questionAnswered: (dir: string, n: string, answer: string) => Promise<string[]>
+}
+
+const morningPickerRef = { plugin: 'scope-modes', key: 'morningPicker' } as const
+
+// The rows this session's morning offered that need Dan: the morning picker tool holds a call to them, so none is left out.
+let morningRows: Offered | undefined
+export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }) => {
+  const required = new Map<string, readonly string[] | undefined>()
+  o.questions.forEach((q, k) => required.set(`3.${k + 1}`, q.options ?? []))
+  for (let k = 1; k <= o.merges; k++) required.set(`4.${k}`, undefined)
+  lookKinds(o.look).forEach((_, k) => required.set(`7.${k + 1}`, undefined))
+  sameRows(o.parked).forEach((_, k) => required.set(`8.${k + 1}`, undefined))
+  for (let k = 1; k <= o.banned; k++) required.set(`9.${k}`, undefined)
+  morningRows = { required, optional: new Set() }
+}
+
+// A held or refused call whose label says the reader could not tell what it does: the only kind a green pull request settles.
+const UNCERTAIN_CALL = /could not be read|cannot be read|cannot follow|could not judge|could not be told/
+const HELD_FOLDER = /(?:scratchpad|worktrees)\/(?:[a-z]+-)*(\d{2,6})(?=[-/\s"'`]|$)/g
+const HELD_NAMED = /(?:\b(?:pr|issue)\s+(?:merge|view|close|ready|checks)\s+#?|merge-when-ready\.sh\s+|#)(\d{1,6})\b/gi
+const HELD_WORKTREE = /(\/[^\s"'`;|&]+\/\.claude\/worktrees\/[A-Za-z0-9._-]+)/g
+// Where a call's own text places it: the folders it changes to and the repositories it names.
+const CALL_FOLDER = /(?:\bcd\s+|\s-C\s+|--git-dir[=\s]+|--work-tree[=\s]+|\bGIT_DIR=|\bGIT_WORK_TREE=)["']?([^\s"';|&]+)/g
+const CALL_REPO = /(?:--repo[=\s]+|\s-R\s+|\brepos\/|github\.com[/:])["']?([\w.-]+\/[\w.-]+?)(?:\.git)?(?=[\s"'/]|$)/g
+const CALL_MERGES = /merge/i
+
+/**
+ * Whether a call's own text keeps it in the session's repository: every repository it names is that
+ * one, and every folder it changes to lies in that checkout or a worktree of it. A number read from
+ * a call placed anywhere else is another repository's number, so nothing is settled from it.
+ */
+const inOwnRepo = (call: string, root: string | null, slug: string): boolean => {
+  if ([...call.matchAll(CALL_REPO)].some(m => (m[1] as string).toLowerCase() !== slug.toLowerCase())) return false
+  const main = root === null ? null : root.replace(/\/\.claude\/worktrees\/[^/]+\/?$/, '')
+  return [...call.matchAll(CALL_FOLDER)].every(m => {
+    const dir = m[1] as string
+    if (/^[~$]|\.\.|[$`]/.test(dir)) return false
+    if (!dir.startsWith('/')) return true
+    return main !== null && (dir === main || dir.startsWith(`${main}/`))
+  })
+}
+
+const prOpenAndGreen = async (io: MorningIo, repo: string, n: number): Promise<boolean> => {
+  const r = await io.gh(['pr', 'view', String(n), '--repo', repo, '--json', 'state,statusCheckRollup'])
+  if (!('stdout' in r)) return false
+  try {
+    const j = JSON.parse(r.stdout) as { state?: unknown; statusCheckRollup?: { conclusion?: unknown; state?: unknown }[] }
+    const checks = Array.isArray(j.statusCheckRollup) ? j.statusCheckRollup : []
+    return j.state === 'OPEN' && checks.length > 0 && checks.every(c => ['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(String(c.conclusion ?? c.state ?? '')))
+  } catch {
+    return false
+  }
+}
+
+// Whether a held or refused call is still needed (#4561), or the fact that settles it: the worktree
+// it ran in is gone, everything it names on GitHub is closed or merged, or, for a call the reader
+// could not tell the effect of and whose words name no merge, the pull request it names is open with
+// every check green (a merge still waits on Dan however green its pull request is). A check
+// that cannot be made settles nothing, so the row is asked.
+export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDelivery): Promise<string | null> {
+  const text = `${h.label} ${h.call}`
+  for (const dir of new Set([...text.matchAll(HELD_WORKTREE)].map(m => m[1] as string))) {
+    try {
+      if (!(await $.fs.exists(dir))) return `the worktree it ran in, ${dir.split('/').pop()}, is gone`
+    } catch {
+      // Not known, so not settled by this.
+    }
+  }
+  const numbers = [...new Set([...text.matchAll(HELD_FOLDER), ...text.matchAll(HELD_NAMED)].map(m => Number(m[1])))].filter(n => n > 0)
+  if (!numbers.length) return null
+  const { root, slug: repo } = await io.repo().catch(() => ({ root: null, slug: null }))
+  if (!repo || !inOwnRepo(h.call, root, repo)) return null
+  const said: string[] = []
+  for (const n of numbers) {
+    const state = await io.itemState({ repo, number: n }).catch((): ItemState => ({ state: 'unchecked', why: 'not read' }))
+    if (state.state === 'closed') said.push(`#${n} is closed or merged`)
+    else if (state.state === 'open' && UNCERTAIN_CALL.test(h.label) && !CALL_MERGES.test(text) && (await prOpenAndGreen(io, repo, n))) said.push(`pull request #${n} is open with every check green`)
+    else return null
+  }
+  return said.join(', and ')
+}
+
+export const githubAnswers = async (io: MorningIo): Promise<boolean> => {
+  try {
+    return 'stdout' in (await io.gh(['api', 'user', '--jq', '.login']))
+  } catch {
+    return false
+  }
+}
+
+export const MORNING_PICKER_SCHEMA = {
+  type: 'object',
+  properties: {
+    rows: {
+      type: 'array',
+      description: 'Every numbered row of the morning that needs Dan and is not asked alone.',
+      items: {
+        type: 'object',
+        properties: {
+          n: { type: 'string', description: 'Its number in the morning block: 3.1, 4.2, 7.1, 8.1, 9.1 and on.' },
+          kind: { type: 'string', enum: ['merge', 'do', 'look'], description: 'merge: a pull request to merge. do: a held or refused action to run now. look: a row of the night\'s report.' },
+          says: { type: 'string', description: 'What it is, and what a tick does, in one plain line Dan can read cold: no code, no command text.' },
+          recommend: { type: 'boolean', description: 'True where you recommend ticking it.' },
+          pr: { type: 'number', description: 'A merge: the pull request number.' },
+          control: { type: 'string', description: 'A merge: the control it changes, in a few words ("what the Slack drafts gate decides").' },
+          workCount: { type: 'boolean', description: 'A merge: whether it also needs the work MacBook count.' },
+          yes: { type: 'string', description: 'A 3.n row: the noted choice a tick records, word for word.' },
+          no: { type: 'string', description: 'A 3.n row: the noted choice no tick records, word for word.' },
+        },
+        required: ['n', 'kind', 'says', 'recommend'],
+      },
+    },
+    alone: { type: 'array', items: { type: 'string' }, description: 'The 3.n questions noted with more or fewer than two choices, which you ask in their own pickers after this one.' },
+    beside: { type: 'object', description: 'What the bigger is better guard\'s batch tool answered as "beside", unchanged.' },
+    pasted: { type: 'string', description: 'Only after Dan ticked the page: the line he pasted, as he pasted it. The tool reads it back to him, and only his choice there records anything.' },
+  },
+} as const
+export const MORNING_PICKER_DESCRIPTION =
+  'Build this morning\'s one picker after a night of sleep mode: every row that needs Dan in ONE AskUserQuestion call of up to four questions, rows of a kind as tick boxes, with the rest on a page he ticks. It answers with the exact input to ask him with. After he ticks the page and pastes his selection, call it again with "pasted" for the read back. Only his choice in a dialog acts on a row.'
+
+const HANDED_INPUT = 'exactly this input:'
+const morningPagePath = (dir: string, id: string) => `${dir}/morning/${id}.html`
+
+// The morning picker tool: builds the one call from the rows the session names, or the read back of
+// the page from the line Dan pasted, keeps it in this mod's own state, and hands back the input.
+export async function morningPickerTool($: EngineInterface, io: MorningIo, input: Record<string, unknown>, callId: unknown): Promise<{ deny: string } | { result: string }> {
+  if (input.agentId !== undefined) return { deny: 'Only the main session asks Dan the morning picker. Hand what you have back to it in your report.' }
+  const id = typeof callId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(callId) ? callId : `m${(await $.clock.now()).toString(36)}`
+  const beside = input.beside === undefined ? undefined : besideOf(input.beside)
+  if (input.beside !== undefined && beside === undefined) return { deny: 'The morning picker was not built: "beside" is not a question a guard handed over. Pass what the guard\'s tool answered as "beside", unchanged, or leave it out.' }
+  const dir = await io.sleepDir()
+  const handed = (kept: KeptMorning) => `Ask Dan now with AskUserQuestion and ${HANDED_INPUT} ${JSON.stringify({ questions: kept.questions, metadata: kept.metadata })}`
+  const unread = (kept: KeptMorning) => askFault({ questions: kept.questions, metadata: kept.metadata })
+  if (input.pasted !== undefined) {
+    const ticks = typeof input.pasted === 'string' ? pastedTicks(input.pasted) : undefined
+    const pageId = morningPageId
+    if (!morningPage || pageId === undefined) return { deny: 'There is no morning page to read back: no row of this morning was put on one.' }
+    if (ticks === undefined || ticks.id !== pageId) return { deny: `That is not the line this morning's page copies. Ask Dan to press Copy selection on the page and paste what it copies; it begins "Morning ticks ${pageId}:".` }
+    const stray = ticks.rows.find(n => !morningPage?.page.includes(n))
+    if (stray !== undefined) return { deny: `The pasted line names ${stray}, which is no row on this morning's page.` }
+    const other = morningPage.besideRows ?? []
+    if (ticks.other.some(k => !other.some(r => r.key === k))) return { deny: 'The pasted line names a row of another guard that is not on this morning\'s page.' }
+    if (ticks.other.length && beside === undefined)
+      return { deny: `The page also holds the bigger is better guard's rows, which only that guard reads back: call mcp__bigger-is-better__batch again with "ticked": ${JSON.stringify(ticks.other)} beside the same "bigger" and "why", then call this tool again with the same "pasted" and what it answers as "beside".` }
+    const kept = readBackCall(id, morningPage, ticks.rows, beside)
+    const fault = unread(kept)
+    if (fault !== undefined) return { deny: `${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked.` }
+    await $.state.set(morningPickerRef, kept as never)
+    return { result: `The read back of the page is built. ${handed(kept)}` }
+  }
+  if (morningRows === undefined) return { deny: 'There is no morning to ask about in this session: sleep mode handed it no rows.' }
+  const read = rowsOf(input, morningRows)
+  if ('problem' in read) return { deny: read.problem }
+  const kept = morningCall(id, read.rows, beside)
+  if (kept === undefined) return { deny: 'The morning picker was not built: there is no row to ask and no question beside it.' }
+  const fault = unread(kept)
+  if (fault !== undefined) return { deny: `${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked. Say each row in fewer, plainer words.` }
+  let page = ''
+  morningPage = undefined
+  morningPageId = undefined
+  if (kept.page.length || kept.besideRows?.length) {
+    const path = morningPagePath(dir, id)
+    const failed = await io.writeWhole(path, pageOf(kept))
+    if (failed) return { deny: `The morning picker was not built: the page for the rows past it could not be written (${failed}). Send the call again, and if it fails again tell Dan.` }
+    morningPage = kept
+    morningPageId = id
+    page = ` ${kept.page.length ? `${kept.page.length} ${kept.page.length === 1 ? 'row does' : 'rows do'} not fit in the picker (${kept.page.join(', ')}) and ${kept.page.length === 1 ? 'is' : 'are'} on a page` : 'The other guard\'s rows are on a page, for where he chooses them himself'}: ${path}. Open it for him with: open -a "Google Chrome" "${path}". He ticks there, presses Copy selection and pastes the line to you; then call this tool again with "pasted". Nothing on the page is done until he confirms the read back.`
+  }
+  await $.state.set(morningPickerRef, kept as never)
+  const alone = read.alone.length ? ` After it, ask ${read.alone.join(', ')} each in its own picker, as the morning says.` : ''
+  return { result: `This morning's one picker is built, ${kept.questions.length} ${kept.questions.length === 1 ? 'question' : 'questions'}. ${handed(kept)}\nSend exactly that.${page}${alone}` }
+}
+// The picker whose rows are on the page, kept until its read back: the page's rows are read from it.
+let morningPage: KeptMorning | undefined
+let morningPageId: string | undefined
+
+// What Dan gave the morning picker (#4561): each row ticked or left is said to the session, and a
+// row that is a question noted overnight has its choice recorded and posted as a single answer is.
+export async function morningRecorded($: EngineInterface, io: MorningIo, kept: KeptMorning, result: { result?: unknown }): Promise<string[]> {
+  const answers = (result.result as { answers?: unknown } | undefined)?.answers
+  const t = tickedIn(kept, answers)
+  const said: string[] = []
+  const dir = await io.sleepDir()
+  const rowOf = (n: string) => kept.rows.find(r => r.n === n)
+  for (const [ns, chose] of [[t.ticked, 'yes'], [t.left, 'no']] as const) {
+    for (const n of ns) {
+      const row = rowOf(n)
+      const answer = row?.[chose]
+      if (!n.startsWith('3.') || answer === undefined) continue
+      said.push(...(await io.questionAnswered(dir, n, answer)))
+    }
+  }
+  const names = (ns: readonly string[]) => ns.map(n => `${n} (${rowOf(n)?.says ?? ''})`).join('; ')
+  if (t.ticked.length) said.push(`Dan ticked ${names(t.ticked)}. Do each now, checking first that it is still needed.`)
+  if (t.left.length) said.push(`Dan left ${t.left.join(', ')} unticked: do none of them.`)
+  for (const o of t.open) {
+    const why = o.why === 'typed' ? `he typed "${(o.words ?? '').slice(0, 80)}" in place of ticking, so answer what he said` : o.why === 'mixed' ? 'he ticked a row beside the answer that ticks none, so tell him the two cannot both stand' : o.why === 'change' ? 'he asked to change his ticks, so he ticks again on the page and pastes the new line' : 'he gave that question no answer'
+    said.push(`Nothing is recorded for ${o.rows.join(', ')}: ${why}. ${o.why === 'change' ? `Then call ${MORNING_TOOL} again with "pasted".` : `Then ask ${o.rows.length === 1 ? 'it' : 'them'} again: call ${MORNING_TOOL} with those rows and ask with the input it hands back.`}`)
+  }
+  // An answered picker is spent: the same call is built again before it is asked again.
+  await $.state.set(morningPickerRef, null as never)
+  if (kept.readback !== undefined && !t.open.length) {
+    morningPage = undefined
+    morningPageId = undefined
+  }
+  // Rows still to ask are the only ones a later call must name.
+  if (morningRows !== undefined) {
+    const still = new Set(t.open.flatMap(o => o.rows))
+    const required = new Map([...morningRows.required].filter(([n]) => !(t.ticked.includes(n) || t.left.includes(n)) || still.has(n)))
+    morningRows = { required, optional: morningRows.optional }
+  }
+  return said
+}
+
+// How many pickers this session's morning asked (#4561), kept by the night for the next report: one line a morning turn.
+const morningCountPath = (dir: string, generation: string) => `${dir}/morning-pickers/${generation.replace(/[^A-Za-z0-9._-]/g, '_')}.jsonl`
+export async function noteMorningCount($: EngineInterface, io: MorningIo, generation: string | null, asked: number): Promise<void> {
+  if (generation === null) return
+  try {
+    const dir = await io.sleepDir()
+    const path = morningCountPath(dir, generation)
+    const had = (await $.fs.exists(path)) ? await $.fs.read(path) : ''
+    const failed = await io.writeWhole(path, `${had}${JSON.stringify({ at: await $.clock.now(), by: await $.session.id(), asked })}\n`)
+    if (failed) $.ui.log(`scope-modes: how many pickers this morning asked could not be kept (${failed}), so the next night's report cannot count them`, { to: 'debug' })
+  } catch (err) {
+    $.ui.log(`scope-modes: how many pickers this morning asked could not be kept (${err instanceof Error ? err.message : String(err)}), so the next night's report cannot count them`, { to: 'debug' })
+  }
+}
+
+/** The morning picker a call is, to the letter, where this mod's own state keeps one: nothing a session can set. */
+export async function morningKeptFor($: EngineInterface, call: Record<string, unknown>): Promise<KeptMorning | undefined> {
+  const kept = (await $.state.get(morningPickerRef)).value as KeptMorning | null | undefined
+  return kept && sameCall(kept, call) ? kept : undefined
+}

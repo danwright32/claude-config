@@ -33,9 +33,10 @@ test('a morning shaped like 2026-12-06 is one call of four questions: the other 
     header: 'Merge 1/3',
     multiSelect: true,
     options: [
-      { label: '3.1 Merge #4501 (Recommended)', description: 'Changes what the Slack drafts gate decides.' },
-      { label: '3.2 Merge #4502 (Recommended)', description: 'Changes what the Slack drafts gate decides. Also needs the work MacBook count.' },
-      { label: '3.3 Merge #4503 (Recommended)', description: 'Changes what the Slack drafts gate decides.' },
+      // A question noted overnight shows the two noted choices word for word, since one of them is what gets recorded.
+      { label: '3.1 Merge #4501 (Recommended)', description: 'Changes what the Slack drafts gate decides. Ticked records "Merge it once green", unticked "Hold it for me to read".' },
+      { label: '3.2 Merge #4502 (Recommended)', description: 'Changes what the Slack drafts gate decides. Also needs the work MacBook count. Ticked records "Merge it once green", unticked "Hold it for me to read".' },
+      { label: '3.3 Merge #4503 (Recommended)', description: 'Changes what the Slack drafts gate decides. Ticked records "Merge it once green", unticked "Hold it for me to read".' },
       { label: 'None: hold each one', description: 'Nothing is merged.' },
     ],
   })

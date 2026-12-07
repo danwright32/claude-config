@@ -118,7 +118,9 @@ const NONE_DOES: Record<RowKind, string> = { merge: 'Nothing is merged.', do: 'N
 
 /** A row's answer in a question of ticks, without the mark of a recommendation. */
 export const tickLabel = (r: TickRow): string => (r.kind === 'merge' ? `${r.n} Merge #${r.pr}` : `${r.n} ${clip(r.says, LABEL_SAYS)}`)
-const tickDoes = (r: TickRow): string => (r.kind === 'merge' ? `Changes ${r.control?.replace(/[.\s]+$/, '')}.${r.workCount ? ' Also needs the work MacBook count.' : ''}` : clip(r.says, 110))
+// A question noted overnight shows its two noted choices word for word: one of them is what his tick or its absence records.
+const recordsOf = (r: TickRow): string => (r.yes !== undefined && r.no !== undefined ? ` Ticked records "${r.yes}", unticked "${r.no}".` : '')
+const tickDoes = (r: TickRow): string => `${r.kind === 'merge' ? `Changes ${r.control?.replace(/[.\s]+$/, '')}.${r.workCount ? ' Also needs the work MacBook count.' : ''}` : clip(r.says, 110)}${recordsOf(r)}`
 
 /** One question of ticks: up to three rows of one kind, the recommended ones first, and the answer that ticks none. */
 export const tickQuestion = (kind: RowKind, rows: readonly TickRow[], part: number, parts: number): MorningQuestion => {
@@ -165,7 +167,8 @@ export const morningCall = (id: string, rows: readonly TickRow[], beside?: Besid
 /** The read back of the page: what Dan ticked there, for him to record or change, beside the other guard's read back where it has one. */
 export const readBackCall = (id: string, kept: KeptMorning, ticked: readonly string[], beside?: Beside): KeptMorning => {
   const source = `${MORNING_SOURCE}:${id}`
-  const on = kept.rows.filter(r => kept.page.includes(r.n))
+  // In the order the page showed them, which is the order he read them in.
+  const on = kept.page.flatMap(n => kept.rows.filter(r => r.n === n))
   const yes = on.filter(r => ticked.includes(r.n))
   const no = on.filter(r => !ticked.includes(r.n))
   const lines = !yes.length

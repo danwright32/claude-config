@@ -447,6 +447,8 @@ export type Opts = {
   driverWriteFails?: number[]
   /** Dan's answer to each before bed question about an issue (#836), by the question as the dialog shows it: null never answers, a promise answers when it settles, '__dismissed' throws. */
   issueAnswers?: Record<string, string | null | Promise<string>>
+  /** Dan's answer to each question of a picker of several, by the question's words; one not named is left without an answer (#4561). */
+  pickerAnswers?: Record<string, unknown>
   /** Each issue's labels as gh reads them (#836). */
   issueLabels?: Record<number, string[]>
   /** Each issue's body as gh issue view gives it (#1279: its Open questions section), by number. */
@@ -1190,6 +1192,11 @@ export const world = (on: On, o: Opts = {}) => {
       }
       w.asked.push(q)
       w.askedOptions.push((first?.options ?? []).map(x => (x && typeof x === 'object' ? String((x as { label?: unknown }).label) : String(x))))
+      if (o.pickerAnswers) {
+        const qs = (e as unknown as { questions: { question: string }[] }).questions
+        const given = o.pickerAnswers
+        return { result: { questions: qs, answers: Object.fromEntries(qs.filter(x => Object.prototype.hasOwnProperty.call(given, x.question)).map(x => [x.question, given[x.question]])) }, text: 'answered' } as never
+      }
       // A before bed question about an issue (#836), answered as the test says.
       if (o.issueAnswers && Object.prototype.hasOwnProperty.call(o.issueAnswers, q)) {
         const given = o.issueAnswers[q]
