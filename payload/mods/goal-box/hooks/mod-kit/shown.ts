@@ -430,7 +430,8 @@ export const relaid = (s: string, keep: readonly string[] = []): { text: string 
       carried = true
       j++
     }
-    const [head, ...body] = rows as [{ at: number; cells: string[] }, ...{ cells: string[] }[]]
+    const head = rows[0] as { at: number; cells: string[] }
+    const body = rows.slice(1)
     if (body.length === 0 && !carried) out.push(closedUp(k))
     else if (rows.every(row => row.cells.length === 2)) out.push(...rows.map(row => labeled((row.cells[0] as string).replace(/\s*:$/, ''), row.cells[1] as string)))
     else {
