@@ -29,10 +29,16 @@
 #     offer tool and, for the urgent patch, the source the guard's own question is asked under,
 #     read from hooks/owed.ts.
 #   - "The result" names the result tool as the mod registers it, every field and every label it
-#     takes, read from hooks/results.ts, and the offer's field a deleted file is checked against;
-#     it writes as code nothing else.
+#     takes, read from hooks/results.ts, the recommend tool and its fields, read from
+#     hooks/owed.ts, and the offer's field a deleted file is checked against; it writes as code
+#     nothing else.
 #   - "A better idea found mid-build" sends a session to the offer tool, and writes as code
 #     nothing else.
+#   - "A session with no offer tool" still has the two versions offered in a picker, the pick
+#     recorded in the plan and the pull request description, and the guard's other tools said to
+#     be missing too. It names a new session or a resume in a new process, and names
+#     /reload-plugins only in a sentence that rules it out. It writes as code nothing else but the
+#     offer tool, the picker's tool and those two commands (#4517).
 #   - Every sentence in a Markdown file under payload/skills, or in payload/CLAUDE.md, that names a
 #     tool of the mod not in hooks/feature.ts's UP_FRONT says to load it with ToolSearch (#4411).
 set -u
@@ -57,7 +63,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=17
+EXPECTED=18
 
 cat >"$TMP/run.mjs" <<'JS'
 import { existsSync, readFileSync } from 'node:fs'
@@ -280,14 +286,26 @@ const Z = await import(passesPath.replace(/passes\.ts$/, 'results.ts'))
   const labels = Z.RESULT_SCHEMA?.properties?.label?.enum ?? []
   // The offer's field a deleted file is checked against, named as the offer tool takes it.
   const removes = 'removesPaths' in (O.OFFER_SCHEMA?.properties?.bigger?.properties ?? {}) ? ['removesPaths'] : []
+  // The tool that gives the session's recommendation on a result's question, and its fields.
+  const advising = Object.keys(W.RECOMMEND_SCHEMA?.properties ?? {})
   const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
-  const taken = new Set([...fields, ...labels, ...removes, Z.RESULT_TOOL])
+  const taken = new Set([...fields, ...labels, ...removes, Z.RESULT_TOOL, W.RECOMMEND_TOOL, ...advising])
   const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
-  const unnamed = [Z.RESULT_TOOL, ...fields, ...labels, 'removesPaths'].filter(f => !ticked.includes(f))
+  const unnamed = [Z.RESULT_TOOL, ...fields, ...labels, 'removesPaths', W.RECOMMEND_TOOL, ...advising].filter(f => !ticked.includes(f))
   say(
-    '"The result" names the result tool as the mod registers it, every field and label it takes and the offer\'s removesPaths, and writes as code nothing else',
-    body !== '' && typeof Z.RESULT_TOOL === 'string' && Z.RESULT_TOOL.startsWith('mcp__') && fields.length > 0 && labels.length > 0 && removes.length === 1 && refused.length === 0 && unnamed.length === 0,
-    body === '' ? 'the skill has no "The result" section' : `written as code and not a field, a label, the tool or the offer's removesPaths: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; the offer tool takes removesPaths for its bigger version: ${removes.length === 1}`,
+    '"The result" names the result tool and the recommend tool as the mod registers them, every field and label they take and the offer\'s removesPaths, and writes as code nothing else',
+    body !== '' &&
+      typeof Z.RESULT_TOOL === 'string' &&
+      Z.RESULT_TOOL.startsWith('mcp__') &&
+      typeof W.RECOMMEND_TOOL === 'string' &&
+      W.RECOMMEND_TOOL.startsWith('mcp__') &&
+      fields.length > 0 &&
+      labels.length > 0 &&
+      advising.length > 0 &&
+      removes.length === 1 &&
+      refused.length === 0 &&
+      unnamed.length === 0,
+    body === '' ? 'the skill has no "The result" section' : `written as code and not a field, a label, a tool or the offer's removesPaths: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; the offer tool takes removesPaths for its bigger version: ${removes.length === 1}`,
   )
 }
 // "An exempt pairing": the tool that builds under one or has Dan asked, the list, and the review.
@@ -323,6 +341,27 @@ const V = await import(passesPath.replace(/passes\.ts$/, 'review.ts'))
     '"A better idea found mid-build" sends a session to the offer tool, and writes as code nothing else',
     body !== '' && ticked.includes(O.OFFER_TOOL) && refused.length === 0,
     body === '' ? 'the skill has no "A better idea found mid-build" section' : `written as code and not the offer tool: ${JSON.stringify(refused)}; names the offer tool: ${ticked.includes(O.OFFER_TOOL)}`,
+  )
+}
+// "A session with no offer tool": a session whose process started before the mod was installed
+// runs none of the guard, so the skill is the only thing that tells it what to do (#4517). It still
+// offers the two versions, records the pick where no guard stores it, and names the step that
+// brings the guard back, with /reload-plugins named only to rule it out.
+{
+  n++
+  const body = section('A session with no offer tool')
+  const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([O.OFFER_TOOL, 'AskUserQuestion', 'claude --resume', '/reload-plugins'])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = [...taken].filter(t => !ticked.includes(t))
+  const flat = body.replace(/\s+/g, ' ')
+  const lacks = ['tool search', 'two versions', 'in his words', 'the plan', 'pull request description', "guard's other tools are missing", 'new session', 'new process'].filter(w => !flat.includes(w))
+  // Every sentence that names the reload command rules it out: none sends a session to it.
+  const sent = flat.split(/(?<=[.!?])\s+/).filter(s => s.includes('/reload-plugins') && !/\bnever\b/.test(s))
+  say(
+    '"A session with no offer tool" still offers the two versions in a picker, records the pick in the plan and the pull request description, and names a new session or a resume, never /reload-plugins',
+    body !== '' && refused.length === 0 && unnamed.length === 0 && lacks.length === 0 && sent.length === 0,
+    body === '' ? 'the skill has no "A session with no offer tool" section' : `written as code and not expected: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; lacks: ${JSON.stringify(lacks)}; sends a session to /reload-plugins: ${JSON.stringify(sent)}`,
   )
 }
 // Every skill or rule file in the payload that names a tool of the mod that loads on demand says,

@@ -170,7 +170,17 @@ export const OFFER_DESCRIPTION =
 // of its texts would reach Dan as written on the screen of the day. A phase that tightens a rule
 // adds a format, as docs/mods-design.md ("How a later part is added") lists, and leaves the module
 // of a format already stored as it is.
-const read = (input: unknown) => readOffer3(input, text => shownFault(text))
+const read = (input: unknown): ReturnType<typeof readOffer3> => {
+  const r = readOffer3(input, text => shownFault(text))
+  if (r.offer === undefined || !('bigger' in r.offer) || r.offer.now !== undefined) return r
+  // A version's change is its change from the figure both start from, so a new offer gives one only
+  // beside that figure. The format's own reader takes one alone, and an offer stored that way is
+  // still read by it.
+  const { asked, bigger } = r.offer
+  const alone = [...(asked.change !== undefined ? ['asked'] : []), ...(bigger.change !== undefined ? ['bigger'] : [])]
+  if (!alone.length) return r
+  return { problems: alone.map(v => `"${v}.change" is given and "now" is not: a version's change is its change from the figure both versions start from, so give "now" or leave the change out`) }
+}
 
 const refusal = (problems: readonly string[]): string =>
   `The bigger is better guard refused this offer: ${problems.join('; ')}. Nothing was stored. Put ${problems.length === 1 ? 'that' : 'each of those'} right and send the whole offer again.`
@@ -249,7 +259,9 @@ const twoAnswers = (offer: Two): { chose: 'asked' | 'bigger' | 'explain'; label:
 
 // What one version says of a fact, beside the field it words.
 type Told = { path: string; value: Value }
-type VersionFact = { label: string; labelPath?: string; asked: Told; bigger: Told }
+type VersionFact = { label: string; labelPath?: string; only?: string; asked: Told; bigger: Told }
+// The one field a fact is there for, where only one version has anything to say of it.
+const onlyFor = (asked: boolean, bigger: boolean, field: string): { only?: string } => (asked === bigger ? {} : { only: `${asked ? 'asked' : 'bigger'}.${field}` })
 
 // What a version's Deletes line says when only the other version deletes a file.
 const DELETES_NOTHING = 'no file'
@@ -276,8 +288,12 @@ const versionFacts = (offer: Two): VersionFact[] => {
   const now = explainable(offer) ? offer.now : undefined
   const result = (text: string, change: string | undefined): string => (change === undefined ? text : `${text} (${change})`)
   return [
-    ...(asked.removes.length || bigger.removes.length ? [{ label: 'Takes away', asked: takes('asked', asked), bigger: takes('bigger', bigger) }] : []),
-    ...(pathsOf(asked).length || pathsOf(bigger).length ? [{ label: 'Deletes', asked: deletes('asked', asked), bigger: deletes('bigger', bigger) }] : []),
+    ...(asked.removes.length || bigger.removes.length
+      ? [{ label: 'Takes away', ...onlyFor(asked.removes.length > 0, bigger.removes.length > 0, 'removes'), asked: takes('asked', asked), bigger: takes('bigger', bigger) }]
+      : []),
+    ...(pathsOf(asked).length || pathsOf(bigger).length
+      ? [{ label: 'Deletes', ...onlyFor(pathsOf(asked).length > 0, pathsOf(bigger).length > 0, 'removesPaths'), asked: deletes('asked', asked), bigger: deletes('bigger', bigger) }]
+      : []),
     { label: 'Risk', asked: { path: 'asked.risk', value: asked.risk }, bigger: { path: 'bigger.risk', value: bigger.risk } },
     { label: 'Recurring cost', asked: { path: 'asked.recurringCost', value: asked.recurringCost }, bigger: { path: 'bigger.recurringCost', value: bigger.recurringCost } },
     {
@@ -370,22 +386,25 @@ const NOT_STORED = 'Nothing was stored. Send the whole offer again.'
 // layout draws them joined, as it does any question that is too tall apart. A question whose top
 // is above the window's edge is answered without that fact read. Every field whose line takes
 // more than a row is named with its rows, each line counted as the layout draws it in a question
-// this tall: with its label joined to it.
+// this tall: with its label joined to it. A field its fact is there only for is named with all
+// that fact adds to the question, its own line and the line the other version is given beside
+// it, which is what the other fields must give back for the question to fit.
 const twoVersionsTooTall = (offer: Two, picker: Picker): string | undefined => {
   const rows = pickerRows(picker)
   if (rows.hidden <= ROWS_ABOVE_QUESTION) return undefined
   const most = rows.question - (rows.hidden - ROWS_ABOVE_QUESTION)
   const long = versionFacts(offer).flatMap(f => {
     const lines = joinedLines(f.label, ...sidesOf(f))
-    const fields = [
-      { path: f.asked.path, rows: lines.first === undefined ? 0 : rowsAt(lines.first) },
-      { path: f.bigger.path, rows: lines.second === undefined ? 0 : rowsAt(lines.second) },
+    const [first, second] = [lines.first === undefined ? 0 : rowsAt(lines.first), lines.second === undefined ? 0 : rowsAt(lines.second)]
+    const fields: { path: string; rows: number; both?: boolean }[] = [
+      { path: f.asked.path, rows: first },
+      { path: f.bigger.path, rows: second },
       ...(f.labelPath === undefined ? [] : [{ path: f.labelPath, rows: rowsAt(f.label) }]),
     ]
-    return fields.filter(c => c.rows > 1)
+    return fields.filter(c => c.rows > 1).map(c => (c.path === f.only ? { path: c.path, rows: first + second, both: true } : c))
   })
   const reason = rowsAt(recommendLine(NAMES[offer.recommended], offer.reason))
-  const named = [...long, ...(reason > 1 ? [{ path: 'reason', rows: reason }] : [])].map(c => `"${c.path}" (${c.rows} rows)`)
+  const named = [...long, ...(reason > 1 ? [{ path: 'reason', rows: reason }] : [])].map(c => `"${c.path}" (${c.rows} rows${c.both ? ", with the other version's line of that fact" : ''})`)
   const shorten = named.length ? ` These take more than one row: ${named.join(', ')}. Shorten some of them.` : ''
   return `${NOT_AS_WRITTEN} Its facts and recommendation take ${rows.question} rows, and its first line stays in a window of ${WINDOW_ROWS} rows only up to ${most}.${shorten} ${NOT_STORED}`
 }
@@ -481,15 +500,23 @@ const STORED_READERS: ReadonlyMap<number, StoredReader> = new Map<number, Stored
 ])
 
 /**
+ * What the store holds as an offer does not read as one, or there is none where one was. The store
+ * answered, so reading again gives the same: a read the store failed throws another error.
+ */
+export class OfferUnread extends Error {}
+
+/**
  * An offer as the store holds it, or undefined where nothing is stored under the id. Anything else
- * there throws: a stored value is read as an offer again, its id and its answer with it, before
- * any of it is compared or worded. So what comes back under an id carries that id, a picked offer
- * carries a pick its own picker has, and a declined one is an offer of no bigger version with its
- * record: a record that lost its answer is never read as one that has an answer.
+ * there throws an OfferUnread: a stored value is read as an offer again, its id and its answer with
+ * it, before any of it is compared or worded. So what comes back under an id carries that id, a
+ * picked offer carries a pick its own picker has, and a declined one is an offer of no bigger
+ * version with its record: a record that lost its answer is never read as one that has an answer.
  *
  * It is read by the reader of the format it names. One that names a format with no reader here, or
  * none, throws in words of its own and is judged by no reader: its fields may mean something else
  * under the rules that wrote it.
+ *
+ * A read the store itself fails throws what the store threw, which is no OfferUnread.
  */
 export async function storedOffer($: EngineInterface, id: string): Promise<Stored | undefined> {
   const v: unknown = await $.store.get(keyOf(id))
@@ -499,10 +526,10 @@ export async function storedOffer($: EngineInterface, id: string): Promise<Store
   const reader = typeof format === 'number' ? STORED_READERS.get(format) : undefined
   if (reader === undefined) {
     const named = typeof format === 'number' && Number.isInteger(format) ? `was written under format ${format}` : 'names no format it was written under'
-    throw new Error(`what the store holds under ${keyOf(id)} ${named}, and this version of the guard reads only format ${[...STORED_READERS.keys()].join(', ')}: nothing of it is read under another format's rules`)
+    throw new OfferUnread(`what the store holds under ${keyOf(id)} ${named}, and this version of the guard reads only format ${[...STORED_READERS.keys()].join(', ')}: nothing of it is read under another format's rules`)
   }
   const read = reader(id, x)
-  if ('unread' in read) throw new Error(`what the store holds under ${keyOf(id)} no longer reads as an offer: ${read.unread}`)
+  if ('unread' in read) throw new OfferUnread(`what the store holds under ${keyOf(id)} no longer reads as an offer: ${read.unread}`)
   return read.stored
 }
 
