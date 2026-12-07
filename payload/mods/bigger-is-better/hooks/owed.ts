@@ -2149,6 +2149,7 @@ async function batchRecorded<R extends { readonly result?: unknown; readonly con
   const session = await $.session.id()
   const done: { o: Owed; chose: 'bigger' | 'keep' }[] = []
   const failed: string[] = []
+  const unlined: string[] = []
   for (const row of b.rows) {
     const chose = choice.chose[row.id] ?? 'keep'
     const kept = await step($, `record Dan's answer on ${row.id}`, `his choice for it is not recorded`, async () => {
@@ -2167,7 +2168,8 @@ async function batchRecorded<R extends { readonly result?: unknown; readonly con
       failed.push(`${row.id} was not recorded: ${kept.said}`)
       continue
     }
-    await answerLine($, kept.value, chose)
+    // The answer stands in the store either way, and a line that failed to write is said with it.
+    if (!(await answerLine($, kept.value, chose))) unlined.push(row.id)
     done.push({ o: kept.value, chose })
   }
   await step($, `end batch ${b.id}`, 'the batch stays kept, and a second answer to it finds each row already answered', () => $.state.set(batchRef, null as never))
@@ -2178,6 +2180,7 @@ async function batchRecorded<R extends { readonly result?: unknown; readonly con
     ...bigger.map(d => `Dan chose ${labelOf(d.o, 'bigger')} for ${names.get(d.o.id) ?? d.o.id}: ${d.o.parts?.answers.find(a => a.chose === 'bigger')?.tells ?? 'it is recorded.'}`),
     ...(keeps && !bigger.length ? [`Dan kept ${keeps === 1 ? 'it' : keeps === 2 ? 'both' : `all ${keeps}`} as built: no bigger version is built.`] : keeps ? [`The other ${keeps} ${keeps === 1 ? 'is' : 'are'} kept as built.`] : []),
     ...(done.length ? [`Recorded on ${listOf(done.map(d => d.o.id))}.`] : []),
+    ...(unlined.length ? [`The ${DECISIONS} line for ${listOf(unlined)} is still missing: ${unlined.length === 1 ? 'that answer stands' : 'those answers stand'} in the guard's store.`] : []),
     ...failed,
     ...(failed.length ? ['Tell Dan in one line which were not recorded; each is still asked by itself where it is still owed.'] : []),
   ]

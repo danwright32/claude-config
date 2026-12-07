@@ -73,6 +73,7 @@ test('the batch tool words the keep or build bigger questions waiting here as on
     ['t3', 'bigger', 'keep', 'Build the bigger version too'],
   ])
   expect(said(told)).toContain('Dan chose Build the bigger version too for Making report 2 faster: it is a new job, and this answer is no pick the claim tool reads')
+  expect(said(told)).not.toContain('still missing')
   expect(said(told)).toContain('Recorded on t1, t2 and t3.')
   expect(w.decisions().map(l => l.kind)).not.toContain('picked')
   expect((await end($, w)).block).toBeUndefined()
@@ -236,4 +237,16 @@ test('a morning picker scope modes keeps that cannot be read is said as unread, 
   w.ctl.stateUnread = []
   expect((await ask($, morning)).deny).toBeUndefined()
   expect(kept(w, 't2').answer).toMatchObject({ chose: 'bigger' })
+})
+
+test('a batch row whose decisions line could not be written is said as missing that line, never listed as recorded whole', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const call = callIn(await batch($, { bigger: [], why: WHY }))
+  w.ctl.answer = 'None: keep each as built (Recommended)'
+  w.ctl.appendFails = ['decisions.jsonl']
+  const told = await ask($, call)
+  expect(told.deny).toBeUndefined()
+  expect(kept(w, 't1').answer).toMatchObject({ chose: 'keep' })
+  expect(kept(w, 't2').answer).toMatchObject({ chose: 'keep' })
+  expect(said(told)).toContain("Recorded on t1 and t2. The decisions.jsonl line for t1 and t2 is still missing: those answers stand in the guard's store.")
 })
