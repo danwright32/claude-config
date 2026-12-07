@@ -10738,9 +10738,11 @@ parts holds for these.
     none was offered. An offer of no bigger version holds no name for its job, so the job is
     "the job on <branch> in <repository>" and the day's fact ends with what was asked for.
   - **Nothing built** (Dan, 2026-12-06: "Ship it, file a follow-up (Recommended)" and "Day as
-    the first fact (Recommended)"): "No version of <job> was built: build which?", with the
-    day it was offered as its first fact and each of Risk, Recurring cost and You get for both
-    versions, as the two version picker draws them. His answer is no pick, since picks live in
+    the first fact (Recommended)"): "No version of <job> was built: build which?", in lower
+    case after the colon like every other question (Dan, 2026-12-06:
+    "Lower case, like the rest (Recommended)"), with the day it was offered as its first fact and
+    each of Risk, Recurring cost and You get for both versions, as the two version picker draws
+    them. His answer is no pick, since picks live in
     the offer's own store: the session is told to make the offer again, and he picks once more
     there (#4556 lets the answer count as the pick). It is drawn with no blank line between its
     parts (Dan, 2026-12-06: "Drop blank lines (Recommended)"), 11 rows where it was 16, so the
@@ -10764,9 +10766,10 @@ parts holds for these.
   the guard draws for them, to the character.
 - **The check's list.** `tests/test-bigger-is-better-asked.sh` lists the parts of these
   questions and the write that words a record as PARTS, and the writes of a job's own record
-  under a kind of their own, RECORD. No picker is listed as not moved, and a list that names
-  one under #4375, #4402 or #4403 fails. The scan also finds a format chosen between two on
-  one line and a header set as a constant, and in every run sees a copy fail for each.
+  under a kind of their own, RECORD. No picker is listed as not moved, and a list that relists
+  a picker #4375, #4402 or #4403 has already moved fails. The scan also finds a format chosen
+  between two on one line and a header set as a constant, and in every run sees a copy fail for
+  each.
 
 ### One step helper and one program runner (#4344, with #4407's deeper fix), built 2026-12-04
 

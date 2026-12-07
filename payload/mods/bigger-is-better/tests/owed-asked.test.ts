@@ -653,6 +653,12 @@ test('the nothing built question is drawn with no blank line between its parts, 
   expect(dialogText(settledAsked(releasedParts({ ...RELEASED, basis: 'the label is set in one place' }, { built: 'nothing' }), 'asked', 'It is one line.')).split('\n\n')).toHaveLength(4)
 })
 
+test('the nothing built question reads "No version of <job> was built: build which?", lower case after the colon like the other three questions about something that happened', () => {
+  const firsts = settledCases().map(([parts, chose, sample]) => dialogText(settledAsked(parts, chose, sample.reason)).split('\n')[0])
+  for (const first of firsts) expect(first).toMatch(/^[^:]+: [a-z]/)
+  expect(firsts.at(-1)).toBe('No version of the faster report page was built: build which?')
+})
+
 test('the deeper fix question offers Keep the patch as its second answer, short enough that a reason of 45 characters for recommending it is shown whole on its row', () => {
   const why = 'The limit of 5,000 covers every export today.'
   expect(why).toHaveLength(45)
