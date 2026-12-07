@@ -184,11 +184,14 @@ NOT_FED = [
     ("a heredoc to cat, then bash after a ;", "cat <<'EOF' ; bash\n%s\nEOF"),
     ("a heredoc to a program that is no shell", "tr a-z A-Z <<'EOF'\n%s\nEOF"),
 ]
+# Here bash runs what a file the line does not write holds, or a filter's output, so the reading
+# also says it may leave a command out (claude-config#4507).
+FED_UNTOLD = ("a heredoc to cat with a file, piped to bash", "a heredoc to cat piped through wc to bash")
 for label, shape in NOT_FED:
     command = shape % W
     records, crude, at = inner(command)
     row("R3 %s: its body is nobody's command" % label,
-        "" if at is None and not crude else "the reading was %s (crude %s)" % (shown(records), crude))
+        "" if at is None and crude == (label in FED_UNTOLD) else "the reading was %s (crude %s)" % (shown(records), crude))
     if SHELLS:
         hit = ran(command)
         row("R3 %s: no real shell runs it" % label, "" if not hit else "%r ran it" % (hit,))
@@ -204,11 +207,14 @@ ZSH_FED = [
 ]
 open(os.path.join(RUN, "empty.sh"), "w").close()
 ZSH = [s for s in SHELLS if s.endswith("zsh")]
+# zsh runs what ./empty.sh holds after the body, a file the line does not write, so that reading
+# also says it may leave a command out (claude-config#4507).
+ZSH_UNTOLD = ("a heredoc to bash before a file redirected into it",)
 for label, shape in ZSH_FED:
     command = shape % W
     records, crude, at = inner(command)
     row("R1 %s: its body's command is a record of its own" % label,
-        "" if at is not None and not crude else "the reading was %s (crude %s)" % (shown(records), crude))
+        "" if at is not None and crude == (label in ZSH_UNTOLD) else "the reading was %s (crude %s)" % (shown(records), crude))
     if ZSH:
         hit = ran(command)
         row("R1 %s: zsh runs it and bash does not" % label, "" if hit == ZSH else "%r ran it" % (hit,))

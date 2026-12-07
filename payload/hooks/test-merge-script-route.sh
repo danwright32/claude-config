@@ -792,8 +792,8 @@ merges './q1.sh' 'deep' "a script six deep that merges nothing, which is not rea
 nomerge './q2.sh' "a script five deep that merges nothing"
 
 # The limits README states, held here so a change to one is seen: a script run by make or npm, a
-# script on PATH named with no folder, and a file the command writes before it runs it are not
-# read.
+# script on PATH named with no folder, and a file the command copies into place before it runs
+# it are not read.
 script land <<'EOF'
 gh pr merge 7 --squash
 EOF
@@ -804,7 +804,20 @@ nomerge 'npm run land' "an npm script that runs the merging script, which is not
 if ( PATH="$REPO:$PATH"; mt_is_pr_merge 'land 7' "$REPO" || mt_runs_merge 'land 7' "$REPO" ); then
   fail "a merging script on PATH named with no folder is read now: README says it is not"
 else pass; fi
-nomerge "printf 'gh pr %s 7\\n' merge > ./fresh.sh && bash ./fresh.sh" "a script the command writes and then runs, which is not read,"
+nomerge 'cp ./ship.sh ./fresh.sh && bash ./fresh.sh' "a script the command copies into place and then runs, which is not read,"
+# A file the command writes and then runs (claude-config#4507): read where the text is written in
+# the command, and refused unread where it is made as the command runs.
+if mt_is_pr_merge "echo 'gh pr merge 7 --squash' > ./fresh.sh && bash ./fresh.sh" "$REPO"; then pass
+else fail "#4507 a script the command writes with echo and then runs is not read as the merge it runs"; fi
+nomerge "echo 'echo building' > ./fresh.sh && bash ./fresh.sh" "#4507 a script that merges nothing, written with echo and then run,"
+merges "printf 'gh pr %s 7\\n' merge > ./fresh.sh && bash ./fresh.sh" 'writes itself' "#4507 a script written from a printf format and then run"
+merges "sed -e 's/^#//' ./plain.sh > ./fresh.sh; bash ./fresh.sh" 'writes itself' "#4507 a script sed writes and bash then runs, which cannot be told from one that merges,"
+merges "sed -e 's/^#//' ./plain.sh > ./fresh.sh; source ./fresh.sh" 'writes itself' "#4507 a script sed writes and the command then sources"
+merges "sed -e 's/^#//' ./plain.sh > ./fresh.sh; bash < ./fresh.sh" 'writes itself' "#4507 a script sed writes, fed to bash on its input"
+merges "cat ./plain.sh ./plain.sh > ./fresh.sh; builtin command bash ./fresh.sh" 'writes itself' "#4507 a script cat copies together, run by a shell behind builtin"
+nomerge "sed -e 's/^#//' ./plain.sh > ./fresh.sh && bash -n ./fresh.sh" "#4507 a script sed writes that is only checked, never run,"
+nomerge "sed -e 's/^#//' ./plain.sh > ./notes.txt; bash ./plain.sh" "#4507 a file sed writes beside a script on disk that merges nothing"
+nomerge "sed -e 's/^#//' ./plain.sh > ./fresh.sh; cat ./fresh.sh" "#4507 a file sed writes that no shell runs"
 # And one more: the refusal of a shell fed down a pipe is of the command as typed. The same line
 # inside a script file is not refused, and what it runs is not read.
 script pipes.sh <<'EOF'
