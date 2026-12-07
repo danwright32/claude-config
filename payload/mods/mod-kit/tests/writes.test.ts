@@ -1788,6 +1788,48 @@ describe('writes: changes that put no content in, carried over from the collisio
   })
 })
 
+// #4014: a run a find -exec starts is handed each thing find finds, which the reader writes as the
+// folder find starts from. That word is marked `found`, so a guard can tell it from a word the run
+// was handed by name: noted as a file a session edited, it would put a whole checkout on that
+// session's record.
+describe('writes: the folder find starts from, handed to a run where {} stood, is marked found (#4014)', () => {
+  const args = (command: string) => (read(command).runs ?? []).map(r => r.args)
+  test('a script file run through find -exec is handed the folder find starts from, marked found', () => {
+    expect(args(`find . -name '*.md' -exec bash tools/x.sh {} \\;`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+    expect(args(`find -name '*.md' -exec bash tools/x.sh {} \\;`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+    expect(args('find docs/ -exec ./tools/x.sh {} +')).toEqual([[{ word: 'docs/', path: `${CWD}/docs`, found: true }]])
+    expect(args(`find . -name '*.md' -execdir bash ${CWD}/tools/x.sh {} \\;`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+    expect(args('cd docs && find . -exec bash ../tools/x.sh {} \\;')).toEqual([[{ word: '.', path: `${CWD}/docs`, found: true }]])
+  })
+  test('each folder find starts from is a run of its own, each marked', () => {
+    expect(args('find docs notes.md -type f -exec bash tools/x.sh {} +')).toEqual([[{ word: 'docs', path: `${CWD}/docs`, found: true }], [{ word: 'notes.md', path: `${CWD}/notes.md`, found: true }]])
+  })
+  test('a module, a tool and a program the reader does not know are handed it the same way', () => {
+    expect(args(`find . -name '*.py' -exec python3 -m black {} +`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+    expect(args(`find . -name '*.md' -exec npx prettier --write {} \\;`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+    expect(args('find src -exec prettier --write {} \\;')).toEqual([[{ word: 'src', path: `${CWD}/src`, found: true }]])
+  })
+  test('where {} is the value of an option, the value is marked', () => {
+    expect(args(`find . -name '*.md' -exec bash tools/x.sh --file={} \\;`)).toEqual([[{ word: '.', path: CWD, found: true }]])
+  })
+  test('a folder find starts from that a variable of the command names is marked too', () => {
+    expect(args('D=docs; find "$D" -exec bash tools/x.sh {} \\;')).toEqual([[{ word: '$D', path: `${CWD}/docs`, found: true }]])
+  })
+  test('a word the command names itself beside {} is not marked', () => {
+    expect(args('find . -exec bash tools/x.sh out.txt {} \\;')).toEqual([[{ word: 'out.txt', path: `${CWD}/out.txt` }, { word: '.', path: CWD, found: true }]])
+  })
+  test('a word built around {} names the path it spells, and is not marked', () => {
+    expect(args('find docs -exec ./tools/x.sh {}.bak \\;')).toEqual([[{ word: 'docs.bak', path: `${CWD}/docs.bak` }]])
+  })
+  test('a word the command spells exactly as the folder find starts from is marked as if {} stood there', () => {
+    expect(args('find docs -exec bash tools/x.sh docs \\;')).toEqual([[{ word: 'docs', path: `${CWD}/docs`, found: true }]])
+  })
+  test('a run handed a folder by name, outside any find or after one, is not marked', () => {
+    expect(args('bash tools/x.sh .')).toEqual([[{ word: '.', path: CWD }]])
+    expect(args('find . -name x -exec echo {} \\; && bash tools/x.sh .')).toEqual([[{ word: '.', path: CWD }]])
+  })
+})
+
 // The collision guard's own reader's cases (its tests/collide.test.ts until #712), each still read.
 describe("writes: the collision guard's cases, carried over (#712)", () => {
   test('every output redirect, and a file named twice once', () => {

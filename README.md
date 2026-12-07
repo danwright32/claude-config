@@ -10425,6 +10425,24 @@ a merge no longer runs the suites twice on the same files (claude-config#2717, D
 run for: a sync push from a Mac, or any commit whose tree no pull request passed, runs in full, and
 so does a push to another branch or a run by hand.
 
+A pull request whose commits credit Claude as an author is red, wherever the commits were made
+(claude-config#4173). On the Macs the `attribution` setting in `settings.json` is the only thing
+that keeps that credit off commits and pull requests, and no hook checks it; a cloud thread loads
+none of the Mac's setup, writes the credit, and GitHub copies it onto main when the pull request is
+squashed. So the last step of the `deal` job runs `tools/ci-commit-credit.sh` over exactly the
+commits the pull request adds, on every pull request run, a run that stands on an earlier green
+tree included, since a tree says nothing about what its commits' messages hold. A commit credits
+Claude when a line of its message is a co-author trailer naming Claude, when a line opens with the
+harness's "Generated with" sentence naming Claude Code, or when its author or committer is Claude,
+which a squash would write onto main as a co-author. A `Claude-Session:` line is not credit and
+passes, and so does the sync's own name, which begins with the same letters. The failing step names
+each commit and the line or name that does it, and a run that could not read the commits fails in
+its own words and is never a pass. Clearing it means the commit has to leave the pull request: a
+new branch from main with the same changes in commits made without the credit, and a new pull
+request from it. What it does not cover: a pull request's description, a push straight to main, and
+a merge made without waiting for the checks, since nothing on main requires one. Suites:
+`tools/test-ci-commit-credit.sh` and the #4173 section of `tests/test-ci-workflow.sh`.
+
 Run ONE section while iterating, which is the fast path:
 
 ```bash
@@ -12845,7 +12863,9 @@ tool.py notes.txt`, is judged and noted as an edit of it; since #3606 such a wor
 the disk says it was not there before the call and is not there after it, as the `check` of `bash
 x.sh check` is not, unless a judged write of the same call names it in the same words or the call
 leaves its command running, and docs/mods-design.md "What #3606 changed" says exactly which are
-kept), or a checkout wide git command (checkout,
+kept; since #4014 the folder a `find -exec` starts from, which stands where `{}` stood for what a
+script run through it is handed, is not noted when the disk says it is a folder, docs/mods-design.md
+"What #4014 changed"), or a checkout wide git command (checkout,
 switch, `branch -D`, `reset --hard`, `stash pop`, `add -A` or `.`) in a checkout another open
 session works in (since #3398 every checkout the command acts on as git reads it: where a `cd`
 before it and each `-C` lead, and the repository and working folder it names by `--git-dir`,
@@ -15995,7 +16015,11 @@ An offer he already answered at its own picker is left as it is: the same versio
 the pick that stands, and another with both answers, nothing built until he says which stands.
 The line for his answer in `decisions.jsonl` is written after the pick and says what came of
 it, so it says "recorded as your pick on its offer" only where the pick was written. The list
-at a session start measures a release the same way before it names it. Any
+at a session start measures a release the same way before it names it. Since #4553 an answer
+the store already holds when a dialog is answered, because a dialog on the same question or
+offer in another session was answered first, counts as recorded where it is the same choice of
+the same words: the session is told so, Dan is not asked again, and nothing is written over
+the first answer. Any other answer there is refused as before and never replaces it. Any
 other wording under that source is refused, and only a label Dan chose in the dialog is
 recorded. The hold is a `classic.Stop` hook, which runs only while the managed
 settings file keeps Claude Code's security default out of first place; without it the list at
@@ -16003,8 +16027,13 @@ each start still stands (`docs/mods-design.md`, "Urgent patches and work while D
 Since #4182 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a
 bigger version came to, for the main session only: `label` (measured, estimated or after-ship),
 `measured`, `number`, `basis`, and with after-ship the `date` it can be measured. The mod reads
-what was promised from the stored offer, shows Dan one line with the two, and where both carry
-a number works out whether the promise was met. A short result, and one it cannot compare, is
+what was promised from the stored offer, shows Dan one line with the two, and where the promise
+has a number works out whether it was met. Since #4552 a result that leaves that number out is
+refused, and a promise in words is judged from `parts` the session sends: the promise split
+into parts, each quoting words of it, marked met or short, with its evidence. Every part met is
+met with nothing asked; parts that leave words of the promise out are refused, naming the
+words (`docs/mods-design.md`, "A promise in words, judged from its parts"). A short result, and
+one an earlier version could not compare, is
 a question it owes him, asked in the mod's own words like the others. Since #4375 these four
 questions are built from parts and can be answered from what they say: each names the job, the
 day, what was promised and what was measured, each answer's label says what it does, and each

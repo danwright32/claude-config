@@ -143,6 +143,37 @@ W="$(mk_repo)"
 if [ "$(sed -n 1p "$TMPROOT/racy")" = "$(sed -n 2p "$TMPROOT/racy")" ] && [ -n "$(sed -n 2p "$TMPROOT/racy")" ]; then ok
 else no "pc_push_tree kept the committed blob for a same size edit made in the index's second: [$(tr '\n' ' ' < "$TMPROOT/racy")]"; fi
 
+# Git runs the checkout's post-index-change hook each time it writes an index there, the copy
+# pc_push_tree stages into included, and that hook can put another index in the copy's place, so
+# the tree came back without the pending change and a gate reading it judged the commit as never
+# made (claude-config#3948). The index planted here holds HEAD's lib/hold.js and a lib/other.js
+# no commit has, so a tree built from it is wrong on both: it lacks the pending edit and carries a
+# change nobody is committing. Asked with the index there, where the hook runs once the pending
+# file is staged, and with no index file, where it also runs once HEAD is read into the copy, and
+# staging one path afterwards cannot put the other right. The hook must not run on the copy at
+# all: run when the tree is written, it is too late to change that tree and still runs. The control
+# first builds a tree by hand with nothing keeping hooks out and must see the hook hide the edit,
+# or these rows measured nothing.
+. "$DIR/lib/test_index_hook.sh" || { no "lib/test_index_hook.sh is missing"; }
+W="$(mk_repo)"
+( cd "$W" && mkdir -p lib && printf 'export const HOLD = 1\n' > lib/hold.js \
+    && printf 'export const OTHER = 1\n' > lib/other.js && git add lib && git commit -qm right \
+    && printf 'export const OTHER = 2\n' > lib/other.js && git add lib/other.js ) >/dev/null 2>&1
+plant_index_hook "$W" >/dev/null 2>&1
+( cd "$W" && git reset -q --hard && printf 'export const HOLD = 3\n' > lib/hold.js ) >/dev/null 2>&1
+if index_hook_hides "$W" lib/hold.js; then ok
+else no "#3948 the fixture's post-index-change hook did not hide a pending edit from a tree built by hand, so the rows below measured nothing"; fi
+HOOKED_WANT="$(cd "$W" && printf '%s %s' "$(git hash-object lib/hold.js)" "$(git rev-parse HEAD:lib/other.js)")"
+for how in "the index there" "no index file"; do
+  [ "$how" = "no index file" ] && rm -f "$W/.git/index"
+  ( cd "$W" && PC_COMMIT_IN_CHAIN=1 && PC_PENDING_ALL=lib/hold.js && t="$(pc_push_tree)" \
+      && printf '%s %s' "$(git rev-parse "$t:lib/hold.js" 2>&1)" "$(git rev-parse "$t:lib/other.js" 2>&1)" ) > "$TMPROOT/hooked" 2>&1
+  if [ "$(cat "$TMPROOT/hooked")" = "$HOOKED_WANT" ]; then ok
+  else no "#3948 with $how, pc_push_tree built the pending commit's tree from an index a post-index-change hook rewrote: lib/hold.js and lib/other.js are [$(cat "$TMPROOT/hooked")], and the commit would make them [$HOOKED_WANT]"; fi
+done
+if [ "$(index_hook_runs "$W")" = 0 ]; then ok
+else no "#3948 the checkout's post-index-change hook ran $(index_hook_runs "$W") time(s) on the copy of the index pc_push_tree builds its tree from"; fi
+
 # A push level with its upstream carries nothing: 1, quiet.
 W="$(mk_repo)"
 ( cd "$W" && pc_resolve "git push"; echo "$?" ) > "$TMPROOT/rc" 2>/dev/null
