@@ -1150,6 +1150,22 @@ budget_used() {
   check "judging $2 used at most 80 percent of the gate's $budget_s second budget (#4328)" \
     "$(awk -v s="$secs" -v b="$budget_s" 'BEGIN { if (s <= 0.8 * b) print "ok"; else printf "it used %.2f s, %.0f percent of the budget, so it is within %.0f percent of being refused", s, 100 * s / b, 100 - 100 * s / b }')"
 }
+# The time log itself. A call the gate allows without judging says so, never a reading of zero, and
+# a log that cannot be opened leaves the verdict exactly as it would have been.
+rm -f "$T/budget-time.log"
+SLACK_GATE_TIME_LOG="$T/budget-time.log" run_tool Read '{"file_path": "/tmp/budget-time.py"}'
+allowed "a call that is not a Bash command is allowed with SLACK_GATE_TIME_LOG set (#4328)"
+budget_line="$(cat "$T/budget-time.log" 2>/dev/null)"
+case "$budget_line" in
+  "no judgement was made: "*" s of processor time") budget_said=ok ;;
+  *) budget_said="it wrote '${budget_line:0:200}'" ;;
+esac
+check "a call the gate allows without judging writes that no judgement was made to SLACK_GATE_TIME_LOG (#4328)" "$budget_said"
+mkdir -p "$T/budget-time-dir"
+SLACK_GATE_TIME_LOG="$T/budget-time-dir" run_bash "bash -c 'echo hi'"
+allowed "a SLACK_GATE_TIME_LOG the gate cannot open leaves an allowed call allowed, with nothing printed (#4328)"
+SLACK_GATE_TIME_LOG="$T/budget-time-dir" run_bash "curl -X POST https://slack.com/api/chat.postMessage -d text=hi"
+refused "a SLACK_GATE_TIME_LOG the gate cannot open leaves a send refused (#4328)"
 for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/test-shell-code-lines.sh \
   skills/design-rounds/score/test-score-adapters.sh; do
   if [ -f "$sw_from/$sw_pre$sw_suite" ]; then
