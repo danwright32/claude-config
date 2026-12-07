@@ -129,13 +129,18 @@ export type Run = { exitCode: number; stdout: string; stderr: string }
 /** The process a world's session runs in unless a test names another, as ps words one: its number and when it started. */
 export const OWN_PROCESS = { pid: 4100, started: 'Wed Dec 2 14:00:00 2026' }
 /**
+ * ps failing, with these words on stderr: at every look, or only at the look at process `pid`, so
+ * a test can fail the look at another session's process while the look at its own is answered.
+ */
+export type PsFails = string | { pid: number; says: string }
+/**
  * What ps answers the guard's look at one process (hooks/asking.ts): the process, or exit 1 with
  * no start for one that is not running. `own` is the session's process, which is always running;
  * `running` are the others, by number, with when each started.
  */
-const processLook = (argv: string[], own: { pid: number; started: string }, running: Record<number, string>, fails?: string): Run => {
+const processLook = (argv: string[], own: { pid: number; started: string }, running: Record<number, string>, fails?: PsFails): Run => {
   const pid = argv[4] === undefined ? own.pid : Number(argv[4])
-  if (fails !== undefined) return { exitCode: 2, stdout: `${pid}\n`, stderr: fails }
+  if (fails !== undefined && (typeof fails === 'string' || fails.pid === pid)) return { exitCode: 2, stdout: `${pid}\n`, stderr: typeof fails === 'string' ? fails : fails.says }
   const started = pid === own.pid ? own.started : running[pid]
   // ps pads the start it prints, as the real one does.
   return started === undefined ? { exitCode: 1, stdout: `${pid}\n`, stderr: '' } : { exitCode: 0, stdout: `${pid}\n${started.replace(/ (\d) /, '  $1 ')}    \n`, stderr: '' }
@@ -196,10 +201,10 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     session?: string
     cwd?: string
     // The process the session runs in, where it is not OWN_PROCESS; the other processes running,
-    // by number, with when each started; and ps failing, with these words on stderr.
+    // by number, with when each started; and ps failing at every look or at one process's.
     process?: { pid: number; started: string }
     running: Record<number, string>
-    psFails?: string
+    psFails?: PsFails
     // The store failing: every read, or every write from now on.
     getFails?: boolean
     setFails?: boolean
@@ -482,7 +487,7 @@ export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string
 export const engine = (store: Record<string, unknown> = {}) => {
   const logs: string[] = []
   const files: Record<string, string> = {}
-  const ctl: { readFails?: boolean; appendFails: string[]; getFails?: boolean; process?: { pid: number; started: string }; running: Record<number, string>; psFails?: string } = { appendFails: [], running: {} }
+  const ctl: { readFails?: boolean; appendFails: string[]; getFails?: boolean; process?: { pid: number; started: string }; running: Record<number, string>; psFails?: PsFails } = { appendFails: [], running: {} }
   const run = (r: Partial<Run>) => ({ exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...r })
   // The version each key is held at, counted as the world's store counts it.
   const versions: Record<string, number> = {}

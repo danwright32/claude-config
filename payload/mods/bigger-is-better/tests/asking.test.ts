@@ -1,9 +1,10 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { askInput, offer as offerFeature, pickedAt, pickerOf, readOffer } from '../hooks/offer.ts'
-import { OWED_SOURCE, owed as owedFeature, readOwed } from '../hooks/owed.ts'
+import { OWED_SOURCE, callFor, owed as owedFeature, readOwed } from '../hooks/owed.ts'
 import { NONE, TWO, TWO_QUESTION } from './fixtures.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
+import { PROCESS_SCRIPT } from '../hooks/asking.ts'
 import { APP, KIT, OWN_PROCESS, T0, ask, atRest, engine, handed, offer, onBranch, said, start, treeWorld, world, type R, type T$, type TW, type W } from './world.ts'
 
 // One dialog on a question or an offer at a time (#4582). The rules are numbered as the issue
@@ -174,7 +175,7 @@ test('rule 3: a session asks again on an offer whose record of an open dialog is
   expect(lapsed(w)).toEqual([])
 })
 
-test('ps failing to say whether the other session still runs is said as the guard\'s own failure, and the dialog goes ahead with the other record left as it is', KIT, async ($, on) => {
+test("ps failing at every look, the session's own first, is said as the guard's own failure, and the dialog goes ahead with the other record left as it is", KIT, async ($, on) => {
   const { w, call } = await offered($, on)
   const asking = openElsewhere(w, 'offer:o1', T0 - MINUTE)
   w.ctl.psFails = 'ps: operation not permitted'
@@ -184,6 +185,24 @@ test('ps failing to say whether the other session still runs is said as the guar
   expect(w.asked).toHaveLength(1)
   expect(w.logs[0]).toContain(`${FAILED}record that the dialog on offer o1 is open (ps could not say whether process ${OWN_PROCESS.pid} is running (exit 2: ps: operation not permitted)), so the dialog went ahead with no record of it`)
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending', asking })
+})
+
+// Whether the other session still runs is not known, so the guard neither refuses on a reading it
+// did not get (rule 2) nor writes over a record that may still count (rule 1): the dialog goes
+// ahead with the other record left as it is, and the failure is said.
+test("ps failing only at the look at the other session's process is said naming that process, refuses no dialog, and never writes over the other session's record", KIT, async ($, on) => {
+  const { w, call } = await offered($, on)
+  const asking = openElsewhere(w, 'offer:o1', T0 - MINUTE)
+  w.ctl.psFails = { pid: OTHER.pid, says: 'ps: operation not permitted' }
+  w.ctl.answer = 'afk'
+  const r = await ask($, call)
+  expect(r.deny).toBeUndefined()
+  expect(w.asked).toHaveLength(1)
+  // The look at this session's own process was answered, and only the other one failed.
+  expect(w.looked).toEqual([OWN_PROCESS.pid, OTHER.pid])
+  expect(w.logs).toEqual([expect.stringContaining(`${FAILED}record that the dialog on offer o1 is open (ps could not say whether process ${OTHER.pid} is running (exit 2: ps: operation not permitted)), so the dialog went ahead with no record of it`)])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending', asking })
+  expect(lapsed(w)).toEqual([])
 })
 
 test('rule 4: an offer stored under an earlier format holds no record of an open dialog, is asked as before, and keeps its format once answered', KIT, async ($, on) => {
@@ -237,6 +256,31 @@ test("rule 1: of two sessions opening a dialog on one offer at the same moment o
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending', asking: { session: 's2', pid: OTHER.pid } })
   expect(refusals(w, 'picker-refused')).toMatchObject([{ offer: 'o1', session: 's1', asking: { session: 's2' } }])
   expect(w.logs).toEqual([])
+})
+
+test("rule 1: another session's record that lands while this session's process is looked up, after the read and before the write, is never written over: the write is made over the version that was read, so it loses and the dialog is refused", KIT, async ($, on) => {
+  // Armed once the offer is made, so the first look of the dialog's hook is the one it lands in.
+  const seen = { armed: false, landed: 0 }
+  const held: { w?: W } = {}
+  const w = world($, on, {}, {
+    run: argv => {
+      if (argv[2] !== PROCESS_SCRIPT || held.w === undefined || !seen.armed || seen.landed > 0) return undefined
+      seen.landed += 1
+      openElsewhere(held.w, 'offer:o1', T0)
+      return undefined
+    },
+  })
+  held.w = w
+  await start($, w)
+  const call = handed(await offer($, TWO))
+  seen.armed = true
+  w.ctl.answer = 'As asked'
+  const r = await ask($, call)
+  expect(seen.landed).toBe(1)
+  expect(r.deny).toContain('Dan is already being asked to choose on offer o1 in another session: the one working in /w/other (session s2), where the dialog opened less than a minute ago.')
+  expect(w.asked).toEqual([])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending', asking: { session: 's2', pid: OTHER.pid } })
+  expect(w.looked).toEqual([OWN_PROCESS.pid, OTHER.pid])
 })
 
 test('an offer answered between the check of its picker and the opening of its dialog is not asked: the session is told to send the call again, which then names his answer', KIT, async ($, on) => {
@@ -429,6 +473,74 @@ test('rule 2: a question whose dialog was opened by a process that has ended, or
   ])
 })
 
+test("ps failing only at the look at the other session's process is said naming that process, refuses no dialog on the question, and never writes over the other session's record", KIT, async ($, on) => {
+  const { w, call } = await due($, on)
+  const asking = openElsewhere(w, 'owed:t1', T0 - MINUTE)
+  w.ctl.psFails = { pid: OTHER.pid, says: 'ps: operation not permitted' }
+  w.ctl.answer = 'afk'
+  const r = await ask($, call)
+  expect(r.deny).toBeUndefined()
+  expect(w.asked).toHaveLength(1)
+  const failed = w.logs.filter(l => l.startsWith(FAILED))
+  expect(failed).toEqual([expect.stringContaining(`${FAILED}record that the dialog on t1 is open (ps could not say whether process ${OTHER.pid} is running (exit 2: ps: operation not permitted)), so the dialog went ahead with no record of it`)])
+  expect(question(w)).toMatchObject({ v: 7, asking })
+  expect(question(w).answer).toBeUndefined()
+  expect(lapsed(w)).toEqual([])
+})
+
+/** Every write the store kept of the question, counted by the version the store holds it at. */
+const writesOf = (w: W | TW, key: string, from: number) => (w.versions[key] ?? 0) - from
+
+test('rule 3: an answered question built from parts holds his answer and no record of an open dialog, written in the one write', KIT, async ($, on) => {
+  const { w, call } = await due($, on)
+  const from = w.versions['owed:t1'] ?? 0
+  w.ctl.answer = KEEP_PATCH
+  await ask($, call)
+  expect(question(w)).toMatchObject({ answer: { chose: 'patch' } })
+  expect(question(w).asking).toBeUndefined()
+  expect(question(w).parts).toMatchObject({ lastAsked: { at: iso(T0), session: 's1' } })
+  // One write opened the dialog, one marked the wording it was asked at, and one answered it:
+  // nothing was written to clear the record.
+  expect(writesOf(w, 'owed:t1', from)).toBe(3)
+})
+
+test('rule 3: an answered question kept in the words an earlier format wrote holds his answer and no record of an open dialog, written in the one write', KIT, async ($, on) => {
+  const { w } = await offered($, on)
+  const older = {
+    v: 2,
+    id: 'q2',
+    kind: 'worded',
+    subject: `${APP}@12-faster-report`,
+    main: APP,
+    branch: '12-faster-report',
+    lasting: true,
+    shown: '12-faster-report in app',
+    at: AT,
+    session: 's1',
+    headless: false,
+    due: { at: AT, by: 'asked' },
+    worded: {
+      about: 'the short result for 12-faster-report in app',
+      lines: ['The page loads in 0.9 seconds.', 'Ship it, or keep going?'],
+      header: 'Result',
+      options: [
+        { chose: 'ship', label: 'Ship as is', description: 'It ships.', tells: 'the result ships as it is.' },
+        { chose: 'keep-going', label: 'Keep going', description: 'More is built.', tells: 'keep building.' },
+      ],
+    },
+  }
+  w.land('owed:q2', older)
+  const from = w.versions['owed:q2'] ?? 0
+  const read = readOwed('q2', older)
+  if (!('owed' in read)) throw new Error('the older question did not read')
+  w.ctl.answer = 'Ship as is'
+  expect((await ask($, JSON.parse(callFor(read.owed)))).deny).toBeUndefined()
+  expect(w.asked).toHaveLength(1)
+  expect(w.store['owed:q2']).toEqual({ ...older, answer: { at: AT, session: 's1', chose: 'ship' } })
+  // One write opened the dialog and one answered it: nothing was written to clear the record.
+  expect(writesOf(w, 'owed:q2', from)).toBe(2)
+})
+
 // ---- Rule 6: the turn end is not held for a question Dan is being asked in another session ----
 
 const HELD = 'The bigger is better guard owes Dan 1 question before this turn ends.'
@@ -463,10 +575,17 @@ test("rule 6: a turn end is held for a question whose record of an open dialog i
   w.land('owed:t1', { ...q, v: 7, under: q.v, asking: { session: 's0', pid: OWN_PROCESS.pid, started: OWN_PROCESS.started, cwd: '/w/app', at: iso(T0 - MINUTE) } })
   expect((await end($, w)).block).toContain(HELD)
   openElsewhere(w, 'owed:t1', T0 - MINUTE)
+  // Only the look at the other session's process fails, the one that says whether its dialog counts.
+  w.ctl.psFails = { pid: OTHER.pid, says: 'ps: operation not permitted' }
+  expect((await end($, w)).block).toContain(HELD)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([
+    expect.stringContaining(`${FAILED}read whether the question on t1 is being asked in another session (ps could not say whether process ${OTHER.pid} is running (exit 2: ps: operation not permitted)), so this turn end is held for it like one nobody is asking`),
+  ])
+  // Every look fails, the session's own first.
   w.ctl.psFails = 'ps: operation not permitted'
   expect((await end($, w)).block).toContain(HELD)
-  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
-  expect(w.logs.find(l => l.startsWith(FAILED))).toContain(`${FAILED}read whether the question on t1 is being asked in another session (ps could not say whether process ${OWN_PROCESS.pid} is running (exit 2: ps: operation not permitted)), so this turn end is held for it like one nobody is asking`)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(2)
+  expect(w.logs.filter(l => l.startsWith(FAILED))[1]).toContain(`${FAILED}read whether the question on t1 is being asked in another session (ps could not say whether process ${OWN_PROCESS.pid} is running (exit 2: ps: operation not permitted)), so this turn end is held for it like one nobody is asking`)
   expect(notHeld(w)).toEqual([])
 })
 
