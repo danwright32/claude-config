@@ -905,6 +905,33 @@ fire_push "git push" 0 "$R3"
 check "a three commit push is reviewed from the upstream's previous tip" "($R3_BEFORE..$R3_HEAD," "$OUT"
 
 # ===========================================================================
+# 7a. A push typed from a subfolder is reviewed on all the code it changed (claude-config#4050).
+# The code file patterns are read from the top of the repository: read in the folder the command
+# runs in, they matched only files under it, so a push typed in docs/ changed no code at all. Its
+# own repository, and waited for, so nothing below counts its review.
+# ===========================================================================
+R4_ORIGIN="$WORKDIR/r4.git"; git init -q --bare "$R4_ORIGIN"
+R4="$WORKDIR/r4"; git init -q "$R4"
+G4(){ git -C "$R4" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+G4 symbolic-ref HEAD refs/heads/main
+mkdir -p "$R4/src" "$R4/docs"; printf 'export const a = 0;\n' > "$R4/src/a.ts"; printf 'notes\n' > "$R4/docs/notes.txt"
+G4 add src/a.ts docs/notes.txt; G4 commit -q -m seed
+G4 remote add origin "$R4_ORIGIN"; G4 push -q -u origin main 2>/dev/null
+printf 'export const a1 = 1;\n' >> "$R4/src/a.ts"; G4 add src/a.ts; G4 commit -q -m c1
+G4 push -q 2>/dev/null
+R4_SHA="$(G4 rev-parse HEAD)"
+fire_push "git push" 0 "$R4/docs"
+check "#4050 a push typed from a subfolder starts a review of code outside that folder" "started in the background" "$OUT"
+check_not "#4050 and is not reported as a push that changed no code" "changed no code files" "$OUT"
+# Waited for only when one started: a review that never started would be waited out to the ceiling.
+case "$OUT" in
+  *"started in the background"*) wait_for_final "$R4_SHA" && ok || { bad "#4050 the review of the push typed from a subfolder finishes"; echo "  the hook said: $OUT"; } ;;
+  *) bad "#4050 the review of the push typed from a subfolder finishes (none started)" ;;
+esac
+r4_final=( "$AI_REVIEW_STATE_DIR"/*-"$R4_SHA".txt )
+check "#4050 and its record names the repository's folder, not the subfolder" $'repo=r4\n' "$(cat "${r4_final[0]:-/dev/null}" 2>/dev/null)"
+
+# ===========================================================================
 # 10. Where the push gate's lessons review reads the branch, no second review starts
 # (claude-config#1007, L301). pr-review-push-gate.sh holds every push of a branch other than the
 # default one for the whole branch review, every file type, on both Macs, so this review of the

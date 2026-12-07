@@ -121,6 +121,13 @@ fi
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# The detector is handed the folder the push runs in, by name, and everything else stands at the
+# top of the repository. An app that sits in a subfolder of its repository keeps public/ there, so
+# a push typed in that subfolder has that app's assets judged; the top has no asset folder to read.
+run_dir="$PWD"
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+[ -n "$top" ] || exit 0
+cd "$top" 2>/dev/null || exit 0
 
 [ -f "$SCANNER" ] || did_not_run "detector $SCANNER missing"
 command -v python3 >/dev/null 2>&1 || did_not_run "python3 not found"
@@ -144,7 +151,7 @@ if [ -n "$mb" ]; then
   esac
 fi
 
-out="$(python3 "$SCANNER" --repo "$repo_dir" --head HEAD --base "$from" 2>&1)"
+out="$(python3 "$SCANNER" --repo "$run_dir" --head HEAD --base "$from" 2>&1)"
 rc=$?
 
 # A judged run always ends with the detector's "Checked ..." summary. Python exits 1 on an uncaught

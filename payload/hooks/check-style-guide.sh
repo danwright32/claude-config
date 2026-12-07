@@ -109,6 +109,14 @@ scanner_refusal() {  # $1 = what is wrong
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# A pathspec is read relative to the folder git runs in, and the paths a push never scans are
+# written from the top of the repository, so the diffs below are taken from the top: read in a
+# subfolder they cut the scan to that folder (claude-config#4050). The folder the command runs in
+# is kept for the one reading written relative to it: the paths its git add names.
+run_dir="$PWD"
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+[ -n "$top" ] || exit 0
+cd "$top" 2>/dev/null || exit 0
 
 # The ref to judge against comes from the shared helper, not from a copy here (claude-config#339).
 # A second push gate needed the same answer, and two copies of "what is this push being compared
@@ -189,11 +197,10 @@ if [ "$commit_in_chain" -eq 1 ]; then
   # What the commit will take beyond the index, from the one reader every push hook shares
   # (claude-config#442, #457). This hook turned the add's scope into files itself, and so did two
   # others, each its own way; one of them read the whole working tree (L613).
-  pending_list="$(ps_pending_files "$cmd")"
+  pending_list="$(cd "$run_dir" 2>/dev/null && ps_pending_files "$cmd")"
   # WIDENED: the add could not be read (or names a path that is not there), so the list is the
   # whole working tree, and the refusal says so (L98, L11).
   [ "${pending_list%%$'\n'*}" = "WIDENED" ] && scope_unknown=1
-  top="$(git rev-parse --show-toplevel 2>/dev/null)"
   loop_input="$(printf '%s\n' "$pending_list" | tail -n +2)" || true
   while IFS= read -r f; do
     [ -n "$f" ] || continue

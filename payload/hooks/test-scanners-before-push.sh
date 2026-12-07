@@ -375,6 +375,14 @@ grep -q 'alpha' <<< "$o2" \
   && check "and does not accuse the one that passed" "it named alpha too: $o2" \
   || check "and does not accuse the one that passed" ok
 
+# --- the same push typed from a subfolder is this repository's push too (claude-config#4050): the
+#     marker is looked for at the top of the repository, not in the folder the command runs in.
+o2s="$(fire "$R2/payload/hooks" "git push")"; c2s=$?
+[ "$c2s" -eq 2 ] && check "#4050 a failing scanner blocks a push typed from a subfolder" ok \
+                 || check "#4050 a failing scanner blocks a push typed from a subfolder" "exit=$c2s out=$o2s"
+grep -q 'gamma' <<< "$o2s" \
+  && check "#4050 and names the scanner that failed" ok || check "#4050 and names the scanner that failed" "out=$o2s"
+
 # --- a suite that reads only its own fixtures is not a scanner and must not be run, or this gate
 #     becomes the whole suite and costs what the whole suite costs.
 grep -q 'plain beta ran' <<< "$o1" \

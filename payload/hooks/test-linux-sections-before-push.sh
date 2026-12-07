@@ -89,6 +89,13 @@ case "$o1" in *'LISTED alpha'*) check "and carries what the audit reported" ok ;
               *) check "and carries what the audit reported" "out=$o1" ;; esac
 case "$o1" in *'AUDIT_ON_LINUX=1'*) check "and it really asked for the Linux run" ok ;;
               *) check "and it really asked for the Linux run" "out=$o1" ;; esac
+# The same push typed from a subfolder is judged too (claude-config#4050): the runner and the audit
+# are looked for at the top of the repository, not in the folder the command runs in.
+run "$R1/tests" 'git push'
+[ "$RC" -eq 2 ] && check "#4050 a section failing on Linux blocks a push typed from a subfolder" ok \
+                || check "#4050 a section failing on Linux blocks a push typed from a subfolder" "rc=$RC out=$OUT"
+case "$OUT" in *'LISTED alpha'*) check "#4050 and carries what the audit reported" ok ;;
+               *) check "#4050 and carries what the audit reported" "out=$OUT" ;; esac
 # The push is read by the one reading of git (claude-config#1188), so env or sudo in front of git is
 # the same push; before, only rtk was looked past and these walked past every push gate.
 for pc in 'env GIT_TRACE=0 git push' 'sudo -E git push' 'env -u X git -c a.b=c push'; do

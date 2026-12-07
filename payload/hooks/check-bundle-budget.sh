@@ -157,6 +157,14 @@ ps_has_override "$cmd" ACCEPT_BUNDLE_GROWTH && accept="--accept"
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# A repository's own record and whatever reads it are looked for from the top of the repository:
+# git lists and searches relative to the folder it runs in, so from a subfolder neither was found
+# (claude-config#4050). The folder the push runs in is kept, because the build output is weighed
+# there: an app that sits in a subfolder of its repository builds into that subfolder.
+run_dir="$PWD"
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+[ -n "$top" ] || exit 0
+cd "$top" 2>/dev/null || exit 0
 
 # The repository judges its own bundle against a committed record, so this stands down and says
 # which record does the judging (claude-config#586).
@@ -231,7 +239,7 @@ case "$head_time" in
     say_and_allow "bundle-budget: could not read HEAD's commit time, so whether the build is fresh is unknown and the bundle was not judged." ;;
 esac
 
-out="$(python3 "$HOOK_DIR/lib/bundle-budget.py" --repo "$repo_dir" --head-time "$head_time" \
+out="$(python3 "$HOOK_DIR/lib/bundle-budget.py" --repo "$run_dir" --head-time "$head_time" \
   --remote "$remote" --state-dir "$state_dir" $accept 2>&1)"; rc=$?
 
 case "$rc" in

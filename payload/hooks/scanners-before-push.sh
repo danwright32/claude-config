@@ -500,6 +500,12 @@ export SCANNERS_GATE_RUNNING=1
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# Everything below is read from the top of the repository, the marker first: looked for in a
+# subfolder the push was typed in, it is not there, and the whole gate stood down with nothing said
+# (claude-config#4050).
+repo_dir="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+[ -n "$repo_dir" ] || exit 0
+cd "$repo_dir" 2>/dev/null || exit 0
 
 # Not this repository, so there is nothing here this hook knows how to run.
 [ -f payload/hooks/run-all-tests.sh ] || exit 0

@@ -147,6 +147,14 @@ fi
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# Every path git names below is written from the top of the repository, so a pending doc is
+# opened from there: looked for under a subfolder the push was typed in, it was never found and
+# its claims went unread (claude-config#4050). The folder the command runs in is kept for the one
+# reading written relative to it: the paths its git add names.
+run_dir="$PWD"
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+[ -n "$top" ] || exit 0
+cd "$top" 2>/dev/null || exit 0
 
 [ -f "$SCANNER" ] || hook_allow_notice "note: skipping the doc issue reference check: its scanner is missing at $SCANNER, so nothing was checked."
 
@@ -211,7 +219,7 @@ pending_paths=""
 pending_widened=0
 if [ "$commit_in_chain" -eq 1 ]; then
   pending_paths="$(git diff --cached --name-only --diff-filter=AMR 2>/dev/null)"
-  pending_list="$(ps_pending_files "$cmd")"
+  pending_list="$(cd "$run_dir" 2>/dev/null && ps_pending_files "$cmd")"
   [ "${pending_list%%$'\n'*}" = "WIDENED" ] && pending_widened=1
   pending_paths="${pending_paths}
 $(printf '%s\n' "$pending_list" | tail -n +2)"

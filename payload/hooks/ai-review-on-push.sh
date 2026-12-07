@@ -219,6 +219,12 @@ command -v python3 >/dev/null 2>&1 || say "skipped: python3 is not on PATH, and 
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# The code file patterns below are pathspecs, which git reads relative to the folder it runs in, so
+# the review is taken from the top of the repository: from a subfolder it saw only the code under
+# that folder (claude-config#4050).
+repo_dir="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+[ -n "$repo_dir" ] || exit 0
+cd "$repo_dir" 2>/dev/null || exit 0
 
 head_sha="$(git rev-parse HEAD 2>/dev/null)"
 [ -n "$head_sha" ] || say "skipped: could not read HEAD in $repo_dir."

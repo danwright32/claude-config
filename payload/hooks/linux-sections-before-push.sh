@@ -79,6 +79,13 @@ ps_is_git_push "$cmd" || exit 0
 # the push's.
 repo_dir="$(ps_repo_dir "$cmd" "$cwd" 2>/dev/null)" || repo_dir=""
 if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
+# The runner, the audit and the record's key are all read relative to the top of the repository,
+# which the folder the push runs in need not be (claude-config#4050). A top that cannot be found is
+# a target that cannot be seen, as above.
+if [ -n "$repo_dir" ]; then
+  repo_dir="$(git rev-parse --show-toplevel 2>/dev/null)" || repo_dir=""
+  if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
+fi
 
 _ls_state_dir="${LINUX_SECTIONS_STATE_DIR:-$HOME/.claude/state/linux-sections}"
 _ls_key(){   # -> this repository's record file, keyed on the origin remote

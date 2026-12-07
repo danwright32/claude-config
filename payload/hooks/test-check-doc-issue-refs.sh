@@ -595,6 +595,18 @@ want_code 0 "a push on its own judges the commits only, never the working tree"
 ( cd "$R" && printf '%s\n' "Unrelated." > docs/mine.md ) >/dev/null 2>&1
 run_hook "$BIN" "$R" "git add docs/mine.md && git commit -qm mine && git push"
 want_code 0 "an untracked doc the add does not name is not judged"
+# The same commit and push typed from a subfolder (claude-config#4050). The paths the commit takes
+# are written from the top of the repository, so the pending doc is opened from there: looked for
+# under the folder the command runs in it was never found, and its claims went unread.
+BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"
+R="$(mk_repo "$GH_URL")"
+( cd "$R" && printf '%s\n' "$PENDING_DOC" > docs/pii.md ) >/dev/null 2>&1
+run_hook "$BIN" "$R/docs" "git add pii.md && git commit -qm pii && git push"
+want_code 2 "#4050 a pending doc committed and pushed from a subfolder is judged"
+want_says "docs/pii.md:2" "#4050 and the refusal names it from the top of the repository"
+( cd "$R" && printf '%s\n' "Unrelated." > docs/mine.md ) >/dev/null 2>&1
+run_hook "$BIN" "$R/docs" "git add mine.md && git commit -qm mine && git push"
+want_code 0 "#4050 an untracked doc the add from a subfolder does not name is not judged"
 # And a commit then push on a branch level with its upstream answers for its own commit, not for
 # the last one already on the remote (the plain push range re-read it).
 BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"

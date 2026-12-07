@@ -412,6 +412,14 @@ want_rc 0 "a repository committing its own record and a hook reading it is not j
 want_says ".githooks/bundle-budget.txt" "and the stand down names the record"
 want_says ".githooks/pre-push" "and names the file that reads it"
 [ "$(record_total "$W")" = "$before_rec" ] && ok || bad "standing down must not touch the global record"
+# The same push typed from a subfolder stands down too (claude-config#4050): the record and its
+# reader are looked for from the top of the repository, where a search from the folder the command
+# runs in found neither and this guard judged a repository that judges itself.
+mkdir -p "$W/pkg"
+run_hook "$W/pkg" "git push"
+want_rc 0 "#4050 a push typed from a subfolder of a repository with its own record is not judged here"
+want_says ".githooks/bundle-budget.txt" "#4050 and the stand down names the record from the top of the repository"
+want_says ".githooks/pre-push" "#4050 and names the file that reads it"
 
 # --- #2600: the measurer leaves no bytecode in lib -------------------------------------------------
 # check-bundle-budget.sh runs it as plain python3, and its ratchet import left
