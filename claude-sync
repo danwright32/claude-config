@@ -18148,9 +18148,11 @@ PROCESSES_STALE=600
 
 # When this Mac last started being awake: the later of its boot and its last wake, so a counter that
 # could not poll while the Mac slept is not reported as stopped. Nothing when neither can be read.
+# sysctl exits non zero when either key is unreadable (always on Linux), while still printing the
+# other, so its status is dropped here: under pipefail it would otherwise end the caller.
 mac_awake_since(){
   if [ -n "${SYNC_WAKE_TIME:-}" ]; then printf '%s' "$SYNC_WAKE_TIME"; return 0; fi
-  sysctl -n kern.waketime kern.boottime 2>/dev/null \
+  { sysctl -n kern.waketime kern.boottime 2>/dev/null || true; } \
     | sed -n 's/^[^0-9]*sec *= *\([0-9][0-9]*\).*/\1/p' | sort -n | awk 'END { if (NR) print }'
 }
 

@@ -121,6 +121,13 @@ check "stuck: just installed, no heartbeat yet: nothing said" lacks "$out" "proc
 age "$AGENTS/$PROC.plist" "$(( NOW - 3600 ))"
 out="$(run stuck)"
 check "stuck: installed an hour ago and never polled is said" has "$out" "processes-never-ran	"
+NOSYSCTL="$WORK/stubs-no-sysctl"; mkdir -p "$NOSYSCTL"
+printf '#!/bin/bash\nexit 1\n' > "$NOSYSCTL/sysctl"; chmod +x "$NOSYSCTL/sysctl"
+saved_wake="$WAKE"; WAKE=""
+out="$(RUNPATH="$NOSYSCTL:$RUNPATH" run stuck)"; rc=$?
+check "stuck: a Mac whose wake and boot times cannot be read still finishes" test "$rc" -eq 0
+check "stuck: and still says the counter never polled, judged from its install time" has "$out" "processes-never-ran	"
+WAKE="$saved_wake"
 beat "$(( NOW - 7200 ))" ok -
 out="$(run stuck)"
 check "stuck: a heartbeat two hours old, awake for a day, is said as stopped" has "$out" "processes-stale	"
