@@ -307,7 +307,8 @@ RESERVED = {"!", "{", "if", "then", "else", "elif", "do", "while", "until", "tim
 # gate decides. A cd behind coproc moves no later command either way.
 # A caller asks in its own call, never through the environment: with --coproc=past as the first
 # argument when this file is run (--coproc=name says the other reading out loud; either is taken
-# off the arguments here), or by setting COPROC_PAST = True on the module before its code runs
+# off the arguments here, as is --modifiers=name, which the comment on ZSH_MODIFIERS below
+# explains), or by setting COPROC_PAST = True on the module before its code runs
 # when it is loaded. A variable would reach every program that loads this file from whatever a
 # session's environment held, and a cached judgement is keyed on none it does not know.
 # bash reads one word between coproc and a compound command as the coprocess's name

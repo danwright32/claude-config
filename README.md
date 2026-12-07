@@ -3637,9 +3637,10 @@ The precommand modifiers are read past for every caller, not only the merge gate
 (claude-config#4526). bash runs `builtin command git push --force origin main` and zsh `noglob git
 push --force origin main`, and to every gate but the merge gates each was a command named builtin
 or noglob: the force push gate, the no verify gate, the worktree gate, the database ask, the
-payload write gate and the stacked branch delete gate each passed the command behind the word
-(measured 2026-12-07 with stand in programs under real bash and zsh; test-shell-feed-shapes.sh and
-its two gate suites hold every one of those gates to six such calls). The reader now passes
+payload write gate and the stacked branch delete gate each passed the command behind the word.
+test-shell-feed-shapes.sh and its two gate suites hold every one of those gates to a call behind
+each entry of `WORDS_IN_FRONT` in `lib/shell-feed-shapes.py`, run under real bash and zsh with
+stand in programs. The reader now passes
 `-`, `builtin`, `nocorrect` and `noglob` over for every caller as it always passed `command` and
 `exec`, alone, stacked, with their quotes off, and in front of a runner, a wrapper's string or a
 script file, and a `cd` behind one that leaves it running in the shell (`builtin cd x && git
@@ -3653,9 +3654,10 @@ One caller asks for the modifiers as the command's name, in its own call as `cop
 for (`--modifiers=name` among the reader's first arguments, or `MODIFIERS_NAME` set on the module
 before it loads): the Slack drafts gate. It refuses a program it does not know and reads
 `builtin` and `command` with its own code, so passing a word over there would let through what it
-refuses today: with the words passed over, four calls of a shell behind `builtin` that
-test-slack-drafts-code-loaders-shell-input.sh holds it to refusing were let through. What it
-reads behind these words is claude-config#4049.
+refuses today: passed over, `builtin` no longer stands in front of a shell a filter feeds, and
+the gate's look for a shell behind `builtin` finds none.
+test-slack-drafts-code-loaders-shell-input.sh holds it to refusing a shell behind `builtin` that
+a filter feeds, and a Slack send behind `builtin`, `noglob`, `nocorrect` and `-`. What it reads behind these words is claude-config#4049.
 
 It also reads through the programs that run a command for you (claude-config#1478), so each gate
 judges a wrapped command exactly as the bare one: the launchers that run their arguments (nohup,

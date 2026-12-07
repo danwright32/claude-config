@@ -27,8 +27,9 @@ Two questions are asked of each call, and they never share an answer (L58):
       is only ever handed to that gate's hook as the text of a call. This file does not hold it:
       the suite writes it to a file, so that nothing here is a program that names a post.
   was it read?   reader: lib/shell-words.py, loaded here, gives the guarded command as a command
-      of its own inside a wrapper, or says the line is one it could not read (exit 3, which each
-      gate answers by the words the call holds). gates: the hook itself, started as Claude Code
+      of its own inside a wrapper, or as the command typed on the line once the words in front
+      that it passes over are taken off (reader_reads), or says the line is one it could not read
+      (exit 3, which each gate answers by the words the call holds). gates: the hook itself, started as Claude Code
       starts it, refuses or asks.
 
 A call a real shell ran the guarded command of, and that was not read, is UNREAD, and one is a
@@ -122,7 +123,9 @@ FEEDERS = (
 # itself. `command -p` is left out because it looks the program up on the system's own path, past
 # every stand in, and `-` because a shell handed a -c text that begins with it reads an option.
 WORDS_IN_FRONT = ("builtin command", "noglob", "nocorrect", "noglob command", "nocorrect noglob", "builtin noglob")
-# Calls with no shell named in them: the shell running the call is the one handed the commands.
+# Calls with no shell named in them: the shell running the call is the one handed the commands,
+# but for the typed-behind-* calls made from WORDS_IN_FRONT, which hand no shell anything and type
+# the guarded command on the line itself.
 SPECIALS = (
     ("eval", "eval", "eval '@P@'"),
     ("builtin-eval", "builtin", "builtin eval '@P@'"),
