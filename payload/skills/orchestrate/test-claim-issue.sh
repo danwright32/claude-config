@@ -1707,7 +1707,7 @@ is "#4598 the issue post fails: exit 2" 2 "$code"
 has "#4598 the issue post fails: says so" "COULD NOT TAKE OVER" "$out"
 is "#4598 the issue post fails: nothing on the pull request" 0 "$(pr_posted_count)"
 
-# 17b. A live claim by another session is never taken over: under 24 hours, or renewed since.
+# 17b. A live claim by another session is never taken over: inside the stale window, or renewed since.
 staged_4036 "$(theirs 3600 claim "$LAPSED")"
 run takeover "$REPO" 4036 "$LAPSED" "$WHY"
 is "#4598 take over of a live claim: exit 1" 1 "$code"
@@ -1723,7 +1723,7 @@ is "#4598 take over of a claim renewed 2 hours ago: exit 1" 1 "$code"
 has "#4598 take over of a claim renewed 2 hours ago: says it is still live" "TAKE OVER REFUSED:" "$out"
 is "#4598 take over of a claim renewed 2 hours ago: nothing posted" 0 "$(posted_count)"
 
-# 17c. A lapsed claim whose branch had a push inside the last 24 hours is not taken over: its work
+# 17c. A lapsed claim whose branch had a push inside the stale window is not taken over: its work
 # may be under way under a session that did not renew.
 staged_4036 "$(theirs $((25 * 3600)) claim "$LAPSED")"
 echo "$LAPSED $((NOW - 5 * 3600))" >>"$FAKE/pushes"

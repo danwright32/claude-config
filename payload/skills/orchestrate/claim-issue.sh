@@ -320,7 +320,8 @@ live_claims() {
     # header): the branch name passes from that claim to the session taking it over, when it was
     # that claim name. The release line beside it is what ends the claim.
     NF == 7 && $2 == "<!--" && $3 == "orchestrate-takeover" && $7 == "-->" &&
-      $1 ~ /^[0-9]+$/ && $4 ~ /^branch=/ &&
+      $1 ~ /^[0-9]+$/ &&
+      $4 ~ /^branch=/ &&
       $5 ~ /^host=[^,]+,session=[0-9a-f]+$/ && $6 ~ /^from=[^,]+,session=[0-9a-f]+$/ {
       b = substr($4, 8); h = substr($5, 6); f = substr($6, 6)
       if (length(h) - index(h, ",session=") - 8 != 12 || length(f) - index(f, ",session=") - 8 != 12) next
