@@ -38,7 +38,7 @@ sfs_setup
 echo "the generator: the same calls every time, and as many as its parts make"
 # Feeders, launches, calls with no shell named, and calls in all. A part added or removed changes
 # this line on purpose, in the commit that does it.
-EXPECTED_COUNTS="32 20 12 652"
+EXPECTED_COUNTS="32 20 18 658"
 got="$(python3 -B "$SFS_ENGINE" count 2>&1)"
 if [ "$got" = "$EXPECTED_COUNTS" ]; then check "the parts make the calls expected" ok
 else check "the parts make the calls expected" "count printed [$got], expected [$EXPECTED_COUNTS]"; fi
@@ -68,6 +68,15 @@ for want in \
   if grep -qxF -- "\"$want\"" "$WORK/list-calls"; then check "the list holds a shape the issue names" ok
   else check "the list holds a shape the issue names" "not found: $want"; fi
 done
+# The guarded command typed behind a word the shell reads past (claude-config#4526).
+for want in \
+  "builtin command git worktree add /tmp/x -b y" \
+  "noglob git worktree add /tmp/x -b y" \
+  "nocorrect git worktree add /tmp/x -b y" \
+  "nocorrect noglob git worktree add /tmp/x -b y"; do
+  if grep -qxF -- "\"$want\"" "$WORK/list-calls"; then check "the list holds the command typed behind a word in front" ok
+  else check "the list holds the command typed behind a word in front" "not found: $want"; fi
+done
 
 echo "the reader: every call a real shell runs the guarded command of is read, or named as unreadable"
 if sfs_run "the reader, every call" reader --hooks "$DIR" --work "$WORK/reader"; then
@@ -83,20 +92,22 @@ if sfs_run "the reader, every call" reader --hooks "$DIR" --work "$WORK/reader";
 fi
 
 echo "the reader says which readings may leave a command out, and which commands hand a shell a text unread"
-says() {   # says <label> <command> <wanted: read_crudely() as a digit, then each command handed_unread() gives, in [ ], a + after one whose text the line wrote to a file first>
+says() {   # says <label> <command> <wanted: read_crudely() as a digit, then each command handed_unread() gives, in [ ], a + after one whose text the line wrote to a file first> [names: read as a caller that asks for builtin and the shell's other words in front as the command's name]
   local got
   got="$(printf '%s' "$2" | python3 -B -c '
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("sw", sys.argv[1])
 sw = importlib.util.module_from_spec(spec)
+sw.MODIFIERS_NAME = sys.argv[2] == "names"
 spec.loader.exec_module(sw)
 s = sys.stdin.read()
 print("%d%s" % (sw.read_crudely(s), "".join("[%s]%s" % (c, "+" if made else "") for c, made in sw.handed_unread(s))))
-' "$DIR/lib/shell-words.py" 2>&1)"
+' "$DIR/lib/shell-words.py" "${4:-}" 2>&1)"
   if [ "$got" = "$3" ]; then check "$1" ok; else check "$1" "got $got, wanted $3"; fi
 }
 says "a filter's output run by a shell is crude, and the shell is handed it unread" "$(printf "sed -e 's/^#//' <<'EOF' | sh\n#true\nEOF")" "1[sh]"
-says "the same behind builtin command gives the command from builtin on" "$(printf "sed -e 's/^#//' <<'EOF' | builtin command sh\n#true\nEOF")" "1[builtin command sh]"
+says "the same behind builtin command gives the command from builtin on, to a caller that asks for builtin as a name" "$(printf "sed -e 's/^#//' <<'EOF' | builtin command sh\n#true\nEOF")" "1[builtin command sh]" names
+says "#4526 and the shell itself to every other caller, which is read past builtin command" "$(printf "sed -e 's/^#//' <<'EOF' | builtin command sh\n#true\nEOF")" "1[sh]"
 says "a script a filter writes and a shell then runs is handed unread, from a file the line wrote" "sed 's/a/b/' x.sh > f.sh; bash f.sh" "1[bash f.sh]+"
 says "an assignment in front is not part of the command given" "sed 's/a/b/' x.sh > f.sh; A=1 bash f.sh" "1[bash f.sh]+"
 says "a file a filter writes, read back as a shell's input, is from a file the line wrote" "sed 's/a/b/' x.sh > f.sh; bash < f.sh" "1[bash < f.sh]+"
@@ -154,6 +165,9 @@ feeds() {   # feeds <label> <command> <feed, as python writes it> <wanted: every
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("sw", sys.argv[1])
 sw = importlib.util.module_from_spec(spec)
+# feed="builtin" is asked by a caller that reads builtin as the name of the command, so that is
+# how the reader is loaded for it.
+sw.MODIFIERS_NAME = sys.argv[2] == "builtin"
 spec.loader.exec_module(sw)
 feed = {"True": True, "False": False}.get(sys.argv[2], sys.argv[2])
 print(" | ".join(t.strip() for _, t, _, _, _ in sw.every_command(sys.stdin.read(), feed=feed)))
@@ -164,6 +178,8 @@ feeds "asked for nothing, the piped words follow the shell" "echo 'git status' |
 feeds "feed=False leaves the piped words out" "echo 'git status' | bash" False "echo 'git status' | bash"
 feeds "feed=False leaves out a file the line writes and runs" "echo 'git status' > f.sh; bash f.sh" False "echo 'git status' > f.sh | bash f.sh"
 feeds "feed=False still reads a string" "bash -c 'git status'" False "bash -c 'git status' | git status"
+feeds "#4526 asked for nothing, the words piped to a shell behind builtin follow it too" "echo 'git status' | builtin command bash" True "echo 'git status' | builtin command bash | git status"
+feeds "#4526 and so do those piped to a shell behind noglob" "echo 'git status' | noglob bash" True "echo 'git status' | noglob bash | git status"
 feeds "feed=builtin leaves the piped words out of a shell with no builtin in front" "echo 'git status' | bash" builtin "echo 'git status' | bash"
 feeds "feed=builtin gives the words piped to a shell behind builtin" "echo 'git status' | builtin command bash" builtin "echo 'git status' | builtin command bash | git status"
 feeds "feed=builtin gives a process substitution a shell behind builtin reads" "A=1 builtin command sh < <(echo 'git status')" builtin "echo 'git status' | A=1 builtin command sh < <(echo 'git status') | git status"
