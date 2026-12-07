@@ -17,7 +17,7 @@ holding such a line is refused outright; its ask belongs in a mod.
 
 Exit codes: 0 every surface that asks reads the helper (the count is printed, so a scan that matched
 nothing is seen as such); 1 a surface asks without it, each named with its file and line; 2 the
-payload has no mods folder to read.
+payload has no mods folder to read, or a file in it could not be read.
 """
 import os
 import re
@@ -37,7 +37,9 @@ def code_lines(path, hash_comments=False):
         with open(path, encoding='utf-8', errors='replace') as f:
             lines = f.read().split('\n')
     except OSError as err:
-        raise SystemExit(f'check-step-owner: {path} could not be read ({err}), so whether it asks for a card cannot be told.')
+        # A scan that could not run is not a surface found asking, so it keeps its own code.
+        print(f'check-step-owner: {path} could not be read ({err}), so whether it asks for a card cannot be told. Nothing was passed.')
+        sys.exit(2)
     for n, line in enumerate(lines, 1):
         s = line.strip()
         if hash_comments:

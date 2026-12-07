@@ -92,6 +92,15 @@ const ask = \`Put it on the card with the \${STEPS} tool.\`")"
 out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && grep -q 'register.ts:1' <<< "$out" && ok || bad "a mod naming the tool through a constant is judged asking (rc $rc)" "$out"
 
+# 12. A hooks file that cannot be read is a scan that could not run, never a surface found asking:
+# its own code, 2, naming the file.
+D="$(mk unreadable "$ASK")"
+chmod 000 "$D/mods/asker/hooks/register.ts"
+out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
+chmod 644 "$D/mods/asker/hooks/register.ts"
+[ "$rc" -eq 2 ] && grep -q 'mods/asker/hooks/register.ts' <<< "$out" && grep -q 'could not be read' <<< "$out" && ok \
+  || bad "a hooks file that cannot be read exits 2, naming it and saying it could not be read (rc $rc)" "$out"
+
 # 7. A payload with no mods folder is a refusal, never a pass over nothing read.
 out="$(python3 "$TOOL" "$TMP/nothing-here" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && ok || bad "a payload that is not there is refused with its own code (rc $rc)" "$out"
