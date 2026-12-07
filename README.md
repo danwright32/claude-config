@@ -15427,7 +15427,11 @@ question says what git shows was built under the release: where nothing was, it 
 versions again, and where the guard could not tell, it says so and never words the job as
 built. The list at a session start measures a release the same way before it names it. Any
 other wording under that source is refused, and only a label Dan chose in the dialog is
-recorded. The hold is a `classic.Stop` hook, which runs only while the managed
+recorded. Two or more on return questions due at once are asked together (#4561):
+`mcp__bigger-is-better__batch` builds one picker for them, tick boxes for up to three and one
+stated answer for more (beside choosing them himself, which is read back to him in a second picker
+before it is recorded), and each is recorded as a single pick is.
+The hold is a `classic.Stop` hook, which runs only while the managed
 settings file keeps Claude Code's security default out of first place; without it the list at
 each start still stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away").
 Since #4182 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a
@@ -16112,7 +16116,7 @@ never sent again unchanged and run, and after which its session did not finish t
 (#3223). That work counts as finished when every issue the session had claimed by then, and not yet
 ended, was noted done afterwards; a session holding no claim finished its work when it later noted
 something done or a step of progress. A real refusal by the check is always
-its own row. At wake, Parked and failed rows in the same words are one picker saying how many there
+its own row. At wake, Parked and failed rows in the same words are one row saying how many there
 are (#3223). How an issue ended is read from one record, its session's done note (#3276): an end
 the overnight driver wrote (its park after 2 hours, a limit the code sets, not measured; its
 attempts limit; its circuit breaker) is not
@@ -16120,6 +16124,13 @@ listed when the session that held the issue noted it done, before that end or af
 driver times a claim, not the work, and a claim left held after its done note keeps counting. Under
 Done one sentence says how many finished issues took longer than the 2 hours, measured from claim
 to done note.
+
+The morning after, every row that needs Dan is asked in one picker (#4561): tick boxes for the
+merges, the held actions and the report's rows, with rows that do not fit put on a page he ticks and
+a second picker that reads the page back before anything is done. A row a fact has settled since it
+was noted (its work merged, its worktree gone, GitHub answering again, every refused call finished)
+is told to him in one line and not asked. Each report says how many pickers the morning before it
+asked, and lists it under Needs a look when one session asked more than two.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude
 Code itself, in a scratch home folder and a scratch repository that never reach GitHub: `/sleep`,
