@@ -56,8 +56,9 @@ export const sameQuestion = (sent: unknown, own: MorningQuestion): boolean => {
   return options.every((o: unknown, i) => isFields(o) && hasOnly(o, ['label', 'description']) && o.label === own.options[i]?.label && o.description === own.options[i]?.description)
 }
 
-// The fields of a call the engine adds, which the dialog never draws.
-const ENGINE_FIELDS = ['tool', 'tool_use_id', 'requestMeta']
+// The fields of a call the engine adds, which the dialog never draws. An agent's id is not among
+// them: only the main session asks the morning picker.
+const ENGINE_FIELDS = ['tool', 'tool_use_id', 'requestMeta', 'consent']
 
 /**
  * Whether a call is, to the letter, the morning picker `kept`: the same questions in order under

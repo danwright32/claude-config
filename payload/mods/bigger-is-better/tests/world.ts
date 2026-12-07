@@ -71,6 +71,11 @@ export const scope: { name: string; register: Register } = {
       const scopeModes = { isAway: async () => ask('isAway'), isAsleep: async () => ask('isAsleep'), sleepNote: async (note: unknown) => ask('sleepNote', note) }
       return { ...built, scopeModes } as typeof built
     })
+    // The morning picker scope modes keeps in its own state, which only it can write.
+    on('command.run', { command: 'keep-morning' }, async ($, e) => {
+      await $.state.set({ plugin: 'scope-modes', key: 'morningPicker' } as never, JSON.parse(e.args) as never)
+      return { text: 'kept' }
+    })
   },
 }
 export const live: { name: string; register: Register } = {
@@ -162,6 +167,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const ctl: {
     // Dan's answer in the dialog: a label, words he typed, the dialog closing by itself, or nothing.
     answer?: string | 'afk'
+    // Dan's answer to each question of a call of several, by the question's words; in place of `answer`.
+    answers?: Record<string, unknown>
     // The dialog refused beneath this mod, as another guard or Dan's Esc refuses it.
     askDenied?: string
     // The dialog answering for other words than it was sent, as a hook beneath that reworded the question would make it.
@@ -284,6 +291,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     const first = (sent.questions ?? [])[0]
     const q = first && ctl.drawnAs !== undefined ? { ...first, question: ctl.drawnAs } : first
     if (ctl.answer === 'afk') return { result: { questions: [q], answers: {}, afkTimeoutMs: 60_000 } } as never
+    if (ctl.answers !== undefined) return { result: { questions: sent.questions, answers: ctl.answers } } as never
     return { result: { questions: [q], answers: q && ctl.answer !== undefined ? { [q.question]: ctl.answer } : {} } } as never
   })
   const ok = (stdout: string): Run => ({ exitCode: 0, stdout, stderr: '' })

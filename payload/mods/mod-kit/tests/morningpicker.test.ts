@@ -51,6 +51,7 @@ test('a call is the one kept only when every question, the source and the parts 
   const sent = (over: Record<string, unknown> = {}) => ({ tool: 'AskUserQuestion', tool_use_id: 'q1', ...JSON.parse(JSON.stringify(CALL)), ...over })
   expect(sameCall(CALL, sent())).toBe(true)
   expect(sameCall(CALL, sent({ answers: {} }))).toBe(true)
+  expect(sameCall(CALL, sent({ consent: { by: 'dan' }, requestMeta: {} }))).toBe(true)
   expect(sameCall(CALL, sent({ answers: { [MERGE.question]: '3.1 Merge #41' } }))).toBe(false)
   expect(sameCall(CALL, sent({ agentId: 'a1' }))).toBe(false)
   expect(sameCall(CALL, sent({ title: 'More words.' }))).toBe(false)
