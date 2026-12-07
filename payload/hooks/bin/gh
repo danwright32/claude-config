@@ -40,17 +40,20 @@ fi
 # handed. So a call that merges a pull request is put to every merge gate first, by
 # lib/merge-gates.sh, and runs only when each allows it. With that file not loadable nothing says
 # whether the call merges, so one naming a merge, by the words every merge gate filters on, is
-# refused: a guard that did not run is not one that found nothing. The library is named from this
-# file's own folder as written, set plainly, which is the form a reader that follows this file's
-# sources without running it can work out.
+# refused: a guard that did not run is not one that found nothing. So is one that sends GraphQL a
+# document from a file or from standard input, which names no merge and may hold one. The library
+# is named from this file's own folder as written, set plainly, which is the form a reader that
+# follows this file's sources without running it can work out. It is asked in this shell, never in
+# a substitution: it reads the standard input of a call that sends GraphQL a document on it, and
+# leaves this shell's standard input as the same bytes for gh.
 mg_bin="${BASH_SOURCE[0]%/*}"; [ "$mg_bin" != "${BASH_SOURCE[0]}" ] || mg_bin=.
 # shellcheck source=../lib/merge-gates.sh
 if { . "$mg_bin/../lib/merge-gates.sh" 2>/dev/null && declare -F mg_gh_judge >/dev/null; }; then
   mg_gh_judge "$@" || exit 1
 else
   case "$*" in
-    *merge*|*Merge*|*enqueuePullRequest*)
-      echo "gh: this call was not sent to GitHub. The guard on gh ($here/gh) could not load $here/../lib/merge-gates.sh, or lib/merge-first-words.sh beneath it, which says whether a call merges a pull request and asks the merge gates about one that does, so this call, which names a merge, was judged by nothing. Reinstall the hooks with claude-sync pull." >&2
+    *merge*|*Merge*|*enqueuePullRequest*|*graphql*@*|*@*graphql*|*graphql*--input*|*--input*graphql*)
+      echo "gh: this call was not sent to GitHub. The guard on gh ($here/gh) could not load $here/../lib/merge-gates.sh, or lib/merge-first-words.sh beneath it, which says whether a call merges a pull request and asks the merge gates about one that does, so this call, which names a merge or sends GraphQL a document from a file or from standard input, was judged by nothing. Reinstall the hooks with claude-sync pull." >&2
       exit 1 ;;
   esac
 fi

@@ -15,8 +15,14 @@
 #   pin     the commit the merge is pinned to (--match-head-commit, sha=, expectedHeadOid), or empty
 #   why     for untold, which part could not be read: doc, spread, noid, many, endpoint, or for a
 #             repository flag gh cannot read, repo (a value that is not [HOST/]OWNER/REPO) and norepo
-#             (no value at all), claude-config#1186
+#             (no value at all), claude-config#1186; and for a GraphQL document read from a file
+#             (claude-config#4360), filedoc (it merges a pull request) and nofile (the file could
+#             not be read)
 #   detail  for untold, the words concerned (the endpoint, the file), for the sentence a gate says
+#
+# The line is printed once, at the end, and a run that finished exits 0. A run that ends without
+# the line, or with any other exit status, is read by mt__read_selector as a reader that stopped,
+# which every gate refuses: never as a command that runs no merge.
 #
 # One reader for both routes, because gh takes the repository and the number from the one command
 # and a gate that reads either without the other asks one repository about another repository's
@@ -34,9 +40,15 @@
 # that view. A newline starts a new command the way a semicolon does, and the walk stops at the first
 # token it cannot read.
 import importlib.util
+import json
 import os
 import re
+import stat
 import sys
+
+# A word of the command that is not UTF-8 arrives as text that cannot be encoded again, and the
+# answer that names it is still printed, with a mark where that text was.
+sys.stdout.reconfigure(errors="replace")
 
 cmd = os.environ.get("MT_CMD", "")
 # A newline starts a new command the way a semicolon does, and a backslash before one does not.
@@ -374,6 +386,141 @@ def read_api(front, after):
     return found
 
 
+# ---- a document gh reads from a file -------------------------------------------------------------
+# gh api reads the request's GraphQL document from a file when told to (-F query=@file, or the whole
+# request body with --input file), and the command then names no merge (claude-config#4360).
+# merge-target.sh asks for the file to be read (MT_DOC_FILES=1) only for a command that names no
+# merge anywhere: one that does was refused before any file was read, and still is, so reading a
+# file lets through nothing that was refused without it. MT_DOC_DIR is the folder a relative name
+# is read from, empty when the command's gh api calls stand in more than one folder or in one that
+# cannot be told. -f sends the text after the equals sign as it is, so it names no file.
+READ_DOCS = os.environ.get("MT_DOC_FILES") == "1"
+DOC_DIR = os.environ.get("MT_DOC_DIR", "")
+# Looked for as plain text anywhere in what the file holds, comments and strings included: a
+# fragment a mutation spreads is written in the same document, so a merge reached through one is
+# found without following it, and a read of mergeable or mergeStateStatus is not one of these
+# names. No edge of a word is asked for on either side, because what stands beside a name is the
+# writer's to choose (the last letter of an escape, say). A document that holds a name inside a
+# longer word is refused with the rest, which is the safe side to be wrong on.
+MERGE_NAMES = ("mergePullRequest", "enablePullRequestAutoMerge", "enqueuePullRequest")
+# The most of a document that is read, 1 MiB. A GraphQL document or request body is far smaller,
+# and a file over this is refused as unread, since a part of one says nothing about the rest.
+DOC_MAX_BYTES = 1048576
+
+
+def merge_name_in(held):
+    """The first merge name `held` holds, text or bytes, or None."""
+    for name in MERGE_NAMES:
+        if (name if isinstance(held, str) else name.encode("ascii", "strict")) in held:
+            return name
+    return None
+
+
+class Pairs(list):
+    """A JSON object as the parser read it: its keys and values in the order written, so a key
+    written twice keeps both of its values."""
+
+
+def body_strings(text):
+    """Every key and every string a JSON text holds, at any depth, as the parser read them: the
+    parser reads the escapes, and no value is dropped for a later one of the same key. Raises
+    what the parser raises. It walks with a list of its own, so nesting the parser followed does
+    not stop it."""
+    out, todo = [], [json.loads(text, object_pairs_hook=Pairs)]
+    while todo:
+        value = todo.pop()
+        if isinstance(value, str):
+            out.append(value)
+        elif isinstance(value, Pairs):
+            for key, inner in value:
+                out.append(key)
+                todo.append(inner)
+        elif isinstance(value, list):
+            todo.extend(value)
+    return out
+
+
+def names_device(path):
+    """Whether `path` is under /dev or /proc, as written or once its links are followed: a device
+    or an open descriptor (/dev/stdin, /dev/fd/0). What this reader would find there is its own,
+    which holds nothing when a command is typed, and gh reads the call's. Capitals count as the
+    same name, as they do on a disk that does not tell them apart."""
+    for p in (os.path.normpath(path), os.path.realpath(path)):
+        p = "/" + p.lstrip("/").lower()
+        if p in ("/dev", "/proc") or p.startswith(("/dev/", "/proc/")):
+            return True
+    return False
+
+
+def file_document(name, body):
+    """What a GraphQL document in the file `name` makes of the call: None when it merges no pull
+    request, else an untold merge, `filedoc` for a document that merges one and `nofile` for a file
+    that could not be read. Only a regular file of at most DOC_MAX_BYTES is read, links followed:
+    a device, an open descriptor, a pipe, a folder and a larger file are each one that could not
+    be. `body` is true for --input, whose file is the whole request, JSON: its bytes are
+    searched first, then every key and every string a parser reads from it. A body whose JSON
+    cannot be parsed is one that could not be read."""
+    path = name
+    if body and name.startswith("~/"):
+        # A word a typed command starts with a tilde is one the shell fills in before gh sees it.
+        path = os.path.expanduser(name)
+    if not os.path.isabs(path):
+        if not DOC_DIR:
+            return {"route": "untold", "why": "nofile",
+                    "detail": "%s: the folder it is read from cannot be told from the command" % name}
+        path = os.path.join(DOC_DIR, path)
+    if names_device(path):
+        return {"route": "untold", "why": "nofile",
+                "detail": "%s: it is a device or an open descriptor, and what gh reads from one is not here to read" % path}
+    try:
+        # Asked before the open: opening a pipe waits for its writer, and takes what gh was to read.
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return {"route": "untold", "why": "nofile",
+                    "detail": "%s: it is not a regular file, and only one is read here" % path}
+        with open(path, "rb") as f:
+            data = f.read(DOC_MAX_BYTES + 1)
+    except OSError as e:
+        return {"route": "untold", "why": "nofile", "detail": "%s: %s" % (path, e.strerror or "it could not be opened")}
+    if len(data) > DOC_MAX_BYTES:
+        return {"route": "untold", "why": "nofile",
+                "detail": "%s: it holds more than %d bytes, and no more than that is read here" % (path, DOC_MAX_BYTES)}
+    # The bytes are searched before anything parses them, so a body no parser gets through is
+    # still read.
+    found = merge_name_in(data)
+    if not found and body:
+        # A body that is not JSON this reader can parse (bytes that are not UTF-8, another
+        # encoding, nesting past what the parser follows) is one it did not read, whatever kind
+        # of error it stops with. Nothing here reads an escape itself: the parser does.
+        try:
+            strings = body_strings(data.decode("utf-8", "strict"))
+        except Exception as e:  # noqa: BLE001
+            return {"route": "untold", "why": "nofile",
+                    "detail": "%s: it is a request body whose JSON could not be read (%s)" % (path, type(e).__name__)}
+        for held in strings:
+            found = merge_name_in(held)
+            if found:
+                break
+    if found:
+        return {"route": "untold", "why": "filedoc", "detail": "%s: %s" % (path, found)}
+    return None
+
+
+def named_document(flags, fields, has_input):
+    """The answer for a GraphQL call whose document is not written in the command, when files are
+    read: file_document's for the file it names, and None for a call that names none or reads
+    standard input, which is not here to read. The guard on gh reads standard input where the call
+    runs and names the file it kept it in (lib/merge-gates.sh)."""
+    if has_input:
+        names = [v for k, v in flags if k == "--input" and isinstance(v, str)]
+        name, body = (names[-1] if names else ""), True
+    else:
+        q = [v for k, v in fields if v.startswith("query=")]
+        name, body = (q[-1][len("query=@"):] if q else ""), False
+    if name in ("", "-"):
+        return None
+    return file_document(name, body)
+
+
 def read_api_route(args, named):
     flags, plain = api_flags(args)
     endpoint = plain[0] if plain else ""
@@ -402,6 +549,8 @@ def read_api_route(args, named):
                 v = v[len("query="):]
                 query = None if (k in ("-F", "--field") and v.startswith("@")) else v
         if query is None:
+            if READ_DOCS:
+                return named_document(flags, fields, has_input)
             detail = ""
             for k, v in fields:
                 if v.startswith("query="):
