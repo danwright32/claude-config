@@ -121,9 +121,10 @@ fi
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
-# The detector is handed the folder the push runs in, by name, and everything else stands at the
-# top of the repository. An app that sits in a subfolder of its repository keeps public/ there, so
-# a push typed in that subfolder has that app's assets judged; the top has no asset folder to read.
+# Everything stands at the top of the repository, and the folder the push runs in is kept by name.
+# The detector reads the folder it is handed, so a push typed in a subfolder is judged twice: at
+# the top, where an app at the top keeps public/, and in that folder, where an app that sits in a
+# subfolder of its repository keeps its own (claude-config#4050).
 run_dir="$PWD"
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 [ -n "$top" ] || exit 0
@@ -151,27 +152,85 @@ if [ -n "$mb" ]; then
   esac
 fi
 
-out="$(python3 "$SCANNER" --repo "$run_dir" --head HEAD --base "$from" 2>&1)"
-rc=$?
-
+# One reading of one folder. Sets R_OUT, and R_KIND to clean, none (no asset folder there), findings,
+# or unmeasured with R_WHY saying what failed.
+#
 # A judged run always ends with the detector's "Checked ..." summary. Python exits 1 on an uncaught
 # exception too, so exit 1 WITHOUT that line is a crash, not a set of findings, and is reported as
 # not having run rather than turned into a refusal about something nobody measured (L11).
-summary="$(printf '%s\n' "$out" | awk '/^Checked /{s = $0} END{print s}')"
-last_line="$(printf '%s\n' "$out" | awk 'NF{s = $0} END{print s}')"
+read_folder(){  # $1 = the folder handed to the detector
+  local rc summary last_line
+  R_OUT="$(python3 "$SCANNER" --repo "$1" --head HEAD --base "$from" 2>&1)"; rc=$?
+  R_WHY=""
+  summary="$(printf '%s\n' "$R_OUT" | awk '/^Checked /{s = $0} END{print s}')"
+  last_line="$(printf '%s\n' "$R_OUT" | awk 'NF{s = $0} END{print s}')"
+  case "$rc" in
+    0) R_KIND=clean ;;
+    2) R_KIND=none ;;
+    1) if [ -n "$summary" ]; then R_KIND=findings
+       else R_KIND=unmeasured; R_WHY="detector exited 1 without a summary: $last_line"; fi ;;
+    3) R_KIND=unmeasured; R_WHY="$(printf '%s\n' "$R_OUT" | awk 'NR == 1')" ;;
+    *) R_KIND=unmeasured; R_WHY="detector exited $rc: $last_line" ;;
+  esac
+}
 
-case "$rc" in
-  0)
-    hook_allow_notice "$out" ;;
-  2)
-    hook_allow_notice "ASSET CHECK SKIPPED: $out" ;;
-  1)
-    [ -n "$summary" ] || did_not_run "detector exited 1 without a summary: $last_line" ;;
-  3)
-    did_not_run "$(printf '%s\n' "$out" | awk 'NR == 1')" ;;
-  *)
-    did_not_run "detector exited $rc: $last_line" ;;
-esac
+# The folder the push was typed in, as git names it from the top: empty at the top itself, where
+# there is one folder and one reading.
+sub="$(cd "$run_dir" 2>/dev/null && git rev-parse --show-prefix 2>/dev/null)"
+sub_findings=0
+read_folder "$top"
+if [ -z "$sub" ]; then
+  case "$R_KIND" in
+    clean) hook_allow_notice "$R_OUT" ;;
+    none) hook_allow_notice "ASSET CHECK SKIPPED: $R_OUT" ;;
+    unmeasured) did_not_run "$R_WHY" ;;
+  esac
+  out="$R_OUT"
+else
+  # Typed in a subfolder, the push is judged in both places: the top, where an app at the top keeps
+  # its assets, and the typed folder, where an app in a subfolder keeps its own.
+  t_kind="$R_KIND"; t_out="$R_OUT"; t_why="$R_WHY"
+  read_folder "$run_dir"
+  s_kind="$R_KIND"; s_out="$R_OUT"; s_why="$R_WHY"
+  [ "$s_kind" = findings ] && sub_findings=1
+  no_dir="no public/, static/ or assets/ directory there, so no assets to judge."
+  if [ "$t_kind" != findings ] && [ "$s_kind" != findings ]; then
+    if [ "$t_kind" = none ] && [ "$s_kind" = none ]; then
+      hook_allow_notice "ASSET CHECK SKIPPED: No public/, static/ or assets/ directory at the top of the repository or in $sub, so there were no assets to judge."
+    fi
+    case "$t_kind" in
+      clean) t_line="At the top of the repository: $t_out" ;;
+      none) t_line="At the top of the repository: $no_dir" ;;
+      *) t_line="ASSET CHECK DID NOT RUN at the top of the repository ($t_why). Push allowed ungated there." ;;
+    esac
+    case "$s_kind" in
+      clean) s_line="In $sub, the folder this push was typed in: $s_out" ;;
+      none) s_line="In $sub, the folder this push was typed in: $no_dir" ;;
+      *) s_line="ASSET CHECK DID NOT RUN in $sub, the folder this push was typed in ($s_why). Push allowed ungated there." ;;
+    esac
+    hook_allow_notice "$t_line
+$s_line"
+  fi
+  # At least one reading has findings. Each is printed under the folder its paths are written from.
+  case "$t_kind" in
+    findings) t_part="At the top of the repository:
+$t_out" ;;
+    clean) t_part="At the top of the repository: $t_out" ;;
+    none) t_part="" ;;
+    *) t_part="At the top of the repository: not judged ($t_why)." ;;
+  esac
+  case "$s_kind" in
+    findings) s_part="In $sub, the folder this push was typed in (each path below is written from $sub):
+$s_out" ;;
+    clean) s_part="In $sub, the folder this push was typed in: $s_out" ;;
+    none) s_part="" ;;
+    *) s_part="In $sub, the folder this push was typed in: not judged ($s_why)." ;;
+  esac
+  out="$t_part${t_part:+${s_part:+
+
+}}$s_part"
+fi
+last_line="$(printf '%s\n' "$out" | awk 'NF{s = $0} END{print s}')"
 
 # Say only what was measured: the headline is built from the kinds of finding actually present.
 unref=0; oversize=0
@@ -215,6 +274,10 @@ done <<< "$out"
   echo "    fetched by name), or an image that has to be this large: add a line to"
   echo "    .claude/hygiene-allow.txt in this repo, with the reason after a #, then push again:"
   echo "        public/widget.js  # loaded by partner landing pages, never referenced here"
+  if [ "$sub_findings" -eq 1 ]; then
+    echo "    A file listed under $sub above is exempted in ${sub}.claude/hygiene-allow.txt instead,"
+    echo "    by its path written from $sub."
+  fi
   echo "OVERRIDE: if this is a false positive, re-run with:"
   echo "    SKIP_ASSET_CHECK=1 <your original git push command>"
   echo "BEFORE overriding you MUST explain to the user, in plain non-technical"
