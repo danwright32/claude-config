@@ -9,7 +9,8 @@
 import type { EngineInterface } from 'claude-code'
 import { isTime } from './kept-values.ts'
 import { isFields } from './offer-format-3.ts'
-import { deleteAt, passOf, readAt, setAt, sha256 } from './passes.ts'
+import { passOf, sha256 } from './passes.ts'
+import { deleteAt, readAt, setAt } from './versions.ts'
 
 export const HANDED_FORMAT = 1
 export const HANDED_PREFIX = 'handed:'

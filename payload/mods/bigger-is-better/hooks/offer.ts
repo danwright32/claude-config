@@ -5,7 +5,9 @@
 // the fields on record are the same thing by construction.
 //
 // It holds and refuses no edit. What it refuses is its own tool's input and a picker under its own
-// source. When the mod itself fails, the call goes ahead and a line says so to Dan, every time.
+// source, and that picker on a Claude Code whose store keeps no versions, where his answer could
+// not be kept. When the mod itself fails any other way, the call goes ahead and a line says so to
+// Dan, every time.
 //
 // What an offer's fields may hold, and how one lies in the store, is a format, and each format is
 // a module of its own (offer-format-<n>.ts). A new offer is checked by the current format's module,
@@ -17,9 +19,11 @@
 // picker from the offer alone, two versions as facts each said for both versions through mod-kit's
 // shared layout and one version a fact to a line; samePicker being true only for that wording, to
 // the character; an answer being read by its label, never by where it stands; storedOffer
-// giving an offer as the store holds it, with Dan's pick once he chose; and pickedAt writing a
+// giving an offer as the store holds it, with Dan's pick once he chose; pickedAt writing a
 // pick he gave at another question of the guard's only to an offer that still waits, is the one
-// that question was worded from, and has no version that takes anything away or deletes a file.
+// that question was worded from, and has no version that takes anything away or deletes a file;
+// and his answer, at either question, being written only over the offer as it was read, so of two
+// answers written at one moment one lands and the other is refused, never written over the first.
 
 import type { EngineInterface, On } from 'claude-code'
 import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
@@ -51,8 +55,9 @@ import {
   type TwoVersions,
 } from './offer-format-3.ts'
 import { pageOf } from './page.ts'
-import { DECISIONS, event, headlessOf, logged, readRecords, writePage } from './records.ts'
+import { DECISIONS, TooOld, event, headlessOf, logged, readRecords, writePage } from './records.ts'
 import { fault, step } from './step.ts'
+import { TRIES, readAt, setAt, versioned } from './versions.ts'
 
 // The lists of the format a new offer is taken under, for the tool's schema and for whoever reads
 // the tool from outside.
@@ -546,7 +551,18 @@ export class OfferUnread extends Error {}
  * A read the store itself fails throws what the store threw, which is no OfferUnread.
  */
 export async function storedOffer($: EngineInterface, id: string): Promise<Stored | undefined> {
-  const v: unknown = await $.store.get(keyOf(id))
+  return readAs(id, await $.store.get(keyOf(id)))
+}
+
+// An offer as storedOffer reads it, with the version the store holds it at: the read a write of
+// Dan's answer is made over, so the write lands only on the offer as this read found it.
+async function offerAt($: EngineInterface, id: string): Promise<{ stored: Stored | undefined; version: number }> {
+  const held = await readAt($, keyOf(id))
+  return { stored: readAs(id, held.value), version: held.version }
+}
+
+// What the store holds under an offer's key, read as storedOffer says.
+function readAs(id: string, v: unknown): Stored | undefined {
   if (v === undefined || v === null) return undefined
   const x = (typeof v === 'object' ? v : {}) as Partial<Stored>
   const format: unknown = x.v
@@ -656,27 +672,35 @@ export const holdsAnswer = (s: Stored, answer: StoredPick | 'look-again' | undef
 
 /**
  * Dan's answer `picked`, given on the offer `read`, as the store holds it once this returns. Where
- * that offer still waits and `fits` passes it, his answer is written by choiceKept. Where the store
- * already holds that same answer on that same offer it is recorded already: nothing is written, the
- * first write stands as it was made, and `stood` says so. Any other answer there is never written
- * over: that, a changed offer and a missing one throw as stillWaits words them.
+ * that offer still waits and `fits` passes it, his answer is written by choiceKept, over the offer
+ * as this read found it. Where the store already holds that same answer on that same offer it is
+ * recorded already: nothing is written, the first write stands as it was made, and `stood` says
+ * so. Any other answer there is never written over: that, a changed offer and a missing one throw
+ * as stillWaits words them. A write that lost to another is judged again on a fresh read, so an
+ * answer that landed meanwhile is met by those same rules.
  */
 async function answerHeld($: EngineInterface, id: string, read: AnyOffer, picked: StoredPick | 'look-again', when: string, fits?: (waits: Stored) => void): Promise<{ kept: Stored; stood: boolean }> {
-  const now = await storedOffer($, id)
-  if (now !== undefined && holdsAnswer(now, picked) && JSON.stringify(now.offer) === JSON.stringify(read)) return { kept: now, stood: true }
-  const waits = stillWaits(now, read, when)
-  fits?.(waits)
-  return { kept: await choiceKept($, id, waits, picked), stood: false }
+  for (let i = 0; i < TRIES; i++) {
+    const held = await offerAt($, id)
+    const now = held.stored
+    if (now !== undefined && holdsAnswer(now, picked) && JSON.stringify(now.offer) === JSON.stringify(read)) return { kept: now, stood: true }
+    const waits = stillWaits(now, read, when)
+    fits?.(waits)
+    const kept = await choiceKept($, id, waits, held.version, picked)
+    if (kept !== undefined) return { kept, stood: false }
+  }
+  throw new Error('the offer was changed by another write each time it was tried')
 }
 
 // Dan's choice written to an offer that waits, and read back: the one write that answers an offer,
-// whichever question of the guard's he answered. `now` is the offer as stillWaits just read it.
-// Throws where the store did not keep it.
-async function choiceKept($: EngineInterface, id: string, now: Stored, picked: StoredPick | 'look-again'): Promise<Stored> {
+// whichever question of the guard's he answered. `now` is the offer as stillWaits just read it at
+// `version`, and the write lands only over that version: undefined says another write got there
+// first and nothing was written. Throws where the store took the write and did not keep it.
+async function choiceKept($: EngineInterface, id: string, now: Stored, version: number, picked: StoredPick | 'look-again'): Promise<Stored | undefined> {
   const at = iso(await $.clock.now())
   const session = await $.session.id()
   const next: Stored = picked === 'look-again' ? { ...now, state: 'declined', declined: { at, session } } : { ...now, state: 'picked', picked: { picked, recommended: recommendedOf(now.offer), at, session } }
-  await $.store.set(keyOf(id), next)
+  if (!(await setAt($, keyOf(id), next, version))) return undefined
   const back = await storedOffer($, id)
   if (back?.state !== next.state) throw new Error(`the store did not keep it: read back, the offer is ${back === undefined ? 'gone' : `still ${back.state}`}`)
   if (back.picked?.picked !== next.picked?.picked) throw new Error(`the store did not keep it: read back, the offer holds ${chose(back)}`)
@@ -784,6 +808,9 @@ type Unready = { deny: string; why: string }
 // What the mod must know before Dan is asked: the offer, still waiting, and that the call holds
 // the mod's own picker and nothing beside it.
 const readied = async ($: EngineInterface, e: Record<string, unknown>, id: string): Promise<Ready | Unready> => {
+  // His answer is written over a version of the offer, so a Claude Code whose store has none is
+  // turned away here, before he is asked for a choice nothing could keep.
+  await versioned($)
   const stored = await storedOffer($, id)
   if (stored === undefined) return { why: 'unknown-offer', deny: `No offer is stored under ${id}. Make the offer with ${OFFER_TOOL} first; its answer hands you the call to ask with.` }
   if (stored.state !== 'pending')
@@ -837,8 +864,12 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
     if (chose(held.kept) !== chosen) throw new Error(`the store did not keep it: read back, the offer holds ${chose(held.kept)}`)
     return held
   })
-  if ('said' in recorded)
-    return say(`${recorded.said} Dan chose ${chosen}, and it is not recorded as his pick. Tell him so in one line; then, where the offer still waits, ask him again with the same call: AskUserQuestion with ${call}`)
+  if ('said' in recorded) {
+    const unrecorded = `${recorded.said} Dan chose ${chosen}, and it is not recorded as his pick. Tell him so in one line`
+    // Asking again mends nothing on a Claude Code too old to keep his answer.
+    if (recorded.err instanceof TooOld) return say(`${unrecorded}.`)
+    return say(`${unrecorded}; then, where the offer still waits, ask him again with the same call: AskUserQuestion with ${call}`)
+  }
   const { kept, stood } = recorded.value
   if (!stood) {
     await decisionLine($, kept)
@@ -924,6 +955,12 @@ export const offer = (on: On, tool: OffersTool) => {
     }
     const checked = await step($, `check the picker for offer ${id}`, 'the picker went ahead unchecked and its answer is not recorded', () => readied($, e as unknown as Record<string, unknown>, id))
     if ('said' in checked) {
+      // A Claude Code too old to keep his answer is no failure of the mod's that a dialog could
+      // outlast: he is not asked, and the one line said for it stands alone.
+      if (checked.err instanceof TooOld) {
+        await event($, 'picker-refused', { offer: id, why: 'too-old' })
+        return { deny: checked.said }
+      }
       // The mod's own failure never holds the dialog: it goes ahead as it was sent, and says so.
       const r = await next(e)
       if (r.deny !== undefined || r.isError) return r

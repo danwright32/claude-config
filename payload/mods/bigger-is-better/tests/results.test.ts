@@ -11,7 +11,7 @@ import { tally } from '../hooks/review.ts'
 import settledQuestions from './bigger-is-better-questions.fixture.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, ask, daysMeasured, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, answeredUnread, ask, daysMeasured, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 daysMeasured()
 
@@ -2883,7 +2883,7 @@ const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Co
 
 test('R28: on a Claude Code too old for the guard, a first result is refused in the one line Dan is shown, with no advice to send it again, and the one after it in a few words', KIT, async ($, on) => {
   const w = await app($, on)
-  await answered($, w, 'o1', HUNDRED)
+  await answeredUnread($, w, 'o1', HUNDRED)
   w.logs.length = 0
   w.ctl.release = OLD_RELEASE
   expect((await result($, ONE_TEN)).deny).toBe(TOO_OLD)

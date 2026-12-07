@@ -143,6 +143,8 @@ export type Ahead = {
   storeSet?: (e: StoreAsk) => unknown
   storeDelete?: (e: StoreAsk) => unknown
   run?: (argv: string[], cwd?: string) => unknown
+  // The table this world keeps each key's version in, where the world built on it reads it too.
+  versions?: Record<string, number>
 }
 
 export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) => {
@@ -214,16 +216,34 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   on('session.id', () => ({ value: ahead.session?.() ?? 's1' }) as never)
   on('session.cwd', () => ({ value: '/w/app' }) as never)
   on('session.version', () => (ctl.release === null ? { deny: 'the release could not be read' } : { value: { version: ctl.release ?? RELEASE } }) as never)
+  // The version each key is held at, as the engine's store counts it: 0 for a key that holds
+  // nothing, 1 once it holds something, and one more with each write after.
+  const versions = ahead.versions ?? {}
+  const ver = (key: string) => (store[key] === undefined ? 0 : (versions[key] ??= 1))
+  const copy = (v: unknown) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
+  /** Another writer's value landing under `key`: kept, and the key's version moved as any write moves it. */
+  const land = (key: string, value: unknown) => {
+    const before = ver(key)
+    store[key] = copy(value)
+    versions[key] = before + 1
+  }
   on('store.get', ($, e) => {
     if (ctl.getFails) return { deny: 'the store could not be read' } as never
-    return (ahead.storeGet?.(e) ?? { value: store[e.key] === undefined ? undefined : JSON.parse(JSON.stringify(store[e.key])) }) as never
+    const asked = e as StoreAsk
+    return (ahead.storeGet?.(asked) ?? (asked.isVersioned ? { value: copy(store[e.key]), version: ver(e.key) } : { value: copy(store[e.key]) })) as never
   })
   on('store.set', ($, e) => {
     if (ctl.setFails) return { deny: 'the store could not be written' } as never
     const first = ahead.storeSet?.(e)
     if (first !== undefined) return first as never
-    if (!ctl.setLost) store[e.key] = JSON.parse(JSON.stringify(e.value))
-    return { value: undefined } as never
+    const before = ver(e.key)
+    const at = (e as StoreAsk).ifVersion
+    // A write sent on a version lands only over that version, and answers whether it did.
+    if (at !== undefined && at !== before) return { value: { isSet: false, version: before } } as never
+    if (!ctl.setLost) store[e.key] = copy(e.value)
+    // A write with no condition still moves the version a conditional writer read.
+    if (at !== undefined || before !== 0) versions[e.key] = before + 1
+    return { value: at === undefined ? undefined : { isSet: true, version: before + 1 } } as never
   })
   on('store.keys', () => ({ value: Object.keys(store) }) as never)
   on('store.delete', ($, e) => {
@@ -366,7 +386,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, logs, debug, appended, pages, ran, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
+  return { clock, ctl, store, versions, land, logs, debug, appended, pages, ran, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
@@ -395,6 +415,18 @@ export const answered = async ($: T$, w: W, id: string, input: object = TWO, ans
   const r = await ask($, handed(await offer($, input, id)))
   if (r.deny !== undefined) throw new Error(`the picker for offer ${id} was refused: ${r.deny}`)
 }
+/**
+ * An offer Dan answered while the mod could not read which Claude Code it runs on. His pick is
+ * written over a version of the offer, and a load of the mod keeps the first release it reads, so
+ * a test that puts its world on another release after the pick has the pick made this way: the
+ * load has then read no release, and reads the one the test sets.
+ */
+export const answeredUnread = async ($: T$, w: W, id: string, input: object = TWO, answer = 'Bigger (Recommended)') => {
+  const release = w.ctl.release
+  w.ctl.release = null
+  await answered($, w, id, input, answer)
+  w.ctl.release = release
+}
 /** Everything a call's answer says to Claude. */
 export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string' ? r.result : '', r.deny ?? '', r.text ?? ''].join(' ')
 
@@ -409,6 +441,9 @@ export const engine = (store: Record<string, unknown> = {}) => {
   const files: Record<string, string> = {}
   const ctl: { readFails?: boolean; appendFails: string[]; getFails?: boolean } = { appendFails: [] }
   const run = (r: Partial<Run>) => ({ exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...r })
+  // The version each key is held at, counted as the world's store counts it.
+  const versions: Record<string, number> = {}
+  const ver = (key: string) => (store[key] === undefined ? 0 : (versions[key] ??= 1))
   const $ = {
     env: { get: async (name: string) => (name === 'HOME' ? HOME : undefined) },
     clock: { now: async () => T0 },
@@ -416,11 +451,19 @@ export const engine = (store: Record<string, unknown> = {}) => {
     state: { get: async () => ({ value: false }) },
     ui: { log: async (text: string, to?: { to?: string }) => void (to?.to === 'debug' || logs.push(text)) },
     store: {
-      get: async (key: string) => {
+      get: async (key: string, asked?: { isVersioned?: true }) => {
         if (ctl.getFails) throw new Error('the store could not be read')
-        return store[key] === undefined ? undefined : JSON.parse(JSON.stringify(store[key]))
+        const value: unknown = store[key] === undefined ? undefined : JSON.parse(JSON.stringify(store[key]))
+        return asked?.isVersioned ? { value, version: ver(key) } : value
       },
-      set: async (key: string, value: unknown) => void (store[key] = JSON.parse(JSON.stringify(value))),
+      // A write sent on a version lands only over that version, and answers whether it did.
+      set: async (key: string, value: unknown, asked?: { ifVersion?: number }) => {
+        const before = ver(key)
+        if (asked?.ifVersion !== undefined && asked.ifVersion !== before) return { isSet: false, version: before }
+        store[key] = JSON.parse(JSON.stringify(value))
+        versions[key] = before + 1
+        return asked?.ifVersion === undefined ? undefined : { isSet: true, version: before + 1 }
+      },
     },
     process: {
       run: async (argv: string[], init?: { stdin?: string }) => {
@@ -654,11 +697,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     return tctl.noVersions ? { value: copy(store[e.key]) } : { value: copy(store[e.key]), version: ver(e.key) }
   }
   const storeSet = (e: { key: string; value?: unknown; ifVersion?: number }) => {
-    if (e.ifVersion === undefined) {
-      // A write with no condition still moves the version a conditional writer read.
-      if (store[e.key] !== undefined) versions[e.key] = ver(e.key) + 1
-      return undefined
-    }
+    // A write with no condition is the world's beneath, which moves the key's version itself.
+    if (e.ifVersion === undefined) return undefined
     counts.atVersion += 1
     if (tctl.writeFailsAt !== undefined && faulted(e.key)) {
       tctl.writeFailsAt -= 1
@@ -857,6 +897,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     storeSet,
     storeDelete,
     run,
+    versions,
   })
   store = w.store
   ctl = w.ctl
