@@ -1125,15 +1125,14 @@ if [ -n "$MODS_REPO" ] && [ "$MODS_REPO/payload/hooks" -ef "$DIR" ]; then
 else
   sw_from="$(cd "$DIR/.." && pwd)"; sw_pre=""
 fi
-# How much of the gate's 11 second budget judging `bash payload/hooks/test-pr-review.sh` takes
-# (claude-config#4328). That judgement runs on the gate's real clock, and on GitHub's runners it has
-# gone past the budget and turned this suite red on changes that never touched it. The gate writes
-# the seconds it spent on the clock its budget is held to, and its processor seconds, to the file
-# SLACK_GATE_TIME_LOG names, and both are printed in a note on every run, so a rise can be followed
-# from CI's logs before it turns a merge red. It fails only where no reading was written: on the
-# runners the reading has spread from 57 to 93 percent of the budget and past it, so no share of the
-# budget under it is one this judgement stays inside today. The budget is read from the gate's own
-# source, never written out here.
+# How much of the gate's budget judging `bash payload/hooks/test-pr-review.sh` takes
+# (claude-config#4328). That judgement runs on the gate's real clock, so a runner's load moves it,
+# and the row above fails once it passes the budget. The gate writes the seconds it spent on the
+# clock its budget is held to, and its processor seconds, to the file SLACK_GATE_TIME_LOG names, and
+# both are printed in a note on every run, so a rise can be followed from CI's logs before it turns
+# a merge red. It fails only where no reading was written: no share of the budget is held here,
+# since the readings on GitHub's runners (#4328) reach close to the budget without any change to
+# the gate. The budget is read from the gate's own source.
 budget_s="$(sed -n 's/^BUDGET_SECONDS = \([0-9][0-9]*\)$/\1/p' "$DIR/slack_drafts_only_gate.py")"
 case "$budget_s" in
   [1-9]*) budget_said=ok ;;
