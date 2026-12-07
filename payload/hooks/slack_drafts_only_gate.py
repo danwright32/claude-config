@@ -1675,11 +1675,14 @@ LIBS = []
 CODE = {}
 
 
-def load_lib(name, file):
+def load_lib(name, file, **asked):
+    """The library run from its file, with each name in `asked` set on it before its code runs,
+    which is how a library is asked for a reading in the loader's own call."""
     path = os.path.join(HERE, "lib", file)
     with open(path, "rb") as f:
         source = f.read()
     mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location(name, path))
+    vars(mod).update(asked)
     exec(compile(source, path, "exec"), vars(mod))
     CODE[file] = hashlib.sha256(source).hexdigest()
     LIBS.append(mod)
@@ -1803,7 +1806,10 @@ PARSES = [None]
 
 
 def load_reader():
-    mod = load_lib("shell_words", "shell-words.py")
+    # This gate judges builtin, noglob and the shell's other words in front of a command itself,
+    # and refuses a program it does not know, so it asks the reader for them as the command's name
+    # (claude-config#4526). Its own reading of what stands behind them is claude-config#4049.
+    mod = load_lib("shell_words", "shell-words.py", MODIFIERS_NAME=True)
     remember_readings(mod)
     return mod
 

@@ -307,24 +307,34 @@ RESERVED = {"!", "{", "if", "then", "else", "elif", "do", "while", "until", "tim
 # gate decides. A cd behind coproc moves no later command either way.
 # A caller asks in its own call, never through the environment: with --coproc=past as the first
 # argument when this file is run (--coproc=name says the other reading out loud; either is taken
-# off the arguments here), or by setting COPROC_PAST = True on the module before its code runs
+# off the arguments here, as is --modifiers=name, which the comment on ZSH_MODIFIERS below
+# explains), or by setting COPROC_PAST = True on the module before its code runs
 # when it is loaded. A variable would reach every program that loads this file from whatever a
 # session's environment held, and a cached judgement is keyed on none it does not know.
 # bash reads one word between coproc and a compound command as the coprocess's name
 # (`coproc P { git push; }`), so that word is passed over too: the text from the name up to what
 # opens the compound. Before a simple command the word is the command's own name.
 STAYS_IN_SHELL = frozenset(RESERVED)
-_COPROC_ASKED = ""
-if __name__ == "__main__" and sys.argv[1:2] in (["--coproc=past"], ["--coproc=name"]):
-    _COPROC_ASKED = sys.argv.pop(1)
-if _COPROC_ASKED == "--coproc=past" or globals().get("COPROC_PAST") is True:
+_ASKED = set()
+while __name__ == "__main__" and sys.argv[1:2] and sys.argv[1] in ("--coproc=past", "--coproc=name", "--modifiers=name"):
+    _ASKED.add(sys.argv.pop(1))
+if "--coproc=past" in _ASKED or globals().get("COPROC_PAST") is True:
     RESERVED.add("coproc")
 # zsh's precommand modifiers (zshmisc, "Precommand Modifiers"). Each runs the command after it,
 # and a session's commands run in zsh, so a reading that stops at one of these words takes the
 # word for the command's name and never sees the command. Every such word belongs in this one
 # tuple: a reading that needs the modifiers takes them from here, so that a word added here is
-# read by all of them at once. A caller that asks for coproc to be passed over has each of them
-# passed over too, with zsh's short forms (ZSH_PAST, claude-config#3772).
+# read by all of them at once.
+# Every caller has them passed over to reach the command's name, as command and exec always were
+# (MODIFIERS_PAST, claude-config#4526): bash runs `builtin command git push` and zsh `noglob git
+# push`, and read as a command named builtin or noglob the push was judged by no gate that asks
+# for a command by its name. A caller that judges these words itself asks for them as the
+# command's name, in its own call as coproc is asked for: --modifiers=name among the first
+# arguments when this file is run, or MODIFIERS_NAME = True on the module before its code runs.
+# The Slack drafts gate asks: it refuses a program it does not know, so passing a word over there
+# would let through what it refuses today, and its own reading of these words is
+# claude-config#4049. A caller that asks for coproc to be passed over has the modifiers passed
+# over whatever else it asks, with zsh's short forms (ZSH_PAST, claude-config#3772).
 # ZSH_IN_SHELL names the modifiers that leave the command after them running in the shell itself,
 # so a cd behind one moves the commands after it, and a cd behind any other moves none. Its words
 # are written out because the tuple's order means nothing, and each must also be in
@@ -333,6 +343,7 @@ if _COPROC_ASKED == "--coproc=past" or globals().get("COPROC_PAST") is True:
 ZSH_MODIFIERS = ("-", "builtin", "nocorrect", "noglob", "command", "exec")
 ZSH_IN_SHELL = frozenset(("-", "builtin", "nocorrect", "noglob"))
 ZSH_PAST = "coproc" in RESERVED
+MODIFIERS_PAST = ZSH_PAST or not ("--modifiers=name" in _ASKED or globals().get("MODIFIERS_NAME") is True)
 COPROC_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\s+(?=[{(]|\[\[|(?:if|while|until|for|case|select)(?:\s|$))")
 
 
@@ -748,7 +759,10 @@ def cd_target(text):
     except ValueError:
         words = text.split()
     i, n = 0, len(words)
-    while i < n and (words[i] in STAYS_IN_SHELL or ASSIGNMENT.match(words[i])):
+    # A cd behind a modifier that leaves it running in the shell itself moves the commands after
+    # it (`builtin cd x && git push` pushes from x).
+    while i < n and (words[i] in STAYS_IN_SHELL or ASSIGNMENT.match(words[i])
+                     or (MODIFIERS_PAST and words[i] in ZSH_IN_SHELL)):
         i += 1
     if i >= n or words[i] != "cd":
         return None
@@ -2417,12 +2431,14 @@ RUNNERS = {
 POSITIONALS = {"timeout": 1, "gtimeout": 1}
 # What a $[ ] may not hold for its end to be told by counting its brackets.
 BRACKET_UNTOLD = frozenset("'\"\\`(){}\n")
-if ZSH_PAST:
-    # zsh's modifiers run the word after them as exec and command do, and `repeat N` runs the
-    # command after its count, so each is passed over as a runner is, its name read with its
-    # quotes off as zsh reads it (`"noglob" gh pr merge 7` runs gh).
+if MODIFIERS_PAST:
+    # zsh's modifiers run the word after them as exec and command do, so each is passed over as
+    # a runner is, its name read with its quotes off as zsh reads it (`"noglob" gh pr merge 7`
+    # runs gh).
     for _word in ZSH_MODIFIERS:
         RUNNERS.setdefault(_word, ("", set()))
+if ZSH_PAST:
+    # `repeat N` runs the command after its count.
     RUNNERS["repeat"] = ("", set())
     POSITIONALS["repeat"] = 1
 # rtk's subcommands that hand their words, joined by blanks, to `sh -c` (rtk 0.31.0, run on echo:
@@ -3113,9 +3129,11 @@ def wrapped(rest):
     if name == "rtk":
         return _rtk(rest)
     if name == "builtin":
-        # bash and zsh run the builtin the next word names, so `builtin eval '...'` and `builtin
-        # command bash -c '...'` hand the same string over as those words do without it
-        # (claude-config#4507). The record keeps builtin as its first word.
+        # Met by a caller that asks for builtin as the command's name (MODIFIERS_NAME); for every
+        # other it is passed over before here wherever a word stands behind it. bash and zsh run
+        # the builtin the next word names, so `builtin eval '...'` and `builtin command bash -c
+        # '...'` hand the same string over as those words do without it (claude-config#4507).
+        # The record keeps builtin as its first word.
         after = first_word(rest)[1]
         return wrapped(command_rest(after)[0]) if after.strip() else None
     if name in POSITIONALS and count_starts(rest) is not None:

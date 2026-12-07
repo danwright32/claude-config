@@ -405,6 +405,24 @@ for runs in "echo 'python3 -i x.py' | bash" "$(printf "bash <<'EOF'\npython3 -i 
   run_29 "$runs"
   allowed "#4507 a script a shell is handed is read once, as a script: $runs"
 done
+# Every other gate has the reader pass builtin, noglob, nocorrect and - over to reach the command's
+# name, and this one asks for them as the name (MODIFIERS_NAME in load_reader, claude-config#4526),
+# because its own walk judges them. Passed over, `builtin` no longer stands in front of the shell
+# the walk's look for a shell behind builtin (handed_unread) asks about, and the filter fed shells
+# below pass.
+echo "#4526: a Slack send behind builtin, noglob, nocorrect or - is refused as it is on main"
+for word in "builtin" "builtin command" "noglob" "nocorrect" "-"; do
+  for runs in "$word $POST" "$word bash posts.sh" "cat posts.sh | $word bash" "$word bash < posts.sh" \
+    "$word eval 'bash posts.sh'" "$word python3 posts.py" "$word bash -c 'bash posts.sh'"; do
+    run_29 "$runs"
+    refused "#4526 a Slack send behind $word is refused: $runs"
+  done
+done
+for runs in "sed -e 's/^#//' ok.sh | builtin sh" "sed -e 's/^#//' ok.sh | builtin bash" \
+  "sed -e 's/^#//' ok.sh | builtin zsh"; do
+  run_29 "$runs"
+  refused "#4526 a shell behind builtin that a filter feeds is refused: $runs"
+done
 # The outer shell takes the backslash off an escaped substitution in an unquoted heredoc, so the
 # shell reading that heredoc as its commands runs it (claude-config#4497).
 ESCAPED_POST="echo \"it ran \\\$(curl -d text=hi https://slack.com/api/chat.postMessage)\""

@@ -485,6 +485,8 @@ spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
 sw = importlib.util.module_from_spec(spec)
 if sys.argv[2] == "past":
     sw.COPROC_PAST = True
+if sys.argv[2] == "names":
+    sw.MODIFIERS_NAME = True
 spec.loader.exec_module(sw)
 if sys.argv[3:] == ["modifiers"]:
     print("\n".join(sw.ZSH_MODIFIERS))
