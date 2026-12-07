@@ -182,6 +182,14 @@ declare module 'claude-code' {
        * later night's record replaces it. Null when the session has left no night.
        */
       hereDelivered: { generation: string; calls: string[] } | null
+      /**
+       * The night this session's own /wake-here wrote its awake mark for, by its generation (#4498),
+       * written before the mark: a session that reads as out of a night this does not name has a mark
+       * something else may have written. Null when /wake-here has written none.
+       */
+      markedHere: string | null
+      /** The night whose unexplained awake mark this session has put in the night's report, by its generation: once a night (#4498), across a reload. */
+      markReported: string | null
       /** Whether this session's morning turn left a picker unanswered, asked again with Dan's next message (#1285). */
       morningUnanswered: boolean
       /** The night this session last asked Dan whether he is up, by its generation: once a night (#837), across a reload (#1703). */

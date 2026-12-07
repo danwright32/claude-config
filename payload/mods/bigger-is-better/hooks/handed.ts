@@ -74,6 +74,18 @@ export async function handedOf($: EngineInterface, subject: string): Promise<Han
  * Throws when the store fails.
  */
 export async function handedUrgent($: EngineInterface, owed: string): Promise<{ handed: Handed[]; unread: { key: string; why: string }[] }> {
+  return handedWhere($, h => h.urgent === owed)
+}
+
+/**
+ * Every record kept for a branch built under the release of offer `offer`, and each record that
+ * does not read, as handedUrgent lists them. Throws when the store fails.
+ */
+export async function handedReleased($: EngineInterface, offer: string): Promise<{ handed: Handed[]; unread: { key: string; why: string }[] }> {
+  return handedWhere($, h => h.released === offer)
+}
+
+async function handedWhere($: EngineInterface, mine: (h: Handed) => boolean): Promise<{ handed: Handed[]; unread: { key: string; why: string }[] }> {
   const handed: Handed[] = []
   const unread: { key: string; why: string }[] = []
   for (const key of (await $.store.keys()).filter(k => k.startsWith(HANDED_PREFIX))) {
@@ -81,7 +93,7 @@ export async function handedUrgent($: EngineInterface, owed: string): Promise<{ 
     const subject = isFields(r.value) && typeof r.value.subject === 'string' ? r.value.subject : undefined
     const read = subject !== undefined ? readHanded(subject, r.value) : { unread: 'names no subject' }
     if ('unread' in read) unread.push({ key, why: `what the store holds ${subject !== undefined ? `for ${subject}` : `under ${key}`} ${read.unread}` })
-    else if (read.handed.urgent === owed) handed.push(read.handed)
+    else if (mine(read.handed)) handed.push(read.handed)
   }
   return { handed, unread }
 }

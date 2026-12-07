@@ -1668,7 +1668,7 @@ this config writes. claude-sync is the only writer of that file in the repositor
 it writes (the hooks block, `env` for the mods, `statusLine`, and every key `SHARED_SETTINGS_ALLOWED`
 admits) are listed in `LIVE_SETTINGS_CONFIG_KEYS` and stay counted whoever changed them;
 `test-live-settings-edit.sh` fails when claude-sync writes a setting the list does not name. That
-list holds `permissions` since #3563, because the sync adds three deny rules under it, so a change
+list holds `permissions` since #3563, because the sync adds the shared deny rules under it, so a change
 under `permissions` during a run (a permission granted for good, or a rule added by hand) is counted
 too, as a person's /effort pick on a shared model already was. The name
 of a setting alone would excuse a suite that writes that name, so it is never the only test. What the
@@ -4540,6 +4540,13 @@ touch at receive time, plus a full run each night with a missed run alert. The c
   It alerts by desktop notification and the session notice only when a run failed, could not finish
   or was missed.
 
-The lever not pulled: `claude-sync recheck` still runs every suite at the receive's limit of `1800` seconds,
-which on the personal MacBook a whole run does not fit, and the give up notice still names it.
+`claude-sync recheck` runs every suite under the nightly run's limit (#4514). It ran under the
+receive's `1800` seconds, which on the personal MacBook a whole run does not fit, while the give up
+notice names it as the remedy, so the remedy failed the way the receive did. Considered: rerunning
+only the suites the last record says failed or did not finish. Rejected, because a recheck that
+passes replaces the record, and a pass of a few suites would read as the whole config verified.
+The give up notice still names recheck rather than the nightly run, even when the run that gave up
+was stopped at its limit: recheck now fits, it runs when asked rather than up to a day later, and
+it is the one command every other notice and `status` already name. Both read one setting,
+`SYNC_NIGHTLY_SUITE_TIMEOUT`, through `nightly_suite_limit`, so the two cannot come to differ.
 

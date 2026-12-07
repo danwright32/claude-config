@@ -112,6 +112,7 @@ cat > "$RRR/payload/hooks/run-all-tests.sh" <<RRRUN
 #!/usr/bin/env bash
 echo run >> "$RRT/runs"
 echo "\$\$" > "$RRT/suite.pid"
+echo "\${HOOK_TESTS_SLOT_WAIT:-none}" > "$RRT/slot-wait"
 case "\$(cat "$RRT/mode" 2>/dev/null)" in
   hang) while :; do sleep 3600 & wait "\$!" || true; done ;;
   # A suite that does not end on TERM, bounded by its own count so a run that never KILLs it
@@ -956,6 +957,37 @@ $(ls -a "$RRR" 2>&1)"
 $(cat "$RRT/told" 2>/dev/null)"
 fi
 rr14_reset
+
+# ---- 15. recheck, the remedy the give up notice names, has the nightly run's limit (claude-config#4514) ----
+# A whole run took 2,317 seconds on the personal MacBook on 2026-11-22, past the receive's 1800, so
+# a recheck held to the receive's limit failed the way the receive it was sent to settle did. The
+# receive's limit is set to 1800 here and the deadline is judged on the clock that moves 1000
+# seconds a read, so how far that clock moved is how long the recheck was let run, never waited out.
+rr_recheck(){
+  env -u SYNC_NO_HOOK_TESTS -u SYNC_NO_SEND_TESTS CLAUDE_HOME="$RRH" SYNC_REPO="$RRR" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 \
+    SYNC_POLL_INTERVAL=0.05 SYNC_HOOK_TESTS_TIMEOUT=1800 SYNC_SUITE_STOP_GRACE=1 SYNC_TEST_SUITE_CLOCK="$RRT/clock" \
+    "$@" bash "$SCRIPT" recheck 2>&1
+}
+rm -f "$RRR/.hook-tests" "$RRT/slot-wait"; echo pass > "$RRT/mode"
+out15="$(rr_recheck)"
+check "#4514 recheck says it has the nightly run's three hours, not the receive's half hour" \
+  "line_has \"\$out15\" 'for at most 3 hours'" "$out15"
+check "#4514 and the runner is handed the slot wait that limit gives, half of three hours" \
+  "[ \"\$(cat '$RRT/slot-wait' 2>/dev/null)\" = 5400 ]" "slot wait handed down: $(cat "$RRT/slot-wait" 2>/dev/null)"
+check "#4514 and a recheck that passes is reported against the limit it was given" \
+  "grep -q '^outcome=passed' '$RRR/.hook-tests' && line_has \"\$out15\" 'hook suite: passed' 'of the 10800s it is given'" "$out15"
+echo hang > "$RRT/mode"
+rr15_before="$(cat "$RRT/now" 2>/dev/null || echo 5000000)"
+out15h="$(rr_recheck)"
+rr15_after="$(cat "$RRT/now" 2>/dev/null || echo 5000000)"
+check "#4514 a recheck still running is let run past the receive's 1800 seconds, to the nightly run's 10800" \
+  "[ \$(( rr15_after - rr15_before )) -ge 10800 ] && grep -q '^outcome=incomplete' '$RRR/.hook-tests'" \
+  "the clock moved $(( rr15_after - rr15_before )) seconds; $out15h"
+echo pass > "$RRT/mode"
+out15n="$(rr_recheck SYNC_NIGHTLY_SUITE_TIMEOUT=7200)"
+check "#4514 recheck takes its limit from the nightly run's one setting" \
+  "line_has \"\$out15n\" 'for at most 2 hours'" "$out15n"
+rm -f "$RRR/.hook-tests-rerun"
 
 # ---- where the writes landed (L322): the fixture, and nothing of this Mac's ----
 check "every record and claim this suite caused is inside the fixture clone" \

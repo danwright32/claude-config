@@ -78,11 +78,17 @@ back.
   Code 2.1.332 with stand in files: refused in 3 of 3 runs per rule, read in 3 of 3 without. They
   do not stop a program that opens the file itself (`git`, `ssh`, the CLIs, a script), nor a
   recursive search started from the home folder: both read the stand in with the rules in force.
+  A fourth rule, `Read(~/.claude/state/merge-readings.key)` (#4504), names one file and no folder:
+  the key the merge gates sign their shared readings with. The hook that refuses a session's Edit,
+  Write and Bash calls on that key never sees a Read call, so this rule is what keeps the Read
+  tool off it. The readings folder beside the key stays readable, since a reading made without
+  the key is taken by no gate. No run with a stand in file has been made for this rule, and like
+  the other three it does not stop a program that opens the file itself.
   Unlike every other shared setting this one is ADDED, never written whole: a pull adds each rule
   a Mac's `permissions.deny` lacks and leaves that Mac's own allow, ask and deny rules, its mode
   and the rest of `permissions` exactly as they were. A rule is never removed, so taking one out
   of this file leaves it on each Mac. Only `deny` may sit under `permissions` here, and only these
-  three rules: anything else is refused whole, since a wider rule would stop sessions on both Macs
+  four rules: anything else is refused whole, since a wider rule would stop sessions on both Macs
   reading their own files. `claude-sync status` names a rule a Mac's `settings.json` lacks.
 - `payload/rtk-exclude-commands.txt`: the commands rtk leaves alone on every Mac, one per line
   (claude-config#1427). rtk keeps that list in its own config outside `~/.claude`
@@ -1716,8 +1722,11 @@ took 166 to 173 seconds with the load average under 25 (265 to 269 above 40), an
 of 695. One that picks all seven merge suites still took 623, held up by `test-pr-review.sh` and
 `test-merge-script-route.sh`, so #4519 stays open for them.
 
-The nightly run is `recheck` with its own limit, `SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds,
-three hours), recorded in `.hook-tests` as any run is. Its own outcome is
+The nightly run is `recheck` on a schedule. Both run every suite under one limit,
+`SYNC_NIGHTLY_SUITE_TIMEOUT` (default `10800` seconds, three hours), never the receive's
+`SYNC_HOOK_TESTS_TIMEOUT`, since a whole run took 2,317 seconds on the personal MacBook on
+2026-11-22 and the receive's limit is `1800` (#4514). A run is recorded in `.hook-tests` as any run
+is. Its own outcome is
 `~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere. A failed run, or one that
 could not finish in its limit, posts a desktop notification (never Slack), and `claude-sync stuck`
 says a failed, unfinished or missed run (none reached a verdict in two days) once per session through
@@ -1763,7 +1772,9 @@ been stopped, never by the runner, and it is a file in the clone, so it survives
   second run stopped at the deadline, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP`
   (default `172800` seconds, two days, a product choice so the daily timer has had a try), gives up:
   ONE desktop notification, `gave_up` stamped on the record, and nothing runs it again by itself.
-  `claude-sync recheck` then runs it and replaces the record. A hook landing later starts a new
+  `claude-sync recheck` then runs every suite, under the nightly run's limit rather than
+  `SYNC_HOOK_TESTS_TIMEOUT`, so it can finish where a whole run outruns the receive's limit
+  (#4514), and replaces the record. A hook landing later starts a new
   chain, owed again, since the config it checks is not what was given up on. A record still owed
   after `SYNC_HOOK_RERUN_GIVE_UP` while its claim could not be read gives up the same way, with
   `gave_up_why=unread`, and the claim is left as it was, since its holder may still be running the
@@ -3204,10 +3215,14 @@ already refuses a session's writes to the record of Dan's lesson answers, refuse
 its key the same way: an Edit, Write, MultiEdit or NotebookEdit that lands in the folder or on the
 key, followed on disk through `..`, another case and links, and a Bash command that names either,
 a read as much as a write. That guard is a tripwire on what a call names and no sandbox: a path a
-script builds as it runs is not named, the Read tool passes through no hook, and a process outside
-Claude Code running as the same user reads the key freely. What the key changes is that planting a
-reading now takes reading the key first, where it took one write into the folder. A claim file is
-not signed, and one put there by hand can only make gates wait before they read for themselves.
+script builds as it runs is not named, and a process outside Claude Code running as the same user
+reads the key freely. The Read tool passes through no hook, so a Read deny rule both Macs share,
+`Read(~/.claude/state/merge-readings.key)`, is what refuses it the key (#4504, under
+`permissions.deny` in "What syncs"). The readings folder has no such rule: a reading holds a gate's
+answer and no secret, and one made without the key is taken by no gate. What the key changes is
+that planting a reading now takes reading the key first, where it took one write into the folder.
+A claim file is not signed, and one put there by hand can only make gates wait before they read
+for themselves.
 `lib/merge-reading-share.py` keeps the records and `test-merge-reading-share.sh` holds the cases.
 Measured on 2026-12-05, on one command that runs `test-scanners-before-push.sh` (3,084 lines) through
 the merge gates started together, five samples each with a load average between 9 and 21: a median
@@ -12202,6 +12217,23 @@ letters wide, where a column drifts and a rule of 76 characters wraps into six r
 `tools/check-mod-question-layout.sh` (run by `tests/test-mod-question-layout.sh`) fails a mod
 whose hooks pad text into columns or draw a rule of more than 12 characters, outside a short list
 of files that pad something that is no question, each with its reason.
+The rule is held when a question is asked too, not only in the source (#4512; Dan, 2026-12-05:
+"Redraw it, refuse if it can't"). What a column and a rule are is read by one function, `laidOut`
+in `hooks/shown.ts`: a line with a run of two or more spaces between two characters that are not
+spaces, or one character that is no letter, digit or space more than 12 times running. The scan
+hands it every text a mod's source writes out (`tools/lib/question-text.mjs` runs mod-kit's file
+for the Python reader, so the scan needs node), and `askFault` judges a question as `relaid`
+redraws it: rows of a label and a value become "Label: value", rows under a line naming their
+columns become the row's first text and a "Name: value" line for each of the others, a long rule
+on a line of its own is taken out, and spacing typed into prose becomes one space. A question
+that cannot be redrawn (rows that do not match the line naming them, a long rule beside words, a
+line carried on under no column) is refused with its line and the reason, and so is one that is
+too tall once redrawn. A guard that sends a picker on puts the question through `drawnQuestion`
+first, so the text Dan answers is the text that was judged: the area check, the design round
+guard and picker manners (for a session's own picker written onto an issue) do. Ask before
+saving, sleep mode's morning pickers and the bigger is better guard hold their question word for
+word against what Dan approves, so they are not redrawn yet: there a question that can be redrawn
+is still asked as written, and one that cannot is refused.
 The scan of shared parts fails a mod whose hooks name `AskUserQuestion` and read the dialog's
 `answers`
 without calling `askFault`. A question a mod asks Dan itself through `$.ui.ask` (scope modes'
@@ -13922,6 +13954,11 @@ reading, and what belongs to the Mac (the keep awake hold, the night's report, e
 asks `macReading`. What leaving does, and in what order, is `leaveNight` in `hooks/wakehere.ts`:
 the mark first, then a night worker's claims given back as free, the band and held card redrawn,
 and what the session held put to Dan once (`hereDelivered` keeps it out of that night's morning).
+Only that command's own hook writes a mark (#4498): while the night runs, a tool call that would
+change anything under `awake/` is refused in every session, judged by where its changes land
+(`awakeMarkRefusal` in `hooks/overnight.ts`), and a session that reads as out of a night its own
+`/wake-here` wrote no mark for reports that once in the night's report and leaves the mark alone
+(`ownMarkFinding` in `hooks/wakehere.ts`).
 While asleep nothing pages Dan (#841) except the power change
 notification above (#1545): a question (AskUserQuestion, or `switch_to_build`) is refused in every
 session and noted for his morning report in the night's notes, Claude told to leave what needs him
@@ -15433,9 +15470,14 @@ on); any other failure to ask gh is said each time. A question that has come due
 also holds the turn's end, once per question in a chain of turn ends, where the start said
 somebody is at the prompt and scope modes says neither asleep nor away. The hold hands the
 session the question to ask under a `bigger-is-better-owed:<id>` source, in the mod's own
-words: leave it at the patch or build the deeper fix; keep what was built or build the bigger
-one next. Any other wording under that source is refused, and only a label Dan chose in the
-dialog is recorded. The hold is a `classic.Stop` hook, which runs only while the managed
+words: keep the patch or start the deeper fix; stop at what was built or build the bigger
+version too. Since #4403 these questions are built from parts like the result questions below,
+out of the job's own record, and asked only with the session's recommendation. The on return
+question says what git shows was built under the release: where nothing was, it offers both
+versions again, and where the guard could not tell, it says so and never words the job as
+built. The list at a session start measures a release the same way before it names it. Any
+other wording under that source is refused, and only a label Dan chose in the dialog is
+recorded. The hold is a `classic.Stop` hook, which runs only while the managed
 settings file keeps Claude Code's security default out of first place; without it the list at
 each start still stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away").
 Since #4182 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a
@@ -16020,7 +16062,10 @@ nothing. Two hooks ask whether you are asleep before they have read which sessio
 they keep to the Mac's answer there too: the merge quiz stays off, and a failure to record a usage
 limit message is noted for the morning instead of printed. What records it is one mark for that
 session and night under `~/.claude/state/sleep/awake/`, which counts for nothing once the night is
-over.
+over. Only your typing `/wake-here` writes one (#4498): a session that tries to write, change or
+remove a mark itself, with the Write or Edit tool or a shell command, is refused for as long as the
+night runs. Should a mark get there some other way, the session it wakes says so once in the
+night's report, under Findings, and leaves the mark where it is: removing one is yours to decide.
 
 **What it does overnight.** Each enrolled session works only toward its goal, never any other open
 issue. Sessions with a goal that are sitting idle at their prompt are told to start as sleep begins. A goal that names issues or a milestone is worked one of its issues at a time, each in a
