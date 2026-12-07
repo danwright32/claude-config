@@ -679,6 +679,11 @@
           },
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/process-runaway-notice.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/stale-worktree-nudge.sh",
             "timeout": 5
           },
@@ -701,6 +706,11 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/tdd-nudge.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/process-runaway-notice.sh",
             "timeout": 5
           },
           {
