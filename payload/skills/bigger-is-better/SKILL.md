@@ -478,8 +478,8 @@ picker, and the job still goes ahead as it was asked for.
    the hold says how. Building the bigger version is a new job with an offer of its own. Where
    git shows nothing was built under the release, the question offers both versions again. Where
    no version of the offer takes anything away or deletes a file, the version he chooses there
-   is his pick: the guard records it on the offer and tells you so. Claim the offer with
-   `mcp__bigger-is-better__claim` and build that version, and do not make the offer again.
+   is his pick: the guard records it on the offer and tells you so. Claim the offer as "Before
+   the first change" says and build that version, and do not make the offer again.
    Where a version takes something away or deletes a file, his answer there is no pick, because
    that question does not show him what is removed: the guard tells you to make the offer again,
    and he picks at its picker, which does. Make the offer again and ask him, before the first

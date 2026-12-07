@@ -1361,7 +1361,7 @@ const WAITING_KEEPS = { ...WAITING, offer: { ...WAITING.offer, bigger: { ...WAIT
  * recommendation of the bigger version. `says` is what the guard read of the offer when it worded
  * the question: whether it waited, and whether no version of it took anything away.
  */
-const nothingBuiltOn = (stored: typeof WAITING, says: { waits: boolean; removesNothing: boolean }) => {
+const nothingBuiltOn = (stored: { offer: { subject: string; asked: { what: string }; bigger: { what: string; promises: { text: string } } } }, says: { waits: boolean; removesNothing: boolean }) => {
   const record = { v: 1, id: 't1', kind: 'released', subject: `${APP}@12-faster-report`, main: APP, branch: '12-faster-report', lasting: true, shown: '12-faster-report in app', at: AT, session: 's1', headless: false, offer: 'o1', absent: 'away', asked: stored.offer.asked.what, bigger: stored.offer.bigger.what, promises: stored.offer.bigger.promises.text, due: { at: AT, by: 'released' } }
   const made = asked({ ...releasedParts(record as Owed, { built: 'nothing', offer: { subject: stored.offer.subject, versions: versionsSaid(stored.offer as never), ...says } }), recommend: { chose: 'bigger', why: 'It removes the slow query.', at: AT, session: 's1' } })
   if ('fault' in made) throw new Error(made.fault)
