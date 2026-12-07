@@ -848,8 +848,10 @@ PY
 # decision in a second rather than the minutes the #1923 probe took against the real ones. Both
 # halves of a pair meet the same stand in, so whatever it makes the gate decide, it decides twice.
 mkdir -p "$WORK/bin"
+# Each writes what it was asked to GFC_STANDIN_LOG where a case names one, so a case can show its
+# call reached the step that asks.
 for t in gh claude curl; do
-  printf '#!/bin/sh\necho "%s stand-in: this suite reaches no network or model" >&2\nexit 1\n' "$t" > "$WORK/bin/$t"
+  printf '#!/bin/sh\n[ -n "${GFC_STANDIN_LOG:-}" ] && echo "%s $*" >> "$GFC_STANDIN_LOG"\necho "%s stand-in: this suite reaches no network or model" >&2\nexit 1\n' "$t" "$t" > "$WORK/bin/$t"
   chmod +x "$WORK/bin/$t"
 done
 . "$DIR/lib/bounded-run.sh"
@@ -1117,13 +1119,33 @@ fi
 # Every PreToolUse hook registered without onFailure block is advisory by design, and each is named
 # here with the reason, so a hook registered later is neither judged above nor exempt by being
 # unlisted (L96, L129). Each runs on every unreadable shape and never refuses.
-declare_advisory_pre(){ printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
+# Each row names the tool its call is made with, which must be one the hook is registered on, so no
+# row feeds a hook a call it leaves at its first line; and, where the hook's work asks a stand in,
+# what the readable call asks it, which shows the row reaches that work and the unreadable shapes
+# differ from it only in shape. A dash where the work asks nothing.
+declare_advisory_pre(){ printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5"; }
 {
-  declare_advisory_pre rtk-rewrite.sh      '{"command": "gh api repos/o/r"}' "rewrites a command to its rtk form and never refuses; a payload it cannot read is left as it came"
-  declare_advisory_pre lessons-advisory.sh '{"command": "git push origin feature"}' "hands Claude the lessons a push matches and never refuses (its header: WHY ADVISORY AND NOT A GATE)"
-  declare_advisory_pre read-only-query-allow.sh '{"command": "select 1"}' "approves a read only query or says nothing, and never refuses; a payload it cannot read goes to the usual permission check (#2343)"
-  declare_advisory_pre review-after-pr-nudge.sh '{"command": "REVIEWS BRANCH: feat/x"}' "tells the session a review agent started after its branch's pull request opened, and never refuses the Agent call (#4358)"
+  declare_advisory_pre rtk-rewrite.sh      Bash '{"command": "gh api repos/o/r"}' - "rewrites a command to its rtk form and never refuses; a payload it cannot read is left as it came"
+  declare_advisory_pre lessons-advisory.sh Bash '{"command": "git push origin feature"}' - "hands Claude the lessons a push matches and never refuses (its header: WHY ADVISORY AND NOT A GATE)"
+  declare_advisory_pre read-only-query-allow.sh Bash '{"command": "select 1"}' - "approves a read only query or says nothing, and never refuses; a payload it cannot read goes to the usual permission check (#2343)"
+  declare_advisory_pre review-after-pr-nudge.sh Agent '{"prompt": "REVIEWS BRANCH: feat/x", "description": "Review"}' "gh pr list" "tells the session a review agent started after its branch's pull request opened, and never refuses the Agent call (#4358)"
 } > "$WORK/advisory-pre"
+# The matchers a hook is registered under, one a line.
+pre_matchers(){ # pre_matchers <settings> <hook file name>
+python3 - "$1" "$2" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for g in d.get("hooks", {}).get("PreToolUse", []):
+    if any(h.get("command", "").endswith("/" + sys.argv[2]) for h in g.get("hooks", [])):
+        print(g.get("matcher", ""))
+PY
+}
+matched_by(){ # matched_by <tool> <matcher lines>: does any matcher take the tool, as Claude Code matches it
+  python3 -c 'import re, sys
+sys.exit(0 if any(m in ("", "*") or re.fullmatch(m, sys.argv[1]) for m in sys.argv[2].splitlines()) else 1)' "$1" "$2"
+}
+# A checkout whose origin names a GitHub repository, as a real one is, for each call below.
+github_checkout(){ mkdir -p "$1"; git -C "$1" init -q 2>/dev/null; git -C "$1" remote add origin https://github.com/acme/widget.git 2>/dev/null; }
 while IFS= read -r g; do
   grep -q -x -F "$g" "$WORK/blocking" && continue
   if ! awk -F '\t' -v g="$g" '$1 == g { f = 1 } END { exit !f }' "$WORK/advisory-pre"; then
@@ -1131,10 +1153,23 @@ while IFS= read -r g; do
     continue
   fi
   if grep -q -E 'exit 2|"deny"' "$DIR/$g"; then bad "#2057 $g is named advisory by design and holds a refusal"; else ok; fi
-  inp="$(awk -F '\t' -v g="$g" '$1 == g { print $2 }' "$WORK/advisory-pre")"
+  IFS=$'\t' read -r _ tool inp reach _ <<< "$(awk -F '\t' -v g="$g" '$1 == g' "$WORK/advisory-pre")"
+  matchers="$(pre_matchers "$SETTINGS" "$g")"
+  if ! matched_by "$tool" "$matchers"; then
+    bad "#4358 advisory $g is fed a $tool call here and is registered on ${matchers//$'\n'/, } only, so its unreadable cases never reach the hook's work"
+    continue
+  fi
+  ok
+  if [ "$reach" != - ]; then
+    k=$((k + 1)); R="$WORK/a$k"; github_checkout "$R/repo"
+    judged_payload "$tool" "$inp" '{}' 'Q' "$R/repo" whole > "$R/in.json"
+    GFC_STANDIN_LOG="$R/standin.log" run_judged "$R" "$g" "$R/in.json"
+    grep -q -F "$reach" "$R/standin.log" 2>/dev/null && ok \
+      || bad "#4358 advisory $g: its readable $tool call never asked '$reach', so this row does not reach the hook's work and its unreadable cases show nothing (asked: $(cat "$R/standin.log" 2>/dev/null))"
+  fi
   for c in listfield tistring toplist empty cut; do
-    k=$((k + 1)); R="$WORK/a$k"; mkdir -p "$R"
-    judged_payload Bash "$inp" '{}' 'Q' "$R/repo" "$c" > "$R/in.json"
+    k=$((k + 1)); R="$WORK/a$k"; github_checkout "$R/repo"
+    judged_payload "$tool" "$inp" '{}' 'Q' "$R/repo" "$c" > "$R/in.json"
     run_judged "$R" "$g" "$R/in.json"
     case "$(cat "$R/decision")" in "exit 0, decision none"*) ok ;; *) bad "#2057 advisory $g refused or failed on an unreadable payload ($c): $(cat "$R/decision")" ;; esac
   done
