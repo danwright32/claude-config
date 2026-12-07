@@ -2062,7 +2062,14 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
     // the word's place among the others, so there it stays a word the shell fills in. A word holding
     // no `$[`, whose sums are all `$((...))` (#3088), is given only worked out: every shell works
     // that out, and none hands it on as typed.
+    // A word that is a folder find starts from, in a command its -exec runs, is marked `found`
+    // (#4014): {} stood there, so the run is handed each thing find finds at or under that folder,
+    // one at a time, and a guard noting the files a run was handed must not take the folder for one.
+    // The word alone is compared, as written and as the shell fills it in, so the value of an option
+    // ({} after --file=) is marked, a word built around {} (`{}.bak`) is the path it spells, and a
+    // word the command spells exactly as that folder is marked as if {} stood there.
     type Handed = NonNullable<ModKitWrites['runs']>[number]['args'][number]
+    const stoodForFound = (w: string) => foundRoots.includes(w) || foundRoots.includes(asWritten.get(w) ?? w)
     const asText = (w: string): Handed => {
       const p = absolutePath(w, dir, home, true)
       const folder = p ? undefined : patternFolder(w, dir, home)
@@ -2080,6 +2087,7 @@ const readWrites = (cmds: readonly Command[], cwd: string | undefined, home: str
           ...(folder ? { folder } : {}),
           ...(folder && quotedOnly(w) ? { quoted: true as const } : {}),
           ...(textOnly(w) ? { unexpanded: true as const } : {}),
+          ...(stoodForFound(w) ? { found: true as const } : {}),
         }]
       })
     // The settings a run is given in front of it (#3093, Command.env), so a guard judging a script by

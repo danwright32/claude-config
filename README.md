@@ -12374,7 +12374,9 @@ tool.py notes.txt`, is judged and noted as an edit of it; since #3606 such a wor
 the disk says it was not there before the call and is not there after it, as the `check` of `bash
 x.sh check` is not, unless a judged write of the same call names it in the same words or the call
 leaves its command running, and docs/mods-design.md "What #3606 changed" says exactly which are
-kept), or a checkout wide git command (checkout,
+kept; since #4014 the folder a `find -exec` starts from, which stands where `{}` stood for what a
+script run through it is handed, is not noted when the disk says it is a folder, docs/mods-design.md
+"What #4014 changed"), or a checkout wide git command (checkout,
 switch, `branch -D`, `reset --hard`, `stash pop`, `add -A` or `.`) in a checkout another open
 session works in (since #3398 every checkout the command acts on as git reads it: where a `cd`
 before it and each `-C` lead, and the repository and working folder it names by `--git-dir`,
