@@ -8912,10 +8912,11 @@ milestone.
   `removesPaths`. That line is the picker of one version's; the picker of two versions draws the
   list as its "Deletes" fact, one of the labeled lines it draws each fact as ("The picker of two
   versions, format 3 and the page" below). Format 2 was the first to hold the list, and new
-  offers are stored under format 3, which carries it on. An offer stored under format 1 is read
-  by format 1's reader, is never written again under a later format, and has no list of paths.
-  `tests/stored-format-2.ts` holds offers as format 2 wrote them, `tests/stored-format-3.ts` as
-  format 3 did, and the frozen suite holds every format module.
+  offers are stored under format 4, which carries it on, as format 3 did before it. An offer
+  stored under format 1 is read by format 1's reader, is never written again under a later
+  format, and has no list of paths. `tests/stored-format-2.ts` holds offers as format 2 wrote
+  them, `tests/stored-format-3.ts` as format 3 did, `tests/stored-offer-format-4.ts` as format 4
+  does, and the frozen suite holds every format module.
 - **Only his choice in the dialog is a pick.** Answers already filled in and a subagent's picker
   are refused before he is asked. A dialog that closed by itself and an empty answer record
   nothing. Words he typed record nothing and are kept in no file of the mod's: mod-kit's
@@ -10093,10 +10094,12 @@ edits as little as it can of anybody else's.
 - **A rule about what an offer may hold changes by adding a format, never by editing one.** A
   phase that tightens a rule, adds a field or changes either list of labels leaves every
   `hooks/offer-format-<n>.ts` there is as it is and makes every change below, in the change that
-  ships the new format. Format 2 was added this way (#4334), and format 3 after it (#4364, "The
-  picker of two versions, format 3 and the page" below), so the steps are written as that change
-  made them, and the next format takes them with its own number: `hooks/offer-format-4.ts`,
-  `STORED_FORMAT` 4, a fourth reader. The test "the fixed lists the offer tool offers are the
+  ships the new format. Format 2 was added this way (#4334), format 3 after it (#4364, "The
+  picker of two versions, format 3 and the page" below), and format 4 after that (#4582, "One
+  dialog on a question or an offer at a time" below), whose offers are kept in
+  `tests/stored-offer-format-4.ts`. The steps are written as format 3's change made them, and
+  the next format takes them with its own number: `hooks/offer-format-5.ts`, `STORED_FORMAT` 5,
+  a fifth reader. The test "the fixed lists the offer tool offers are the
   lists of the format a new offer is stored under" in `tests/offer.test.ts` fails when step 3 is
   left out: it holds the tool's lists to the very lists of the module `STORED_FORMAT` names.
   Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of
@@ -11174,6 +11177,86 @@ parts holds for these.
   a picker #4375, #4402 or #4403 has already moved fails. The scan also finds a format chosen
   between two on one line and a header set as a constant, and in every run sees a copy fail for
   each.
+
+### One dialog on a question or an offer at a time (#4582), built 2026-12-07
+
+Dan was shown the same guard question in two sessions 4 times between 2026-12-03 and 2026-12-06,
+10 seconds to 39 minutes apart, and answered both. #4553 made the second answer harmless; this
+stops the second dialog opening at all.
+
+- **The record.** Before a session opens a dialog on a question (`hooks/owed.ts`) or an offer
+  (`hooks/offer.ts`), it writes on the question or offer that its dialog is open: `Asking` in
+  `hooks/offer-format-4.ts`, naming the session, its process by number and by when the process
+  started, the folder it works in, and when the dialog opened. The write lands only over the
+  version read (`hooks/versions.ts`), so of two sessions opening at one moment one writes it and
+  the other reads it there and is refused. `hooks/asking.ts` holds what both features share:
+  `dialogOpened`, `dialogClosed`, `standing` and the refusal's words, `elsewhereSaid`.
+- **How long a dialog counts as open** (Dan, 2026-12-07: "While its session lives
+  (Recommended)"). Only while the process of the session that wrote the record runs with the
+  start the record names, and for at most 2 hours (`ASKING_CAP_MS`). A session that ended with
+  its dialog up never blocks asking. The session's process is the parent of the shell a hook
+  starts, measured on headless and interactive sessions
+  ([what was measured of a session's process](#what-was-measured-of-a-sessions-process)), and
+  `PROCESS_SCRIPT` reads it from
+  `ps` in UTC and the C locale, so a process number used again by a later process is not taken
+  for the session that asked. The record is matched on the process, never the session id, since
+  `/clear` and `--resume` keep the process and change the id.
+- **The refusal.** A session refused a dialog is told the session and the folder where Dan is
+  being asked and how many minutes ago it opened, that nothing was asked or recorded here, and
+  to send the same call again only once that dialog is closed. An offer that is no longer
+  pending, or changed, when its dialog would open is refused before he is asked.
+- **The record is taken off** when he answers (the write of his answer takes it in the same
+  write), when the dialog closes with no answer, and when its hook is cut, by the catch, after
+  any replay of the dialog. Only a record of this session's own process is taken off. A record
+  that cannot be taken off is said as the guard's own failure, and it refuses other sessions
+  until this session asks again, its process ends or 2 hours pass.
+- **The turn end hold** (Dan folded it in on 2026-12-07: "1.2 Fold into #4582 (Recommended)").
+  A turn end is not held for a due question whose dialog is open in another session while that
+  record counts, and one `owed-not-held` line with `why: 'asked-elsewhere'` goes to
+  `events.jsonl`. The question is not added to the chain's held list, so the first turn end
+  after the record stops counting holds for it. A record of this session's own process is held
+  for as before, and so is one where `ps` could not say whether the other process runs: that
+  failure is said, and the hold is not loosened on a reading the guard did not get.
+- **Formats.** A stored offer is written under format 4 (`STORED_FORMAT` 4, `offer-format-4.ts`),
+  format 3's fields with the record beside them; formats 1 to 3 are read by their own readers,
+  hold no record, and are asked as before, with no look at `ps`. A question rests in the format
+  it was written under; while a dialog is open on it, it is stored under format 7
+  (`ASKING_FORMAT`), which names the format it rests in (`under`) and is read by that format's
+  reader with the record beside it, and the write that ends the dialog puts it back as it was.
+- **The refused answer is named** (Dan folded it in on 2026-12-07). The line in `errors.jsonl`
+  written when an answer is refused because another is already stored names the answer refused
+  as well as the one stored, so a second dialog's same answer can be told apart from a real
+  conflict. Of the four refusals behind this issue, the earlier line named only the stored one.
+- **Where it fails.** `ps` failing at the dialog's open, or the store refusing the record, is
+  the guard's own failure, said, and the dialog goes ahead with no record of it, as it did
+  before this change. A refusal from the guard never rests on a reading it did not get.
+- **Not covered.** A session on a load of the guard from before this change records nothing,
+  and cannot read a format 4 offer or a question while it lies under format 7, until its mods
+  reload. A catch that is itself cut leaves this process's record standing until this session
+  asks again, its process ends or 2 hours pass. The process a desktop app session runs in, and
+  whether one process can host two sessions, were not measured.
+- **Tests.** `tests/asking.test.ts` holds each rule, the race, a changed offer and a record that
+  cannot be taken off; `tests/offer-format-4.test.ts` and `tests/stored-offer-format-4.ts` hold
+  format 4; `tests/test-bigger-is-better-asking.sh` at the repository's root runs
+  `PROCESS_SCRIPT` on a real `ps` against this process, a running one, an ended one and a killed
+  one, and in another zone and locale; and the frozen suite holds `offer-format-4.ts` to its
+  text.
+
+### What was measured of a session's process
+
+Measured on Claude Code 2.1.339, on the work MacBook on 2026-12-07 between 4:26 and 4:29 PM ET,
+with a one off probe mod and the scripted stand in model (`tests/sleep-real-engine-model.py`),
+each session in an empty home folder, costing no tokens. The whole record is
+`payload/mods/bigger-is-better/tests/measured-4582.txt`.
+
+- In two headless sessions and one interactive one, a shell a `tool.call` hook started through
+  `$.process.run` had for its parent the session's own `claude` process: the pid the driver
+  started it as, leading its own process group, a different process for each session. A second
+  `$.process.run` in the same hook named the same parent, and `ps -o lstart=` gave it the same
+  start.
+- `ps -o lstart= -p` on a process that is gone exits 1 and prints nothing; with `LC_ALL=C` and
+  `TZ=UTC` a running process's start is worded the same from any shell.
+- Not measured: a session in the desktop app, and whether one process can host two sessions.
 
 ### One step helper and one program runner (#4344, with #4407's deeper fix), built 2026-12-04
 

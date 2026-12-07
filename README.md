@@ -16100,7 +16100,15 @@ needs the same Claude Code the passes do, and on an older one it is refused befo
 asked. The offer tool's own store of an offer is written the same way, so an offer sent again
 under an id never writes over an answer of his that landed there first: the offer is refused
 naming his answer. On that older Claude Code the offer tool refuses the offer in the one line
-he is shown and stores nothing. Any other wording under that source is refused, and only a
+he is shown and stores nothing. Since #4582 a session records on a question or an offer that
+its dialog is open before Dan is asked, and while that record counts, another session is
+refused a dialog on it, told in which session and folder he is being asked, and its turn end is
+not held for it. A record counts while the process of the session that wrote it runs, for at
+most 2 hours, so a session that ended with its dialog up never blocks asking. It is taken off
+when he answers, when the dialog closes and when its hook is cut. New offers are stored under
+format 4, and a question with a dialog open under format 7 beside the format it rests in;
+earlier formats are read as before. The line written when his answer is refused because
+another is stored names both. Any other wording under that source is refused, and only a
 label Dan chose in the dialog is recorded. The hold is a `classic.Stop` hook, which runs only
 while the managed
 settings file keeps Claude Code's security default out of first place; without it the list at
