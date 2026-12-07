@@ -2027,11 +2027,13 @@ if (cd "$DOCS" && mt_runs_merge "gh api graphql -F query=@land.graphql" </dev/nu
 # Its answer names the document's file, and it must print that name rather than stop. No such file
 # is made: APFS refuses the name, so the answer is that the file could not be read.
 odd_cmd="gh api graphql -F query=@land-$(printf '\377').graphql"
-if [ "$(LC_ALL=en_US.UTF-8 python3 -c 'import sys; print(sys.stdout.errors)')" != "strict" ]; then
-  echo "SUITE-PART-UNMEASURED the rows of a command that is not UTF-8, because python3 does not print strictly under LC_ALL=en_US.UTF-8 here"
+odd_locale=""
+if . "$HOOK_DIR/lib/test_bad_byte_locale.sh"; then odd_locale="$(bad_byte_locale)"; fi
+if [ -z "$odd_locale" ] || [ "$(LC_ALL="$odd_locale" python3 -c 'import sys; print(sys.stdout.errors)')" != "strict" ]; then
+  echo "SUITE-PART-UNMEASURED the rows of a command that is not UTF-8, because python3 does not print strictly under a UTF-8 locale here (locale [$odd_locale])"
 else
   odd_rc=0
-  odd_answer="$(cd "$DOCS" && LC_ALL=en_US.UTF-8 MT_CMD="$odd_cmd" MT_DOC_FILES=1 MT_DOC_DIR="$DOCS" python3 "$HOOK_DIR/lib/merge-selector.py" 2>&1)" || odd_rc=$?
+  odd_answer="$(cd "$DOCS" && LC_ALL="$odd_locale" MT_CMD="$odd_cmd" MT_DOC_FILES=1 MT_DOC_DIR="$DOCS" python3 "$HOOK_DIR/lib/merge-selector.py" 2>&1)" || odd_rc=$?
   odd_tabs="${odd_answer//[!$'\t']/}"
   if [ "$odd_rc" -eq 0 ] && [ "${#odd_tabs}" -eq 6 ]; then pass
   else fail "#4360 the reader asked about a command holding a byte that is not UTF-8 did not print its answer (exit $odd_rc): $(printf '%s' "$odd_answer" | tail -1)"; fi
