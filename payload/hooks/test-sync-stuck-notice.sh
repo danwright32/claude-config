@@ -92,6 +92,7 @@ export SYNC_CLAUDE_BIN="$WORK/no-such-claude"
 # its own libraries exactly as a real clone does and reads its state from this directory.
 CLONE="$WORK/clone"; mkdir -p "$CLONE"
 ln -s "$REPO/claude-sync" "$CLONE/claude-sync"
+mkdir -p "$CLONE/tools" && ln -s "$REPO/tools/memory-backup.sh" "$CLONE/tools/memory-backup.sh"
 ln -s "$REPO/payload" "$CLONE/payload"
 
 agent_for() { # agent_for <clone dir>  -> a launch agent plist naming that clone's tool, as the installer writes it
@@ -111,6 +112,11 @@ agent_for() { # agent_for <clone dir>  -> a launch agent plist naming that clone
   # And the nightly list of lapsed claims (claude-config#4598).
   printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.lapsed-claims</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>lapsed-claims</string>\n</array>\n</dict></plist>\n' "$1" \
     > "$WORK/agents/com.claudesync.lapsed-claims.plist"
+  # And the backup of the memory notes, set up and confirmed just now.
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n<key>Label</key><string>com.claudesync.memory-backup</string>\n<key>ProgramArguments</key><array>\n<string>/bin/bash</string>\n<string>%s/claude-sync</string>\n<string>memory-backup</string>\n</array>\n</dict></plist>\n' "$1" \
+    > "$WORK/agents/com.claudesync.memory-backup.plist"
+  git init -q --bare "$FHOME/.claude-memory-backup"
+  mkdir -p "$FHOME/.claude/state/memory-backup" && date +%s > "$FHOME/.claude/state/memory-backup/last-ok"
 }
 agent_for "$CLONE"
 
