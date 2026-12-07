@@ -51,7 +51,7 @@ import { errorText, missingOf } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { LEFT_OPEN, dialogClosed, dialogOpened, elsewhereSaid, ownProcess, standing as stillOpen, type Dialog, type Process } from './asking.ts'
 import { OFFER_ID, isFields, readAsking, type Asking, type Fields, type StoredPick } from './offer-format-4.ts'
-import { OFFER_TOOL, OfferUnread, answeredSaid, holdsAnswer, pickedAt, removesNothing, samePicker, storedOffer, versionBuilt, versionsSaid, type Picker, type Stored } from './offer.ts'
+import { OFFER_TOOL, OfferUnread, answeredSaid, holdsAnswer, pickedAt, refusedOf, removesNothing, samePicker, storedOffer, versionBuilt, versionsSaid, type Picker, type Stored } from './offer.ts'
 import { statusFiles, statusRun } from './unseen.ts'
 import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
@@ -2273,7 +2273,8 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
   const holds = labelOf(o, o.answer.chose)
   if (gave !== holds) {
     // The errors file names both answers, so the same answer given twice can be told from two.
-    const refused = typeof gave === 'string' && gave.trim() ? new Error(`${cut.message}, and the store already held ${holds}. The answer refused here is ${bare(clip(gave, 80))}.`) : cut
+    // Only the session is told words he typed, in the line below.
+    const refused = typeof gave === 'string' && gave.trim() ? new Error(`${cut.message}, and the store already held ${holds}. ${refusedOf(gave, choicesOf(o).some(c => labelOf(o, c) === gave))}`) : cut
     const said = await fault($, `record Dan's answer on ${id}`, 'his answer in this dialog is not recorded', refused)
     return say(`${said} For the store holds ${holds} for ${id}, and this dialog answered ${typeof gave === 'string' && gave.trim() ? clip(gave, 80) : 'nothing the guard can read'}. ${nothing}, with both answers, and do what he then says.`)
   }

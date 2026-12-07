@@ -11227,6 +11227,10 @@ stops the second dialog opening at all.
   written when an answer is refused because another is already stored names the answer refused
   as well as the one stored, so a second dialog's same answer can be told apart from a real
   conflict. Of the four refusals behind this issue, the earlier line named only the stored one.
+  It names the answer refused only where that is a label of the offer's or the question's own
+  picker. A cut hook reads the answer from the dialog's result, where it can be words he typed,
+  and those are kept in no file of the mod's: the line then says that he typed and nothing of
+  what (`refusedOf` in `hooks/offer.ts`), and only the session is told what he said.
 - **Where it fails.** `ps` failing at the dialog's open, or the store refusing the record, is
   the guard's own failure, said, and the dialog goes ahead with no record of it, as it did
   before this change. A refusal from the guard never rests on a reading it did not get.

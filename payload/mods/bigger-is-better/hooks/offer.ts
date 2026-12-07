@@ -517,8 +517,8 @@ const clipped = (text: string) => (text.length > CLIPPED_MAX ? `${text.slice(0, 
  * offer Dan already answered. A format's module is never edited once offers are stored under it:
  * a rule that changes is a new format, and docs/mods-design.md ("How a later part is added") lists
  * every change adding one takes in this file, the Stored alias and the imports from the format
- * modules among them. tests/stored-format-<n>.ts holds offers as format n wrote them, read back
- * under test.
+ * modules among them. tests/stored-format-<n>.ts holds offers as format n wrote them for formats 1
+ * to 3, and tests/stored-offer-format-4.ts as format 4 does, read back under test.
  */
 export const STORED_FORMAT = 4
 /** An offer as the store holds it, under `offer:<id>`, written by any format this version reads. A new one is stored as a Stored4. */
@@ -596,6 +596,12 @@ const labelOf = (offer: AnyOffer, meant: Picked | undefined): string | undefined
 // What an error says of an answer that was not written because the store already held one: the
 // label Dan chose, so the same answer given twice can be told from two different answers.
 const refusedSaid = (label: string): string => `The answer refused here is ${bare(label)}.`
+/**
+ * The same of an answer read from a dialog's own result, which is a label only where `own` says
+ * its picker has it. Any other answer is words Dan typed, and no file of the mod's keeps those, so
+ * an error bound for the errors file says that he typed and nothing of what.
+ */
+export const refusedOf = (gave: string, own: boolean): string => (own ? refusedSaid(gave) : "The answer refused here is words Dan typed, which no file of the guard's keeps.")
 /** What a refusal says of an offer Dan already answered: "Offer <id> was already answered: Dan chose <label>." */
 export const answeredSaid = (s: Stored): string => `Offer ${s.id} was already answered: Dan chose ${chose(s)}.`
 // What his refusal that there is no bigger version leaves: no pick, so nothing to build on, and a
@@ -1006,7 +1012,8 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
   const gave = out.answers?.[typeof shown === 'string' ? shown : own] ?? out.answers?.[own]
   if (gave !== chose(s)) {
     // The errors file names both answers, so the same answer given twice can be told from two.
-    const refused = typeof gave === 'string' && gave.trim() ? new Error(`${cut.message}, and the store already held ${chose(s)}. ${refusedSaid(clipped(gave))}`) : cut
+    // Only the session is told words he typed, in the line below.
+    const refused = typeof gave === 'string' && gave.trim() ? new Error(`${cut.message}, and the store already held ${chose(s)}. ${refusedOf(gave, pickedBy(s.offer, gave) !== undefined)}`) : cut
     const said = await fault($, `record Dan's answer on offer ${id}`, 'his answer in this dialog is not recorded', refused)
     return say(`${said} For the store holds ${chose(s)} for offer ${id}, and this dialog answered ${typeof gave === 'string' && gave.trim() ? clipped(gave) : 'nothing the guard can read'}. So ${neither}, with both answers, and build what he then says.`)
   }

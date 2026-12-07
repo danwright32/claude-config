@@ -391,6 +391,19 @@ test('rule 5: a cut hook that finds another answer stored than its dialog gave w
   expect(w.errors()).toMatchObject([{ doing: "record Dan's answer on offer o1", error: 'it failed, and the store already held As asked. The answer refused here is Bigger (Recommended).' }])
 })
 
+// An answer that is none of the picker's labels is words Dan typed, which no record file may hold.
+const TYPED = 'Could you fold the export in too, before either one?'
+const TYPED_REFUSED = "The answer refused here is words Dan typed, which no file of the guard's keeps."
+const inAnyFile = (files: Record<string, string>, words: string) => Object.keys(files).filter(name => files[name]?.includes(words))
+
+test("rule 5: a cut hook whose dialog on an offer gave words Dan typed writes only that he typed to the errors file, his words to no record file, and still tells the session what he said", async () => {
+  const w = engine({ 'offer:o1': pickedElsewhere(PENDING, 'asked') })
+  const r = (await catchOf(offerFeature as never)(w.$, OWN_CALL, cutNext(true, dialogSaid(TYPED)))) as R
+  expect(inAnyFile(w.files, 'fold the export')).toEqual([])
+  expect(w.errors()).toMatchObject([{ doing: "record Dan's answer on offer o1", error: `it failed, and the store already held As asked. ${TYPED_REFUSED}` }])
+  expect(said(r)).toContain(`For the store holds As asked for offer o1, and this dialog answered ${TYPED}.`)
+})
+
 // ---- A question the guard owes ----
 
 const URGENT = 'mcp__bigger-is-better__urgent'
@@ -694,4 +707,15 @@ test('rule 5: a cut hook that finds another answer stored on a question than its
   const asked = String(call.questions[0]?.question)
   await catchOf(owedFeature as never)(c.$, { tool: 'AskUserQuestion', tool_use_id: 'q1', ...call }, cutNext(true, { result: { questions: [{ question: asked }], answers: { [asked]: DEEPER } } }))
   expect(c.errors().filter(l => l.doing === "record Dan's answer on t1")).toMatchObject([{ error: 'it failed, and the store already held Keep the patch (Recommended). The answer refused here is Start the deeper fix.' }])
+})
+
+test('rule 5: a cut hook whose dialog on a question gave words Dan typed writes only that he typed to the errors file, his words to no record file, and still tells the session what he said', KIT, async ($, on) => {
+  const { w, call } = await due($, on)
+  const q = JSON.parse(JSON.stringify(question(w))) as Kept & { parts: { wording: number } }
+  const c = engine({ 'owed:t1': { ...q, answer: { at: AT, session: 's2', chose: 'patch', wording: q.parts.wording, recommended: 'patch' } } })
+  const asked = String(call.questions[0]?.question)
+  const r = (await catchOf(owedFeature as never)(c.$, { tool: 'AskUserQuestion', tool_use_id: 'q1', ...call }, cutNext(true, { result: { questions: [{ question: asked }], answers: { [asked]: TYPED } } }))) as R
+  expect(inAnyFile(c.files, 'fold the export')).toEqual([])
+  expect(c.errors().filter(l => l.doing === "record Dan's answer on t1")).toMatchObject([{ error: `it failed, and the store already held Keep the patch (Recommended). ${TYPED_REFUSED}` }])
+  expect(said(r)).toContain(`For the store holds Keep the patch (Recommended) for t1, and this dialog answered ${TYPED}.`)
 })
