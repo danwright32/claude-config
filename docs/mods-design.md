@@ -2472,7 +2472,8 @@ morning offers what the night proposed, filing nothing he has not picked.
   once the record is gone, submits its own morning (`morningOf`, then `morningPrompt`): its summary
   if it worked, what it held (#1284), each question it noted (`by` itself, read from the notes by
   `proposalsIn`, numbered 3.n) and each merge, deploy or push the night's lists refused in it
-  (kept with its reason, 4.n), each an AskUserQuestion picker, and an unanswered picker kept for the
+  (kept with its reason, 4.n), each asked of him (since #4561 as a row of the one morning picker,
+  below), and an unanswered picker kept for the
   next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a Slate session getting asked
   about Bidspoke's overnight issues when I turn sleep off") each session offers only its own
   repository's proposed issues and the questions of closed sessions there, keyed by `repoKey` (owner/name
@@ -2505,9 +2506,63 @@ morning offers what the night proposed, filing nothing he has not picked.
   whatever its repository, so a repository with no session open never keeps it from Dan. Each
   action the ban list refuses at the call (#834) is kept in the session's held list as `banned` and
   asked about at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
-  command keeps nothing. Every row and action is its own picker, in the one data block. A needs file
+  command keeps nothing. Every row and action is in the one data block, and since #4561 each is a row
+  of the one morning picker (below), where until then each was its own picker. A needs file
   that cannot be read, or is not there, is said, sending the session to the report's two sections.
   Every morning also says that anything a session kept for Dan outside the notes is delivered too.
+- One morning picker (#4561; Dan, 2026-12-06: "there are far too many prompts that I have to deal
+  with after sleep mode"). The morning of 2026-12-06 asked 35 pickers: 16 keep or build bigger, 8
+  merge sign offs, 6 held commands, 3 night rows and 2 asked again after a typed reply. Every row
+  that needs Dan (a 3.n question noted with two choices, 4.n, 7.n, 8.n, 9.n) is now a row of ONE
+  AskUserQuestion call, which the `morning_picker` tool builds (`hooks/morningbatch.ts` holds the
+  words and what an answer ticks, `hooks/morningwire.ts` the tool, the record and the checks). The
+  call has up to four questions, each up to three rows of one kind as tick boxes with the
+  recommended rows first, and an answer that ticks none ("None: hold each one"), since an empty
+  multi select cannot be told from a dialog left unanswered. A None beside a tick, typed words and
+  no answer record nothing and are asked again. A merge row says which control it changes and
+  whether it also needs the work MacBook count. A 3.n row shows its two noted choices word for word:
+  a tick records one and no tick the other, each recorded and posted as a single answer is
+  (`questionAnswered`). A 3.n question with more or fewer than two choices, one noted with none included, is refused as
+  a row and is still its own picker (on a night with no other row the tool builds no call and
+  answers with which to ask),
+  as are the proposed issues and lessons (1.n, 2.n) and the paths taken when the notes or the needs
+  file cannot be read. Rows past the four questions go on a page the tool writes at
+  `~/.claude/state/sleep/morning/<id>.html`, opened in Chrome as the bigger is better explain page
+  is: Dan ticks there, the page copies one line ("Morning ticks <id>: ..."), he pastes it, and a
+  second picker reads the ticks back. Only his "Record these ticks" there acts on them. The call is
+  kept to the letter in the mod's own state (`morningPicker`), so picker manners lets it hold up to
+  four questions, a subagent cannot ask it, a changed copy is refused and an answered one is spent.
+  The keep or build bigger questions the bigger is better guard noted (`guard` and `owed` on the
+  note) are not 3.n rows: the morning sends the session to that guard's `batch` tool and carries its
+  question as one of the four, so they are asked once and recorded by that guard alone. One a closed
+  session noted is claimed by key as any other question is: about this repository it is counted
+  with the session's own, since that guard's batch finds it there, and about anywhere else it is
+  told to Dan as waiting in that folder (12.n), where that guard asks it. Before a row
+  is asked it is checked (`heldSettled`, `githubSettles`, `stillOpen`, the report's `settled` mark).
+  Settled are: a held or refused call whose effect could not be told and whose every command ran in
+  one worktree that is gone (`ranOnlyIn`: the folder is where the call itself moved to, by a `cd` or
+  a `pushd`, as `dirsOf` follows it, never a path its text mentions, and a call holding a `gh`
+  command, the merge helper, or a git command that can change what every worktree shares, such as a
+  push or a branch delete, is asked), or whose every named pull request and
+  issue is closed or merged (unless a command of it still acts on a closed one: only `gh pr merge`,
+  `close`, `ready` and `update-branch`, `gh issue close` and a merge helper run are settled that
+  way, so a reopen, a comment or an edit is asked), or, only for a call whose effect could not be told and whose words
+  name no merge, whose pull request is open with every check green; a row saying GitHub could not be
+  read, once the same read answers; a question whose issues have all closed; a fold of refused calls
+  with nothing left undone. Each is told to Dan in one line under 11.n with the fact and never
+  asked, and a check that cannot be made settles nothing. What a call names is read by mod-kit's
+  readers, as the mod's other rules read it: the one number each `gh pr` or `gh issue` command or
+  merge helper run names, in the repository that command names (`mergeRunOf`), and, for a call that
+  ran only in a standing worktree of this repository by the same reading, the issues that worktree's
+  branch names (`$.modkit.branch`). A command whose number
+  or repository cannot be told, or a line that changes folder first, settles nothing. Each
+  morning turn's picker count, and each later ask of the morning picker, is a line in
+  `~/.claude/state/sleep/morning-pickers/<generation>/<session>.jsonl`, one file a session because
+  every session writes in the same minute and a write replaces the whole file. The next night's
+  report sums the files and says the count, as a Needs a look row when one session asked more than
+  two, a file cannot be read, or the record of a night that may be the one before cannot be read
+  (`last_morning` in `hooks/lib/sleep-report.py`). `tests/morningpicker.test.tsx` replays a morning of that shape and
+  counts 2 pickers.
 - Its own morning turn (`morningPrompt` in `hooks/wake.ts`) is a turn of its own after `/wake`,
   started with `$.prompt.submit` once the command is done, or the turn "I'm up" starts: its summary,
   then the proposed issues in the end of turn issue review's multi select picker (each option ending
@@ -7827,7 +7882,9 @@ needed an interactive check first); Dan chose to stay with the dialog.
 What picker manners does:
 
 - One question per call (CLAUDE.md) is enforced: a call with more, or with none, is refused, by
-  name, to Claude.
+  name, to Claude. The one exception (#4561) is the morning picker scope modes built: a call that is,
+  to the letter, the one that mod keeps in its own state may hold up to four questions, and each
+  question of it is judged as its own screen (`askFault` in mod-kit's `hooks/shown.ts`).
 - Next issue offers are known by `metadata.source: "next-issue"`, which the `/next-issue` skill
   passes. "no next issue" or "just give me the list", typed at the Mac or sent from Dan's phone
   through Remote Control, turns them off for the session, and says so once in a dim line: "Next
@@ -9109,20 +9166,23 @@ measured and set by #4186.
   condition in a list those types read as empty, and each answer is taken as unknown and checked,
   so the mod type checks against both and a Claude Code without the calls fails in the guard's
   own words. Refreshing the pinned files is a change for every mod and is left to one of its own.
-  The guard needs Claude Code 2.1.333 or newer for its passes, the release `STORE_VERSIONS_SINCE`
-  holds: on an older one the store gives no version and takes a write sent on a condition as a
-  plain write. So `versioned` asks `$.session.version()` ahead of every read that asks the store
+  The guard needs Claude Code 2.1.333 or newer for its passes, its offer tool and an offer's own
+  picker, the release `STORE_VERSIONS_SINCE` holds: on an older one the store gives no version
+  and takes a write sent on a condition as a plain write. So `versioned` asks `$.session.version()` ahead of every read that asks the store
   for a version, which is every read through `readAt`, and throws `TooOld` on an older release,
-  before the store is asked. A read that asks for no version, `storedOffer` in `hooks/offer.ts`
-  among them, goes to the store without it. `failed` says that one failure
+  before the store is asked. `readied` in `hooks/offer.ts` calls `versioned` itself, ahead of the
+  offer read, because the read it makes asks for no version. A read that asks for no version,
+  `storedOffer` among them, goes to the store without it. `failed` says that one failure
   once a session: a line through `$.ui.log` saying this Claude Code is too old for the guard to
   judge changes, the release it is and the release the guard needs, with one `errors.jsonl` line
   and one `too-old` event. A call of any tool of the guard that meets it first is refused with
   that whole line, through `unkept`, which leaves off the advice to send the call again that the
   guard's other failures carry (#4345): a claim, cover or exempt call, a dispatch, a builder
   agent's claim, an urgent patch, a release, a result, a pairing call (to build under one or to
-  have Dan asked about one), and the picker of a question the guard owes, which is then not
-  asked. The design tool words no refusal of its own that an old release can cause: it reads the
+  have Dan asked about one), the picker of a question the guard owes, which is then not
+  asked, the offer tool, which stores an offer only over the version it read and is refused with
+  a `refused` event of problem `too-old`, and the offer's own picker, which is refused before Dan
+  is asked and logged as `picker-refused` with why `too-old`. The design tool words no refusal of its own that an old release can cause: it reads the
   settled file through the design rounds reader and the offer through `storedOffer`, so on an old
   release it is the claim under it that refuses, in the same line. Each such call
   after the telling is refused in a few words that point back to it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
@@ -11177,6 +11237,27 @@ parts holds for these.
   a picker #4375, #4402 or #4403 has already moved fails. The scan also finds a format chosen
   between two on one line and a header set as a constant, and in every run sees a copy fail for
   each.
+
+### A night's keep or build bigger questions, asked together (#4561), built 2026-12-06
+
+The morning of 2026-12-06 asked 16 on return questions one picker each, and Dan chose to keep what
+was built 16 times. `mcp__bigger-is-better__batch` (`hooks/batch.ts`, wired in `hooks/owed.ts`) asks
+every on return question that is due, released and unanswered, with the answers "Build the bigger
+version too" and "Keep what was built", in one picker under `bigger-is-better-owed:<batch id>`. The
+session passes `bigger`, the ids it recommends building bigger, and `why`, one line. Up to three
+questions are tick boxes with an answer that ticks none. More than three are one stated answer
+("Keep all 16 as built", or "Build the bigger version of 1 and 2") beside "Choose which myself",
+after which he ticks them on the morning page where there is one or names them to the session, and
+the tool called again with `ticked` builds the read back ("Record it" or "Change my choice"). Past eight rows the guard also prints every row's name in the transcript
+before the dialog. Each row is recorded exactly as a single pick is (`changedOwed` and the
+`owed-answered` line), with what was recommended, and only from Dan's choice in that dialog: a typed
+reply, a None beside a tick and a closed dialog record nothing. The batch is kept in the guard's own
+state (`owedBatch`), one a session. The turn end hold names the tool where two or more such
+questions are due. Inside sleep mode's morning picker the same question rides as one of its four
+(`parts` in the call's metadata), and the guard records from it only where the call is, to the
+letter, the one scope modes keeps. The note the guard writes for the morning carries `guard` and
+`owed`, so scope modes does not also ask it as a 3.n row, which until then asked each such question
+twice.
 
 ### One step helper and one program runner (#4344, with #4407's deeper fix), built 2026-12-04
 

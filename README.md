@@ -600,7 +600,7 @@ lists the security default in it. Set `SYNC_MANAGED_SETTINGS` to check another p
 
 ## Automatic sync
 
-`install-autosync` sets up four launchd agents (and retires older ones), and installs
+`install-autosync` sets up five launchd agents (and retires older ones), and installs
 the `claudesync` shell alias:
 
 - **`com.claudesync.watch`** — an fswatch process that runs a two-way `sync` on
@@ -622,6 +622,14 @@ the `claudesync` shell alias:
   installed hook suite, since a receive runs only the suites what landed touches (claude-config#4432),
   described under "A receive runs the suites what landed touches, and every suite runs each night"
   below.
+- **`com.claudesync.lapsed-claims`**, at 3:00 each morning, runs `claude-sync lapsed-claims`: for
+  every repository in `mods/sleep-repos.local.json` it asks `skills/orchestrate/claim-issue.sh lapsed`
+  which open issues are held only by another session's claim that lapsed in the last 7 days
+  (claude-config#4598), reading a repository the active GitHub account cannot see with each other
+  logged in account's token. It writes `state/lapsed-claims/list.tsv` (empty when there are none),
+  a `failed` file beside it only when a read failed, and a `last-run` record that `stuck` reads for a
+  failed or missed run. The morning sleep report reads those files and asks GitHub nothing. One run
+  over 16 repositories took 67 s on 2026-12-07, with the Mac's load average near 70.
 
 ### Removing old leftovers by itself (#3235)
 
@@ -15902,299 +15910,283 @@ the kernel does not show.
 
 Takes an offer of two versions of a job before it starts, through its own tool
 `mcp__bigger-is-better__offer`: the version Dan asked for and a bigger one, the best the job could
-realistically be. The fields are written evidence first: the kind of work (number goal, new
-feature, bug fix, visual design, upkeep) and what it is for (customer screen, internal tool screen,
-alert or automated message, background job, config and tooling, integration or data), each from
-its fixed list; each version's size as files and lines, its risk, what it removes, the path of
-each file it deletes (`removesPaths`, a list of its own, empty or left out when it deletes none),
-any new recurring cost and the safety controls it touches; for the bigger one, what its ceiling
-rests on, whether that was measured or estimated, and what it promises; then the reason, and last
-which version is recommended. An offer of two versions also carries what Dan is shown (#4364): the
-job's subject, the figure both versions start from where there is one, what the version asked for
-gets, the change each version makes from that figure, and for each version its plan in plain
-words, what could break and who would notice. A third shape, no bigger version, carries why
-the version asked for is
-already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
-missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that
-is one word, holds no word or only repeats its label, a file it deletes listed as anything but
-that one file's path from the root of the repository, a field the offer has no place
-for, a field holding a line break or anything Dan could not see, and an offer whose picker would
-be taller than it may be (mod-kit's `askFault`). A picker of two versions is held to 15 question
-rows, so its first line stays in a 24 row window, and the refusal names each
-field whose line runs past one row. The picker of no bigger version keeps the allowance of
-2026-12-02:
-the second row of the line saying why it is already at its ceiling is not counted against the 20
-every other picker is held to.
-Nothing of a refused offer is stored.
-An accepted offer is stored pending in the mod's store under its own call's id, and the answer
-hands the session the exact AskUserQuestion call to make, under `metadata.source`
+realistically be. The fields are written evidence first: the kind of work (number goal, new feature,
+bug fix, visual design, upkeep) and what it is for (customer screen, internal tool screen, alert or
+automated message, background job, config and tooling, integration or data), each from its fixed
+list; each version's size as files and lines, its risk, what it removes, the path of each file it
+deletes (`removesPaths`, a list of its own, empty or left out when it deletes none), any new
+recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
+whether that was measured or estimated, and what it promises; then the reason, and last which
+version is recommended. An offer of two versions also carries what Dan is shown (#4364): the job's
+subject, the figure both versions start from where there is one, what the version asked for gets,
+the change each version makes from that figure, and for each version its plan in plain words, what
+could break and who would notice. A third shape, no bigger version, carries why the version asked
+for is already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
+missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that is
+one word, holds no word or only repeats its label, a file it deletes listed as anything but that one
+file's path from the root of the repository, a field the offer has no place for, a field holding a
+line break or anything Dan could not see, and an offer whose picker would be taller than it may be
+(mod-kit's `askFault`). A picker of two versions is held to 15 question rows, so its first line
+stays in a 24 row window, and the refusal names each field whose line runs past one row. The picker
+of no bigger version keeps the allowance of 2026-12-02: the second row of the line saying why it is
+already at its ceiling is not counted against the 20 every other picker is held to. Nothing of a
+refused offer is stored. An accepted offer is stored pending in the mod's store under its own call's
+id, and the answer hands the session the exact AskUserQuestion call to make, under `metadata.source`
 `bigger-is-better:<id>`. The mod words that picker itself from the stored offer. Two versions are
 compared a fact at a time, laid out by mod-kit's shared layout (`hooks/mod-kit/questionlayout.ts`;
 `hooks/asked.ts` takes its recommendation line, its answer labels and the blank line between its
-parts from there, and words its own lines): "Takes away"
-where either takes something away, "Deletes" where either lists a file it deletes, "Risk",
-"Recurring cost" and "You get", each the fact's label on a line of its own, then a line
-"As asked: ..." and a line "Bigger: ...", or one line "Both: ..." where the two read the same,
-then the
-recommendation. Nothing is set in columns and no rule is drawn, so the picker reads the same in
-the terminal and in the phone app, which shows it in a proportional font about 30 letters wide
-(#4501; until then it was a table). Where the facts would take more than the 15 rows, each label
-is joined to its lines ("Risk, as asked: ..."), and then the blank lines between facts go. The
-"Deletes" fact gives each version's count of files and its first two by path ("5 files: a, b and
-3 more", or "no file"), so a longer list adds no path to the line, and a version that deletes
-files shows them before Dan can pick it; the page lists every one. Its answers are "As asked",
-"Bigger" and
-"Explain in a page", the recommended one first. "Explain in a page" is no pick: the guard writes
-a page explaining the two versions from the stored offer to `pages/<offer id>.html` in its
-records folder, with a part "Files deleted" naming every file of each version where either
-deletes one, writes an `explained` line, and tells the session to publish that file as it is as
-a private artifact, open it for him, and ask again with the same call. It writes neither the
-page nor the line for an answer a pick would not be recorded from: a dialog that answered for
-other words than the guard sent, or an offer no longer waiting as it was asked. A publish of a
-file from
-that folder that is not the page as the guard wrote it is refused and the page is written again
-(`hooks/published.ts`), and one naming a page that is not there is refused as that, a file not
-there, with the page written from the offer; a file there of more bytes than the guard's page can
-be is refused as that, with the size it was held to, and the page written again; a copy kept
-elsewhere is not seen. An offer of no bigger version keeps
-its one fact to a line wording, with what the version removes and its new recurring cost each on
-a line of their own and the files it deletes on one more where it lists any. Under its
-source the mod refuses any other wording, a description on an answer, a second question, a
-field sent
-beside the questions, answers already filled in, a subagent's picker, and an offer already
-answered; each refusal hands back the call to make. Only Dan choosing an answer in the dialog
-records a pick: it is written onto the offer with which version was recommended, read back from
-the store, and one `picked` line goes to `decisions.jsonl` with both labels, the label he chose
-and the question he read. An answer he types is said to him through mod-kit and answered by the
-session, which then asks the same picker again; a dialog that closed by itself or was answered
-with nothing records nothing. On an offer of no bigger version, "Look for a bigger version"
-closes the offer with no pick, and each later refusal of that offer says nothing is built on it.
-A stored offer names the format that wrote it and is read by that format's reader alone; one
-naming a format this version cannot read is the mod's own failure, and none of it is judged.
-When Claude Code cuts the picker's hook after he answered, the
-mod reads its store and says, to him and to the session, whether his answer is recorded: one
-that is not is asked again, and nothing is built on it. Picker manners writes this picker onto
-an issue it names only when the issue is in the repository the session is working in, and says
-which issues it left off. A question the guard owes Dan is written onto no issue at all, and Dan
-and the session are told when it named one (#4375). Every other picker is written as before.
-This version reads a question built from parts (format 4 of the store) and the record kept
-beside a result, and writes neither: the guard still asks every question as before (#4375).
-Since #4179 a change is made under a pass, one a subject: a branch of a repository, one issue of
-it, or a checkout on no branch, read from git once for a checkout and its HEAD. More tools
-write one, for the main session only. `mcp__bigger-is-better__claim` binds an offer Dan picked a
-version on, in this session, to the branch about to change. `mcp__bigger-is-better__cover` names
-the phase issues of a milestone built under one pick. `mcp__bigger-is-better__exempt` takes its
-reason before the kind of work: `small mechanical edit`, whose files and changed lines are
-counted, or `notes or docs only`, which covers files read as docs and no other. The mod draws
-the line Dan sees for each itself, naming the offer or the reason. A pass from his answer is
-never replaced by one a tool wrote, and every write of a pass is on the store's version. A pass
-ends when the mod sees its pull request merge (it asks gh after a merge command), with its
-session on the default branch or a branch naming no issue, and after days unused, which for now
-is only logged (#4186). A watcher runs once each call has returned and costs the call nothing:
-it writes `would-have-held` to `events.jsonl` for a first change with no pass, reads git status
-after every command mod-kit's reader cannot call read only (a script, a tool, a git command
-that changes files) and logs each changed or new file with no pass once, as `unseen-change`,
-and logs a small edit that grows past 3 files or 30 changed lines. It refuses nothing; #4185
-turns the refusal on. What it still does not see is in `docs/mods-design.md`, "The watcher
-reads what a command changed (#4206)". At a session start,
-where no sweep has finished in the last day, the
-mod removes ended passes, passes their session left behind and offers no pass names, each
-`KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code allows;
-`decisions.jsonl` keeps every offer whole. The records are kept in
-`~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value
-that is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
-`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish
-refused), moved aside whole into `rotated/` at a session start once it is over 4 MiB; and
-`errors.jsonl`, written by a call of its own. Beside them is `pages/`, one page an offer Dan
-asked to have explained, written whole each time and never removed by the guard. Every line
-of the three files carries a format version and whether the session was headless.
-Every step of a hook that can fail (the reading of one checkout, one merge, the turn end's
-reading of what is owed) runs through `hooks/step.ts`, which keeps the failure in `errors.jsonl`
-and says it to Dan as the guard's own, and a step that fails stops no other. Every program the
-mod starts (git, gh, its own scripts) is started by `hooks/programs.ts`, never in a folder that
-is gone: a pull request named by its merge command, or by the number read before the merge, is
-read from the main working tree instead (logged once a session as `folder-gone`), one named by
-neither is not sized and that is said, and anything else with nowhere to run is the guard's own
-failure, said once a session for that folder. A gh or git the engine cannot start is started
-where the Bash tool's shell finds it.
-`tests/test-bigger-is-better-steps.sh` and `tests/test-bigger-is-better-programs.sh` fail on a
-step or a program run any other way (#4344).
-Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
-`mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, one of five
-routes, and the mod draws the line he sees (#4331): `offer`, an offer Dan picked a version on;
-`released`, an offer this session released, only while the release tool's own test says he is
-away; `urgent`, a patch the urgent tool declared, the patch only and for one issue, which the
-first dispatch under it writes onto the patch's own question (format 5); `pairing`,
-a pairing `pairings.json` lists; or `exempt`, a small mechanical edit or notes only. Under a
-release nothing is dispatched or built once he is back or has answered its question, and under
-a pairing nothing once its entry is gone. A dispatch is stored as format 2, and one written
-under format 1 still reads. Each kind of pass has a route or is named as needing none
-(`predates-guard`), and a test fails on a kind with neither. The builder, whose
-worktree branch names no issue, makes one call first: the claim tool with the issue's number,
-which gives its branch a pass only under a dispatch its own main session recorded. With none it
-is told to stop and hand back both versions to the main session, with each route and when it
-fits, and a subagent can put a pass on record no other way. A claim under a release or an
-urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the agent's branch is judged
-at its merge as the main session's own: the deeper fix comes due when that branch merges, and a
-released job is sized against the version asked for. A reviewer's throwaway branch is not
-judged, and is logged `not-judged` once a session: its shape is one constant in
-`hooks/agents.ts`, which the orchestrate skill's suite reads its brief against. Dispatch
-records `KEEP_DAYS` days old go at a session start, and so do the records beside an agent's
-pass that old, once the pass is gone or has ended.
-Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
-session that this Claude Code is too old for it to judge changes and which release it needs.
-After that line a call of any of its tools that meets the same failure is refused in a few words
-that point back to it, never with advice to send the call again, and `events.jsonl` gets one
-`unjudged` line for each write, shown to nobody.
-The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
-that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
-session. A record beside an agent's pass that does not read stays in the store and is said two
-ways: at every merge command, in one line per command, where the merge is judged; and once a
-session for each such record where a waiting urgent patch looks for its agent's branch.
-Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own rows
-are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it from
-the top: the chip and up to six rows of the question (the line of labels, then the start
-of the version asked for) are above the top edge, the dialog says how many lines are above, and
-the bigger version, the recommendation and the answers stay in view.
-Since #4195 the mod logs the shape of each Artifact call and never a value: at the permission
-check, at the call and for its result, one `artifact-shape` line in `events.jsonl` with the
-action, each key and the type of its value, and whether the result carries a claude.ai link and
-a version id. It refuses and changes nothing (`docs/mods-design.md`, "The Artifact shape log").
-Since #4181 two more tools pass a job with no pick of Dan's, for the main session only. Each
-first writes the question it owes him to the store (`owed:<id>`) and reads it back, and where
-that record cannot be kept no pass is made. `mcp__bigger-is-better__urgent` takes `broken`, one
-sentence saying what is broken and for whom, and passes a patch at once. The deeper fix comes
-due when the mod sees the patch merge (its pass ended by a merge, or gh listing the branch's
-pull request as merged, the branch an agent built it on included) or the is it live card says
-live, never on the session's word.
-`mcp__bigger-is-better__release` takes a stored offer's id and passes the version asked for
-only where nobody can answer: the session start said nobody is at the prompt, or scope modes
-says asleep or away (scope modes not loaded reads as home and awake). A release is a pass of
-kind `released` and a `released` line in `decisions.jsonl`, never a pick, and the offer stays
-pending. What is owed is listed to Dan at every session start in that repository until he
-answers, and noted for the morning report while he is asleep. A patch whose checkout has no
-GitHub remote is told to him once, then listed as one whose deeper fix comes due only from a
-merge the guard sees itself (the declaring checkout's, or the branch an agent built the patch
-on); any other failure to ask gh is said each time. A question that has come due
-also holds the turn's end, once per question in a chain of turn ends, where the start said
-somebody is at the prompt and scope modes says neither asleep nor away. The hold hands the
-session the question to ask under a `bigger-is-better-owed:<id>` source, in the mod's own
-words: keep the patch or start the deeper fix; stop at what was built or build the bigger
-version too. Since #4403 these questions are built from parts like the result questions below,
-out of the job's own record, and asked only with the session's recommendation. The on return
-question says what git shows was built under the release: where nothing was, it offers both
-versions again, and where the guard could not tell, it says so and never words the job as
-built. Since #4556 the version Dan chooses at the nothing built question is his pick, where no
-version of the offer takes anything away or deletes a file: the mod writes it to the offer,
-which is still waiting, with the write the offer's own picker uses, so the offer is not asked
-again and the session claims it. It is written only from the label he chose in the dialog, and
-only where the question he read is the one the mod words from that offer as the store holds
-it. Where a version takes something away or deletes a file, which that question does not show
-him, and where the offer is gone, unread, declined or changed or the pick is not written, his
-answer is kept on the question, no pick is, and the session is told to make the offer again.
-An offer he already answered at its own picker is left as it is: the same version is told as
-the pick that stands, and another with both answers, nothing built until he says which stands.
-The line for his answer in `decisions.jsonl` is written after the pick and says what came of
-it, so it says "recorded as your pick on its offer" only where the pick was written. The list
-at a session start measures a release the same way before it names it. Since #4553 an answer
-the store already holds when a dialog is answered, because a dialog on the same question or
-offer in another session was answered first, counts as recorded where it is the same choice of
-the same words: the session is told so, Dan is not asked again, and nothing is written over
-the first answer. Any other answer there is refused as before and never replaces it. Any
-other wording under that source is refused, and only a label Dan chose in the dialog is
-recorded. The hold is a `classic.Stop` hook, which runs only while the managed
-settings file keeps Claude Code's security default out of first place; without it the list at
-each start still stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away").
-Since #4182 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a
-bigger version came to, for the main session only: `label` (measured, estimated or after-ship),
-`measured`, `number`, `basis`, and with after-ship the `date` it can be measured. The mod reads
-what was promised from the stored offer, shows Dan one line with the two, and where the promise
-has a number works out whether it was met. Since #4552 a result that leaves that number out is
-refused, and a promise in words is judged from `parts` the session sends: the promise split
-into parts, each quoting words of it, marked met or short, with its evidence. Every part met is
-met with nothing asked; parts that leave words of the promise out are refused, naming the
-words (`docs/mods-design.md`, "A promise in words, judged from its parts"). A short result, and
-one an earlier version could not compare, is
-a question it owes him, asked in the mod's own words like the others. Since #4375 these four
-questions are built from parts and can be answered from what they say: each names the job, the
-day, what was promised and what was measured, each answer's label says what it does, and each
-is asked only with the session's recommendation and one line of why, given through
-`mcp__bigger-is-better__recommend` (`question`, `why`, `reply`, `recommend`), a tool that loads
-on demand. A result the mod cannot compare is asked in two steps: whether it met what it
-promised, then, only where Dan says partly or no, what happens to it. Before the job ships the
-answers are keep building until it meets it, ship it as it is, or ship what he asked for
-instead, and after it they are close the gap, keep it as shipped or roll it back. Words Dan
-types in place of choosing are never a choice: they are kept with the question in the mod's
-store on this Mac, the session replies through the same tool, and the next asking opens with
-both. They reach no issue, no record file and no night note. Once he has answered, the mod
-shows them back to him itself: at a session start with him at the prompt, no more than once a
-week, it lists each result question he typed at with his words, the reply and how he answered,
-read from its store. The guard writes them to none of its logs, and they stay on this Mac:
-Claude Code keeps what a session start shows in that session's transcript file (#4402). Once the
-job has shipped, closing the gap and rolling it back are each a new job: the session is told to make
-an offer for it and ask him before its first change, and his answer writes no pass. A hook on
-Bash holds a merge before it runs, only for a command read as merging a pull request and only
-where the store holds a live pass under a bigger pick in the repository the command runs in.
-It holds with no result on record, with a short or uncompared result Dan has not answered at
-either step, where the mod cannot read or word the question such a result waits on, after he
-chose to keep building, and where the pull request deletes a file whose exact path the picked
-version did not list among the files it deletes (asked as delete it or put it back, the files
-a row each, and since #4402 built from parts and asked only with the session's recommendation,
-like a result's question). Where the mod cannot keep, read or word that question the merge
-stays held and the refusal says why.
-A file of the same name in another folder is another file, and a sentence of what the version
-removes lists none. An offer is stored under format 2, which carries that list; one stored under
-format 1 holds none and still reads, so every file deleted under it is asked about (Dan, by picker
-on 2026-12-04, recorded on #4334: "Ask about each deleted file"). A held merge
-draws mod-kit's blocked card. Any other merge is passed with no lookup ahead of it, and a
-lookup that fails, a command that cannot be read and the mod's own failure pass the merge with
-a line to Dan. Once a merge has returned, the pull request's size is written to `events.jsonl`
-(`merge-size`) beside the size the picked version stated, for a released job and one picked as
-asked too. One past `GREW_TEST_BAR` (three times its lines or its files) is a `grew` line in
-`decisions.jsonl`, and nothing is held for size until #4186 sets the bar. Each session start
-in a repository lists the results due after shipping whose day has passed and the bigger picks
-whose pull request merged with no result, until one is recorded (`docs/mods-design.md`,
-"Results and the merge hold"). Since #4500 the mod keeps the jobs claimed under each offer in a
-record of the offer's own, beside the passes: a branch holds one pass, which names only the offer
-that claimed it last, so a result is recorded for a job whatever claimed its branch since, a
-refused result says what the mod found (the offer and its pick, each dispatch that names it, each
-claim under it and what replaced that claim), and a merge is held until every bigger pick its
-branch was claimed under has a result (Dan, 2026-12-05: "1.1 Wait for both (Recommended)"), each
-of them listed at a session start if the branch merged without one (`docs/mods-design.md`, "The
-jobs claimed under each offer").
-Since #4184 the pairings Dan exempted are a list in the mod, `pairings.json`, each entry with
-the day he decided and its issue, changed only by a pull request after his answer and never
-written by the mod. An entry with no day or no issue makes the whole file unread, and an unread
-file exempts nothing. `mcp__bigger-is-better__pairing`, for the main session only, builds a job
-of a listed pairing as asked, with a line to Dan each time, or keeps a question for him about
-exempting a pairing or switching one back, built from parts and asked only with the session's
-recommendation since #4402; a pass under a pairing stops passing once its entry
-is gone. The review is a script, run by hand or by a session Dan asks:
+parts from there, and words its own lines): "Takes away" where either takes something away,
+"Deletes" where either lists a file it deletes, "Risk", "Recurring cost" and "You get", each the
+fact's label on a line of its own, then a line "As asked: ..." and a line "Bigger: ...", or one line
+"Both: ..." where the two read the same, then the recommendation. Nothing is set in columns and no
+rule is drawn, so the picker reads the same in the terminal and in the phone app, which shows it in
+a proportional font about 30 letters wide (#4501; until then it was a table). Where the facts would
+take more than the 15 rows, each label is joined to its lines ("Risk, as asked: ..."), and then the
+blank lines between facts go. The "Deletes" fact gives each version's count of files and its first
+two by path ("5 files: a, b and 3 more", or "no file"), so a longer list adds no path to the line,
+and a version that deletes files shows them before Dan can pick it; the page lists every one. Its
+answers are "As asked", "Bigger" and "Explain in a page", the recommended one first. "Explain in a
+page" is no pick: the guard writes a page explaining the two versions from the stored offer to
+`pages/<offer id>.html` in its records folder, with a part "Files deleted" naming every file of each
+version where either deletes one, writes an `explained` line, and tells the session to publish that
+file as it is as a private artifact, open it for him, and ask again with the same call. It writes
+neither the page nor the line for an answer a pick would not be recorded from: a dialog that
+answered for other words than the guard sent, or an offer no longer waiting as it was asked. A
+publish of a file from that folder that is not the page as the guard wrote it is refused and the
+page is written again (`hooks/published.ts`), and one naming a page that is not there is refused as
+that, a file not there, with the page written from the offer; a file there of more bytes than the
+guard's page can be is refused as that, with the size it was held to, and the page written again; a
+copy kept elsewhere is not seen. An offer of no bigger version keeps its one fact to a line wording,
+with what the version removes and its new recurring cost each on a line of their own and the files
+it deletes on one more where it lists any. Under its source the mod refuses any other wording, a
+description on an answer, a second question, a field sent beside the questions, answers already
+filled in, a subagent's picker, and an offer already answered; each refusal hands back the call to
+make. Only Dan choosing an answer in the dialog records a pick: it is written onto the offer with
+which version was recommended, read back from the store, and one `picked` line goes to
+`decisions.jsonl` with both labels, the label he chose and the question he read. An answer he types
+is said to him through mod-kit and answered by the session, which then asks the same picker again; a
+dialog that closed by itself or was answered with nothing records nothing. On an offer of no bigger
+version, "Look for a bigger version" closes the offer with no pick, and each later refusal of that
+offer says nothing is built on it. A stored offer names the format that wrote it and is read by that
+format's reader alone; one naming a format this version cannot read is the mod's own failure, and
+none of it is judged. When Claude Code cuts the picker's hook after he answered, the mod reads its
+store and says, to him and to the session, whether his answer is recorded: one that is not is asked
+again, and nothing is built on it. Picker manners writes this picker onto an issue it names only
+when the issue is in the repository the session is working in, and says which issues it left off. A
+question the guard owes Dan is written onto no issue at all, and Dan and the session are told when
+it named one (#4375). Every other picker is written as before. This version reads a question built
+from parts (format 4 of the store) and the record kept beside a result, and writes neither: the
+guard still asks every question as before (#4375). Since #4179 a change is made under a pass, one a
+subject: a branch of a repository, one issue of it, or a checkout on no branch, read from git once
+for a checkout and its HEAD. More tools write one, for the main session only.
+`mcp__bigger-is-better__claim` binds an offer Dan picked a version on, in this session, to the
+branch about to change. `mcp__bigger-is-better__cover` names the phase issues of a milestone built
+under one pick. `mcp__bigger-is-better__exempt` takes its reason before the kind of work: `small
+mechanical edit`, whose files and changed lines are counted, or `notes or docs only`, which covers
+files read as docs and no other. The mod draws the line Dan sees for each itself, naming the offer
+or the reason. A pass from his answer is never replaced by one a tool wrote, and every write of a
+pass is on the store's version. A pass ends when the mod sees its pull request merge (it asks gh
+after a merge command), with its session on the default branch or a branch naming no issue, and
+after days unused, which for now is only logged (#4186). A watcher runs once each call has returned
+and costs the call nothing: it writes `would-have-held` to `events.jsonl` for a first change with no
+pass, reads git status after every command mod-kit's reader cannot call read only (a script, a tool,
+a git command that changes files) and logs each changed or new file with no pass once, as
+`unseen-change`, and logs a small edit that grows past 3 files or 30 changed lines. It refuses
+nothing; #4185 turns the refusal on. What it still does not see is in `docs/mods-design.md`, "The
+watcher reads what a command changed (#4206)". At a session start, where no sweep has finished in
+the last day, the mod removes ended passes, passes their session left behind and offers no pass
+names, each `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code
+allows; `decisions.jsonl` keeps every offer whole. The records are kept in
+`~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value that
+is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
+`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused),
+moved aside whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`,
+written by a call of its own. Beside them is `pages/`, one page an offer Dan asked to have
+explained, written whole each time and never removed by the guard. Every line of the three files
+carries a format version and whether the session was headless. Every step of a hook that can fail
+(the reading of one checkout, one merge, the turn end's reading of what is owed) runs through
+`hooks/step.ts`, which keeps the failure in `errors.jsonl` and says it to Dan as the guard's own,
+and a step that fails stops no other. Every program the mod starts (git, gh, its own scripts) is
+started by `hooks/programs.ts`, never in a folder that is gone: a pull request named by its merge
+command, or by the number read before the merge, is read from the main working tree instead (logged
+once a session as `folder-gone`), one named by neither is not sized and that is said, and anything
+else with nowhere to run is the guard's own failure, said once a session for that folder. A gh or
+git the engine cannot start is started where the Bash tool's shell finds it.
+`tests/test-bigger-is-better-steps.sh` and `tests/test-bigger-is-better-programs.sh` fail on a step
+or a program run any other way (#4344). Since #4180 the main session puts a job it hands to an agent
+under his pick before sending it. `mcp__bigger-is-better__dispatch` records, for the issue a builder
+will work on, one of five routes, and the mod draws the line he sees (#4331): `offer`, an offer Dan
+picked a version on; `released`, an offer this session released, only while the release tool's own
+test says he is away; `urgent`, a patch the urgent tool declared, the patch only and for one issue,
+which the first dispatch under it writes onto the patch's own question (format 5); `pairing`, a
+pairing `pairings.json` lists; or `exempt`, a small mechanical edit or notes only. Under a release
+nothing is dispatched or built once he is back or has answered its question, and under a pairing
+nothing once its entry is gone. A dispatch is stored as format 2, and one written under format 1
+still reads. Each kind of pass has a route or is named as needing none (`predates-guard`), and a
+test fails on a kind with neither. The builder, whose worktree branch names no issue, makes one call
+first: the claim tool with the issue's number, which gives its branch a pass only under a dispatch
+its own main session recorded. With none it is told to stop and hand back both versions to the main
+session, with each route and when it fits, and a subagent can put a pass on record no other way. A
+claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
+agent's branch is judged at its merge as the main session's own: the deeper fix comes due when that
+branch merges, and a released job is sized against the version asked for. A reviewer's throwaway
+branch is not judged, and is logged `not-judged` once a session: its shape is one constant in
+`hooks/agents.ts`, which the orchestrate skill's suite reads its brief against. Dispatch records
+`KEEP_DAYS` days old go at a session start, and so do the records beside an agent's pass that old,
+once the pass is gone or has ended. Its passes need Claude Code 2.1.333 or newer: on an older one
+none is kept, and it says once a session that this Claude Code is too old for it to judge changes
+and which release it needs. After that line a call of any of its tools that meets the same failure
+is refused in a few words that point back to it, never with advice to send the call again, and
+`events.jsonl` gets one `unjudged` line for each write, shown to nobody. The mod holds and refuses
+no edit. When it fails any other way (its store unreadable, a record that cannot be written) the
+call goes ahead and a line says so to Dan every time, never once a session. A record beside an
+agent's pass that does not read stays in the store and is said two ways: at every merge command, in
+one line per command, where the merge is judged; and once a session for each such record where a
+waiting urgent patch looks for its agent's branch. Measured on Claude Code 2.1.334 in a window of 80
+columns by 24 rows: the dialog's own rows are 10, so a picker of two versions, 28 to 34 rows, never
+fits whole. The window cuts it from the top: the chip and up to six rows of the question (the line
+of labels, then the start of the version asked for) are above the top edge, the dialog says how many
+lines are above, and the bigger version, the recommendation and the answers stay in view. Since
+#4195 the mod logs the shape of each Artifact call and never a value: at the permission check, at
+the call and for its result, one `artifact-shape` line in `events.jsonl` with the action, each key
+and the type of its value, and whether the result carries a claude.ai link and a version id. It
+refuses and changes nothing (`docs/mods-design.md`, "The Artifact shape log"). Since #4181 two more
+tools pass a job with no pick of Dan's, for the main session only. Each first writes the question it
+owes him to the store (`owed:<id>`) and reads it back, and where that record cannot be kept no pass
+is made. `mcp__bigger-is-better__urgent` takes `broken`, one sentence saying what is broken and for
+whom, and passes a patch at once. The deeper fix comes due when the mod sees the patch merge (its
+pass ended by a merge, or gh listing the branch's pull request as merged, the branch an agent built
+it on included) or the is it live card says live, never on the session's word.
+`mcp__bigger-is-better__release` takes a stored offer's id and passes the version asked for only
+where nobody can answer: the session start said nobody is at the prompt, or scope modes says asleep
+or away (scope modes not loaded reads as home and awake). A release is a pass of kind `released` and
+a `released` line in `decisions.jsonl`, never a pick, and the offer stays pending. What is owed is
+listed to Dan at every session start in that repository until he answers, and noted for the morning
+report while he is asleep. A patch whose checkout has no GitHub remote is told to him once, then
+listed as one whose deeper fix comes due only from a merge the guard sees itself (the declaring
+checkout's, or the branch an agent built the patch on); any other failure to ask gh is said each
+time. A question that has come due also holds the turn's end, once per question in a chain of turn
+ends, where the start said somebody is at the prompt and scope modes says neither asleep nor away.
+The hold hands the session the question to ask under a `bigger-is-better-owed:<id>` source, in the
+mod's own words: keep the patch or start the deeper fix; stop at what was built or build the bigger
+version too. Since #4403 these questions are built from parts like the result questions below, out
+of the job's own record, and asked only with the session's recommendation. The on return question
+says what git shows was built under the release: where nothing was, it offers both versions again,
+and where the guard could not tell, it says so and never words the job as built. Since #4556 the
+version Dan chooses at the nothing built question is his pick, where no version of the offer takes
+anything away or deletes a file: the mod writes it to the offer, which is still waiting, with the
+write the offer's own picker uses, so the offer is not asked again and the session claims it. It is
+written only from the label he chose in the dialog, and only where the question he read is the one
+the mod words from that offer as the store holds it. Where a version takes something away or deletes
+a file, which that question does not show him, and where the offer is gone, unread, declined or
+changed or the pick is not written, his answer is kept on the question, no pick is, and the session
+is told to make the offer again. An offer he already answered at its own picker is left as it is:
+the same version is told as the pick that stands, and another with both answers, nothing built until
+he says which stands. The line for his answer in `decisions.jsonl` is written after the pick and
+says what came of it, so it says "recorded as your pick on its offer" only where the pick was
+written. The list at a session start measures a release the same way before it names it. Since #4553
+an answer the store already holds when a dialog is answered, because a dialog on the same question
+or offer in another session was answered first, counts as recorded where it is the same choice of
+the same words: the session is told so, Dan is not asked again, and nothing is written over the
+first answer. Any other answer there is refused as before and never replaces it. Since #4581 his
+pick on an offer is written only over the offer as the hook read it, as an answer to a question
+already was (`hooks/versions.ts` holds the store's versioned calls for both): of two picks written
+at the same moment one lands, and the other session is told its pick is not recorded, or that the
+offer already holds it where it is the same pick. So the offer's picker needs the same Claude Code
+the passes do, and on an older one it is refused before Dan is asked. The offer tool's own store of
+an offer is written the same way, so an offer sent again under an id never writes over an answer of
+his that landed there first: the offer is refused naming his answer. On that older Claude Code the
+offer tool refuses the offer in the one line he is shown and stores nothing. Any other wording under
+that source is refused, and only a label Dan chose in the dialog is recorded. Two or more on return
+questions due at once are asked together (#4561): `mcp__bigger-is-better__batch` builds one picker
+for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
+which is read back to him in a second picker before it is recorded), and each is recorded as a
+single pick is. The hold is a `classic.Stop` hook, which runs only while the managed settings file
+keeps Claude Code's security default out of first place; without it the list at each start still
+stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away"). Since #4182
+`mcp__bigger-is-better__result` records what a job built under Dan's pick of a bigger version came
+to, for the main session only: `label` (measured, estimated or after-ship), `measured`, `number`,
+`basis`, and with after-ship the `date` it can be measured. The mod reads what was promised from the
+stored offer, shows Dan one line with the two, and where the promise has a number works out whether
+it was met. Since #4552 a result that leaves that number out is refused, and a promise in words is
+judged from `parts` the session sends: the promise split into parts, each quoting words of it,
+marked met or short, with its evidence. Every part met is met with nothing asked; parts that leave
+words of the promise out are refused, naming the words (`docs/mods-design.md`, "A promise in words,
+judged from its parts"). A short result, and one an earlier version could not compare, is a question
+it owes him, asked in the mod's own words like the others. Since #4375 these four questions are
+built from parts and can be answered from what they say: each names the job, the day, what was
+promised and what was measured, each answer's label says what it does, and each is asked only with
+the session's recommendation and one line of why, given through `mcp__bigger-is-better__recommend`
+(`question`, `why`, `reply`, `recommend`), a tool that loads on demand. A result the mod cannot
+compare is asked in two steps: whether it met what it promised, then, only where Dan says partly or
+no, what happens to it. Before the job ships the answers are keep building until it meets it, ship
+it as it is, or ship what he asked for instead, and after it they are close the gap, keep it as
+shipped or roll it back. Words Dan types in place of choosing are never a choice: they are kept with
+the question in the mod's store on this Mac, the session replies through the same tool, and the next
+asking opens with both. They reach no issue, no record file and no night note. Once he has answered,
+the mod shows them back to him itself: at a session start with him at the prompt, no more than once
+a week, it lists each result question he typed at with his words, the reply and how he answered,
+read from its store. The guard writes them to none of its logs, and they stay on this Mac: Claude
+Code keeps what a session start shows in that session's transcript file (#4402). Once the job has
+shipped, closing the gap and rolling it back are each a new job: the session is told to make an
+offer for it and ask him before its first change, and his answer writes no pass. A hook on Bash
+holds a merge before it runs, only for a command read as merging a pull request and only where the
+store holds a live pass under a bigger pick in the repository the command runs in. It holds with no
+result on record, with a short or uncompared result Dan has not answered at either step, where the
+mod cannot read or word the question such a result waits on, after he chose to keep building, and
+where the pull request deletes a file whose exact path the picked version did not list among the
+files it deletes (asked as delete it or put it back, the files a row each, and since #4402 built
+from parts and asked only with the session's recommendation, like a result's question). Where the
+mod cannot keep, read or word that question the merge stays held and the refusal says why. A file of
+the same name in another folder is another file, and a sentence of what the version removes lists
+none. An offer is stored under format 2, which carries that list; one stored under format 1 holds
+none and still reads, so every file deleted under it is asked about (Dan, by picker on 2026-12-04,
+recorded on #4334: "Ask about each deleted file"). A held merge draws mod-kit's blocked card. Any
+other merge is passed with no lookup ahead of it, and a lookup that fails, a command that cannot be
+read and the mod's own failure pass the merge with a line to Dan. Once a merge has returned, the
+pull request's size is written to `events.jsonl` (`merge-size`) beside the size the picked version
+stated, for a released job and one picked as asked too. One past `GREW_TEST_BAR` (three times its
+lines or its files) is a `grew` line in `decisions.jsonl`, and nothing is held for size until #4186
+sets the bar. Each session start in a repository lists the results due after shipping whose day has
+passed and the bigger picks whose pull request merged with no result, until one is recorded
+(`docs/mods-design.md`, "Results and the merge hold"). Since #4500 the mod keeps the jobs claimed
+under each offer in a record of the offer's own, beside the passes: a branch holds one pass, which
+names only the offer that claimed it last, so a result is recorded for a job whatever claimed its
+branch since, a refused result says what the mod found (the offer and its pick, each dispatch that
+names it, each claim under it and what replaced that claim), and a merge is held until every bigger
+pick its branch was claimed under has a result (Dan, 2026-12-05: "1.1 Wait for both (Recommended)"),
+each of them listed at a session start if the branch merged without one (`docs/mods-design.md`, "The
+jobs claimed under each offer"). Since #4184 the pairings Dan exempted are a list in the mod,
+`pairings.json`, each entry with the day he decided and its issue, changed only by a pull request
+after his answer and never written by the mod. An entry with no day or no issue makes the whole file
+unread, and an unread file exempts nothing. `mcp__bigger-is-better__pairing`, for the main session
+only, builds a job of a listed pairing as asked, with a line to Dan each time, or keeps a question
+for him about exempting a pairing or switching one back, built from parts and asked only with the
+session's recommendation since #4402; a pass under a pairing stops passing once its entry is gone.
+The review is a script, run by hand or by a session Dan asks:
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
-with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file:
-what followed each would have held line, picks by pairing, exemptions, every exempt pairing
-with the jobs it let through, questions unanswered, merges with no result and judgement time.
-A count nothing writes a line for yet prints as not measured, and a pairing with fewer picks
-than the test bar as not yet measured. The end of turn issue review carries one line about the
-guard, at most once a week and only when something needs Dan: errors, a mod that never started,
-questions unanswered for over a day, merges with no result, exemptions past their bar, a record
-file that could not be read. A clean week says nothing. The week restarts in
-`~/.claude-bigger-is-better/weekly-line.stamp` only once the review carrying the line went out,
-and a suite never reaches the real records: under a test run or a redirected spool nothing runs
-unless `CLAUDE_BIGGER_IS_BETTER_DIR` names a folder (`docs/mods-design.md`, "Reviews and exempt
-pairings").
-`tests/test-bigger-is-better-records.sh` runs the three shell calls (append, read, rotate) against
-a real shell and checks where the writes land. `tests/test-bigger-is-better-review.sh` runs the
-review script and the weekly line against invented records.
-Since #4183 one more tool, `mcp__bigger-is-better__design`, binds the pick Dan made in a design's
-how far to go round (the `design-rounds` skill). That round is asked through the offer tool, the
-expected direction as the version asked for and the ambitious one as the bigger version, and the
-settled design records the offer and the direction he chose. The tool reads the record from the
-sealed file with the skill's own `design_file.py --how-far`, checks it against the pick the offer
-holds, and writes the pass with the claim tool's code, showing Dan the claim's line, so the build
-of a settled design is not asked for two versions again. It binds nothing when the file is not
-as `make-settled.py` wrote it, records no round, names an offer holding no pick of his in this
-session, or says one direction where the offer holds the other. `make-settled.py` warns when a
+with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file: what
+followed each would have held line, picks by pairing, exemptions, every exempt pairing with the jobs
+it let through, questions unanswered, merges with no result and judgement time. A count nothing
+writes a line for yet prints as not measured, and a pairing with fewer picks than the test bar as
+not yet measured. The end of turn issue review carries one line about the guard, at most once a week
+and only when something needs Dan: errors, a mod that never started, questions unanswered for over a
+day, merges with no result, exemptions past their bar, a record file that could not be read. A clean
+week says nothing. The week restarts in `~/.claude-bigger-is-better/weekly-line.stamp` only once the
+review carrying the line went out, and a suite never reaches the real records: under a test run or a
+redirected spool nothing runs unless `CLAUDE_BIGGER_IS_BETTER_DIR` names a folder
+(`docs/mods-design.md`, "Reviews and exempt pairings"). `tests/test-bigger-is-better-records.sh`
+runs the three shell calls (append, read, rotate) against a real shell and checks where the writes
+land. `tests/test-bigger-is-better-review.sh` runs the review script and the weekly line against
+invented records. Since #4183 one more tool, `mcp__bigger-is-better__design`, binds the pick Dan
+made in a design's how far to go round (the `design-rounds` skill). That round is asked through the
+offer tool, the expected direction as the version asked for and the ambitious one as the bigger
+version, and the settled design records the offer and the direction he chose. The tool reads the
+record from the sealed file with the skill's own `design_file.py --how-far`, checks it against the
+pick the offer holds, and writes the pass with the claim tool's code, showing Dan the claim's line,
+so the build of a settled design is not asked for two versions again. It binds nothing when the file
+is not as `make-settled.py` wrote it, records no round, names an offer holding no pick of his in
+this session, or says one direction where the offer holds the other. `make-settled.py` warns when a
 design records neither a round nor a reason it had none, and #4185 turns that into a refusal.
 `tests/test-bigger-is-better-design-rounds.sh` runs the tool's reading against the real
 `make-settled.py` and `design_file.py`.
@@ -16803,7 +16795,7 @@ never sent again unchanged and run, and after which its session did not finish t
 (#3223). That work counts as finished when every issue the session had claimed by then, and not yet
 ended, was noted done afterwards; a session holding no claim finished its work when it later noted
 something done or a step of progress. A real refusal by the check is always
-its own row. At wake, Parked and failed rows in the same words are one picker saying how many there
+its own row. At wake, Parked and failed rows in the same words are one row saying how many there
 are (#3223). How an issue ended is read from one record, its session's done note (#3276): an end
 the overnight driver wrote (its park after 2 hours, a limit the code sets, not measured; its
 attempts limit; its circuit breaker) is not
@@ -16811,6 +16803,13 @@ listed when the session that held the issue noted it done, before that end or af
 driver times a claim, not the work, and a claim left held after its done note keeps counting. Under
 Done one sentence says how many finished issues took longer than the 2 hours, measured from claim
 to done note.
+
+The morning after, every row that needs Dan is asked in one picker (#4561): tick boxes for the
+merges, the held actions and the report's rows, with rows that do not fit put on a page he ticks and
+a second picker that reads the page back before anything is done. A row a fact has settled since it
+was noted (its work merged, its worktree gone, GitHub answering again, every refused call finished)
+is told to him in one line and not asked. Each report says how many pickers the morning before it
+asked, and lists it under Needs a look when one session asked more than two.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude
 Code itself, in a scratch home folder and a scratch repository that never reach GitHub: `/sleep`,

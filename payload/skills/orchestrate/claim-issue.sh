@@ -6,6 +6,7 @@
 #   claim-issue.sh check   <owner/repo> <issue> <branch>
 #   claim-issue.sh release <owner/repo> <issue> <branch> <reason>
 #   claim-issue.sh takeover <owner/repo> <issue> <branch> <reason>
+#   claim-issue.sh lapsed  <owner/repo>
 #
 # Why it exists. On 2026-11-19 two sessions, one on each Mac, built the same fix for #3285. A branch
 # that exists only in a local worktree is invisible to the other Mac, and nothing on the issue said
@@ -30,9 +31,12 @@
 # branch has ended, with the reason, so the claim does not block the next session; it posts nothing
 # when there is no live claim of this session's to release, and never ends another session's or one
 # that records no session. takeover ends a claim from this Mac on that branch that records no
-# session, and never a claim that names another session or the other Mac's; this session's own
-# claim on that branch, if it has one, ends with it, because the comment names this session (see
-# "Which session a claim belongs to" below).
+# session, and the other Mac's claim that records none never; this session's own claim on that
+# branch, if it has one, ends with it, because the comment names this session (see "Which session a
+# claim belongs to" below). It also ends another session's claim on that branch once it has lapsed,
+# on Dan's decision, and never while it counts (see "Taking over another session's lapsed claim").
+# lapsed lists the open issues held only by a lapsed claim, for the morning report (see "The issues
+# held only by a lapsed claim").
 #
 # A claim is held by a hidden marker line, never by the prose around it:
 #   <!-- orchestrate-claim branch=<branch> host=<host>,session=<session> -->
@@ -40,8 +44,9 @@
 # A claim with no release goes stale after CLAIM_STALE_HOURS (default 24) and stops blocking; it is
 # still printed. The open pull request and remote branch reads block whatever a claim's age, and
 # each one held names how long ago its branch's last commit was, so an abandoned hold can be told
-# from a live one by whoever reads it. Nothing here takes a claim, a pull request or a branch over:
-# one that looks abandoned may be waiting on Dan's sign off.
+# from a live one by whoever reads it. Nothing here takes a claim, a pull request or a branch over
+# by itself: one that looks abandoned may be waiting on Dan's sign off, so only takeover, run on his
+# decision, does.
 #
 # Telling a live claim from one left behind (claude-config#4040):
 #   - Renewal. claim run again by the session holding a live claim on that branch edits that claim's
@@ -102,16 +107,58 @@
 # on the issue are the only evidence there is. A pull request or a remote branch under the name
 # being claimed is this session's when the last claim on that name that held the issue (one posted
 # while no other session's live claim stood on it, so never one that lost a race) is this session's
-# own, live, stale or released; a claim with no session recorded that this session took over counts
-# as its own. Anything else under that name, such as a branch another session pushed and left with
+# own, live, stale or released; a claim this session took over counts as its own, whether it
+# recorded no session or was another session's lapsed claim. Anything else under that name, such as a branch another session pushed and left with
 # no claim (#3546, 2026-11-26, answered CLAIMED), is not this session's, or cannot be told to be,
 # and holds.
 #
+# Taking over another session's lapsed claim (claude-config#4598). A claim that has lapsed no longer
+# counts, but its pull request and branch hold every other session for as long as they are up, and
+# only the session that made the claim can release it. So takeover, run on Dan's decision with that
+# as its reason, also ends a claim on the branch that names another session, from either Mac, once
+# it has lapsed:
+#   - Lapsed is older than CLAIM_STALE_HOURS, counted from its renewal or else its post: the age
+#     claim and check judge it by. While any such claim on the branch counts the answer is TAKE OVER
+#     REFUSED, exit 1, and a session the registry says has closed does not change that.
+#   - Nor while the branch had a push, or its last commit was made, inside the same window: a session
+#     can work on under a claim it never renewed. The push is GitHub's record of the branch's pushes
+#     (repos/<repo>/activity, which records a branch's creation as one too, measured on sleep/4036),
+#     the commit the branch's own last one, and the later of the two is judged. Either read failing
+#     takes nothing over, exit 2. A branch that is gone has neither.
+#   - Its comment ends that claim with the release line that claim's own session would post, which
+#     every version of this script reads, and adds a line naming this session and whose claim it took:
+#       <!-- orchestrate-takeover branch=<branch> host=<host>,session=<session> from=<host>,session=<session> -->
+#     That line passes the branch name, when it was that claim's, to this session, so the pull
+#     request and the remote branch are its own on its next claim, which answers CLAIMED. It is seven
+#     words with the time, which an earlier version passes over, so a Mac on one goes on being held by
+#     the pull request: the safe side.
+#   - Each open pull request on the branch gets a note saying which issue's claim was taken over and
+#     why. A note that fails leaves the take over done, and the answer says so.
+# A claim with no session recorded is taken over as before, with neither the push check nor the note.
+#
+# The issues held only by a lapsed claim (claude-config#4598). lapsed <owner/repo> prints, for the
+# nightly job that keeps the morning report's list (claude-sync lapsed-claims), every open issue no
+# live claim holds where a lapsed claim's branch has an open pull request or is up on GitHub, so one
+# left stuck is seen. Only a claim that names its session and lapsed within LAPSED_DAYS (7) is
+# listed, so old claims that record no session, which no session can be asked about, do not bury
+# the ones a session can still act on.
+#   LAPSED <TAB> <issue> <TAB> <branch> <TAB> <lapsed at> <TAB> <sentence>
+#                                           one for each listed claim with its branch up; lapsed at
+#                                           is its post or renewal plus the stale window, in epoch seconds
+#   PARTIAL <TAB> <why>                     the search returned as many issues as it asks for
+# It reads every open issue carrying a claim, with its comments, in one search by the sentence every
+# claim has carried since the first version, and the open pull requests and remote branches once:
+# three reads for the whole repository, whatever the number of claimed issues. The claims are read by
+# live_claims, the one reader of them. gh's list is taken to carry an issue's first 100 comments
+# only (not measured: no open claimed issue had that many), so an issue it carried 100 of is read
+# whole by itself. It needs no session, judging every claim by its age alone.
+#
 # Exit codes: 0 claimed by us (or free, for check, or released, or taken over, or nothing of this
-# session's to release); 1 held by someone else or closed, do not start it, and for release and
-# takeover, nothing was ended: the claim there records no session (release), or there is no claim
-# from this Mac that records no session (takeover); 2 could not check, or bad arguments: do not
-# start it. After exit 2 nothing was
+# session's to release, or read, for lapsed); 1 held by someone else or closed, do not start it, and
+# for release and takeover, nothing was ended: the claim there records no session (release), or
+# there is no claim from this Mac that records no session and no other session's that has lapsed,
+# or the claim there still counts, or its branch had a push inside the window (takeover); 2 could
+# not check, or bad arguments: do not start it. After exit 2 nothing was
 # claimed unless the message says a claim may have been posted (the post errored, or the claim could
 # not be read back); then it names the release command to run.
 # A failed read is never taken as "nobody holds it", whether gh failed or a tool that reads what gh
@@ -141,6 +188,7 @@ REGISTRY_READER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/s
 usage() {
   echo "usage: claim-issue.sh claim|check <owner/repo> <issue> <branch>" >&2
   echo "       claim-issue.sh release|takeover <owner/repo> <issue> <branch> <reason>" >&2
+  echo "       claim-issue.sh lapsed <owner/repo>" >&2
   exit 2
 }
 
@@ -149,10 +197,12 @@ repo="${2:-}"
 issue="${3:-}"
 branch="${4:-}"
 reason="${5:-}"
-case "$mode" in claim|check|release|takeover) ;; *) usage ;; esac
+case "$mode" in claim|check|release|takeover|lapsed) ;; *) usage ;; esac
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "COULD NOT CHECK: '$repo' is not owner/repo." >&2; usage; }
-[[ "$issue" =~ ^[0-9]+$ ]] || { echo "COULD NOT CHECK: '$issue' is not an issue number." >&2; usage; }
-[[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "COULD NOT CHECK: '$branch' is not a branch name this script can record." >&2; usage; }
+if [ "$mode" != lapsed ]; then
+  [[ "$issue" =~ ^[0-9]+$ ]] || { echo "COULD NOT CHECK: '$issue' is not an issue number." >&2; usage; }
+  [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "COULD NOT CHECK: '$branch' is not a branch name this script can record." >&2; usage; }
+fi
 if [ "$mode" = release ] && [ -z "$reason" ]; then
   echo "COULD NOT CHECK: a release needs a reason, such as 'handed back unfinished'." >&2
   usage
@@ -176,6 +226,15 @@ et_time() { # epoch seconds to "11:25 AM ET on 2026-11-19", on macOS date or GNU
   TZ=America/New_York date -r "$1" '+%-I:%M %p ET on %Y-%m-%d' 2>/dev/null ||
     TZ=America/New_York date -d "@$1" '+%-I:%M %p ET on %Y-%m-%d'
 }
+ago() { # ago <seconds>
+  local s="$1" n unit
+  if [ "$s" -lt 60 ]; then echo "less than a minute ago"; return; fi
+  if [ "$s" -lt 5400 ]; then n=$((s / 60)); unit=minute
+  elif [ "$s" -lt 172800 ]; then n=$((s / 3600)); unit=hour
+  else n=$((s / 86400)); unit=day
+  fi
+  [ "$n" -eq 1 ] && echo "1 $unit ago" || echo "$n ${unit}s ago"
+}
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -195,24 +254,33 @@ no_session() { # no_session <why>
   [ -s "$tmp/session.err" ] && sed 's/^/  /' "$tmp/session.err"
   exit 2
 }
-session_id="${CLAUDE_CODE_SESSION_ID:-}"
-[ -n "$session_id" ] || no_session "CLAUDE_CODE_SESSION_ID is not set, which Claude Code sets for every command a session runs"
-[[ "$session_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{7,}$ ]] || no_session "CLAUDE_CODE_SESSION_ID does not hold a session id"
-# One tool is chosen and its exit status read. Falling through from a tool that failed to another
-# would hash the empty input the first one left, and that is one name for every session.
-if command -v shasum >/dev/null 2>&1; then
-  session="$(printf '%s' "$session_id" | shasum -a 256 2>"$tmp/session.err")" || no_session "shasum could not make its short name"
-elif command -v sha256sum >/dev/null 2>&1; then
-  session="$(printf '%s' "$session_id" | sha256sum 2>"$tmp/session.err")" || no_session "sha256sum could not make its short name"
-else
-  no_session "neither shasum nor sha256sum is here to make its short name"
+session_id=""
+session=""
+# lapsed judges every claim by its age alone, whoever asks, so it reads no session (the morning
+# report runs it outside any session).
+if [ "$mode" != lapsed ]; then
+  session_id="${CLAUDE_CODE_SESSION_ID:-}"
+  [ -n "$session_id" ] || no_session "CLAUDE_CODE_SESSION_ID is not set, which Claude Code sets for every command a session runs"
+  [[ "$session_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{7,}$ ]] || no_session "CLAUDE_CODE_SESSION_ID does not hold a session id"
+  # One tool is chosen and its exit status read. Falling through from a tool that failed to another
+  # would hash the empty input the first one left, and that is one name for every session.
+  if command -v shasum >/dev/null 2>&1; then
+    session="$(printf '%s' "$session_id" | shasum -a 256 2>"$tmp/session.err")" || no_session "shasum could not make its short name"
+  elif command -v sha256sum >/dev/null 2>&1; then
+    session="$(printf '%s' "$session_id" | sha256sum 2>"$tmp/session.err")" || no_session "sha256sum could not make its short name"
+  else
+    no_session "neither shasum nor sha256sum is here to make its short name"
+  fi
+  session="${session:0:12}"
+  [[ "$session" =~ ^[0-9a-f]{12}$ ]] || no_session "its short name came out as something other than 12 hex digits"
 fi
-session="${session:0:12}"
-[[ "$session" =~ ^[0-9a-f]{12}$ ]] || no_session "its short name came out as something other than 12 hex digits"
 
 # ---- the reads ----
 # The issue's state, then every marker line in its comments, each prefixed with its comment's time.
-issue_jq='"STATE " + .state, (.comments[] | (.createdAt | fromdateiso8601 | tostring) as $t | .body | gsub("\r"; "") | split("\n")[] | select(startswith("<!-- orchestrate-")) | $t + " " + .)'
+# The marker lines of an issue's comments, each prefixed with its comment's time, shared by the read
+# of one issue and the lapsed search so the two hand live_claims the same lines.
+markers_jq='(.comments[] | (.createdAt | fromdateiso8601 | tostring) as $t | .body | gsub("\r"; "") | split("\n")[] | select(startswith("<!-- orchestrate-")) | $t + " " + .)'
+issue_jq='"STATE " + .state, '"$markers_jq"
 read_issue() { # fills $tmp/issue; returns non zero, with the reason in $tmp/issue.err, when it cannot
   if ! gh issue view "$issue" --repo "$repo" --json state,comments --jq "$issue_jq" >"$tmp/issue" 2>"$tmp/issue.err"; then
     return 1
@@ -239,13 +307,28 @@ read_issue() { # fills $tmp/issue; returns non zero, with the reason in $tmp/iss
 # and session; a release ends the claim with the same three. A host word that is not a Mac's name
 # alone, or a Mac's name and ",session=" and 12 hex digits, is read whole as a Mac nobody here is.
 # A branch name passes to the session whose claim on it held the issue: one posted while no other
-# claim stood live on it (within the stale window of its own time). And it passes from a claim with
-# no session recorded to the session that took that claim over: a release that ended it, followed
-# in the same comment by the release naming the session.
+# claim stood live on it (within the stale window of its own time). And it passes from a claim the
+# session took over: one with no session recorded, by a release that ended it followed in the same
+# comment by the release naming the session, or another session's lapsed claim, by the
+# orchestrate-takeover line.
 # awk, not a bash associative array, which the bash 3.2 macOS ships does not have.
 live_claims() {
   awk -v window="$((STALE_HOURS * 3600))" -v again="$AGAIN_SECONDS" '
     function since(k) { return ((k in renewed) && renewed[k] > when[k]) ? renewed[k] : when[k] }
+    # A take over of another session claim (see the header paragraph that begins "Taking over" in the
+    # header): the branch name passes from that claim to the session taking it over, when it was
+    # that claim name. The release line beside it is what ends the claim.
+    NF == 7 && $2 == "<!--" && $3 == "orchestrate-takeover" && $7 == "-->" &&
+      $1 ~ /^[0-9]+$/ &&
+      $4 ~ /^branch=/ &&
+      $5 ~ /^host=[^,]+,session=[0-9a-f]+$/ && $6 ~ /^from=[^,]+,session=[0-9a-f]+$/ {
+      b = substr($4, 8); h = substr($5, 6); f = substr($6, 6)
+      if (length(h) - index(h, ",session=") - 8 != 12 || length(f) - index(f, ",session=") - 8 != 12) next
+      s = substr(h, index(h, ",session=") + 9); h = substr(h, 1, index(h, ",session=") - 1)
+      fs = substr(f, index(f, ",session=") + 9); f = substr(f, 1, index(f, ",session=") - 1)
+      if ((b in name) && name[b] == f " " fs) name[b] = h " " s
+      next
+    }
     NF == 7 && $2 == "<!--" && $3 == "orchestrate-renewed" && $7 == "-->" &&
       $1 ~ /^[0-9]+$/ && $6 ~ /^at=[0-9]+$/ &&
       $4 ~ /^branch=/ && $5 ~ /^host=[^,]+,session=[0-9a-f]+$/ {
@@ -392,6 +475,8 @@ fail_read() { # fail_read <what> <error file>
     echo "COULD NOT RELEASE: could not read $1 for $repo#$issue, so nothing was posted and any claim of this session's still stands. Run the release again."
   elif [ "$mode" = takeover ]; then
     echo "COULD NOT TAKE OVER: could not read $1 for $repo#$issue, so nothing was posted and every claim there still stands. Run the take over again."
+  elif [ "$mode" = lapsed ]; then
+    echo "COULD NOT CHECK: could not read $1 for $repo, so which open issues are held only by a lapsed claim is unknown."
   else
     echo "COULD NOT CHECK: could not read $1 for $repo#$issue, so whether another session holds it is unknown. Do not start it, and nothing was claimed."
   fi
@@ -424,40 +509,245 @@ takeover_body() {
   } >"$2"
 }
 
+# The open pull requests, one per line as "<number> TAB <branch> TAB <title> TAB <body>", and the
+# remote branches, one name per line.
+pr_jq='.[] | [(.number | tostring), .headRefName, .title, ((.body // "") | gsub("\\s+"; " "))] | @tsv'
+read_prs() {
+  gh pr list --repo "$repo" --state open --limit 1000 --json number,headRefName,title,body --jq "$pr_jq" \
+    >"$tmp/prs" 2>"$tmp/prs.err" </dev/null || fail_read "the open pull requests" "$tmp/prs.err"
+}
+read_branches() {
+  gh api --paginate "repos/$repo/branches?per_page=100" --jq '.[].name' \
+    >"$tmp/branches" 2>"$tmp/branches.err" </dev/null || fail_read "the remote branches" "$tmp/branches.err"
+}
+# The open pull requests on a branch, as their numbers, one per line, into <file>. The file is named
+# here rather than redirected by the caller, so a failed read's reason reaches the terminal.
+prs_on() { # prs_on <branch> <file>
+  awk -F '\t' -v b="$1" '$2 == b && $1 ~ /^[0-9]+$/ { print $1 }' "$tmp/prs" >"$2" 2>"$tmp/prs_on.err" ||
+    fail_read "the open pull requests on branch $1" "$tmp/prs_on.err"
+}
+pr_words() { # pr_words <numbers...>: "pull request #1" or "pull requests #1 and #2"
+  local n out=""
+  for n in "$@"; do out="${out:+$out and }#$n"; done
+  [ "$#" -eq 1 ] && echo "pull request $out" || echo "pull requests $out"
+}
+
+# ---- lapsed ----
+# See "The issues held only by a lapsed claim" in the header.
+SEARCH_LIMIT=300
+CLAIM_SENTENCE="Claimed for building by an orchestrating session"
+LAPSED_DAYS=7
+lapsed_rows() { # lapsed_rows <issue>: from $tmp/live, a LAPSED line for each listed lapsed claim whose branch is up
+  local kind t b h s r since lapse rec name what up line
+  local -a recs=() prs=()
+  while read -r kind t b h s r; do
+    [ "$kind" = LIVE ] || continue
+    since="$t"
+    [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -gt "$t" ] && since="$r"
+    # A claim that still counts holds the issue, so it is not held only by a lapsed one.
+    lapse=$((since + STALE_HOURS * 3600))
+    [ "$now" -gt "$lapse" ] || return 0
+    # Listed only for a claim that names its session and lapsed within LAPSED_DAYS (Dan, 2026-12-07,
+    # "Narrow, then wire it"): the older ones, and those that record no session, are left out.
+    [ "$s" != - ] || continue
+    [ $((now - lapse)) -le $((LAPSED_DAYS * 86400)) ] || continue
+    recs+=("$t $b $h $s $r $lapse")
+  done <"$tmp/live"
+  for rec in "${recs[@]+"${recs[@]}"}"; do
+    read -r t b h s r lapse <<<"$rec"
+    prs=()
+    prs_on "$b" "$tmp/on"
+    while read -r line; do prs+=("$line"); done <"$tmp/on"
+    up=no
+    grep -q -x -F -- "$b" "$tmp/branches" 2>/dev/null && up=yes
+    if [ "${#prs[@]}" -gt 0 ]; then
+      what="$(pr_words "${prs[@]}") $([ "${#prs[@]}" -eq 1 ] && echo is || echo are) open"
+      [ "$up" = yes ] && what="$what and the branch is up"
+    elif [ "$up" = yes ]; then
+      what="the branch is up"
+    else
+      continue
+    fi
+    line="a session on $(mac_name "$h") (session $s) claimed it at $(et_time "$t") on branch $b"
+    [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -gt "$t" ] && line="$line and renewed it at $(et_time "$r")"
+    line="$line. It has had no release or renewal for more than $STALE_HOURS hours, and $what."
+    name="$(awk -v b="$b" '$1 == "NAME" && $2 == b { print $3 " " $4 }' "$tmp/live")"
+    if [ "$name" = "$h $s" ]; then
+      line="$line If Dan decides to take it over: claim-issue.sh takeover $repo $1 $b \"<reason>\", then claim again."
+    else
+      line="$line The branch name is not that claim's, so taking the claim over would not free what is up under it."
+    fi
+    printf 'LAPSED\t%s\t%s\t%s\t%s\n' "$1" "$b" "$lapse" "$line"
+  done
+}
+if [ "$mode" = lapsed ]; then
+  gh issue list --repo "$repo" --state open --search "\"$CLAIM_SENTENCE\" in:comments" --limit "$SEARCH_LIMIT" \
+    --json number,comments --jq '.[] | "ISSUE \(.number) \(.comments | length)", '"$markers_jq" \
+    >"$tmp/claimed" 2>"$tmp/claimed.err" </dev/null || fail_read "the open issues carrying a claim" "$tmp/claimed.err"
+  read_prs
+  read_branches
+  # "<issue> <comment count>" for each issue found. A line the filter never prints is a read that
+  # went wrong, never one to pass over.
+  awk '
+    /^ISSUE [0-9]+ [0-9]+$/ { n = $2; print n, $3; next }
+    n != "" && /^[0-9]+ <!-- orchestrate-/ { next }
+    { print "line " NR " is not what the search filter prints: " substr($0, 1, 120) > "/dev/stderr"; exit 1 }
+  ' "$tmp/claimed" >"$tmp/found" 2>"$tmp/found.err" || fail_read "the open issues carrying a claim" "$tmp/found.err"
+  found="$(wc -l <"$tmp/found" | tr -d ' ')"
+  [ "$found" -ge "$SEARCH_LIMIT" ] &&
+    printf 'PARTIAL\tthe search for open issues carrying a claim returned %s, the most it asks for, so some may be missing\n' "$found"
+  while read -r n count <&3; do
+    if [ "$count" -ge 100 ]; then
+      issue="$n"
+      read_issue || fail_read "issue #$n's comments, more than the search carried" "$tmp/issue.err"
+      grep -q '^STATE OPEN$' "$tmp/issue" || continue
+    else
+      awk -v n="$n" '/^ISSUE / { cur = $2; next } cur == n' "$tmp/claimed" >"$tmp/issue" 2>"$tmp/issue.err" ||
+        fail_read "issue #$n's claims out of the search" "$tmp/issue.err"
+    fi
+    live_claims >"$tmp/live" 2>"$tmp/live.err" || fail_read "the claims on issue #$n" "$tmp/live.err"
+    lapsed_rows "$n"
+  done 3<"$tmp/found"
+  exit 0
+fi
+
 read_issue || fail_read "the issue's comments" "$tmp/issue.err"
+
+# take_over_lapsed: ends every claim in named_others, the claims on the branch that name another
+# session, once each has lapsed and the branch has had no push or commit inside the window, and
+# exits (see "Taking over another session's lapsed claim" in the header).
+take_over_lapsed() {
+  local rec t h s r since window=$((STALE_HOURS * 3600)) live=no who described="" sessions="" n
+  local push_at commit_at recent=""
+  local -a prs=()
+  for rec in "${named_others[@]}"; do
+    read -r t h s r <<<"$rec"
+    since="$t"
+    who="session $s on $(mac_name "$h"), posted at $(et_time "$t")"
+    if [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -gt "$t" ]; then
+      since="$r"
+      who="$who and renewed at $(et_time "$r")"
+    fi
+    # Never "NOT TAKEN OVER", which holds the words a reader looks for to know it was.
+    if [ $((now - since)) -le "$window" ]; then
+      [ "$live" = yes ] || echo "TAKE OVER REFUSED: $repo#$issue, branch $branch. A claim there by another session still counts, so nothing was posted."
+      live=yes
+      echo "  the claim by $who, stops counting at $(et_time $((since + window))) unless it is renewed or released, and until then only that session can release it"
+    fi
+    described="${described:+$described, and by }$who"
+    sessions="${sessions:+$sessions and }$s"
+  done
+  if [ "$live" = yes ]; then
+    [ "$others" = yes ] && echo "$others_line"
+    exit 1
+  fi
+
+  # Whether the branch's work may still be under way: its last push, by GitHub's record of pushes,
+  # and its last commit. A branch that is gone has neither; a read that fails is no answer.
+  read_prs
+  prs_on "$branch" "$tmp/on"
+  while read -r n; do prs+=("$n"); done <"$tmp/on"
+  push_at="$(gh api "repos/$repo/activity?ref=refs/heads/$branch&per_page=100" \
+    --jq '[.[] | select(.activity_type == "push" or .activity_type == "force_push" or .activity_type == "branch_creation") | .timestamp | fromdateiso8601] | max // empty' \
+    2>"$tmp/push.err" </dev/null)" || fail_read "the pushes to branch $branch" "$tmp/push.err"
+  [ -z "$push_at" ] || [[ "$push_at" =~ ^[0-9]+$ ]] ||
+    { echo "gh answered with '$push_at', which is not a time" >"$tmp/push.err"; fail_read "the pushes to branch $branch" "$tmp/push.err"; }
+  if ! commit_at="$(gh api "repos/$repo/branches/$branch" --jq '.commit.commit.committer.date | fromdateiso8601' 2>"$tmp/commit.err" </dev/null)"; then
+    grep -q 'HTTP 404' "$tmp/commit.err" || fail_read "the last commit on branch $branch" "$tmp/commit.err"
+    commit_at=""
+  fi
+  [ -z "$commit_at" ] || [[ "$commit_at" =~ ^[0-9]+$ ]] ||
+    { echo "gh answered with '$commit_at', which is not a time" >"$tmp/commit.err"; fail_read "the last commit on branch $branch" "$tmp/commit.err"; }
+  if [ -n "$push_at" ] && [ $((now - push_at)) -le "$window" ]; then
+    recent="its last push $(ago $((now > push_at ? now - push_at : 0)))"
+  fi
+  if [ -n "$commit_at" ] && [ $((now - commit_at)) -le "$window" ]; then
+    recent="${recent:+$recent and }its last commit $(ago $((now > commit_at ? now - commit_at : 0)))"
+  fi
+  if [ -n "$recent" ]; then
+    echo "TAKE OVER REFUSED: $repo#$issue, branch $branch. The claim there lapsed, but the branch had $recent, inside the last $STALE_HOURS hours, so its work may still be under way. Nothing posted."
+    exit 1
+  fi
+
+  {
+    echo "Released by a session on $(mac_name "$host") at $(et_time "$now"), taking over from another session ($reason). The claim on branch \`$branch\` by $described, had no release or renewal for more than $STALE_HOURS hours, and the branch had no push in that time. It is ended by session $session, which takes over the work on the branch$([ "${#prs[@]}" -gt 0 ] && echo " and its $(pr_words "${prs[@]}")") and claims this issue in its own name before it carries on."
+    echo ""
+    for rec in "${named_others[@]}"; do
+      read -r t h s r <<<"$rec"
+      echo "<!-- orchestrate-release branch=$branch host=$h,session=$s -->"
+      echo "<!-- orchestrate-takeover branch=$branch host=$host,session=$session from=$h,session=$s -->"
+    done
+  } >"$tmp/release"
+  if ! post "$tmp/release"; then
+    echo "COULD NOT TAKE OVER: the take over was not posted on $repo#$issue, so the claim still stands and no pull request was told."
+    sed 's/^/  /' "$tmp/post.err"
+    exit 2
+  fi
+  echo "TAKEN OVER: $repo#$issue, branch $branch. The claim by $described, had no release or renewal for more than $STALE_HOURS hours and the branch no push or commit in that time. It is ended, and the comment names this session as the one that took it over."
+  if [ "$name_holder" = "$host $session" ]; then
+    echo "  The branch name was this session's already, by a claim of its own, and still is."
+  elif printf '%s\n' "${named_others[@]}" | awk -v w="$name_holder" '$2 " " $3 == w { f = 1 } END { exit !f }'; then
+    echo "  The branch name was that claim's, so a claim this session posts on that branch next counts the branch and its pull request as its own. Claim again."
+  else
+    echo "  The branch name was not that claim's to pass on (it was posted under another live claim, or a later claim took the name), so a pull request or a branch already up under that name still holds."
+  fi
+  {
+    echo "Taken over for #$issue ($reason). The claim on this branch by session $sessions had no release or renewal for more than $STALE_HOURS hours, and the branch had no push in that time. Session $session on $(mac_name "$host") took the claim over at $(et_time "$now") and carries on the work here."
+  } >"$tmp/note"
+  for n in "${prs[@]+"${prs[@]}"}"; do
+    if gh pr comment "$n" --repo "$repo" --body-file "$tmp/note" >/dev/null 2>"$tmp/note.err" </dev/null; then
+      echo "  a note saying so was posted on pull request #$n"
+    else
+      echo "  the note on pull request #$n could not be posted, so it does not say the claim was taken over:"
+      sed 's/^/    /' "$tmp/note.err"
+    fi
+  done
+  exit 0
+}
 
 # ---- release and takeover ----
 # release ends this session's claim on the branch and no other: never another session's, which
 # only that session can release, and never one from this Mac that names no session, which nothing
 # says is this session's. takeover ends a claim from this Mac on the branch that names no session,
 # and posts nothing unless there is one. Its comment names this session, so a claim of this
-# session's own on that branch ends with it, which the answer says; no other session's claim does
-# (see "Which session a claim belongs to" in the header).
+# session's own on that branch ends with it, which the answer says (see "Which session a claim
+# belongs to" in the header). With no such claim there, it ends another session's claim on the
+# branch only once it has lapsed, in take_over_lapsed.
 if [ "$mode" = release ] || [ "$mode" = takeover ]; then
   ours=no
   unnamed=no
   others=no
   name_held_by="" # whose the branch name is: "unnamed" (a claim from this Mac with no session), "ours", or neither
+  name_holder=""  # "<host> <session>" of whoever the branch name is, from either Mac
+  named_others=() # "<posted> <host> <session> <renewed>" of each claim on the branch naming another session, from either Mac
   live_claims >"$tmp/live" 2>"$tmp/live.err" || fail_read "the claims on the issue" "$tmp/live.err"
   while read -r kind t b h s renewal; do
     if [ "$kind" = NAME ]; then # NAME <branch> <host> <session>, read here as t, b and h
+      [ "$t" = "$branch" ] && name_holder="$b $h"
       if [ "$t" = "$branch" ] && [ "$b" = "$host" ]; then
         [ "$h" = - ] && name_held_by=unnamed
         [ "$h" = "$session" ] && name_held_by=ours
       fi
       continue
     fi
-    [ "$kind" = LIVE ] && [ "$b" = "$branch" ] && [ "$h" = "$host" ] || continue
+    [ "$kind" = LIVE ] && [ "$b" = "$branch" ] || continue
+    if [ "$h" != "$host" ]; then
+      [ "$s" = - ] || named_others+=("$t $h $s $renewal")
+      continue
+    fi
     case "$s" in
       "$session") ours=yes ;;
       -) unnamed=yes ;;
-      *) others=yes ;;
+      *) others=yes; named_others+=("$t $h $s $renewal") ;;
     esac
   done <"$tmp/live"
   others_line="  another session on $(mac_name "$host") holds a claim on that branch, and only that session can release it"
   takeover_cmd="claim-issue.sh takeover $repo $issue $branch \"<reason>\""
 
   if [ "$mode" = takeover ]; then
+    # Another session's claim, and none from this Mac that records no session, which is taken over
+    # as it always was.
+    [ "$unnamed" = no ] && [ "${#named_others[@]}" -gt 0 ] && take_over_lapsed
     if [ "$unnamed" = no ]; then
       echo "NOTHING TO TAKE OVER: $repo#$issue has no live claim from $(mac_name "$host") on branch $branch that records no session. Nothing posted."
       [ "$others" = yes ] && echo "$others_line"
@@ -503,11 +793,8 @@ if [ "$mode" = release ] || [ "$mode" = takeover ]; then
 fi
 
 # ---- claim and check: the other two reads ----
-pr_jq='.[] | [(.number | tostring), .headRefName, .title, ((.body // "") | gsub("\\s+"; " "))] | @tsv'
-gh pr list --repo "$repo" --state open --limit 1000 --json number,headRefName,title,body --jq "$pr_jq" \
-  >"$tmp/prs" 2>"$tmp/prs.err" || fail_read "the open pull requests" "$tmp/prs.err"
-gh api --paginate "repos/$repo/branches?per_page=100" --jq '.[].name' \
-  >"$tmp/branches" 2>"$tmp/branches.err" || fail_read "the remote branches" "$tmp/branches.err"
+read_prs
+read_branches
 
 # gh answering is half of a read. Each tool that then reads what gh returned (sed, awk, cut, cat,
 # grep below) has its own exit status checked, because a tool that fails leaves its answer empty and
@@ -561,15 +848,6 @@ built_for() { # built_for <body>: does the body say its pull request is built fo
 # issue, so a reader can tell a hold left behind from one in hand. The hold stands either way, so a
 # read that fails says the time is unknown and changes nothing else. The commit's own time is read,
 # which is when it was made: a commit pushed long after it was made reads older than its push.
-ago() { # ago <seconds>
-  local s="$1" n unit
-  if [ "$s" -lt 60 ]; then echo "less than a minute ago"; return; fi
-  if [ "$s" -lt 5400 ]; then n=$((s / 60)); unit=minute
-  elif [ "$s" -lt 172800 ]; then n=$((s / 3600)); unit=hour
-  else n=$((s / 86400)); unit=day
-  fi
-  [ "$n" -eq 1 ] && echo "1 $unit ago" || echo "$n ${unit}s ago"
-}
 last_commit() { # last_commit <branch>: ", last commit <age>" for appending to a hold
   local at why
   if at="$(gh api "repos/$repo/branches/$1" --jq '.commit.commit.committer.date | fromdateiso8601' </dev/null 2>"$tmp/commit.err")" &&
