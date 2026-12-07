@@ -46,6 +46,10 @@ import re
 import stat
 import sys
 
+# A word of the command that is not UTF-8 arrives as text that cannot be encoded again, and the
+# answer that names it is still printed, with a mark where that text was.
+sys.stdout.reconfigure(errors="replace")
+
 cmd = os.environ.get("MT_CMD", "")
 # A newline starts a new command the way a semicolon does, and a backslash before one does not.
 # shlex reads both as ordinary whitespace, so they are rewritten before it sees them.
@@ -407,7 +411,7 @@ DOC_MAX_BYTES = 1048576
 def merge_name_in(held):
     """The first merge name `held` holds, text or bytes, or None."""
     for name in MERGE_NAMES:
-        if (name if isinstance(held, str) else name.encode()) in held:
+        if (name if isinstance(held, str) else name.encode("ascii", "strict")) in held:
             return name
     return None
 
@@ -488,7 +492,7 @@ def file_document(name, body):
         # encoding, nesting past what the parser follows) is one it did not read, whatever kind
         # of error it stops with. Nothing here reads an escape itself: the parser does.
         try:
-            strings = body_strings(data.decode("utf-8"))
+            strings = body_strings(data.decode("utf-8", "strict"))
         except Exception as e:  # noqa: BLE001
             return {"route": "untold", "why": "nofile",
                     "detail": "%s: it is a request body whose JSON could not be read (%s)" % (path, type(e).__name__)}
