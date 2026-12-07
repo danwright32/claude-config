@@ -461,7 +461,7 @@ export const relaid = (s: string, keep: readonly string[] = []): { text: string 
     n = end
   }
   const text = drawn.join('\n')
-  return { text: text === s ? s : text }
+  return { text }
 }
 
 /**
@@ -551,7 +551,7 @@ export const askFault = (ask: Record<string, unknown>, files: readonly string[] 
   if ('fault' in drawn) return { what: 'The question', fault: drawn.fault }
   const question = aside(drawn.text)
   const fault = shownFault(question, spare)
-  if (fault !== undefined) return { what: 'The question', fault: drawn.text === handed ? fault : `once drawn as labeled lines, ${fault}` }
+  if (fault !== undefined) return { what: 'The question', fault: drawn.text === handed ? fault : `once redrawn, ${fault}` }
   let rows = rowsAt(question)
   const judged = (what: string, v: unknown, counted: boolean): { what: string; fault: string } | undefined => {
     for (const text of texts(v).map(aside)) {

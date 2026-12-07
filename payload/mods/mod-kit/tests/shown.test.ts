@@ -253,6 +253,6 @@ test('a question is held to its rows as it is redrawn, since that is what is ask
   expect(rowsAt(rows(6))).toBe(7)
   expect(askFault(call({}, { question: rows(6) }))).toEqual({
     what: 'The question',
-    fault: `once drawn as labeled lines, it takes 23 rows in a window ${QUESTION_COLUMNS} columns wide, and text is asked only up to ${MAX_QUESTION_ROWS} rows, so that no part of it is far above the answers`,
+    fault: `once redrawn, it takes 23 rows in a window ${QUESTION_COLUMNS} columns wide, and text is asked only up to ${MAX_QUESTION_ROWS} rows, so that no part of it is far above the answers`,
   })
 })
