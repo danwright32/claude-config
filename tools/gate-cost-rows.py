@@ -57,9 +57,8 @@ margins prints, for each case over the runs named, its limit, its least margin u
 the reading that gave it, and exits 1 when any run read a case inside its limit by less than 20
 percent of it (#4328), naming each such run and case, so a case creeping toward its limit is seen
 before its own row fails. A reading over its limit is listed and not counted: its own row fails on
-it, or it is a control meant to read over (slow-reader, suite-slowed, short-budget-over,
-own-suite-unheld). A file holding no cost record, or a record printing no limit, is named and exits
-1, as its margin is unmeasured.
+it, or it is one of the drafts gate suite's controls, meant to read over. A file holding no cost
+record, or a record printing no limit, is named and exits 1, as its margin is unmeasured.
 
 Reads only the files named; opens no connection.
 """
