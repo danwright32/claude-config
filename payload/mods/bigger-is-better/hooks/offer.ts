@@ -625,27 +625,48 @@ const HANDED = 'exactly this input:'
 const SHOWN_PICKER = 'picker'
 const SHOWN_PAGE = 'page'
 
+// Throws where `shown`, the question the dialog says it drew, is not the one the guard sent: other
+// words there mean he read something the mod did not word, and that answer is not one of this offer.
+const drewOwn = (ready: Ready, shown: unknown): void => {
+  if (typeof shown === 'string' && shown !== ready.own.question) throw new Error('the dialog answered for other words than the guard sent')
+}
+
 /**
  * What an answer of the dialog is held to before anything is written for it: `shown`, the question
  * the dialog says it drew, is the one the guard sent, and the offer still waits in the store as it
  * was asked. Answers the offer as the store holds it now, and throws naming what did not hold.
  */
 const stillAsked = async ($: EngineInterface, ready: Ready, shown: unknown): Promise<Stored> => {
-  const { id, stored, own } = ready
-  // The dialog answers with the question it drew. Other words there mean he read something the
-  // mod did not word, and that answer is not one of this offer.
-  if (typeof shown === 'string' && shown !== own.question) throw new Error('the dialog answered for other words than the guard sent')
-  return stillWaits($, id, stored.offer, 'while this dialog was open')
+  drewOwn(ready, shown)
+  return stillWaits(await storedOffer($, ready.id), ready.stored.offer, 'while this dialog was open')
 }
 
-// The offer under `id` as the store holds it now, where it still waits and is the offer `read`
-// that Dan's answer was given on. Throws naming what did not hold, and `when` says since when.
-async function stillWaits($: EngineInterface, id: string, read: AnyOffer, when: string): Promise<Stored> {
-  const now = await storedOffer($, id)
+// `now`, the offer as the store holds it, where it still waits and is the offer `read` that Dan's
+// answer was given on. Throws naming what did not hold, and `when` says since when.
+function stillWaits(now: Stored | undefined, read: AnyOffer, when: string): Stored {
   if (now === undefined) throw new Error('the offer is no longer in the store')
   if (now.state !== 'pending') throw new Error(`the offer was answered ${when} (${answeredSaid(now)})`)
   if (JSON.stringify(now.offer) !== JSON.stringify(read)) throw new Error(`the stored offer changed ${when}`)
   return now
+}
+
+/** Whether a stored offer is answered, and with this answer of Dan's: the pick it holds, or his refusal that there is no bigger version. */
+export const holdsAnswer = (s: Stored, answer: StoredPick | 'look-again' | undefined): boolean =>
+  answer !== undefined && (s.state === 'declined' ? answer === 'look-again' : s.state === 'picked' && s.picked?.picked === answer)
+
+/**
+ * Dan's answer `picked`, given on the offer `read`, as the store holds it once this returns. Where
+ * that offer still waits and `fits` passes it, his answer is written by choiceKept. Where the store
+ * already holds that same answer on that same offer it is recorded already: nothing is written, the
+ * first write stands as it was made, and `stood` says so. Any other answer there is never written
+ * over: that, a changed offer and a missing one throw as stillWaits words them.
+ */
+async function answerHeld($: EngineInterface, id: string, read: AnyOffer, picked: StoredPick | 'look-again', when: string, fits?: (waits: Stored) => void): Promise<{ kept: Stored; stood: boolean }> {
+  const now = await storedOffer($, id)
+  if (now !== undefined && holdsAnswer(now, picked) && JSON.stringify(now.offer) === JSON.stringify(read)) return { kept: now, stood: true }
+  const waits = stillWaits(now, read, when)
+  fits?.(waits)
+  return { kept: await choiceKept($, id, waits, picked), stood: false }
 }
 
 // Dan's choice written to an offer that waits, and read back: the one write that answers an offer,
@@ -670,15 +691,16 @@ async function choiceKept($: EngineInterface, id: string, now: Stored, picked: S
  * written unless the offer still waits in the store, is that offer to the character, removes
  * nothing, and has the version picked: such a question shows him neither what a version takes away
  * nor the files it deletes, which only the offer's own picker does. Throws naming what did not
- * hold; a line that could not be written is said and the pick stands.
+ * hold; a line that could not be written is said and the pick stands. Where that offer already
+ * holds this same pick, nothing is written, no line included, and `stood` says so.
  */
-export async function pickedAt($: EngineInterface, id: string, picked: StoredPick, read: AnyOffer, at: AnsweredAt): Promise<Stored> {
-  const now = await stillWaits($, id, read, 'while his answer was being recorded')
-  if (!removesNothing(now.offer)) throw new Error('a version of the offer takes something away or deletes a file, or does not say, and only its own picker shows him that')
-  if (('bigger' in now.offer) === (picked === 'none-bigger-confirmed')) throw new Error('the offer has no such version to pick')
-  const kept = await choiceKept($, id, now, picked)
-  await decisionLine($, kept, at)
-  return kept
+export async function pickedAt($: EngineInterface, id: string, picked: StoredPick, read: AnyOffer, at: AnsweredAt): Promise<{ kept: Stored; stood: boolean }> {
+  const held = await answerHeld($, id, read, picked, 'while his answer was being recorded', waits => {
+    if (!removesNothing(waits.offer)) throw new Error('a version of the offer takes something away or deletes a file, or does not say, and only its own picker shows him that')
+    if (('bigger' in waits.offer) === (picked === 'none-bigger-confirmed')) throw new Error('the offer has no such version to pick')
+  })
+  if (!held.stood) await decisionLine($, held.kept, at)
+  return held
 }
 
 /**
@@ -810,15 +832,21 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
   }
   if (picked === 'explain') return say(await explained($, ready, shown))
   const recorded = await step($, `record Dan's choice on offer ${id}`, `his choice of ${chosen} is not recorded`, async () => {
-    const back = await choiceKept($, id, await stillAsked($, ready, shown), picked)
-    if (chose(back) !== chosen) throw new Error(`the store did not keep it: read back, the offer holds ${chose(back)}`)
-    return back
+    drewOwn(ready, shown)
+    const held = await answerHeld($, id, stored.offer, picked, 'while this dialog was open')
+    if (chose(held.kept) !== chosen) throw new Error(`the store did not keep it: read back, the offer holds ${chose(held.kept)}`)
+    return held
   })
   if ('said' in recorded)
     return say(`${recorded.said} Dan chose ${chosen}, and it is not recorded as his pick. Tell him so in one line; then, where the offer still waits, ask him again with the same call: AskUserQuestion with ${call}`)
-  const kept: Stored = recorded.value
-  await decisionLine($, kept)
-  return say(builds(kept))
+  const { kept, stood } = recorded.value
+  if (!stood) {
+    await decisionLine($, kept)
+    return say(builds(kept))
+  }
+  // The write that stored this choice wrote its decisions line, so this dialog adds none.
+  await event($, 'answer-stood', { offer: id, picked })
+  return say(`${builds(kept)} Offer ${id} already held this choice of his when this dialog was answered, so nothing was written and it is not asked again.`)
 }
 
 type Answered = { readonly result?: unknown; readonly context?: readonly string[]; readonly deny?: unknown; readonly isError?: unknown }

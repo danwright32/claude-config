@@ -12853,7 +12853,9 @@ tool.py notes.txt`, is judged and noted as an edit of it; since #3606 such a wor
 the disk says it was not there before the call and is not there after it, as the `check` of `bash
 x.sh check` is not, unless a judged write of the same call names it in the same words or the call
 leaves its command running, and docs/mods-design.md "What #3606 changed" says exactly which are
-kept), or a checkout wide git command (checkout,
+kept; since #4014 the folder a `find -exec` starts from, which stands where `{}` stood for what a
+script run through it is handed, is not noted when the disk says it is a folder, docs/mods-design.md
+"What #4014 changed"), or a checkout wide git command (checkout,
 switch, `branch -D`, `reset --hard`, `stash pop`, `add -A` or `.`) in a checkout another open
 session works in (since #3398 every checkout the command acts on as git reads it: where a `cd`
 before it and each `-C` lead, and the repository and working folder it names by `--git-dir`,
@@ -16003,7 +16005,11 @@ An offer he already answered at its own picker is left as it is: the same versio
 the pick that stands, and another with both answers, nothing built until he says which stands.
 The line for his answer in `decisions.jsonl` is written after the pick and says what came of
 it, so it says "recorded as your pick on its offer" only where the pick was written. The list
-at a session start measures a release the same way before it names it. Any
+at a session start measures a release the same way before it names it. Since #4553 an answer
+the store already holds when a dialog is answered, because a dialog on the same question or
+offer in another session was answered first, counts as recorded where it is the same choice of
+the same words: the session is told so, Dan is not asked again, and nothing is written over
+the first answer. Any other answer there is refused as before and never replaces it. Any
 other wording under that source is refused, and only a label Dan chose in the dialog is
 recorded. The hold is a `classic.Stop` hook, which runs only while the managed
 settings file keeps Claude Code's security default out of first place; without it the list at
@@ -16011,8 +16017,13 @@ each start still stands (`docs/mods-design.md`, "Urgent patches and work while D
 Since #4182 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a
 bigger version came to, for the main session only: `label` (measured, estimated or after-ship),
 `measured`, `number`, `basis`, and with after-ship the `date` it can be measured. The mod reads
-what was promised from the stored offer, shows Dan one line with the two, and where both carry
-a number works out whether the promise was met. A short result, and one it cannot compare, is
+what was promised from the stored offer, shows Dan one line with the two, and where the promise
+has a number works out whether it was met. Since #4552 a result that leaves that number out is
+refused, and a promise in words is judged from `parts` the session sends: the promise split
+into parts, each quoting words of it, marked met or short, with its evidence. Every part met is
+met with nothing asked; parts that leave words of the promise out are refused, naming the
+words (`docs/mods-design.md`, "A promise in words, judged from its parts"). A short result, and
+one an earlier version could not compare, is
 a question it owes him, asked in the mod's own words like the others. Since #4375 these four
 questions are built from parts and can be answered from what they say: each names the job, the
 day, what was promised and what was measured, each answer's label says what it does, and each
