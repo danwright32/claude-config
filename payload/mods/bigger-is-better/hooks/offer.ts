@@ -5,9 +5,9 @@
 // the fields on record are the same thing by construction.
 //
 // It holds and refuses no edit. What it refuses is its own tool's input and a picker under its own
-// source, and that picker on a Claude Code whose store keeps no versions, where his answer could
-// not be kept. When the mod itself fails any other way, the call goes ahead and a line says so to
-// Dan, every time.
+// source. On a Claude Code whose store keeps no versions it also refuses a valid offer at the
+// tool and that picker, since neither the offer nor his answer could be kept there. When the mod
+// itself fails any other way, the call goes ahead and a line says so to Dan, every time.
 //
 // What an offer's fields may hold, and how one lies in the store, is a format, and each format is
 // a module of its own (offer-format-<n>.ts). A new offer is checked by the current format's module,

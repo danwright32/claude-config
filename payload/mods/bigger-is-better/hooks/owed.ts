@@ -55,6 +55,7 @@ import { statusFiles, statusRun } from './unseen.ts'
 import { CLAIM_TOOL, KEEP_DAYS, PASS_FORMAT, URGENT_REASON, ago, passFor, passKept, passOf, storeRead, storeRemove, storeWrite, subjectAt, unkept, type Pass, type Subject } from './passes.ts'
 import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { fault, ran, step } from './step.ts'
+import { TRIES } from './versions.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const BROKEN_MAX = 160
@@ -68,7 +69,6 @@ const SEEK_AT_ONCE = 3
 const GH_MS = 15_000
 const GIT_MS = 10_000
 const HELD_MAX = 50
-const TRIES = 3
 
 // ---- A question the guard owes Dan ----
 
