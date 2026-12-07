@@ -9135,6 +9135,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L892. A scheduler that reports or catches up missed slots must take its floor from the moment
+  the job was last switched on, never from when it was created, or every switch-on reports and
+  replays slots that were never owed.**
+  (bidspoke#4576, 2026-12-07)
+  NO CHECK: each scheduler stores its on and off state differently, so no shared static shape exists to scan for.
+  SHORT: A scheduler judging missed slots floors them at the job's last switch-on, not its creation, or each switch-on reports and replays slots never owed.
 - **L891. A person's next step must never wait on a side report (a click report, analytics, a notify call): send it beside the step and log its failure.**
   (trypennie#760, 2026-12-06)
   NO CHECK: whether a call is the hand off itself or only a report about it is a judgment no scan can make; a failure path test per flow, with the report failing, shows it.

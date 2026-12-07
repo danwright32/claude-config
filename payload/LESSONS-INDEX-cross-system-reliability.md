@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L892. A scheduler judging missed slots floors them at the job's last switch-on, not its creation, or each switch-on reports and replays slots never owed.
 - L891. A person's next step must never wait on a side report (a click report, analytics, a notify call): send it beside the step and log its failure.
 - L890. A job reading a capped batch in a fixed order each run must move past items it cannot settle, or they fill every batch and starve the rest.
 - L881. Before moving a suite or build to a different runner, run it there several times first: the old machine hid faults.
