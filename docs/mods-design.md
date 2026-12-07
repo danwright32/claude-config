@@ -10976,6 +10976,34 @@ parts holds for these.
     cost and You get, as #4403 settled it, so a pick given there is given on those three, for
     versions that remove nothing. Each version's size and the safety controls it touches are
     shown only at the offer's own picker and do not decide whether an answer is the pick.
+- **An answer the store already holds counts as recorded** (#4553). Two sessions can each have
+  a dialog open on one question, and Dan answers both. Until this change the second dialog's
+  write found an answer there, threw, and told its session that his choice "is not recorded"
+  and to ask him again, whichever answer the store held. On 2026-12-06 it held the same one
+  (Ship as is, written about 10 seconds earlier by the other session's dialog), so the merge was no
+  longer held while the session was told the opposite. The same refusal stood at every write of
+  an answer of his, so all three now tell the two cases apart:
+  - **A question the guard owes him** (`recorded` in `hooks/owed.ts`: a result's steps, the
+    deeper fix, on return, a pairing). The same choice, of the question in the words this
+    dialog drew, is said as "Recorded on <id>", with a sentence that the question already held
+    it. Nothing is written to the question, its first answer keeps its time and session, and
+    no second `owed-answered` line is written. One `owed-answer-stood` line goes to
+    `events.jsonl`.
+  - **The offer's own picker** (`recorded` in `hooks/offer.ts`). The same choice on the same
+    offer, a pick or Look for a bigger version, is said as it would be had this dialog written
+    it, with a sentence that the offer already held it. Nothing is written to the offer and no
+    second decisions line is; one `answer-stood` line goes to `events.jsonl`.
+  - **A pick given on return** (`pickedAt` in `hooks/offer.ts`). #4556 already said a pick the
+    offer held when it was read as "already your pick on its offer". An offer answered between
+    that read and the write is now said the same way.
+  - **Any other answer is never written over.** A different choice, the same choice of a
+    question worded again since, and the same pick on an offer changed since are each refused
+    as before, in the words they were refused in before, and the store keeps the first answer
+    as it was written. `holdsAnswer` and `answerHeld` in `hooks/offer.ts` are the one test of
+    sameness for an offer, which the on return pick shares with the picker.
+  - **Not built:** a line in `decisions.jsonl` for the second dialog's answer. The line belongs
+    to the write that stored the answer; where that write was cut before its line, its own
+    catch writes it.
 - **The list at a session start measures before it names** (Dan, 2026-12-06: "Check at start
   (Recommended)"). Each release the list is about to name is measured and put into words
   first, so git runs once for each waiting release at each start where Dan is at the prompt.
