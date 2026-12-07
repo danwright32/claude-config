@@ -1207,6 +1207,36 @@ test('R11: an answer to a wording another session replaced while the dialog was 
   expect(of(w.decisions(), 'owed-answered')).toMatchObject([{ wording: 2, recommended: 'ship' }])
 })
 
+for (const [held, same] of [['ship', true], ['keep-going', false]] as const)
+  test(`#4553 ${same ? 'R1' : 'R2'} R3: Ship it as it is on a short result whose question another session's dialog answered ${same ? 'the same' : 'otherwise'} while this one was open ${same ? 'is said as recorded, and the merge is no longer held' : 'is never written over that answer, and is said as not recorded'}`, KIT, async ($, on) => {
+    const w = await app($, on)
+    await built($, w)
+    const r = await result($, FORTY)
+    const call = await recommended($, said(r), 'keep-going')
+    let after: unknown
+    w.ctl.whileOpen = () => {
+      const q = w.store['owed:t1'] as { parts: { wording: number } }
+      after = { ...q, answer: { at: iso(T0), session: 's2', chose: held, wording: q.parts.wording, recommended: 'keep-going' } }
+      w.store['owed:t1'] = after
+      w.ctl.whileOpen = undefined
+    }
+    const told = await chose($, w, call, 'Ship it as it is')
+    expect(w.store['owed:t1']).toEqual(after)
+    expect(of(w.decisions(), 'owed-answered')).toEqual([])
+    if (same) {
+      expect(said(told)).toContain('Recorded on t1. The question already held this answer of his when this dialog was answered, so nothing was written to it and it is not asked again.')
+      expect(said(told)).toContain('Dan chose Ship it as it is: ')
+      expect(said(told)).not.toMatch(/is not recorded|ask him again/)
+      expect(await merge($, w)).toEqual(RAN)
+      expect(kept(w)[0]).toMatchObject({ question: 't1', answer: { chose: 'ship' } })
+    } else {
+      expect(said(told)).toContain('the question was answered while this dialog was open (Dan chose Keep building until it meets it (Recommended))')
+      expect(said(told)).toContain('Dan chose Ship it as it is, and it is not recorded.')
+      expect(said(told)).not.toMatch(/Recorded on t1|already held this answer/)
+      expect(kept(w)[0]).not.toMatchObject({ answer: { chose: 'ship' } })
+    }
+  })
+
 /** The weekly review's counts over the record files this world's guard wrote, read at `now`. */
 const reviewed = (w: TW, now: number) => {
   const read = (lines: Record<string, unknown>[]) => ({ state: 'read' as const, texts: [`${lines.map(l => JSON.stringify(l)).join('\n')}\n`] })
