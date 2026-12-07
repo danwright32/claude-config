@@ -22,8 +22,10 @@
 // giving an offer as the store holds it, with Dan's pick once he chose; pickedAt writing a
 // pick he gave at another question of the guard's only to an offer that still waits, is the one
 // that question was worded from, and has no version that takes anything away or deletes a file;
-// and his answer, at either question, being written only over the offer as it was read, so of two
-// answers written at one moment one lands and the other is refused, never written over the first.
+// his answer, at either question, being written only over the offer as it was read, so of two
+// answers written at one moment one lands and the other is refused, never written over the first;
+// and takeOffer storing an offer only over what it read under its id, so an answer of his that
+// landed there first is never written over and the offer is refused naming it.
 
 import type { EngineInterface, On } from 'claude-code'
 import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'

@@ -9103,9 +9103,9 @@ measured and set by #4186.
   condition in a list those types read as empty, and each answer is taken as unknown and checked,
   so the mod type checks against both and a Claude Code without the calls fails in the guard's
   own words. Refreshing the pinned files is a change for every mod and is left to one of its own.
-  The guard needs Claude Code 2.1.333 or newer for its passes, the release `STORE_VERSIONS_SINCE`
-  holds: on an older one the store gives no version and takes a write sent on a condition as a
-  plain write. So `versioned` asks `$.session.version()` ahead of every read that asks the store
+  The guard needs Claude Code 2.1.333 or newer for its passes, its offer tool and an offer's own
+  picker, the release `STORE_VERSIONS_SINCE` holds: on an older one the store gives no version
+  and takes a write sent on a condition as a plain write. So `versioned` asks `$.session.version()` ahead of every read that asks the store
   for a version, which is every read through `readAt`, and throws `TooOld` on an older release,
   before the store is asked. `readied` in `hooks/offer.ts` calls `versioned` itself, ahead of the
   offer read, because the read it makes asks for no version. A read that asks for no version,
