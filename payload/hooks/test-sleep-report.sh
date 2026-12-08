@@ -971,7 +971,7 @@ has "a refused commit never sent again, by a session that finished nothing after
   "Refused with no verdict at 11:52 PM ET and not sent again unchanged, and its session finished no work after it: Bash: git commit -F msg.txt" "$pf"
 has "and so is a refused file write (#3158, #3223)" \
   "Refused with no verdict at 11:55 PM ET and not sent again unchanged, and its session finished no work after it: Write: /r/repo/notes.txt" "$pf"
-check_eq "a real refusal by the check is listed on its own as before, however many share its reason, naming the command (#3158, #3210)" 3 \
+check_eq "a real refusal by the check is listed on its own, however many share its reason, naming the command (#3158, #3210)" 3 \
   "$(printf '%s\n' "$pf" | grep -c -x -F "Refused by auto mode's safety check at 11:47 PM ET ([Git Destructive]), the issue it was for not recorded (its session held no claim then): Bash: git reset --hard")"
 check_eq "the section is the folded line, the two not done and the three real refusals, nothing else (#3158)" 6 "$(printf '%s\n' "$pf" | grep -c .)"
 lacks "a read is never listed on its own (#3158)" "git status" "$pf"
@@ -981,7 +981,7 @@ check_eq "the morning picker gets the same rows, folded the same way (#3158)" "$
   "$(needs_rows "$SLEEPDIR/notes/g31.needs.json" | sed -n 's/^parked|[^|]*|[^|]*|//p')"
 has "the folded row carries the one session it came from (#3158)" "parked|aaaa1111||10 calls were refused" "$(needs_rows "$SLEEPDIR/notes/g31.needs.json")"
 
-# A night with one or two such refusals reads as it did before (#3158), each its own row.
+# A night with one or two such refusals folds nothing (#3158): each is its own row, naming its command (#3210).
 G=g32
 record g32 '["aaaa1111"]' "$SLEEPDIR/ended/g32.json"
 {
@@ -990,7 +990,7 @@ record g32 '["aaaa1111"]' "$SLEEPDIR/ended/g32.json"
 } > "$SLEEPDIR/notes/g32.jsonl"
 NOW=$(fold_at 30) py render --record "$SLEEPDIR/ended/g32.json" >/dev/null 2>&1
 pf="$(section_rows "$(report_of g32)" 'Parked and failed')"
-check_eq "two refusals with no verdict are two rows, as before, each naming its command (#3158, #3210)" 2 \
+check_eq "two refusals with no verdict are two rows, each listed on its own naming its command (#3158, #3210)" 2 \
   "$(printf '%s\n' "$pf" | grep -c -E "^Refused by auto mode's safety check at 11:4[34] PM ET \(Classifier unavailable\), the issue it was for not recorded \(its session held no claim then\): Bash: git (status|commit -F msg.txt)$")"
 check_eq "and nothing else (#3158)" 2 "$(printf '%s\n' "$pf" | grep -c .)"
 
