@@ -18,7 +18,7 @@
 // the record text holding no typed words, no reply, no reason for a recommendation and no blank
 // line.
 
-import { isFields } from './offer-format-3.ts'
+import { isFields } from './offer-format-4.ts'
 import { ROWS_ABOVE_QUESTION, WINDOW_ROWS, pickerRows, type Picker } from './offer.ts'
 import { MAX_QUESTION, QUESTION_COLUMNS, askFault, columnsIn, rowsAt, shownFault } from './mod-kit/shown.ts'
 import { RECOMMENDED_MARK, partsText, recommendLine, recommendedFirst, shownLabel } from './mod-kit/questionlayout.ts'

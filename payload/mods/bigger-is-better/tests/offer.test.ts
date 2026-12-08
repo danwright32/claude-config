@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import type { Register } from 'claude-code'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import * as currentFormat from '../hooks/offer-format-3.ts'
+import * as currentFormat from '../hooks/offer-format-4.ts'
 import {
   CEILING_LABELS,
   DIALOG_OWN_ROWS,
@@ -182,7 +182,7 @@ test("a new offer that gives a version's change and no figure both start from is
   // A figure in words alone is a figure to change from.
   expect(offerProblem(WORDS_ONLY)).toBeUndefined()
   // The format's own reader, which reads an offer the store already holds, is not tightened.
-  expect(currentFormat.readOffer3(wordsOnly, () => undefined).problems).toEqual([])
+  expect(currentFormat.readOffer4(wordsOnly, () => undefined).problems).toEqual([])
 })
 
 test('what a version removes is a list, empty when it removes nothing, and never a sentence or a blank entry', () => {
@@ -559,7 +559,7 @@ const enumsIn = (schema: unknown): unknown[][] =>
 
 test('the fixed lists the offer tool offers are the lists of the format a new offer is stored under: that format module own lists, in every place the schema names one', () => {
   // currentFormat is the module STORED_FORMAT names. A new format moves this line and that import together.
-  expect(STORED_FORMAT).toBe(3)
+  expect(STORED_FORMAT).toBe(4)
   // The very lists, not lists that read the same: two formats can hold equal words today and differ tomorrow.
   expect(KINDS_OF_WORK).toBe(currentFormat.KINDS_OF_WORK)
   expect(WHAT_IT_IS_FOR).toBe(currentFormat.WHAT_IT_IS_FOR)
@@ -602,22 +602,22 @@ test('Done looks like: the corrected offer is stored pending and the session is 
   const r = await offer($, TWO, 'o2')
   expect(r.deny).toBeUndefined()
   expect(Object.keys(w.store)).toEqual(['offer:o2'])
-  expect(w.store['offer:o2']).toEqual({ v: 3, id: 'o2', state: 'pending', at: AT, session: 's1', headless: false, agent: null, offer: readOffer(TWO) })
+  expect(w.store['offer:o2']).toEqual({ v: 4, id: 'o2', state: 'pending', at: AT, session: 's1', headless: false, agent: null, offer: readOffer(TWO) })
   expect(handed(r)).toEqual(JSON.parse(JSON.stringify(askInput('o2', pickerOf(readOffer(TWO))))))
   expect(said(r)).toContain('Offer o2 is stored')
 })
 
-test('an offer is stored under format 3 with the paths each version deletes, Dan is asked with them in the Deletes fact of the picker, and his pick is kept beside them', KIT, async ($, on) => {
+test('an offer is stored under format 4 with the paths each version deletes, Dan is asked with them in the Deletes fact of the picker, and his pick is kept beside them', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
   const call = await offered($, TWO_DELETES)
-  expect(w.store['offer:o1']).toMatchObject({ v: 3, state: 'pending', offer: { asked: { removes: [], removesPaths: [] }, bigger: { removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'] } } })
+  expect(w.store['offer:o1']).toMatchObject({ v: 4, state: 'pending', offer: { asked: { removes: [], removesPaths: [] }, bigger: { removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'] } } })
   expect(call.questions[0]?.question).toBe(TWO_DELETES_QUESTION)
   w.ctl.answer = 'Bigger (Recommended)'
   const r = await ask($, call)
   expect(r.deny).toBeUndefined()
   expect(w.asked[0]?.questions?.[0]?.question).toBe(TWO_DELETES_QUESTION)
-  expect(w.store['offer:o1']).toMatchObject({ v: 3, state: 'picked', picked: { picked: 'bigger' }, offer: { bigger: { removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'] } } })
+  expect(w.store['offer:o1']).toMatchObject({ v: 4, state: 'picked', picked: { picked: 'bigger' }, offer: { bigger: { removesPaths: ['src/legacy/query.ts', 'src/legacy/range.ts'] } } })
   expect(w.decisions().filter(l => l.kind === 'picked')).toMatchObject([{ question: TWO_DELETES_QUESTION, label: 'Bigger (Recommended)' }])
   expect(w.logs).toEqual([])
 })
@@ -1075,7 +1075,12 @@ test('R13: when his choice cannot be stored, Dan is told, Claude is told it is n
   w.ctl.setFails = true
   w.ctl.answer = 'Bigger (Recommended)'
   const r = await ask($, call)
-  expect(w.logs).toEqual([`${FAILED}record Dan's choice on offer o1 (the store could not be written), so his choice of Bigger (Recommended) is not recorded; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`])
+  // A store that takes no write takes no record that the dialog is open either: that is said first, and he is still asked.
+  expect(w.logs).toEqual([
+    `${FAILED}record that the dialog on offer o1 is open (the store could not be written), so the dialog went ahead with no record of it, and another session can open one on the same offer; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`,
+    `${FAILED}record Dan's choice on offer o1 (the store could not be written), so his choice of Bigger (Recommended) is not recorded; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`,
+  ])
+  expect(w.asked).toHaveLength(1)
   expect(said(r)).toContain('is not recorded')
   expect(kinds(w.decisions())).toEqual(['offered'])
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
@@ -1414,8 +1419,11 @@ test('R13: where the store cannot be read after such a cut, the session is told 
   const w = engine({ 'offer:o1': PENDING })
   w.ctl.getFails = true
   const r = await pickerCatch()(w.$, OWN_CALL, cutNext(true, dialogSaid('Bigger (Recommended)')))
-  expect(w.logs).toHaveLength(1)
-  expect(w.logs[0]).toContain(`${FAILED}record Dan's answer on offer o1 (it failed), so whether his answer is recorded is not known`)
+  // Whether this session's record of the open dialog is still on the offer could not be read either, and that is said too.
+  expect(w.logs).toHaveLength(2)
+  expect(w.logs[0]).toContain(`${FAILED}clear the record that the dialog on offer o1 is open (`)
+  expect(w.logs[0]).toContain("so where this session's record of it is still there, other sessions are refused a dialog on it until this session asks again, its process ends or 2 hours pass")
+  expect(w.logs[1]).toContain(`${FAILED}record Dan's answer on offer o1 (it failed), so whether his answer is recorded is not known`)
   expect(context(r)).toContain('start on neither version')
   expect(context(r)).toContain('send the same call again')
 })
@@ -1452,10 +1460,10 @@ for (const [what, spoil, why] of STORE_CASES)
 
 // ---- A stored offer is read by the format it was written under, and by no other ----
 
-const OTHER_FORMAT = (named: string) => `what the store holds under offer:o1 ${named}, and this version of the guard reads only format 1, 2, 3: nothing of it is read under another format's rules`
+const OTHER_FORMAT = (named: string) => `what the store holds under offer:o1 ${named}, and this version of the guard reads only format 1, 2, 3, 4: nothing of it is read under another format's rules`
 const withoutFormat = (kept: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(kept).filter(([k]) => k !== 'v'))
 const FORMAT_CASES: [string, (kept: Record<string, unknown>) => Record<string, unknown>, string][] = [
-  ['a later format than this version reads', kept => ({ ...kept, v: 4 }), 'was written under format 4'],
+  ['a later format than this version reads', kept => ({ ...kept, v: 5 }), 'was written under format 5'],
   ['no format', withoutFormat, 'names no format it was written under'],
   ['a format that is no whole number', kept => ({ ...kept, v: '1' }), 'names no format it was written under'],
 ]
@@ -1510,7 +1518,7 @@ test('each stored format is read by its own reader alone: an offer marked with a
   expect(await unreadAs('f2picked', { ...FORMAT_2_PICKED, v: 3 })).toBe(NO_OFFER('f2picked'))
   expect(await unreadAs('f3picked', { ...FORMAT_3_PICKED, v: 2 })).toBe(NO_OFFER('f3picked'))
   expect(await unreadAs('f3picked', { ...FORMAT_3_PICKED, v: 1 })).toBe(NO_OFFER('f3picked'))
-  expect(await unreadAs('f3picked', { ...FORMAT_3_PICKED, v: 4 })).toContain('was written under format 4, and this version of the guard reads only format 1, 2, 3')
+  expect(await unreadAs('f3picked', { ...FORMAT_3_PICKED, v: 5 })).toContain('was written under format 5, and this version of the guard reads only format 1, 2, 3, 4')
 })
 
 test('an offer format 2 stored with two versions is asked with every file it deletes named in the Deletes fact, since it has no page to list them, and no answer offers a page', () => {
