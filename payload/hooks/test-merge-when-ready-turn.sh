@@ -6,12 +6,12 @@
 #
 # test-merge-when-ready.sh ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners
 # on 2026-11-24 (exit 124), which stopped the config sync between the two Macs: one piece held
-# against a fixed deadline had grown to most of it (L315). Its sections are now six suites, each
-# dealt to a part by its own measured cost (claude-config#3572): test-merge-when-ready.sh (its
-# documentation checks and sections 1 to 10), -heads (11 to 21), -turn (22 to 26b), -line (27 to
-# 30), -untested (31 to 33) and -bypass (the bypass merge and sleep mode). Every check is as it was,
-# and each section keeps its number, so "section N" in a comment names the section of that number
-# in whichever of the six holds it.
+# against a fixed deadline had grown to most of it (L315). Its sections are now seven suites, each
+# dealt to a part by its own measured cost (claude-config#3572, #4519): test-merge-when-ready.sh (its
+# documentation checks and sections 1 to 9b), -ci (9c to 10), -heads (11 to 21), -turn (22 to 26b),
+# -line (27 to 30), -untested (31 to 33) and -bypass (the bypass merge and sleep mode). Every check is
+# as it was, and each section keeps its number, so "section N" in a comment names the section of that
+# number in whichever of the seven holds it.
 #
 # The world they run in (the fake gh, the injected clock and sleep, the stub gates and review
 # checker, the checkout, the counters and the result line) is lib/merge-when-ready-harness.sh, the
@@ -650,7 +650,7 @@ check_eq "#1676 which is not believed once its run has gone" "busy" "$( ( eval "
 # =================================================================================================
 export MWR_GATE_TIMEOUT_TRIES=3 MWR_GATE_TIMEOUT_RETRY_SECONDS=11
 asks(){ grep -c 'tool_input' "$ST/work-names-gate-payloads" 2>/dev/null || true; }
-for g in check-work-names-merge.sh check-closing-merge.sh require-verification-run.sh; do
+for g in check-work-names-merge.sh check-closing-merge.sh require-verification-run.sh lessons-merge-gate.sh; do
   spent="$(sed -n 's/^BUDGET_SPENT="\(.*\)"$/\1/p' "$DIR/$g")"; spent="${spent//\$READ_DEADLINE/15}"
   check "#2558 $g says in its source when its read budget was spent" "seconds was spent" "$spent"
   fresh "$OLD" 0 "$GREEN"

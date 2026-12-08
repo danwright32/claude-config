@@ -2738,8 +2738,11 @@ test('#2223: four times as much mod hook code takes under six times as long to r
   const file = (n: number) =>
     "import type { Register } from 'claude-code'\n" + Array.from({ length: n }, (_, i) => chunk(i)).join('') +
     "export const register: Register = on => {\n  on('tool.call', async ($, e) => { await show0($, []) })\n}\n"
+  // A file's reading is kept by its name and text (#4591), so each timing reads a text no earlier
+  // one read: the same text again would time the kept reading, not the reading.
+  let timings = 0
   const timed = (n: number) => {
-    const before = file(n)
+    const before = `// timing ${++timings}\n${file(n)}`
     const after = before.replace('rows.map(r => r.trim())', 'rows.map(r => r.trim() + "")')
     const start = performance.now()
     expect(modHookTsChange([], 'rows.ts', before, after)).toBeUndefined()
@@ -2763,13 +2766,16 @@ test('#2223: four times as much mod hook code takes under six times as long to r
 // guard itself passes on its tool and input alone. The catch now answers those as the hook would, and
 // still refuses every call the guard would have to read to judge.
 const WEDGED = 'no answer to a heartbeat within 5000ms: the hooks worker is wedged (a hook spinning without yielding)'
-// Since #2727 said to have timed out and to be no refusal, so it is told apart from one that repeats.
-const HELD_WEDGED = `Blocked: the design round guard could not check this call because it timed out (${WEDGED}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`
+// Since #2727 said to be no refusal, so it is told apart from one that repeats. Since #4591 it says
+// the hooks worker was restarted, which any mod's hook can cause, and never that this guard timed out.
+const HELD_WEDGED = `Blocked: the design round guard could not check this call because Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause (${WEDGED}), so it was stopped. This is not a refusal: try the same call again; if it keeps happening, tell Dan.`
 // #2727: only a timeout is said to be one; every other failure keeps its words and says nothing of
 // timing out, since the guard measured no such thing (L11).
-test('#2727: a failure that timed out says so and that it is no refusal; any other failure does not', () => {
-  for (const why of [WEDGED, 'the hook timed out after 1000ms'])
-    expect([why, cannotCheck(why).includes('timed out'), cannotCheck(why).includes('This is not a refusal')]).toEqual([why, true, true])
+test('#2727, #4591: a hook that timed out says so, a restarted hooks worker says that and never that the guard timed out, and both say it is no refusal; any other failure does not', () => {
+  const timedOut = 'the hook timed out after 1000ms'
+  expect(cannotCheck(timedOut)).toBe(`Blocked: the design round guard could not check this call because it timed out (${timedOut}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`)
+  expect(cannotCheck(WEDGED)).toBe(HELD_WEDGED)
+  expect(HELD_WEDGED.replace(WEDGED, '')).not.toMatch(/timed out|timing out|out of time/)
   // Nor a failure that only names something holding the word (lessons review of 68267d7).
   for (const why of ['EACCES: /w/locked', 'mod-kit: the branch reader failed', 'unknown failure', 'EACCES: /w/timeout/page.tsx', "the hook 'heartbeat' threw: x is undefined"])
     expect([why, cannotCheck(why)]).toEqual([why, `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`])
@@ -2778,10 +2784,15 @@ test('#2727: a failure that timed out says so and that it is no refusal; any oth
 // #2948: mentionedLookFiles found names with one pattern whose run of name characters, tried from
 // every place in a long run holding no dot and letters, went to its end and back each time: about 1.2
 // s for 40,000 such characters, inside the hooks worker's heartbeat, for a large patch or heredoc.
-// Judged by growth between two sizes, the median of seven rounds as #2223's test is (#2790): four
-// times the text took about sixteen times as long; in step with size it is about four. And what it
+// Judged against the same characters read as sixteen texts a sixteenth as long, so both sides do the
+// same work and take about as long as each other, and a busy machine stretches both alike. Each
+// side's fastest of fifteen interleaved rounds is taken, since load only ever adds time (#4494).
+// Measured 2026-12-05 on the personal MacBook, the one long text took 0.44 to 0.96 times as long as
+// the sixteen short ones in 133 runs at load 80 to 141, and with the one pattern put back 16 to 24
+// times; at seven rounds the same load reached 2.8. The work cannot be counted instead: the slow
+// reading happened inside the pattern engine, which reports nothing a test can count. And what it
 // finds is the same as the one pattern found, on text shaped every way it reads.
-test('#2948: mentionedLookFiles reads four times the text in under six times as long, and finds what the one pattern found', () => {
+test('#2948: mentionedLookFiles reads one text in under four times as long as the same characters in sixteen short texts, and finds what the one pattern found', () => {
   const ONE_PATTERN = /[\w./~@+*[\]()-]+\.[A-Za-z]+\b/g
   for (const text of [
     "open('app/page.tsx','w') and src/app/(shop)/[...slug]/page.tsx, x.css2 y.css",
@@ -2794,21 +2805,22 @@ test('#2948: mentionedLookFiles reads four times the text in under six times as 
     for (const m of text.matchAll(ONE_PATTERN)) for (const w of mentionedLookFiles(m[0])) expected.add(w)
     expect([text, mentionedLookFiles(text)]).toEqual([text, [...expected]])
   }
-  const timed = (n: number) => {
+  const timed = (n: number, copies: number) => {
     const text = `${'a/b_c-d'.repeat(n)} app/page.tsx`
     const start = performance.now()
-    expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
+    for (let c = 0; c < copies; c++) expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
     return performance.now() - start
   }
-  timed(100)
-  const ratios: number[] = []
-  for (let round = 0; round < 7; round++) {
-    const small = timed(1500)
-    const large = timed(6000)
-    ratios.push(large / Math.max(small, 0.05))
+  timed(375, 16)
+  timed(6000, 1)
+  let short = Infinity
+  let long = Infinity
+  for (let round = 0; round < 15; round++) {
+    short = Math.min(short, timed(375, 16))
+    long = Math.min(long, timed(6000, 1))
   }
-  const middle = [...ratios].sort((a, b) => a - b)[3] ?? Infinity
-  expect({ ratio: Math.round(middle * 10) / 10, under: middle < 6 }).toEqual({ ratio: expect.any(Number), under: true })
+  const ratio = long / Math.max(short, 0.05)
+  expect({ ratio: Math.round(ratio * 10) / 10, under: ratio < 4 }).toEqual({ ratio: expect.any(Number), under: true })
 })
 
 // #2948, measured 2026-11-14 on Claude Code 2.1.325: a design round's captured page (capture-chrome.js)
@@ -2817,8 +2829,8 @@ test('#2948: mentionedLookFiles reads four times the text in under six times as 
 // own log named the design round guard. mentionedModHookFiles kept the same shape of pattern, so a
 // program carrying such a run (a heredoc writing a capture) still read it for minutes: 80,000
 // characters took 4 to 5 s. And each reader kept its names in a list it searched once per name, so
-// 40,000 distinct names took 2.9 s. Judged by growth between two sizes, the median of seven rounds,
-// as the test above is: four times the input took about sixteen times as long.
+// 40,000 distinct names took 2.9 s. Judged by growth between two sizes, the median of seven rounds:
+// four times the input took about sixteen times as long.
 const base64Run = (n: number): string => {
   let seed = 2948
   let s = ''
@@ -3592,6 +3604,43 @@ test('#2924: argumentUnreached finds no route to a write in a script writing onl
   expect(unreached(`${BASE_2924}case "$1" in a) shift ;; esac\n`)).toBeUndefined()
 })
 
+// #4332 (Dan, 2026-12-04: "1.2 Fix it in #4332"): mod-kit's reader gives a runner handed no word as a
+// run handed none. Such a run hands a script none of its words, so it is no route here: a file the
+// script sources and the guard read whole, and a module or tool it starts with nothing after it,
+// are let through as before, while one handed a word, or a sourced file the guard could not read,
+// is still held for that.
+test('#4332: argumentUnreached reads a run handed no word as handing the script none of its words', () => {
+  expect(commandWrites('source /s/lib.sh', '/s', '/h').runs?.map(r => r.args)).toEqual([[]])
+  expect(unreached('source /s/lib.sh\nprintf x > /s/notes.txt\n')).toBeUndefined()
+  expect(unreached('. /s/lib.sh\n')).toBeUndefined()
+  for (const line of ['python3 -m pytest', 'python3 -m pytest -q', 'deno fmt', 'awk -f /s/gen.awk', 'npx tsc --noEmit'])
+    expect({ line, said: unreached(`${BASE_2924}${line}\n`) }).toEqual({ line, said: undefined })
+  expect(unreached('source /s/lib.sh "$1"\n')).toBe('it hands another script its words')
+  expect(unreached(`${BASE_2924}python3 -m json.tool "$like"\n`)).toBe('it hands another script its words')
+  expect(unreached('source /s/lib.sh\n', false)).toBe('it sources /s/lib.sh, which could not be read whole')
+  expect(unreached('./gen.sh\n')).toBe('it runs ./gen.sh')
+  // A run whose words the reading does not give is read as one that may hand them on.
+  const reading = { files: [], changes: [], unnamed: [] }
+  expect(argumentUnreached({ ...reading, runs: [{ args: [] }] }, [], () => false, () => true)).toBeUndefined()
+  expect(argumentUnreached({ ...reading, runs: [{ args: [{ word: '$1' }] }] }, [], () => false, () => true)).toBe('it hands another script its words')
+  expect(argumentUnreached({ ...reading, runs: [{}] }, [], () => false, () => true)).toBe('it hands another script its words')
+})
+
+// #4332 (Dan, 2026-12-04: "1.1 Fix in #4332"): inline code is a word of the script's own text, so the
+// shell writes what the script was handed into the code itself, with no word after it.
+test('#4332: argumentUnreached reads inline code handed no word as code that may hold what the script was handed', () => {
+  const INLINE = 'it runs inline code, which may hold what it was handed'
+  expect(commandWrites(`deno eval "Deno.writeTextFileSync('$like', '<main/>')"`, '/s', '/h').runs?.map(r => [r.what, r.args])).toEqual([['inline code deno runs', []]])
+  expect(unreached(`${BASE_2924}deno eval "Deno.writeTextFileSync('$like', '<main/>')"\n`)).toBe(INLINE)
+  expect(unreached(`${BASE_2924}deno eval 'console.log(1)'\n`)).toBe(INLINE)
+  expect(unreached(`${BASE_2924}deno eval 'console.log(1)' "$like"\n`)).toBe(INLINE)
+  // A tool of deno's with nothing after it holds no code of the script's, so it is still no route.
+  expect(unreached(`${BASE_2924}deno fmt\n`)).toBeUndefined()
+  const reading = { files: [], changes: [], unnamed: [] }
+  expect(argumentUnreached({ ...reading, runs: [{ what: 'inline code deno runs', args: [] }] }, [], () => false, () => true)).toBe(INLINE)
+  expect(argumentUnreached({ ...reading, runs: [{ what: 'a tool deno runs', args: [] }] }, [], () => false, () => true)).toBeUndefined()
+})
+
 // #3416: each file a shell script's own text hands a program the write reader does not know, by a
 // path the reader places, as the reader's rule for a command typed whole gives it (#3323). The list
 // of programs that only read applies in a script's text as it does on a command line, and so does
@@ -3619,6 +3668,13 @@ test('#3416: handedToUnknown gives each file a script text hands a program the r
     { word: 'x $(a | b) y', unexpanded: true },
     { word: '/s/app/page.tsx', unexpanded: false },
   ])
+  // #3620: only the reader's own `true` is the mark. Anything else in its place (a reading from
+  // another version of the reader, a value cut short) is no mark, so the word is judged as one the
+  // shell may fill in, and held where that reading holds it.
+  for (const mark of ['yes', 'true', 1, {}, null, false, undefined]) {
+    const run = { script: 'mystery', what: 'a program the mods do not know', unknown: true as const, args: [{ word: 'x $(a | b) y', path: '/s/x $(a | b) y', unexpanded: mark as never }] }
+    expect({ mark, kept: handedToUnknown([run]).map(h => 'unexpanded' in h) }).toEqual({ mark, kept: [false] })
+  }
   expect(handedToUnknown(undefined)).toEqual([])
 })
 
@@ -4210,8 +4266,10 @@ test('#3416: reading a long suite\'s own calls hands the reader a few times its 
   const text = longSuite(40, 25)
   expect(text.split('\n').length).toBeGreaterThan(6000)
   const cost = await ownCost(text)
-  // Every call was read and left out: the cost below is the work done, not the work skipped.
-  expect({ runs: cost.runs, held: cost.held }).toEqual({ runs: 1000, held: 0 })
+  // Every call was read and left out: the cost below is the work done, not the work skipped. The one
+  // run more than the calls is `bash "$ROOT/gate.sh"`, a script run handed no word (#4332), which is
+  // no call of a helper and hands on no file to hold.
+  expect({ runs: cost.runs, held: cost.held }).toEqual({ runs: 1001, held: 0 })
   expect(cost.handed / text.length).toBeLessThan(4)
   // The same suite reading in a file the guard cannot read at its top, as the repository's long
   // suites do. Whether that command stands at the top is asked in the reading that places the
@@ -4220,8 +4278,9 @@ test('#3416: reading a long suite\'s own calls hands the reader a few times its 
   const reading = text.replace('set -u\n', 'set -u\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {\n  exit 1\n}\n')
   expect(reading.length).toBeGreaterThan(text.length)
   const withRead = await ownCost(reading)
-  // One run more, and the one left: the command that reads the file in, which is no call of a helper.
-  expect({ runs: withRead.runs, held: withRead.held }).toEqual({ runs: 1001, held: 1 })
+  // Two runs more, and one left: the file read in, a run handed no word (#4332), and the `exit` after
+  // it, which is no call of a helper.
+  expect({ runs: withRead.runs, held: withRead.held }).toEqual({ runs: 1003, held: 1 })
   expect(withRead.handed / reading.length).toBeLessThan(4)
   expect(withRead.handed - cost.handed).toBeLessThan(reading.length / 2)
 })

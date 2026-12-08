@@ -217,6 +217,28 @@ check_eq "the review is the whole branch's, from the merge base" "$BASE_SHA" "$(
 out="$(fire_push "git push -u origin feat/sync")"; rc=$?
 check_eq "a second push without the key is refused again, the first refusal may have been hidden" "2" "$rc"
 check "carrying the findings again" "deleteEvent still swallows" "$out"
+# The word push written across a backslash and line break is in the payload in two pieces, and
+# the shell that reads the string or the backquotes runs a push all the same (claude-config#3739).
+out="$(fire_push "bash -c 'git pu\\
+sh -u origin feat/sync'")"; rc=$?
+check_eq "#3739 a push whose word is split by a backslash and line break inside a wrapper's string is refused" "2" "$rc"
+check "#3739 with the findings" "deleteEvent still swallows" "$out"
+out="$(fire_push "echo \`git pu\\
+sh -u origin feat/sync\`")"; rc=$?
+check_eq "#3739 and inside backquotes" "2" "$rc"
+# Behind coproc the hidden push is found by a reader asked to pass coproc over, so the run that
+# judges it must be handed its text by a reader asked the same (claude-config#3772).
+out="$(fire_push "coproc bash -c 'git pu\\
+sh -u origin feat/sync'")"; rc=$?
+check_eq "#3772 a push split the same way in a string a coproc hands a shell is refused" "2" "$rc"
+check "#3772 with the findings, as the same push with no coproc in front gives them" "deleteEvent still swallows" "$out"
+out="$(fire_push "git pu\\
+sh -u origin feat/sync")"; rc=$?
+check_eq "#3739 and in the open" "2" "$rc"
+out="$(fire_push "echo one \\
+two")"; rc=$?
+check_eq "#3739 control: a command continued over a line that pushes nothing passes" "0" "$rc"
+check_eq "#3739 and says nothing" "" "$out"
 out="$(fire_push "echo PR_REVIEW_READ=$pk && git push -u origin feat/sync")"; rc=$?
 check_eq "a key only mentioned in another command does not count" "2" "$rc"
 out="$(fire_push "PR_REVIEW_READ=$pk git push -u origin feat/sync")"; rc=$?
@@ -325,13 +347,48 @@ check_not "never as findings" "until these are read" "$out"
 reset_state
 HOOKCOPY="$WORKDIR/hookcopy"; mkdir -p "$HOOKCOPY/lib"
 cp "$PUSH_GATE" "$HOOKCOPY/"
-# Everything but the checker itself, whole-number.sh included, which merge-target.sh loads (#1948).
-for f in push-scope.sh merge-target.sh whole-number.sh ai-review-common.sh shell-words.py; do
-  [ -e "$DIR/lib/$f" ] && cp "$DIR/lib/$f" "$HOOKCOPY/lib/"
-done
+# Everything but the checker itself. merge-target.sh arrives with every helper it sources (#1948),
+# so one it starts sourcing is in the copy on the day it does.
+said="$(python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$HOOKCOPY/lib" merge-target.sh ai-review-common.sh shell-words.py 2>&1)"; rc=$?
+check_eq "the push gate's libraries install into the copy, the checker left out" "0 absent" \
+  "$rc $([ -e "$HOOKCOPY/lib/pr-review.sh" ] && echo present || echo absent)${said:+ said: $said}"
 out="$(pre_payload "$REPO" "git push" | bash "$HOOKCOPY/pr-review-push-gate.sh" 2>&1)"; rc=$?
 check_eq "a push gate without its checker refuses" "2" "$rc"
 check "and says what is missing" "pr-review.sh" "$out"
+# The half of the reader that asks GitHub missing: refused, and the file is among those named.
+# This copy holds the checker, so the file taken away is all it lacks: a refusal for the missing
+# checker cannot stand in for the one asked about. With the file still there the gate names no
+# library of the reader.
+NOREAD="$WORKDIR/noread"; mkdir -p "$NOREAD"; cp "$PUSH_GATE" "$NOREAD/"; cp -R "$HOOKCOPY/lib" "$NOREAD/lib"
+said="$(python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOREAD/lib" pr-review.sh 2>&1)"; rc=$?
+check_eq "the checker installs into the second copy, the reader's half still there" "0 present present" \
+  "$rc $([ -e "$NOREAD/lib/pr-review.sh" ] && echo present || echo absent) $([ -e "$NOREAD/lib/merge-read.sh" ] && echo present || echo absent)${said:+ said: $said}"
+out="$(pre_payload "$REPO" "git push" | bash "$NOREAD/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_not "control: a push gate whose reader is whole names no library of the reader" "lib/merge-read.sh" "$out"
+check_not "control: nor the checker" "pr-review.sh is missing" "$out"
+rm -f "$NOREAD/lib/merge-read.sh"
+out="$(pre_payload "$REPO" "git push" | bash "$NOREAD/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_eq "a push gate whose reader cannot load the half that asks GitHub refuses" "2" "$rc"
+check "and names that file among those that may be missing" "lib/merge-read.sh" "$out"
+# Its libraries missing: nothing can join the pieces of a word, so only a push named whole is
+# refused, and a command continued over a line that names none passes as any other command does.
+NOLIB="$WORKDIR/nolib"; mkdir -p "$NOLIB"; cp "$PUSH_GATE" "$NOLIB/"
+out="$(pre_payload "$REPO" "git push" | bash "$NOLIB/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_eq "a push gate without its libraries refuses a push named whole" "2" "$rc"
+check "and says which are missing" "lib/merge-target.sh" "$out"
+out="$(pre_payload "$REPO" "echo one \\
+two" | bash "$NOLIB/pr-review-push-gate.sh" 2>&1)"; rc=$?
+check_eq "#3739 and passes a command continued over a line that names no push" "0" "$rc"
+check_eq "#3739 saying nothing" "" "$out"
+# Neither reader on PATH: the same.
+NOREADER="$WORKDIR/noreader"; cp -R "$NOCLAUDE" "$NOREADER"; rm -f "$NOREADER"/jq "$NOREADER"/python3*
+out="$(pre_payload "$REPO" "git push" | PATH="$NOREADER" bash "$PUSH_GATE" 2>&1)"; rc=$?
+check_eq "a push gate with neither jq nor python3 refuses a push named whole" "2" "$rc"
+check "and says a reader is missing" "neither jq nor python3" "$out"
+out="$(pre_payload "$REPO" "echo one \\
+two" | PATH="$NOREADER" bash "$PUSH_GATE" 2>&1)"; rc=$?
+check_eq "#3739 and passes a command continued over a line that names no push" "0" "$rc"
+check_eq "#3739 saying nothing" "" "$out"
 
 # 4e. the override: allowed, with a line saying it was skipped.
 reset_state

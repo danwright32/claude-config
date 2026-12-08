@@ -40,7 +40,7 @@ done
 # python is two kinds, because its two reads differ (claude-config#1957): under UTF-8 mode, which
 # Python 3.15 turns on by default, stdin reads such a byte as a surrogate while open() still raises.
 kinds="$(bad_byte_kinds 2>/dev/null)"
-check_eq "the kinds bad_byte_measured knows" "python-stdin python-file awk grep sed regex" "$kinds"
+check_eq "the kinds bad_byte_measured knows" "python-stdin python-file awk grep sed regex paste" "$kinds"
 
 # ---------------------------------------------------------------------------
 echo "the locale is one this machine has, named by locale -a"
@@ -133,6 +133,28 @@ for kind in $kinds; do
       ;;
   esac
 done
+
+# ---------------------------------------------------------------------------
+echo "paste: tripping where it stops at the byte, as the Mac's does, and UNMEASURED where it reads past"
+
+# Linux's paste reads past such a byte under every locale, so each arm is set by a stand in for
+# paste, and both run on every machine. The one that reads past runs the real paste in C, where no
+# paste stops at the byte.
+real_paste="$(command -v paste)"
+if [ "$have_utf8" = yes ] && [ -n "$real_paste" ]; then
+  mkdir -p "$WORK/paste-past" "$WORK/paste-stops"
+  printf '#!/bin/sh\nLC_ALL=C exec %s "$@"\n' "$real_paste" > "$WORK/paste-past/paste"
+  printf '#!/bin/sh\nprintf a\n' > "$WORK/paste-stops/paste"
+  chmod +x "$WORK/paste-past/paste" "$WORK/paste-stops/paste"
+  out="$(PATH="$WORK/paste-past:$PATH" bad_byte_measured paste "#3943 past" 2>&1)"; rc=$?
+  check_eq "a paste that reads past the byte is measured as not tripping" 1 "$rc"
+  case "$out" in "SUITE-PART-UNMEASURED #3943 past: paste under $here here reads"*) ok ;; *) bad "a paste that reads past the byte should be said UNMEASURED, said: $out" ;; esac
+  out="$(PATH="$WORK/paste-stops:$PATH" bad_byte_measured paste "#3943 stops" 2>&1)"; rc=$?
+  check_eq "a paste that stops at the byte is measured as tripping" 0 "$rc"
+  check_eq "and says nothing" "" "$out"
+else
+  echo "SUITE-PART-UNMEASURED #3943 paste with a stand in: this machine has no UTF-8 locale or no paste"
+fi
 
 # ---------------------------------------------------------------------------
 echo "python's two reads, with UTF-8 mode off and on, whatever this Python's default is"

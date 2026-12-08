@@ -6,7 +6,8 @@
 # own prompt, the lessons core and the rules a builder must still follow from the global CLAUDE.md.
 # That prompt is a COPY of rules whose home is elsewhere, so it is never kept by hand (L244):
 # render-builder-type.py writes it from CLAUDE.md, the files CLAUDE.md imports,
-# builder-type-head.md and builder-type-rules.tsv, and its --check says when a written copy has
+# builder-type-head.md, builder-type-rules.tsv and the sections of agent-rules.md it names
+# (AGENT_RULES_SECTIONS), and its --check says when a written copy has
 # gone stale. No rendered copy is committed (L554): CLAUDE.md and the lessons core files changed in
 # 103 commits in the 30 days to 2026-11-25, 76 of them made by the sync on one Mac or the other
 # with no pull request, and a committed rendering would be stale after each one.
@@ -16,9 +17,19 @@
 #      kept items present, and anything the table does not name CARRIED and said, never dropped;
 #   2. its failures: a missing source renders nothing and leaves an earlier copy alone;
 #   3. --check passes on a fresh copy and fails, naming the line, once a source has moved;
-#   4. the real payload: every section of CLAUDE.md has a recorded choice, every entry of the table
+#   4. the agent rules: each named section carried whole, after the head and above the mark, no
+#      other section carried, and a section missing or there twice, or a missing file, renders
+#      nothing;
+#   5. the real payload: every section of CLAUDE.md has a recorded choice, every entry of the table
 #      still matches, the tool list names no connected server, no model is set, and the rendered
-#      prompt is inside its size budget.
+#      prompt is inside its size budget;
+#   6. the reader type (claude-config#4412), rendered by the same script with --type reader from
+#      its own head and table: an import its table leaves out is not written out and is named in
+#      the decisions, a row naming no import is said and refused under --strict, and an unknown
+#      type renders nothing;
+#   7. the real reader type: a recorded choice for every section, no connected server, no editing
+#      tool, the agent rules a reader works by carried, the lessons core not carried, and its own
+#      size budget.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -38,15 +49,14 @@ REPO="$(bash "$DIR/../../hooks/lib/checkout-root.sh" "$DIR/../.." 2>/dev/null ||
 PAYLOAD=""
 [ -n "$REPO" ] && PAYLOAD="$REPO/payload"
 
-# The most bytes the rendered prompt may hold. On 2026-11-25 the payload rendered to 88,281 (two
-# readings), once the two UI sections were left out (93,942 before, one reading): 55,485 are the
-# 355 lessons of the core with its table of contents, 26,357 the carried rules, and the rest the
-# head and the tool notes. The budget leaves room for about 23 more core lessons at their present
-# average of 156, or 3,700 characters of new rules. Past it somebody decides what a builder stops
-# carrying, because every byte here is read again on every request a builder makes: at the 2.85
-# characters a token that claude-config#3389's trial measured for this text (58,216 characters
-# removed for 20,398 tokens, three runs), 3,700 is about 1,300 tokens.
+# The most bytes the rendered prompt may hold. Every byte here is read again on every request a
+# builder makes, so past the budget somebody decides what a builder stops carrying rather than the
+# prompt growing unseen. claude-config#3389's trial on 2026-11-25 measured 2.85 characters a token
+# for this text (three runs). The payload rendered to 91,934 bytes on 2026-12-02 (one reading).
 BUDGET="${BUILDER_TYPE_BUDGET:-92000}"
+# The same for the reader type, which leaves the lessons core out (claude-config#4412). The payload
+# rendered it to 39,210 bytes on 2026-12-04 (one reading).
+READER_BUDGET="${READER_TYPE_BUDGET:-41000}"
 
 pass=0
 fail=0
@@ -248,6 +258,33 @@ rc=$?
 check "--out replaces a copy that is not text with the render" \
   "$([ "$rc" -eq 0 ] && cmp -s "$WORK/not-text-copy.md" "$OUT" && echo ok || echo "exit $rc, or the copy is not the render: $(head -1 "$WORK/out.txt" | cut -c1-200)")"
 
+# ---- the one section of the agent rules the type carries (claude-config#4036) ----
+AR="$WORK/agent-rules.md"
+printf '# Rules\n\n## Building\n\n- building rule left in the agent rules\n\n## Git settings that name a program\n\nfixture program setting rule\n\n## Tools\n\n- tools rule left in the agent rules\n' > "$AR"
+render --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$AR" > "$WORK/ar.md" 2> "$WORK/ar-err.txt"
+rc=$?
+check "a render with agent rules exits 0" "$([ "$rc" -eq 0 ] && echo ok || echo "exit $rc: $(head -2 "$WORK/ar-err.txt")")"
+check "the program setting section of the agent rules is carried, heading and words" \
+  "$(r="$(has "$WORK/ar.md" "## Git settings that name a program")"; [ "$r" = ok ] && has "$WORK/ar.md" "fixture program setting rule" || echo "$r")"
+check "no other section of the agent rules is carried" \
+  "$(r="$(lacks "$WORK/ar.md" "building rule left in")"; [ "$r" = ok ] && lacks "$WORK/ar.md" "tools rule left in" || echo "$r")"
+order="$(awk '/^## Git settings that name a program$/ { s = NR } /^# Global rules and lessons for a builder/ { m = NR } /^Fixture opening words\.$/ { h = NR } END { print ((h && s && m && h < s && s < m) ? "ok" : "head " h ", section " s ", mark " m) }' "$WORK/ar.md")"
+check "the carried section sits after the head and above the mark that says the rest is the global rules" "$order"
+printf '# Rules\n\n## Building\n\n- building rule\n' > "$WORK/ar-without.md"
+render --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$WORK/ar-without.md" > "$WORK/stdout.md" 2> "$WORK/ar-err.txt"
+rc=$?
+check "agent rules without the section are a failure that names it, with nothing printed" \
+  "$([ "$rc" -eq 2 ] && [ ! -s "$WORK/stdout.md" ] && [ "$(has "$WORK/ar-err.txt" "Git settings that name a program")" = ok ] && echo ok || echo "exit $rc: $(head -2 "$WORK/ar-err.txt")")"
+{ cat "$AR"; printf '\n## Git settings that name a program\n\na second copy\n'; } > "$WORK/ar-twice.md"
+render --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$WORK/ar-twice.md" > "$WORK/stdout.md" 2> "$WORK/ar-err.txt"
+rc=$?
+check "agent rules holding the section twice are a failure, with nothing printed" \
+  "$([ "$rc" -eq 2 ] && [ ! -s "$WORK/stdout.md" ] && [ "$(has "$WORK/ar-err.txt" "2 times")" = ok ] && echo ok || echo "exit $rc: $(head -2 "$WORK/ar-err.txt")")"
+render --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$WORK/no-such-agent-rules.md" > "$WORK/stdout.md" 2> "$WORK/ar-err.txt"
+rc=$?
+check "missing agent rules are a failure that names the file" \
+  "$([ "$rc" -eq 2 ] && [ ! -s "$WORK/stdout.md" ] && [ "$(has "$WORK/ar-err.txt" "no-such-agent-rules.md")" = ok ] && echo ok || echo "exit $rc: $(head -2 "$WORK/ar-err.txt")")"
+
 # ---- how a session comes to use the type: the orchestrate skill and the agent rules ----
 SKILL="${BUILDER_TYPE_SKILL:-$DIR/SKILL.md}"
 AGENT_RULES="${BUILDER_TYPE_AGENT_RULES:-$DIR/agent-rules.md}"
@@ -276,6 +313,52 @@ check "it says a brief for an item on a screen names the two UI sections the typ
 check "the agent rules say where a builder typed agent finds the no verdict rule" "$(has "$AGENT_RULES" "written out in your own prompt")"
 dashes="$(grep -n -e $'\xe2\x80\x94' -e $'\xe2\x80\x93' "$DIR/builder-type-head.md" "$DIR/builder-type-rules.tsv" "$DIR/render-builder-type.py" 2>/dev/null)"
 check "the type's head, table and renderer hold no em or en dash" "$([ -z "$dashes" ] && echo ok || echo "$dashes")"
+
+# ---- the reader type: the same renderer, its own head, table and agent rules (claude-config#4412) ----
+RHEAD="$WORK/reader-head.md"
+printf -- '---\nname: reader\ndescription: a fixture reader\ntools: Read, Bash\nomitClaudeMd: true\n---\n\nReader opening words.\n' > "$RHEAD"
+RTABLE="$WORK/reader-table.tsv"
+printf 'carry\tAlpha\tfixture\nleave\tBeta\tfixture\ncarry\tGamma\tfixture\nleave-import\tLESSONS-CORE-a.md\ta reader reads the lessons library from disk\n' > "$RTABLE"
+RAR="$WORK/reader-agent-rules.md"
+printf '# Rules\n\n## Scope\n\nfixture scope rule\n\n## Reading code\n\nfixture reading rule\n\n## Building\n\n- building rule left in the agent rules\n\n## Git settings that name a program\n\nfixture program setting rule\n\n## Never do these yourself\n\nfixture never rule\n\n## Tools\n\nfixture tools rule\n\n## Your report\n\nfixture report rule\n' > "$RAR"
+render --type reader --rules "$FX" --head "$RHEAD" --table "$RTABLE" --agent-rules "$RAR" > "$WORK/reader.md" 2> "$WORK/reader-err.txt"
+rc=$?
+check "a reader render exits 0" "$([ "$rc" -eq 0 ] && echo ok || echo "exit $rc: $(head -2 "$WORK/reader-err.txt")")"
+check "it opens with the reader head" "$(has "$WORK/reader.md" "Reader opening words.")"
+check "an import the reader table does not name is written out" "$(has "$WORK/reader.md" "imported tool text")"
+check "an import the reader table leaves out is not written out" "$(lacks "$WORK/reader.md" "- L1. first lesson line")"
+check "the reader carries the agent rules a reader works by" \
+  "$(for s in "fixture scope rule" "fixture reading rule" "fixture program setting rule" "fixture never rule" "fixture tools rule" "fixture report rule"; do r="$(has "$WORK/reader.md" "$s")"; [ "$r" = ok ] || { echo "$r"; exit; }; done; echo ok)"
+check "and not the agent rules on building" "$(lacks "$WORK/reader.md" "building rule left in")"
+check "its mark names the reader and its own table" \
+  "$([ "$(has "$WORK/reader.md" "# Global rules for a reader (generated, do not edit)")" = ok ] && [ "$(has "$WORK/reader.md" "reader-type-rules.tsv")" = ok ] && echo ok || echo "the mark does not name the reader or its table")"
+render --type reader --rules "$FX" --head "$RHEAD" --table "$RTABLE" --agent-rules "$RAR" --decisions > "$WORK/reader-decisions.md" 2>/dev/null
+check "the decisions table names the left out import and why" \
+  "$(grep -qE 'LESSONS-CORE-a\.md \| left out' "$WORK/reader-decisions.md" && grep -qF 'reads the lessons library from disk' "$WORK/reader-decisions.md" && echo ok || echo "no left out row for it: $(tr '\n' ' ' < "$WORK/reader-decisions.md" | cut -c1-300)")"
+printf 'carry\tAlpha\tfixture\nleave\tBeta\tfixture\ncarry\tGamma\tfixture\nleave-import\tLESSONS-CORE-gone.md\ta file the rules no longer import\n' > "$WORK/reader-table-gone.tsv"
+render --type reader --rules "$FX" --head "$RHEAD" --table "$WORK/reader-table-gone.tsv" --agent-rules "$RAR" > "$WORK/reader-gone.md" 2> "$WORK/reader-err.txt"
+rc=$?
+check "a leave-import row naming no import is said, and the render still carries every import" \
+  "$([ "$rc" -eq 0 ] && [ "$(has "$WORK/reader-err.txt" "LESSONS-CORE-gone.md")" = ok ] && [ "$(has "$WORK/reader-gone.md" "- L1. first lesson line")" = ok ] && echo ok || echo "exit $rc: $(head -2 "$WORK/reader-err.txt")")"
+render --strict --type reader --rules "$FX" --head "$RHEAD" --table "$WORK/reader-table-gone.tsv" --agent-rules "$RAR" > "$WORK/stdout.md" 2> "$WORK/reader-err.txt"
+rc=$?
+check "and is refused under --strict, with nothing printed" "$([ "$rc" -eq 2 ] && [ ! -s "$WORK/stdout.md" ] && echo ok || echo "exit $rc")"
+# Which lessons files CLAUDE.md imports depends on the Mac (the core, or the whole index where no
+# core is set), so a row ending in * leaves out every import that starts with what comes before it,
+# and says nothing when the Mac imports none of them.
+printf 'carry\tAlpha\tfixture\nleave\tBeta\tfixture\ncarry\tGamma\tfixture\nleave-import\tLESSONS-CORE-*\tthe core, by prefix\nleave-import\tLESSONS-INDEX-*\tthe index, by prefix\n' > "$WORK/reader-table-prefix.tsv"
+render --type reader --rules "$FX" --head "$RHEAD" --table "$WORK/reader-table-prefix.tsv" --agent-rules "$RAR" > "$WORK/reader-prefix.md" 2> "$WORK/reader-err.txt"
+rc=$?
+check "a leave-import row ending in * leaves out the imports it starts" \
+  "$([ "$rc" -eq 0 ] && [ "$(lacks "$WORK/reader-prefix.md" "- L1. first lesson line")" = ok ] && [ "$(has "$WORK/reader-prefix.md" "imported tool text")" = ok ] && echo ok || echo "exit $rc: $(head -2 "$WORK/reader-err.txt")")"
+check "and one matching no import says nothing" "$([ -s "$WORK/reader-prefix.md" ] && ! grep -qF "LESSONS-INDEX" "$WORK/reader-err.txt" && echo ok || echo "it said: $(head -2 "$WORK/reader-err.txt")")"
+render --type nosuch --rules "$FX" --head "$RHEAD" --table "$RTABLE" > "$WORK/stdout.md" 2> "$WORK/reader-err.txt"
+rc=$?
+check "an unknown type renders nothing and names the types there are" \
+  "$([ "$rc" -eq 2 ] && [ ! -s "$WORK/stdout.md" ] && [ "$(has "$WORK/reader-err.txt" "reader")" = ok ] && echo ok || echo "exit $rc: $(head -2 "$WORK/reader-err.txt")")"
+render --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$AR" > "$WORK/default.md" 2>/dev/null
+render --type builder --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$AR" > "$WORK/typed.md" 2>/dev/null
+check "--type builder renders exactly what no --type does" "$([ -s "$WORK/default.md" ] && cmp -s "$WORK/default.md" "$WORK/typed.md" && echo ok || echo "the two renders differ, or are empty")"
 
 # ---- the real payload ----
 if [ -z "$PAYLOAD" ] || [ ! -f "$PAYLOAD/CLAUDE.md" ]; then
@@ -326,7 +409,7 @@ TOOLS
   printf '%s\n' "$tools" > "$WORK/tools.txt"
   check "the type has a tool list, so it does not inherit every connected server" \
     "$([ -n "$tools" ] && echo ok || echo "its frontmatter has no tools line")"
-  for want in Bash Read Edit Write Skill SubagentHandback mcp__area-check mcp__job-watcher; do
+  for want in Bash Read Edit Write Skill SubagentHandback mcp__area-check mcp__job-watcher mcp__bigger-is-better; do
     check "the tool list keeps $want" "$(grep -qx -- "$want" "$WORK/tools.txt" && echo ok || echo "it is not listed")"
   done
   strangers="$(strangers_of "$REAL")"
@@ -359,6 +442,12 @@ TOOLS
   # sends a builder whose item works on a screen to them, by name, in the file that holds them.
   check "the Progress & Feedback (UI) section is not carried" "$(lacks "$REAL" "## Progress & Feedback (UI)")"
   check "the Building UI section is not carried" "$(lacks "$REAL" "## Building UI")"
+  # A builder commits and hands back without pushing (agent-rules.md), so the global standing
+  # authority to push is not carried to it (claude-config#4358).
+  check "the global authority to push is not carried to a builder" "$(lacks "$REAL" "**Never ask permission to push.**")"
+  check "the builder table carries no Workflow reason that has a builder push" "$(awk -F'\t' '$1 == "carry" && $2 == "Workflow" && /push/ { f = 1 } END { print f ? "the Workflow carry row names pushing" : "ok" }' "$DIR/builder-type-rules.tsv")"
+  # A builder cannot show a picker, so the rule to offer two versions as one stays with the session.
+  check "the rule to offer the bigger version as a picker is not carried" "$(lacks "$REAL" "Offer the bigger version")"
   check "the head tells a builder working on a screen to read the two UI sections first" \
     "$([ "$(has "$REAL" "anything a person sees on a screen")" = ok ] && [ "$(has "$REAL" '"Progress & Feedback (UI)" and "Building UI"')" = ok ] && [ "$(has "$REAL" 'the global rules file, `~/.claude/CLAUDE.md`')" = ok ] && echo ok || echo "the condition, a section name or the file is missing from the head")"
   size="$(wc -c < "$REAL" 2>/dev/null | tr -d ' ')"
@@ -370,6 +459,59 @@ TOOLS
   rows="$(grep -c '^| ' "$WORK/decisions.md")"
   check "the decisions table has a row for the top of the file and one for each of the $sections sections" \
     "$([ "$rows" -eq $((sections + 3)) ] && echo ok || echo "$rows lines against $sections sections plus the header, its rule and the top of the file")"
+
+  # ---- the real reader type (claude-config#4412) ----
+  RREAL="$WORK/reader-real.md"
+  render --type reader --strict --out "$RREAL" 2> "$WORK/reader-real-err.txt"
+  rc=$?
+  check "the reader table has a recorded choice for every section of the payload's CLAUDE.md and every row still matches" \
+    "$([ "$rc" -eq 0 ] && echo ok || echo "exit $rc: $(tr '\n' ' ' < "$WORK/reader-real-err.txt" | cut -c1-600)")"
+  front_of "$RREAL" > "$WORK/reader-front.txt"
+  check "the reader type is named reader" "$(grep -qx 'name: reader' "$WORK/reader-front.txt" && echo ok || echo "its frontmatter opens: $(sed -n 1,3p "$WORK/reader-front.txt" | tr '\n' '|')")"
+  check "the reader type does not load the rule files" "$(grep -qx 'omitClaudeMd: true' "$WORK/reader-front.txt" && echo ok || echo "omitClaudeMd: true is not in its frontmatter")"
+  check "the reader type sets no model of its own" "$([ -s "$WORK/reader-front.txt" ] && ! sets_model "$RREAL" && echo ok || echo "its frontmatter sets one, or there is none")"
+  check "the reader's description keeps it to briefs that name it, so no session picks it by itself before its comparison" \
+    "$(grep -q '^description:.*only when a brief names it' "$WORK/reader-front.txt" && echo ok || echo "its description does not say it is used only when a brief names it")"
+  tools_of "$RREAL" > "$WORK/reader-tools.txt"
+  check "the reader type has a tool list" "$([ -s "$WORK/reader-tools.txt" ] && echo ok || echo "its frontmatter has no tools line")"
+  for want in Bash Read Write SubagentHandback ToolSearch; do
+    check "the reader tool list keeps $want" "$(grep -qx -- "$want" "$WORK/reader-tools.txt" && echo ok || echo "it is not listed")"
+  done
+  # A reader changes nothing in a repository and starts no agent of its own.
+  for unwanted in Edit NotebookEdit Agent EnterWorktree mcp__bigger-is-better mcp__area-check; do
+    check "the reader tool list leaves out $unwanted" "$(grep -qx -- "$unwanted" "$WORK/reader-tools.txt" && echo "it is listed" || echo ok)"
+  done
+  rstrangers="$(strangers_of "$RREAL")"
+  check "the reader tool list names no connected server" "$([ -s "$WORK/reader-tools.txt" ] && [ -z "$rstrangers" ] && echo ok || echo "it names: $rstrangers, or there is no list")"
+  for want in "## Scope" "## Reading code" "## Never do these yourself" "## Tools" "## Your report" "## Git settings that name a program"; do
+    check "the reader carries the agent rules section $want" "$(has "$RREAL" "$want")"
+  done
+  check "the reader does not carry the agent rules on building, nor the UI section" "$(lacks "$RREAL" "## Building")"
+  check "the read narrowly rule reaches the reader" "$(has "$RREAL" "**Read narrowly.**")"
+  check "the rule against a session link in a comment reaches the reader" "$(has "$RREAL" "**The session link never goes in a comment.**")"
+  check "the authorship rule reaches the reader" "$(has "$RREAL" "Never credit Claude as the author of anything")"
+  check "the notes folder rule reaches the reader" "$(has "$RREAL" "**Each subagent keeps its own working folder")"
+  check "the issue spool rule reaches the reader" "$(has "$RREAL" "issue-spool.sh note .")"
+  check "the no verdict rule reaches the reader" "$(has "$RREAL" "**One unchanged resend after no verdict**")"
+  check "the writing rules reach the reader" "$(has "$RREAL" "No dashes as punctuation")"
+  check "the reliability rules a reviewer judges code by reach the reader" "$(has "$RREAL" "**Fail loud, not silent.**")"
+  check "the lessons core does not reach the reader" "$(lacks "$RREAL" "- L1. A test or guard is only real once it has been seen to fail.")"
+  check "the lessons table of contents does reach it, so it can find a section on disk" "$(has "$RREAL" "Lessons library: table of contents")"
+  check "the head tells a reader where the lessons are, and to read a section before judging by it" "$(has "$RREAL" "LESSONS-INDEX-<section>.md")"
+  check "the head tells a reader reviewing a screen to read the two UI sections first" \
+    "$([ "$(has "$RREAL" "anything a person sees on a screen")" = ok ] && [ "$(has "$RREAL" '"Progress & Feedback (UI)" and "Building UI"')" = ok ] && echo ok || echo "the condition or a section name is missing from the head")"
+  check "the rule to offer the bigger version as a picker is not carried" "$(lacks "$RREAL" "Offer the bigger version")"
+  rsize="$(wc -c < "$RREAL" 2>/dev/null | tr -d ' ')"
+  check "the rendered reader prompt is inside its budget of $READER_BUDGET bytes" \
+    "$([ "${rsize:-0}" -gt 0 ] && [ "$rsize" -le "$READER_BUDGET" ] && echo ok || echo "it is ${rsize:-0} bytes")"
+  render --type reader --decisions > "$WORK/reader-decisions-real.md" 2>/dev/null
+  # A prefix row (ending in *) can match nothing on this payload, so only the named files count.
+  left_imports="$(awk -F'\t' '$1 == "leave-import" && $2 !~ /\*$/ { n++ } END { print n + 0 }' "$DIR/reader-type-rules.tsv" 2>/dev/null)"
+  rrows="$(grep -c '^| ' "$WORK/reader-decisions-real.md")"
+  check "the reader decisions table has a row for the top, each left out import and each of the $sections sections" \
+    "$([ "${left_imports:-0}" -gt 0 ] && [ "$rrows" -eq $((sections + 3 + left_imports)) ] && echo ok || echo "$rrows lines against $sections sections, ${left_imports:-0} left out imports, the header, its rule and the top")"
+  dashes="$(grep -n -e $'\xe2\x80\x94' -e $'\xe2\x80\x93' "$DIR/reader-type-head.md" "$DIR/reader-type-rules.tsv" 2>/dev/null)"
+  check "the reader head and table hold no em or en dash" "$([ -f "$DIR/reader-type-head.md" ] && [ -z "$dashes" ] && echo ok || echo "${dashes:-there is no reader head}")"
 fi
 
 echo ""

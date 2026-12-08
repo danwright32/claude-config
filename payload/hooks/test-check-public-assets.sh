@@ -159,6 +159,90 @@ want_code 2 "cd-then-push from a non-repo cwd is judged"
 run_hook "$ELSEWHERE" "git -C $W push"
 want_code 2 "git -C push from a non-repo cwd is judged"
 
+# A push typed in a subfolder is judged at the top of the repository AND in that folder
+# (claude-config#4050). The detector reads the folder it is handed, so handed the typed folder alone
+# an app at the top went unjudged from docs/. An app that sits in a subfolder keeps public/ there,
+# so that reading stays, and each finding is said under the folder it is in.
+W="$(mk_repo subdocs)"
+mkdir -p "$W/docs"; echo guide > "$W/docs/guide.md"
+printf '<svg/>\n' > "$W/public/dead.svg"; commit_all "$W"
+run_hook "$W/docs" "git push"
+want_code 2 "#4050 an app at the top is judged when the push is typed in docs/"
+want_says "public/dead.svg: added in this push" "#4050 and the refusal names the file from the top"
+want_says "At the top of the repository" "#4050 and says which folder the finding is in"
+run_hook "$ELSEWHERE" "cd $W/docs && git push"
+want_code 2 "#4050 a cd into docs/ then a push is judged the same way"
+
+W="$(mk_repo subclean)"
+mkdir -p "$W/docs"; echo guide > "$W/docs/guide.md"; commit_all "$W"
+run_hook "$W/docs" "git push"
+want_code 0 "#4050 a clean app at the top passes from docs/"
+want_says "Checked 2 assets under public/" "#4050 and the pass carries the top's summary, so it was judged"
+want_silent_on "ASSET CHECK SKIPPED" "#4050 and is not reported as skipped"
+
+# The folder the push was typed in cannot be entered when the hook goes back for its name, so its
+# own asset folders were never looked for. That is refused: read as a push typed at the top, the
+# top alone was judged and the push went through with nothing said about the folder. The stand in
+# for git takes the folder away once the hook has asked for the top.
+. "$DIR/lib/test_push_hook_git.sh" || bad "#4050 lib/test_push_hook_git.sh is missing"
+W="$(mk_repo subgone)"
+mkdir -p "$W/docs"; echo guide > "$W/docs/guide.md"; commit_all "$W"
+vanishing_folder_git "$WORK/vanish-git" "$W/docs" || bad "#4050 the stand in for git could not be written"
+PATH="$WORK/vanish-git:$PATH" run_hook "$W/docs" "git push"
+want_code 2 "#4050 a typed folder that cannot be entered again refuses the push"
+want_says "/docs, the folder this push was typed in" "#4050 and the refusal names the folder"
+want_says "SKIP_ASSET_CHECK=1" "#4050 and gives the override"
+if [ -d "$W/docs.gone" ]; then ok; else bad "#4050 the stand in never took the folder away, so the rows above measured nothing"; fi
+
+# Git cannot name the top of the work tree the push is in, so no asset folder can be read from it.
+# The push is allowed with the line every reading this check could not make gets: it went through
+# in silence. The fixture's dead asset is refused when git can name the top.
+topless_git "$WORK/topless-git" || bad "#4050 the stand in for git could not be written"
+W="$(mk_repo topless)"
+printf '<svg/>\n' > "$W/public/dead.svg"; commit_all "$W"
+run_hook "$W" "git push"
+want_code 2 "#4050 control: the fixture's dead asset is refused when git can name the top"
+PATH="$WORK/topless-git:$PATH" run_hook "$W" "git push"
+want_code 0 "#4050 a work tree whose top git cannot name lets the push through"
+want_says "ASSET CHECK DID NOT RUN (git could not name the top of the repository" "#4050 and says the check did not run, and why"
+
+# An app in a subfolder, with the push typed there: refused before this change, and still.
+mk_pkg_app(){  # $1 = repo: adds pkg/, an app of its own with one referenced asset
+  mkdir -p "$1/pkg/src" "$1/pkg/public"
+  printf 'export const logo = "/mark.svg";\n' > "$1/pkg/src/logo.ts"
+  printf '<svg/>\n' > "$1/pkg/public/mark.svg"
+}
+W="$(mk_bare_repo)"
+mk_pkg_app "$W"; printf '<svg/>\n' > "$W/pkg/public/stray.svg"; commit_all "$W"
+run_hook "$W/pkg" "git push"
+want_code 2 "#4050 control: an app in a subfolder is still judged when the push is typed there"
+want_says "public/stray.svg: added in this push" "#4050 control: and the refusal names the file from that folder"
+want_says "each path below is written from pkg/" "#4050 and says which folder those paths are written from"
+want_says "pkg/.claude/hygiene-allow.txt" "#4050 and names the allowlist that folder's findings read"
+
+# Both at once: the top's finding and the typed folder's, each under its own folder.
+W="$(mk_repo subboth)"
+mk_pkg_app "$W"; printf '<svg/>\n' > "$W/pkg/public/stray.svg"
+printf '<svg/>\n' > "$W/public/dead.svg"; commit_all "$W"
+run_hook "$W/pkg" "git push"
+want_code 2 "#4050 a push typed in a package is refused for the top's assets and the package's"
+want_says "public/dead.svg: added in this push" "#4050 and names the top's unreferenced asset"
+want_says "public/stray.svg: added in this push" "#4050 and the package's own"
+# Only the package's is clean: the top's finding still refuses, and the package is said as judged.
+W="$(mk_repo subtoponly)"
+mk_pkg_app "$W"; printf '<svg/>\n' > "$W/public/dead.svg"; commit_all "$W"
+run_hook "$W/pkg" "git push"
+want_code 2 "#4050 a finding at the top refuses a push typed in a clean package"
+want_says "Checked 1 assets under public/" "#4050 and the package's own summary is still said"
+
+# Neither place holds an asset folder: one skip line naming both.
+W="$(mk_bare_repo)"
+mkdir -p "$W/docs"; echo guide > "$W/docs/guide.md"; commit_all "$W"
+run_hook "$W/docs" "git push"
+want_code 0 "#4050 no asset folder at the top or in docs/ is allowed"
+want_says "ASSET CHECK SKIPPED" "#4050 and says it skipped"
+want_says "at the top of the repository or in docs/" "#4050 and names both folders it looked in"
+
 # ============================================================================================
 # What counts as a reference.
 # ============================================================================================
