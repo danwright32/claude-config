@@ -370,7 +370,7 @@ printf '%s\n' 'for x (1) echo ok' 'if [[ -n x ]] ls' > "$P/forms-ok.zsh"
 printf '%s\n' 'for x (a' "b) $POST" > "$P/lines-for.zsh"
 printf '%s\n' 'if [[ -n x &&' "-n y ]] $POST" > "$P/lines-test.zsh"
 printf '%s\n' 'case x {' "x) $POST ;;" '}' > "$P/lines-case.zsh"
-# Eight short loops, one inside the next, which is as many commands behind forms as the rule reads.
+# Short loops, one inside the next, as many as the rule reads commands behind forms.
 EIGHT="for a (1) for b (1) for c (1) for d (1) for e (1) for f (1) for g (1) for h (1)"
 printf '%s\n' "$EIGHT for i (1) echo ok" > "$P/forms-many.zsh"
 
@@ -471,6 +471,55 @@ if [[ -z x ]] { echo ok } elif (true) $POST
 for x (1) () $POST
 EOF
 
+gate_says refused "#4663 a form that is the body of a function with a name, or inside it" "$FORM" 3<<EOF
+function f { for x (1) $POST }; f
+function f { if (( 1 )) $POST }; f
+function f { while (( 1 )) { $POST; break } }; f
+function f { case x { x) $POST ;; } }; f
+function f g { for x (1) $POST }; g
+function f g h { if [[ -n x ]] $POST }; h
+function f() for x (1) $POST; f
+function f() { if [[ -n x ]] $POST }; f
+function f for x (1) $POST; f
+f() { for x (1) $POST }; f
+f() { if [[ -n x ]] $POST }; f
+f() for x (1) $POST; f
+f () for x (1) $POST; f
+f() if (( 1 )) $POST; f
+f() if { true } $POST; f
+f g() for x (1) $POST; g
+f() { for x (1) $POST }
+EOF
+
+gate_says refused "#4663 the body of a function with several names, with no other form in it" "$FORM" 3<<EOF
+f g() $POST; g
+f g() { $POST }; g
+f g h() bash post.sh; h
+EOF
+
+gate_says refused "#4663 and one written with the word function is refused as it was" 3<<EOF
+function f g { $POST }; g
+function f g { bash post.sh }; g
+function f g () { $POST }; g
+EOF
+
+gate_says refused "#4663 a group in braces behind a form ends its last command at the brace" "$FORM" 3<<EOF
+for x (1) { bash < post.sh }
+if [[ -n x ]] { bash < post.sh }
+for x (1) { python3 < post.py }
+{ true } always { bash < post.sh }
+cat post.sh | repeat 1 { for x (1) bash }
+cat post.sh | { for x (1) bash }
+cat post.sh | for x (1) for y (2) bash
+EOF
+
+gate_says refused "#4663 a redirection, a ! or a pipe between a form's head and the command, and a case arm that carries on" "$FORM" 3<<EOF
+for x (1) 2>/dev/null $POST
+if [[ -n x ]] ! $POST
+case x { x) true ;| x) $POST ;; }
+if true | (( 1 )) $POST
+EOF
+
 # The reader ends a command at the ) of a group, so the command behind one is cut apart already.
 gate_says refused "#4663 a test in parentheses in front of the command it guards is refused as it was" 3<<EOF
 if (true) $POST
@@ -499,8 +548,11 @@ time for x (1) $POST
 for x (1) $POST &
 EOF
 
-gate_says refused "#4663 a group in parentheses behind a form, fed by a pipe, is refused as unread" "cannot be checked" 3<<EOF
+gate_says refused "#4663 a group in parentheses or in braces behind a form, fed by a pipe, is refused as unread" "cannot be checked" 3<<EOF
 cat post.sh | for x (1) ( bash )
+cat post.sh | for x (1) { bash }
+cat post.sh | if [[ -n x ]] { bash }
+cat post.sh | { true } always { bash }
 EOF
 
 gate_says refused "#4663 a form whose head ends on a later line than it starts on" "$FORM" 3<<EOF
@@ -562,6 +614,22 @@ if {true} git status
 echo {a,b} ok
 awk '{ print } END { print }' ok.sh
 find . -name ok.sh -exec echo {} +
+function f { for x (1) echo ok }; f
+function f { if (( 1 )) ls }; f
+function f() for x (1) git status; f
+f() { for x (1) echo ok }; f
+f() for x (1) echo ok; f
+f() if (( 1 )) ls; f
+f() { echo ok }; f
+for x (1) 2>/dev/null echo ok
+if [[ -n x ]] ! ls
+case x { x) true ;| x) echo ok ;; }
+sed -e 's/^#//' ok.sh | for x (1) { sh; }
+sed -e 's/^#//' ok.sh | repeat 1 { for x (1) sh }
+for x (1) { bash < ok.sh }
+function f g { echo ok }; g
+f g() echo ok; g
+f g() { for x (1) ls }; g
 EOF
 
 gate_says allowed "#4663 the send's words where nothing runs them, and the forms every shell shares" 3<<EOF
@@ -576,6 +644,58 @@ case x in x) echo ok ;; esac
 (( 1 + 1 ))
 echo "]]" always else
 EOF
+
+# Text a here document hands a program is not the shell's, however many ) or } it holds.
+run_here "cat > x.js <<'JS'
+if (a) {
+  b()
+} else {
+  c()
+} else {
+} else {
+} else {
+} else {
+} else {
+} else {
+} else {
+} else {
+JS"
+allowed "#4663 code written to a file through a here document, with many a closing brace in front of a word"
+run_here "python3 - <<'PY'
+for i in range(9):
+    d = {
+      \"a\": i,
+    }
+    print(d)
+PY"
+allowed "#4663 code fed to python3 through a here document, with a closing brace alone on a line"
+run_here "cat > notes.md <<'MD'
+1) one
+2) two
+3) three
+4) four
+5) five
+6) six
+7) seven
+8) eight
+9) nine
+10) ten
+MD"
+allowed "#4663 a numbered list written through a here document, each item ending its number with )"
+run_here "echo \"\$(cat <<'MD'
+1) one
+2) two
+3) three
+4) four
+5) five
+6) six
+7) seven
+8) eight
+9) nine
+10) ten
+MD
+)\""
+allowed "#4663 the same list in a here document inside a command substitution"
 
 echo "slack drafts only: what the gate refused before the rule is refused still (claude-config#3277)"
 

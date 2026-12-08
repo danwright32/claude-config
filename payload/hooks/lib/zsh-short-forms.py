@@ -20,14 +20,18 @@ command behind it is judged by nothing:
     line and each one after it, and behind any other `)` with no `(` before it in the text, which
     is where a head that started on an earlier line ends.
 
-A form behind `repeat N`, `coproc` or a function with no name is found the same way. A brace glued
-to the command, which zsh reads as the brace of a group (`for x (1) {CMD}`), is read apart from it.
+A form behind `repeat N`, `coproc` or a function with no name is found the same way. So is the
+body of a function with several names, `function A B { CMD }` and `A B () CMD`: the reader
+passes over a header of one name, so of these it passes over `function A` or nothing. A brace glued to the command, which zsh
+reads as the brace of a group (`for x (1) {CMD}`), is read apart from it.
 
 THE RULE (judge_behind_form). Each command found is judged as the command it is, by the Judge's
 own judge(), in the place it is written: what feeds the text feeds it, and a string a shell in it
 is handed is read as a command line. A group in parentheses behind a form is read as a command
 line of its own, and is refused as unread where a pipe feeds it, since the line read alone has
-lost what the pipe carries. This is one more reading of a command after the ones there were, so
+lost what the pipe carries. A group in braces behind a form is read the same way: zsh ends its
+last command at the `}`, which the reader, read as it stands, takes for a word handed to that
+command (`for x (1) { bash < post.sh }`). This is one more reading of a command after the ones there were, so
 it can refuse a command those let through and never the reverse.
 
 Callers can rely on: None for a text that holds none of these forms, the reason a command behind
@@ -42,7 +46,16 @@ HEAD_SHOWN = 60
 
 LOOPS = frozenset(("for", "foreach", "select"))
 CARRIES_ON = frozenset(("else", "elif"))
+# Words that open a command of their own, so that none of them is a function's name in a header.
+OPENS_A_COMMAND = LOOPS | frozenset(("case", "repeat", "function", "coproc", "[[", "always", "end"))
 BRACE_FOLLOWED = re.compile(r"\}\s*(?:always|else|elif)\b|\}\s+\S")
+# The } of each group a command stands in, behind that command, as form_bodies writes them.
+GROUP_CLOSED = re.compile(r"(?:\s*;\s*\})+\s*$")
+# A text that opens on words and then a group, and the header of one name the reader passes over
+# in front of such a text: together, a function with several names.
+WORDS_THEN_GROUP = re.compile(r"\s*(?:[^\s(){};|&<>]+\s+)+\{(?:\s|$)")
+HEADER_BEFORE = re.compile(r"\bfunction\s+[^\s(){}]+\s+$")
+SEVERAL_NAMES = re.compile(r"\bfunction\s+[^\s(){}]+\s+[^\s(){}]")
 OPEN = ("op", "(")
 CLOSE = ("op", ")")
 
@@ -90,6 +103,24 @@ def head_end(toks, k):
     return None
 
 
+def header_end(toks, k, reserved):
+    """The index just past the header of a function with a name that opens at toks[k], which
+    stands where zsh starts a command, or None where none opens there: `function A B`,
+    `function A B ()` and `A B ()`. zsh takes every word in front of the `()` or the body for a
+    name."""
+    n = len(toks)
+    keyword = toks[k] == ("word", "function")
+    j = first = k + 1 if keyword else k
+    while j < n and toks[j][0] == "word" and not toks[j][1].startswith("{") \
+            and toks[j][1] not in reserved and toks[j][1] not in OPENS_A_COMMAND:
+        j += 1
+    if j == first:
+        return None
+    if toks[j:j + 2] == [OPEN, CLOSE]:
+        return j + 2
+    return j if keyword else None
+
+
 def bodies_in(toks, reserved):
     """The index of each token of toks, one command's words and operators, at which zsh starts a
     command of its own behind a form (the module's text lists them). reserved holds the words the
@@ -107,6 +138,12 @@ def bodies_in(toks, reserved):
                 continue
             if kind == "word" and raw == "function" and toks[k + 1:k + 2] in ([("word", "{")], [OPEN]):
                 k += 3 if toks[k + 1] == OPEN and toks[k + 2:k + 3] == [CLOSE] else 1
+                continue
+            j = header_end(toks, k, reserved)
+            if j is not None:
+                if j < n:
+                    out.append(j)
+                k = j
                 continue
             starts = False
             j = head_end(toks, k)
@@ -176,10 +213,12 @@ def make():
                     return toks, places
 
         def form_bodies(self, text):
-            """(the text with its glued braces set apart, where each command behind a form
-            starts in it), or None where text holds none. Asked of every command, so a text
-            holding none of the marks a form is written with is answered before it is read."""
-            if ")" not in text and "]]" not in text and not BRACE_FOLLOWED.search(text):
+            """(the text with its glued braces set apart and each group's last command ended,
+            where each command behind a form starts in it), or None where text holds none. Asked
+            of every command, so a text holding none of the marks a form is written with is
+            answered before it is read."""
+            if ")" not in text and "]]" not in text and not BRACE_FOLLOWED.search(text) \
+                    and ("function" not in text or not SEVERAL_NAMES.search(text)):
                 return None
             spaced = self.sw.join_continuations(text)
             toks, places = self.form_tokens(spaced)
@@ -196,7 +235,36 @@ def make():
             found = bodies_in(toks, self.sw.RESERVED)
             if not found:
                 return None
+            closes = {k for k in range(1, len(toks)) if toks[k] == ("word", "}")
+                      and (toks[k - 1][0] == "word" or toks[k - 1] == CLOSE)
+                      and "\n" not in spaced[places[k - 1]:places[k]]}
+            if closes:
+                # zsh ends a group's last command at the } itself. Written with the ; every shell
+                # asks for, the } is no longer read as a word handed to that command.
+                parts, at = [], 0
+                for k, place in enumerate(places):
+                    parts.append(spaced[at:place])
+                    if k in closes:
+                        parts.append("; ")
+                    at = place
+                spaced = "".join(parts) + spaced[at:]
+                toks, places = self.form_tokens(spaced)
+                found = bodies_in(toks, self.sw.RESERVED)
             return spaced, [places[k] for k in found]
+
+        def header_before(self, text, whole):
+            """`function NAME ` where text stands right behind it in whole and opens on more
+            words and a group, else "". The reader passes that header over as the header of one
+            name, and zsh takes every word up to the group for a name."""
+            if "{" not in text or not WORDS_THEN_GROUP.match(text):
+                return ""
+            at = whole.find(text)
+            while at >= 0:
+                header = HEADER_BEFORE.search(whole[max(0, at - 200):at])
+                if header:
+                    return header.group(0)
+                at = whole.find(text, at + 1)
+            return ""
 
         def judge_behind_form(self, d, text, depth, whole, fed_by):
             """The reason a command posts through a command zsh runs behind a short form in
@@ -204,7 +272,7 @@ def make():
             it, which is what feeds a command behind its form."""
             if text is self.form_body:
                 return None  # found by the reading that is judging it
-            found = self.form_bodies(text)
+            found = self.form_bodies(self.header_before(text, whole) + text)
             if not found:
                 return None
             spaced, starts = found
@@ -223,8 +291,12 @@ def make():
 
         def judge_form_body(self, d, body, depth, whole, fed_by):
             """The reason the command body posts, or None. Where the reader reads body as one
-            command it is judged as any command is, fed what feeds fed_by. Anything else is a
-            group in parentheses, which is read as a command line of its own."""
+            command it is judged as any command is, fed what feeds fed_by, without the } of the
+            groups it stands in. Anything else is a group, which is read as a command line of
+            its own."""
+            closed = GROUP_CLOSED.search(body)
+            if closed and not body.lstrip().startswith("{"):
+                body = body[:closed.start()]
             try:
                 whole_command = any(cut.strip() == body.strip() for _, cut in self.parsed(body, d)[0])
             except self.sw.Unreadable:
