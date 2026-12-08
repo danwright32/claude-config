@@ -41,7 +41,8 @@ lacks(){ ! grep -qF -- "$2" <<< "$1"; }
 say_out(){ printf '%s\n' "$1" | sed -n '1,12p' | cut -c1-300 | sed 's/^/    /'; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/test-shared-skill-publish.XXXXXX")"
-trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
+BACKGROUND=""   # every process this suite starts in the background, killed on the way out
+trap 'for p in $BACKGROUND; do kill "$p" 2>/dev/null; done; chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 WORK="$(cd "$WORK" && pwd -P)"
 
 printf '[user]\n\tname = t\n\temail = t@e\n' > "$WORK/gitconfig"
@@ -400,27 +401,43 @@ out="$(publish_target "$cfg_t" "$WORK/state-t2")"; rc=$?
 check "a target file that is not owner/name is a failure naming the file" \
   test "$rc" -eq 1 -a "$(status_of "$WORK/state-t2" outcome)" = failed -a -n "$(grep -F 'target' <<< "$(status_of "$WORK/state-t2" reason)")"
 
-# ==== two publishes never overlap: a run that finds another holding the lock does nothing ====
-# Two receives (the watch daemon's and a manual sync) can start the publisher at once, and both
-# would share one working copy and one record.
+# ==== two publishes never overlap: a second run waits its turn, then publishes main as it is then ====
+# Two receives (the watch daemon's and a manual sync) can start the publisher at once. They would
+# share one working copy and one record, and the first built from the main it read when it started.
+hold_lock(){   # $1 = lock file, $2 = file written once it is held. Holds until killed, at most 1200 s.
+  python3 -c 'import fcntl, signal, sys
+signal.alarm(1200)
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close()
+signal.pause()' "$1" "$2" >/dev/null 2>&1 &
+  BACKGROUND="$BACKGROUND $!"
+}
 cfg_l="$(make_config mac-l)"; shared_l="$(make_shared shared-l)"; st_l="$WORK/state-l"; mkdir -p "$st_l"
-headl="$(shared_head "$shared_l")"; : > "$WORK/gh-l.log"
-python3 -c 'import fcntl, sys, time
-f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(120)' \
-  "$st_l/publish.lock" "$WORK/lock-held" &
-holder=$!
-hang_wait '[ -e "$WORK/lock-held" ]'
-check "lock: the test's holder took the lock" test -e "$WORK/lock-held"
-out="$(GH_LOG="$WORK/gh-l.log" publish "$cfg_l" "$st_l" "$shared_l")"; rc=$?
+hold_lock "$st_l/publish.lock" "$WORK/lock-held-a"; holder=$!
+hang_wait '[ -e "$WORK/lock-held-a" ]'
+check "lock: the test's holder took the lock" test -e "$WORK/lock-held-a"
+( SHARED_SKILL_LOCK_WAITING="$WORK/waiting-a" publish "$cfg_l" "$st_l" "$shared_l" > "$WORK/out-a" 2>&1
+  echo "$?" > "$WORK/rc-a" ) >/dev/null 2>&1 &
+waiter=$!; BACKGROUND="$BACKGROUND $waiter"
+hang_wait '[ -e "$WORK/waiting-a" ]'
+check "lock held: the second run waits rather than leaving" test -e "$WORK/waiting-a" -a ! -e "$WORK/rc-a"
+commit_skill "$cfg_l" "Newer text landed while the publish waited."
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
-check "lock held by another run: exits 0 and prints nothing" test "$rc" -eq 0 -a -z "$out"
-check "lock held by another run: writes no record" test ! -e "$st_l/status"
-check "lock held by another run: the shared repository is unchanged and GitHub is asked nothing" \
-  test "$(shared_head "$shared_l")" = "$headl" -a ! -s "$WORK/gh-l.log"
-[ -z "$out" ] || say_out "$out"
-out="$(GH_LOG="$WORK/gh-l.log" publish "$cfg_l" "$st_l" "$shared_l")"; rc=$?
-check "lock released: the next run publishes" \
-  test "$rc" -eq 0 -a "$(status_of "$st_l" outcome)" = ok -a "$(shared_head "$shared_l")" != "$headl"
+wait "$waiter" 2>/dev/null
+check "lock released: the waiting run publishes, and exits 0" \
+  test "$(cat "$WORK/rc-a" 2>/dev/null)" = 0 -a "$(status_of "$st_l" outcome)" = ok
+check "lock released: what it publishes is main as it is once it holds the lock" \
+  has "$(shared_file "$shared_l" "plugins/bigger-is-better/skills/bigger-is-better/SKILL.md")" "Newer text landed while the publish waited."
+[ "$(cat "$WORK/rc-a" 2>/dev/null)" = 0 ] || say_out "$(cat "$WORK/out-a" 2>/dev/null)"
+st_b="$WORK/state-lb"; mkdir -p "$st_b"
+hold_lock "$st_b/publish.lock" "$WORK/lock-held-b"; holder=$!
+hang_wait '[ -e "$WORK/lock-held-b" ]'
+out="$(SHARED_SKILL_LOCK_SECONDS=1 publish "$cfg_l" "$st_b" "$shared_l")"; rc=$?
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+check "lock never released: the run gives up, recorded as failed, and exits 1" \
+  test "$rc" -eq 1 -a "$(status_of "$st_b" outcome)" = failed
+check "lock never released: the reason says another publish held the lock, and for how long" \
+  has "$(status_of "$st_b" reason)" "another publish held the lock for 1 seconds"
+check "lock never released: the sync log gets the one failure line" has "$out" "was not published"
 
 # ==== the Mac that cannot push skips, with its reason, never silently ====
 cfg_n="$(make_config mac-n)"; shared_n="$(make_shared shared-n)"; st_n="$WORK/state-n"

@@ -24,9 +24,13 @@ What callers can rely on:
     would no longer follow from main alone, and it never pushes over a newer version, nor a
     different text under the version already published.
   * Nothing is pushed unless `claude plugin validate` passes on the marketplace and on the plugin.
-  * Every publish leaves a record, <state>/status, of "key<TAB>value" lines that
+  * A publish leaves a record, <state>/status, of "key<TAB>value" lines that
     payload/hooks/shared-skill-behind-notice.sh reads at session start: outcome (ok, skipped,
-    failed), reason, the inputs and their blob ids on main, and when it last ran.
+    failed), reason, the target, the inputs and their blob ids on main, and when it last ran.
+    It writes none when the inputs and the target are unchanged since an ok or skipped record
+    (nothing to do), or when it is refused under a test suite run. One publish runs at a time per
+    state folder: a second waits for <state>/publish.lock, up to SHARED_SKILL_LOCK_SECONDS (900),
+    and past that records failed, "another publish held the lock for N seconds".
   * With no <state>/target, publish records a skip and asks GitHub nothing. A Mac whose GitHub
     account cannot push to, or cannot see, the repository the file names also records a skip.
   * publish prints one line when it published, failed or newly skipped, and nothing otherwise.
@@ -43,6 +47,8 @@ Environment (each for tests, or a Mac that keeps its tools elsewhere):
   SHARED_SKILL_CLONE   this Mac's working copy of the shared repository (default <state>/shared-repo)
   SHARED_SKILL_GH      the gh command; SHARED_SKILL_CLAUDE the claude command
   SHARED_SKILL_NOW     the time, as epoch seconds
+  SHARED_SKILL_LOCK_SECONDS  how long a run waits for another to finish (default 900)
+  SHARED_SKILL_LOCK_WAITING  a file written just before a run starts waiting for the lock
 """
 import argparse
 import fcntl
@@ -51,6 +57,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -70,6 +77,9 @@ TARGET = "target"
 SLUG_SHAPE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 DEFAULT_REF = "origin/main"
 NETWORK_SECONDS = 120
+# How long a second run waits for the lock: well past one whole publish, whose network steps are
+# each capped at NETWORK_SECONDS.
+LOCK_SECONDS = 900
 
 BEGIN = "<!-- shared:begin -->"
 END = "<!-- shared:end -->"
@@ -240,7 +250,8 @@ def read_status(state):
 
 def write_status(state, fields):
     state.mkdir(parents=True, exist_ok=True)
-    tmp = state / "status.tmp"
+    # Its own name per process: a run whose wait for the lock ran out writes while the holder may.
+    tmp = state / f"status.tmp.{os.getpid()}"
     tmp.write_text("".join(f"{k}\t{' '.join(str(v).split())}\n" for k, v in fields.items()), encoding="utf-8")
     tmp.replace(state / "status")
 
@@ -391,8 +402,10 @@ def read_target(state):
 
 def publish(args):
     """One publish at a time per state folder: two receives can start this at once, and they would
-    share one working copy and one record. A run that finds the lock held leaves everything to the
-    holder. flock is released when the process ends, so a crashed holder leaves no stale lock."""
+    share one working copy and one record. A run that finds the lock held waits its turn, then reads
+    main and the record afresh, so it publishes a newer main the holder never saw, or finds nothing
+    to do. Past LOCK_SECONDS it records a failed run instead. flock is released when the process
+    ends, so a crashed holder leaves no stale lock."""
     remote = os.environ.get("SHARED_SKILL_REMOTE", "")
     base = os.environ.get("SHARED_SKILL_REMOTE_BASE", "")
     # Refused before the lock, so a suite run writes nothing into a state folder it may not own.
@@ -412,8 +425,64 @@ def publish(args):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return 0
+            if not wait_for_lock(lock):
+                seconds = lock_seconds()
+                now = int(os.environ.get("SHARED_SKILL_NOW") or time.time())
+                old = read_status(state)
+                reason = f"another publish held the lock for {seconds} seconds"
+                return record_run(state, old, dict(old, attempted_at=now), now, "failed", reason,
+                                  f"The {PLUGIN} plugin was not published: {reason}.")
         return publish_locked(args)
+
+
+class LockWaitOver(Exception):
+    pass
+
+
+def lock_seconds():
+    raw = os.environ.get("SHARED_SKILL_LOCK_SECONDS", "")
+    return int(raw) if raw.isdigit() and int(raw) > 0 else LOCK_SECONDS
+
+
+def wait_for_lock(lock):
+    """Blocks until the lock is ours, or LOCK_SECONDS pass. Returns whether it is ours.
+    SHARED_SKILL_LOCK_WAITING names a file written just before blocking, so a test can tell a run
+    that is waiting from one that has not reached the lock."""
+    marker = os.environ.get("SHARED_SKILL_LOCK_WAITING")
+    if marker:
+        Path(marker).write_text("", encoding="utf-8")
+
+    def over(signum, frame):
+        raise LockWaitOver()
+
+    previous = signal.signal(signal.SIGALRM, over)
+    signal.alarm(lock_seconds())
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return True
+    except LockWaitOver:
+        return False
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def record_run(state, old, record, now, outcome, reason="", line=None):
+    """Writes the record of this run and prints its line. Returns the exit code."""
+    record["outcome"], record["reason"] = outcome, reason
+    if outcome == "failed":
+        record["behind_since"] = old.get("behind_since") if old.get("outcome") == "failed" and old.get("behind_since") else now
+    try:
+        write_status(state, record)
+    except Exception as e:
+        # Without a record the session start notice would go on reading the last run's.
+        print(f"The {PLUGIN} plugin's record could not be written to {state / 'status'}: {type(e).__name__}: {e}.")
+        if line:
+            print(line)
+        return 1
+    if line:
+        print(line)
+    return 1 if outcome == "failed" else 0
 
 
 def publish_locked(args):
@@ -430,20 +499,7 @@ def publish_locked(args):
               "published_hash": old.get("published_hash", "")}
 
     def finish(outcome, reason="", line=None):
-        record["outcome"], record["reason"] = outcome, reason
-        if outcome == "failed":
-            record["behind_since"] = old.get("behind_since") if old.get("outcome") == "failed" and old.get("behind_since") else now
-        try:
-            write_status(state, record)
-        except Exception as e:
-            # Without a record the session start notice would go on reading the last run's.
-            print(f"The {PLUGIN} plugin's record could not be written to {state / 'status'}: {type(e).__name__}: {e}.")
-            if line:
-                print(line)
-            return 1
-        if line:
-            print(line)
-        return 1 if outcome == "failed" else 0
+        return record_run(state, old, record, now, outcome, reason, line)
 
     try:
         if slug is None:

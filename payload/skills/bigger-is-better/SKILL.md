@@ -15,7 +15,7 @@ going to be to change it to 100% without me needing to say that. If I ask you fo
 it, essentially."
 
 So before a job that changes files starts, work out the best that thing could realistically be (its
-ceiling) and show the person you are working with (the user, below) two versions: the one they
+ceiling) and show the person you are working with (called the user from here on) two versions: the one they
 asked for and a bigger one. They pick, and the work is built, or planned, for the version they
 picked. Where an interview or a planning step runs first, the two versions come after it and before
 the plan is written, so the plan is written for the pick and not rewritten after it.

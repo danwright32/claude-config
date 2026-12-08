@@ -17206,8 +17206,10 @@ stays on Dan's Macs. Dan picked the version that publishes itself (claude-config
   over a newer published version, no other text under the version already published, and nothing
   while its own file differs from main's copy. A push that lost a race is tried once more from a
   fresh fetch. One publish runs at a time: two receives can start it together, so it holds a lock
-  on `publish.lock` beside the record, and a run that finds the lock held leaves the work to the
-  holder, printing and recording nothing.
+  on `publish.lock` beside the record. A run that finds the lock held waits its turn, then reads
+  main and the record afresh, so a newer main the holder never saw is still published. Past 900
+  seconds (`SHARED_SKILL_LOCK_SECONDS`) it gives up and records a failed run, "another publish held
+  the lock for N seconds", which the session start line shows and the next receive retries.
 - **A Mac with the file but no access** records a skip naming the account and says so once per
   text in the sync's output. The question is `gh api repos/<owner/name> -q .permissions.push`. For
   an account that is not a collaborator GitHub never answers `false`: the repository is private, so
