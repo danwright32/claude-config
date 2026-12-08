@@ -18066,6 +18066,9 @@ report_lapsed_claims_job(){   # $1 = the agents folder
 #              into: an old pull request, or a repository that could not be read
 #   notified   the first line of the alert last shown, so an unchanged alert is shown once
 #   last-run   <epoch> TAB passed|failed TAB <seconds> TAB <repositories> TAB <old count> TAB <reason>
+#   lists/     one file per repository, its old pull requests sorted into merge, ask and ask about
+#              closing. Sorting reads each one's changes, so /next-issue says this list rather than
+#              sorting again on every run, and reads GitHub itself once a list is 36 hours old.
 # A clean day with none old says nothing anywhere. Anything old or unread is a desktop notification
 # when it changes, and a `stuck` record, said in every session on this Mac, while it lasts. A run
 # missed for two days is said by `stuck` too, so a count that stopped cannot read as a clean one.
@@ -18124,7 +18127,7 @@ EOF
   rm -f "$fails.why"
   if [ "${#args[@]}" -gt 0 ]; then
     rc=0
-    out="$(OLD_PRS_GH="$(sync_gh)" python3 "$helper" count "${args[@]}" --alert-out "$dir/alert.txt" 2>&1)" || rc=$?
+    out="$(OLD_PRS_GH="$(sync_gh)" python3 "$helper" count "${args[@]}" --alert-out "$dir/alert.txt" --lists-out "$dir/lists" 2>&1)" || rc=$?
     printf '%s\n' "$out" | awk -F'\t' '$1 == "REPO" && NF >= 4 { print $2 "\t" $3 "\t" $4 }' >> "$rows"
     printf '%s\n' "$out" | awk -F'\t' '$1 == "FAILED" { print $2 ": " $3 }' >> "$fails"
     if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then printf 'the counting helper exited %s: %s\n' "$rc" "${out%%$'\n'*}" >> "$fails"; fi
@@ -18199,7 +18202,7 @@ old_prs_stuck_records(){   # $1 = now
   case "$old" in ''|*[!0-9]*) old=0 ;; esac
   if [ "$old" -gt 0 ]; then
     each="$(awk -F'\t' '$2 > 0 { printf "%s%s: %s, the oldest %s day%s", (n++ ? "; " : ""), $1, $2, $3, ($3 == 1 ? "" : "s") }' "$(old_prs_dir)/list.tsv" 2>/dev/null)"
-    printf 'old-prs-found\t%s\t%s\t%s\n' "$old" "$when" "$old of Dan's pull requests are open and older than 2 days, left by sessions that ended: ${each:-the list of them could not be read}. Settle them with /next-issue in each repository, which merges, asks Dan about or closes each one; this is said until none is left."
+    printf 'old-prs-found\t%s\t%s\t%s\n' "$old" "$when" "$old of Dan's pull requests are open and older than 2 days, left by sessions that ended: ${each:-the list of them could not be read}. Settle them with /next-issue in each repository, which merges each one that changes no safety control and asks Dan about the rest, one in each picker; this is said until none is left."
   fi
   return 0
 }

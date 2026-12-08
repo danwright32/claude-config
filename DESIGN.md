@@ -4784,20 +4784,51 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   and the merge path still goes through `merge-when-ready.sh`, which waits for green and the
   lessons review.
 - **The buckets lean toward ask.** A pull request is merged without Dan only when no path, changed
-  line, description or unread fact suggests it changes what a control decides. Measured on this
-  repository on 2026-12-08: 53 old pull requests, 3 merge (tests only), 50 ask, 0 close. The rules
-  are word and path matches, so they also ask about changes that do not touch a control; that is the
-  harmless direction, and its cost is a question Dan answers in a picker. The merge itself is `check
-  <n> && merge-when-ready.sh <n>`, so a pull request that moved out of the merge bucket since the
-  list was read is not merged. A wrapper that merged inside Python would hide the merge from the
+  line, description or unread fact suggests it changes what a control decides. A changed test is
+  one of those: the first build read a test file as a test whatever it changed, and two pull
+  requests that weakened a suite sat in the merge bucket (one rewrote a suite that holds gates
+  closed, one made a suite exit 0 as unmeasured). Measured on this repository on 2026-12-08: 52 old
+  pull requests, 0 merge, 52 ask, 0 to ask about closing. The rules are word and path matches, so
+  they also ask about changes that do not touch a control; that is the harmless direction, and its
+  cost is a question Dan answers in a picker. The cost is real where every change carries a test:
+  there the merge bucket holds only notes and code with no test beside it. The merge itself is
+  `check <n> && merge-when-ready.sh <n>`, so a pull request that moved out of the merge bucket since
+  the list was read is not merged. A wrapper that merged inside Python would hide the merge from the
   merge gates and the merge quiz, so the watcher is run as its own command.
-- **Close once, from either Mac.** `close <n>` reads the pull request fresh, refuses one no longer in
-  the close bucket, posts its comment only when no comment of its kind is there, closes, and reads
-  the state back. Two Macs closing at the same moment can still post two comments; nothing is
-  merged or lost by that.
-- **Told once per pull request.** The Stop hook says each open pull request once per session. Said
-  at every turn end while a session sees one through to merge, it would be read past; one left open
-  anyway is caught by the pickup and the count.
+- **Nothing closes without Dan's pick.** The first build closed a pull request when an issue it
+  named was closed. That broke his recorded rule (#1767, in the scope modes mod's winddown.ts): he
+  would rather merge a pull request than close it, and a closed issue is no proof its work is
+  unwanted. It also read too much as an issue: `gh issue view` answers a pull request's number with
+  the pull request, so "fixes #n" naming a closed pull request read as a closed issue, one closed
+  issue of two was enough, and the year of a date in a branch name was read as a number. So the
+  helper holds no command that closes, the numbers read are closing keywords and the number a
+  branch starts with, each is confirmed an issue at the issues endpoint, every one has to be
+  closed, and the result is a question: `Close it unmerged` is the answer the scope modes mod
+  records as his own decision, in a question that names that pull request and no other.
+- **One old pull request question a picker.** The first build put every ask row ahead of the
+  issues, four questions a picker, so 50 rows left the issues no question for a dozen runs. Now the
+  issue question always comes first and at most one pull request follows it. The other choice was
+  a picker of their own after the issue is picked, which drains four a run but puts a second
+  dialog between Dan's pick and the work starting on every run. One a run costs him one more
+  answer and nothing else, and the backlog is the triage's job, not the loop's. Which one is
+  `offer`'s choice: the one offered longest ago, so a pull request he leaves open comes round only
+  after the others, and none can hold the slot.
+- **The list is kept, and nothing acts on a kept row.** Sorting cost 42 to 91 seconds for 52 pull
+  requests, on every `/next-issue` run. The daily count now keeps each repository's sorted list,
+  and `list` says it for 36 hours with its age (under a second). The window is the count's 24 hour
+  interval and half again, so one late run does not send every session back to GitHub, and a count
+  that stopped does within a day and a half. `check` and `offer` read the pull request again
+  before a merge or a question, so a stale row costs one read and is dropped.
+- **Told once per pull request, and only its own.** The Stop hook says each open pull request once
+  per session. Said at every turn end while a session sees one through to merge, it would be read
+  past; one left open anyway is caught by the pickup and the count. It counts a pull request as the
+  session's only on its own `gh pr create` call with that pull request's link as the result. The
+  first build counted every pr-link record, which is also written on a view, and told a session to
+  merge another live session's pull request. Measured on the 400 newest transcripts here: 205
+  linked pull requests, 175 opened by the session's own call, none by one of its agents, 30 only
+  touched. A read that fails is said at every turn end it fails, in one line, with each gh call
+  held to 5 seconds and the reading to 12: the first build waited 40 seconds a turn and said so
+  once.
 - **Each Mac counts its own list.** The work MacBook's projects are in its own `projects.local.txt`,
   which the sync never carries, so its count reads and keeps its work repositories only there.
 - **Where the alert goes.** The alert text follows the Slack alert standard and passes

@@ -125,9 +125,13 @@ out="$(run install-autosync)"
 # ==== 3. old pull requests: counted per repository, alerted once ====
 listing o/one "$(pr 11 5)" "$(pr 12 1)" "$(pr 13 9 teammate)"
 listing o/two "$(pr 21 3)"
+printf 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n Old line\n+A new line.\n' > "$G/diff-11.patch"
 : > "$NOTES"
 out="$(run old-prs)"; rc=$?
 check "old: exits 0" test "$rc" -eq 0
+kept_row(){ python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%s" % (r["number"], r["bucket"]) for r in d["rows"]))' "$DIR/lists/$1.json" 2>/dev/null; }
+check "old: each repository's sorted list is kept, which is what /next-issue says without reading GitHub again" test "$(kept_row o__one)" = "11:merge"
+check "old: one whose changes could not be read is kept as waiting on Dan, never as safe" test "$(kept_row o__two)" = "21:ask"
 check "old: a row per repository on this Mac's list, with its count and oldest age" grep -qxF "o/one${T}1${T}5" "$LIST"
 check "old: an ssh remote is read as its repository" grep -qxF "o/two${T}1${T}3" "$LIST"
 check "old: a project listed for another Mac is not counted" test "$(wc -l < "$LIST" | tr -d ' ')" = 2
