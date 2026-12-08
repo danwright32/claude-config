@@ -75,6 +75,7 @@ REFUSING=(
   fresh-worktree-base-gate.sh
   builder-project-rules-gate.sh
   check-rtk-init.sh
+  web-guidance-pin-gate.sh
   check-zsh-builtins.sh
   check-screenshot-window.sh
   check-wrapped-commands.sh
