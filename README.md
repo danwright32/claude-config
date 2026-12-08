@@ -8499,6 +8499,36 @@ such program), since the words of one command are read once however many program
 them. Until the lessons review of 2026-11-19 the second cap returned nothing, and a fourth such
 program's words were allowed unread. Suite: `test-slack-drafts-unknown-program.sh`.
 
+Since claude-config#4663 the command zsh runs behind one of its short forms is read as a command
+(`lib/zsh-short-forms.py`, `judge_behind_form`), one more reading after the ones there were, so it
+can refuse a command those let through and never the reverse. A session's commands run in zsh,
+which starts a command in the middle of what the shared reader, asked as this gate asks it, hands
+over as one command's text: behind the head of a short loop (`for x (1) CMD`, `for ((;;)) CMD`,
+`foreach x (1) CMD; end`, `select x (1) CMD`), behind a test that stands in front of the command it
+guards (`if [[ -n x ]] CMD`, `if (( 1 )) CMD`, and the same behind `while`, `until` and `elif`),
+behind the `}` of a group and the word that carries the list on (`{ A } always { CMD }`,
+`if [[ -n x ]] { A } else { CMD }`), and behind a pattern of the case zsh writes with braces
+(`case x { x) CMD ;; }`). Before, the gate took the form's first word for the command's name and
+judged the command behind it by nothing, so a send behind any of them was allowed: a `curl` to
+the posting endpoint behind each, and `bash post.sh`, `python3 post.py` and the other commands
+the gate refuses behind a short loop's head and behind a bare test (measured 2026-12-08 on the
+gate of main, which allowed all 75 rows of the suite that put a send behind a form). Now each
+command found is judged where it is written, by the same `judge()` every command goes through:
+what feeds the text feeds it, a string a shell in it is handed is read as a command line, and a
+form behind `repeat N`, `coproc` or a function with no name is found the same way. A brace glued
+to the command, which zsh reads as the brace of a group (`for x (1) {CMD}`), is read apart from
+it. A group in parentheses behind a form is read as a command line of its own, and is refused as
+unread where a pipe feeds it, since the line read alone has lost what the pipe carries. Past eight
+commands behind forms in one command's text, a typed command is refused as unread and a script on
+disk is left alone. Every such refusal says that zsh runs the words behind the quoted head "as a
+command, so they are read as one", which is how the suite tells this rule's refusals from another
+rule's. Each form in the suite was run in zsh 5.9 with stand in programs to confirm that zsh
+takes it and runs the command behind it. The forms every shell shares (`for x in 1 2; do CMD;
+done`, `if CMD; then`, `case x in x) CMD ;; esac`) the reader already cuts into commands, and
+nothing changes for them. The gate does this reading itself until it moves onto the shared
+reader's own reading of zsh (claude-config#4049), which would replace it. Suite: the section for
+this rule in `test-slack-drafts-unknown-program.sh`.
+
 Code a command carries for python3 (`-c`, a heredoc, a here string, or written out and piped in)
 is also read for a file it names in its own text (`lib/py-file-runs.py`, `Judge.py_file_runs`,
 claude-config#3397). Before, it was read for the endpoint it names, the modules it imports and
