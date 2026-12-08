@@ -2024,6 +2024,26 @@ bundle budget, which cannot avoid one. The thresholds were measured against the 
 its last 40 real pushes, and each hook's header records the numbers and the cases it deliberately
 does not catch.
 
+A push is judged the same wherever in its repository it is typed (#4050). Every push hook that
+takes the folder the push runs in stands at the top of the repository before it reads a path:
+git reads a pathspec, lists a tree and archives one relative to the folder it runs in, so a
+reading taken in a subfolder judges that folder alone, or nothing, with nothing said. The paths a
+`git add` names
+are still read in the folder the command runs in, which is where they are written from, through
+`ps_pending_files_in`; a hook that cannot enter that folder refuses the push or says it skipped,
+since a reading that did not happen is not a commit that takes nothing. A hook
+whose subject can sit in a subfolder (the source roots of one package of a repository of several,
+or the build output and `public/` of an app kept below the top) reads that folder as well as the
+top, on purpose and under a name of its own, and refuses when either reading would. Each finding
+is said under the folder its paths are written from. Such a hook names that folder from the top
+through `ps_folder_from_top`, and a folder that cannot be named is never taken for the top: the
+hook refuses, or judges the top and says what it did not read. A hook that cannot find the top of
+the repository, or cannot enter it, refuses the push or says it judged nothing, and never passes
+it with nothing said. A build below the top has a bundle record of its own, so two builds in one
+repository are never judged against each other's total. `test-push-hooks-read-from-top.sh` fails
+when a push hook reads a path before it stands at the top, or exits quietly where it asks for the
+top, and its header says what it cannot see.
+
 <table>
 <thead>
 <tr><th>Hook</th><th>What fails a push</th><th>Escape hatch, one command only, explained first</th></tr>

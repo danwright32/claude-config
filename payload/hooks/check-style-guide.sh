@@ -109,6 +109,19 @@ scanner_refusal() {  # $1 = what is wrong
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# A pathspec is read relative to the folder git runs in, and the paths a push never scans are
+# written from the top of the repository, so the diffs below are taken from the top: read in a
+# subfolder they cut the scan to that folder (claude-config#4050). The folder the command runs in
+# is kept for the one reading written relative to it: the paths its git add names.
+run_dir="$PWD"
+top_refusal() {  # $1 = what is wrong
+  echo "PUSH BLOCKED: $1, so check-style-guide.sh read nothing this push carries and cannot judge it for an em dash, en dash or emoji, and a push it cannot judge is not let through as clean." >&2
+  echo "Run the push from inside the repository's work tree, or, for this one command: SKIP_STYLE_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+[ -n "$top" ] || top_refusal "git could not name the top of the repository holding $run_dir"
+cd "$top" 2>/dev/null || top_refusal "check-style-guide.sh could not enter $top, the top of the repository holding $run_dir"
 
 # The ref to judge against comes from the shared helper, not from a copy here (claude-config#339).
 # A second push gate needed the same answer, and two copies of "what is this push being compared
@@ -189,11 +202,18 @@ if [ "$commit_in_chain" -eq 1 ]; then
   # What the commit will take beyond the index, from the one reader every push hook shares
   # (claude-config#442, #457). This hook turned the add's scope into files itself, and so did two
   # others, each its own way; one of them read the whole working tree (L613).
-  pending_list="$(ps_pending_files "$cmd")"
+  pending_list="$(ps_pending_files_in "$run_dir" "$cmd")"
+  # Its first line is always a verdict, so an empty answer is a reading that did not happen: the
+  # folder could not be entered. Taken for a commit that carries nothing beyond the index, it let
+  # the push through unjudged.
+  [ -n "$pending_list" ] || {
+    echo "PUSH BLOCKED: check-style-guide.sh could not go back to $run_dir, the folder this command was typed in, so the files its git add names were not read and what the commit carries was not judged for an em dash, en dash or emoji. A push it cannot judge is not let through as clean." >&2
+    echo "Nothing here is a finding about your change. Run the command again from a folder that still exists, or, for this one command: SKIP_STYLE_CHECK=1 <your original git push command>" >&2
+    exit 2
+  }
   # WIDENED: the add could not be read (or names a path that is not there), so the list is the
   # whole working tree, and the refusal says so (L98, L11).
   [ "${pending_list%%$'\n'*}" = "WIDENED" ] && scope_unknown=1
-  top="$(git rev-parse --show-toplevel 2>/dev/null)"
   loop_input="$(printf '%s\n' "$pending_list" | tail -n +2)" || true
   while IFS= read -r f; do
     [ -n "$f" ] || continue
