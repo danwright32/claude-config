@@ -2008,6 +2008,53 @@ and Dan's to decide. And the aliases are read by the reader the work names judge
 (`expand_alias`), asked through a second mode of the same file, so there is one reader of `gh
 alias list` and the guard's own list of gh's commands only saves starting it.
 
+The address a `gh api` call is sent to (#4599). The reader took a call as GraphQL only when its
+address was the bare word `graphql`, and gh sends `/graphql` and the whole address to the same
+place. Two things can be known about an address and only one was measurable. Where gh sends each
+spelling was measured against the real gh with every connection handed to a closed local port,
+and the suite keeps asking it. What GitHub's servers do with a path that is not written exactly
+was not, because asking them is a request to GitHub. So the reader places an address only when
+the request gh makes is exactly GitHub's GraphQL address or a plainly written merge endpoint, and
+refuses a call that names a merge at any address a looser reading could take for either. Refusing
+is the side to be wrong on: a spelling that turns out harmless costs a retyped address, and one
+read as harmless that a server accepts is a merge no gate saw. An Enterprise host is refused the
+same way, by `--hostname` or by a whole address. gh does send GraphQL there (measured:
+`https://<host>/api/graphql`), but the gates resolve a GraphQL merge's node by asking gh with no
+host named (`mt__node_target`), which is github.com, so a node from another host would be judged
+as whatever github.com holds under that id, or as nothing, and reading the wrong pull request is
+worse than reading none. The REST route keeps its
+reading of `--hostname`, since there the host is part of the repository the gates ask about.
+
+The filter in front of that reader (`mfw_names_graphql`) answers from a command's text, and it
+was wrong in both directions before it settled. It first left placeholders out, so an address the
+reader refuses never reached it, and then took a placeholder anywhere as a possible GraphQL
+address, so a comment body piped to `repos/{owner}/{repo}/issues/7/comments` was copied into a
+file and an alias sending one was refused as a GraphQL call. It now asks the reader's own
+question, whether the placeholder may be the last segment of the address. Two narrower readings
+were weighed and left. Reading `repos/{owner}/{repo}` at the end of an address as the repository,
+which the reader does, needs the words before the placeholder, and a quoted address with a space
+in it (`'x repos/{owner}/{repo}'`) is the same text as two words, so the filter would pass an
+address the reader refuses. Asking the reader itself costs a Python start on the calls the filter
+exists to keep from it. So the filter may be wider than the reader and must never be narrower, one
+definition is asked everywhere it can be loaded, and the suite holds it to the reader's own
+placing of each address.
+
+That filter was asked only beside a file, since a GraphQL document that names no merge in the
+command has to come from one. A merge endpoint needs no file: a PUT to
+`repos/acme/widget/pulls/7/%6Derge`, or to `.../pulls/7/{repo}` in a checkout whose repository
+is named merge, holds none of a merge's words, and the reader, which refuses both, was never
+handed either. So the endpoint has its own filter (`mfw_names_merge_endpoint`), which shares the
+reading of escapes and placeholders and adds the word merge in any capitals. It is asked only of
+a text that names `api`, the one gh command that requests an address. Without that test every
+command holding an escape (a printf format, a date format, an encoded URL) would load the reader
+in every merge gate. The cost of the test is that the word can be split by shell quoting
+(`gh a''pi`), as the word merge always could, and the guard on gh, which reads the words gh was
+handed, is what sees those. An address held in a variable, and one in a script file the command
+runs, are left to the readings that start from a merge's words: widening which variables are
+filled in sends more commands to the refusal for too many combinations, and the script reading
+keeps only the lines that name a merge, so each is a change to that reading and not to this
+filter.
+
 A session that started before the guard was installed has no guard in front, and the command hook
 cannot see its scripts' writes. Two ways were weighed: refuse every script that might make one, or
 keep that session's checks exactly as they were and tell it. Refusing would stop
@@ -4704,4 +4751,63 @@ Claude Code writes a call to the transcript". The choices:
 - **The builder model gate lets through what the review gate refuses.** A transcript it cannot
   tie to the session is one it cannot count builders in, and it lets that through with a notice,
   as it always has a transcript it could not read: it fails open by design (#2027).
+
+## A record that has stopped is told from one that is behind by the age of its newest line (#4653)
+
+One long work MacBook session had `gh pr create` refused every time, the resend included, for two
+branches whose reviews had finished: its transcript (31.6 MB, compacted about five times) had
+stopped taking tool calls, its last lines were ones Claude Code writes about the session, and
+neither refused call's id was in any transcript. That session ran the gate as it was before
+#4634, which refused a call the record did not hold. Since #4634 such a call passes and the
+session is told the record was behind, which for a stopped record is wrong twice over: it says
+the call had not been written yet, and that only a reviewer started in the same message went
+unread, where every call since the stop did. And a reviewer the stopped record holds as running
+or unread is refused for good, each time with a way out (wait, `TaskStop`, end the turn) whose
+doing that record will never show. Built: the first thing the issue asks for, the gate saying so
+in plain words with a new session as the remedy. Its open question, judging the reviews from
+another record, is left open. The choices:
+
+- **The answer does not change, only its words.** What passed still passes and what was refused
+  is still refused, under the same case in the ledger. Not built: holding an opening because its
+  record has stopped, and reading the reviews from another record (the lessons review's state
+  folder holds no review agent). Either changes what the gate decides and is Dan's to pick.
+- **Stopped is the call missing and the newest line of the conversation older than 30
+  minutes.** A line of the conversation is one whose type is `user` or `assistant`; every other
+  type is left out, since those are what a stopped record went on getting. Measured on
+  2026-12-07 on the personal MacBook over 555 transcripts (1.5 GB, the last ten days, load
+  average 30 to 52): over 23,199 tool calls the newest line of an earlier message was at most
+  266 seconds older than the call (99 in 100 within 61 seconds), and over 2,704 Bash calls that
+  followed another call in their message the most it can have been when the later call's hook
+  started was 323 seconds; none of either passed 600. Over all 42,644 assistant lines the most
+  was 809, and a turn that began after 30 minutes with no line of the conversation began with a
+  `user` line 51 times of 51, so a long wait on a review agent leaves a fresh line before the
+  turn's first call. Built from parts, a Bash call at its ten minute limit ahead of the opening
+  in one message, the largest gap before a call and the gate's own 60 seconds come to 926. The
+  margin is 1,800 (`STALLED_AFTER` in `lib/session_record.py`), about twice either. It leans
+  late on purpose: called too early, a session at work is told to give up
+  on itself, and called late, the old words stand for half an hour longer.
+- **What the margin does not cover**, none of it in the sample: a Mac that slept in the middle
+  of a turn, whose newest line is from before the sleep, and a picker that waited on Dan ahead
+  of the opening in the same message. Each would be told once that the record reads as stopped,
+  with the answer as it would have been.
+- **The words say what was read, and keep the reviewer's findings.** The age and the missing
+  call are measured and the cause is not, so the gate says the record reads as stopped, and
+  that a record only behind is behind by minutes at most (809 seconds was the most read, on
+  2026-12-07). A refusal does not tell the session to give a reviewer up: its report reaches the
+  session as a notice whatever the record holds, so the session is told to read one that
+  arrives, fix what it finds and run the opening once more, which a record that slept through a
+  turn then passes or refuses as usual. Only where the same refusal comes back is Dan's new
+  session named.
+- **A subagent's opening is never called stopped.** Its call is looked for in the agent's own
+  record, and the session's stands still for as long as the agent works, so its age says nothing.
+- **Dan is shown a stopped record, where he is not shown one that is behind.** A late line is
+  the usual case and gives him nothing to do; a stopped record is rare and the remedy, a new
+  session, is his to start.
+- **The clock has a seam.** `REVIEW_BEFORE_PR_NOW` hands the reader a moment in place of the
+  Mac's clock, as `REVIEW_BEFORE_PR_RECORD_SLEEP` stands in for its wait, so the suite's rows
+  are stamped for a fixed moment and no load can turn them. It moves only which words are said:
+  a value that is no number, or not a finite one, is not taken and the Mac's clock is asked.
+- **Why the record stopped is not known.** The transcript was on the work MacBook and was not
+  read here, and a stop was not reproduced: the README's readings found a 12.7 MB transcript
+  written like a small one and did not try a conversation that long.
 

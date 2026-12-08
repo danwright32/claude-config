@@ -310,7 +310,8 @@ def make(interpreter, shells, awks, senders):
             name, or write or remove that file: no variable they hold is bound again (sh_binds), no
             command binds a name it does not spell out (sh_indirect), none names the module's file,
             and every command runs a program known to write nothing (NON_WRITERS, by a name written
-            out) that is not one of the script's own functions and not in RAW_CHANGERS, with no
+            out) that is not one of the script's own functions, defined anywhere in a line
+            (exact_defined in lib/exact-output.py), and not in RAW_CHANGERS, with no
             redirection writing a file that may be the module; and nothing before start was sent to
             the background, where it runs on past the write (claude-config#2912).
 
@@ -336,7 +337,7 @@ def make(interpreter, shells, awks, senders):
             module = os.path.basename(want)
             if module in between:
                 return False
-            funcs = self.sh_funcs(s)
+            funcs = self.exact_defined(s)
             for p in self.shell["raw_struct"]["parts"]:
                 if not (start <= p["start"] < end):
                     continue

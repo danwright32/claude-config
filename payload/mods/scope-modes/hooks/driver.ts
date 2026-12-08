@@ -661,8 +661,8 @@ export const REST_RESUME = 'Sleep mode: this session rested so its mods could lo
 
 /**
  * The background work still working, counted (#2511): a subagent the job watcher has seen move in
- * the last twenty minutes, a job this session kept that has not stalled, and a Monitor Claude Code
- * lists as running with the stop (#2897), named by its tool. Null for none.
+ * the last twenty minutes, a job this session kept that has not stalled, and a Monitor this session
+ * started that Claude Code lists as running with the stop (#2897, #4580), named by its tool. Null for none.
  */
 export const busyWords = (subagents: number, keptJobs: number, monitors = 0): string | null => {
   const part = (n: number, one: string) => (n > 0 ? [`${n} ${one}${n === 1 ? '' : 's'}`] : [])
