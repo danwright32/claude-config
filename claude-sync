@@ -44,7 +44,7 @@
 #   claude-sync memory-backup-setup <url>  # back this Mac's memory notes up to that private repository
 #   claude-sync memory-backup     # one backup pass; the launch agent runs this every 5 minutes
 #   claude-sync memory-restore <url>       # bring the memory notes back on a new Mac
-#   claude-sync memory-drill      # check the private repository holds every note; the launch agent runs it weekly
+#   claude-sync memory-drill      # check the private repository holds every note; a launch agent checks daily and drills once 6 days have passed since one passed
 #   claude-sync help
 #
 # Env overrides (mainly for tests): CLAUDE_HOME, SYNC_REPO, SYNC_NO_GIT=1,
@@ -16730,12 +16730,12 @@ report_automatic_jobs(){
   # so it is never offered. One left on disk is named with the remedy that does run here, retire
   # again, which removes whatever agents it finds and keeps the first record.
   if this_mac_is_retired; then
-    [ -f "$tp" ] && left="com.claudesync.timer"
-    [ -f "$wp" ] && left="${left:+$left, }com.claudesync.watch"
-    [ -f "$agentdir/$LEFTOVERS_LABEL.plist" ] && left="${left:+$left, }$LEFTOVERS_LABEL"
-    [ -f "$agentdir/$PROCESSES_LABEL.plist" ] && left="${left:+$left, }$PROCESSES_LABEL"
-    [ -f "$agentdir/$NIGHTLY_SUITE_LABEL.plist" ] && left="${left:+$left, }$NIGHTLY_SUITE_LABEL"
-    [ -f "$agentdir/$LAPSED_CLAIMS_LABEL.plist" ] && left="${left:+$left, }$LAPSED_CLAIMS_LABEL"
+    local label
+    while IFS= read -r label; do
+      [ -n "$label" ] && [ -f "$agentdir/$label.plist" ] && left="${left:+$left, }$label"
+    done <<AGENT_LABELS
+$(agent_labels)
+AGENT_LABELS
     if [ -z "$left" ]; then
       echo "automatic sync: off, because this Mac is retired (said at the top): no claude-sync launch agent is installed, which is how retire leaves it."
     else

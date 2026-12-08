@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The backup of this Mac's Claude memory notes (~/.claude/projects/*/memory) to a private
 # repository of its own. claude-sync runs it: `memory-backup` every 5 minutes from a launch agent,
-# `memory-drill` once a week, and `stuck` reads its records. Every time written here is a setting,
+# `drill-if-due` daily from another, which drills once 6 days have passed since a drill passed, and
+# `stuck` reads its records. Every time written here is a setting,
 # in claude-sync's launch agents or the constants below, not measured.
 #
 #   memory-backup.sh setup <repository url>    start backing up to that repository, then back up
@@ -185,7 +186,13 @@ backup_pass(){
     rm -f "$STATE/held"
   fi
   if ! g diff --cached --quiet; then
-    if ! out="$(g commit -q -m "Back up memory notes" 2>&1)"; then
+    # A launch agent can run with no git name or email set, where git refuses to commit.
+    if g config user.email >/dev/null 2>&1; then
+      out="$(g commit -q -m "Back up memory notes" 2>&1)"
+    else
+      out="$(g -c user.name="Memory backup" -c user.email="memory-backup@localhost" commit -q -m "Back up memory notes" 2>&1)"
+    fi
+    if [ $? -ne 0 ]; then
       record_run failed "git could not commit: ${out:0:200}"; return 1
     fi
   fi
@@ -258,11 +265,21 @@ refuse_foreign_checkout(){
 }
 
 setup_locked(){   # url
-  local url="$1"
+  local url="$1" refs
   refuse_foreign_checkout || return 1
+  if ! is_set_up; then
+    # Nothing printed means an empty repository only when ls-remote succeeded: a wrong address or a
+    # failed sign in prints nothing too, and starting a fresh history then would fork the backup.
+    mkdir -p "$STATE" || return 1
+    if ! refs="$(GIT_TERMINAL_PROMPT=0 git ls-remote "$url" 2>"$STATE/ls-remote.err")"; then
+      echo "could not reach $url, so nothing was set up: $(head -c 300 "$STATE/ls-remote.err" | tr '\n' ' ')" >&2
+      rm -f "$STATE/ls-remote.err"; return 1
+    fi
+    rm -f "$STATE/ls-remote.err"
+  fi
   if is_set_up; then
     git --git-dir="$CHECKOUT" remote set-url origin "$url" 2>/dev/null || git --git-dir="$CHECKOUT" remote add origin "$url"
-  elif [ -n "$(GIT_TERMINAL_PROMPT=0 git ls-remote "$url" 2>/dev/null)" ]; then
+  elif [ -n "$refs" ]; then
     # A repository that already holds notes: bring them here first, or the first pass would read
     # every note this Mac lacks as deleted and push a backup without them.
     clone_and_restore "$url" || return 1

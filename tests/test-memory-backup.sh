@@ -360,5 +360,23 @@ out="$(mb10 restore "$REMOTE5" 2>&1)"; rc=$?
 check "restore after a killed one: exits 0 ($out)" [ "$rc" -eq 0 ]
 check "restore after a killed one: clears the temporary clone it left" [ ! -e "$H10/.claude-memory-backup.partial.99999" ]
 
+# --- setup against a repository it cannot reach ---
+H11="$WORK/home11"; plant_home "$H11"
+mb11(){ HOME="$H11" CLAUDE_HOME="$H11/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" "$@"; }
+out="$(mb11 setup "$WORK/no-such-repository.git" 2>&1)"; rc=$?
+check "setup, unreachable repository: refused ($out)" [ "$rc" -ne 0 ]
+check "setup, unreachable repository: says it could not reach it" has "$out" "could not reach"
+check "setup, unreachable repository: sets nothing up, so no pass starts a second history" [ ! -e "$H11/.claude-memory-backup" ]
+
+# --- a Mac whose git has no name or email, as under a launch agent with no config ---
+# useConfigOnly stands in for a Mac whose host name gives git no email to guess, where it refuses.
+H12="$WORK/home12"; plant_home "$H12"; REMOTE12="$WORK/remote12.git"; git init -q --bare -b main "$REMOTE12"
+printf '[user]\n\tuseConfigOnly = true\n' > "$WORK/gitconfig-no-identity"
+out="$(env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL EMAIL= \
+  GIT_CONFIG_GLOBAL="$WORK/gitconfig-no-identity" \
+  HOME="$H12" CLAUDE_HOME="$H12/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" setup "$REMOTE12" 2>&1)"; rc=$?
+check "no git identity: setup still backs up ($out)" [ "$rc" -eq 0 ]
+check "no git identity: the notes reach the repository" has "$(git --git-dir="$REMOTE12" ls-tree -r --name-only main 2>/dev/null)" "-proj-a/memory/note.md"
+
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

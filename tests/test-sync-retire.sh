@@ -4,7 +4,8 @@
 # A Mac being cleared for trade in kept com.claudesync.watch and com.claudesync.timer running, so
 # every file deleted from its ~/.claude by hand was sent on as a change to the shared config and
 # removed from every other Mac. retire is the inverse of install-autosync: it records the Mac as
-# retired, unloads and removes all eight agents, and reads launchd back to confirm none is loaded.
+# retired, unloads and removes every agent agent_labels lists, and reads launchd back to confirm
+# none is loaded.
 #
 # Everything runs as a planted Mac: HOME is a throwaway inside WORK and CLAUDE_HOME is its own
 # ~/.claude, so claude-sync treats it as the user's own config and calls launchctl, which here is a
@@ -223,6 +224,12 @@ check "status, record with no time: still says this Mac is retired" has "$out" "
 check "status, record with no time: claims no date" lacks "$out" "retired from the sync on"
 check "status, record with no time: names the way back" has "$out" "To bring it back: rm $RECORD, then claude-sync install-autosync"
 cp "$WORK/record-kept" "$RECORD"
+
+# Every agent install-autosync writes is named when left on a retired Mac, the newest included.
+printf '<plist/>\n' > "$AGENTS/com.claudesync.memory-drill.plist"
+out="$(run status)"
+check "status on a retired Mac: a memory drill agent left on disk is named" has "$out" "com.claudesync.memory-drill is still installed"
+rm -f "$AGENTS/com.claudesync.memory-drill.plist"
 
 # ==== 6. an agent launchd will not let go of is reported, never claimed gone ====
 plant mac-stuck
