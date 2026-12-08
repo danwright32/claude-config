@@ -4931,6 +4931,26 @@ is not in the record either and was not held for, with what to do if it started 
 handed to the session alone and is no notice to Dan: only the session knows whether its message
 started a review agent, and a late line is the usual case for a call that follows a tool result.
 
+A record Claude Code has stopped writing calls to is told from one that is only behind (#4653):
+the call's line has not come and the newest line of the conversation the record holds (a line
+whose type is `user` or `assistant`, whatever else was written after it) is more than 30 minutes
+old, a margin set from readings of 2026-12-07. The answer is the one it would have been, in
+other words, and the words are that the record reads as stopped: the age and the missing call
+are what was read, never why, and a Mac that slept in the middle of a turn reads the same way
+once. An opening that passes says so, for how long and since which line, that a review agent
+started since is not in it and was not held for, and that the remedy, where a later call says
+the same, is a new session; Dan is shown this too, a session being his to start. An opening
+refused for a review agent the record holds as running or unread is refused under the same
+case. Where the refusal named a wait, a `TaskStop` or the turn's end, none of which a stopped
+record will ever show, it says to read the agent's report, which reaches the session as a
+notice whatever the record holds, to fix what it finds, and to run the opening once more; and
+that where the same refusal comes back, Dan can open the pull request from a new session. A
+subagent's opening is never called stopped: the session's record stands still while an agent
+works. The margin is `STALLED_AFTER` in `lib/session_record.py`, with what it was measured from
+below ("When a record has stopped"); `REVIEW_BEFORE_PR_NOW` hands the reader a moment, in
+seconds, in place of the Mac's clock, for the suite, and one that is no moment (no number, or
+one that is not finite) is not taken.
+
 A payload that does not hold gh as a word of its own with pr after it leaves at the first test,
 before any library is loaded, which is nearly every command. One that does hold them (`gh pr
 view`, a command quoting those words) goes on to the libraries and is let go by the shared
@@ -4963,7 +4983,9 @@ only in the second case.
 What it does not see: a reviewer dispatched without the line, a reviewer a subagent dispatched
 (its call is in the subagent's transcript), a reviewer started in the same message as the
 opening where Claude Code had not written that message to the record when the wait ran out (the
-session is told each time, as above), findings that were shown and not fixed, and the
+session is told each time, as above), every reviewer started after the record stopped taking the
+session's calls (the session and Dan are told each time, as above, and until the margin has
+passed it reads as a record that is behind), findings that were shown and not fixed, and the
 session's own reading of the diff, which has no running state. Nor an opening the shared reader `ps_is_gh_pr_create` does not
 read as one, which no gate that reads an opening sees: gh or one of its words held in a variable
 or made by a command substitution, a backslash inside the word gh, `gh api` or curl writing to the
@@ -5154,7 +5176,8 @@ what it does when its own line is not there:
 
 - `lib/review-agents.py`, for `review-before-pr-gate.sh`: the record tied to the session, read
   up to the call where it can be. Without the call's line the review agents are read from the
-  record as it stands, and the session is told so.
+  record as it stands, and the session is told so: that the record was behind, or, by
+  `stopped_since()`, that it has stopped ("When a record has stopped", below).
 - `builder-model-gate.sh`: the record tied to the session, to count earlier builder dispatches.
   The call is left out of the count where it is there and is never looked for.
 - `lib/announce-approval.py`, for `announce-answer-note.sh`: the picker's own words, on a line
@@ -5174,6 +5197,56 @@ in code naming the transcript or the call's id, anywhere but the shared reader. 
 source file under `payload/hooks` and `payload/mods` but suites, fixtures and type declarations,
 keeps no list of files let off, and matches the shape of such a wait in text: a wait made
 through a helper named for something else is not seen.
+
+#### When a record has stopped (#4653)
+
+A transcript can stop taking the session's calls while the session goes on working. One long
+work MacBook session's did (31.6 MB, compacted about five times): its last lines were ones
+Claude Code writes about the session, and the ids of the calls it went on making were in no
+transcript. Why it stopped is not known, and it was not reproduced here.
+
+`session_record.py` says so with two functions. `newest_message()` answers with the last line
+of the record that is a line of the conversation, its type `user` or `assistant` and its
+timestamp one that reads as a time, read from the end of the file so a long record costs what
+its tail does. `stopped_since()` answers with that line's time and its age where the age is
+more than `STALLED_AFTER`, 1,800 seconds (set from the readings of 2026-12-07 below), and with
+nothing otherwise, a record holding no such line included. A hook asks it only once its own call's line has not come, so a record that holds
+the call is never called stopped, however old its lines are.
+
+What the margin was measured from, on the personal MacBook on 2026-12-07 at load average 30 to
+52, over the 555 session transcripts of 1 MB or more changed in the ten days before that fit in
+1.5 GB (the largest 402 MB), reading types, ids and timestamps only:
+
+- Over 23,199 tool calls (2026-12-07), the call's own time less the newest line of an earlier
+  message of the conversation, which is the age a hook sees in a record behind by the current
+  message: half within 8 seconds, 99 in 100 within 61, the most 266. None passed 300.
+- Over 2,704 Bash calls that followed another call in their message (2026-12-07), the most
+  that age can have been when the later call's hook started (the earlier call's result less the
+  newest line before the message): 99 in 100 within 151 seconds, the most 323, 2 past 300, none
+  past 600.
+- Over all 42,644 assistant lines (2026-12-07), calls or not, the same age: 99 in 100 within 63
+  seconds, one at 809, no other past 300. And a turn that began after the record had sat 30
+  minutes with no line of the conversation began with a `user` line each time, 51 of 51 (a
+  prompt typed, or a queued notice shown as one), so a session that waited a long while on a
+  review agent has a fresh line in its record before the turn's first call.
+- Only `user` and `assistant` lines are the conversation. `attachment`, `api-request`,
+  `queue-operation`, `pr-link` and `system` lines carry a timestamp and are not, and with
+  `cost-state`, `last-prompt`, `session-owner` and `atis-latch`, which carry none, they are what
+  stands after a record's last line of the conversation (2026-12-07: 6 lines at the median, 15
+  at most). The reader's first test of a line, its bytes, took a line of another type for one 0
+  times.
+- How long a call ran, its line to its result's (2026-12-07): Bash 498 seconds at 99 in 100 and
+  1,011 at most, Agent 150 at most (an agent runs in the background), a picker waiting on Dan
+  22,470.
+
+The margin is about twice the largest age read on 2026-12-07 (809 seconds) and about twice a
+worst case built from parts: a Bash call at its ten minute limit ahead of the opening in the same
+message, the largest gap before a call (266) and the gate's own 60 seconds, 926 in all. How long
+a call's line takes to land once its hook has started was not
+read again; it is above, at 1.12 seconds at most. Not in the sample, and so not covered: a Mac
+that slept in the middle of a turn, and a picker that waited on Dan ahead of the opening in the
+same message. Tests: `hooks/test-session-record.sh` for the two functions, and section 4a of
+`hooks/test-review-before-pr-gate.sh` (rows T6) for what the gate says.
 
 #### Scoring the review itself
 
