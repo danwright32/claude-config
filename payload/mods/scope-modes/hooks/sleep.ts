@@ -26,7 +26,11 @@ export type SleepRecord = {
   bootTime: number
   /** This boot's session (sysctl kern.bootsessionuuid), which only a restart changes: absent on a record written before it was kept, or when it could not be read. */
   bootSession?: string
-  /** Where the night's report goes (written by phase 4, #835); since #1287 the /sleep session's own. */
+  /**
+   * Where the night's report goes (written by phase 4, #835); since #1287 the /sleep session's own,
+   * in reports/<generation>/ beside the notes, where the report script writes every report whatever
+   * folder a record names (#4613).
+   */
   report: string
   /**
    * One report per session with news (#1287): each names its own in reports/<generation>/<session>.path,
@@ -280,6 +284,9 @@ export const notesOf = (home: string, generation: string) => `${sleepDir(home)}/
 
 /** What the night's report says needs Dan, beside its notes, as hooks/lib/sleep-report.py names it (needs_path, #1665). */
 export const needsFileOf = (home: string, generation: string) => notesOf(home, generation).replace(/\.jsonl$/, '.needs.json')
+
+/** The whole night's report beside its notes, as hooks/lib/sleep-report.py names it (night_report_path, #4613). */
+export const nightReportOf = (home: string, generation: string) => notesOf(home, generation).replace(/\.jsonl$/, '.report.md')
 
 // Once a command is abandoned (interrupted, or its question dismissed), Claude Code refuses every
 // call the command's hook makes after it, each failing as "$.<noun>.<verb>(...) aborted" (#1677,
