@@ -5,12 +5,12 @@
 #
 # test-merge-when-ready.sh ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners
 # on 2026-11-24 (exit 124), which stopped the config sync between the two Macs: one piece held
-# against a fixed deadline had grown to most of it (L315). Its sections are now six suites, each
-# dealt to a part by its own measured cost (claude-config#3572): test-merge-when-ready.sh (its
-# documentation checks and sections 1 to 10), -heads (11 to 21), -turn (22 to 26b), -line (27 to
-# 30), -untested (31 to 33) and -bypass (the bypass merge and sleep mode). Every check is as it was,
-# and each section keeps its number, so "section N" in a comment names the section of that number
-# in whichever of the six holds it.
+# against a fixed deadline had grown to most of it (L315). Its sections are now seven suites, each
+# dealt to a part by its own measured cost (claude-config#3572, #4519): test-merge-when-ready.sh (its
+# documentation checks and sections 1 to 9b), -ci (9c to 10), -heads (11 to 21), -turn (22 to 26b),
+# -line (27 to 30), -untested (31 to 33) and -bypass (the bypass merge and sleep mode). Every check is
+# as it was, and each section keeps its number, so "section N" in a comment names the section of that
+# number in whichever of the seven holds it.
 #
 # The world they run in (the fake gh, the injected clock and sleep, the stub gates and review
 # checker, the checkout, the counters and the result line) is lib/merge-when-ready-harness.sh, the
@@ -309,8 +309,10 @@ UT="$WORKDIR/ut"; UT_TMP="$WORKDIR/ut-tmp"; mkdir -p "$UT"
 # anywhere in a suite as a scan of the whole repository, and took this suite for one, which the
 # repository's floor of named scanners then failed on (claude-config#3365). This suite scans no
 # repository: the clone holds a fixture's three suites.
-cat > "$STUBS/untested-runner.sh" <<'EOS'
-#!/usr/bin/env bash
+# It waits only on conditions, through lib/hang-wait.sh, never for a fixed time (claude-config#4481):
+# the helper looks on the injected clock, so how many looks fit in a real second is the machine's.
+printf '#!/usr/bin/env bash\n. %q\n' "$DIR/lib/hang-wait.sh" > "$STUBS/untested-runner.sh"
+cat >> "$STUBS/untested-runner.sh" <<'EOS'
 if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
   printf 'deal\n' >> "$ST/runner-calls"
   [ -e "$ST/runner-deal-fails" ] && { echo "run-all-tests: the deal could not be made" >&2; exit 1; }
@@ -327,8 +329,11 @@ mine="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p { print $2 }' "$HOOK_TESTS_D
 n="$(printf '%s\n' "$mine" | grep -c .)"
 mode="$(cat "$ST/runner-mode" 2>/dev/null)"
 case "$mode" in
-  sleep) printf '%s\n' "$$" > "$ST/runner-pid"; sleep 30; echo woke > "$ST/runner-woke"; exit 0 ;;
-  slow) sleep 2 ;;
+  # Runs until it is stopped: nothing writes runner-release, so only the hang ceiling ends it.
+  sleep) printf '%s\n' "$$" > "$ST/runner-pid"; hang_wait '[ -e "$ST/runner-release" ]' 1; echo woke > "$ST/runner-woke"; exit 0 ;;
+  # Still running until the helper's injected clock has moved on 20 seconds (a setting, not
+  # measured: four of its looks at the heartbeat of 10 these cases set), so those looks see it run.
+  slow) printf '%s\n' "$$" > "$ST/runner-pid"; c0="$(cat "$ST/clock")"; hang_wait '[ "$(cat "$ST/clock")" -ge $(( c0 + 20 )) ]' ;;
   # A failing suite whose own output runs long, so the verdict is far down the runner's lines.
   longfail) for i in $(seq 1 250); do echo "    noise line $i"; done; mode=fail ;;
 esac
@@ -345,6 +350,8 @@ case "$mode" in
   fail) echo "    expected 1, got 2"; echo "1 of $n SUITES FAILED: $bad"; exit 1 ;;
   notrun) echo "1 SUITE(S) COULD NOT RUN HERE: test-a.sh"; echo "ALL $((n - 1)) SUITES THAT COULD RUN PASSED, and 1 could not run here"; exit 0 ;;
 esac
+# A step a case queues for the moment its suites have passed, before the helper can see them end.
+[ ! -s "$ST/on-runner-end" ] || . "$ST/on-runner-end"
 echo "ALL $n SUITES PASSED"
 EOS
 chmod +x "$STUBS/untested-runner.sh"
@@ -589,6 +596,70 @@ if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then alive=alive; else alive=gon
 check_eq "#3312 and that runner is gone too" "gone" "$alive"
 check_eq "#3312 before its work could finish" "0" "$(count runner-woke woke)"
 
+# While the suites run here, a "suites" record says so to lib/mac-hold.sh, the reader an agent runs
+# before a long run (claude-config#3927). It is keyed to the runner's own process, so a helper killed
+# outright leaves a record that holds only while its orphaned suites still run, and it is gone once
+# they end, however they end. A step at each of the helper's sleeps copies the record it finds; one
+# at the merge counts what is left by then.
+. "$DIR/lib/hang-wait.sh"
+hold_seen='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; [ -z "$f" ] || cp "$f" "$ST/hold-seen"'
+suites_left(){ grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | wc -l | tr -d ' '; }
+field(){ awk -v k="$1" '$1 == k { sub(/^[^ ]* /, ""); print; exit }' "$ST/hold-seen" 2>/dev/null; }
+# The reader's first line, on the suite's clock, with no load window or full run slot of this Mac's.
+ut_hold(){
+  local o
+  o="$(MAC_HOLD_NOW="$(cat "$ST/clock")" LOAD_WINDOW_DIR="$WORKDIR/ut-load-window" HOOK_TESTS_SLOT_DIR="$WORKDIR/ut-slot" bash "$DIR/lib/mac-hold.sh" 2>&1)"
+  printf '%s\n' "${o%%$'\n'*}"
+}
+ut_state; printf slow > "$ST/runner-mode"
+printf '%s\n' "$hold_seen" "$hold_seen" "$hold_seen" > "$ST/on-sleep"
+printf '%s\n' 'grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | wc -l | tr -d " " > "$ST/hold-at-merge"' > "$ST/on-merge"
+out="$(MWR_HEARTBEAT_SECONDS=10 MWR_UNTESTED_MAX_SECONDS=1000000 ut_run 7 --squash)"; rc=$?
+check_eq "#3927 suites that pass with a hold recorded merge" "0" "$rc"
+check_eq "#3927 while the suites run a suites record holds this Mac" "suites" "$(field phase)"
+check_eq "#3927 keyed to the runner's own process, not the helper" "$(cat "$ST/runner-pid" 2>/dev/null)" "$(field pid)"
+check "#3927 with the start time it had, so a reused pid is not believed" "$(date +%Y)" "$(field start)"
+since="$(field since)"; until="$(field until)"
+check_eq "#3927 good until the bound plus a minute's slack" "$(( ${since:-0} + 1000000 + 60 ))" "${until:-none}"
+check_eq "#3927 and gone once they pass, before the merge" "0" "$(cat "$ST/hold-at-merge" 2>/dev/null || echo 'never asked')"
+check_eq "#3927 with nothing left after the run" "0" "$(suites_left)"
+
+ut_state; printf fail > "$ST/runner-mode"
+printf '%s\n' "$hold_seen" > "$ST/on-sleep"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#3927 a failing suite still refuses the merge" "1" "$rc"
+check_eq "#3927 and a failed run leaves no suites record" "0" "$(suites_left)"
+
+ut_state; printf sleep > "$ST/runner-mode"
+out="$(MWR_UNTESTED_MAX_SECONDS=60 ut_run 7 --squash)"; rc=$?
+check_eq "#3927 suites stopped at their bound leave no suites record" "0" "$(suites_left)"
+
+# Stopped by a signal while the suites run: the exit trap stops them and removes the record.
+stop_step='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; if [ -n "$f" ]; then cp "$f" "$ST/hold-seen"; : > "$ST/on-sleep"; kill -TERM "$helper_pid"; fi'
+ut_state; printf sleep > "$ST/runner-mode"
+printf '%s\n' "$stop_step" "$stop_step" "$stop_step" > "$ST/on-sleep"
+out="$(MWR_UNTESTED_MAX_SECONDS=1000000 ut_run 7 --squash)"; rc=$?
+check_eq "#3927 a helper stopped by a signal while its suites run exits for it" "143" "$rc"
+check_eq "#3927 its suites record was there" "suites" "$(field phase)"
+check_eq "#3927 and its exit trap removes it" "0" "$(suites_left)"
+rp="$(field pid)"
+if [ -n "$rp" ] && kill -0 "$rp" 2>/dev/null; then alive=alive; else alive=gone; fi
+check_eq "#3927 with the suites it started" "gone" "$alive"
+
+# Killed outright, the helper runs no trap and its suites run on: the record names their own live
+# process, so the reader holds the Mac while they run and frees it once they end.
+kill_step='f="$(grep -l -x "phase suites" "$MWR_PHASE_DIR"/* 2>/dev/null | sed -n 1p)"; if [ -n "$f" ]; then cp "$f" "$ST/hold-seen"; : > "$ST/on-sleep"; kill -KILL "$helper_pid"; fi'
+ut_state; printf sleep > "$ST/runner-mode"
+printf '%s\n' "$kill_step" "$kill_step" "$kill_step" > "$ST/on-sleep"
+out="$(MWR_UNTESTED_MAX_SECONDS=1000000 ut_run 7 --squash)"; rc=$?
+rp="$(field pid)"
+check_eq "#3927 a helper killed outright while its suites run" "137" "$rc"
+if [ -n "$rp" ] && kill -0 "$rp" 2>/dev/null; then alive=alive; else alive=gone; fi
+check_eq "#3927 leaves its suites running" "alive" "$alive"
+check_eq "#3927 and the reader holds the Mac while they run" "HOLD" "$(ut_hold | cut -d' ' -f1)"
+if [ -n "$rp" ]; then kill -TERM -- "-$rp" 2>/dev/null; kill -TERM "$rp" 2>/dev/null; hang_wait '! kill -0 "$rp" 2>/dev/null'; fi
+check_eq "#3927 then frees it once they end" "FREE" "$(ut_hold)"
+
 # While they run it says it is still running, with how long and how many have finished.
 ut_state; printf slow > "$ST/runner-mode"
 out="$(MWR_HEARTBEAT_SECONDS=10 MWR_UNTESTED_MAX_SECONDS=1000000 ut_run 7 --squash)"; rc=$?
@@ -749,6 +820,44 @@ check_eq "#3312 a run that reused an earlier one of the same tree merges" "0" "$
 check "#3312 saying which run it followed" "The checks at ${UT_HEAD:0:7} reused workflow run 800, which tested the same tree (${UT_TREE:0:12}, on commit 2222222), so its list of what it did not test is used." "$out"
 check_eq "#3312 its records fetched from that run" "1" "$(count gh-calls 'run download 800')"
 check_eq "#3312 and the suite the change touches run here" "1" "$(count runner-calls 'part ')"
+check "#3312 the merge log names what the reused run did not test" "Check suite of workflow run 800, which the checks at ${UT_HEAD:0:7} reused, Not tested by the checks: 3 parts in 3 suites were not tested on the runner" "$out"
+check "#3312 each part of it, the ones not run here too" "    test-a.sh: no Chrome" "$out"
+# The number of parts a run deals into is worked out on each run, up to the workflow's cap
+# (claude-config#4355). A reused run at the cap holds a job per part and up to three artifacts per
+# part, its green-tree record listed last, and GitHub answers one page of per_page items, as the
+# harness does: the record is still found and the run still followed. Installed, with no checkout
+# and so no workflow, the run is held at four parts and the suite says so.
+. "$DIR/lib/whole-number.sh"
+UT_REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+if [ -n "$UT_REPO" ]; then
+  UT_CAP_RAW="$(awk '{ sub(/[[:space:]]#.*$/, ""); l = $0; sub(/^[[:space:]]+/, "", l) } index(l, "HOOK_TESTS_DEAL_MAX_PARTS:") == 1 { v = l; sub(/^[^:]*:[[:space:]]*/, "", v); print v; exit }' "$UT_REPO/.github/workflows/tests.yml" 2>/dev/null)"
+  if ! UT_CAP="$(whole_above_zero "$UT_CAP_RAW")"; then
+    check_eq "#4355 the workflow's cap on parts is read" "a whole number above zero" "'$UT_CAP_RAW'"; UT_CAP=4
+  fi
+else
+  echo "SUITE-NOTE #4355: no claude-config checkout above $DIR, so the workflow's cap is not read and the reused run is held at 4 parts."
+  UT_CAP=4
+fi
+ut_reused "$UT_TREE"
+jq -nc --arg t "green-tree-$UT_TREE" --argjson n "$UT_CAP" '[range(1; $n + 1) as $i | ("part-unmeasured-\($i)", "part-timings-\($i)", "part-cold-cost-\($i)")] + [$t]
+  | {total_count: length, artifacts: map({name: .})}' > "$ST/artifactsjson-800"
+jq -nc --argjson n "$UT_CAP" '[{id: 600, name: "deal"}] + [range(1; $n + 1) as $i | {id: (700 + $i), name: "suites part \($i)"}] + [{id: 602, name: "suite"}]
+  | {total_count: length, jobs: .}' > "$ST/jobsjson-800"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#4355 a reused run at the cap of $UT_CAP parts is followed, and the merge goes on" "0" "$rc"
+check "#4355 its green record found past every part's artifacts" "The checks at ${UT_HEAD:0:7} reused workflow run 800, which tested the same tree" "$out"
+check_eq "#4355 and what each of its jobs said it did not test read once" "$((UT_CAP + 2))" "$(count gh-calls 'check-runs/\(600\|602\|7[0-9][0-9]\)/annotations' | tr -d ' ')"
+# A reused run's notice belongs to the head whose checks reused it. Here the head moves, once the
+# suites have passed, to one whose checks carry a notice of their own. The stand in runner makes the
+# move as it ends, so it lands whether or not the helper looked while the suites ran: the runner can
+# end before the first look (claude-config#4481).
+UT_MOVED=4444444444444444444444444444444444444444
+ut_reused "$UT_TREE"
+printf '%s\n' "printf '%s' $UT_MOVED > \"\$ST/head\"; jq -nc '[{path:\".github\",annotation_level:\"notice\",title:\"Not tested by the checks\",message:\"Every suite measured every part on the runner.\"}]' > \"\$ST/annotations-501\"" > "$ST/on-runner-end"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#3312 a head that moves after a reused run was followed merges" "0" "$rc"
+check "#3312 at the new head" "Merged #7 in acme/widget at ${UT_MOVED:0:7}" "$out"
+check_not "#3312 the reused run's notice is not printed for the new head" "which the checks at ${UT_MOVED:0:7} reused" "$out"
 ut_reused "$UT_TREE"; rm -rf "$ST/artifacts-800"
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#3312 a reused run whose records are gone refuses the merge" "1" "$rc"
