@@ -287,8 +287,8 @@ while IFS= read -r clone; do
         remember "$entry" ;;
       send-blocked|sync-pr-failed|sync-pr-waiting)
         # A push GitHub's rules refused, a sync pull request that could not be opened or read, or one
-        # that failed or has waited past its
-        # bound (claude-config#4675). Said at once: stuck emits them only when they are due, and
+        # that failed or has waited past its bound (claude-config#4675). Said at once: stuck emits them
+        # only when they are due, and
         # keyed on when the stretch began, so a later failure of a new head is said again.
         case "$first" in ''|*[!0-9]*) entry="$clone$T$kind$T?" ;; *) entry="$clone$T$kind$T$first" ;; esac
         if in_list "$told" "$entry"; then remember "$entry"; continue; fi
