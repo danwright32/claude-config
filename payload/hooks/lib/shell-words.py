@@ -301,8 +301,8 @@ def split(s, limit=None):
 RESERVED = {"!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"}
 # coproc starts the command after it beside the shell, in a shell of its own. Every caller has it
 # passed over to reach that command's name, as the words above are, with `repeat` and its count
-# and zsh's short forms (ZSH_PAST, claude-config#4597): read as a command named coproc, repeat or
-# for, the command behind it was judged by no gate that asks for a command by its name. A cd
+# and zsh's short forms (ZSH_PAST, claude-config#4597), since the shell runs the command behind
+# them, and a gate that asks for a command by its name has to be given that name. A cd
 # behind coproc moves no later command either way.
 # A caller that judges these words itself asks for them as the command's name. The Slack drafts
 # gate does, by the asking it makes for the modifiers (the comment on ZSH_MODIFIERS below): it
@@ -1147,6 +1147,10 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     what ended it: ";" (a `;` or a line break), "&&", "||", "|" (a pipe, `|&` too), "&" (sent to
     the background), "#" (a comment), ")" (its subshell or substitution closing), "\\n" (the line
     a heredoc opens on), "case" (the text before a case pattern, its head, ended where the pattern starts) or "end".
+    So a caller can read a command's text as one word for each substitution in it, whose own
+    commands it is given separately, and know which shell each command
+    runs in, a pipeline's members and a backgrounded command each running in one of their own
+    (claude-config#2076).
 
     wholes, a list, is given (cwd, text, start, end, sure) for each command the reading started a
     second command inside of at a brace standing behind that command's name (claude-config#4597):
@@ -1157,10 +1161,6 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     command both as words, and zsh a { where no group is open, so the words behind the brace are
     that command's too. The result and parts are the same whether or not it is asked for, and a
     reading not asked for it keeps what it found for the record builder (_wholes_of).
-    So a caller can read a command's text as one word for each substitution in it, whose own
-    commands it is given separately, and know which shell each command
-    runs in, a pipeline's members and a backgrounded command each running in one of their own
-    (claude-config#2076).
     """
     n = len(s)
     line_break = "\n" if typed or "\n" in s else "; "
