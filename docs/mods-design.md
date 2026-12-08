@@ -11003,7 +11003,9 @@ that rule, 2026-12-07) makes the exception below.
   the record of what an agent branch is built under, whose job is released and never held.
 - **Each job is judged on its own** (`judgedApart`). What judging one job throws is said for
   that job (`merge-hold-unread`, why `job-failed`, with its offer), which is then not held for
-  under the rule of 2026-12-02, and every other job is still judged and held.
+  under the rule of 2026-12-02, and every other job is still judged and held. A merge that then
+  passes is recorded as passed (`merge-passed`) for the jobs that were judged only, and with no
+  such event where the judging of every job failed.
 - **The way out of each hold.**
   - A record a newer version of the guard wrote (it names a format later than this version
     reads): pull the config and start a new session, whose guard reads it. Nothing here writes
@@ -11018,10 +11020,12 @@ that rule, 2026-12-07) makes the exception below.
     made for the work and, once Dan has picked a version, the branch is claimed under it. The
     deleted files are then asked about under that pick, as for any branch claimed twice.
   - A pass that reads under no format: the work is claimed again under an offer Dan picked,
-    with the claim tool for a branch or the cover tool for an issue. `keepPass` sets aside each
-    pass kept for that subject that does not read, whole in `errors.jsonl` first and then
-    removed, and writes the claim where none stands; Dan is shown a line, and the claim tool's
-    answer says why each did not read. Where the error line is not written nothing is removed.
+    with the claim tool for a branch or the cover tool for an issue. `keepPass` writes the
+    claim over such a pass at its own key, its value whole in `errors.jsonl` first, and only
+    once the claim stands removes any other pass of that branch that does not read, each kept
+    the same way. A claim that fails has therefore taken nothing away, and the merge stays
+    held. Dan is shown a line, and the claim tool's answer says why each did not read. Where
+    the error line is not written nothing is written over or removed.
     Only a claim under his pick does this: a pass a tool writes of its own accord (an
     exemption, a pairing, a release) still fails on such a pass, which may be one from his
     answer.
@@ -11053,13 +11057,24 @@ that rule, 2026-12-07) makes the exception below.
   deletion (`removal`) are gone and the deleted files are asked about again at the next merge,
   and his answer to a short or unjudged result is gone and is asked again where the new result
   is short or unjudged. What stays in the store: the question the old result had asked
-  (`owed:`) until it is answered or swept, and the record beside it (`resultAsked:`) until the
-  next judge step writes over it. The old value itself is whole in `errors.jsonl`.
+  (`owed:`) until it is answered or swept. The record beside the old result (`resultAsked:`) is
+  removed as any new result removes it, and is not kept in `errors.jsonl`. The old result itself
+  is whole in `errors.jsonl`.
+- **A job known only by a record of claimed jobs that does not read, whose offer cannot be read
+  either.** A result needs the kind of work and what it is for. They are taken from the record's
+  own entry for the branch where that still says them in values of the lists, then from the live
+  pass the branch holds, so the result is kept as one the guard cannot judge and Dan is asked.
+  The result tool refuses only where neither says them, and says then that the merge is Dan's
+  to run.
 - **Not covered.** The subjects of a pull request are its branch, the issues it closes and the
   issues this session read its branch as naming; where that reading failed, a record kept only
-  for such an issue is not found. A job known only by a record of claimed jobs that does not
-  read, whose offer cannot be read either, has nothing that says what kind of work it is, so no
-  result can be kept for it: the result tool says so and that the merge is Dan's to run.
+  for such an issue is not found. The clear out never removes a pass that does not read, and
+  such a pass is matched by the branch its value names, so one left by a session long gone
+  holds every merge of a branch of that name until the branch is claimed again; for work built
+  under an exemption that means an offer, a pick and a claim. A record a newer guard wrote under
+  the same format number (a new allowed value and no raised format) reads here as one of no
+  format, so it is held for and its way out writes over or removes it, its value kept in
+  `errors.jsonl`: a change this guard cannot read has to raise the format.
 
 ### What the guard did with a record it could not read, before #4600
 

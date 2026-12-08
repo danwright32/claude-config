@@ -6,7 +6,7 @@ import { KEEP_DAYS, passKey } from '../hooks/passes.ts'
 import { asked } from '../hooks/asked.ts'
 import { QUESTION_COLUMNS, askFault, columnsIn } from '../hooks/mod-kit/shown.ts'
 import { ROWS_ABOVE_QUESTION, pickerRows } from '../hooks/offer.ts'
-import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, judgedApart, readResult, resultParts, results as resultsFeature, type Hold, type Result } from '../hooks/results.ts'
+import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, judgedApart, passedFor, readResult, resultParts, results as resultsFeature, type Hold, type Result } from '../hooks/results.ts'
 import { tally } from '../hooks/review.ts'
 import settledQuestions from './bigger-is-better-questions.fixture.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
@@ -2501,11 +2501,19 @@ test("#4600: each job of a merge is judged on its own: what judging one throws i
   const w = engine()
   const hold = (offer: string): Hold => ({ offer, pr: 34, shown: SHOWN, why: 'no-result', said: 'No result is recorded for it.', card: 'no result is recorded.', safe: 'The session records the result.' })
   const seen: string[] = []
-  const holds = await judgedApart(w.$ as never, 34, [{ offer: 'o1' }, { offer: 'o2' }, { offer: 'o3' }], async job => {
+  const failed: string[] = []
+  const judge = async (job: { offer: string }) => {
     seen.push(job.offer)
     if (job.offer === 'o2') throw new Error('a fault nobody planned for')
     return [hold(job.offer)]
-  })
+  }
+  const holds = await judgedApart(w.$ as never, 34, [{ offer: 'o1' }, { offer: 'o2' }, { offer: 'o3' }], judge, failed)
+  // The offer of the job that failed is handed back, so a merge that then passes is not recorded as passed for it.
+  expect(failed).toEqual(['o2'])
+  expect(passedFor(['o1', 'o2', 'o3'], failed)).toEqual(['o1', 'o3'])
+  // Where the only job's judging failed, the merge passed for no job, and no passed event is written.
+  expect(passedFor(['o2'], failed)).toBeUndefined()
+  expect(passedFor([], [])).toEqual([])
   expect(seen).toEqual(['o1', 'o2', 'o3'])
   expect(holds).toEqual([hold('o1'), hold('o3')])
   expect(w.logs).toEqual([
@@ -2630,6 +2638,17 @@ test('#4600: a pass that cannot be read holds the merge of the branch it is kept
   expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toContain('so nothing was claimed')
   w.ctl.appendFails = []
   expect(w.store[key]).toBe('not a pass')
+  // A claim whose own write fails leaves each unreadable pass where it was, so the merge stays held.
+  w.store[elsewhere] = { ...good, kind: 'mislaid' }
+  w.tctl.faultsOn = 'pass:'
+  w.tctl.writeFailsAt = 1
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toContain('so nothing was claimed')
+  w.tctl.faultsOn = undefined
+  w.tctl.writeFailsAt = undefined
+  expect(w.store[key]).toBe('not a pass')
+  expect(w.store[elsewhere]).toEqual({ ...good, kind: 'mislaid' })
+  expect((await merge($, w)).deny).toContain('so this merge is held')
+  delete w.store[elsewhere]
   // A pass a tool writes of its own accord is not written over one that does not read, which may be one from Dan's answer.
   expect((await tool($, EXEMPT, { reason: 'small mechanical edit', why: 'renaming one helper in two files', kindOfWork: 'upkeep', whatItIsFor: 'config and tooling', path: FILE })).deny).toContain('no longer reads as one')
   expect(w.store[key]).toBe('not a pass')
@@ -2762,6 +2781,29 @@ test('#4600: a job with no result whose stored offer cannot be read still gets o
   expect(textOf(call)).toContain(`Promised: ${UNREAD_PROMISE}`)
   await chose($, w, call, 'Yes, it met it, let it ship (Recommended)')
   expect(await merge($, w)).toEqual(RAN)
+})
+
+test('#4600: a branch known only by a record of claimed jobs that cannot be read, whose offer cannot be read either, still gets a result: the kind of work is taken from what the record still says of it, or from the pass the branch holds', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await built($, w, HUNDRED, 'o2')
+  w.tctl.prs['34'] = pr()
+  expect((await result($, { ...ONE_TEN, offer: 'o2' }, 't2')).deny).toBeUndefined()
+  const first = w.store['claimed:o1'] as { jobs: Record<string, unknown>[] }
+  const job = first.jobs[0] as Record<string, unknown>
+  w.store['offer:o1'] = { ...(w.store['offer:o1'] as object), state: 'mislaid' }
+  // The record names the branch and nothing else of it: the branch's live pass says what kind of work it is.
+  w.store['claimed:o1'] = { ...first, jobs: [{ subject: SUBJECT }] }
+  expect((await merge($, w)).deny).toContain('No result is recorded for it.')
+  const fromPass = await result($, ONE_TEN, 't3')
+  expect(fromPass.deny).toBeUndefined()
+  expect(kept(w).find(r => r.offer === 'o1')).toMatchObject({ verdict: 'unjudged', kindOfWork: HUNDRED.kindOfWork, whatItIsFor: HUNDRED.whatItIsFor, promised: { text: UNREAD_PROMISE } })
+  // The record still says the kind of work in its own entry for the branch, which is read for that alone.
+  delete w.store['result:o1']
+  w.store['claimed:o1'] = { ...first, jobs: [{ ...job, kindOfWork: 'bug fix', whatItIsFor: 'background job', at: 7 }] }
+  const fromRecord = await result($, ONE_TEN, 't4')
+  expect(fromRecord.deny).toBeUndefined()
+  expect(kept(w).find(r => r.offer === 'o1')).toMatchObject({ verdict: 'unjudged', kindOfWork: 'bug fix', whatItIsFor: 'background job' })
 })
 
 test('#4600: a job with no result whose stored offer is gone gets one the same way, where its pass still says what kind of work it is', KIT, async ($, on) => {

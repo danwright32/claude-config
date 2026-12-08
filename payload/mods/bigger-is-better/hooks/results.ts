@@ -1041,7 +1041,25 @@ async function jobFor($: EngineInterface, offer: string, main: string, placedKey
       return at === undefined ? [] : [{ subject, at }]
     })
     const job = named.find(x => x.subject === placedKey) ?? named[0]
-    if (job !== undefined) return { subject: job.subject, branch: job.at.branch, shown: job.at.shown, lasting: true, ended: false, ...(passing(job.subject) ? {} : { unheld: 'no-pass' as const }) }
+    if (job !== undefined) {
+      // What kind of work it is comes from the record's own entry for the subject where that
+      // still says it, then from the live pass the subject holds, so a result can be kept for it
+      // where the offer cannot be read either.
+      const said = lost.named?.find(n => n.subject === job.subject)
+      const pass = kept.passes.find(p => p.subject === job.subject && live(p))
+      const kindOfWork = said?.kindOfWork ?? pass?.kindOfWork
+      const whatItIsFor = said?.whatItIsFor ?? pass?.whatItIsFor
+      return {
+        subject: job.subject,
+        branch: job.at.branch,
+        shown: job.at.shown,
+        lasting: true,
+        ended: false,
+        ...(kindOfWork !== undefined ? { kindOfWork } : {}),
+        ...(whatItIsFor !== undefined ? { whatItIsFor } : {}),
+        ...(pass !== undefined ? {} : { unheld: 'no-pass' as const }),
+      }
+    }
   }
   if (prior !== undefined)
     return {
@@ -1158,7 +1176,7 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
   const kindOfWork = job.kindOfWork ?? stored?.offer.kindOfWork
   const whatItIsFor = job.whatItIsFor ?? stored?.offer.whatItIsFor
   // Left for a job known only by a record of claimed jobs that does not read, whose offer cannot
-  // be read either: nothing the guard keeps says what kind of work it is.
+  // be read either, where neither that record nor a live pass says what kind of work it is.
   if (promised === undefined || kindOfWork === undefined || whatItIsFor === undefined)
     return refused(
       $,
@@ -1727,16 +1745,29 @@ async function unreadMerge($: EngineInterface, why: string, code: string, pr: st
 }
 
 /**
+ * The offers a merge that was not held is recorded as passed for: each whose job was judged.
+ * Undefined where jobs were to be judged and the judging of every one failed, since the merge
+ * then passed for none of them.
+ */
+export const passedFor = (offers: readonly string[], failed: readonly string[]): string[] | undefined => {
+  const judged = offers.filter(o => !failed.includes(o))
+  return offers.length && !judged.length ? undefined : judged
+}
+
+/**
  * Each job of a merge judged on its own. What judging one throws is said as the guard's own failure
  * for that job alone, which is then not held for, and every other job is still judged: one failure
- * never takes another job's hold with it. Never throws.
+ * never takes another job's hold with it. The offer of each job whose judging failed is added to
+ * `failed`, so a merge that then passes is not recorded as passed for it. Never throws.
  */
-export async function judgedApart<J extends { offer: string }>($: EngineInterface, pr: number, jobs: readonly J[], judge: (job: J) => Promise<Hold[]>): Promise<Hold[]> {
+export async function judgedApart<J extends { offer: string }>($: EngineInterface, pr: number, jobs: readonly J[], judge: (job: J) => Promise<Hold[]>, failed: string[] = []): Promise<Hold[]> {
   const holds: Hold[] = []
   for (const job of jobs) {
     const one = await step($, `judge the job under offer ${job.offer} before the merge of pull request ${pr}`, 'the merge was not held for that job, and every other job of the merge was still judged', () => judge(job))
-    if ('said' in one) await event($, 'merge-hold-unread', { why: 'job-failed', pr: String(pr), offer: job.offer, error: clip(readable(one.err)) })
-    else holds.push(...one.value)
+    if ('said' in one) {
+      failed.push(job.offer)
+      await event($, 'merge-hold-unread', { why: 'job-failed', pr: String(pr), offer: job.offer, error: clip(readable(one.err)) })
+    } else holds.push(...one.value)
   }
   return holds
 }
@@ -1865,19 +1896,28 @@ async function mergeHeld($: EngineInterface, callId: unknown, gh: MergeCommand, 
     owing.set({ offer, picked: 'bigger', subject: u.subject, lasting: true, earlier: true, ...(by !== undefined ? { by } : {}) }, said)
     heldFor.add(u.record.key)
   }
-  const holds = await judgedApart($, pull.number, [...judged, ...owing.keys()], async job => {
-    const found = await jobJudged($, callId, job, main, pull)
-    const said = owing.get(job)
-    return said === undefined ? found : found.map(h => ({ ...h, said: `${said} ${h.said}` }))
-  })
+  const failed: string[] = []
+  const holds = await judgedApart(
+    $,
+    pull.number,
+    [...judged, ...owing.keys()],
+    async job => {
+      const found = await jobJudged($, callId, job, main, pull)
+      const said = owing.get(job)
+      return said === undefined ? found : found.map(h => ({ ...h, said: `${said} ${h.said}` }))
+    },
+    failed,
+  )
   for (const u of records) {
     holds.push(await unreadHold($, u.record, u.subject, main, pull))
     heldFor.add(u.record.key)
   }
-  const offers = [...judged, ...owing.keys()].map(j => j.offer)
+  // A job whose judging failed was not judged, so the merge is not recorded as passed for it: its
+  // own `merge-hold-unread` line says what happened, and stands alone where no job was judged.
+  const offers = passedFor([...judged, ...owing.keys()].map(j => j.offer), failed)
   if (holds.length)
     await event($, 'merge-held', { pr: pull.number, offers: [...new Set(holds.map(h => h.offer).filter(o => o !== ''))], ...(records.length ? { records: records.map(u => u.record.key) } : {}), why: holds.map(h => h.why) })
-  else await event($, 'merge-passed', { pr: pull.number, offers })
+  else if (offers !== undefined) await event($, 'merge-passed', { pr: pull.number, offers })
   return holds
 }
 
