@@ -715,7 +715,8 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   is held when the label nearest before it in its sentence is a secret word (token, key, password,
   hardcoded, pass, auth), and passes when that label names an id, a hash or a version, when the
   sentence calls it public, or when nothing labels it. A value that splits at its underscores
-  into four or more parts of at most 12 characters is a variable's name and passes too. Measured
+  into four or more parts of at most 12 characters, two or more of them plain words of 3 or more
+  letters, is a variable's name and passes too. Measured
   on the work MacBook's notes on 2026-12-08, that finds 5 keys and none of the 121 labeled ids; the
   unlabeled values there were ids too, which is why an unlabeled value passes. A sixth value a
   reader had picked out, and the first strip took out, was an environment variable's name.

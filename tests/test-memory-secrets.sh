@@ -58,8 +58,7 @@ note folder         "**Folder ID:** \`$(mixed 33 m)\`"
 note run-id         "Pipedream run $(mixed 27 n) failed"
 note commit         "now answers version: \"$(hex 40 o)\" and the drift check"
 note unlabeled      "- \`$(mixed 34 p)\` (a test user)"
-# A variable's name split into short parts by underscores, in the shape measured in a real note
-# where a strip took one out as a key.
+# A name of several short underscore parts, two or more of them words, passes after a secret word.
 note env-var-name   "    - engineToken env vars: user added \`Bidder_1A_rate_2B_APR_3C_Term4XYfinal\` and more"
 note stripe-shape   "the live secret is sk_live_$(mixed 24 v) in the dashboard"
 # Short underscore parts that mix in digits are a key's, not a name's.
