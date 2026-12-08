@@ -2,21 +2,25 @@
 # The scope-modes mod reads whether a `gh api` call is GraphQL in ONE place, graphqlCall in its
 # hooks/nobuild.ts (claude-config#4649), and this suite fails on the next copy written by hand.
 #
-# Three judges in the mod each tested the address against the bare word graphql, so a call sent to
-# /graphql, to the whole address, to either with a query string, or to a placeholder gh fills in was
-# read as GraphQL by none of them, or by one of the three. The address word now stands on one line,
+# A call sent to /graphql, to the whole address, to either with a query string, or to a placeholder
+# gh fills in reaches the same place as one sent to the bare word, and a judge that tests the
+# address its own way reads only the spellings it thought of. The address word stands on one line,
 # the one that declares GITHUB_GRAPHQL, and every judge asks graphqlCall.
 #
 # What is read: every line of the mod's hooks, comments taken out by tools/lib/ts_source.py as the
 # other mod scans do, so a comment or a sentence naming GraphQL is no copy. A line is a copy when it
-# holds the address word as a text of its own in any quotes (the word, a path ending in it, with or
-# without a slash, query mark or hash after), or anchored in a pattern (^graphql, graphql$,
-# graphql\b). What it does not follow (L400): a copy that takes the word from a constant of another
-# name, or builds it at run time.
+# holds the address word:
+#   - as a text of its own in any quotes: the word, or a path ending in it, with or without a
+#     slash, query mark or hash after;
+#   - anchored in a pattern: ^graphql, graphql$, graphql\b;
+#   - elsewhere in a pattern: right after an escaped slash, a |, a (?: or a closing bracket, or
+#     starting a pattern written between slashes.
+# What it does not follow: a copy that takes the word from a constant of another name, builds it at
+# run time, or writes it in a pattern some other way (first in a plain capture group, inside a
+# character class, or handed to RegExp as text holding more than the word).
 #
-# The suite is seen to fail on the mod as it stood before #4649 (the three lines, planted below as
-# they were written), on five more spellings of the same test, and on a mod whose home line is
-# gone, where the scan would otherwise guard nothing.
+# Each spelling planted below is seen named by its file and line, and a mod whose home line is gone
+# is counted as that, where the scan would otherwise guard nothing.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -43,6 +47,9 @@ HOME_LINE='const GITHUB_GRAPHQL = '
 Q="['\"\`]"
 LITERAL="${Q}([^'\"\` ]*/)?graphql[/?#]?${Q}"
 ANCHORED='\^(\\?/)*\??graphql|graphql(\\?/)?\??\$|graphql\\b'
+# In a pattern with no anchor beside it: after \/, |, (?: or ), or first between the slashes of a
+# pattern, which opens after an operator, a bracket or a space and never after a quote or a letter.
+IN_PATTERN='(\\/|\||\(\?:|\))graphql|(^|[=(,:!&|?{;[:space:]])/graphql'
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -54,7 +61,7 @@ scan(){
   mkdir -p "$work"
   python3 -I "$TS_SOURCE" strip-hooks "$mods" "$work" >"$work.log" 2>&1 || return 2
   [ -f "$work/$MOD/$HOME_FILE" ] || return 2
-  hits="$(cd "$work/$MOD" && grep -rnEi --include='*.ts' --include='*.tsx' --exclude-dir=mod-kit -- "$LITERAL|$ANCHORED" hooks 2>/dev/null)"
+  hits="$(cd "$work/$MOD" && grep -rnEi --include='*.ts' --include='*.tsx' --exclude-dir=mod-kit -- "$LITERAL|$ANCHORED|$IN_PATTERN" hooks 2>/dev/null)"
   printf '%s\n' "$hits" | grep -vE "^$HOME_FILE:[0-9]+:$HOME_LINE" | grep -v '^$'
   printf 'home=%s\n' "$(printf '%s\n' "$hits" | grep -cE "^$HOME_FILE:[0-9]+:$HOME_LINE")"
   return 0
@@ -70,7 +77,7 @@ else
     || check "no line of the mod's hooks tests an address against the word but graphqlCall's own" "ask graphqlCall from hooks/nobuild.ts instead, at: $copies"
   [ "$(printf '%s\n' "$out" | grep '^home=')" = "home=1" ] && check "the address word stands on one line, the one that declares GITHUB_GRAPHQL" ok \
     || check "the address word stands on one line, the one that declares GITHUB_GRAPHQL" "$(printf '%s\n' "$out" | grep '^home=') in $HOME_FILE, so this scan no longer knows the line it leaves alone"
-  # Wired, not only built (L3): each judge asks the one reader.
+  # Each judge asks the one reader: a reader no judge calls guards nothing.
   for f in hooks/nobuild.ts hooks/mergedeploy.ts hooks/overnight.ts; do
     n="$(grep -cE '= graphqlCall\(' "$TMP/real/$MOD/$f" 2>/dev/null)"
     [ "${n:-0}" -ge 1 ] && check "$f asks graphqlCall" ok || check "$f asks graphqlCall" "it calls it ${n:-0} times"
@@ -107,8 +114,13 @@ if (endpoint.endsWith('/graphql')) return true
 if (endpoint.startsWith('https://api.github.com/graphql?')) return true
 if (/^\/?graphql$/.test(ep)) return true
 if (/(?:^|\/)graphql\b/.test(ep)) return true
+if (/(?:^|\/)graphql(?:\/|$)/.test(ep)) return true
+if (/graphql/i.test(ep)) return true
+if (/\/graphql(?:[?#]|$)/.test(endpoint)) return true
+if (/^(?:user|graphql)/.test(ep)) return true
+if (/(?:graphql|user)\/x/.test(ep)) return true
 PLANTED
-[ "$n" -eq 10 ] && check "every planted copy was tried" ok || check "every planted copy was tried" "$n of 10"
+[ "$n" -eq 15 ] && check "every planted copy was tried" ok || check "every planted copy was tried" "$n of 15"
 
 # What is no copy: a comment, a sentence that names GraphQL, a name holding the word.
 n=0
@@ -124,8 +136,11 @@ if (ep === 'user') return true
 const refusal = 'call the GitHub API with a GraphQL document that could not be read'
 const graphqlRefusal = (query: string) => query === ''
 if (endpoint.startsWith('query=@q.graphql')) return true
+const said = graphqlWords(graphql, endpoint)
+if (graphql !== 'sure' || graphqlCall(api) || !graphql) return true
+if (/(?:^|\/)(?:issues|milestones|labels)(?:\/|$|\?)/.test(endpoint)) return true
 PLAIN
-[ "$n" -eq 5 ] && check "every plain line was tried" ok || check "every plain line was tried" "$n of 5"
+[ "$n" -eq 8 ] && check "every plain line was tried" ok || check "every plain line was tried" "$n of 8"
 
 # A mod whose home line is gone: the scan says so, never that there is no copy.
 fixture nohome "if (ep === 'user') return true"
