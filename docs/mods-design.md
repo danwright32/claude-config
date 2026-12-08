@@ -1445,7 +1445,7 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   closed, since which PR it was about and what the answer meant would be inferred (the one answer
   read from such a picker since, his pick to close a PR unmerged, is the next entry, #3779).
   Nothing is asked about a PR that cannot be
-  read or is not open, and while Dan is asleep the question is noted for his morning report.
+  read or is not open, and while Dan is asleep the question is noted for his morning.
 - A PR Dan himself chose to close unmerged (#3779). On 2026-11-26 Dan picked "Close it unmerged"
   in a session's picker about a pull request, the session closed it, and an hour later winding down
   sent it back to be reopened and finished: `leave_pr_open` found no recorded reason in his exact

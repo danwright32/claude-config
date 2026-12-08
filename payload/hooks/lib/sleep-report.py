@@ -3,8 +3,10 @@
 
 Sleep mode keeps one record for the whole Mac (~/.claude/state/sleep/current.json, phase 1, #840)
 and one notes file per sleep beside it, notes/<generation>.jsonl: one JSON object per line, only
-ever appended to. The report, the markdown file the record names in `report`, is DERIVED from the
-record and the notes, never edited in place, so any session can render it at any moment: the append is lockless, and renders take turns under a short lock with a deadline, so the
+ever appended to. The report, written in reports/<generation>/ under the name the record gives in
+`report` (or each session's .path names), is DERIVED from the record and the notes, never edited
+in place, so any session can render it at any moment: the append is lockless, and renders take
+turns under a short lock with a deadline, so the
 last to render read every note before it (#909). It is rendered after every note, best
 effort, and once more at wake, when it also reads GitHub for what was really done.
 

@@ -123,6 +123,7 @@ import {
   proposalsIn,
   REPORT_UNREAD_TOAST,
   reportUnreadNote,
+  reportUnreadUnknown,
   repoKey,
   SKIPPED_AT_BEDTIME,
   UNATTRIBUTED,
@@ -498,7 +499,7 @@ const finishReport = async ($: EngineInterface, record: string, ending: Record<s
   return problems
 }
 
-// A question for Dan while he is asleep (#841): never asked, noted for his morning report. Answers
+// A question for Dan while he is asleep (#841): never asked, noted for his morning. Answers
 // null once noted, or why it could not be.
 const noteQuestion = async ($: EngineInterface, questions: string[]): Promise<string | null> => {
   try {
@@ -511,7 +512,7 @@ const noteQuestion = async ($: EngineInterface, questions: string[]): Promise<st
 const ASLEEP_SKIP = 'Leave whatever needs his answer as it is, say in your final message what is waiting on him, and carry on with work that does not need him.'
 const askedAsleep = (failed: string | null) =>
   `Not asked: Dan is asleep (sleep mode), so no question reaches him tonight. ${
-    failed === null ? 'The question is noted for his morning report.' : `It could not be noted for his morning report (${failed}), so put the question in your final message.`
+    failed === null ? 'The question is noted for his morning.' : `It could not be noted for his morning (${failed}), so put the question in your final message.`
   } ${ASLEEP_SKIP}`
 // ---- Sleep mode phase 7 (#843): the night's merge and deploy lists (decided in overnight.ts) ----
 
@@ -2121,7 +2122,8 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
 
 // Phase 9 (#837), changed by #1285: no session is sent a summary request any more, since each puts
 // its own morning to Dan at its next minute. The wake reply says how many others are open and which
-// workers have closed since, whose night is then only in the report. A registry that cannot be read
+// workers have closed since, whose night the session that ends it reads in the report and puts to
+// Dan only where it needs him. A registry that cannot be read
 // is said, never read as no other session (L215), and never takes the wake's reply with it.
 const othersAtWake = async ($: EngineInterface, record: SleepRecord | null, self: string): Promise<string> => {
   const workers = (Array.isArray(record?.workers) ? record.workers : []).filter((w): w is string => typeof w === 'string' && w !== self)
@@ -5303,14 +5305,14 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
 
 // A name git takes for a branch, as far as these tools need: never an option, nor a path climbing out.
 const isBranchName = (s: string) => /^[\w][\w./-]*$/.test(s) && !s.includes('..') && !s.endsWith('/') && !s.endsWith('.lock')
-// A question for Dan while he sleeps is noted for his morning report, never asked (#841). Each caller
+// A question for Dan while he sleeps is noted for his morning, never asked (#841). Each caller
 // reads the sleep predicate itself and hands it in, so the route that asks names it where
 // tests/test-sleep-silence.sh reads it.
 const askedWhileAsleep = async ($: EngineInterface, sleeping: SessionReading, question: string, still: string): Promise<string | null> => {
   if (sleeping.state !== 'asleep') return null
   const failed = await noteQuestion($, [question])
   return `Dan is asleep (sleep mode), so he was not asked and nothing was recorded: ${still}. ${
-    failed === null ? 'The question is noted for his morning report.' : `It could not be noted for his morning report (${failed}), so put it in your final message.`
+    failed === null ? 'The question is noted for his morning.' : `It could not be noted for his morning (${failed}), so put it in your final message.`
   }`
 }
 
@@ -6562,12 +6564,15 @@ export const register: Register = on => {
     const askAgain = isDans && (await leftUnanswered($))
     if (askAgain) notes.push(MORNING_UNANSWERED)
     // The night's report the morning turn left unread (#4613), carried once, cleared once it went in.
-    const unreadReport = isDans
-      ? await reportUnreadOf($).catch((err: unknown) => {
-          $.ui.log(`scope-modes: whether the night's report was left unread at wake could not be read (${msg(err)}), so this message does not carry it`, { to: 'debug' })
-          return null
-        })
-      : null
+    // One that cannot be read is said, never read as a report that was read (L11).
+    let unreadReport: string | null = null
+    if (isDans) {
+      try {
+        unreadReport = await reportUnreadOf($)
+      } catch (err) {
+        notes.push(reportUnreadUnknown(msg(err)))
+      }
+    }
     if (unreadReport !== null) notes.push(reportUnreadNote(unreadReport))
     const scope = await scopeOf($)
     if (scope) notes.push(SCOPE_NOTE[scope])
@@ -6628,7 +6633,10 @@ export const register: Register = on => {
       await morningDone($, true).catch(err => $.ui.log(`scope-modes: this session's morning went in, but could not be settled (${msg(err)})`, { to: 'debug' }))
     if (asking !== undefined) await setAskedUp($, asking)
     if (askAgain) await setLeftUnanswered($, false)
-    if (unreadReport !== null) await setReportUnread($, null)
+    // The prompt is in, so a clear that fails is said in the log and never thrown past the turn; the
+    // next message then carries the note again, which errs toward telling Dan twice.
+    if (unreadReport !== null)
+      await setReportUnread($, null).catch(err => $.ui.log(`scope-modes: the unread report note went in but could not be cleared (${msg(err)}), so the next message carries it again`, { to: 'debug' }))
     return entered
   })
 
@@ -6726,12 +6734,13 @@ export const register: Register = on => {
       if ((await scopeOf($)) !== 'NO BUILD') return { result: 'No build is not on.', text: 'No build is not on.' }
       const change = String(input.change ?? '').trim().replace(/[.?]+$/, '') || 'make a change'
       const question = `Claude wants to ${change}. Switch to build?`
-      // Dan is asked nothing while asleep (#841): the request waits for his morning report.
+      // Dan is asked nothing while asleep (#841): the request is noted as a question, which his
+      // morning asks.
       const sleeping = await sleepNow($)
       if (sleeping.state === 'asleep') {
         const failed = await noteQuestion($, [question])
         const text = `Dan is asleep (sleep mode), so he was not asked: no build stays on. ${
-          failed === null ? 'The request is noted for his morning report.' : `It could not be noted for his morning report (${failed}), so put it in your final message.`
+          failed === null ? 'The request is noted for his morning.' : `It could not be noted for his morning (${failed}), so put it in your final message.`
         }`
         return { result: text, text }
       }
@@ -6912,13 +6921,13 @@ export const register: Register = on => {
       }
     }
 
-    // And asks Dan nothing (#841): a question is noted for his morning report and Claude skips it,
+    // And asks Dan nothing (#841): a question is noted for his morning and Claude skips it,
     // in every session, a worker or not. A question any other mod or hook leads Claude to ask
     // arrives here too, so this is the one place a question to Dan is stopped overnight.
     if (tool === 'AskUserQuestion' && sleeping.state === 'asleep') {
       const qs = Array.isArray(input.questions) ? (input.questions as { question?: unknown }[]).map(q => String(q?.question ?? '')) : []
       const failed = await noteQuestion($, qs)
-      await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: 'Dan is asleep, so this question waits for his morning report.', safeWay: 'Claude carries on with work that does not need him.' })
+      await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: 'Dan is asleep, so this question waits for his morning.', safeWay: 'Claude carries on with work that does not need him.' })
       return { deny: askedAsleep(failed) }
     }
     // And hands him nothing (#1284): a page published or opened for him, or a Claude doc, in any

@@ -75,7 +75,7 @@ export type ScopeModes = {
    */
   isAsleep: () => Promise<boolean>
   /**
-   * Notes something for Dan's morning report while asleep (#841), in the night's notes beside the
+   * Notes something for Dan's morning while asleep (#841), in the night's notes beside the
    * record, stamped with when and by which session. Answers whether it was noted: false while awake,
    * when nothing is written. Throws when the note could not be written, so the caller can say so.
    */

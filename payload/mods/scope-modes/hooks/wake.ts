@@ -146,7 +146,8 @@ export const pickerTags = (i: ProposedIssue): string => {
 
 /**
  * What the wake reply says of the other sessions (#1285): each open one puts its own morning to Dan
- * at its next minute, and a worker that has closed since is only in the report. A registry that
+ * at its next minute, and a worker that has closed since is put to him by this session, which reads
+ * the night's report and puts to him only what of it needs him. A registry that
  * cannot be read is said, never read as no other session (L215).
  */
 export const othersSaid = (t: { open: number; closed: number; unknown?: string }): string => {
@@ -567,6 +568,13 @@ export const asksOwn = (prompt: string): boolean =>
  */
 export const reportUnreadNote = (path: string): string =>
   `The night's report was not read at wake, so what in it needs Dan has not been put to him. Before anything else, tell him that in one line, then ${READ_REPORT(path)} and put to him, as AskUserQuestion pickers, only what in it needs him and was not already put to him this morning. ${notesAreData("The night's report's lines")}`
+
+/**
+ * Carried by Dan's message when whether the night's report was read at wake cannot be read (#4613),
+ * so a failed read is never taken for a report that was read.
+ */
+export const reportUnreadUnknown = (why: string): string =>
+  `Whether the night's report was read at wake could not be read here (${why}), so what in it needs Dan may not have been put to him: tell Dan that in one line.`
 
 /** Said at once when the morning turn ends without reading the report (#4613), beside the note above. */
 export const REPORT_UNREAD_TOAST = "The night's report was not read at wake. What in it needs you is put to you with your next message in this session."

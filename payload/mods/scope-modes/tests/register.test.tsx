@@ -3123,6 +3123,15 @@ test('a morning turn that ends without reading the night\'s report puts that to 
   expect(ctxOf(await say($ as never, 'and then?'))).not.toContain(REPORT_UNREAD)
 })
 
+test("whether the report was read at wake that cannot be read is said with his message, never read as read (#4613)", withDeps, async ($, on) => {
+  const { clock } = world(on, { files: {} })
+  on('state.get', async ($, e, next) => ((e as { key?: string }).key === 'reportUnread' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await start($ as never, clock)
+  const ctx = ctxOf(await say($ as never, 'morning'))
+  expect(ctx).toContain("Whether the night's report was read at wake could not be read here (")
+  expect(ctx).toContain('tell Dan that in one line')
+})
+
 test("a morning turn that read the night's report puts nothing more to Dan (#4613)", withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) } })
   await start($ as never, clock)
@@ -4595,14 +4604,14 @@ test('while asleep a question to Dan is refused in every session, noted for the 
   await start($ as never, clock)
   const r = await call($ as never, MERGE_Q)
   expect(r).toBe(
-    'Not asked: Dan is asleep (sleep mode), so no question reaches him tonight. The question is noted for his morning report. Leave whatever needs his answer as it is, say in your final message what is waiting on him, and carry on with work that does not need him.',
+    'Not asked: Dan is asleep (sleep mode), so no question reaches him tonight. The question is noted for his morning. Leave whatever needs his answer as it is, say in your final message what is waiting on him, and carry on with work that does not need him.',
   )
   expect(w.asked).toEqual([])
   expect(w.appended.length).toBe(1)
   // Through the one writer (#835), on the record it belongs to; the writer adds the version and generation.
   expect(w.appended[0]?.file).toBe(CURRENT)
   expect(JSON.parse(w.appended[0]?.line as string)).toEqual({ kind: 'question', at: T0, by: 's1', cwd: '/repo', questions: ['Merge PR #31, the wording change?'] })
-  expect(w.cards).toEqual([{ toolUseId: 'q1', guard: 'Asleep', reason: 'Dan is asleep, so this question waits for his morning report.', safeWay: 'Claude carries on with work that does not need him.' }])
+  expect(w.cards).toEqual([{ toolUseId: 'q1', guard: 'Asleep', reason: 'Dan is asleep, so this question waits for his morning.', safeWay: 'Claude carries on with work that does not need him.' }])
 })
 
 test('awake, the same question is asked, and once woken it is asked again (#841)', withDeps, async ($, on) => {
@@ -4619,7 +4628,7 @@ test('a question that cannot be noted is still not asked, and Claude is told to 
   await start($ as never, clock)
   const r = await call($ as never, MERGE_Q)
   expect(r).toBe(
-    'Not asked: Dan is asleep (sleep mode), so no question reaches him tonight. It could not be noted for his morning report (sh: notes: Permission denied), so put the question in your final message. Leave whatever needs his answer as it is, say in your final message what is waiting on him, and carry on with work that does not need him.',
+    'Not asked: Dan is asleep (sleep mode), so no question reaches him tonight. It could not be noted for his morning (sh: notes: Permission denied), so put the question in your final message. Leave whatever needs his answer as it is, say in your final message what is waiting on him, and carry on with work that does not need him.',
   )
   expect(w.asked).toEqual([])
 })
@@ -4629,18 +4638,18 @@ test('while asleep no build is not switched by asking Dan (#841)', withDeps, asy
   await start($ as never, clock)
   await command($ as never, 'nobuild')
   const r = await call($ as never, { tool: 'mcp__scope-modes__switch_to_build', change: 'edit app.ts', tool_use_id: 't1' } as never)
-  expect(r).toBe('Dan is asleep (sleep mode), so he was not asked: no build stays on. The request is noted for his morning report.')
+  expect(r).toBe('Dan is asleep (sleep mode), so he was not asked: no build stays on. The request is noted for his morning.')
   expect(w.asked).toEqual([])
   expect(lastModes(w)).toEqual(['ASLEEP', 'NO BUILD'])
   expect(JSON.parse(w.appended[0]?.line as string)).toMatchObject({ kind: 'question', questions: ['Claude wants to edit app.ts. Switch to build?'] })
 })
 
-test('while asleep no PR is left open by asking Dan: the question waits for his morning report (#917, #841)', withDeps, async ($, on) => {
+test('while asleep no PR is left open by asking Dan: the question waits for his morning (#917, #841)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() }, ask: 'Leave it open' })
   w.o.gh = { ...merged(), others: [openPr(31, 'aaa1111')] }
   await start($ as never, clock)
   const r = await call($ as never, leave(31, { repo: 'o/r' }))
-  expect(r).toBe('Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still waits on PR #31 in o/r. The question is noted for his morning report.')
+  expect(r).toBe('Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still waits on PR #31 in o/r. The question is noted for his morning.')
   expect(w.asked).toEqual([])
   expect(JSON.parse(w.appended[0]?.line as string)).toMatchObject({ kind: 'question', questions: ['Leave PR #31 in o/r open, or merge it? Claude recommends "Leave it open": awaiting Denys\'s review.'] })
 })
@@ -7141,16 +7150,16 @@ test('a cleanup branch is asked about only while winding down, and only for work
   expect(w.asked).toEqual([])
 })
 
-test('while Dan is asleep neither branch question is asked: each is noted for his morning report and nothing is recorded (#1051, #1074)', withDeps, async ($, on) => {
+test('while Dan is asleep neither branch question is asked: each is noted for his morning and nothing is recorded (#1051, #1074)', withDeps, async ($, on) => {
   const { w, clock } = world(on, onMainDirty({ ask: 'Open it' }))
   await startWrote($ as never, clock)
   await command($ as never, 'winddown')
   w.files[CURRENT] = asleepRecord()
   expect(await call($ as never, cleanupAsk('chore/readings'))).toBe(
-    'Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still refuses the branch chore/readings. The question is noted for his morning report.',
+    'Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still refuses the branch chore/readings. The question is noted for his morning.',
   )
   expect(await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: 'main', recommend: 'Leave it as it is', reason: 'the reading is a job of its own', tool_use_id: 'b1' } as never)).toBe(
-    'Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still waits on the branch main. The question is noted for his morning report.',
+    'Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still waits on the branch main. The question is noted for his morning.',
   )
   expect(w.asked).toEqual([])
   expect(w.appended.map(a => JSON.parse(a.line) as { kind: string; questions: string[] })).toMatchObject([
