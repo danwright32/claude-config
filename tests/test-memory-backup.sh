@@ -385,5 +385,14 @@ out="$(mb12_env setup "$REMOTE13" 2>&1)"; rc=$?
 check "new repository: setup again exits 0 ($out)" [ "$rc" -eq 0 ]
 check "new repository: the notes reach it, not only the old one" has "$(git --git-dir="$REMOTE13" ls-tree -r --name-only main 2>/dev/null)" "-proj-a/memory/note.md"
 
+# --- a note whose name has an accented letter, which git quotes in a plain listing ---
+printf 'accented\n' > "$H12/.claude/projects/-proj-a/memory/caf$(printf '\303\251').md"
+mb12_env backup >/dev/null 2>&1
+H14="$WORK/home14"; mkdir -p "$H14/.claude/projects"
+mb14(){ HOME="$H14" CLAUDE_HOME="$H14/.claude" MEMORY_BACKUP_SCANNER="$SCAN" bash "$TOOL" "$@"; }
+out="$(mb14 restore "$REMOTE13" 2>&1)"; rc=$?
+check "accented name: restore exits 0 ($out)" [ "$rc" -eq 0 ]
+check "accented name: the note comes back under its own name" [ "$(cat "$H14/.claude/projects/-proj-a/memory/caf$(printf '\303\251').md" 2>/dev/null)" = "accented" ]
+
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

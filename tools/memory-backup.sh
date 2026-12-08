@@ -235,18 +235,20 @@ clone_and_restore(){   # url
 restore_missing(){
   local path kept=0 restored=0 kept_list="" list
   if git --git-dir="$CHECKOUT" rev-parse -q --verify HEAD >/dev/null; then
-    list="$(git --git-dir="$CHECKOUT" ls-tree -r --name-only HEAD)" || { echo "could not list the backup in $CHECKOUT" >&2; return 1; }
-    while IFS= read -r path; do
+    # Listed raw (-z), since a plain listing quotes any name holding an accented letter.
+    list="$(mktemp "${TMPDIR:-/tmp}/memory-restore.XXXXXX")" || return 1
+    git --git-dir="$CHECKOUT" ls-tree -r -z --name-only HEAD > "$list" \
+      || { echo "could not list the backup in $CHECKOUT" >&2; rm -f "$list"; return 1; }
+    while IFS= read -r -d '' path; do
       [ -n "$path" ] || continue
       case "${path#*/}" in memory/*) ;; *) continue ;; esac
       if [ -e "$PROJECTS/$path" ] || [ -L "$PROJECTS/$path" ]; then
         kept=$((kept + 1)); kept_list="$kept_list  $path"$'\n'; continue
       fi
-      mkdir -p "$PROJECTS/$(dirname -- "$path")" && git --git-dir="$CHECKOUT" show "HEAD:$path" > "$PROJECTS/$path" || { echo "could not restore $path" >&2; return 1; }
+      mkdir -p "$PROJECTS/$(dirname -- "$path")" && git --git-dir="$CHECKOUT" show "HEAD:$path" > "$PROJECTS/$path" || { echo "could not restore $path" >&2; rm -f "$list"; return 1; }
       restored=$((restored + 1))
-    done <<LIST
-$list
-LIST
+    done < "$list"
+    rm -f "$list"
     g reset -q
   fi
   echo "Restored $restored note(s) into $PROJECTS."
