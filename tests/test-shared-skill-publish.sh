@@ -26,6 +26,11 @@ ROOT="$(cd "$DIR/.." && pwd)"
   exit 1
 }
 suite_deadline_arm || exit $?
+. "$ROOT/payload/hooks/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so a wait in this suite has no ceiling. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 PUBLISH="$ROOT/tools/shared-skill/publish.py"
 NOTICE="$ROOT/payload/hooks/shared-skill-behind-notice.sh"
@@ -404,7 +409,7 @@ python3 -c 'import fcntl, sys, time
 f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(120)' \
   "$st_l/publish.lock" "$WORK/lock-held" &
 holder=$!
-for _ in $(seq 1 300); do [ -e "$WORK/lock-held" ] && break; sleep 0.1; done
+hang_wait '[ -e "$WORK/lock-held" ]'
 check "lock: the test's holder took the lock" test -e "$WORK/lock-held"
 out="$(GH_LOG="$WORK/gh-l.log" publish "$cfg_l" "$st_l" "$shared_l")"; rc=$?
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
