@@ -2399,7 +2399,7 @@ with open(sys.argv[2], "w") as rows:
             rows.write("%s\t%s\t%s\t%s\n" % (kind, where["graphql"] or "-", where["merge"] or "-", address))
 PY
 n_may=0; n_not=0; n_ordinary=0
-if MT_CMD="" python3 "$DOCS/addresses.py" "$HOOK_DIR/lib/merge-selector.py" "$DOCS/addresses.tsv" "${filled_names% *}" >/dev/null 2>"$DOCS/addresses.err"; then
+if MT_CMD="" python3 -B "$DOCS/addresses.py" "$HOOK_DIR/lib/merge-selector.py" "$DOCS/addresses.tsv" "${filled_names% *}" >/dev/null 2>"$DOCS/addresses.err"; then
   while IFS=$'\t' read -r kind in_graphql in_merge address; do
     case "$kind|$in_graphql|$in_merge" in
       ordinary\|-\|-)
