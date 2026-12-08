@@ -13,6 +13,8 @@
 // one. So each mod that asks keeps a copy at hooks/mod-kit/inflight.ts, byte for byte, which
 // tools/check-mod-shared-parts.sh holds to this one.
 
+import { pinnedHere } from './stepowner.ts'
+
 /** Each part of the work a session can have in flight. */
 export type InflightKind =
   /** An agent the session started, running, pending or waiting. */
@@ -218,8 +220,9 @@ const judgeSteps: Judge = value => {
     if (e.finished || (typeof ignore === 'string' && e.title === ignore)) return []
     const undone = `the manual step "${typeof e.title === 'string' ? e.title : ''}" is not done`
     if (typeof session !== 'string' || !session) return [{ kind: 'steps', text: `${undone}, and this session's id was not handed over, so whose step it is could not be read`, unread: true }]
-    if (typeof e.pinnedBy !== 'string' || !e.pinnedBy) return [{ kind: 'steps', text: `${undone}, and the card does not say which session pinned it, so it counts as this session's`, unread: true }]
-    return e.pinnedBy === session ? [{ kind: 'steps', text: undone }] : []
+    const here = pinnedHere(e, session)
+    if (here === 'unknown') return [{ kind: 'steps', text: `${undone}, and the card does not say which session pinned it, so it counts as this session's`, unread: true }]
+    return here === 'own' ? [{ kind: 'steps', text: undone }] : []
   })
 }
 
