@@ -772,6 +772,11 @@
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/process-runaway-notice.sh",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/shared-skill-behind-notice.sh",
+            "timeout": 5
           }
         ]
       }

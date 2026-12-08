@@ -3,6 +3,10 @@ name: bigger-is-better
 description: Use before any job that changes files (a number goal, a new feature or screen, a bug fix, a visual design, upkeep), after any interview and before the plan or the first change. Finds the ceiling of what was asked for and offers two versions, the one asked for and a bigger one, as a picker of their own. Not for a lookup, an answer, a draft message or a small mechanical edit.
 ---
 
+<!-- The parts between shared:begin and shared:end are also the team's copy of this skill, built and
+published by tools/shared-skill/publish.py: they name no guard step or tool, no issue number and no
+project, and call Dan "the user". The publish refuses a shared part that does. -->
+<!-- shared:begin -->
 # Bigger is better
 
 Dan's request, in his words (2026-12-02): "anytime we build something, I want you to upgrade it to
@@ -11,11 +15,16 @@ going to be to change it to 100% without me needing to say that. If I ask you fo
 it, essentially."
 
 So before a job that changes files starts, work out the best that thing could realistically be (its
-ceiling) and show Dan two versions: the one he asked for and a bigger one. He picks, and the work is
-built, or planned, for the version he picked. Where an interview runs first (`feature-discovery`,
-`/plan-lite`, `/plan-council`), the two versions come after the interview and before the draft, so
-the plan is written for the pick and not rewritten after it.
+ceiling) and show the person you are working with (the user, below) two versions: the one they
+asked for and a bigger one. They pick, and the work is built, or planned, for the version they
+picked. Where an interview or a planning step runs first, the two versions come after it and before
+the plan is written, so the plan is written for the pick and not rewritten after it.
+<!-- shared:end -->
 
+Here the user is Dan. Where an interview runs first (`feature-discovery`, `/plan-lite`,
+`/plan-council`), the two versions come after the interview and before the draft.
+
+<!-- shared:begin -->
 ## Classify the job
 
 First decide whether the job is exempt. These are exempt by nature, and get no picker:
@@ -24,7 +33,7 @@ First decide whether the job is exempt. These are exempt by nature, and get no p
 - an answer (an explanation, an opinion, a recommendation with nothing built);
 - a draft message (a reply, a post, an email, an issue comment);
 - a small mechanical edit, one whose whole content follows from the ask with no choice left to
-  make: a typo, a rename, a version bump, a line moved where Dan said.
+  make: a typo, a rename, a version bump, a line moved where the user said.
 
 When unsure whether an edit is small and mechanical, it is not: offer the two versions.
 
@@ -45,32 +54,43 @@ means:
 Then name what the thing is for, one of six: customer screen; internal tool screen; alert or
 automated message; background job; config and tooling; integration or data. What it is for
 sets where the ceiling sits and what the risk is: a customer screen's risk is what customers see, an
-alert's ceiling is that it speaks only when Dan has something to look into, a background job's is
-that it never needs a person.
+alert's ceiling is that it speaks only when the user has something to look into, a background job's
+is that it never needs a person.
 
 A job that spans kinds takes the kind of the main thing asked for. State both labels in the picker,
-so a wrong classification is visible to Dan before anything is built.
+so a wrong classification is visible to the user before anything is built.
 
 ## When the picker cannot come first
 
-Dan decided these three cases on 2026-12-02.
+- **Urgent**, something live is harming people now: ship the patch first. Once it is live, offer the
+  two versions for the deeper fix.
+- **Nobody at the prompt**, the user is away or asleep or the run is headless:
+  build the version asked for, and keep the bigger version, with its ceiling and every field from
+  "Write the two versions", where the user will find it on their return, so they can pick it then.
+  Never wait on a picker nobody can answer.
+- **Agents**: a dispatched agent never shows a picker. It builds the version its brief names and
+  puts any bigger idea in its report for the session that dispatched it, which offers it to the
+  user.
+<!-- shared:end -->
 
-- **Urgent**, something live is harming people now ("Patch first, deeper fix right after"): ship the
-  patch first, under the guard's urgent pass. Once it is live the guard has you ask Dan about the
-  deeper fix. "An urgent patch" below has the steps.
+### With the guard
+
+Dan decided these three cases on 2026-12-02, and the guard carries each one out.
+
+- **Urgent** ("Patch first, deeper fix right after"): the patch ships under the guard's urgent
+  pass. Once it is live the guard has you ask Dan about the deeper fix. "An urgent patch" below has
+  the steps.
 - **Nobody at the prompt**, the session is in away or asleep mode or the run is headless ("Build as
   asked, save the offer"): make the offer, so the bigger version is stored with its ceiling and
-  every field from "Write the two versions", have the guard release the job, and
-  build the version asked for. Say in the report Dan reads on his return that the bigger version
-  waits as the guard's question. Never wait on a picker nobody can answer. "While Dan is away"
-  below has the steps.
-- **Agents** ("Agents propose, you pick"): a dispatched agent never shows a picker. It builds the
-  version its brief names and puts any bigger idea in its report for the session that dispatched
-  it, which offers it to Dan. An agent makes an offer with the tool only when its brief asks for
-  one. It then starts work on neither version, and hands the offer's id back in its report with
-  both versions: the tool says the same, and only the main session asks Dan. "When an agent
-  builds" says how its build is put under his pick.
+  every field from "Write the two versions", have the guard release the job, and build the version
+  asked for. Say in the report Dan reads on his return that the bigger version waits as the
+  guard's question. "While Dan is away" below has the steps.
+- **Agents** ("Agents propose, you pick"): an agent makes an offer with the tool only when its
+  brief asks for one. It then starts work on neither version, and hands the offer's id back in its
+  report with both versions: the tool says the same, and only the main session asks Dan. "When an
+  agent builds" says how its build is put under his pick.
 
+<!-- shared:begin -->
 ## Find the ceiling
 
 The ceiling is the best this thing could realistically be, set by the constraints that are really
@@ -84,13 +104,13 @@ spirit of the request, and a target picked by multiplying is a guess with no bas
   remains once everything avoidable is gone; that floor is the ceiling, and it is labeled measured.
 - **Where no measurement exists, research.** Read the code and its history, the platform's
   documented limits, and how the best comparable products do it. Label the result estimated, and say
-  what it rests on in one line, so Dan can tell a measured ceiling from a reasoned one.
+  what it rests on in one line, so the user can tell a measured ceiling from a reasoned one.
 - **Name what sets the ceiling.** One sentence naming the constraint that stops it going further
   (the network round trip, the vendor's rate limit, the data that does not exist yet). A ceiling with
   no named constraint has not been found.
 - **Scale the digging to the job.** A one file fix earns a few minutes of reading. A new feature
-  earns a look at how others solve it. A number goal earns a real measurement. A milestone earns all
-  three. Stop when more digging stops moving the ceiling.
+  earns a look at how others solve it. A number goal earns a real measurement. A large project, one
+  offered in phases, earns all three. Stop when more digging stops moving the ceiling.
 
 When the version asked for is already at the ceiling, say so and give the basis. Never invent a
 bigger version to fill the second option: the picker then offers the version asked for, and a second
@@ -100,20 +120,15 @@ option to look again for a ceiling, with the basis for why there is none in the 
 
 Each version states, in this order:
 
-- **What it is**, in a sentence Dan could repeat.
-- **Size**: roughly how many files and lines in all, the two numbers the offer tool takes. One too
-  large for a single reviewable change gives the same two numbers for the whole of it, and says
-  how many phases in its What sentence.
+- **What it is**, in a sentence the user could repeat.
+- **Size**: roughly how many files and lines in all. One too large for a single reviewable change
+  gives the same two numbers for the whole of it, and says how many phases in its What sentence.
 - **Risk**: what could break and who would see it.
 - **What it removes**: a list, or "nothing" said outright. Removing something people use is its own
-  entry in that list, never folded into another entry or into the rest. The picker shows them in
-  a Takes away fact, each version's entries on its one line with a semicolon between them, and has
-  no such fact when neither version takes anything away.
+  entry in that list, never folded into another entry or into the rest.
 - **The files it deletes**: the path of every file the version deletes, each written from the root
   of the repository. They are a list of their own, beside what it removes: an entry of what it
-  removes is a sentence about what people lose, and covers no file. The picker shows them in a
-  Deletes fact, how many and the first two by path, and has no such fact when neither version
-  deletes a file. The page that explains the two versions lists every one.
+  removes is a sentence about what people lose, and covers no file.
 - **New recurring cost**: money, minutes, calls to a paid service, or "none".
 - **Safety controls**: each security, permission, compliance or data safety control it touches, or
   "none touched".
@@ -121,7 +136,7 @@ Each version states, in this order:
 The bigger version also states its ceiling, labeled measured or estimated with its basis, and what it
 promises: a number with its unit and direction where there is one, otherwise a sentence.
 
-Where there are two versions, each also states what Dan is shown to choose on:
+Where there are two versions, each also states what the user is shown to choose on:
 
 - **What you get**: what it gets once built ("Loads in 3.7 s"), with the number where there is one.
   For the bigger version that is what it promises. Where both start from one figure ("4.1 s"),
@@ -130,17 +145,28 @@ Where there are two versions, each also states what Dan is shown to choose on:
 - **What could break, and who would notice**, each in a few words.
 
 Then mark the one you honestly believe is right, with one line of why. That is often the bigger one
-and sometimes not: a risk out of proportion to the gain, or a cost Dan never asked to carry, is a
-reason to recommend the version asked for, and saying so is the job.
+and sometimes not: a risk out of proportion to the gain, or a cost the user never asked to carry, is
+a reason to recommend the version asked for, and saying so is the job.
 
 Hard limits on a bigger version:
 
-- No recurring cost Dan did not ask for, unless the bigger version's New recurring cost line names
-  it and the version asked for carries none, so a free route sits beside it.
+- No recurring cost the user did not ask for, unless the bigger version's New recurring cost line
+  names it and the version asked for carries none, so a free route sits beside it.
 - No loosened security, permission, compliance or data safety control. A bigger version that needs
   one is not offered.
-- One too large for a single reviewable change is offered as a milestone, one phase per reviewable
+- One too large for a single reviewable change is offered as phases, one phase per reviewable
   change, never as one change.
+<!-- shared:end -->
+<!-- shared:insert plugin-only.md -->
+
+### With the guard
+
+The two numbers of Size are the two the offer tool takes. The picker shows what each version removes
+in a Takes away fact, each version's entries on its one line with a semicolon between them, and has
+no such fact when neither version takes anything away. It shows the files each version deletes in a
+Deletes fact, how many and the first two by path, and has no such fact when neither version deletes
+a file. The page that explains the two versions lists every one. A version offered as phases is
+offered as a milestone, and a milestone earns all three kinds of digging in "Find the ceiling".
 
 The two versions reach Dan as one picker of their own, never folded into another question, and the
 guard words it: you make the offer with its tool and send the call the tool hands back, as "Making
@@ -608,19 +634,24 @@ and add `--since` with a day as YYYY-MM-DD to count from that day on. It writes 
 every exempt pairing with how many jobs went through under it and the call that has Dan asked
 again, and it lists a pairing for exemption only once it has enough of his picks. A pairing with
 fewer prints as not yet measured: do not ask him to exempt that one because of the review.
-
+<!-- shared:begin -->
 ## A better idea found mid-build
 
-Partway through a build you find something better than the version Dan picked: another approach, a
-wider scope, a second thing worth fixing. It is his to pick, never yours to take up.
+Partway through a build you find something better than the version the user picked: another
+approach, a wider scope, a second thing worth fixing. It is theirs to pick, never yours to take up.
 
-1. Keep building the version he picked, and none of the idea beyond what that version holds.
-2. Tell him the idea at the next stop, in a sentence or two: what it is and what it would get him.
-3. If he wants it, it is a new job. Find its ceiling, make its offer with
-   `mcp__bigger-is-better__offer` and ask him, before its first change. His pick of the job in
-   hand does not cover it.
+1. Keep building the version they picked, and none of the idea beyond what that version holds.
+2. Tell them the idea at the next stop, in a sentence or two: what it is and what it would get them.
+3. If they want it, it is a new job. Find its ceiling and offer its two versions before its first
+   change. Their pick of the job in hand does not cover it.
 4. Where the idea would replace what is being built, stop and ask before going further, so nothing
-   is finished that he may not want.
+   is finished that they may not want.
+<!-- shared:end -->
+
+### With the guard
+
+The new job's two versions are an offer: make it with `mcp__bigger-is-better__offer` and ask Dan,
+before its first change.
 
 The guard cannot see an idea. It sees the size of what merged beside the size the picked version
 stated, so a job that grew is written into its log for his review, and one that changed direction

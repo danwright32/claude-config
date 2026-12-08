@@ -1,0 +1,85 @@
+# Units of payload/skills/bigger-is-better/SKILL.md, as it stood before claude-config#4692, that
+# were reworded when its shared parts were marked for the team's copy, each with the text that now
+# carries its instruction. Read by tests/test-bigger-is-better-skill-kept.sh: every NEW line must
+# stand in the skill, whitespace flattened. In the shared parts "the user" stands for Dan, as the
+# line under the skill's first shared part says ("Here the user is Dan."), and a guard step moved
+# under that section's "With the guard" heading.
+
+OLD So before a job that changes files starts, work out the best that thing could realistically be (its ceiling) and show Dan two versions: the one he asked for and a bigger one. He picks, and the work is built, or planned, for the version he picked. Where an interview runs first (`feature-discovery`, `/plan-lite`, `/plan-council`), the two versions come after the interview and before the draft, so the plan is written for the pick and not rewritten after it.
+NEW So before a job that changes files starts, work out the best that thing could realistically be (its ceiling) and show the person you are working with (the user, below) two versions: the one they asked for and a bigger one. They pick, and the work is built, or planned, for the version they picked. Where an interview or a planning step runs first, the two versions come after it and before the plan is written, so the plan is written for the pick and not rewritten after it.
+NEW Here the user is Dan. Where an interview runs first (`feature-discovery`, `/plan-lite`, `/plan-council`), the two versions come after the interview and before the draft.
+
+OLD - a small mechanical edit, one whose whole content follows from the ask with no choice left to make: a typo, a rename, a version bump, a line moved where Dan said.
+NEW - a small mechanical edit, one whose whole content follows from the ask with no choice left to make: a typo, a rename, a version bump, a line moved where the user said.
+
+OLD Then name what the thing is for, one of six: customer screen; internal tool screen; alert or automated message; background job; config and tooling; integration or data. What it is for sets where the ceiling sits and what the risk is: a customer screen's risk is what customers see, an alert's ceiling is that it speaks only when Dan has something to look into, a background job's is that it never needs a person.
+NEW Then name what the thing is for, one of six: customer screen; internal tool screen; alert or automated message; background job; config and tooling; integration or data. What it is for sets where the ceiling sits and what the risk is: a customer screen's risk is what customers see, an alert's ceiling is that it speaks only when the user has something to look into, a background job's is that it never needs a person.
+
+OLD A job that spans kinds takes the kind of the main thing asked for. State both labels in the picker, so a wrong classification is visible to Dan before anything is built.
+NEW A job that spans kinds takes the kind of the main thing asked for. State both labels in the picker, so a wrong classification is visible to the user before anything is built.
+
+OLD Dan decided these three cases on 2026-12-02.
+NEW Dan decided these three cases on 2026-12-02, and the guard carries each one out.
+
+OLD - **Urgent**, something live is harming people now ("Patch first, deeper fix right after"): ship the patch first, under the guard's urgent pass. Once it is live the guard has you ask Dan about the deeper fix. "An urgent patch" below has the steps.
+NEW - **Urgent**, something live is harming people now: ship the patch first. Once it is live, offer the two versions for the deeper fix.
+NEW - **Urgent** ("Patch first, deeper fix right after"): the patch ships under the guard's urgent pass. Once it is live the guard has you ask Dan about the deeper fix. "An urgent patch" below has the steps.
+
+OLD - **Nobody at the prompt**, the session is in away or asleep mode or the run is headless ("Build as asked, save the offer"): make the offer, so the bigger version is stored with its ceiling and every field from "Write the two versions", have the guard release the job, and build the version asked for. Say in the report Dan reads on his return that the bigger version waits as the guard's question. Never wait on a picker nobody can answer. "While Dan is away" below has the steps.
+NEW - **Nobody at the prompt**, the user is away or asleep or the run is headless: build the version asked for, and keep the bigger version, with its ceiling and every field from "Write the two versions", where the user will find it on their return, so they can pick it then. Never wait on a picker nobody can answer.
+NEW - **Nobody at the prompt**, the session is in away or asleep mode or the run is headless ("Build as asked, save the offer"): make the offer, so the bigger version is stored with its ceiling and every field from "Write the two versions", have the guard release the job, and build the version asked for. Say in the report Dan reads on his return that the bigger version waits as the guard's question. "While Dan is away" below has the steps.
+
+OLD - **Agents** ("Agents propose, you pick"): a dispatched agent never shows a picker. It builds the version its brief names and puts any bigger idea in its report for the session that dispatched it, which offers it to Dan. An agent makes an offer with the tool only when its brief asks for one. It then starts work on neither version, and hands the offer's id back in its report with both versions: the tool says the same, and only the main session asks Dan. "When an agent builds" says how its build is put under his pick.
+NEW - **Agents**: a dispatched agent never shows a picker. It builds the version its brief names and puts any bigger idea in its report for the session that dispatched it, which offers it to the user.
+NEW - **Agents** ("Agents propose, you pick"): an agent makes an offer with the tool only when its brief asks for one. It then starts work on neither version, and hands the offer's id back in its report with both versions: the tool says the same, and only the main session asks Dan. "When an agent builds" says how its build is put under his pick.
+
+OLD - **Where no measurement exists, research.** Read the code and its history, the platform's documented limits, and how the best comparable products do it. Label the result estimated, and say what it rests on in one line, so Dan can tell a measured ceiling from a reasoned one.
+NEW - **Where no measurement exists, research.** Read the code and its history, the platform's documented limits, and how the best comparable products do it. Label the result estimated, and say what it rests on in one line, so the user can tell a measured ceiling from a reasoned one.
+
+OLD - **Scale the digging to the job.** A one file fix earns a few minutes of reading. A new feature earns a look at how others solve it. A number goal earns a real measurement. A milestone earns all three. Stop when more digging stops moving the ceiling.
+NEW - **Scale the digging to the job.** A one file fix earns a few minutes of reading. A new feature earns a look at how others solve it. A number goal earns a real measurement. A large project, one offered in phases, earns all three. Stop when more digging stops moving the ceiling.
+NEW A version offered as phases is offered as a milestone, and a milestone earns all three kinds of digging in "Find the ceiling".
+
+OLD - **What it is**, in a sentence Dan could repeat.
+NEW - **What it is**, in a sentence the user could repeat.
+
+OLD - **Size**: roughly how many files and lines in all, the two numbers the offer tool takes. One too large for a single reviewable change gives the same two numbers for the whole of it, and says how many phases in its What sentence.
+NEW - **Size**: roughly how many files and lines in all. One too large for a single reviewable change gives the same two numbers for the whole of it, and says how many phases in its What sentence.
+NEW The two numbers of Size are the two the offer tool takes.
+
+OLD - **What it removes**: a list, or "nothing" said outright. Removing something people use is its own entry in that list, never folded into another entry or into the rest. The picker shows them in a Takes away fact, each version's entries on its one line with a semicolon between them, and has no such fact when neither version takes anything away.
+NEW - **What it removes**: a list, or "nothing" said outright. Removing something people use is its own entry in that list, never folded into another entry or into the rest.
+NEW The picker shows what each version removes in a Takes away fact, each version's entries on its one line with a semicolon between them, and has no such fact when neither version takes anything away.
+
+OLD - **The files it deletes**: the path of every file the version deletes, each written from the root of the repository. They are a list of their own, beside what it removes: an entry of what it removes is a sentence about what people lose, and covers no file. The picker shows them in a Deletes fact, how many and the first two by path, and has no such fact when neither version deletes a file. The page that explains the two versions lists every one.
+NEW - **The files it deletes**: the path of every file the version deletes, each written from the root of the repository. They are a list of their own, beside what it removes: an entry of what it removes is a sentence about what people lose, and covers no file.
+NEW It shows the files each version deletes in a Deletes fact, how many and the first two by path, and has no such fact when neither version deletes a file. The page that explains the two versions lists every one.
+
+OLD Where there are two versions, each also states what Dan is shown to choose on:
+NEW Where there are two versions, each also states what the user is shown to choose on:
+
+OLD Then mark the one you honestly believe is right, with one line of why. That is often the bigger one and sometimes not: a risk out of proportion to the gain, or a cost Dan never asked to carry, is a reason to recommend the version asked for, and saying so is the job.
+NEW Then mark the one you honestly believe is right, with one line of why. That is often the bigger one and sometimes not: a risk out of proportion to the gain, or a cost the user never asked to carry, is a reason to recommend the version asked for, and saying so is the job.
+
+OLD - No recurring cost Dan did not ask for, unless the bigger version's New recurring cost line names it and the version asked for carries none, so a free route sits beside it.
+NEW - No recurring cost the user did not ask for, unless the bigger version's New recurring cost line names it and the version asked for carries none, so a free route sits beside it.
+
+OLD - One too large for a single reviewable change is offered as a milestone, one phase per reviewable change, never as one change.
+NEW - One too large for a single reviewable change is offered as phases, one phase per reviewable change, never as one change.
+NEW A version offered as phases is offered as a milestone
+
+OLD Partway through a build you find something better than the version Dan picked: another approach, a wider scope, a second thing worth fixing. It is his to pick, never yours to take up.
+NEW Partway through a build you find something better than the version the user picked: another approach, a wider scope, a second thing worth fixing. It is theirs to pick, never yours to take up.
+
+OLD 1. Keep building the version he picked, and none of the idea beyond what that version holds.
+NEW 1. Keep building the version they picked, and none of the idea beyond what that version holds.
+
+OLD 2. Tell him the idea at the next stop, in a sentence or two: what it is and what it would get him.
+NEW 2. Tell them the idea at the next stop, in a sentence or two: what it is and what it would get them.
+
+OLD 3. If he wants it, it is a new job. Find its ceiling, make its offer with `mcp__bigger-is-better__offer` and ask him, before its first change. His pick of the job in hand does not cover it.
+NEW 3. If they want it, it is a new job. Find its ceiling and offer its two versions before its first change. Their pick of the job in hand does not cover it.
+NEW The new job's two versions are an offer: make it with `mcp__bigger-is-better__offer` and ask Dan, before its first change.
+
+OLD 4. Where the idea would replace what is being built, stop and ask before going further, so nothing is finished that he may not want.
+NEW 4. Where the idea would replace what is being built, stop and ask before going further, so nothing is finished that they may not want.

@@ -16955,6 +16955,66 @@ on it, so a new exemption is a change to that suite for Dan to sign off. The who
 rule, with what a hook that never yields does to its mod and to the mods beside it, is standing
 rule 7 in `docs/mods-design.md`.
 
+## The team's copy of the bigger-is-better skill (#4692)
+
+A trimmed copy of `skills/bigger-is-better/SKILL.md` is shared with teammates as the
+`bigger-is-better` plugin of the shared plugin repository, a private repository of the team's
+plugins. It holds the skill's thinking (classify the job, when the picker cannot come first, find
+the ceiling, write the two versions, a better idea found mid-build) and none of the guard, which
+stays on Dan's Macs. Dan picked the version that publishes itself (claude-config#4692).
+
+- **One source.** The skill marks the parts it shares between `<!-- shared:begin -->` and
+  `<!-- shared:end -->` lines. Those parts call Dan "the user" (a line under the first one says the
+  user is Dan), and every guard step sits under a `### With the guard` heading outside them. A
+  `<!-- shared:insert NAME -->` line puts `tools/shared-skill/bigger-is-better/NAME` in the copy at
+  that point: the plain picker section and its worked example, which only the copy carries, live
+  there rather than in the skill, so Dan's sessions never read an instruction to write the picker
+  themselves.
+- **The build refuses** a copy that names a tool, step or offer field of the guard, a part of Dan's
+  own setup (`feature-discovery`, `/plan-lite`, `/plan-council`, a milestone), an issue number, a
+  project from the personal MacBook's list in `CLAUDE.md`, or Dan (or he, him, his) anywhere but the
+  quote under the title. `python3 tools/shared-skill/publish.py build --from-tree --out <folder>`
+  writes the copy from this checkout to look at.
+- **The version** is `1.N.0`, N the number of commits on main's first parent line that touched the
+  skill, `tools/shared-skill/bigger-is-better/` or the publisher, so both Macs compute the same
+  number for the same text. Teammates are offered a change only when the version goes up.
+- **Where it publishes.** This repository is public and the shared one is not, so nothing here names
+  it. The Mac that publishes keeps its owner/name as the one line of a `target` file beside the
+  record below, which the sync never carries. A Mac without that file
+  records a skip, says so once, and asks GitHub nothing.
+- **Publishing.** claude-sync runs `tools/shared-skill/publish.py publish` after every receive, outside
+  the lock, on the sync clone only (`~/claude-config-sync` with the user's own `~/.claude`, never
+  under a test suite run). It builds from `origin/main`, and when the inputs or the target changed
+  since its last run it asks GitHub whether this Mac's account can push, fetches its own working
+  copy of the shared repository (`~/.claude/state/shared-skill/shared-repo`), writes the skill and
+  the version into `plugin.json` and `marketplace.json`, runs `claude plugin validate` on the
+  marketplace and on the plugin, and commits and pushes. The commit carries the user's own git
+  identity, `user.name` and `user.email` as the config repository resolves them; with either unset
+  the run fails and its reason says which to set. It pushes nothing that validate refuses, nothing
+  over a newer published version, no other text under the version already published, and nothing
+  while its own file differs from main's copy. A push that lost a race is tried once more from a
+  fresh fetch.
+- **A Mac with the file but no access** records a skip naming the account and says so once per
+  text in the sync's output. The question is `gh api repos/<owner/name> -q .permissions.push`. For
+  an account that is not a collaborator GitHub never answers `false`: the repository is private, so
+  it answers HTTP 404 ("Not Found") and gh exits 1. The publisher reads that 404 as the skip; any
+  other failure of the call is a failed run.
+- **The record** is `~/.claude/state/shared-skill/status`, `key<TAB>value` lines: the outcome (ok,
+  skipped, failed), the reason, the target, the inputs and their blob ids on main, the version and
+  when it last ran. A failed run is tried again on the next receive.
+- **The session start line.** `hooks/shared-skill-behind-notice.sh` reads that record and says when
+  a publish failed, with the reason and since when, or when the inputs changed on main more than an
+  hour ago (one sync cycle, with room) and no publish has run on them since. It is silent on a Mac
+  that skips, since only the publishing Mac can tell whether the copy is behind. A publishing Mac
+  that stops syncing altogether is therefore said nowhere by this line; `claude-sync status`
+  reports a sync that has stopped.
+- **Tests.** `tests/test-shared-skill-publish.sh` (every push goes to a throwaway bare repository
+  under invented names; the publisher refuses under a suite run unless a test remote is set) and
+  `tests/test-bigger-is-better-skill-kept.sh`, which holds that Dan's skill keeps every instruction
+  it had before the split: each unit of the frozen copy in `tests/fixtures/` stands word for word or
+  is listed, with the text that now carries it, in `tests/fixtures/bigger-is-better-skill-reworded.txt`.
+  Rewording a shared part therefore means adding its entry there.
+
 ## Sleep mode
 
 Sleep mode lets the Claude Code sessions you leave open keep working toward the goal you set each
