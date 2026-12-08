@@ -17,6 +17,9 @@ name: value, or an Authorization header. It passes when it is a placeholder, a d
 a link, text with spaces, plain words or a camelCase name, or under a name that calls it public. A
 bare name: value line ending in a comma is code, not YAML, and is not read.
 
+Every other place a held value of 6 or more characters is written, in any note of the tree, bare or
+inside a longer run of characters, is a key too, labeled a copy of the original.
+
     memory_secrets.py scan <tree>          paths (inside tree) of the notes holding a key; exit 1
     memory_secrets.py report <tree>        path:line: label for each key found; exit 1
     memory_secrets.py strip <tree> <date>  replace each key with <secret removed date>, in place
@@ -25,9 +28,19 @@ With --projects, tree is the Claude projects folder and only <tree>/<key>/memory
 --gitleaks, the findings of a gitleaks scan of a copy of the same notes are added to this module's
 own, so a sweep takes out what the backup's pass holds back for either.
 
-Exit 0 means every note was read and none holds a key; 2 means a note or the tree could not be
-read, so nothing is known. No mode prints a value.
+With --removed <file>, strip adds a salted SHA-256 digest of each value it removes to that file,
+one per line, and every mode holds a run of characters in a note whose digest is in it, labeled a
+copy of a removed key. The salt is 16 random bytes in <file>.salt, made by the first strip that
+has a value to remember. Neither file ever holds a value. A note is cut at white space, quotes,
+brackets, commas, semicolons and equals signs, and each piece of 6 or more characters is checked
+as it stands and without the punctuation at its ends, so a removed value written inside a longer
+piece, or one that holds a character the note is cut at, is not seen. No fingerprint file means
+nothing is remembered.
+
+Exit 0 means every note was read and none holds a key; 2 means a note, the tree or the fingerprint
+file could not be read, so nothing is known. No mode prints a value.
 """
+import hashlib
 import json
 import os
 import re
@@ -132,8 +145,13 @@ BRACKETED = re.compile(r"<([^<>]*)>?|\[([^\[\]]*)\]?")
 # (process.env.TOKEN). A JWT is dotted too, but its parts are random.
 REFERENCE = re.compile(r"://")
 # Words joined by hyphens or underscores, a camelCase name, or an all capitals name. Each part
-# after the first opens with a separator or a capital, so a run splits only one way.
-WORDS = re.compile(r"[A-Za-z][a-z]*(?:[-_][A-Za-z][a-z]*|[A-Z][a-z]+)*|[A-Z]+(?:_[A-Z]+)*")
+# after the first opens with a separator or a capital, so a run splits only one way. The last form
+# is an all capitals placeholder (KEY-IN-1PASSWORD): two or more parts of letters, each with at
+# most one digit before them, so a part of digits or with a digit inside it is not a word.
+WORDS = re.compile(
+    r"[A-Za-z][a-z]*(?:[-_][A-Za-z][a-z]*|[A-Z][a-z]+)*|[A-Z]+(?:_[A-Z]+)*"
+    r"|[0-9]?[A-Z]{2,}(?:[-_][0-9]?[A-Z]{2,})+"
+)
 # PUBLIC, PUBLISHABLE or ANON as a word of the name (NEXT_PUBLIC_, anon_key, supabaseAnonKey), never
 # inside another word (CANONICAL, REPUBLIC, PUBLICATION).
 PUBLIC_NAME = re.compile(
@@ -269,82 +287,267 @@ def load_gitleaks(report, root):
 
 
 HAND = " (edit by hand)"
+COPY = "copy of "
+REMOVED = COPY + "a removed key"
+# What a note is cut into before each piece is checked against the removed values.
+PIECE = re.compile(r"[^\s`'\"<>()\[\]{},;=]{" + str(NAMED_MIN) + r",}")
+ALNUM = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+SALT_BYTES = 16
 
 
-def keys_in_note(text, rel, flagged):
-    """The note's lines, each key in it as (line number, label, start, end), and each gitleaks
-    finding that cannot be placed on its line as (line number, label). A key spread over several
-    lines or a value gitleaks decoded is not on the line it names, so it is left for a hand edit."""
-    keys = []
+def core(text):
+    """Where text starts and ends once the characters at its ends that are not letters or digits
+    are left off. Counted by hand, since a pattern anchored at the end rereads a long run from
+    every character of it."""
+    start, end = 0, len(text)
+    while start < end and text[start] not in ALNUM:
+        start += 1
+    while end > start and text[end - 1] not in ALNUM:
+        end -= 1
+    return start, end
+
+
+class Remembered:
+    """The values strips have removed, kept as salted SHA-256 digests in a fingerprint file, one
+    per line, with the salt in a file beside it. Neither file holds a value. A fingerprint file
+    that is not there remembers nothing; one that cannot be read, holds a line that is not a
+    digest, or has digests and no salt, raises Unreadable, since reading it as empty would pass
+    every value it was written to hold."""
+
+    def __init__(self, path):
+        self.path = path
+        self.salt_path = path + ".salt"
+        self.digests = set()
+        self.base = None
+        self.passed = set()
+        self.clear = (f"to forget every removed key and start again, delete {self.path} and"
+                      f" {self.salt_path}")
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except FileNotFoundError:
+            data = b""
+        except OSError as e:
+            raise Unreadable(f"could not read the removed keys in {path}, so no note was checked against them:"
+                             f" {e.strerror}")
+        self.ends_whole = data == b"" or data.endswith(b"\n")
+        for number, line in enumerate(data.split(b"\n"), 1):
+            if not line:
+                continue
+            if not re.fullmatch(rb"[0-9a-f]{64}", line):
+                raise Unreadable(f"line {number} of the removed keys in {path} is not a SHA-256 digest, so no"
+                                 f" note was checked against them; {self.clear}")
+            self.digests.add(bytes.fromhex(line.decode("ascii")))
+        if self.digests:
+            salt = self.read_salt()
+            if salt is None:
+                raise Unreadable(f"{path} holds removed keys but its salt {self.salt_path} is missing, so"
+                                 f" no note can be checked against them; {self.clear}")
+            self.base = hashlib.sha256(salt)
+
+    def read_salt(self):
+        try:
+            with open(self.salt_path, "rb") as f:
+                salt = f.read()
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            raise Unreadable(f"could not read the salt {self.salt_path}: {e.strerror}")
+        if len(salt) != SALT_BYTES:
+            raise Unreadable(f"the salt {self.salt_path} is not {SALT_BYTES} bytes, so the removed keys cannot"
+                             f" be checked; {self.clear}")
+        return salt
+
+    def make_salt(self):
+        """A new salt, written whole before it takes its name, and never over one already there."""
+        salt = os.urandom(SALT_BYTES)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.salt_path) or ".", prefix=".salt-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(salt)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp, 0o600)
+            try:
+                os.link(tmp, self.salt_path)
+            except FileExistsError:
+                salt = self.read_salt()
+        finally:
+            os.unlink(tmp)
+        return salt
+
+    def digest(self, text):
+        h = self.base.copy()
+        h.update(text.encode("utf-8", "surrogateescape"))
+        return h.digest()
+
+    def spans(self, line):
+        """Each stretch of a line that is a removed value, as (start, end): a piece of the line as
+        it stands, or without the punctuation at its ends."""
+        found = []
+        if not self.digests:
+            return found
+        for m in PIECE.finditer(line):
+            piece = m.group(0)
+            if piece in self.passed:
+                continue
+            if self.digest(piece) in self.digests:
+                found.append((m.start(), m.end()))
+                continue
+            start, end = core(piece)
+            if (end - start < len(piece) and end - start >= NAMED_MIN
+                    and self.digest(piece[start:end]) in self.digests):
+                found.append((m.start() + start, m.start() + end))
+                continue
+            # Notes repeat their words, and a word that passed once passes again.
+            if len(piece) <= 64:
+                if len(self.passed) >= 200000:
+                    self.passed.clear()
+                self.passed.add(piece)
+        return found
+
+    def add(self, values):
+        """Remembers each value of NAMED_MIN or more characters, as it stands and without the
+        punctuation at its ends, so a full stop after it in a later note does not hide it."""
+        forms = set()
+        for value in values:
+            start, end = core(value)
+            forms.update(f for f in (value, value[start:end]) if len(f) >= NAMED_MIN)
+        if not forms:
+            return
+        try:
+            if self.base is None:
+                self.base = hashlib.sha256(self.read_salt() or self.make_salt())
+            new = sorted({self.digest(f) for f in forms} - self.digests)
+            if not new:
+                return
+            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                os.fchmod(f.fileno(), 0o600)
+                f.write((b"" if self.ends_whole else b"\n") + b"".join(d.hex().encode("ascii") + b"\n" for d in new))
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError as e:
+            raise Unreadable(f"could not remember the removed keys in {self.path}, so no note was changed:"
+                             f" {e.strerror}")
+        self.ends_whole = True
+        self.digests.update(new)
+
+
+def add_span(spans, start, end, label):
+    """Adds a stretch to one line's findings. Stretches lying across each other become one, under
+    the label that was there first, or replacing one would leave part of the other."""
+    overlap = [s for s in spans if s[0] < end and start < s[1]]
+    for s in overlap:
+        start, end = min(start, s[0]), max(end, s[1])
+        spans.remove(s)
+    spans.append([start, end, overlap[0][2] if overlap else label])
+
+
+def keys_in_note(text, rel, flagged, remembered=None):
+    """Each key in the note as {line number: [[start, end, label]]}, each gitleaks finding that
+    cannot be placed on its line as (line number, label), and each value held as (value, label). A
+    key spread over several lines or a value gitleaks decoded is not on the line it names, so it is
+    left for a hand edit."""
+    keys = {}
     unplaced = []
+    held = []
     lines = text.split("\n")
     for number, line in enumerate(lines, 1):
         spans = [[start, end, label] for start, end, label in keys_in_line(line)]
+        held.extend((line[start:end], label) for start, end, label in spans)
         for at, value, label in flagged.get(rel, []):
             if at != number:
                 continue
             starts = [m.start() for m in re.finditer(re.escape(value), line)]
             if not starts:
                 unplaced.append((number, label + HAND))
+                continue
+            held.append((value, label))
             for start in starts:
-                end = start + len(value)
-                # Two findings over one stretch become one, or replacing one would leave part of the other.
-                overlap = [s for s in spans if s[0] < end and start < s[1]]
-                for s in overlap:
-                    start, end = min(start, s[0]), max(end, s[1])
-                    spans.remove(s)
-                spans.append([start, end, overlap[0][2] if overlap else label])
-        keys.extend((number, label, start, end) for start, end, label in spans)
+                add_span(spans, start, start + len(value), label)
+        if remembered is not None:
+            for start, end in remembered.spans(line):
+                held.append((line[start:end], REMOVED))
+                add_span(spans, start, end, REMOVED)
+        if spans:
+            keys[number] = spans
     for at, _, label in flagged.get(rel, []):
         if not 1 <= at <= len(lines):
             unplaced.append((at, label + HAND))
-    return lines, keys, unplaced
+    return keys, unplaced, held
 
 
-def findings(tree, projects=False, flagged=None):
-    """Each key in the tree, as (relative path, line number, label). A gitleaks finding that cannot
-    be placed is one too, its label saying it is left for a hand edit."""
+def keys_in_tree(tree, projects=False, flagged=None, remembered=None):
+    """Each note of the tree holding a key or a gitleaks finding left for a hand edit, as
+    [path, relative path, text, {line number: [[start, end, label]]}, unplaced], and the values
+    held, as {value: the label it was first held under}. Every note is read before any copy is
+    looked for, since a value one note names can stand bare in a note read before it."""
     flagged = flagged or {}
-    seen = set()
+    read_notes = []
+    values = {}
     for path in notes(tree, projects):
         rel = os.path.relpath(path, tree)
-        seen.add(rel)
-        _, keys, unplaced = keys_in_note(read(path), rel, flagged)
-        for number, label, _, _ in keys:
-            yield rel, number, label
-        for number, label in unplaced:
-            yield rel, number, label
-    missing = sorted(set(flagged) - seen)
+        text = read(path)
+        keys, unplaced, held = keys_in_note(text, rel, flagged, remembered)
+        for value, label in held:
+            values.setdefault(value, label)
+        read_notes.append([path, rel, text, keys, unplaced])
+    missing = sorted(set(flagged) - {note[1] for note in read_notes})
     if missing:
-        raise Unreadable(f"gitleaks flagged a note this scan did not read: {missing[0]}")
+        raise Unreadable(f"gitleaks flagged a note the key check did not read: {missing[0]}")
+    # A value under NAMED_MIN characters stands inside ordinary words, and the length also keeps
+    # an empty value, which every position of every line would match, from being searched for.
+    values = {value: label for value, label in values.items() if len(value) >= NAMED_MIN}
+    for _, _, text, keys, _ in read_notes:
+        present = [value for value in values if value in text]
+        if not present:
+            continue
+        for number, line in enumerate(text.split("\n"), 1):
+            for value in present:
+                label = values[value] if values[value].startswith(COPY) else COPY + values[value]
+                at = line.find(value)
+                while at != -1:
+                    add_span(keys.setdefault(number, []), at, at + len(value), label)
+                    at = line.find(value, at + 1)
+    return [note for note in read_notes if note[3] or note[4]], values
 
 
-def strip(tree, date, projects=False, flagged=None, rotate=None):
+def findings(tree, projects=False, flagged=None, remembered=None):
+    """Each key in the tree, as (relative path, line number, label). A gitleaks finding that cannot
+    be placed is one too, its label saying it is left for a hand edit."""
+    found = []
+    for _, rel, _, keys, unplaced in keys_in_tree(tree, projects, flagged, remembered)[0]:
+        for number in sorted(keys):
+            found.extend((rel, number, label) for _, _, label in sorted(keys[number]))
+        found.extend((rel, number, label) for number, label in unplaced)
+    return found
+
+
+def strip(tree, date, projects=False, flagged=None, rotate=None, remembered=None):
     """Replaces every key it can place with a dated placeholder, and returns (removed, left), each a
     list of (relative path, line number, label). Every note is read and every edit worked out before
-    any note is written, so a note that cannot be read leaves all of them as they were; the rotate
-    record gets every removal before the first note is written, so a strip that stops partway still
-    lists each key it took out."""
-    flagged = flagged or {}
+    any note is written, so a note that cannot be read leaves all of them as they were; the removed
+    values are remembered and the rotate record gets every removal before the first note is written,
+    so a strip that stops partway still lists and still holds each key it took out."""
     edits = []
     removed = []
     left = []
-    seen = set()
-    for path in notes(tree, projects):
-        rel = os.path.relpath(path, tree)
-        seen.add(rel)
-        lines, keys, unplaced = keys_in_note(read(path), rel, flagged)
+    held_notes, values = keys_in_tree(tree, projects, flagged, remembered)
+    for path, rel, text, keys, unplaced in held_notes:
         left.extend((rel, number, label) for number, label in unplaced)
         if not keys:
             continue
-        for number, label, start, end in sorted(keys, key=lambda k: (k[0], -k[2])):
+        lines = text.split("\n")
+        for number in sorted(keys):
             line = lines[number - 1]
-            lines[number - 1] = line[:start] + f"<secret removed {date}>" + line[end:]
-            removed.append((rel, number, label))
+            for start, end, label in sorted(keys[number], reverse=True):
+                line = line[:start] + f"<secret removed {date}>" + line[end:]
+                removed.append((rel, number, label))
+            lines[number - 1] = line
         edits.append((path, "\n".join(lines)))
-    missing = sorted(set(flagged) - seen)
-    if missing:
-        raise Unreadable(f"gitleaks flagged a note this strip did not read: {missing[0]}")
+    if remembered is not None and removed:
+        remembered.add(values)
     if rotate is not None and removed:
         try:
             with open(rotate, "a") as f:
@@ -369,40 +572,44 @@ def strip(tree, date, projects=False, flagged=None, rotate=None):
 
 
 def main(argv):
-    args, projects, report, root, rotate = [], False, None, None, None
+    args, projects, report, root, rotate, fingerprints = [], False, None, None, None, None
     rest = argv[1:]
     while rest:
         a = rest.pop(0)
         if a == "--projects":
             projects = True
-        elif a in ("--gitleaks", "--gitleaks-root", "--rotate") and rest:
+        elif a in ("--gitleaks", "--gitleaks-root", "--rotate", "--removed") and rest:
             value = rest.pop(0)
             if a == "--gitleaks":
                 report = value
             elif a == "--gitleaks-root":
                 root = value
-            else:
+            elif a == "--rotate":
                 rotate = value
+            else:
+                fingerprints = value
         else:
             args.append(a)
     if (len(args) < 2 or args[0] not in ("scan", "report", "strip") or (args[0] == "strip") != (len(args) == 3)
-            or (report is None) != (root is None)):
+            or (report is None) != (root is None) or fingerprints == ""):
         print("usage: memory_secrets.py scan|report <tree>, or strip <tree> <date> [--rotate <record>];"
               " --projects reads only <tree>/*/memory; --gitleaks <report.json> --gitleaks-root <the copy it"
-              " scanned> adds its findings", file=sys.stderr)
+              " scanned> adds its findings; --removed <file> holds what a strip given it removed",
+              file=sys.stderr)
         return 2
     mode, tree = args[0], args[1]
     try:
         flagged = load_gitleaks(report, root)
+        remembered = None if fingerprints is None else Remembered(fingerprints)
         if mode == "strip":
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args[2]):
                 print("strip: the date must be YYYY-MM-DD", file=sys.stderr)
                 return 2
-            removed, left = strip(tree, args[2], projects, flagged, rotate)
+            removed, left = strip(tree, args[2], projects, flagged, rotate, remembered)
             for rel, number, label in removed + left:
                 print(f"{rel}:{number}: {label}")
             return 1 if left else 0
-        found = list(findings(tree, projects, flagged))
+        found = findings(tree, projects, flagged, remembered)
     except Unreadable as e:
         print(str(e), file=sys.stderr)
         return 2
