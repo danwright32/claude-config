@@ -38,6 +38,9 @@
 #   last-ok    <when the repository was last confirmed to hold every staged note>
 #   held       the notes held back for a key, one path per line (absent when none)
 #   rotate     keys a strip removed, as note:line: label, one per line (deleted once rotated)
+#   removed    a salted SHA-256 digest of each value a strip removed, one per line, never a value;
+#              a pass holds back a note holding one again (deleted, with its salt, to forget them)
+#   removed.salt  the 16 random bytes those digests are salted with
 #   set-up     <when this Mac was set up>
 #   drill      <when> TAB <passed|failed|unreachable> TAB <reason or ->
 #   drill-ok   <when a drill last passed>
@@ -160,8 +163,9 @@ for item in json.load(open(sys.argv[1])) or []:
   if [ "$rc" -eq 1 ] && [ ! -s "$tmp/flagged" ]; then
     echo "the secrets scanner flagged something it did not name" >&2; rm -rf "$tmp"; return 2
   fi
-  # gitleaks needs a word such as key beside a value; this catches one labeled any other way.
-  python3 -I "$SECRETS" scan "$tmp/tree" > "$tmp/lone" 2>"$tmp/lone.err"
+  # gitleaks needs a word such as key beside a value; this catches one labeled any other way, and
+  # a value a strip removed wherever it is written again.
+  python3 -I "$SECRETS" scan "$tmp/tree" --removed "$STATE/removed" > "$tmp/lone" 2>"$tmp/lone.err"
   case $? in
     0) ;;
     1) rc=1 ;;
@@ -475,9 +479,9 @@ do_stuck_records(){
 
 today(){ local t; t="$(now)"; date -d "@$t" +%F 2>/dev/null || date -r "$t" +%F; }
 
-# Runs the key check over every note on disk with gitleaks' findings added, so it finds everything a
-# pass would hold back for either. gitleaks reads a scratch copy of the memory folders alone, never
-# the transcripts beside them. Takes the key check's mode and its arguments after the tree.
+# Runs the key check over every note on disk with gitleaks' findings added and the values earlier
+# strips removed remembered, so it finds everything a pass would hold back for any of them.
+# gitleaks reads a scratch copy of the memory folders alone, never the transcripts beside them. Takes the key check's mode and its arguments after the tree.
 key_check_with_gitleaks(){   # report | strip <date>
   local mode="$1" tmp d key rc
   shift
@@ -504,7 +508,8 @@ key_check_with_gitleaks(){   # report | strip <date>
   if [ "$rc" -eq 1 ] && ! grep -q '"File"' "$tmp/report.json" 2>/dev/null; then
     echo "the secrets scanner flagged something it did not name" >&2; rm -rf "$tmp"; trap - INT TERM HUP; return 2
   fi
-  python3 -I "$SECRETS" "$mode" "$PROJECTS" "$@" --projects --gitleaks "$tmp/report.json" --gitleaks-root "$tmp/tree"
+  python3 -I "$SECRETS" "$mode" "$PROJECTS" "$@" --projects --gitleaks "$tmp/report.json" --gitleaks-root "$tmp/tree" \
+    --removed "$STATE/removed"
   rc=$?
   rm -rf "$tmp"
   trap - INT TERM HUP
@@ -515,7 +520,8 @@ sweep_strip_locked(){
   local day out rc removed left
   day="$(today)" || { echo "could not read today's date" >&2; return 2; }
   mkdir -p "$STATE" || return 2
-  # The key check adds each removal to the rotate record before it changes the first note.
+  # The key check remembers each removed value as a salted hash and adds each removal to the rotate
+  # record before it changes the first note.
   out="$(key_check_with_gitleaks strip "$day" --rotate "$STATE/rotate" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then echo "the strip failed, so some notes may still hold a key: $out" >&2; return 2; fi
   if [ -s "$STATE/rotate" ]; then sort -u "$STATE/rotate" > "$STATE/rotate.new" && mv "$STATE/rotate.new" "$STATE/rotate"; fi
@@ -523,7 +529,7 @@ sweep_strip_locked(){
   removed="$(grep -v -F "(edit by hand)" <<< "$out")"
   left="$(grep -F "(edit by hand)" <<< "$out")"
   if [ -n "$removed" ]; then
-    echo "Removed $(grep -c . <<< "$removed") key(s) from memory notes, each now reading <secret removed $day>. They were stored in plain text, so rotate each one; the list, by note, line and label, is in $STATE/rotate:"
+    echo "Removed $(grep -c . <<< "$removed") key(s) from memory notes, each now reading <secret removed $day>. They were stored in plain text, so rotate each one; the list, by note, line and label, is in $STATE/rotate. Each value of 6 or more characters is remembered as a salted hash, never the value, in $STATE/removed, so a note it is written in again is held back too:"
     printf '%s\n' "$removed"
   fi
   if [ -n "$left" ]; then

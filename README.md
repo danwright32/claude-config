@@ -749,11 +749,37 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   PUBLIC, PUBLISHABLE or ANON as a word of its own (not `CANONICAL`) pass.
   Measured on the work MacBook's notes on 2026-12-08, it holds one value, a real password, and
   passes every placeholder, reference, line of code and made up test value there; a passphrase of
-  plain lowercase words would pass too.
+  plain lowercase words would pass too. An all capitals placeholder joined by hyphens or
+  underscores (`KEY-IN-1PASSWORD`: two or more parts of letters, each with at most one digit before
+  them) is plain words and passes; a part of digits, or with a digit inside it, is a key's, and so
+  is a run whose parts all have one length of 4 or more, the shape of a license key (#4698).
+- **Every copy of a held key** (#4698): once a value is held, every other place it is written is
+  held with it, in any note read in the same run, on its own or inside a longer run of characters
+  (a command, a link), labeled `copy of` and the original's label. A value under 6 characters is
+  not searched for, since it would match inside ordinary words, and a value of digits alone is a
+  copy only as a whole number, never inside a longer one. A pass reads only the notes that
+  changed, so a copy in a note already backed up is found by the sweep, which reads every note.
+- **A removed key is remembered** (#4698): `--strip` writes a salted SHA-256 digest of each value
+  of 6 or more characters it removes to `~/.claude/state/memory-backup/removed`, one per line,
+  before it changes the first note. The salt is 16 random bytes in `removed.salt` beside it. Both
+  files are readable by this user alone and neither ever holds a value. Every pass, sweep and
+  rebuild then holds a note one of those values is written in again, labeled
+  `copy of a removed key`, whatever is written beside it, until both files are deleted, which is
+  how to forget them. A fingerprint file that cannot be read, holds a line that is not a digest,
+  or has lost its salt fails the pass rather than reading as empty. The limits: a note is cut at
+  white space, quotes, brackets, commas, semicolons and equals signs, and each piece of 6 or more
+  characters is checked as it stands and without the punctuation at its ends, so a removed value
+  written inside a longer piece (after `user:` in a link, or joined to more text by `&` or `/`) is
+  not seen, and neither is one that itself holds a character the note is cut at. A removed value
+  is remembered without the punctuation at its own ends only when what is left would itself be
+  held as a value, so after `password!` is removed the word `password` stays free to use, and
+  `password!.` with a full stop after it is not seen. Each Mac remembers only what its own strip
+  removed.
 - **Taking keys out:** `./claude-sync memory-secrets-sweep` lists every key in the notes on disk by
   note, line and label, never the value: the key check's own and what gitleaks flags, which it
-  reads from a scratch copy of the memory folders alone. With `--strip` it replaces each with
-  `<secret removed YYYY-MM-DD>`, adds it to `~/.claude/state/memory-backup/rotate` before it
+  reads from a scratch copy of the memory folders alone. With `--strip` it replaces each, and every
+  copy of it, with `<secret removed YYYY-MM-DD>`, adds it to
+  `~/.claude/state/memory-backup/rotate` before it
   changes the first note, and `stuck` asks for each one to be rotated until that file is deleted.
   A key gitleaks found but could not place on one line (spread over lines, or decoded) is listed
   for a hand edit and the strip exits 1. `./claude-sync memory-backup-rebuild`
