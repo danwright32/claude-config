@@ -285,6 +285,14 @@ while IFS= read -r clone; do
         if in_list "$told" "$entry"; then remember "$entry"; continue; fi
         say "claude-sync: in the automatic sync at $clone, ${sentence} This is said once in this session, and again here when a send gets through."
         remember "$entry" ;;
+      send-blocked|sync-pr-failed|sync-pr-waiting)
+        # A push GitHub's rules refused, or a sync pull request that failed or has waited past its
+        # bound (claude-config#4675). Said at once: stuck emits them only when they are due, and
+        # keyed on when the stretch began, so a later failure of a new head is said again.
+        case "$first" in ''|*[!0-9]*) entry="$clone$T$kind$T?" ;; *) entry="$clone$T$kind$T$first" ;; esac
+        if in_list "$told" "$entry"; then remember "$entry"; continue; fi
+        say "claude-sync: in the automatic sync at $clone, ${sentence} This is said once in this session, and again here when it clears."
+        remember "$entry" ;;
       unverified)
         # A receive whose hook suite was stopped at its limit, or never got the suite slot, so the
         # hooks it installed are live and unchecked (claude-config#3396). Said AT ONCE: the session
@@ -320,6 +328,12 @@ while IFS= read -r clone; do
       watcher-stale) say "claude-sync: the change watcher in the automatic sync at $clone is no longer stuck on an older claude-sync. The stretch reported earlier in this session has ended." ;;
       watcher-looping) say "claude-sync: the change watcher in the automatic sync at $clone is no longer stopped for ending as soon as it started. The stretch reported earlier in this session has ended." ;;
       send-refused) say "claude-sync: sending from this Mac is no longer refused. A send from the automatic sync at $clone got past the scans that refused it earlier in this session." ;;
+      send-blocked) say "claude-sync: sending from this Mac is no longer refused by GitHub's rules. A send from the automatic sync at $clone got through since it was reported earlier in this session." ;;
+      sync-pr-failed|sync-pr-waiting)
+        case "
+$keep" in *"
+$clone${T}sync-pr-"*) continue ;; esac
+        say "claude-sync: the sync pull request reported earlier in this session, from the automatic sync at $clone, has merged, been closed, or had new commits sent to it since, so it is no longer reported as stuck." ;;
       # Only when nothing unverified is reported at all: a new chain (a later hook whose own run was
       # stopped too) replaces the old record without any run having completed in between.
       unverified)

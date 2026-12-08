@@ -1321,6 +1321,59 @@ It still waits, and counts the skip, when:
 The stuck notice gives whichever of those reasons the last attempt found, rather than one sentence
 for all of them. `claude-sync sync` typed by hand is not gated and still settles any of them now.
 
+### Every send goes through a sync pull request (#4675)
+
+main's ruleset requires the `suite` check, and only an administrator may push past it. The work
+MacBook's GitHub account has write and not admin, so from 2026-12-05 every direct push of its sync
+commits was refused (`GH013: Repository rule violations found for refs/heads/main`), and its
+commits waited in its clone while `stuck` blamed a shared repo that moved, then said nothing.
+
+Now both Macs send the same way, so the one path is the one used every day:
+
+- A send pushes this Mac's commits to its own branch, `sync/<host name>`, and opens one pull request
+  for it against main. main itself is never pushed to. The send says `Sent through sync pull request
+  #N`.
+- A send while that pull request is open adds to the same branch and the same pull request. One
+  that has nothing new for it pushes nothing, so the tests already running are not started again,
+  even when this Mac has just taken in a newer main: the branch is judged by whether merging it into
+  main gives this Mac's tree. It then says `This Mac's commits wait in sync pull request #N`.
+- Every mutating run (a sync, a send, a push, the change watcher's tick) asks GitHub what became of
+  it, at most once a minute (`SYNC_PR_ASK_EVERY`, 60 seconds, a setting). Once its tests have passed
+  it merges it with a merge commit, at the head that passed (`--match-head-commit`), and deletes the
+  branch if GitHub's own setting has not. A merge commit keeps every sync commit under its own id and
+  message, so the commits in this clone are on main afterwards; a squash or a rebase would not leave
+  them so.
+- Auto merge is off on the repository, so nothing else merges it. While one is open the change
+  watcher's timer ticks on every wake (`SYNC_WATCH_POLL`, ten minutes), so it lands within ten
+  minutes of its tests passing on a Mac that is awake, with no edit needed.
+- A pull request whose tests failed or were canceled, or whose merge was refused, is said on the run
+  that found it and notified once, and `stuck` reports it as `sync-pr-failed` with the reason and the
+  `gh pr checks` command to look at it. One still open two hours after it was opened
+  (`SYNC_SEND_STUCK_AFTER`) is reported as `sync-pr-waiting`. Both reach the session notice on the Mac
+  that sent it at once, and the session hears again when it clears. Nothing is lost while it waits:
+  the commits stay in the clone and on the branch, and a fix sent from this Mac goes into the same
+  pull request.
+- A pull request closed without merging is said, and the next send opens a new one for the same
+  commits. A run that pushed the branch and died before opening the pull request leaves the branch
+  carrying the commits, and the next run opens the pull request without pushing again.
+- Every gh failure on the way (the pull request could not be listed, opened, read or merged) is said
+  with gh's own words. One that leaves commits unsent is recorded in `.send-push-refused`, and `stuck`
+  says so with its cause until a send gets through.
+
+A remote that is not GitHub has no pull requests and is pushed to as before. `claude-sync
+send-route` prints which route this clone takes; `SYNC_SEND_ROUTE=direct` (or `pr`) overrides what
+origin implies.
+
+A push GitHub's rules refuse is named as that wherever it is met: by the run, in the skipped send
+line, and by `stuck` as `send-blocked`, which reaches the session at once because waiting never
+clears it. It is said with the rule GitHub gave, and it is reported from the clone's own state, so it
+keeps being said while the commits are unsent, whatever a later run printed.
+
+The merge is run by `gh` as this tool finds it. The change watcher runs from launchd with no session's
+`hooks/bin/gh` guard on its PATH, so its merges are refused only by GitHub, whose ruleset requires the
+`suite` check; a `claude-sync sync` typed in a Claude Code session goes through that session's merge
+gates, which may refuse it, and the refusal is then said and the watcher's next tick merges it.
+
 ### A head still being tested does not hold back a commit that passed
 
 Until #2230 the watcher asked only about the newest shared commit, so while that one was still
@@ -1357,7 +1410,9 @@ connection cannot hold up the watcher's later sends. What it does with the answe
 - a catch up refused less than `SYNC_RECONCILE_RETRY` seconds ago (300): nothing, since the send
   holds it off for that long and would only count another skipped send;
 - a claude-sync on disk that is not the copy the watcher runs: the tick, which restarts onto it as
-  it does on a change (#1569).
+  it does on a change (#1569);
+- a sync pull request from this Mac open (`.sync-pr`): the tick, on every wake, since nothing else
+  merges it once its tests pass (#4675). The record says `sync-pr`.
 
 Each wake rewrites one line in the clone's `.watch-idle` (when, what it found, main's head, the head
 last handed to a tick, and why). A wake that finds nothing logs nothing; one that ticks logs
@@ -1414,7 +1469,11 @@ twice. A change watcher stuck on an older `claude-sync` because the newer one on
 (#1569) is said at once rather than after the threshold, since no wait clears it, and its end is
 said too. So is a send refused by the secret scan, the work names scan or the home path check
 (`send-refused`, #2530, #3465): every later send meets the same content, so it never clears by
-itself, and the session hears again when a send gets through. A record that is there and cannot be read, a stretch whose start cannot be read, and a clone
+itself, and the session hears again when a send gets through. So are a push GitHub's rules refused
+(`send-blocked`) and a sync pull request that failed or has waited past two hours (`sync-pr-failed`,
+`sync-pr-waiting`, #4675), each said once and again when it clears; commits that have not reached
+the shared repo for any other reason are `sending`, read from the clone itself, so they are reported
+however the run that left them ended. A record that is there and cannot be read, a stretch whose start cannot be read, and a clone
 too old to have the command are each said once in their own words, never read as a healthy sync.
 It asks nothing of the network and takes no lock: measured 2026-09-17, about 70ms per prompt with
 one clone to ask, and 16ms on a Mac with no automatic sync installed, where there is nothing that
@@ -3134,8 +3193,9 @@ after the helper asked the same gates. What the guard cannot see is a gh run by 
 the merge API called with curl inside a program, and a session with no guard on its PATH. Those
 are refused only where GitHub refuses them: `tools/main-requires-ci.sh` creates, reads back and
 turns off the ruleset that makes main require the `suite` check, and applying it is Dan's call,
-because with nobody on its bypass list it also refuses the commits `claude-sync` pushes straight
-to main. Once that rule is applied, `ALLOW_RED_MERGE=1` alone no longer merges a red pull request:
+because with nobody on its bypass list it also refused the commits `claude-sync` pushed straight
+to main, until `claude-sync` sent through a sync pull request instead (#4675, "Every send goes
+through a sync pull request"). Once that rule is applied, `ALLOW_RED_MERGE=1` alone no longer merges a red pull request:
 the override is read by `block-red-merge.sh` on this Mac, and GitHub then refuses the merge itself,
 whatever sent it. What merges a red pull request then is a repository administrator going past the
 rule on GitHub. Applied with `--bypass admin`, the rule lets that role past it, for example with
@@ -17634,6 +17694,53 @@ before the count, which makes the count a floor. The secret scan removes it when
 is skipped, and the work names scan and the home path check after it write only on a refusal, so it
 stands exactly while sends are refused. A record from before the count is reported without one; one that cannot be read, or whose
 time will not parse, is reported as `send-refused-unreadable`, never as nothing refused
+
+</td></tr>
+<tr><td>
+
+`.sync-pr`
+
+</td><td>
+
+a send that put this Mac's commits on its sync branch and found or opened the pull request for them
+(#4675), and every later run that asks GitHub what became of it
+
+</td><td>
+
+every mutating run, which merges the pull request once its tests pass and removes the record when it
+has merged or been closed; the change watcher's timer, which ticks while it is there; and
+`claude-sync status`, `claude-sync stuck` and so the per prompt notice, which report it as
+`sync-pr-failed` or `sync-pr-waiting`
+
+</td><td>
+
+absent means no sync pull request of this Mac's is open, the normal state. One line, tab separated:
+the pull request's number, the sync branch, the head last sent or read, when it was opened, its state
+(`open`, `failed`, `merge-refused`, `unreadable`), since when, when GitHub was last asked, when its
+failure was last notified, and why. A record that will not parse is reported as `sync-pr-unreadable`
+
+</td></tr>
+<tr><td>
+
+`.send-push-refused`
+
+</td><td>
+
+the one push of the branch, and the sync pull request step after it, whenever a push of this Mac's
+commits is refused or their pull request cannot be opened or read (#4675)
+
+</td><td>
+
+`claude-sync stuck`, status and the per prompt notice, which report it while commits here have not
+reached the shared repo (`send-blocked` for GitHub's rules, at once; `sending` otherwise), and the
+skipped send line, which names its cause
+
+</td><td>
+
+absent means the last push got through. One line, tab separated: when the first refusal of this
+stretch was, when the latest was, its kind (`ruleset`, `git`, `pr-open` or `pr-read`), the ref
+refused, and the rule GitHub named or what git or gh said. Removed by the next push that gets
+through and once nothing here is waiting
 
 </td></tr>
 <tr><td>

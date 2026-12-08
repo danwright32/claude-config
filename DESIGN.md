@@ -115,6 +115,62 @@ hands off to it (`reexec_after_self_update`), the send's process is replaced bef
 marker, and the watcher logs that the send did not say what it did. That is honest, rare (a race
 and a tool update at once) and was the same before.
 
+### Sending through a self merging pull request (#4675)
+
+main's ruleset requires the `suite` check, with only the admin role on its bypass list. The work
+MacBook's account has write, so every direct push of its sync commits was refused with GH013 from
+2026-12-05, and on 2026-12-08 seven commits were waiting in its clone. `stuck` called the refusal a
+shared repo that moved, and after a failed `sync` said nothing at all, because the skipped send
+record it read is cleared whenever nothing remote is unapplied. Dan chose to keep the ruleset and
+send through a pull request that merges itself, from both Macs.
+
+**One path for both Macs.** The admin Mac could keep pushing past the rule, but then the pull
+request path would run only on the Mac whose sends are rarer, and a fault in it would surface days
+late. `push_shared_branch`, the one push of the branch, now puts the commit on `sync/<host>` with a
+lease on where that branch stands, then finds or opens the pull request (`sync_pr_open`). It stays
+the only push in the tool, which the push site scan in `tests/test-claude-sync.sh` holds; the
+branch is deleted through `gh api` rather than a second push. The route comes from origin
+(`send_route`): GitHub sends through a pull request, anything else pushes, which keeps every fixture
+on the direct path unless it asks otherwise.
+
+**The lease on the sync branch is a force on purpose.** The branch is this Mac's alone, and a pull
+that rebases this Mac's commits onto a newer main replaces the copies the branch carried. It is
+pushed only when it would carry something new: a branch that already holds this commit, or whose
+merge into the main this commit was built on gives this commit's tree, is left alone, so taking in
+another Mac's merge does not start this pull request's tests again.
+
+**Merged with a merge commit, never squashed or rebased.** A sync commit is a record of what one
+Mac sent. A merge commit keeps each one under its own id and message, and leaves this clone's
+commits ancestors of main, so the next pull finds them already there. A rebase merge would give
+them new ids, and the clone would carry copies the pull has to drop; a squash would lose their
+messages. The receiving side's CI gate walks main's first parent line, so a merge commit is judged
+as one commit, which its own run on main tests.
+
+**Merged by the next run, since auto merge is off.** The repository does not allow auto merge, and
+turning it on is a repository setting this change does not make. So every mutating run asks GitHub
+what became of the pull request (`sync_pr_advance`, at most once a minute) and merges it at the head
+whose tests passed (`--match-head-commit`), and the change watcher's timer ticks on every wake while
+one is open. Asking is not done by `stuck`, which takes no lock and asks nothing of the network, so
+what it reports is what the last run found.
+
+**Reported from state, not from what a run printed.** `.sync-pr` records the pull request, its
+state and since when; `.send-push-refused` records why a push or a pull request step was refused.
+`stuck` reads both, and the commits waiting in the clone, so a refusal is reported until a send
+gets through and a failed or slow pull request until it merges. A rule refusal is said at once
+(`send-blocked`); a pull request that failed its tests or whose merge was refused at once
+(`sync-pr-failed`); one still open past `SYNC_SEND_STUCK_AFTER` (two hours) as `sync-pr-waiting`.
+
+**Assume it runs twice.** Under the sync lock one run at a time works on the pull request. A run
+that pushed the branch and died before opening the pull request leaves a branch already carrying
+the commit, so the next run pushes nothing and opens the one pull request; one that died after
+opening it finds it open by its head branch. GitHub keeps one open pull request per head and base.
+
+**Not covered:** a merge run inside a Claude Code session goes through that session's gh guard and
+merge gates, which may refuse a sync pull request; the refusal is said, recorded as
+`merge-refused`, and the watcher, which runs with no guard on its PATH, merges it on its next tick.
+That leaves the session merge gates out of a sync merge, with GitHub's `suite` rule as its gate. A
+Mac asleep merges nothing, and its pull request is reported once it wakes and has waited two hours.
+
 ### The send side hook suite gate lives where the commit is made (#1403)
 
 `send_hook_tests` (#244, #269) was called by the send's direct path alone. The sync a behind send
@@ -1991,9 +2047,10 @@ helper's run and its own stop sentence, and the helper may not source what loads
 code. What no guard on PATH can see (gh by its full path, curl to the merge
 API inside a program, a session elsewhere) is GitHub's to refuse, through a ruleset on main
 requiring the `suite` check (`tools/main-requires-ci.sh`). That rule also refuses a commit pushed
-straight to main, which is how `claude-sync` publishes (46 of the 348 commits on main in the two
+straight to main, which is how `claude-sync` published (46 of the 348 commits on main in the two
 weeks to 2026-12-05), so who is on its bypass list decides what it stops, and applying it is
-Dan's decision.
+Dan's decision. Once it was applied, with only the admin role on the list, `claude-sync` sends
+through a sync pull request instead ("Sending through a self merging pull request", #4675).
 
 A merge the call's words do not name (#4360). The issue's own routes (a Makefile, a Python file, a
 package script) were closed by the guard, wherever gh is found by name. What was left through gh
