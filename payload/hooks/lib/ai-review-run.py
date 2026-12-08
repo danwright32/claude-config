@@ -12,9 +12,12 @@ diff and writes the answer where ai-review-nudge.sh will find it on a later prom
 It runs EXACTLY `env -u CLAUDECODE CLAUDE_CODE_PROMPT_CACHE_TTL=5m CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 claude -p
 <message> --append-system-prompt-file <lessons file> --exclude-dynamic-system-prompt-sections --output-format
 stream-json --verbose --include-partial-messages --model <model> --settings {"disableAllHooks":true}
---strict-mcp-config --disable-slash-commands --disallowedTools ReportFindings` with the diff on
-stdin (each part is explained where the command is built), reading the review from the stream's
-result event (THE STREAM, below). Before it starts claude it takes a turn, so reviews started
+--strict-mcp-config --disable-slash-commands --tools Read,Grep,Glob --setting-sources user
+--disallowedTools ReportFindings`
+with the diff on stdin (each part is explained where the command is built), reading the review from
+the stream's result event (THE STREAM, below). The reviewer reads and never runs: its tools are the
+three named, and a run whose stream says it was offered any other is stopped there (run_stream,
+claude-config#4114). Before it starts claude it takes a turn, so reviews started
 together send their requests one after another and share the cached lessons (STARTS IN TURN, below,
 claude-config#1619); the order and wait are in the metadata as start_order and start_wait, and the
 cost and token counts claude reports as cost_usd and the API's own token field names.
@@ -864,7 +867,18 @@ def model_answered(ev):
 
 
 def new_stream():
-    return {"result": None, "events": 0, "other": []}
+    # tools: what the stream's init event says the run was offered, None while no event has named
+    # any. beyond: those of them the caller did not ask for, set once, when the run was stopped.
+    return {"result": None, "events": 0, "other": [], "tools": None, "beyond": []}
+
+
+def tools_named(cmd):
+    """The tools a launch names with --tools, as a list, or None when it names none. A value is a
+    comma or space separated list, as Claude Code reads it."""
+    if "--tools" not in cmd:
+        return None
+    i = cmd.index("--tools")
+    return (cmd[i + 1] if i + 1 < len(cmd) else "").replace(",", " ").split()
 
 
 def read_event(raw, got, on_start):
@@ -883,6 +897,9 @@ def read_event(raw, got, on_start):
         return
     got["events"] += 1
     kind = ev.get("type")
+    if kind == "system" and ev.get("subtype") == "init" and isinstance(ev.get("tools"), list):
+        # Names go into the stored review's metadata, one line each, so none may carry a newline.
+        got["tools"] = [re.sub(r"[^\w.:-]", "_", t)[:80] for t in ev["tools"] if isinstance(t, str)]
     if kind in STARTED_BY and model_answered(ev):
         on_start()
     if kind == "result":
@@ -892,14 +909,28 @@ def read_event(raw, got, on_start):
 def run_stream(cmd, stdin, timeout, on_start):
     """(returncode, stream, stderr bytes, timed out). Read while it runs, so the start is seen when
     it happens; its own process group, so the deadline can kill everything claude started and not
-    only the one pid subprocess knows about."""
+    only the one pid subprocess knows about.
+
+    A launch that names its tools is held to them: the stream opens with the tools the run was
+    offered, before the model has answered and so before it could ask for one, and when any lies
+    beyond the named ones the whole group is killed there and the stream's "beyond" lists them.
+    The launch's own words are what Claude Code is trusted to honor; this is the check that it did,
+    on every run, since nothing else would say when a later version stopped."""
     proc = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             start_new_session=True)
     got, err = new_stream(), []
+    named = tools_named(cmd)
 
     def read_out():
         for raw in iter(proc.stdout.readline, b""):
             read_event(raw, got, on_start)
+            if named is not None and got["tools"] is not None and not got["beyond"]:
+                got["beyond"] = sorted(set(got["tools"]) - set(named))
+                if got["beyond"]:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
 
     def read_err():
         err.append(proc.stderr.read())
@@ -1041,6 +1072,20 @@ def refused_body(option, version):
             f"of this change: the reviewer never started (claude-config#2982).")
 
 
+def extra_tools_body(beyond, named, version):
+    """What a review stopped for its tools says (claude-config#4114): which tools it was offered
+    beyond the ones asked for, by which Claude Code, and that nothing was reviewed, never the
+    ordinary "claude exited" of a failed review of this change."""
+    who = f"Claude Code {version}" if version else "This Claude Code (its version could not be read)"
+    asked = ", ".join(named) if named else "none"
+    return (f"{who} offered the reviewer tools it must not have ({', '.join(beyond)}), though the "
+            f"runner asked for only {asked} (--tools), so the review was stopped as its stream "
+            f"opened, before the reviewer's first answer: nothing was reviewed. A review reads code "
+            f"and never runs it, so no lessons review can run on this machine until hooks/lib/ai-review-run.py "
+            f"limits the reviewer's tools in a way this Claude Code honors. This is not a failed "
+            f"review of this change (claude-config#4114).")
+
+
 def probe_lessons_option(claude, timeout):
     """(verdict, version, detail, lasting): whether the installed claude still accepts LESSONS_OPTION, asked
     without calling any model (claude-config#2982). It is handed a file that does not exist, so the
@@ -1056,7 +1101,8 @@ def probe_lessons_option(claude, timeout):
     # The rules are kept out on the launch all the same (CLAUDE_CODE_DISABLE_CLAUDE_MDS=1).
     # prompt-cache-ok: nothing is cached at any lifetime, since claude refuses the missing file before it starts and /model is answered locally.
     cmd =["env", "-u", "CLAUDECODE", "-u", "ANTHROPIC_MODEL", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1",
-           claude, "-p", "--bare", "--no-session-persistence", LESSONS_OPTION, missing, "/model"]
+           claude, "-p", "--bare", "--tools", "", "--setting-sources", "user", "--no-session-persistence",
+           LESSONS_OPTION, missing, "/model"]
     try:
         rc, _got, err, timed_out = run_stream(cmd, subprocess.DEVNULL, timeout, lambda: None)
     except OSError as e:
@@ -1255,6 +1301,18 @@ def main(argv):
                "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                "--model", a.model, "--settings", '{"disableAllHooks":true}', "--strict-mcp-config",
                "--disable-slash-commands",
+               # The reviewer reads and never runs (claude-config#4114): with no tools named it has
+               # Claude Code's default set, a shell included, under the session's permission mode,
+               # and can run the scripts of the project it reviews. Named, its tools are these
+               # three and nothing else. The value is written out, never built, so the scan that
+               # holds every headless launch to it can read it (lib/headless-claude-config.py),
+               # and tools_named reads these same words back for the check on what was offered.
+               "--tools", "Read,Grep,Glob",
+               # And it loads no settings of the checkout it reviews: a project's settings can name
+               # a program Claude Code runs itself (an apiKeyHelper ran from one in a launch shaped
+               # like this, measured on 2.1.336, 2026-12-04) and set its environment. The user's
+               # own settings still load.
+               "--setting-sources", "user",
                "--disallowedTools", "ReportFindings"]
         # The turn (STARTS IN TURN, above), taken last, right before claude starts, so nothing
         # between the wait and the request delays the reviews behind this one.
@@ -1267,7 +1325,16 @@ def main(argv):
                                                      turn.answering)
         finally:
             turn.release()
-        if timed_out:
+        meta["tools"] = "unmeasured" if got["tools"] is None else ",".join(sorted(got["tools"])) or "none"
+        if got["beyond"]:
+            # Stopped as its stream opened (run_stream). Its own outcome, first, because the kill
+            # also leaves a signal's exit code and no result.
+            status = "error"
+            version = claude_version()
+            meta["extra_tools"] = ",".join(got["beyond"])
+            meta["claude_version"] = version or ""
+            body = extra_tools_body(got["beyond"], tools_named(cmd), version)
+        elif timed_out:
             status = "timeout"
             body = (f"The review did not finish inside {a.deadline} seconds and was stopped. "
                     "Nothing was read back. Re-run it by pushing again, or raise "

@@ -1,7 +1,7 @@
 import { expect, mock } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { On, Register } from 'claude-code'
-import { GOAL_MARK, goalAt } from './mod-kit/hooks/goal.ts'
+import { GOAL_MARK, goalAt, goalReadEnd } from './mod-kit/hooks/goal.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
 
 // The /goals pane (Dan, 2026-10-04, docs/mods-design.md "Goals pane"): every open session on this
@@ -85,7 +85,7 @@ const depsWithoutGoal: { name: string; register: Register } = {
 const MIN = 60_000
 
 type Listing = { open: unknown[]; closed: unknown[]; unreadable: string[]; selfId: string } | 'throws'
-/** Each transcript's goal records, as the shell would find them, by path; a string is a read that fails with it. */
+/** Each transcript's goal records, as the reader would find them, by path; a string is a read that fails with it. */
 type Transcripts = Record<string, string[] | string>
 const KIT_FAILS = 'the kit itself fails'
 const world = (on: On, listing: { now: Listing }, openReason?: string, closeThrows?: boolean, transcripts: Transcripts = {}) => {
@@ -99,18 +99,19 @@ const world = (on: On, listing: { now: Listing }, openReason?: string, closeThro
       const { origin } = JSON.parse(String(e.argv[2])) as { origin: never }
       return { value: { exitCode: 0, stdout: JSON.stringify(isDans(origin)), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    // mod-kit's goal reader (#1252), its own copy, its shell answered from the test's transcripts.
+    // mod-kit's goal reader (#1252), its own copy, its perl read answered from the test's transcripts.
     if (e.argv[0] === '__modkit' && e.argv[1] === 'goal') {
       const { transcript } = JSON.parse(String(e.argv[2])) as { transcript: string }
       // A mod-kit that cannot answer at all (one loaded before it had the reader).
       if (transcripts[transcript] === KIT_FAILS) return { value: { exitCode: 1, stdout: '', stderr: '$.modkit.goal is not a function', isStdoutTruncated: false, isStderrTruncated: false } }
       const read = await goalAt(transcript, async argv => {
-        if (argv[0] !== 'bash' || argv[4] !== GOAL_MARK) throw new Error(`not the goal read: ${argv.join(' ')}`)
-        const path = argv[5] as string
+        if (argv[0] !== 'perl' || argv[5] !== GOAL_MARK) throw new Error(`not the goal read: ${argv.join(' ')}`)
+        const path = argv[6] as string
         w.goalReads.push(path)
         const t = transcripts[path]
         if (typeof t === 'string') return { exitCode: 2, stdout: '', stderr: t }
-        return t && t.length ? { exitCode: 0, stdout: `${t.join('\n')}\n`, stderr: '' } : { exitCode: 1, stdout: '', stderr: '' }
+        // A whole read ends with the line saying how far back it went (#4381).
+        return { exitCode: 0, stdout: [...(t ?? []), goalReadEnd(4096, t && t.length ? 'goal' : 'start')].join('\n') + '\n', stderr: '' }
       })
       return { value: { exitCode: 0, stdout: JSON.stringify(read), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }

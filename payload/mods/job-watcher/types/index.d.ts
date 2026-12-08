@@ -106,6 +106,12 @@ declare module 'claude-code' {
       startedBy: Record<string, string>
       /** How many times running each agent's stop has been refused, by agent id (#1326). */
       stopRefusals: Record<string, number>
+      /**
+       * How often a stop of each agent that the watcher's check could not answer has been answered
+       * for it, or ended by a stop the check did judge, by agent id: a count that only grows, odd
+       * while the agent's last stop was refused unchecked (#3655).
+       */
+      cutStops: Record<string, number>
       /** What Claude has still to be told, oldest first. */
       notices: WatcherNotice[]
       /** Each agent whose loop has not ended, with its last sign of life, by agent id (#759). */

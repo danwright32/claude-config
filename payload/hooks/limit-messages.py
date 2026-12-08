@@ -57,7 +57,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -342,6 +341,18 @@ def retry_delays():
         return [0.0]
 
 
+def record_reader():
+    """lib/session_record.py beside this hook, the one place that waits for Claude Code to write
+    to a transcript. Loaded only when there is a wait to make, so a message whose line is already
+    in the transcript is recorded with no library."""
+    sys.dont_write_bytecode = True  # no cache folder is left beside the hooks
+    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import session_record
+    return session_record
+
+
 # lib/sleep.sh beside this hook: the one sleep predicate (sleep_active) and the one writer of the
 # night's notes (sleep_note), asked through bash since both are shell.
 SLEEP_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "sleep.sh")
@@ -412,16 +423,31 @@ def record_payload():
         # handed counts as present once its wording is on a limit line in the transcript. The
         # waits happen outside the lock, so a waiting hook never holds up another writer.
         wanted = (said or "").strip()
-        for delay in retry_delays() if event != "SubagentStop" else [0.0]:
-            if delay:
-                time.sleep(delay)
+
+        def recorded(last):
             texts = set()
             recs = lines_in(path, texts) if isinstance(path, str) and os.path.isfile(path) else []
             with Store() as st:
                 st.add(recs)
-            if event == "SubagentStop" or (wanted and wanted in texts) or (not wanted and recs):
-                break
-        else:
+            return event == "SubagentStop" or bool(wanted and wanted in texts) or bool(not wanted and recs)
+
+        turns = retry_delays() if event != "SubagentStop" else [0.0]
+        found, unwaited = False, None
+        # A look with no wait before it needs no library, so the shared reader is asked only for
+        # the waits that follow a look that found nothing.
+        if turns and not turns[0]:
+            turns = turns[1:]
+            found = recorded(not turns)
+        if not found and turns:
+            try:
+                waited = record_reader().waited
+            except Exception as e:
+                # A library that is missing, or is another version, costs the wait and never the
+                # record: the hook's own wording is recorded below, and the failure is said after.
+                unwaited = "%s: %s" % (type(e).__name__, " ".join(str(e).split()))
+            else:
+                found = waited(recorded, turns)
+        if not found:
             with Store() as st:
                 # Not in the transcript after the waits: the hook's own wording stands in for it,
                 # with no structured block. If its line is written later, a later run records that
@@ -432,6 +458,8 @@ def record_payload():
                 st.add([build(now, said or "", None, who, p.get("session_id"), rid, "hook message", error)])
     except OSError as e:
         return failed("could not record a usage limit message in %s: %s" % (record_dir(), e))
+    if unwaited:
+        return failed("recorded the usage limit message from the hook's own wording without waiting for its line in the transcript: lib/session_record.py beside the hook could not be loaded (%s). Reinstall the hooks with claude-sync pull." % unwaited)
     return 0
 
 
