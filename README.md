@@ -16282,8 +16282,15 @@ wrote it runs, for at most 2 hours, so a session that ended with its dialog up n
 It is taken off when he answers, when the dialog closes and when its hook is cut. New offers are
 stored under format 4, and a question with a dialog open under format 7 beside the format it rests
 in; earlier formats are read as before. The line written when his answer is refused because another
-is stored names both. Any other wording under
-that source is refused, and only a label Dan chose in the dialog is recorded. Two or more on return
+is stored names both. Since #4592 an answer of his that lands on an offer between the offer tool's
+write of it and the tool's read back of that write is told to the session as his answer, by its
+label, with the offer refused as one he answered. His answer found there on another offer under the
+id is told as an answer on another offer, with nothing of this send kept. A read back that finds no
+offer is said as a store that did not keep it. One that finds another offer waiting under the id is
+never said as the offer stored: another session's offer written in that moment is said to have
+replaced it, with nothing of this send kept, and an offer that waited there before is said as a
+store that did not keep the write. Any other wording under that source is refused, and only a label
+Dan chose in the dialog is recorded. Two or more on return
 questions due at once are asked together (#4561): `mcp__bigger-is-better__batch` builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
 which is read back to him in a second picker before it is recorded), and each is recorded as a
