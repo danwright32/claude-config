@@ -1367,6 +1367,116 @@ describe('commands: a loop over programs written out names each one (#3272)', ()
   })
 })
 
+// A shell in the body of a loop over words written out runs what each word makes of its own words:
+// the script it names (`bash $t`, `bash dir/$s`) or the text it is handed (`sh -c "$c"`). So it is
+// read once for each word, as if typed with it (#4329). A word in quotes is read too where it
+// reaches the shell whole in bash and zsh alike, which is inside double quotes: written bare, bash
+// cuts a value holding a space into words and zsh does not, so that stays as written. Everything
+// the loop's reading of a program asks of the line is asked here as well.
+describe('commands: a shell in a loop over words written out is read once for each word (#4329)', () => {
+  const NAMED = 'named by a value the shell expands, so what it runs cannot be read'
+  // The commands the loop's body gives, each as its words.
+  const body = (cmd: string) => pipeline(cmd).map(c => c.words.join(' ')).filter(w => !/^(?:for |cd |done$)/.test(w))
+  // Whether no shell of the line is still handed a value, and no command is named by one.
+  const followed = (cmd: string) => !pipeline(cmd).some(c => c.unread === NAMED || (/(?:^|\/)(?:ba|z)?sh$/.test(c.words[0] ?? '') && c.words.some(w => w.includes('$'))))
+  test('the script a shell runs, named by the loop variable, is read as each word in turn', () => {
+    const cmd = 'for t in tests/test-a.sh tests/test-b.sh; do bash $t; done'
+    expect(body(cmd)).toEqual(['bash tests/test-a.sh', 'bash tests/test-b.sh'])
+    expect(pipeline(cmd).map(c => c.script?.files)).toEqual([undefined, ['tests/test-a.sh'], ['tests/test-b.sh'], undefined])
+    // In double quotes, in braces, as part of a path, with words after it, piped, behind a runner.
+    expect(body('for t in tests/test-a.sh tests/test-b.sh; do bash "$t"; done')).toEqual(['bash tests/test-a.sh', 'bash tests/test-b.sh'])
+    expect(body('for t in a.sh b.sh; do bash "${t}" --fast; done')).toEqual(['bash a.sh --fast', 'bash b.sh --fast'])
+    expect(body('for s in test-a.sh test-b.sh; do bash payload/hooks/$s; done')).toEqual(['bash payload/hooks/test-a.sh', 'bash payload/hooks/test-b.sh'])
+    expect(body('cd /w/tree && for t in a.sh b.sh; do echo "== $t"; bash $t 2>&1 | tail -3; done')).toEqual(['echo == $t', 'bash a.sh 2>&1', 'bash b.sh 2>&1', 'tail -3'])
+    expect(body('for t in a.sh b.sh; do timeout 60 /bin/zsh $t; done')).toEqual(['/bin/zsh a.sh', '/bin/zsh b.sh'])
+    expect(body('for t in a.sh b.sh; do if bash "$t" > /dev/null 2>&1; then echo "ok $t"; fi; done')).toEqual(['bash a.sh > /dev/null 2>&1', 'bash b.sh > /dev/null 2>&1', 'echo ok $t', 'fi'])
+  })
+  test('each reading is the command as it reads typed with that word', () => {
+    expect(pipeline('for t in a.sh b.sh; do bash $t x 2>&1; done').slice(1, 3)).toEqual([...pipeline('bash a.sh x 2>&1'), ...pipeline('bash b.sh x 2>&1')])
+    expect(pipeline('for c in "make test" "npm test"; do sh -c "$c"; done').slice(1, 3)).toEqual([...pipeline('sh -c "make test"'), ...pipeline('sh -c "npm test"')])
+  })
+  test('the text a shell is handed, named by the loop variable in double quotes, is read as what each word runs', () => {
+    const cmd = `for c in "make test" "python3 -m pytest -q" 'npm test'; do sh -c "$c"; done`
+    expect(pipeline(cmd).filter(c => c.behind).map(c => [c.words.join(' '), c.behind, c.unread])).toEqual([
+      ['make test', ['sh'], undefined],
+      ['python3 -m pytest -q', ['sh'], undefined],
+      ['npm test', ['sh'], undefined],
+    ])
+    // A setting in front of the shell, and text holding more than the variable.
+    expect(body('for c in "make test" "npm test"; do PATH=/s/stubs:/usr/bin sh -c "$c"; done')).toEqual(['make test', 'npm test'])
+    expect(body('for t in a.sh b.sh; do bash -c "echo $t && bash $t"; done')).toEqual(['echo a.sh', 'bash a.sh', 'echo b.sh', 'bash b.sh'])
+    // Inside single quotes the shell of the line fills nothing in, so the text is as written.
+    expect(body(`for t in a.sh b.sh; do bash -c 'bash $t'; done`)).toEqual(['bash $t'])
+  })
+  test('a program and what it runs, each named by a loop, are read together', () => {
+    expect(body('for b in /bin/bash /bin/zsh; do $b -c "echo $b"; done')).toEqual(['echo /bin/bash', 'echo /bin/zsh'])
+    expect(body('for sh in bash zsh; do for t in a.sh b.sh; do $sh $t; done; done')).toEqual(['bash a.sh', 'bash b.sh', 'zsh a.sh', 'zsh b.sh'])
+    // A program that is no shell keeps the words after it as written, whoever names it.
+    expect(body('for tool in cat; do for f in a.txt b.txt; do $tool $f; done; done')).toEqual(['cat $f'])
+    expect(body('for f in a.txt b.py; do cat $f; python3 $f; done')).toEqual(['cat $f', 'python3 $f'])
+  })
+  test('a heredoc whose marker is quoted holds nothing the shell fills in, so the loop beside it is read', () => {
+    const cmd = "cat > /s/probe.sh <<'EOF'\nlocale\nEOF\nfor b in /bin/bash /opt/homebrew/bin/bash; do $b /s/probe.sh; done"
+    expect(body(cmd)).toEqual(['cat > /s/probe.sh <<EOF', '/bin/bash /s/probe.sh', '/opt/homebrew/bin/bash /s/probe.sh'])
+    expect(followed("for t in a.sh b.sh; do bash $t <<'EOF'\nyes\nEOF\ndone")).toBe(true)
+    // One whose marker is bare may hold anything the shell fills in, and one that sets the variable does.
+    expect(followed('cat > /s/probe.sh <<EOF\nlocale\nEOF\nfor b in /bin/bash /opt/homebrew/bin/bash; do $b /s/probe.sh; done')).toBe(false)
+    expect(followed("for t in a.sh b.sh; do read t <<'EOF'\nx.sh\nEOF\nbash $t; done")).toBe(false)
+  })
+  test('a word made of more readings than a word is given stays as written', () => {
+    const eight = '1 2 3 4 5 6 7 8'
+    expect(body(`for a in ${eight}; do for b in ${eight}; do bash $a/$b.sh; done; done`).length).toBe(64)
+    expect(body(`for a in ${eight} 9; do for b in ${eight}; do bash $a/$b.sh; done; done`)).toEqual(['bash $a/$b.sh'])
+  })
+  test('a value bash and zsh hand on differently, or one the line does not write out, stays as written', () => {
+    expect(followed('for t in a.sh b.sh; do bash $t; done')).toBe(true)
+    expect(followed('for c in "make test" "npm test"; do sh -c "$c"; done')).toBe(true)
+    const asWritten = [
+      // A value holding a space written bare, where the shell runs it or anywhere else in the line.
+      'for c in "make test" "npm test"; do sh -c $c; done',
+      'for c in "make test" "npm test"; do echo $c; sh -c "$c"; done',
+      // A value in quotes as the program itself.
+      `for sh in "/bin/bash" '/bin/zsh'; do $sh run.sh; done`,
+      `for sh in "/bin/bash"; do "$sh" run.sh; done`,
+      // A value in quotes the shell fills in, or holding more than plain text.
+      'for c in "make $T"; do sh -c "$c"; done',
+      'for c in "make `x`"; do sh -c "$c"; done',
+      'for c in "make \\"x\\""; do sh -c "$c"; done',
+      'for c in "make *.o"; do sh -c "$c"; done',
+      `for c in 'a;b'; do sh -c "$c"; done`,
+      `for c in '-n x'; do sh -c "$c"; done`,
+      `for c in $'make\\ttest'; do sh -c "$c"; done`,
+      `for c in "make"' test'; do sh -c "$c"; done`,
+      // A list the shell fills in: a substitution, a pattern, its arguments, a tilde.
+      'for t in $(ls tests); do bash $t; done',
+      'for t in $(cat list.txt); do bash $t; done',
+      'for t in tests/test-*.sh; do bash $t; done',
+      'for t in "$@"; do bash "$t"; done',
+      'for t in ~/a.sh; do bash $t; done',
+      // No loop, a plain setting, a loop that reads its values, the variable outside its loop's body.
+      'bash $t',
+      't=tests/test-a.sh; bash $t',
+      'while read t; do bash $t; done < list.txt',
+      'for t in a.sh b.sh; do :; done; bash $t',
+      // Set again in the body.
+      'for t in a.sh b.sh; do read t < list.txt; bash $t; done',
+      'for t in a.sh b.sh; do t=$OTHER; bash $t; done',
+      // More than the variable where it stands.
+      'for t in a.sh b.sh; do bash ${t}x; done',
+      'for t in a.sh b.sh; do bash $t:h; done',
+      'for t in a.sh b.sh; do bash ${t:-x.sh}; done',
+      'for t in a.sh b.sh; do bash $t$u; done',
+      // Any other value the shell fills in on the line, text run as commands, IFS.
+      'for t in a.sh b.sh; do bash $t; echo "rc=$?"; done',
+      'for t in a.sh b.sh; do eval "$X"; bash $t; done',
+      'IFS=.; for t in a.sh b.sh; do bash $t; done',
+      // A value in quotes holding a loop's name as a word of its own.
+      'for c in "x t"; do for t in a.sh; do echo "$c"; bash $t; done; done',
+    ]
+    expect(asWritten.filter(followed)).toEqual([])
+  })
+})
+
 // #3398 (Dan, 2026-11-22: "Follow the variable first"): a folder the call names with a variable it
 // sets itself just before. Counted on both Macs, a watched git command whose folder the collision
 // guard could not tell was nearly always this one form (12 of 13 past commands on one, 11 of 12 on

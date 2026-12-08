@@ -1601,7 +1601,9 @@ const printfText = (args: readonly string[]): string | undefined => {
  * So a script that could not be read to its end always gives a command marked so, and one that gives no commands
  * has none to give. A command whose program is the variable of a loop over
  * words written out is not one (#3272, loopPrograms): it is given once for each word, that word in
- * the variable's place, as if typed with it.
+ * the variable's place, as if typed with it. A shell in such a loop's body is given so as well
+ * (#4329), each word of its own that holds the variable filled in: the script it runs or the text
+ * it is handed, read as what that word runs.
  * `worked` gives, for each word whose only expansions are old arithmetic (`$[...]`) of whole numbers
  * joined by + - and * (#3070, sumOf), the word as bash and zsh hand it on (`"x\\$[0-9]"` is `x\-9`),
  * null for every other word; absent where no word is one. dash and ksh hand such a word on as typed
@@ -1943,7 +1945,8 @@ export const placed = (c: Command, inSubstitution: boolean): Command => {
 //   value that is the name reaches a builtin wherever the variable is written (`read $NAME`);
 // - every value the shell fills in anywhere in the line is such a loop's variable inside its body,
 //   standing apart from the characters around it, so no name is put together when the line runs
-//   (`read $a$b`, `read ${p}h`, zsh's `$NAME:t` and `$NAME[8,9]`); and the line holds no heredoc;
+//   (`read $a$b`, `read ${p}h`, zsh's `$NAME:t` and `$NAME[8,9]`); and the line holds no heredoc
+//   the shell fills in (below);
 // - every word with such a value in it is typed as it reads here, bare or inside one pair of double
 //   quotes, since quotes removed `$s"h"` reads as `$sh` while the shell runs what `$s` holds with
 //   an h after it;
@@ -1958,8 +1961,27 @@ export const placed = (c: Command, inSubstitution: boolean): Command => {
 // no reading of a command's words can (L645); and a sum a builtin works out from another variable's
 // value (`read 'arr[y]'`, zsh's `printf %d y`, where y holds text read from a file), which can give
 // the variable a number and nothing else.
+//
+// A shell in such a loop's body (#4329): `for t in tests/a.sh tests/b.sh; do bash $t; done`. The
+// script a shell runs, or the text it is handed, is what it runs as surely as its own name is, so a
+// command whose program is a shell, typed or named by the loop as above, is read once for each word
+// with every word of its own that holds a loop's variable filled in (`bash $t`, `bash dir/$s x`,
+// `sh -c "$c"`). Every other program keeps its words as written. The readings are those bash and
+// zsh both make. All of the above is asked of the line, with this beside it:
+// - for a shell's words, a word of the list may also be typed inside one pair of quotes, holding
+//   only letters, digits, spaces and `_ . / : = , @ % + -`, so nothing in it is filled in, matched
+//   or run where the loop sets it (`for c in "make test" 'npm test'`). A loop with any word in
+//   quotes still names no program, and its variable is read only inside double quotes, where bash
+//   and zsh both hand the value on whole: written bare, bash cuts a value holding a space into
+//   words and zsh does not, so one use written bare anywhere leaves the whole line as written;
+// - a value holding a space and a loop's name as a word of its own leaves that loop unread, since
+//   text of several words may reach a builtin that takes a name from it;
+// - a heredoc whose marker is quoted, read to its end without doubt, holds nothing the shell fills
+//   in, so the line may hold one; one whose marker is bare still leaves the line as written;
+// - a command made of more readings than MAX_READINGS keeps its words as written.
 const LOOP_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 const LOOP_VALUE = /^[A-Za-z0-9_./][A-Za-z0-9_./-]*$/
+const QUOTED_VALUE = /^[A-Za-z0-9_./][A-Za-z0-9_./ :=,@%+-]*$/
 const RESERVED = new Set([...LEADS, ...OPENS, ...CLOSES, 'in', 'case', 'function', 'time', 'coproc'])
 const RUNS_TEXT = new Set(['eval', 'source', '.', 'trap', 'alias', 'builtin'])
 const TESTS = new Set(['test', '[', '[['])
@@ -1996,23 +2018,33 @@ const setsUnnamed = (r: Split, b: Begun): boolean => {
   const head = baseOf(b.words[pastBuiltin(b.words)])
   return RUNS_TEXT.has(head) || (SUMS.has(head) && (!TESTS.has(head) || r.words.some(w => SUM_TEST.test(w))))
 }
-const loopPrograms = (text: string, read: readonly Split[], begun: readonly Begun[], literal: ReadonlySet<number>, unexpanded: ReadonlySet<number>, closed: boolean): Map<number, string[]> => {
-  const none = new Map<number, string[]>()
+// A loop over words written out: its variable, its words, and whether any of them is typed in quotes.
+type Loop = { name: string; values: string[]; quoted: boolean }
+// The name a `$NAME` or `${NAME}` reads.
+const nameRead = (use: string): string => use.replace(/[${}]/g, '')
+const loopPrograms = (text: string, read: readonly Split[], begun: readonly Begun[], literal: ReadonlySet<number>, unexpanded: ReadonlySet<number>, closed: boolean): Map<number, string[][]> => {
+  const none = new Map<number, string[][]>()
   if (closed) return none
   // Each loop over words written out, by the command that opens it.
-  const loops = new Map<number, { name: string; values: string[] }>()
+  const loops = new Map<number, Loop>()
   begun.forEach((b, k) => {
     const [lead, name, into, ...values] = b.words
-    if (lead !== 'for' || name === undefined || into !== 'in' || !values.length || !LOOP_NAME.test(name)) return
-    const typed = values.every((v, n) => (b.starts[n + 3] ?? -1) >= 0 && text.startsWith(v, b.starts[n + 3]))
-    if (typed && values.every(plainValue) && read[k + 1]?.words[0] === 'do') loops.set(k, { name, values })
+    if (lead !== 'for' || name === undefined || into !== 'in' || !values.length || !LOOP_NAME.test(name) || read[k + 1]?.words[0] !== 'do') return
+    const at = (n: number): number => b.starts[n + 3] ?? -1
+    const bare = (v: string, n: number): boolean => at(n) >= 0 && text.startsWith(v, at(n)) && plainValue(v)
+    const inQuotes = (v: string, n: number): boolean => at(n) >= 0 && QUOTED_VALUE.test(v) && (text.startsWith(`"${v}"`, at(n)) || text.startsWith(`'${v}'`, at(n)))
+    if (values.every(bare)) loops.set(k, { name, values, quoted: false })
+    else if (values.every((v, n) => bare(v, n) || inQuotes(v, n))) loops.set(k, { name, values, quoted: true })
   })
   if (!loops.size) return none
-  const out = new Map<number, string[]>()
   const names = [...new Set([...loops.values()].map(l => l.name))]
   // The names written anywhere but as a loop's own variable or its value where the shell fills it in.
   const written = new Set<string>()
-  const scope = new Map<string, string[]>()
+  for (const l of loops.values()) for (const v of l.values) for (const name of names) if (v.includes(' ') && wholeName(name).test(v)) written.add(name)
+  // Each command a loop's variable may name the program of, or fill a word of: that loop where it
+  // names no word in quotes, the names each later word holds, and each of those names' words.
+  const found = new Map<number, { program?: Loop; filled: Map<number, string[]>; values: Map<string, string[]> }>()
+  const scope = new Map<string, Loop>()
   for (let k = 0; k < read.length; k++) {
     const r = read[k] as Split
     const b = begun[k] as Begun
@@ -2039,6 +2071,8 @@ const loopPrograms = (text: string, read: readonly Split[], begun: readonly Begu
         for (const m of word.matchAll(uses)) {
           const from = m.index ?? 0
           if (!APART_BEFORE.test(word.slice(0, from)) || !APART_AFTER.test(word.slice(from + m[0].length))) return none
+          // A value typed in quotes may hold a space, where bash cuts a bare word and zsh does not.
+          if (!inDouble && scope.get(nameRead(m[0]))?.quoted) return none
         }
       }
       // A loop's own variable, where its loop names it, is the one place a name may be written.
@@ -2047,15 +2081,41 @@ const loopPrograms = (text: string, read: readonly Split[], begun: readonly Begu
       for (const name of names) if (namesIt(name).test(rest)) written.add(name)
     }
     const loop = loops.get(k)
-    if (loop) scope.set(loop.name, loop.values)
+    if (loop) scope.set(loop.name, loop)
     else if (b.words[0] === 'for' || b.words[0] === 'select') scope.delete(b.words[1] ?? '')
+    const stands = (n: number): boolean => (b.starts[n] ?? -1) >= 0 && !unexpanded.has(b.starts[n] as number)
     const named = /^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$/.exec(b.words[0] ?? '')
-    const values = named && (b.starts[0] ?? -1) >= 0 && !unexpanded.has(b.starts[0] as number) ? scope.get((named[1] ?? named[2]) as string) : undefined
-    if (values) out.set(k, values)
+    const naming = named && stands(0) ? scope.get((named[1] ?? named[2]) as string) : undefined
+    const program = naming && !naming.quoted ? naming : undefined
+    // The words after the program that hold a loop's variable: the scan above let each through
+    // only as typed text and such variables, each apart from what is beside it.
+    const filled = new Map<number, string[]>()
+    if (uses)
+      b.words.forEach((w, n) => {
+        const held = n > 0 && stands(n) ? [...w.matchAll(uses)].map(m => nameRead(m[0])) : []
+        if (held.length) filled.set(n, held)
+      })
+    if (program || filled.size) found.set(k, { ...(program ? { program } : {}), filled, values: new Map([...scope].map(([name, l]) => [name, l.values])) })
   }
-  for (const [k] of out) {
-    const name = /[A-Za-z_][A-Za-z0-9_]*/.exec((begun[k] as Begun).words[0] ?? '')?.[0] ?? ''
-    if (written.has(name)) out.delete(k)
+  const out = new Map<number, string[][]>()
+  for (const [k, f] of found) {
+    const words = (begun[k] as Begun).words
+    const program = f.program && !written.has(f.program.name) ? f.program : undefined
+    const held = [...new Set([...f.filled.values()].flat())]
+    const fill = held.length > 0 && !held.some(name => written.has(name))
+    const asWritten = (head: string): string[] => [head, ...words.slice(1)]
+    // The command once for each word the program may be, and, where that is a shell, for each
+    // set of words its own variables may hold together.
+    const readings = (program ? program.values : [words[0] as string]).flatMap(head => {
+      if (!fill || kindOf(head) !== 'shell') return program ? [asWritten(head)] : []
+      let sets: Map<string, string>[] = [new Map(program ? [[program.name, head]] : [])]
+      for (const name of held) if (name !== program?.name) sets = sets.flatMap(s => (f.values.get(name) ?? []).map(v => new Map(s).set(name, v)))
+      const uses = usesOf(held)
+      return sets.map(s => words.map((w, n) => (n === 0 ? head : f.filled.has(n) ? w.replace(uses, use => s.get(nameRead(use)) ?? use) : w)))
+    })
+    if (readings.length > MAX_READINGS) {
+      if (program) out.set(k, program.values.map(asWritten))
+    } else if (readings.length) out.set(k, readings)
   }
   return out
 }
@@ -2453,9 +2513,13 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
   // Whether the shell reading this text works `(( ))` out as arithmetic and reads `[[ ]]` as a test
   // of its own (#3415): only then is a command marked `arithmetic` or a word of one `compares`.
   const tests = worksTests(outer.behind)
-  // Each command whose program is a loop's variable over words written out, with those words (#3272).
-  const closed = heredocs.length > 0 || unended !== undefined || arithmetic.size > 0
-  const looped = loopPrograms(text, read, begun, literal, unexpanded, closed)
+  // Each command a loop over words written out names the program of, or fills a shell's words
+  // in, with its words once for each reading (#3272, #4329). A heredoc whose marker is quoted,
+  // read to its end without doubt, holds nothing the shell fills in, so it closes only the
+  // reading of a variable the line sets (fixedWords).
+  const ended = unended !== undefined || arithmetic.size > 0
+  const closed = ended || heredocs.length > 0
+  const looped = loopPrograms(text, read, begun, literal, unexpanded, ended || unsure.length > 0 || late.length > 0 || heredocs.some(h => !h.quoted || h.torn))
   // Each word that is a variable the line itself fixes, by its place in the text, with its value
   // (#3398, fixedWords): only for a reader that asks.
   const fixed = opts.follow ? fixedWords(text, read, begun, literal, unexpanded, subbed, closed) : undefined
@@ -2560,10 +2624,10 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
     } else if (!CLOSERS.has(b.words[0] as string)) feed = { pipedFrom: outer.pipedFrom, stdin: outer.stdin }
     feed = { ...feed, ...marksOf(b, outer), ...(stop !== undefined ? { stops: stop } : {}), ...(arithmetic.has(k) ? { arithmetic: true } : {}), ...(tests && (arithmetic.has(k) || fences.has(k)) ? { summed: true } : {}) }
     if (outer.found) feed = { ...feed, found: outer.found }
-    // A program a loop names is read once for each name, the name standing where the variable did
-    // and carrying no place in the text, so nothing said of the variable's word is said of it.
-    const names = looped.get(k)
-    const readAs: Begun[] = names ? names.map(v => ({ ...b, words: [v, ...b.words.slice(1)], starts: [-1, ...b.starts.slice(1)] })) : [b]
+    // A command a loop gives readings is read once for each, a word standing where the variable
+    // did and carrying no place in the text, so nothing said of the variable's word is said of it.
+    const readings = looped.get(k)
+    const readAs: Begun[] = readings ? readings.map(words => ({ ...b, words, starts: b.starts.map((s, n) => (words[n] === b.words[n] ? s : -1)) })) : [b]
     for (const c of readAs)
       emit(c.words, fedOf(c), feed, out, nested, outer.splits ? c.starts.map(s => bare.get(s) ?? []) : undefined, c.starts.map(s => literal.has(s)), c.starts.map(s => unexpanded.has(s)), derivedOf(c), c.starts.map(s => worked.get(s) ?? null), tests ? c.starts.map(s => compares.has(s)) : undefined, fixed?.size ? c.starts.map(s => fixed.get(s) ?? null) : undefined)
   }
