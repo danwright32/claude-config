@@ -6387,6 +6387,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A platform's log store keeps the request's address beside your lines, so read one stored record on the real account before deciding what logs keep.
 
 ## UX completeness
+- **L898. An error boundary over code split bundles reloads once by itself on a failed chunk download, guarded against a loop, instead of asking for a refresh.**
+  (skylink#60, 2026-12-08)
+  NO CHECK: each project owns its own error screen and its test, which no shared check in this config can reach.
 - **L839. Anything a customer or outside party can see is copy, including a link's path and query
   values, a file name, a calendar event title and an email subject, so name it in their vocabulary
   or make it opaque, never with an internal term. A marker added for our own routing lands in texts
