@@ -104,6 +104,10 @@ refused=0
 while read -r old new ref; do
   if [ -f "$WORK/ruleset-on" ] && [ "\$ref" = refs/heads/main ]; then refused=1; fi
 done
+if [ -f "$WORK/refuse-other" ]; then
+  echo "error: the remote refused this update for a reason of its own" >&2
+  exit 1
+fi
 if [ "\$refused" = 1 ]; then
   echo "error: GH013: Repository rule violations found for refs/heads/main." >&2
   echo "- Required status check \"suite\" is expected." >&2
@@ -270,6 +274,8 @@ check "one pull request is opened for it, against main" \
   "[ \"\$(pr_count)\" = 1 ] && [ \"\$(gh_count 'pr create')\" = 1 ] && grep -q -- '--base main' '$GCALLS' && grep -q -- '--head $BA' '$GCALLS'" "$o3
 $(cat "$GCALLS")"
 check "main is not pushed to" "[ \"\$(main_tip)\" = '$m3' ]" "$o3"
+check "the run says it sent the commits through the pull request, in the words a later run must not repeat" \
+  "line_has \"\$o3\" 'Sent through' 'pull request #1'" "$o3"
 check "the run says where the commits went and that the pull request merges itself" \
   "line_has \"\$o3\" 'pull request #1' '$BA' 'merges'" "$o3"
 s3="$(stuck A SYNC_SEND_ROUTE=pr)"
@@ -548,6 +554,15 @@ o17="$(run A sync SYNC_SEND_ROUTE=pr SYNC_IN_WATCH=1)"
 check "a send whose commits the pull request already holds pushes nothing and does not say it sent them" \
   "[ \"\$(pushes_to '$BA')\" = '$p17' ] && ! grep -q 'Sent on top' <<< \"\$o17\"" "$o17"
 
+# ---- 17b. a push refused for a reason other than GitHub's rules, over an untested main ----
+# The words rows 2 and 11 must not see, printed where they belong.
+edit A a17b 'sent while the shared repo refuses'
+: > "$WORK/refuse-other"
+o18b="$(run A sync SYNC_SEND_ROUTE=pr SYNC_IN_WATCH=1)"
+rm -f "$WORK/refuse-other"
+check "a push refused for another reason while sending over an untested main says the shared repo moved while it was sent" \
+  "line_has \"\$o18b\" 'not sent' 'moved while'" "$o18b"
+
 # ---- 18. a pull request that conflicts with main is reported at once ----
 # GitHub runs no checks on a pull request it cannot merge, so without this it would wait for ever.
 # B adds the same skill another way and merges first; that merge is still being tested, so A's
@@ -563,6 +578,9 @@ check "a sync pull request that conflicts with main is reported as stuck, with w
 $(cat "$RA/.sync-pr")"
 s18="$(stuck A SYNC_SEND_ROUTE=pr)"
 check "and stuck says so at once, with what to run" "line_has \"\$s18\" 'sync-pr-failed' 'conflicts' 'claude-sync sync'" "$s18"
+check "and the watcher's send over the untested main names the files both change, in the words row 11 must not see" \
+  "line_has \"\$o18\" 'were not sent, because they touch' 'a17'" "$o18"
+
 
 # ---- 19. a push on the pull request route says where the commits went, never "Pushed." ----
 run B sync SYNC_SEND_ROUTE=pr >/dev/null
