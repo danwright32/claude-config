@@ -460,6 +460,45 @@ function { for x (1) $POST }
 for x (1) {for y (2) $POST}
 EOF
 
+gate_says refused "#4663 a test in braces in front of the command it guards" "$FORM" 3<<EOF
+if { true } $POST
+if { true } bash post.sh
+if { true } python3 post.py
+if { true } for x (1) $POST
+while { true } { $POST; break }
+if [[ -z x ]] { echo ok } elif { true } $POST
+if [[ -z x ]] { echo ok } elif (true) $POST
+for x (1) () $POST
+EOF
+
+# The reader ends a command at the ) of a group, so the command behind one is cut apart already.
+gate_says refused "#4663 a test in parentheses in front of the command it guards is refused as it was" 3<<EOF
+if (true) $POST
+if ( true ) $POST
+if (true)$POST
+if ! (false) $POST
+if (true) bash post.sh
+if (true) if (true) $POST
+while (true) { $POST; break }
+if {true} $POST
+() $POST
+EOF
+
+gate_says refused "#4663 the words every shell shares, written behind a short head" "$FORM" 3<<EOF
+if [[ -n x ]] then $POST; fi
+for x (1) do $POST; done
+case x { x) ;& y) $POST ;; }
+EOF
+
+gate_says refused "#4663 a form in a string a shell is handed, in a command substitution, behind time, and sent to the background" "$FORM" 3<<EOF
+zsh -c 'for x (1) $POST'
+eval 'if { true } $POST'
+echo \$(for x (1) $POST)
+echo \`if { true } $POST\`
+time for x (1) $POST
+for x (1) $POST &
+EOF
+
 gate_says refused "#4663 a group in parentheses behind a form, fed by a pipe, is refused as unread" "cannot be checked" 3<<EOF
 cat post.sh | for x (1) ( bash )
 EOF
@@ -511,6 +550,18 @@ repeat 1 for x (1) echo ok
 coproc for x (1) ls; wait
 function { for x (1) git status }
 zsh forms-ok.zsh
+if (true) echo ok
+if ! (false) ls
+while (true) { echo ok; break }
+if { true } ls
+if {true} git status
+() echo ok
+() { echo ok } ls
+( echo ok ) 2>/dev/null
+{ echo ok } 2>/dev/null
+echo {a,b} ok
+awk '{ print } END { print }' ok.sh
+find . -name ok.sh -exec echo {} +
 EOF
 
 gate_says allowed "#4663 the send's words where nothing runs them, and the forms every shell shares" 3<<EOF

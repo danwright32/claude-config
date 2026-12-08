@@ -8507,17 +8507,24 @@ over as one command's text: behind the head of a short loop (`for x (1) CMD`, `f
 `foreach x (1) CMD; end`, `select x (1) CMD`), behind a test that stands in front of the command it
 guards (`if [[ -n x ]] CMD`, `if (( 1 )) CMD`, and the same behind `while`, `until` and `elif`),
 behind the `}` of a group and the word that carries the list on (`{ A } always { CMD }`,
-`if [[ -n x ]] { A } else { CMD }`), and behind a pattern of the case zsh writes with braces
-(`case x { x) CMD ;; }`). Before, the gate took the form's first word for the command's name and
+`if [[ -n x ]] { A } else { CMD }`), behind the `}` of a group that is itself the test
+(`if { A } CMD`), and behind a pattern of the case zsh writes with braces
+(`case x { x) CMD ;; }`). A test in parentheses (`if (A) CMD`) needs no such reading: the reader
+ends a command at the `)` of a group, so the command behind it was cut apart and refused already.
+Before, the gate took the form's first word for the command's name and
 judged the command behind it by nothing, so a send behind any of them was allowed: a `curl` to
 the posting endpoint behind each, and `bash post.sh`, `python3 post.py` and the other commands
 the gate refuses behind a short loop's head and behind a bare test (measured 2026-12-08 on the
-gate of main, which allowed all 75 rows of the suite that put a send behind a form). Now each
+gate of main: of the suite's 92 rows that put a send behind such a form it allowed 89, and it
+refused the other 3 only because a word of the test in front, `-n` or `repeat`, was read as a
+program the gate does not know). Now each
 command found is judged where it is written, by the same `judge()` every command goes through:
 what feeds the text feeds it, a string a shell in it is handed is read as a command line, and a
 form behind `repeat N`, `coproc` or a function with no name is found the same way. A brace glued
 to the command, which zsh reads as the brace of a group (`for x (1) {CMD}`), is read apart from
-it. A group in parentheses behind a form is read as a command line of its own, and is refused as
+it. Any word behind a `}` that stands alone is read as starting a command, so the words handed to
+a function with no name (`() { A } WORD`) are read as a command too, which errs toward refusing.
+A group in parentheses behind a form is read as a command line of its own, and is refused as
 unread where a pipe feeds it, since the line read alone has lost what the pipe carries. Past eight
 commands behind forms in one command's text, a typed command is refused as unread and a script on
 disk is left alone. Every such refusal says that zsh runs the words behind the quoted head "as a

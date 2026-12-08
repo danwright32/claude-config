@@ -13,6 +13,9 @@ command behind it is judged by nothing:
     reader cut off at an operator inside it;
   * behind the `}` of a group and the word that carries the list on: `{ A } always { CMD }`,
     `if [[ -n x ]] { A } else { CMD }`, `... } elif [[ -n y ]] CMD`;
+  * behind the `}` of a group that is itself the test: `if { A } CMD`, and the same behind
+    while, until and elif. Any word behind a `}` that stands alone is read as starting a command,
+    so the words handed to a function with no name (`() { A } WORD`) are read as one too;
   * behind a pattern of the case zsh writes with braces, `case x { x) CMD ;; }`, the first on the
     line and each one after it, and behind any other `)` with no `(` before it in the text, which
     is where a head that started on an earlier line ends.
@@ -39,7 +42,7 @@ HEAD_SHOWN = 60
 
 LOOPS = frozenset(("for", "foreach", "select"))
 CARRIES_ON = frozenset(("else", "elif"))
-BRACE_FOLLOWED = re.compile(r"\}\s*(?:always|else|elif)\b")
+BRACE_FOLLOWED = re.compile(r"\}\s*(?:always|else|elif)\b|\}\s+\S")
 OPEN = ("op", "(")
 CLOSE = ("op", ")")
 
@@ -127,7 +130,7 @@ def bodies_in(toks, reserved):
             after = toks[k + 1][1]
             if after == "always" and toks[k + 2:k + 3] and toks[k + 2][1].startswith("{"):
                 at = k + 2
-            elif after in CARRIES_ON:
+            elif after in CARRIES_ON or raw == "}":
                 at = k + 1
         if at is not None and at < n:
             out.append(at)
