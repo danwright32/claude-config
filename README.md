@@ -718,8 +718,20 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   into four or more parts of at most 12 characters, two or more of them plain words of 3 or more
   letters, is a variable's name and passes too. Measured
   on the work MacBook's notes on 2026-12-08, that finds 5 keys and none of the 121 labeled ids; the
-  unlabeled values there were ids too, which is why an unlabeled value passes. A sixth value a
-  reader had picked out, and the first strip took out, was an environment variable's name.
+  unlabeled values there were ids too, which is why an unlabeled value passes.
+- **A short key a note names** (#4688): a value is also a key, at any length from 6 characters,
+  when the note names it as a secret: a link part (`?key=`, `&token=`), a `NAME=value` line whose
+  name holds KEY, TOKEN, SECRET, PASSWORD, PASSWD, PWD, PASS or CREDENTIAL, a JSON or YAML field
+  under any of those names (PASS only as a word of its own, so not `bypass`) with a quoted value
+  anywhere or as a YAML line that is only `name: value`, or an Authorization header. A
+  placeholder (`$VAR`, `${...}`, `$(...)`, `{{...}}`, `%VAR%`, a name in brackets such as
+  `<your-key>`, text cut off with `...` at either end, a pattern ending in `.*` or `:*`), a link or
+  dotted plain words (`process.env.TOKEN`; a JWT's random parts are a key), text with spaces,
+  plain words or a camelCase name, a bare `name: value,` line (code, not YAML), and a name with
+  PUBLIC, PUBLISHABLE or ANON as a word of its own (not `CANONICAL`) pass.
+  Measured on the work MacBook's notes on 2026-12-08, it holds one value, a real password, and
+  passes every placeholder, reference, line of code and made up test value there; a passphrase of
+  plain lowercase words would pass too.
 - **Taking keys out:** `./claude-sync memory-secrets-sweep` lists every key in the notes on disk by
   note, line and label, never the value: the key check's own and what gitleaks flags, which it
   reads from a scratch copy of the memory folders alone. With `--strip` it replaces each with
