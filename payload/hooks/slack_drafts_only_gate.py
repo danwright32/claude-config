@@ -1710,7 +1710,9 @@ def remember_readings(mod):
     names a sourced file binds, 40 readings for the 11 files of the merge helper (claude-config#2576),
     and two whole readings of claude-sync's 973,000 characters for every claude-sync line, about a
     second each; command_rest() three times for each of its 14,000 commands (claude-config#2784).
-    Only this run's own copy of the reader is changed. Each caller gets lists of its own. A call
+    Only this run's own copy of the reader is changed. Each caller gets lists of its own. A text
+    asked for from a second directory is not cut into commands again: the directory changes only
+    where each command runs, which lib/walk-once.py's read_once writes in (claude-config#4328). A call
     asking for heredoc bodies, their spans or the runners passed is read afresh, and a text the
     reader cannot read raises as it did, every time it is asked for. So is one asking where the
     comments are (claude-config#3464).
@@ -1737,6 +1739,13 @@ def remember_readings(mod):
                 raise UnsureComment(s, at, "joined" if joins else "split" if opener and "\n" in opener[0] else
                                     "dollar" if doubts else "")
 
+    def read(s, cwd):
+        where = []
+        return sure(s, cwd, parts=where), where
+
+    # A text read from several directories is cut into commands once (lib/walk-once.py).
+    once = WALK_ONCE.read_once(read)
+
     def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None):
         if heredocs is not None or spans is not None or comments is not None:
             return sure(s, cwd, heredocs=heredocs, parts=parts, spans=spans, comments=comments)
@@ -1752,8 +1761,7 @@ def remember_readings(mod):
                 for name in sorted(_cache.tilde_names(s) or ()):
                     os.path.expanduser("~" + name)
             else:
-                where = []
-                got = (sure(s, cwd, parts=where), where)
+                got = once(s, cwd)
                 if kept is not None:
                     kept.put(s, cwd, got)
             memo[key] = got
@@ -1862,6 +1870,9 @@ PyFileRuns = load_lib("py_file_runs", "py-file-runs.py").make(py_nodes, SH_UNKNO
 ScriptParams = load_lib("script_params", "script-params.py").make(SHELLS, SH_REDIRECT, SH_UNKNOWN_DIR)
 # What a sed filter or a git show of one file prints, where that is known exactly (claude-config#3395).
 ExactOutput = load_lib("exact_output", "exact-output.py").make(SH_UNKNOWN_DIR, SYSTEM_BIN)
+# One walk of a script's variables for every directory it is read from (claude-config#4328).
+WALK_ONCE = load_lib("walk_once", "walk-once.py")
+WalkOnce = WALK_ONCE.make(MAX_DEPTH, SH_UNKNOWN_DIR)
 # The cache of the calls this gate allowed (claude-config#2918).
 _cache = load_lib("judgement_cache", "judgement-cache.py")
 # The scheduling priority the gate judges at, raised so a busy Mac keeps it on a performance core
@@ -2045,9 +2056,10 @@ def budget_clock():
 
 
 class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, ShWalkShapes, NoNetworkRoute,
-            UnknownProgram, PyFileRuns, ScriptParams, ExactOutput):
+            UnknownProgram, PyFileRuns, ScriptParams, ExactOutput, WalkOnce):
     def __init__(self, sw):
         self.sw = sw
+        self.walk_start()  # the walks of scripts' variables, kept for every directory (#4328)
         # The walk's clock and budget (budget_clock), the moment it started, and the script whose
         # commands are being judged (None for the command line itself), for the refusal late()
         # raises, from tick() and from the budget's timer (claude-config#2432, #2571).
@@ -2100,6 +2112,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         self.next_cwd_known = True
         self.known_memo = {}
         self.binds_memo = {}  # {a sourced file's text: {name: whether it binds it}}, for sh_bound_in
+        self.bound_marks = {}  # {(that text, the directory): its commands sh_bound_in stops at}
         # Whether the command being judged is one sh_placed wrote out (claude-config#2678), and the
         # script files found clean under such a command, each by the way it was read, with what was
         # exported once it had been (script).
@@ -2181,6 +2194,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         read whole (its path). Raises OutOfTime once the budget has passed, so the gate refuses with
         its own reason inside its timeout rather than being killed at it, saying which file it was
         about to read, or whose commands it was judging."""
+        if self.walk_frames and not self.walk_frames[-1]["inside"]:
+            self.dir_reads += 1  # a step a walk of variables counts itself is not one made again (#4328)
         if self.clock() - self.started <= self.budget:
             return
         self.late(reading)
@@ -2267,6 +2282,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             raise NulPath(word)  # never handed to os.path, which raises on it (claude-config#2892)
         p = os.path.expanduser(word)
         if not os.path.isabs(p):
+            self.dir_reads += 1  # the directory decides which file this is (lib/walk-once.py)
             p = os.path.join(d or os.getcwd(), p)
         return p
 
@@ -2328,7 +2344,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 
     def is_file(self, path):
         """Whether path is a file to read: on disk, or made by an earlier command of this call."""
-        return os.path.isfile(path) or bool(self.made_from(path)) or bool(self.made_built and self.built_from(path))
+        got = os.path.isfile(path) or bool(self.made_from(path)) or bool(self.made_built and self.built_from(path))
+        if self.walk_frames:
+            self.walk_note("files", (path, got))  # asked again before the walk is given again (#4328)
+        return got
 
     @staticmethod
     def binary(data):
@@ -4240,8 +4259,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             if len(words) < 2:
                 return None, False
             v = words[1]
-        if not os.path.isabs(os.path.expanduser(v)) and wd == SH_UNKNOWN_DIR:
-            return None, True
+        if not os.path.isabs(os.path.expanduser(v)):
+            self.dir_reads += 1  # the directory decides whether it is worked out (lib/walk-once.py)
+            if wd == SH_UNKNOWN_DIR:
+                return None, True
         return v, False
 
     def sh_pythonpath(self, value, text, d):
@@ -4263,15 +4284,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         parts = []
         return self.sw.commands(s, cwd, parts=parts), parts
 
-    def sh_known(self, s, cwd, script, cwd_known=True, depth=0):
-        """sh_walk(), worked out once for each text, which is asked about from several places. A text
-        that sources itself finds nothing certain on the way back in."""
-        key = (s, cwd, script, cwd_known, self.script_walk_key(s))  # and its $0 and $1... (#3395)
-        if key not in self.known_memo:
-            self.known_memo[key] = {"regions": {}, "top": 0, "lost": [], "bodies": []}
-            self.known_memo[key] = self.sh_walk(s, cwd, script, cwd_known, depth)
-        return self.known_memo[key]
-
+    # sh_known(s, cwd, script, cwd_known, depth), which every reader of a text's variables asks, is
+    # sh_walk() worked out once for each text and kept for every directory the text is read from
+    # where the walk never turned on its own (lib/walk-once.py, claude-config#4328).
     def sh_walk(self, s, cwd, script, cwd_known, depth):
         """What is certain about the variables in s: {"regions": {name: [(start, end, value)]}, "top",
         "lost", "bodies"}, each value certain for every command starting from start to before end.
@@ -4327,6 +4342,12 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         except self.sw.Unreadable:  # a text the reader cannot read; any other error is a fault (#2573)
             return {"regions": {}, "top": 0, "lost": [], "bodies": []}
         items = list(zip(cmds, parts))
+        # What lib/walk-once.py needs to give this walk again for another directory (#4328): the
+        # commands it read, each reading of a sourced file it makes (walk_bound) and its evals as
+        # the walk starts. frame is None for a walk nothing keeps.
+        frame = self.walk_frames[-1] if self.walk_frames else None
+        if frame is not None:
+            frame["shape"] = ([t for _, t in cmds], parts)
         struct = self.sh_struct_of(s, cwd, items)
         rows, blocks = struct if struct else (None, None)
         allnames = set(re.findall(r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?\+?=", s))
@@ -4351,6 +4372,15 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 return SH_UNKNOWN_DIR
             return self.sh_dir(d)
 
+        def strayed(at):
+            """Whether the walk itself lost the directory at offset at, however certain the
+            directory it started in was: where() less that, and less whether the folder is there."""
+            return at >= top or any(a <= at < b for a, b in lost[0 if cwd_known else 1:] + bodies)
+
+        def cd_works(d, at):
+            self.dir_reads += 1  # the directory decides it (lib/walk-once.py)
+            return self.sh_cd_works(where(d, at))
+
         def look(n):
             if n == "0":
                 return self.script_zero(s)  # the script's own $0 (lib/script-params.py, #3395)
@@ -4374,6 +4404,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     if ev and ev[0] in fbody:
                         evals.setdefault(ev[0], set()).add(ev[1])
                         self_evals.add(k)
+        if frame is not None:
+            frame["evals"] = {f: set(v) for f, v in evals.items()}
         loops = self.sh_for_loops(s, items, blocks)
         allnames |= {lp[2] for lp in loops}  # so what a call or a sourced file binds is asked of them too
         # A loop whose name something in its body may set has values the walk cannot trust (spoiled),
@@ -4486,7 +4518,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     path = self.resolve(word, d)
                     if not self.is_file(path):
                         return "dead"
-                    for n in self.sh_bound_in(path, allnames, d, wd != SH_UNKNOWN_DIR, word, depth + 1, set(), evals):
+                    how = ("walk", next(k for k, it in enumerate(items) if it[1] is p), strayed(p["start"]))
+                    for n in self.walk_bound(how, path, allnames, d, wd != SH_UNKNOWN_DIR, word, depth + 1, evals):
                         if n in own_names and spoil({n}, p["start"]):
                             return "dead"
                         tainted.add(n)
@@ -4571,7 +4604,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     top, whole = p["start"], whole and res == "stop"
                     break
                 if items[j][1]["how"] not in ("&&", "||"):
-                    if chain == "and" and not (chain_lead and self.sh_cd_works(where(d, p["start"]))):
+                    if chain == "and" and not (chain_lead and cd_works(d, p["start"])):
                         lost.append((end, len(s)))
                     chain = None
                 i, prev, test, all_and, lead_cd = j + 1, items[j][1]["how"], None, False, False
@@ -4599,7 +4632,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 res = None
                 if a:
                     runs = None if test is None else test == (prev == "&&")
-                    if runs is None and prev == "&&" and lead_cd and self.sh_cd_works(where(d, p["start"])):
+                    if runs is None and prev == "&&" and lead_cd and cd_works(d, p["start"]):
                         runs = True  # `cd X && S=...`, X a folder that is there (#2910)
                     if runs is False:
                         spans.setdefault(a[0], []).append((p["start"], p["end"]))  # written, never run
@@ -4623,7 +4656,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 top, whole = p["end"], whole and res == "stop"
                 break
             if how not in ("&&", "||"):
-                if chain == "and" and not (chain_lead and self.sh_cd_works(where(d, p["start"]))):
+                if chain == "and" and not (chain_lead and cd_works(d, p["start"])):
                     lost.append((p["end"], len(s)))  # `cd X && a; b`: b runs whether or not the cd worked
                 chain = None
             prev = how
@@ -4747,7 +4780,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 # lasts (test-scanners-before-push.sh; claude-config#2538). Each call the script makes
                 # to such a function then binds what its condition binds, or everything where the
                 # condition cannot be read.
-                bound |= self.sh_bound_in(self.resolve(v, d), cand, d, False, v, depth + 1, set(), evals)
+                bound |= self.walk_bound(("last", k), self.resolve(v, d), cand, d, False, v, depth + 1, evals)
             for k in unfollowed if evals and bound != cand else ():
                 h, dk = head_of(k), items[k][0][0]
                 if self.sh_eval_unsafe(h, evals, dk):
@@ -5021,17 +5054,26 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             out = (vals[1] == "") == (vals[0] == "-z")
         elif len(vals) == 2 and vals[0] in ("-f", "-e", "-d") and vals[1]:
             path = os.path.expanduser(vals[1])
-            if not os.path.isabs(path) and (d == SH_UNKNOWN_DIR or not d):
-                return None
-            path = self.resolve(path, d)
-            isfile, isdir = self.is_file(path), os.path.isdir(path) or os.path.realpath(path) in self.made_dirs
-            # -e is any path that exists, a device, fifo or socket too (lessons review of #2538:
-            # `[ -e /dev/null ] || P=other` read as replacing P, so the file really sourced went unread).
-            out = isfile if vals[0] == "-f" else isdir if vals[0] == "-d" else \
-                (isfile or isdir or os.path.exists(path))
+            if not os.path.isabs(path):
+                self.dir_reads += 1  # the directory decides whether it has an answer (lib/walk-once.py)
+                if d == SH_UNKNOWN_DIR or not d:
+                    return None
+            out = self.sh_path_test(vals[0], self.resolve(path, d))
         elif len(vals) == 1:
             out = vals[0] != ""
         return None if out is None else out != negate
+
+    def sh_path_test(self, flag, path):
+        """What `[ flag path ]` gives for -f, -e or -d, answered from the disk and from what an
+        earlier command of the call makes. A walk of variables that asks keeps the answer, to ask
+        again before it is given again for another directory (lib/walk-once.py)."""
+        isfile, isdir = self.is_file(path), os.path.isdir(path) or os.path.realpath(path) in self.made_dirs
+        # -e is any path that exists, a device, fifo or socket too (lessons review of #2538:
+        # `[ -e /dev/null ] || P=other` read as replacing P, so the file really sourced went unread).
+        out = isfile if flag == "-f" else isdir if flag == "-d" else (isfile or isdir or os.path.exists(path))
+        if self.walk_frames:
+            self.walk_note("tests", (flag, path, out))
+        return out
 
     def sh_case(self, s, items, k, var, setv, spans, where, script, shopt, expect):
         """Follow the case at items[k] for sh_walk: True where it was followed, its esac the command
@@ -5419,7 +5461,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         path = os.path.expanduser(v)
         if not self.is_file(path):
             return False
-        return n not in self.sh_bound_in(path, {n}, SH_UNKNOWN_DIR, False, v, 1, set())
+        return n not in self.walk_bound(("fixed",), path, {n}, SH_UNKNOWN_DIR, False, v, 1)
 
     def sh_keeps(self, head):
         """Whether a command certainly sets no shell variable but those it spells out: nothing, a
@@ -5568,6 +5610,34 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 return True
         return False
 
+    def sh_bound_stops(self, key, items):
+        """For sh_bound_in: each command of items, in order, that can bind a name through a variable
+        (k, True) or sources a file (k, False), a subshell's and a substitution's left out (h="$(eval
+        ...)" binds nothing here). Which they are depends on the text and the directory it is read
+        from alone (key), and they are few: asked of every command on every call, a library sourced
+        by several scripts was searched whole each time (claude-config#4328). Found as far as the
+        caller reads on and kept, so a command is asked about once, in the order it always was."""
+        found = self.bound_marks.setdefault(key, [[], 0])  # [those found, how many commands were asked]
+        i = 0
+        while True:
+            if i < len(found[0]):
+                yield found[0][i]
+                i += 1
+                continue
+            k = found[1]
+            if k >= len(items):
+                return
+            (d, t), p = items[k]
+            hit = None
+            if len(p["scope"]) == 1:
+                if self.sh_indirect(self.sh_strip_openers(t)):
+                    hit = (k, True)
+                elif self.sh_source_target(t) is not None:
+                    hit = (k, False)
+            found[1] = k + 1
+            if hit:
+                found[0].append(hit)
+
     def sh_bound_in(self, path, names, cwd, cwd_known, word, depth, seen, evals=None):
         """The names among names that a sourced file binds, anywhere in it (a function's body too, as
         it can be called later), or in a file it sources, whose path is worked out from the file's
@@ -5580,12 +5650,19 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         of its own arguments (sh_evaluator) binds nothing by being defined: it is added to evals, and
         a call to it binds what the condition it is handed binds, so the caller judges each call
         (sh_eval_call). This file's own calls to one are judged here (claude-config#2538)."""
+        frame = self.walk_frames[-1] if self.walk_frames else None
+        if frame is not None:  # a walk being made keeps how deep its readings go (lib/walk-once.py)
+            if not frame["inside"]:
+                self.dir_reads += 1  # a reading the walk did not keep as a call it can make again
+            elif not frame["fixed"]:
+                frame["rel"] = max(frame["rel"], depth - frame["depth"])
         if not names and evals is None:
             return set()  # with evals, still read for the functions it defines that evaluate (#2912)
         real = os.path.realpath(path)
         if real in seen:
             return set()
         if depth > MAX_DEPTH:
+            self.dir_reads += 1  # how deep the walk is decided this (lib/walk-once.py)
             return set(names)
         seen.add(real)
         self.tick(path)
@@ -5612,10 +5689,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         except self.sw.Unreadable:  # a text the reader cannot read; any other error is a fault (#2573)
             return set(names)
         known, items, struct = None, list(zip(cmds, parts)), None
-        for k, ((d, t), p) in enumerate(items):
-            if len(p["scope"]) > 1:
-                continue  # a subshell's or a substitution's (h="$(eval ...)"): it binds nothing here
-            if self.sh_indirect(self.sh_strip_openers(t)):
+        for k, indirect in self.sh_bound_stops((text, cwd), items):
+            (d, t), p = items[k]
+            if indirect:
                 if evals is None:
                     return set(names)
                 if struct is None:
@@ -5624,8 +5700,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 if ev is None:
                     return set(names)
                 evals.setdefault(ev[0], set()).add(ev[1])
-                continue
-            if self.sh_source_target(t) is None:
                 continue
             if known is None:
                 known = self.sh_known(text, cwd, word, cwd_known, depth)
@@ -5991,6 +6065,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # where a relative cd goes, are not either.
         here = None if self.sh_dir(d) == SH_UNKNOWN_DIR else os.path.abspath(d or os.getcwd())
         if vals in (["pwd"], ["pwd", "-P"]):
+            self.dir_reads += 1  # the directory is the answer (lib/walk-once.py)
             return None if here is None else here if len(vals) == 1 else os.path.realpath(here)
         if len(vals) == 2 and vals[0] == "dirname":
             p = vals[1].rstrip("/")
@@ -6006,6 +6081,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                                                          and not target.startswith((".", "/"))):
                 return None
             target = os.path.expanduser(target) if target.startswith("~") else target
+            if not os.path.isabs(target):
+                self.dir_reads += 1  # the directory decides where a relative cd goes (lib/walk-once.py)
             if here is None and not os.path.isabs(target):
                 return None
             p = os.path.normpath(os.path.join(here or "/", target))
