@@ -2257,21 +2257,39 @@ type Answered = { readonly result?: unknown; readonly context?: readonly string[
  * written here. Nothing is recorded from the dialog's result at this point: asking again costs him
  * one more key. The dialog is over once its result is replayed, however that went, so this
  * session's record that it is open is taken off then and no sooner: a hook can be cut while he
- * still reads the dialog.
+ * still reads the dialog. A batch, asked alone or in the morning picker, is answered row by row
+ * (`unfinishedBatch`).
  */
 async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next: ((e: E) => R | Promise<R>) & Caught): Promise<R> {
-  const id = owedOf(e)
+  const alone = owedOf(e)
+  const id = alone ?? morningOwed(e)
   const mine = id !== undefined && OFFER_ID.test(id)
+  const named = mine ? await step($, `read the batch on ${id}`, `whether it names a batch is not known. For each row of one, ${LEFT_OPEN}`, () => batchNamed($, id)) : undefined
+  const was = named !== undefined && 'value' in named ? named.value : undefined
+  let batch = was
+  // The rows of a batch read as ended had this session's record taken off before it was ended.
+  let cleared = was?.ended === true
   let r: R
   try {
     r = await next(e)
   } finally {
-    await closedOnEach($, await dialogsOf($, e))
+    // The cut hook can end a batch it still kept while the dialog's result is replayed, and only a
+    // batch still kept is asked again with the same call. So a kept one is read again, and one that
+    // cannot be read again is taken as ended, which hands its rows to the batch tool. A batch only
+    // taken as ended may still carry this session's record on its rows.
+    if (mine && was?.ended === false) {
+      const now = await step($, `read the batch on ${id} again`, 'whether the guard still keeps it is not known, and it is taken as ended', () => batchNamed($, id))
+      const read = 'value' in now ? now.value : undefined
+      batch = read ?? { b: was.b, ended: true }
+      cleared = read?.ended === true
+    }
+    if (mine && !cleared) await closedOnEach($, batch !== undefined ? batch.b.rows.map(row => row.id) : [id])
   }
   if (r.deny !== undefined || r.isError || !mine) return r
   const say = (said: string): R => ({ ...r, context: [...(r.context ?? []), said] })
   const cut = new Error(cutWhy(next.error))
-  const nothing = 'Start nothing on the strength of this answer. Tell Dan so in one line'
+  const nothing = NOTHING_ON_IT
+  if (batch !== undefined) return unfinishedBatch($, r, batch, alone === undefined, cut)
   // A read that fails is said as the cut it follows, which is what left his answer unrecorded.
   const reading = async (): Promise<Owed | undefined> => {
     const kept: unknown = await $.store.get(keyOf(id))
@@ -2285,6 +2303,13 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
   const o = stored.value
   if (o === undefined || o.answer === undefined) {
     await event($, 'owed-unanswered', { owed: id, why: 'hook-cut' })
+    // A morning picker names only a batch, and an id whose batch could not be read may be one: its
+    // rows are not known here, so nothing is said of them and the same call is not handed back.
+    const batchUnread = named !== undefined && 'said' in named
+    if (o === undefined && (alone === undefined || batchUnread)) {
+      const said = await fault($, `record Dan's answer on ${id}`, `whether his answer is recorded is not known: the guard holds no question under that id${batchUnread ? '' : ' and keeps no batch under it now'}`, cut)
+      return say(`${said} ${nothing}, then call ${BATCH_TOOL} again and ask with the input it hands back, which leaves out every question that holds an answer of his.`)
+    }
     const said = await fault($, `record Dan's answer on ${id}`, 'his answer is not recorded', cut)
     return say(`${said} ${nothing}, then ask him again with the same call.`)
   }
@@ -2349,6 +2374,9 @@ export const batchProblem = (input: Record<string, unknown>): string | undefined
 }
 
 const batchRef = { plugin: 'bigger-is-better', key: 'owedBatch' } as const
+// The batch last ended is kept whole: a hook cut once its batch is ended reads each row from it.
+const endedRef = { plugin: 'bigger-is-better', key: 'owedBatchEnded' } as const
+const NOTHING_ON_IT = 'Start nothing on the strength of this answer. Tell Dan so in one line'
 const listOf = (items: readonly string[]): string => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 
 // The questions a batch may hold, oldest first: this session's or this repository's, each measured
@@ -2380,8 +2408,21 @@ const leftOut = (elsewhere: readonly { id: string; asking: Asking }[]): string =
 
 // The batch this session keeps under `id`, or undefined: one batch stands at a time, and a newer one replaces it.
 async function batchKept($: EngineInterface, id: string): Promise<Batch | undefined> {
-  const kept = readBatch((await $.state.get(batchRef)).value)
+  return batchOfSession($, id, (await $.state.get(batchRef)).value)
+}
+
+// What the guard's state holds, read as this session's batch under `id`, or undefined.
+async function batchOfSession($: EngineInterface, id: string, held: unknown): Promise<Batch | undefined> {
+  const kept = readBatch(held)
   return kept !== undefined && kept.id === id && kept.session === (await $.session.id()) ? kept : undefined
+}
+
+// The batch a call whose hook was cut names: the one kept while it is asked, or the one last ended.
+async function batchNamed($: EngineInterface, id: string): Promise<{ b: Batch; ended: boolean } | undefined> {
+  const kept = await batchKept($, id)
+  if (kept !== undefined) return { b: kept, ended: false }
+  const ended = await batchOfSession($, id, (await $.state.get(endedRef)).value)
+  return ended === undefined ? undefined : { b: ended, ended: true }
 }
 
 async function takeBatch($: EngineInterface, input: Record<string, unknown>, callId: unknown, agent: string | null): Promise<Answer> {
@@ -2437,11 +2478,17 @@ async function takeBatch($: EngineInterface, input: Record<string, unknown>, cal
 // none was written.
 type OpenRows = { rows: string[]; own: Process | undefined }
 
+// The batch a morning picker's parts name as the guard's question, or undefined.
+const morningOwed = (e: unknown): string | undefined =>
+  morningParts(e as Record<string, unknown>)
+    ?.map(p => biggerOwed(p))
+    .find(named => named !== undefined)
+
 // The questions a call of the dialog's hook can have recorded as open, for its catch: the one its
 // source names, or each row of the batch it names, by itself or in the morning picker. Never
 // throws: a batch that could not be read is said, and the id is taken as a question's.
 async function dialogsOf($: EngineInterface, e: unknown): Promise<string[]> {
-  const id = owedOf(e) ?? morningParts(e as Record<string, unknown>)?.map(p => biggerOwed(p)).find(named => named !== undefined)
+  const id = owedOf(e) ?? morningOwed(e)
   if (id === undefined || !OFFER_ID.test(id)) return []
   const batch = await step($, `read the batch on ${id}`, `whether it names a batch is not known. For each row of one, ${LEFT_OPEN}`, () => batchKept($, id))
   return 'value' in batch && batch.value !== undefined ? batch.value.rows.map(row => row.id) : [id]
@@ -2556,19 +2603,142 @@ async function batchRecorded<R extends { readonly result?: unknown; readonly con
   // Before the batch is ended: a hook cut from here on finds the rows in the batch it still keeps.
   const unwritten = open.rows.filter(id => !done.some(d => d.o.id === id))
   await closedOnEach($, unwritten, open.own)
-  await step($, `end batch ${b.id}`, 'the batch stays kept, and a second answer to it finds each row already answered', () => $.state.set(batchRef, null as never))
-  const names = new Map(pageRows(b).map(p => [p.key, p.label]))
-  const bigger = done.filter(d => d.chose === 'bigger')
-  const keeps = done.length - bigger.length
+  await step($, `end batch ${b.id}`, 'the batch stays kept, and a second answer to it finds each row already answered', async () => {
+    await $.state.set(endedRef, b as never)
+    await $.state.set(batchRef, null as never)
+  })
   const said = [
-    ...bigger.map(d => `Dan chose ${labelOf(d.o, 'bigger')} for ${names.get(d.o.id) ?? d.o.id}: ${d.o.parts?.answers.find(a => a.chose === 'bigger')?.tells ?? 'it is recorded.'}`),
-    ...(keeps && !bigger.length ? [`Dan kept ${keeps === 1 ? 'it' : keeps === 2 ? 'both' : `all ${keeps}`} as built: no bigger version is built.`] : keeps ? [`The other ${keeps} ${keeps === 1 ? 'is' : 'are'} kept as built.`] : []),
-    ...(done.length ? [`Recorded on ${listOf(done.map(d => d.o.id))}.`] : []),
+    ...batchTold(b, done),
     ...(unlined.length ? [`The ${DECISIONS} line for ${listOf(unlined)} is still missing: ${unlined.length === 1 ? 'that answer stands' : 'those answers stand'} in the guard's store.`] : []),
     ...failed,
     ...(failed.length ? ['Tell Dan in one line which were not recorded; each is still asked by itself where it is still owed.'] : []),
   ]
   return say(said.join(' '))
+}
+
+// What the session is told of the rows that hold Dan's answer: each bigger version he chose by its
+// name, how many are kept as built, and the questions it is recorded on.
+const batchTold = (b: Batch, done: readonly { o: Owed; chose: string }[]): string[] => {
+  const names = new Map(pageRows(b).map(p => [p.key, p.label]))
+  const bigger = done.filter(d => d.chose === 'bigger')
+  const keeps = done.length - bigger.length
+  return [
+    ...bigger.map(d => `Dan chose ${labelOf(d.o, 'bigger')} for ${names.get(d.o.id) ?? d.o.id}: ${d.o.parts?.answers.find(a => a.chose === 'bigger')?.tells ?? 'it is recorded.'}`),
+    ...(keeps && !bigger.length ? [`Dan kept ${keeps === 1 ? 'it' : keeps === 2 ? 'both' : `all ${keeps}`} as built: no bigger version is built.`] : keeps ? [`The other ${keeps} ${keeps === 1 ? 'is' : 'are'} kept as built.`] : []),
+    ...(done.length ? [`Recorded on ${listOf(done.map(d => d.o.id))}.`] : []),
+  ]
+}
+
+/**
+ * What the catch answers for a batch, kept or ended, asked alone or in the morning picker. Each
+ * row's own question is read from the store, and a row holds Dan's answer only where that question
+ * holds one there. Nothing is recorded from the dialog's result, which is read only to tell a
+ * stored answer this dialog gave from any other. A decisions line that a stored answer of this
+ * dialog's lacks is written here. The rows that hold no answer are asked again through the batch
+ * tool, which reads the store itself and so never words a row answered since.
+ */
+async function unfinishedBatch<R extends Answered>($: EngineInterface, r: R, at: { b: Batch; ended: boolean }, morning: boolean, cut: Error): Promise<R> {
+  const { b, ended } = at
+  const n = b.rows.length
+  const out = (r.result ?? {}) as AskResult
+  const choice = out.afkTimeoutMs !== undefined ? undefined : batchChoices(b, ticksIn(b.question, out.answers))
+  const gave = choice !== undefined && 'chose' in choice ? choice.chose : undefined
+  const holds: { o: Owed; chose: string }[] = []
+  const other: { id: string; holds: string; gave: string | undefined }[] = []
+  const open: string[] = []
+  const unread: string[] = []
+  const unknown: { id: string; why: string }[] = []
+  for (const row of b.rows) {
+    let o: Owed | undefined
+    try {
+      o = (await owedAt($, row.id)).owed
+    } catch (err) {
+      // A stored value that does not read as a question is no question of the row's. A read that
+      // failed says nothing of what the store holds for it.
+      if (!(err instanceof QuestionUnread)) {
+        unknown.push({ id: row.id, why: err instanceof Error ? err.message : String(err) })
+        continue
+      }
+    }
+    const g = gave?.[row.id]
+    if (o === undefined) unread.push(row.id)
+    else if (o.answer === undefined) open.push(row.id)
+    else if (g === o.answer.chose) holds.push({ o, chose: o.answer.chose })
+    else other.push({ id: row.id, holds: labelOf(o, o.answer.chose), gave: g === undefined ? undefined : labelOf(o, g) })
+  }
+  let lines = ''
+  if (holds.length) {
+    try {
+      const have = (await readRecords($, DECISIONS)).lines
+      const written: string[] = []
+      const missing: string[] = []
+      for (const h of holds) {
+        if (have.some(l => l.owed === h.o.id && l.kind === 'owed-answered')) continue
+        ;((await answerLine($, h.o, h.chose)) ? written : missing).push(h.o.id)
+      }
+      const of = (ids: readonly string[]) => `the ${DECISIONS} ${ids.length === 1 ? 'line' : 'lines'} for ${listOf(ids)}`
+      lines = [
+        ...(written.length ? [`${of(written)}, which ${written.length === 1 ? 'was' : 'were'} missing, ${written.length === 1 ? 'is' : 'are'} now written`] : []),
+        ...(missing.length ? [`${of(missing)} ${missing.length === 1 ? 'is' : 'are'} still missing`] : []),
+      ].join(', and ')
+    } catch {
+      lines = `whether ${DECISIONS} holds ${holds.length === 1 ? 'its line' : 'their lines'} could not be read`
+    }
+  }
+  const whole = holds.length === n
+  const every = n === 1 ? 'his answer' : `his answer for each of its ${n} rows`
+  const held = listOf(holds.map(h => h.o.id))
+  const clauses = [
+    ...(holds.length ? [`his answer is recorded for ${held}${open.length ? ` but not for ${listOf(open)}` : ''}`] : []),
+    ...(open.length && !holds.length ? [open.length < n ? `his answer is not recorded for ${listOf(open)}` : n === 1 ? 'his answer is not recorded' : `his answer is not recorded for any of its ${n} rows`] : []),
+    ...(other.length ? [`${listOf(other.map(x => x.id))} ${other.length === 1 ? 'holds' : 'hold'} another answer than this dialog gave`] : []),
+    ...(unread.length ? [`the store holds no question the guard can read under ${listOf(unread)}`] : []),
+    ...(unknown.length ? [`whether his answer is recorded for ${listOf(unknown.map(x => x.id))} is not known: the store could not be read`] : []),
+    ...(lines ? [lines] : []),
+  ]
+  const stands = whole ? (lines ? `${every} stands in the guard's store, and ${lines}` : `${every} was recorded before that`) : clauses.length > 1 ? `${clauses.slice(0, -1).join(', ')}, and ${clauses.at(-1)}` : (clauses[0] ?? '')
+  const unknownIds = unknown.map(x => x.id)
+  const rest = b.rows.map(row => row.id).filter(id => open.includes(id) || unread.includes(id) || unknownIds.includes(id))
+  if (rest.length) await event($, 'owed-unanswered', { batch: b.id, owed: rest, why: 'hook-cut' })
+  const answered = (x: { gave: string | undefined }) => (x.gave !== undefined ? `answered ${x.gave}` : 'gave no answer the guard reads for it')
+  // The errors file names both answers, each a label of the question's own, so the same answer given twice can be told from two.
+  const causes = [
+    ...(other.length ? [`the store already held ${other.map(x => `${x.holds} for ${x.id}, where this dialog ${answered(x)}`).join('; ')}`] : []),
+    ...unknown.map(x => `the read of ${x.id} failed: ${x.why}`),
+  ]
+  const err = causes.length ? new Error(`${cut.message}, and ${causes.join(', and ')}`) : cut
+  const said = await fault($, whole ? `finish answering after Dan's answers to batch ${b.id}` : `record Dan's answers to batch ${b.id}`, stands, err)
+  // Dan knows a row by its job, so the session is handed each row it must name to him with it.
+  const names = new Map(pageRows(b).map(p => [p.key, p.label]))
+  const called = (id: string) => `${id} (${names.get(id) ?? 'a row of the batch'})`
+  const both = other.length
+    ? [...other.map(x => `The store holds ${x.holds} for ${called(x.id)}, and this dialog ${answered(x)}.`), `Start nothing on the strength of this dialog's answer for ${listOf(other.map(x => x.id))}. Tell Dan both answers in one line, and do what he then says.`]
+    : []
+  let again: string[] = []
+  if (rest.length && !ended && open.length === n) {
+    // No row is answered, so the batch the guard still keeps stands as it was asked. The morning
+    // picker is asked once, so the guard's question is handed back to ask under its own source.
+    again = [`${NOTHING_ON_IT}, then ${morning ? `ask him the guard's question by itself: AskUserQuestion with ${HANDED} ${JSON.stringify({ questions: [b.question], metadata: { source: `${OWED_SOURCE}:${b.id}` } })}` : 'ask him again with the same call.'}`]
+  } else if (rest.length) {
+    // A row whose question could not be read may still be owed, so its recommendation stands: the
+    // tool reads the store itself and refuses a row that no longer waits, naming those that do.
+    const mayWait = (id: string) => open.includes(id) || unknownIds.includes(id)
+    const bigger = b.recommended.filter(mayWait)
+    const dropped = b.recommended.filter(id => !mayWait(id))
+    // The reason was given for the batch's whole recommendation. Beside a recommendation that lost
+    // a row it would be read as the reason for what is left, so the session writes a new one.
+    const input = dropped.length ? { bigger } : { bigger, why: b.why }
+    const call = dropped.length
+      ? `The "why" you gave covered ${listOf(dropped)}, which this input no longer names, so write a new "why" (one line) for the rows left and call it with that beside ${HANDED} ${JSON.stringify(input)}`
+      : `Call it with ${HANDED} ${JSON.stringify(input)}`
+    // His ticks are never handed back: the tool words every question waiting when it is called, so
+    // a read back would record one that came due since as kept, from ticks that never named it.
+    const unticked = b.ticked !== undefined ? ' His ticks in the read back are not handed back, so he chooses for the rows left himself.' : ''
+    again = [
+      `Start nothing on the strength of his answer for ${listOf(rest.map(called))}. Tell Dan so in one line, then ask him again for ${rest.length === 1 ? 'that row' : 'those rows'} only: call ${BATCH_TOOL} again and ask with the input it hands back, which leaves out every question that holds an answer of his.${unticked} ${call}`,
+    ]
+  }
+  return { ...r, context: [...(r.context ?? []), [said, ...batchTold(b, holds), ...both, ...again].join(' ')] }
 }
 
 // A batch asked: alone under its own source, or as question `at` of the morning picker scope modes
