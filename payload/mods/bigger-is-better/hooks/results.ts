@@ -1006,8 +1006,10 @@ type Job = { subject: string; branch: string | null; shown: string; lasting: boo
 // of that offer, the one of the branch the call's path is on first and a live one before an ended
 // one; then a job kept as claimed under that pick whose subject's pass another was written over,
 // the call's branch first and one that has not merged before one that has; or the job an earlier
-// result was written for once neither a pass nor a kept job names it.
-async function jobFor($: EngineInterface, offer: string, main: string, placedKey: string, prior: Result | undefined): Promise<Job | undefined> {
+// result was written for once neither a pass nor a kept job names it. Where no pass names it and
+// the record of the jobs claimed under the offer was written by a newer guard, `newer` says why
+// that record is not read here, since which job this is can only be read there.
+async function jobFor($: EngineInterface, offer: string, main: string, placedKey: string, prior: Result | undefined): Promise<Job | { newer: string } | undefined> {
   const keys = await $.store.keys()
   const kept = await passesKept($, keys)
   const mine = kept.passes.flatMap(p => {
@@ -1019,7 +1021,7 @@ async function jobFor($: EngineInterface, offer: string, main: string, placedKey
   const passing = (subject: string): boolean => kept.passes.some(p => p.subject === subject && live(p))
   const all = await claimedKept($, keys)
   const lost = all.broken.find(b => b.offer === offer)
-  if (lost?.newer) throw new Error(`what the store holds as the jobs claimed under offer ${offer} is not read here: ${lost.why}. ${NEWER_GUARD}`)
+  if (lost?.newer) return { newer: lost.why }
   const under = (all.records.find(c => c.offer === offer)?.jobs ?? []).flatMap(j => {
     const at = j.picked === 'bigger' ? placedIn(j.subject, main) : undefined
     return at === undefined ? [] : [{ j, at }]
@@ -1142,19 +1144,30 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
     // What does not read as a result is no result to carry anything over from: this one is written over it.
     const lost = 'unread' in held ? held : undefined
     const was: Held = 'unread' in held ? { version: held.version } : held
-    const job = await jobFor($, offer, main, placedKey, was.result?.main === main ? was.result : undefined)
-    if (job === undefined) return { was, lost, job, stored: undefined, offerLost: undefined, found: await foundFor($, offer, main) }
+    const found = await jobFor($, offer, main, placedKey, was.result?.main === main ? was.result : undefined)
+    if (found !== undefined && 'newer' in found) return { was, lost, job: undefined, recordNewer: found.newer, stored: undefined, offerLost: undefined, found: undefined }
+    const job = found
+    if (job === undefined) return { was, lost, job, recordNewer: undefined, stored: undefined, offerLost: undefined, found: await foundFor($, offer, main) }
     // An offer that is gone or does not read leaves the job standing with no promise to judge by.
     try {
       const stored = await twoVersions($, offer)
-      return { was, lost, job, stored, offerLost: stored === undefined ? { why: 'it is no longer stored as one of two versions', newer: false } : undefined, found: undefined }
+      return { was, lost, job, recordNewer: undefined, stored, offerLost: stored === undefined ? { why: 'it is no longer stored as one of two versions', newer: false } : undefined, found: undefined }
     } catch (err) {
       if (!(err instanceof OfferUnread)) throw err
-      return { was, lost, job, stored: undefined, offerLost: { why: err.message, newer: err.newer }, found: undefined }
+      return { was, lost, job, recordNewer: undefined, stored: undefined, offerLost: { why: err.message, newer: err.newer }, found: undefined }
     }
   })
   if ('said' in reading) return unkept(reading, AGAIN)
-  const { was, lost, job, stored, offerLost, found: nothing } = reading.value
+  const { was, lost, job, recordNewer, stored, offerLost, found: nothing } = reading.value
+  // Sending the result again reads the same record, so this is refused with the one way out.
+  if (recordNewer !== undefined)
+    return refused(
+      $,
+      'result',
+      'newer-format',
+      `What the store holds as the jobs claimed under offer ${offer} is not read by this session's guard: ${recordNewer}. Nothing was recorded. ${NEWER_GUARD} Record the result there.`,
+      { offer },
+    )
   if (job === undefined)
     return refused(
       $,

@@ -2695,6 +2695,13 @@ test("#4600: a record of the jobs claimed under an offer that cannot be read hol
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: [], records: ['claimed:o1'], why: ['record-unread'] })
   expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: the guard cannot read the jobs it keeps as claimed under offer o1, which name ${SHOWN}.`, safeWay: PULL_SAFE })
   expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
+  // A result of that offer is refused with the same way out, since sending it again reads the same record.
+  const refused = await result($, ONE_TEN, 't2b')
+  expect(refused.deny).toBe(
+    `What the store holds as the jobs claimed under offer o1 is not read by this session's guard: it was written under format 9, and this version of the guard reads only format 1. Nothing was recorded. ${PULL_FIRST} Record the result there.`,
+  )
+  expect(of(w.events(), 'result-refused').at(-1)).toMatchObject({ why: 'newer-format', offer: 'o1' })
+  expect(w.store['result:o1']).toBeUndefined()
   // A record of its own format that does not read: the branch it names is judged as a job that
   // still owes the result of that offer, Dan having picked its bigger version, so the way out is that result.
   w.store['claimed:o1'] = { ...first, jobs: [{ subject: SUBJECT }] }
