@@ -718,7 +718,8 @@ can rely on, and `tests/test-memory-backup.sh` holds it to that.
   2026-12-08, that found the 6 keys a reader picked out and none of the 121 labeled ids; the
   unlabeled values there were ids too, which is why an unlabeled value passes.
 - **Taking keys out:** `./claude-sync memory-secrets-sweep` lists every key in the notes on disk by
-  note, line and label, never the value. With `--strip` it replaces each with
+  note, line and label, never the value: the key check's own and what gitleaks flags, which it
+  reads from a scratch copy of the memory folders alone. With `--strip` it replaces each with
   `<secret removed YYYY-MM-DD>`, adds it to `~/.claude/state/memory-backup/rotate`, and `stuck`
   asks for each one to be rotated until that file is deleted. `./claude-sync memory-backup-rebuild`
   then replaces the repository's history with one commit of the notes on disk, so no commit it

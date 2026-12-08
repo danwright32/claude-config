@@ -106,5 +106,39 @@ check "strip: and never the value" lacks "$out" "$(hex 32 c)"
 out="$(python3 -I "$TOOL" scan "$S" 2>&1)"; rc=$?
 check "strip: the tree it leaves scans clean ($out)" [ "$rc" -eq 0 ]
 
+# gitleaks' findings join the module's own. A report it cannot place is a failure, never a pass.
+G="$WORK/gl"; mkdir -p "$G/copy/-p/memory" "$G/real/-p/memory"
+OURS="$(mixed 40 t)"
+printf 'one\nShared token generated: `%s`, and plain GLVALUE here\n' "$OURS" | tee "$G/copy/-p/memory/n.md" > "$G/real/-p/memory/n.md"
+glreport(){ printf '[{"File": "%s", "RuleID": "%s", "StartLine": %s, "Secret": "%s"}]\n' "$1" "$2" "$3" "$4" > "$G/report.json"; }
+glreport "$G/copy/-p/memory/n.md" generic-api-key 2 GLVALUE
+out="$(python3 -I "$TOOL" report "$G/real" --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
+check "gitleaks: its finding is reported by line and rule ($out)" has "$out" "-p/memory/n.md:2: gitleaks generic-api-key"
+check "gitleaks: beside the module's own on the same line" has "$out" "-p/memory/n.md:2: token"
+check "gitleaks: exits 1" [ "$rc" -eq 1 ]
+python3 -I "$TOOL" strip "$G/real" 2026-12-08 --gitleaks "$G/report.json" --gitleaks-root "$G/copy" >/dev/null 2>&1
+check "gitleaks: strip removes both values on the line" [ "$(sed -n 2p "$G/real/-p/memory/n.md")" = 'Shared token generated: `<secret removed 2026-12-08>`, and plain <secret removed 2026-12-08> here' ]
+
+# A gitleaks value lying across one of the module's own becomes one replacement.
+printf 'token `%s`\n' "$OURS" | tee "$G/copy/-p/memory/n.md" > "$G/real/-p/memory/n.md"
+glreport "$G/copy/-p/memory/n.md" generic-api-key 1 "token \`${OURS:0:10}"
+python3 -I "$TOOL" strip "$G/real" 2026-12-08 --gitleaks "$G/report.json" --gitleaks-root "$G/copy" >/dev/null 2>&1
+check "gitleaks: overlapping findings leave no part of either value" [ "$(cat "$G/real/-p/memory/n.md")" = '<secret removed 2026-12-08>`' ]
+
+printf 'one\nplain GLVALUE here\n' | tee "$G/copy/-p/memory/n.md" > "$G/real/-p/memory/n.md"
+glreport "$G/copy/-p/memory/n.md" generic-api-key 1 GLVALUE
+out="$(python3 -I "$TOOL" strip "$G/real" 2026-12-08 --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
+check "gitleaks: a value not on the line it names exits 2 ($out)" [ "$rc" -eq 2 ]
+check "gitleaks: and strips nothing" [ "$(cat "$G/real/-p/memory/n.md")" = "$(printf 'one\nplain GLVALUE here')" ]
+glreport "$G/copy/-p/memory/elsewhere.md" generic-api-key 1 GLVALUE
+out="$(python3 -I "$TOOL" report "$G/real" --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
+check "gitleaks: a finding in a note the module did not read exits 2 ($out)" [ "$rc" -eq 2 ]
+glreport "/somewhere/else/n.md" generic-api-key 1 GLVALUE
+out="$(python3 -I "$TOOL" report "$G/real" --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
+check "gitleaks: a finding outside the copy it scanned exits 2 ($out)" [ "$rc" -eq 2 ]
+printf 'not json' > "$G/report.json"
+out="$(python3 -I "$TOOL" report "$G/real" --gitleaks "$G/report.json" --gitleaks-root "$G/copy" 2>&1)"; rc=$?
+check "gitleaks: a report that is not JSON exits 2 ($out)" [ "$rc" -eq 2 ]
+
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

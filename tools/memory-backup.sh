@@ -475,11 +475,40 @@ do_stuck_records(){
 
 today(){ local t; t="$(now)"; date -d "@$t" +%F 2>/dev/null || date -r "$t" +%F; }
 
+# Runs the key check over every note on disk with gitleaks' findings added, so it finds everything a
+# pass would hold back for either. gitleaks reads a scratch copy of the memory folders alone, never
+# the transcripts beside them. Takes the key check's mode and its arguments after the tree.
+key_check_with_gitleaks(){   # report | strip <date>
+  local mode="$1" tmp d key rc
+  shift
+  if ! command -v "$SCANNER" >/dev/null 2>&1 && [ ! -x "$SCANNER" ]; then
+    echo "no secrets scanner: $SCANNER was not found" >&2; return 2
+  fi
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/memory-backup-sweep.XXXXXX")" || return 2
+  mkdir -p "$tmp/tree" || { rm -rf "$tmp"; return 2; }
+  for d in "$PROJECTS"/*/memory; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    key="${d%/memory}"; key="${key##*/}"
+    if ! { mkdir -p "$tmp/tree/$key" && cp -R "$d" "$tmp/tree/$key/"; }; then
+      echo "could not copy $d to scan it" >&2; rm -rf "$tmp"; return 2
+    fi
+  done
+  "$SCANNER" dir "$tmp/tree" --report-format json --report-path "$tmp/report.json" --exit-code 1 --no-banner >/dev/null 2>"$tmp/err"
+  rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+    echo "the secrets scanner failed: $(head -c 300 "$tmp/err")" >&2; rm -rf "$tmp"; return 2
+  fi
+  python3 -I "$SECRETS" "$mode" "$PROJECTS" "$@" --projects --gitleaks "$tmp/report.json" --gitleaks-root "$tmp/tree"
+  rc=$?
+  rm -rf "$tmp"
+  return "$rc"
+}
+
 sweep_strip_locked(){
   local day out rc n
   day="$(today)" || { echo "could not read today's date" >&2; return 2; }
   mkdir -p "$STATE" || return 2
-  out="$(python3 -I "$SECRETS" strip "$PROJECTS" "$day" --projects 2>&1)"; rc=$?
+  out="$(key_check_with_gitleaks strip "$day" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ]; then echo "the strip failed, so some notes may still hold a key: $out" >&2; return 2; fi
   if [ -z "$out" ]; then echo "No memory note on this Mac holds a key."; return 0; fi
   { cat "$STATE/rotate" 2>/dev/null; printf '%s\n' "$out"; } | sort -u > "$STATE/rotate.new" && mv "$STATE/rotate.new" "$STATE/rotate"
@@ -494,7 +523,7 @@ sweep_strip_locked(){
 # value, and never opens a session transcript.
 do_sweep(){   # [--strip]
   case "${1:-}" in
-    '')      python3 -I "$SECRETS" report "$PROJECTS" --projects ;;
+    '')      key_check_with_gitleaks report ;;
     --strip) with_lock sweep_strip_locked ;;
     *) echo "usage: memory-backup.sh sweep [--strip]" >&2; return 2 ;;
   esac
@@ -506,7 +535,7 @@ do_sweep(){   # [--strip]
 rebuild_locked(){
   local url refs remote_main pushed out rc tree commit n
   is_set_up || { echo "the memory backup is not set up on this Mac, so there is no history to rebuild" >&2; return 1; }
-  out="$(python3 -I "$SECRETS" report "$PROJECTS" --projects 2>&1)"; rc=$?
+  out="$(key_check_with_gitleaks report 2>&1)"; rc=$?
   if [ "$rc" -eq 1 ]; then
     echo "a memory note on this Mac still holds a key ($(one_line "$out")), so a rebuilt history would hold it again. Run claude-sync memory-secrets-sweep --strip first" >&2; return 1
   elif [ "$rc" -ne 0 ]; then

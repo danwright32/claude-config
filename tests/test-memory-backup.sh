@@ -41,9 +41,9 @@ cat > "$SCAN" <<'STUB'
 src="$2"; shift 2; report=""
 while [ $# -gt 0 ]; do case "$1" in --report-path) report="$2"; shift 2 ;; *) shift ;; esac; done
 [ -n "$report" ] || { echo "fake gitleaks: no --report-path" >&2; exit 2; }
-found=$(grep -rl FAKEKEY "$src" 2>/dev/null)
+found=$(grep -rn FAKEKEY "$src" 2>/dev/null)
 if [ -z "$found" ]; then echo '[]' > "$report"; exit 0; fi
-{ printf '['; sep=""; while IFS= read -r f; do printf '%s{"File": "%s", "RuleID": "fake"}' "$sep" "$f"; sep=","; done <<< "$found"; printf ']\n'; } > "$report"
+{ printf '['; sep=""; while IFS= read -r hit; do f="${hit%%:*}"; rest="${hit#*:}"; printf '%s{"File": "%s", "RuleID": "fake", "StartLine": %s, "Secret": "FAKEKEY"}' "$sep" "$f" "${rest%%:*}"; sep=","; done <<< "$found"; printf ']\n'; } > "$report"
 exit 1
 STUB
 chmod +x "$SCAN"
@@ -439,6 +439,13 @@ check "sweep: names the note, line and label" has "$out" "-proj-a/memory/lone.md
 check "sweep: never reads a transcript" lacks "$out" "session.jsonl"
 check "sweep: never prints the value" lacks "$out" "$KEY1"
 check "sweep: without --strip, changes nothing" has "$(cat "$H20/.claude/projects/-proj-a/memory/lone.md")" "$KEY1"
+# A key gitleaks itself flags is held by the pass, so the sweep must find and strip it too, or the
+# held note's remedy would be a command that leaves it held.
+printf 'line one\napi token FAKEKEY here\n' > "$H20/.claude/projects/-proj-b/memory/gl.md"
+printf 'token FAKEKEY in a transcript\n' > "$H20/.claude/projects/-proj-b/talk.jsonl"
+out="$(mb20 sweep 2>&1)"; rc=$?
+check "sweep: names a note gitleaks flags, by line and its rule ($out)" has "$out" "-proj-b/memory/gl.md:2: gitleaks fake"
+check "sweep: still never reads a transcript, gitleaks included" lacks "$out" "talk.jsonl"
 
 # --- the history already pushed holds a key from before this check: rebuild refuses until strip ---
 KEY3="$(lone three)"
@@ -459,6 +466,9 @@ check "strip: exits 0 ($out)" [ "$rc" -eq 0 ]
 check "strip: the value is gone from the note" lacks "$(cat "$H20/.claude/projects/-proj-a/memory/lone.md")" "$KEY1"
 check "strip: a placeholder dated from the clock stands in its place" has "$(cat "$H20/.claude/projects/-proj-a/memory/lone.md")" "<secret removed 2026-12-08>"
 check "strip: the transcript is untouched" has "$(cat "$H20/.claude/projects/-proj-a/session.jsonl")" "$KEY2"
+check "strip: a key gitleaks flags is replaced too" [ "$(cat "$H20/.claude/projects/-proj-b/memory/gl.md")" = "$(printf 'line one\napi token <secret removed 2026-12-08> here')" ]
+check "strip: and listed for rotating under its rule" has "$(cat "$H20/.claude/state/memory-backup/rotate" 2>/dev/null)" "-proj-b/memory/gl.md:2: gitleaks fake"
+check "strip: a transcript gitleaks would flag is untouched" has "$(cat "$H20/.claude/projects/-proj-b/talk.jsonl")" "FAKEKEY"
 check "strip: the keys to rotate are listed by note, line and label" has "$(cat "$H20/.claude/state/memory-backup/rotate" 2>/dev/null)" "-proj-b/memory/old.md:1: hardcoded"
 check "strip: the list holds no value" lacks "$(cat "$H20/.claude/state/memory-backup/rotate" 2>/dev/null)" "$KEY3"
 out="$(mb20 sweep 2>&1)"; rc=$?
@@ -482,7 +492,7 @@ check "rebuild: the note it was in is still backed up, stripped" has "$(git --gi
 check "rebuild: every note on disk is in it" has "$(git --git-dir="$REMOTE20" ls-tree -r --name-only main)" "-proj-b/memory/sub/deep.md"
 check "rebuild: the local checkout keeps no object holding the old key" lacks "$(git --git-dir="$H20/.claude-memory-backup" cat-file --batch-all-objects --batch 2>/dev/null)" "$KEY3"
 out="$(mb20 stuck-records 2>&1)"
-check "rotate: stuck says keys wait to be rotated ($out)" has "$out" "memory-backup-rotate	2	"
+check "rotate: stuck says keys wait to be rotated ($out)" has "$out" "memory-backup-rotate	3	"
 check "rotate: and where the list is" has "$out" "state/memory-backup/rotate"
 check "rotate: and never prints a value" lacks "$out" "$KEY3"
 rm "$H20/.claude/state/memory-backup/rotate"
