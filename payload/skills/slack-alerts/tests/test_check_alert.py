@@ -116,6 +116,12 @@ GOOD = {
         "*1 booking for Nov 21 has no advisor assigned*",
         DOT + "<https://example.com/bookings/1041|Booking 1041>, Ridgeway Dental",
     ])),
+    # One link is judged as several are: a listed thing with no page of its own stays unlinked.
+    "an alert naming two bookings, only one with a page": ("alert", False, "\n".join([
+        "*2 bookings for Nov 21 have no advisor assigned*",
+        DOT + "<https://example.com/bookings/1041|Booking 1041>, Ridgeway Dental",
+        DOT + "A booking with no page, Corner Bakery",
+    ])),
     "linked list lines and a closing link to a different page": ("alert", False, "\n".join([
         "*2 advisors have no shifts set for next week*",
         DOT + "<https://example.com/people/12|Maya Ortiz>",

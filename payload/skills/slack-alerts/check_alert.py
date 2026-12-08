@@ -21,8 +21,8 @@ its length, and that there is one closed block, are. What no script can
 judge (whether the first line is true, whether the link opens the failed thing) stays with the
 skill and with whoever reviews the wording.
 
-A message may carry several links, each on a closing line of its own or on the list line of the
-thing it opens. Of several links the checker checks only that their targets differ: whether each
+A message may carry one link or several, each on a closing line of its own or on the list line of
+the thing it opens; a listed thing with no page of its own stays unlinked. Of several links the checker checks only that their targets differ: whether each
 is a page the reader must visit to act, and not a reference, is the writer's to judge.
 """
 import argparse
@@ -297,12 +297,12 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
                 return
 
     if len(every_link) <= 1:
-        # One link stands alone on the last line, or on the list line of the one thing it opens,
-        # as each of several listed things may link its own page.
+        # One link stands alone on the last line, or on the list line of the thing it opens, as
+        # each of several links may.
         if kind in LINK_REQUIRED and not links and not listed:
-            fail("link-missing", f"a {kind} ends with one labelled link to the thing itself")
+            fail("link-missing", f"a {kind} ends with one labelled link to the thing itself, or links a listed thing to its own page")
         if every_link and not links and not listed:
-            fail("link-count", "a link inside a sentence; one link stands alone on the last line")
+            fail("link-count", "a link inside a sentence; one link stands alone on the last line or on the list line of the thing it opens")
         closing_links(links[-1:], "the link is not the last line")
     else:
         # Dan, 18 Nov 2026 (#3226): "Multiple links are fine if they genuinely link to different
