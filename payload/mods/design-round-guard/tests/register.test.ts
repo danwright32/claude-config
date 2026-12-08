@@ -1,451 +1,16 @@
-import { expect, mock, type Engine } from 'claude-code/testing'
+import { expect } from 'claude-code/testing'
 import { awaitAtEnd, never, test } from './mod-kit/tests/hang-ceiling.ts'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
-import { CONTRACT, HEADER, ISSUE_READING, NOT_LOOK, callKey, callText, SETTLED_NO, SETTLED_QUESTION, SETTLED_SOURCE, SETTLED_YES, SKIP_NO, SKIP_QUESTION, SKIP_YES, settledNotYet } from '../hooks/rules.ts'
-import { commandWrites, pipelineIn } from './mod-kit/hooks/writes.ts'
-import { git as gitCommand, pipeline } from './mod-kit/hooks/commands.ts'
-import { readBranch, type Run } from './mod-kit/hooks/branch.ts'
-import { githubRepo, repoName } from './mod-kit/hooks/repo.ts'
-import { type TypedAnswer, typedAnswerText, typedToast } from './mod-kit/hooks/typed.ts'
-import { reasonOf, standInCore } from './mod-kit/tests/core.ts'
+import { GIT_OWN_COMMANDS, CONTRACT, HEADER, ISSUE_READING, NOT_LOOK, callKey, callText, SETTLED_NO, SETTLED_QUESTION, SETTLED_SOURCE, SETTLED_YES, SKIP_NO, SKIP_QUESTION, SKIP_YES, settledNotYet } from '../hooks/rules.ts'
+import { type Run } from './mod-kit/hooks/branch.ts'
+import { withKit, withStalls, withOldKit, HOME, T0, STORE, NOTES_FOLDER, COPY_IN_NOTES, COPY_IN_SCRATCH, COPY_IN_SLATE, ok, world, call, lastCallId, refusalOf, contextOf, type Asked, type W, type Caller, type Result } from './world.ts'
 
 // The design round guard (claude-config#978) in a session. Dan, 2026-10-08: "claude should never
 // design something without my input. If we can make this something that can't be ignored rather than
 // just a memory, that would be great". Every edit that changes how a screen looks waits until Dan has
 // settled a design round for the issue (his Settled to "Is this design settled?") or answered Skip
 // them to "Skip design rounds for this issue?". Only his own answer in Claude Code's dialog counts.
-
-// mod-kit, standing in: a mod cannot import another mod's files. What a command writes is read by
-// mod-kit's own reader, and where a checkout stands by its branch reader (#978) and the project's
-// name by its repo reader (#951), each a byte for byte copy under tests/mod-kit that
-// tools/check-mod-shared-parts.sh holds to mod-kit's, asked through the world (`__modkit`). The checkouts: /w/slate (the project's
-// main working tree), /w/slate-wt (a linked worktree of it, where a subagent works), /w/slate-wt2
-// (another linked worktree of it, another subagent's), and /w/other.
-// A folder under /w/locked is one the disk cannot answer for.
-const modKit: { name: string; register: Register } = {
-  name: 'mod-kit',
-  register: on => {
-    on('engine.create', async ($, e, next) => {
-      const built = await next(e)
-      const ask = async (method: string, input: unknown) => {
-        const r = await built.process.run(['__modkit', method, JSON.stringify(input)])
-        if (r.exitCode !== 0) throw new Error(r.stderr)
-        return JSON.parse(r.stdout)
-      }
-      // #2726: the first N reads of what a command writes fail as every hook in flight does when Claude
-      // Code replaces its hooks worker after a missed heartbeat, in the engine's own words, N named by
-      // a plugin in the fold, kit-stalls-<N>. A stand-in for one of the engine's own nouns that throws
-      // never reaches the hook as written, so the failure is thrown here.
-      let stalls = Number(e.plugins.map(p => /^kit-stalls-(\d+)$/.exec(p)?.[1]).find(n => n !== undefined) ?? 0)
-      const modkit = {
-        writes: async (input: { command: string; cwd: string; home: string }) => {
-          if (stalls > 0) {
-            stalls--
-            throw new Error('no answer to a heartbeat within 5000ms: the hooks worker is wedged (a hook spinning without yielding)')
-          }
-          return ask('writes', input)
-        },
-        pipeline: async (input: { command: string }) => ask('pipeline', input),
-        workingTree: async ({ path }: { path: string }) => {
-          if (path.startsWith('/w/locked/')) throw new Error('EACCES: /w/locked')
-          // #2792: and three throwaway copies of slate, each a checkout of its own: in this session's
-          // notes folder, in its scratchpad, and in a folder shaped like the notes folder inside slate.
-          const copies = ['/Users' + '/dan/.claude/state/session-notes/-w-slate/s1/review/slate-copy', '/private/tmp/claude-501/-w-slate/s1/scratchpad/slate-copy', '/w/slate/.claude/state/session-notes/-w-slate/s1/review/slate-copy']
-          for (const root of [...copies, '/w/slate-wt2', '/w/slate-wt', '/w/slate', '/w/other', '/w/tests/shop']) if (path === root || path.startsWith(root + '/')) return root
-          return null
-        },
-        branch: async (input: { path: string }) => ask('branch', input),
-        repo: async (input: { root?: string | null; remote: string | null }) => ask('repo', input),
-        blocked: async (b: unknown) => built.ui.log('CARD ' + JSON.stringify(b)),
-        // The kit's other members, which these tests never reach: each refuses by name if one ever is.
-        card: async () => { throw new Error("mod-kit's card is not stood in by these tests") },
-        commands: async () => { throw new Error("mod-kit's commands is not stood in by these tests") },
-        git: async (input: { words: string[]; env?: readonly string[] }) => ask('git', input),
-        gh: async () => { throw new Error("mod-kit's gh is not stood in by these tests") },
-        mergeHelper: async () => { throw new Error("mod-kit's mergeHelper is not stood in by these tests") },
-        goal: async () => { throw new Error("mod-kit's goal is not stood in by these tests") },
-        ghRepo: async () => { throw new Error("mod-kit's ghRepo is not stood in by these tests") },
-        linkRepo: async () => { throw new Error("mod-kit's linkRepo is not stood in by these tests") },
-        bandRow: async () => { throw new Error("mod-kit's bandRow is not stood in by these tests") },
-        clearBandRow: async () => { throw new Error("mod-kit's clearBandRow is not stood in by these tests") },
-        pane: async () => { throw new Error("mod-kit's pane is not stood in by these tests") },
-        clearPane: async () => { throw new Error("mod-kit's clearPane is not stood in by these tests") },
-        screen: async () => { throw new Error("mod-kit's screen is not stood in by these tests") },
-        press: async () => ({ isAnswered: false }),
-        clickable: async () => true,
-        isDans: async () => { throw new Error("mod-kit's isDans is not stood in by these tests") },
-        pythonText: async () => { throw new Error("mod-kit's pythonText is not stood in by these tests") },
-        login: async () => { throw new Error("mod-kit's login is not stood in by these tests") },
-        account: async () => { throw new Error("mod-kit's account is not stood in by these tests") },
-        // #1145: a typed answer, said with the copy. One typed as BREAKS stands for a mod-kit loaded
-        // before it had the member (a reload can leave one, standing rule 5).
-        typedAnswer: async (input: { guard: string; typed: string; still: string; again: string }) => {
-          if (input.typed === 'BREAKS') throw new TypeError('$.modkit.typedAnswer is not a function')
-          const said = (await ask('typedAnswer', input)) as { toast: string; text: string }
-          await built.ui.toast(said.toast)
-          return said.text
-        },
-        hold: async () => { throw new Error("mod-kit's hold is not stood in by these tests") },
-        release: async () => { throw new Error("mod-kit's release is not stood in by these tests") },
-      }
-      // #1299: a mod-kit loaded before it had a member, named by a plugin in the fold,
-      // kit-lacks-<member in kebab case>, since this plugin runs apart from the test's module; the
-      // call site then throws in the mod itself, as the runtime words it.
-      for (const p of e.plugins) {
-        const lacks = /^kit-lacks-([a-z-]+)$/.exec(p)?.[1]?.replace(/-([a-z])/g, (_m: string, c: string) => c.toUpperCase())
-        if (lacks) delete (modkit as Record<string, unknown>)[lacks]
-      }
-      return { ...built, modkit }
-    })
-  },
-}
-// A stand-in for Claude Code's built-in security default (#875), loaded in every test so none can
-// pass on a hook that never runs: it sends every classic hook event past the tier mods load in.
-const secDefault: { name: string; tier: 'prepend'; register: Register } = {
-  name: 'sec-default-stand-in',
-  tier: 'prepend',
-  register: on => {
-    on('classic.*', ($, e, next) => next.to(e, 'append'))
-  },
-}
-const withKit = { plugins: [secDefault, modKit] }
-// #2726: the same, with the first n reads of what a command writes failing as a lost hooks worker fails a hook.
-const withStalls = (n: number) => ({ plugins: [secDefault, modKit, { name: `kit-stalls-${n}`, register: (() => undefined) as Register }] })
-// #1299: the same, with a mod-kit loaded before it had typedAnswer.
-const withOldKit = { plugins: [secDefault, modKit, { name: 'kit-lacks-typed-answer', register: (() => undefined) as Register }] }
-
-const HOME = `${'/Users'}/dan`
-// The moment every test's clock starts at.
-const T0 = Date.UTC(2026, 9, 9, 15, 0, 0)
-const STORE = `${HOME}/.claude/plugins/store/design-round-guard_inline-ab12cd34ef56.json`
-// #2792: three throwaway copies of slate, each a checkout of its own, as the stand-in's walk finds
-// them: in this session's notes folder, in its scratchpad, and in a folder shaped like the notes
-// folder inside slate itself.
-const NOTES_FOLDER = `${HOME}/.claude/state/session-notes/-w-slate/s1`
-const COPY_IN_NOTES = `${NOTES_FOLDER}/review/slate-copy`
-const COPY_IN_SCRATCH = '/private/tmp/claude-501/-w-slate/s1/scratchpad/slate-copy'
-const COPY_IN_SLATE = '/w/slate/.claude/state/session-notes/-w-slate/s1/review/slate-copy'
-const COPIES = [COPY_IN_NOTES, COPY_IN_SCRATCH, COPY_IN_SLATE]
-
-type Dialog = { answer?: string; afk?: boolean }
-type Asked = { questions: { question: string; header: string; options: { label: string; description?: string }[]; multiSelect: boolean }[]; metadata?: Record<string, unknown> }
-// `blobs`: what git holds, by the checkout and the `<from>:<path>` that reads it (#1158).
-// `env`: the variables Claude Code runs with beside HOME (CLAUDE_CODE_TMPDIR, #1191).
-// `fifos`: paths there that are no regular file (a fifo, a link to a device). A read of one, or of
-// any device, never answers, as the real one does (#1765), and resolves `readAttempted`.
-// `stdinLinks`: links to /dev/stdin, read as `fifos` are, whose stat with links followed THROWS
-// EBADF, as Claude Code 2.1.312's does (#1814, measured headless).
-type Init = { cwd?: string; files?: Record<string, string>; fifos?: string[]; stdinLinks?: string[]; agents?: string[]; blobs?: Record<string, string>; env?: Record<string, string> }
-const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never
-
-// The Mac and Claude Code beneath the mod: each checkout's branch (a test may change it, or make it
-// unreadable), git's answers, the disk, the mod's store, Claude Code's own question dialog (answered
-// as `dialog` says), every call that ran, every card drawn and every git command asked.
-const world = (engine: Engine, on: On, init: Init = {}) => {
-  const files: Record<string, string> = { ...(init.files ?? {}) }
-  const branches: Record<string, string> = { '/w/slate': '978-design-round-guard', '/w/slate-wt': '978-design-round-guard', '/w/slate-wt2': '978-design-round-guard', '/w/other': '55-other', '/w/tests/shop': '77-shop', ...Object.fromEntries(COPIES.map(c => [c, 'main'])) }
-  const store: Record<string, unknown> = {}
-  // `shell`: what a Bash command writes when it runs, by path (#1296); `writeFails`: the paths
-  // $.fs.write refuses; `afterWrite`: run once a write lands (another writer arriving, say);
-  // `rmFails`: rm reports failure; `readFailsAfterRun`: a path that cannot be read once a command ran.
-  const ctl: {
-    storeGetFails: boolean
-    storeSetFails: boolean
-    settingsRefuse: boolean
-    existsFails?: boolean
-    listFails?: boolean
-    storeSetFailKey?: string
-    hold?: Promise<void>
-    reached?: () => void
-    gitBlob?: 'throws' | 'truncated'
-    shell?: Record<string, string>
-    writeFails?: (path: string) => boolean
-    afterWrite?: (path: string) => void
-    rmFails?: boolean
-    // #1933: the paths a Bash command takes away when it runs; the files git has never tracked (every
-    // other path is tracked, put on the disk or not); and git's ls-files failing to run.
-    gone?: string[]
-    untracked?: string[]
-    lsFilesFails?: boolean
-    readFailsAfterRun?: string
-    unreadable?: string
-    branchFails?: boolean
-    // #3279: the checkout holds no record of which branch is the remote's default.
-    noDefault?: boolean
-    // design_file.py --sealed (#1524): the texts it reads as a settled design exactly as sealed, and
-    // whether it cannot be run at all.
-    sealed?: string[]
-    sealFails?: boolean
-    sealSilent?: boolean
-  } = { storeGetFails: false, storeSetFails: false, settingsRefuse: false }
-  // Each time the guard asked design_file.py whether a text is sealed: how it ran it, and the text.
-  const sealChecks: { argv: string[]; stdin: string }[] = []
-  const writes: string[] = []
-  const removed: string[] = []
-  const blobs: Record<string, string> = { ...(init.blobs ?? {}) }
-  // What git answers the questions the guard asks before a move (#3279), by the checkout and the
-  // words after it (`/w/slate rev-parse --verify --quiet main^{commit}`): what it prints, or `fails`
-  // with what it says. A question a test did not answer is a name git does not know: silent, exit 1,
-  // for rev-parse --verify --quiet, nothing listed for for-each-ref, and exit 128 for the rest.
-  const gitSays: Record<string, string | { fails: string } | 'throws' | 'truncated'> = {}
-  const ran: { tool: string; input: Record<string, unknown> }[] = []
-  const asked: Asked[] = []
-  const dialog: Dialog = {}
-  const cards: Record<string, unknown>[] = []
-  const gitRuns: string[] = []
-  const reads: string[] = []
-  const storeGets: string[] = []
-  const toasts: string[] = []
-  // Every line the guard writes to its log, and where to (#2288).
-  const logged: { text: string; to?: string }[] = []
-  const at ={ cwd: init.cwd ?? '/w/slate', session: 's1' }
-  const clock = mock.clock(on, { now: T0 })
-  on('env.get', ($, e) => ({ value: e.name === 'HOME' ? HOME : init.env?.[e.name] }) as never)
-  on('session.cwd', () => ({ value: at.cwd }) as never)
-  on('session.id', () => ({ value: at.session }) as never)
-  on('agent.list', () => ({ value: (init.agents ?? []).map(id => ({ id, description: 'a task', agentType: 'general-purpose' })) }) as never)
-  // git, as mod-kit's branch reader asks it in a checkout.
-  const git: Run = async argv => {
-    if (argv[0] !== 'git' || argv[1] !== '-C') throw new Error(`unexpected command: ${argv.join(' ')}`)
-    gitRuns.push(argv.join(' '))
-    const tree = String(argv[2])
-    const sub = argv.slice(3).join(' ')
-    const branch = branches[tree]
-    if (sub === 'branch --show-current') {
-      if (branch === undefined || branch === 'UNREADABLE') return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' }
-      return { exitCode: 0, stdout: `${branch}\n`, stderr: '' }
-    }
-    if (sub === 'worktree list --porcelain') return { exitCode: 0, stdout: `worktree ${tree === '/w/slate-wt' || tree === '/w/slate-wt2' ? '/w/slate' : tree}\nHEAD abc\nbranch refs/heads/main\n\n`, stderr: '' }
-    // git's own words and exit code where a clone never recorded it, measured with git 2.51.1 for #3279.
-    if (sub === 'symbolic-ref --short refs/remotes/origin/HEAD') return ctl.noDefault ? { exitCode: 128, stdout: '', stderr: 'fatal: ref refs/remotes/origin/HEAD is not a symbolic ref\n' } : { exitCode: 0, stdout: 'origin/main\n', stderr: '' }
-    throw new Error(`unexpected git: ${argv.join(' ')}`)
-  }
-  on('process.run', async ($, e) => {
-    const [cmd, ...args] = e.argv.map(String)
-    // git reading what a checkout or restore puts back (#1158): `git -C <tree> cat-file blob <from>:<path>`.
-    if (cmd === 'git' && args[0] === '-C' && args[2] === 'cat-file' && args[3] === 'blob' && args.length === 5) {
-      gitRuns.push(e.argv.join(' '))
-      if (ctl.gitBlob === 'throws') throw new Error('spawn git ENOENT')
-      const text = blobs[`${args[1]} ${args[4]}`]
-      if (text === undefined) {
-        // A path the index holds, but not at the stage asked for (a file a merge left unmerged has
-        // none at stage 0), in git's own words, measured on a real conflict for #2704.
-        const staged = /^:(?:([0-3]):)?(.*)$/.exec(String(args[4]))
-        const held = staged ? ['1', '2', '3', '0'].find(n => blobs[`${args[1]} :${n === '0' ? '' : `${n}:`}${staged[2]}`] !== undefined) : undefined
-        const stderr = staged && held !== undefined ? `fatal: path '${staged[2]}' is in the index, but not at stage ${staged[1] ?? '0'}\nhint: Did you mean ':${held}:${staged[2]}'?\n` : `fatal: path '${args[4]}' does not exist\n`
-        return { value: { exitCode: 128, stdout: '', stderr, isStdoutTruncated: false, isStderrTruncated: false } } as never
-      }
-      return { value: { exitCode: 0, stdout: text, stderr: '', isStdoutTruncated: ctl.gitBlob === 'truncated', isStderrTruncated: false } } as never
-    }
-    // #3337: asked with a repository or working folder named apart, those options stand between the
-    // folder and the question (`git -C <folder> --git-dir=<repository> --work-tree=<folder> <question>`),
-    // and the answer is kept under the same words.
-    const question = cmd === 'git' && args[0] === '-C' ? String(args.slice(2).find(a => !/^--(?:git-dir|work-tree)=/.test(a))) : ''
-    if (['rev-parse', 'diff', 'log', 'for-each-ref', 'ls-tree', 'merge-base', 'rev-list'].includes(question)) {
-      gitRuns.push(e.argv.join(' '))
-      const said = gitSays[`${args[1]} ${args.slice(2).join(' ')}`]
-      if (said === 'throws') throw new Error('spawn git ENOENT')
-      if (said === 'truncated') return { value: { exitCode: 0, stdout: 'M\0', stderr: '', isStdoutTruncated: true, isStderrTruncated: false } } as never
-      if (typeof said === 'string') return ok(said)
-      if (said !== undefined) return { value: { exitCode: 128, stdout: '', stderr: `${said.fails}\n`, isStdoutTruncated: false, isStderrTruncated: false } } as never
-      if (question === 'for-each-ref') return ok('')
-      return { value: { exitCode: question === 'rev-parse' ? 1 : 128, stdout: '', stderr: question === 'rev-parse' ? '' : 'fatal: bad revision\n', isStdoutTruncated: false, isStderrTruncated: false } } as never
-    }
-    if (cmd === '__modkit' && args[0] === 'writes') {
-      const input = JSON.parse(String(args[1])) as { command: string; cwd: string; home: string }
-      return ok(JSON.stringify(commandWrites(input.command, input.cwd, input.home)))
-    }
-    // Given the folder the call starts in, each command with the folder it runs in (#2000), as mod-kit's own pipeline gives it.
-    if (cmd === '__modkit' && args[0] === 'pipeline') {
-      // With the commands that only set a value where the caller asks for them (#3093), as mod-kit's
-      // own handler passes that on: without it a reading that asks for them here was given none (#3416).
-      const input = JSON.parse(String(args[1])) as { command: string; cwd?: string; home?: string; assignments?: boolean }
-      const opts = input.assignments === true ? { assignments: true } : {}
-      return ok(JSON.stringify(input.cwd === undefined ? pipeline(input.command, opts) : pipelineIn(input.command, input.cwd, input.home ?? '', opts)))
-    }
-    // mod-kit's git reader (#1158), read here with its copy; JSON has no undefined, so none is null.
-    // The settings the command runs with go with its words (#3337), as mod-kit's own member takes them.
-    if (cmd === '__modkit' && args[0] === 'git') {
-      const input = JSON.parse(String(args[1])) as { words: string[]; env?: string[] }
-      return ok(JSON.stringify(gitCommand(input.words, input.env) ?? null))
-    }
-    // mod-kit's typed answer wording (#1145), read here with its copy.
-    if (cmd === '__modkit' && args[0] === 'typedAnswer') {
-      const input = JSON.parse(String(args[1])) as TypedAnswer
-      return ok(JSON.stringify({ toast: typedToast(input.guard), text: typedAnswerText(input) }))
-    }
-    // mod-kit's branch reader, read here with its copy, over the checkouts the stand-in's walk finds.
-    if (cmd === '__modkit' && args[0] === 'branch') {
-      if (ctl.branchFails) return { value: { exitCode: 1, stdout: '', stderr: 'mod-kit: the branch reader failed', isStdoutTruncated: false, isStderrTruncated: false } } as never
-      const { path } = JSON.parse(String(args[1])) as { path: string }
-      const root = [...COPIES, '/w/slate-wt2', '/w/slate-wt', '/w/slate', '/w/other', '/w/tests/shop'].find(r => path === r || path.startsWith(r + '/'))
-      return ok(JSON.stringify(root === undefined ? null : await readBranch(root, git)))
-    }
-    if (cmd === '__modkit' && args[0] === 'repo') {
-      const input = JSON.parse(String(args[1])) as { root?: string | null; remote: string | null }
-      return ok(JSON.stringify({ github: githubRepo(input.remote), name: repoName(input) }))
-    }
-    // The design rounds skill's check that a settled design is exactly as make-settled.py sealed it
-    // (#1524). Its rule is proven against make-settled.py's own output in the skill's suite
-    // (tests/settled_tests.py); here it reads as sealed only the texts the test names, so any other
-    // text, an edited frame included, is not.
-    if (cmd === 'python3' && args[args.length - 1] === '--sealed') {
-      const stdin = String((e as { init?: { stdin?: string } }).init?.stdin ?? '')
-      sealChecks.push({ argv: e.argv.map(String), stdin })
-      if (ctl.sealFails) throw new Error('spawn python3 ENOENT')
-      if (ctl.sealSilent) return ok('')
-      if (ctl.sealed?.includes(stdin)) return ok('sealed\n')
-      return { value: { exitCode: 1, stdout: 'not sealed: it has changed since make-settled.py sealed it\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
-    }
-    // Every file under a folder a write reaches whole (#2395): `git -C <tree> ls-files -z --cached
-    // --others --exclude-standard -- :(top,literal)<folder>`, which names each file the test put under
-    // it, tracked or not, and every file in the checkout for an empty folder (its top).
-    if (cmd === 'git' && args[0] === '-C' && args[2] === 'ls-files' && args.length === 9 && args[4] === '--cached') {
-      gitRuns.push(e.argv.join(' '))
-      if (ctl.lsFilesFails) throw new Error('spawn git ENOENT')
-      const rel = String(args[8]).replace(/^:\(top,literal\)/, '')
-      const under = rel ? `${args[1]}/${rel}/` : `${args[1]}/`
-      return ok(Object.keys(files).filter(f => f.startsWith(under)).map(f => `${f.slice(String(args[1]).length + 1)}\0`).join(''))
-    }
-    // Whether git tracks files (#1933): `git -C <tree> ls-files -z -- :(literal,icase)<path>...`, one
-    // pathspec per file (#3022 asks for every file in one run), which names each tracked one and
-    // nothing for any other.
-    if (cmd === 'git' && args[0] === '-C' && args[2] === 'ls-files' && args[3] === '-z' && args[4] === '--' && args.length >= 6) {
-      gitRuns.push(e.argv.join(' '))
-      if (ctl.lsFilesFails) throw new Error('spawn git ENOENT')
-      let out = ''
-      for (const spec of args.slice(5)) {
-        const rel = String(spec).replace(/^:\(literal,icase\)/, '')
-        const path = `${args[1]}/${rel}`.toLowerCase()
-        // A path a test never put on the disk is tracked too (#2991): git's index answers for a file
-        // whatever the disk holds, and a test naming a project file means one the project has.
-        if (!(ctl.untracked ?? []).some(f => f.toLowerCase() === path)) out += `${rel}\0`
-      }
-      return ok(out)
-    }
-    // Taking away a file a shell write made (#1296): `rm -f -- <path>`.
-    if (cmd === 'rm'&& args[0] === '-f' && args[1] === '--' && args.length === 3) {
-      if (ctl.rmFails) return { value: { exitCode: 1, stdout: '', stderr: `rm: ${args[2]}: Operation not permitted\n`, isStdoutTruncated: false, isStderrTruncated: false } } as never
-      removed.push(String(args[2]))
-      delete files[String(args[2])]
-      return ok('')
-    }
-    throw new Error(`unexpected command: ${e.argv.join(' ')}`)
-  })
-  on('fs.write', ($, e) => {
-    if (ctl.writeFails?.(e.path)) throw new Error(`EACCES: ${e.path}`)
-    files[e.path] = e.text
-    writes.push(e.path)
-    ctl.afterWrite?.(e.path)
-    return { value: undefined } as never
-  })
-  // A file is there when the test put it there, and a folder when a file the test put is under it.
-  const isOther = (path: string) => path.startsWith('/dev/') || (init.fifos ?? []).includes(path) || (init.stdinLinks ?? []).includes(path)
-  const opened: string[] = []
-  let attempted: () => void = () => undefined
-  const readAttempted = new Promise<'read attempted'>(resolve => {
-    attempted = () => resolve('read attempted')
-  })
-  on('fs.exists', ($, e) => {
-    if (ctl.existsFails) throw new Error(`EIO: ${e.path}`)
-    return { value: files[e.path] !== undefined || isOther(e.path) || Object.keys(files).some(f => f.startsWith(`${e.path}/`)) } as never
-  })
-  // What is at a path: a file the test put, a folder above one, or something else (#1765).
-  on('fs.stat', ($, e) => {
-    if ((init.stdinLinks ?? []).includes(e.path) && e.resolve) throw new Error(`EBADF: bad file descriptor, stat '${e.path}'`)
-    if (isOther(e.path)) return { value: { kind: 'other', size: 0, mtimeMs: T0, isLink: false } } as never
-    if (files[e.path] !== undefined) return { value: { kind: 'file', size: 1, mtimeMs: T0, isLink: false } } as never
-    if (Object.keys(files).some(f => f.startsWith(`${e.path}/`))) return { value: { kind: 'dir', size: 0, mtimeMs: T0, isLink: false } } as never
-    throw new Error(`ENOENT: ${e.path}`)
-  })
-  // A folder's entries: the files the test put directly in it (#1275, a mod's hooks folder).
-  on('fs.list', ($, e) => {
-    if (ctl.listFails) throw new Error(`EACCES: ${e.path}`)
-    const dir = `${e.path.replace(/\/$/, '')}/`
-    const names = Object.keys(files).filter(f => f.startsWith(dir) && !f.slice(dir.length).includes('/'))
-    // And each folder a file the test put is under (the session's scratchpad's parents, #1296).
-    const dirs = [...new Set(Object.keys(files).filter(f => f.startsWith(dir) && f.slice(dir.length).includes('/')).map(f => f.slice(dir.length).split('/')[0] as string))]
-    return {
-      value: [
-        ...names.map(f => ({ name: f.slice(dir.length), kind: 'file' as const, size: 1, mtimeMs: T0, isLink: false })),
-        ...dirs.map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: T0, isLink: false })),
-      ],
-    } as never
-  })
-  on('fs.read', async ($, e) => {
-    reads.push(e.path)
-    if (isOther(e.path)) {
-      opened.push(e.path)
-      attempted()
-      return { value: await never<string>() } as never
-    }
-    if (ctl.unreadable === e.path) throw new Error(`EIO: ${e.path}`)
-    const t = files[e.path]
-    if (t === undefined) throw new Error(`ENOENT: ${e.path}`)
-    // A file that exists and cannot be read.
-    if (t === 'UNREADABLE') throw new Error(`EACCES: ${e.path}`)
-    return { value: t } as never
-  })
-  on('store.get', ($, e) => {
-    storeGets.push(e.key)
-    if (ctl.storeGetFails) throw new Error('the store could not be read')
-    return { value: store[e.key] } as never
-  })
-  on('store.set', ($, e) => {
-    if (ctl.storeSetFails || (ctl.storeSetFailKey !== undefined && e.key.includes(ctl.storeSetFailKey))) throw new Error('disk full')
-    store[e.key] = e.value
-    return { value: undefined } as never
-  })
-  on('ui.log', ($, e) => {
-    const text = String((e as { text?: string }).text ?? '')
-    logged.push({ text, to: (e as { to?: string }).to })
-    if (text.startsWith('CARD ')) cards.push(JSON.parse(text.slice(5)))
-    return { value: undefined } as never
-  })
-  on('ui.toast', ($, e) => {
-    toasts.push(String((e as { text?: string }).text ?? ''))
-    return { value: undefined } as never
-  })
-  on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
-  // Core, standing in (mod-kit's tests/core.ts): the tool.check chain decides whether the call may
-  // run, then it runs, or Dan is shown the dialog and his answer handed back as the dialog does.
-  // Beneath every mod's tool.check hook, Claude Code's settings hooks and permission check allow
-  // every call, unless the test has them refuse one (the payload write gate, say).
-  const core = standInCore(engine, on, () => (ctl.settingsRefuse ? { decision: 'deny', reason: 'Blocked by a settings hook.' } : { decision: 'allow' }))
-  on('tool.call', async ($, e) => {
-    const c = await core(e)
-    if ('refused' in c) return c.refused as never
-    const { tool, input } = c.call
-    if (tool === 'AskUserQuestion') {
-      const a = input as unknown as Asked
-      asked.push(a)
-      const q = a.questions[0]?.question ?? ''
-      const result = { questions: a.questions, answers: dialog.answer === undefined ? {} : { [q]: dialog.answer }, ...(dialog.afk ? { afkTimeoutMs: 60_000 } : {}) }
-      return { result, text: `User has answered: ${dialog.answer ?? ''}` } as never
-    }
-    // A call the test holds open mid run, so another can arrive while it is still under way.
-    if (ctl.hold && String(input.file_path ?? '').includes('HOLD')) {
-      ctl.reached?.()
-      await ctl.hold
-    }
-    ran.push({ tool: String(tool), input })
-    if (tool === 'Bash') for (const [path, text] of Object.entries(ctl.shell ?? {})) files[path] = text
-    if (tool === 'Bash') for (const path of ctl.gone ?? []) delete files[path]
-    if (tool === 'Bash' && ctl.readFailsAfterRun) ctl.unreadable = ctl.readFailsAfterRun
-    return { result: 'written', text: 'written' } as never
-  })
-  return { files, branches, store, ctl, ran, asked, dialog, cards, gitRuns, at, reads, clock, storeGets, toasts, logged, blobs, gitSays, writes, removed, sealChecks, opened, readAttempted }
-}
-type W = ReturnType<typeof world>
-
-type Caller = { tool: { call: (e: never) => Promise<unknown> } }
-type Result = { deny?: string; text?: string; isError?: boolean; context?: readonly string[] }
-let calls = 0
-const call = async ($: Caller, input: Record<string, unknown>) => (await $.tool.call({ tool_use_id: `t${++calls}`, ...input } as never)) as Result
-// This mod's own reason, in whichever form Claude Code wraps a refusal (#1484).
-const refusalOf = (r: Result) => (r.deny !== undefined || r.isError ? reasonOf(r, 'design-round-guard') : '')
-const contextOf = (r: Result) => (r.context ?? []).join('\n')
 const idIn = (refusal: string) => /design-round-guard:(t\d+)/.exec(refusal)?.[1]
 const PAGE = { tool: 'Write', file_path: '/w/slate/app/page.tsx', content: 'export default function Page() { return <main className="p-4" /> }\n' }
 const STYLE = { tool: 'Edit', file_path: '/w/slate/app/globals.css', old_string: 'a{}', new_string: 'a{color:red}' }
@@ -608,7 +173,7 @@ test('a look changing Write is refused, naming the file and both ways on, with t
   expect(why).toContain('app/page.tsx')
   expect(why).toContain('issue #978 in slate')
   BOTH_WAYS(why)
-  expect(idIn(why)).toBe(`t${calls}`)
+  expect(idIn(why)).toBe(lastCallId())
   expect(w.cards.length).toBe(1)
   expect(JSON.stringify(w.cards[0])).toContain('Design round guard')
   expect(JSON.stringify(w.cards[0])).toContain('app/page.tsx')
@@ -1097,6 +662,47 @@ test('#3279: a merge that brings a look changing file into the working tree is h
   expect(w.cards.length).toBe(2)
 })
 
+// A detached head names no branch, so the guard cannot tell what the default branch already holds
+// and holds a test merge of it (#3932). The refusal's words are pinned whole, so the way on is said
+// for that one call and no other refusal moves.
+const UNSURE_DETACHED = (file: string) =>
+  `Blocked: ${file} changes how the screen looks, and the design round guard could not tell which issue or branch it belongs to (a detached head names no branch), so it cannot tell whether Dan settled its design or skipped design rounds for it. Check out the issue's branch (a detached head names none) and try again, or ask Dan. `
+const ROUND_FILES_SAID = "A design round's own working files (its builder, stylesheet, spec and switcher) go in this session's scratchpad, which the guard never holds: if this is one, write it there, naming it by its full path or after a cd there."
+const MERGE_ON_A_NAMED_BRANCH = 'To run this merge, put the worktree on a throwaway named branch first (`git switch -c <name>`) and run the merge there, where the guard can tell what the default branch already holds. '
+const TEST_MERGE = 'git merge --no-ff --no-commit origin/main'
+
+test('#3932: a merge held on a detached head is told to run on a throwaway named branch, and it is still held', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'origin/main', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  w.branches['/w/slate'] = ''
+  expect(refusalOf(await call($, { tool: 'Bash', command: TEST_MERGE }))).toBe(UNSURE_DETACHED('app/globals.css') + MERGE_ON_A_NAMED_BRANCH + ROUND_FILES_SAID)
+  expect(w.ran).toEqual([])
+  expect(w.cards.length).toBe(1)
+})
+
+test('#3932: an edit held on a detached head, a rebase held there and a merge held on a named branch are told what they were told before', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'origin/main', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  w.branches['/w/slate'] = ''
+  expect(refusalOf(await call($, PAGE))).toBe(UNSURE_DETACHED('app/page.tsx') + ROUND_FILES_SAID)
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'git rebase origin/main' }))).toBe(UNSURE_DETACHED('app/globals.css') + ROUND_FILES_SAID)
+  // A branch git cannot read is no detached head: the merge is told what an edit there is.
+  w.branches['/w/slate'] = 'UNREADABLE'
+  expect(refusalOf(await call($, { tool: 'Bash', command: TEST_MERGE }))).not.toContain('throwaway')
+  w.branches['/w/slate'] = '978-design-round-guard'
+  const named = refusalOf(await call($, { tool: 'Bash', command: TEST_MERGE })).replaceAll(lastCallId(), '<id>')
+  expect(named).toBe(
+    'Blocked: app/globals.css changes how the screen looks, and issue #978 in slate has no design round Dan has settled, nor his word to skip one. Dan decides the look, so take one of these two ways on and no other. ' +
+      '1. Start /design-rounds; once Dan answers Settled to its closing question, "Is this design settled?", asked with metadata {"source": "design-settled", "call": "<id>", "contract": 3}, look changing edits on issue #978 in slate go through. ' +
+      '2. Ask Dan one AskUserQuestion, with metadata {"source": "design-round-guard:<id>", "onScreen": "<one plain sentence for Dan: what on screen this edit changes, which control or area on which screen, or that nothing visible changes>", "contract": 3} and the question "Skip design rounds for this issue?"; the guard words the question and its answers itself, leading with your sentence and naming the file after it, and only his own choice of Skip them lets look changing edits on issue #978 in slate go ahead without a round, or his Not a look change, when the look does not change, lets this one edit through. ' +
+      '`git merge --no-ff --no-commit origin/main` names no file: the design round guard asked git which files it brings into the working tree, and judged each one as a checkout of that file from the commit it comes from. ' +
+      `${ROUND_FILES_SAID} Do not make this change to app/globals.css any other way.`,
+  )
+  expect(w.ran).toEqual([])
+})
+
 test('#3279: what a move brings into a screen file is judged by the lines it changes, as a checkout of the file is', withKit, async ($, on) => {
   const PAGE = "import { sum } from './sum'\nexport default function Page({ a, b }: { a: number; b: number }) {\n  const total = a + b\n  return <main className=\"p-4\">{total}</main>\n}\n"
   const w = world($, on, { files: { '/w/slate/app/page.tsx': PAGE } })
@@ -1276,6 +882,1391 @@ test('#3279: a move the guard cannot read before it runs is held, saying how to 
   expect(refusalOf(await call($, { tool: 'Bash', command: 'git fetch origin && git merge origin/main', agentId: 'a1' }))).toContain('Nothing is asked of Dan for this.')
 })
 
+// #3990: a move written behind a word that only runs the command after it ran with nothing asked,
+// because mod-kit's reader names that word as the program, and for zsh's words does so on purpose
+// (#3496). The guard reads what follows the word a second time for itself, and judges the move it
+// finds as it judges that move written alone.
+const HELD_3990 = 'app/globals.css changes how the screen looks'
+const merges3990 = async ($: Parameters<typeof call>[0], forms: readonly string[], said = 'git merge other-branch'): Promise<string[]> => {
+  const wrong: string[] = []
+  for (const command of forms) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!why.includes(HELD_3990) || !why.includes(moved(said))) wrong.push(`${command}: ${why.slice(0, 200)}`)
+  }
+  return wrong
+}
+const runs3990 = async ($: Parameters<typeof call>[0], forms: readonly string[]): Promise<string[]> => {
+  const asked: string[] = []
+  for (const command of forms) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (why) asked.push(`${command}: ${why.slice(0, 200)}`)
+  }
+  return asked
+}
+
+test('#3990: a merge behind noglob, nocorrect, builtin or a dash is judged like the merge written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const forms = [
+    'noglob git merge other-branch',
+    'nocorrect git merge other-branch',
+    'nocorrect noglob git merge other-branch',
+    'noglob command git merge other-branch',
+    'builtin command git merge other-branch',
+    '- git merge other-branch',
+    'noglob git -C /w/slate merge other-branch',
+    'cd /w/slate && noglob git merge other-branch',
+    'git status && noglob git merge other-branch',
+  ]
+  expect(await merges3990($, forms)).toEqual([])
+  expect(w.ran).toEqual([])
+  // What holds the merge written alone holds it behind the word: a commit the shell fills in, a
+  // folder that cannot be followed, a command before it that may change what it brings in.
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'noglob git merge "$BRANCH"' }))).toContain('it names what it brings in as $BRANCH')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'cd "$X" && noglob git merge other-branch' }))).toContain('the folder it runs in could not be followed')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'noglob git fetch origin && nocorrect git merge other-branch' }))).toContain('`git fetch origin` runs before it in the same command')
+  // Wrapped deeper than the guard reads, it is held with a way on, never passed.
+  const cards = w.cards.length
+  const deep =refusalOf(await call($, { tool: 'Bash', command: `${'noglob command '.repeat(7)}git merge other-branch` }))
+  expect(deep).toContain('it names git inside more commands that each run the next than the guard reads (6)')
+  expect(deep).toContain('Run the git command itself as its own command, with nothing in front of it')
+  expect(deep).toContain('Nothing is asked of Dan for this.')
+  expect(w.ran).toEqual([])
+  expect(w.cards.length).toBe(cards)
+  // One step short: the same words bringing in nothing that changes the look run.
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  expect(await runs3990($, forms)).toEqual([])
+  expect(w.ran.length).toBe(forms.length)
+})
+
+test('#3990: a merge run as a coprocess is judged like the merge written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  // A named coprocess is a parse error in zsh 5.9 and bash 3.2 and a merge in a newer bash, so it is read as one.
+  const forms = ['coproc git merge other-branch', 'coproc { git merge other-branch; }', 'coproc noglob git merge other-branch', 'noglob coproc git merge other-branch', 'coproc NAME { git merge other-branch; }']
+  expect(await merges3990($, forms)).toEqual([])
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'coproc git merge "$BRANCH"' }))).toContain('it names what it brings in as $BRANCH')
+  expect(w.ran).toEqual([])
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  expect(await runs3990($, forms)).toEqual([])
+  expect(w.ran.length).toBe(forms.length)
+})
+
+// rtk err, test and summary join their words with spaces and hand the text to `sh -c` (measured,
+// rtk 0.31.0), so one quoted word holding two commands runs both.
+test('#3990: a merge handed to rtk err, test or summary is judged like the merge written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const forms = [
+    'rtk err git merge other-branch',
+    'rtk test git merge other-branch',
+    'rtk summary git merge other-branch',
+    'rtk -v err git merge other-branch',
+    'rtk err -- git merge other-branch',
+    "rtk err 'git merge other-branch'",
+    "rtk err 'git status; git merge other-branch'",
+    'rtk err noglob git merge other-branch',
+    'rtk err rtk test git merge other-branch',
+    'cd /w/slate && rtk err git merge other-branch',
+  ]
+  expect(await merges3990($, forms)).toEqual([])
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'rtk err git merge "$BRANCH"' }))).toContain('it names what it brings in as $BRANCH')
+  expect(refusalOf(await call($, { tool: 'Bash', command: "rtk err 'git fetch origin; git merge other-branch'" }))).toContain('`git fetch origin` runs before it in the same command')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'cd "$X" && rtk test git merge other-branch' }))).toContain('the folder it runs in could not be followed')
+  expect(w.ran).toEqual([])
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  expect(await runs3990($, forms)).toEqual([])
+  expect(w.ran.length).toBe(forms.length)
+})
+
+// eval's words are read by the shell a second time, after it has filled in every value, so the
+// words mod-kit gives are not surely the words that run. A move in them is held, never judged, with
+// the way on that asks nothing of Dan; git is asked nothing.
+test('#3990: a git move run as text by eval is held as a move the guard could not read, and eval of anything else runs', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  // Even a merge that would bring in nothing that changes the look.
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const wrong: string[] = []
+  for (const [command, inner] of [
+    ['eval git merge other-branch', 'git merge other-branch'],
+    ['eval "git merge other-branch"', 'git merge other-branch'],
+    ["eval 'git merge other-branch'", 'git merge other-branch'],
+    ['builtin eval git merge other-branch', 'git merge other-branch'],
+    ['command eval git merge other-branch', 'git merge other-branch'],
+    ['noglob eval git merge other-branch', 'git merge other-branch'],
+    ['eval noglob git merge other-branch', 'git merge other-branch'],
+    ['eval eval git merge other-branch', 'git merge other-branch'],
+    ['eval "cd /w/slate && git merge other-branch"', 'git merge other-branch'],
+    ['eval git merge "$B"', 'git merge $B'],
+    ['eval rtk err git rebase origin/main', 'git rebase origin/main'],
+    ['eval "git status; git pull"', 'git pull'],
+    ['rtk err eval git merge other-branch', 'git merge other-branch'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes('it could not: eval runs its words as text') || !said.includes(`that text holds \`${inner}\``) || !said.includes('Run the git command itself, with no eval in front') || !said.includes('Nothing is asked of Dan for this.'))
+      wrong.push(`${command}: ${said.slice(0, 400)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns.filter(g => / (rev-parse|diff) /.test(g))).toEqual([])
+  // One step short: eval of text that holds no move runs, as before.
+  const runs = ['eval "git status"', 'eval git log --oneline -3', 'eval "$(ssh-agent -s)"', 'eval eval git status', 'eval "git merge --abort"', 'eval echo git merge other-branch']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// eval takes a `--` before its words as the end of its options (zsh 5.9 and bash 3.2 both merge
+// on `eval -- git merge x`), so the text it runs starts after it.
+test('#3990: a git move after eval and a double dash is held like the move after eval alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const wrong: string[] = []
+  for (const [command, inner] of [
+    ['eval -- git merge other-branch', 'git merge other-branch'],
+    ['eval -- "git merge other-branch"', 'git merge other-branch'],
+    ['builtin eval -- git merge other-branch', 'git merge other-branch'],
+    ['nocorrect eval -- git merge other-branch', 'git merge other-branch'],
+    ['eval -- git mg other-branch', 'git mg other-branch'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes('it could not: eval runs its words as text') || !said.includes(`that text holds \`${inner}\``) || !said.includes('Nothing is asked of Dan for this.')) wrong.push(`${command}: ${said.slice(0, 400)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  // One step short: the same form holding no move runs, and a second double dash is the program eval runs, which is no git.
+  const runs = ['eval -- git status', 'eval -- echo hi', 'eval --', 'eval -- -- git merge other-branch']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// The shell reads a `$'...'` word for itself, and mod-kit hands it on with its `$` and without its
+// quotes, so the text eval or rtk err runs is not the text the guard reads: `eval $'git merge x'`
+// merged in zsh 5.9 and bash 3.2 and was read as a program named `$git`.
+const TEXT_UNREAD_3990 = ["it could not: ", "the shell works out as it runs", 'Write the command the text runs plainly, as its own command', 'Nothing is asked of Dan for this.']
+test('#3990: a git command in a dollar quoted word handed to eval or rtk err is held as text the guard could not read', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const wrong: string[] = []
+  for (const [command, runner] of [
+    ["eval $'git merge other-branch'", 'eval runs its words as text'],
+    ["eval 'git'$' merge other-branch'", 'eval runs its words as text'],
+    ["eval $'git\\x20merge other-branch'", 'eval runs its words as text'],
+    ["noglob eval $'git merge other-branch'", 'eval runs its words as text'],
+    ["builtin eval -- $'git merge other-branch'", 'eval runs its words as text'],
+    ["eval $'git status'", 'eval runs its words as text'],
+    ["rtk err $'git merge other-branch'", 'rtk err hands its words to a new shell as text'],
+    ["rtk test -- $'git merge other-branch'", 'rtk test hands its words to a new shell as text'],
+    // The dollar and the quote written apart in the call: the shell it is typed in takes the
+    // backslashes and outer quotes away before eval or rtk reads the word (merged, zsh 5.9, bash 3.2).
+    ["eval \\$\\'git\\' merge other-branch", 'eval runs its words as text'],
+    ['eval "\\$""\'git\' merge other-branch"', 'eval runs its words as text'],
+    ['eval \\$"\'git\'" merge other-branch', 'eval runs its words as text'],
+    ["eval $\\'git\\' merge other-branch", 'eval runs its words as text'],
+    ["eval -- \\$\\'git\\' merge other-branch", 'eval runs its words as text'],
+    ["builtin eval \\$\\'git\\' merge other-branch", 'eval runs its words as text'],
+    ["eval \\$\\'git\\' mg other-branch", 'eval runs its words as text'],
+    ["eval noglob \\$\\'git\\' merge other-branch", 'eval runs its words as text'],
+    ["eval eval \\\\\\$\\\\\\'git\\\\\\' merge other-branch", 'eval runs its words as text'],
+    ["rtk err \\$\\'git\\' merge other-branch", 'rtk err hands its words to a new shell as text'],
+    ["rtk test \\$\\'git\\' merge other-branch", 'rtk test hands its words to a new shell as text'],
+    ["rtk summary \\$\\'git\\' mg other-branch", 'rtk summary hands its words to a new shell as text'],
+    // bash reads a `$"..."` word into its text the same way.
+    ['eval "\\$\\"git\\" merge other-branch"', 'eval runs its words as text'],
+    ['eval $"git merge other-branch"', 'eval runs its words as text'],
+    // The dollar or the quote from a value the shell fills in, so the text the guard reads holds
+    // no `$'` side by side (merged, zsh 5.9 and bash 3.2).
+    ['d=\\$; eval "$d\'git\' merge other-branch"', 'eval runs its words as text'],
+    ['d=\\$ eval "$d\'git\' merge other-branch"', 'eval runs its words as text'],
+    ['q=\\\'; eval "\\$${q}git${q} merge other-branch"', 'eval runs its words as text'],
+    ["eval \\$${nope}\\'git\\' merge other-branch", 'eval runs its words as text'],
+    ['d=\\$; eval "${d}\'git\'" merge other-branch', 'eval runs its words as text'],
+    ['eval "${D:-\\$}\'git\' merge other-branch"', 'eval runs its words as text'],
+    ["d=\\$ q=\\'; eval $d${q}git$q merge other-branch", 'eval runs its words as text'],
+    ['d=\\$; rtk err "$d\'git\'" merge other-branch', 'rtk err hands its words to a new shell as text'],
+    ['d=\\$; rtk test "$d\'git\'" merge other-branch', 'rtk test hands its words to a new shell as text'],
+    ['d=\\$; eval "noglob $d\'git\' merge other-branch"', 'eval runs its words as text'],
+    // A value the shell fills in that is the command word or a part of it.
+    ['eval "git${empty} merge other-branch"', 'eval runs its words as text'],
+    ['eval "c${x:-ommand} git merge other-branch"', 'eval runs its words as text'],
+    ["eval 'g=git; $g merge other-branch'", 'eval runs its words as text'],
+    ["eval '${GIT:-git} merge other-branch'", 'eval runs its words as text'],
+    ["rtk err '${GIT:-git}' merge other-branch", 'rtk err hands its words to a new shell as text'],
+    ["eval '$HOME/bin/tool --from git'", 'eval runs its words as text'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...TEXT_UNREAD_3990, runner, "a $'...' word"].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns).toEqual([])
+  // A value the shell fills in is not called a dollar quoted word or what a command prints.
+  const filled = refusalOf(await call($, { tool: 'Bash', command: 'eval "$HOME/bin/deploy.sh --from git"' }))
+  expect(filled).toContain("(`$HOME/bin/deploy.sh`: it holds a `$`, which may begin a $'...' word or a value the shell fills in, and the guard cannot tell which here)")
+  expect(filled).not.toContain('what a command prints')
+  // One step short: a dollar quoted word or a value the shell fills in runs as the command word
+  // where the text names no git, and text that names git runs where the `$` is in a later word of
+  // a command or in a setting written in front of it.
+  const runs = [
+    "eval $'echo hi'",
+    "rtk err $'echo hi'",
+    "eval $'echo a\\tb'",
+    "echo $'a\\tb'; eval \"git status\"",
+    "grep 'x$' notes.md; rtk err git status",
+    "eval '$HOME/bin/tool --fast'",
+    'eval "$CMD"',
+    'rtk err "$HOME/bin/tool" --fast',
+    'eval "echo \\$\'a\' git"',
+    'echo "5$"; eval "git status"',
+    "rtk err echo \\$\\'git\\'",
+    'eval "git log --author=$USER"',
+    'eval "echo $HOME; git status"',
+    'rtk err git log --author="$USER"',
+    'eval "GIT_PAGER=$PAGER git log"',
+    "eval 'eval $CMD; git status'",
+    "eval 'noglob npm test; git status'",
+  ]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// What a command substitution or backquotes print is the text eval or rtk err runs, and the guard
+// reads only the command that prints it: `eval "$(echo git merge x)"` merged in zsh 5.9 and bash
+// 3.2. Where the substitution's own text names git, the call is held as text the guard could not read.
+test('#3990: eval or rtk err of a command substitution or backquotes that names git is held as text the guard could not read', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const wrong: string[] = []
+  for (const [command, runner] of [
+    ['eval "$(echo git merge other-branch)"', 'eval runs its words as text'],
+    ['eval `echo git merge other-branch`', 'eval runs its words as text'],
+    ['eval "$(cat <<< \'git merge other-branch\')"', 'eval runs its words as text'],
+    ['eval "$(printf \'git merge %s\' other-branch)"', 'eval runs its words as text'],
+    ['eval "$(echo git) merge other-branch"', 'eval runs its words as text'],
+    ['builtin eval -- "$(echo git merge other-branch)"', 'eval runs its words as text'],
+    ['rtk err "$(echo git merge other-branch)"', 'rtk err hands its words to a new shell as text'],
+    ['rtk summary `echo git merge other-branch`', 'rtk summary hands its words to a new shell as text'],
+    // The substitution after the first character of the command word (merged, zsh 5.9 and bash 3.2).
+    ['eval "c$(echo ommand) git merge other-branch"', 'eval runs its words as text'],
+    ['eval "e$(echo val) git merge other-branch"', 'eval runs its words as text'],
+    ['eval "no$(echo glob) git merge other-branch"', 'eval runs its words as text'],
+    ['eval "git$(echo) merge other-branch"', 'eval runs its words as text'],
+    ['eval "command$(echo) git merge other-branch"', 'eval runs its words as text'],
+    ["eval 'c`echo ommand` git merge other-branch'", 'eval runs its words as text'],
+    ['eval \'"c"$(echo ommand) git merge other-branch\'', 'eval runs its words as text'],
+    ['eval "c$(echo ommand) git mg other-branch"', 'eval runs its words as text'],
+    ['eval "noglob c$(echo ommand) git merge other-branch"', 'eval runs its words as text'],
+    ['eval "c\\$(echo ommand) git merge other-branch"', 'eval runs its words as text'],
+    ['rtk err "c$(echo ommand)" git merge other-branch', 'rtk err hands its words to a new shell as text'],
+    ["rtk err 'c$(echo ommand) git merge other-branch'", 'rtk err hands its words to a new shell as text'],
+    ['rtk err c\\$\\(echo ommand\\) git merge other-branch', 'rtk err hands its words to a new shell as text'],
+    ["rtk test 'c`echo ommand` git merge other-branch'", 'rtk test hands its words to a new shell as text'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...TEXT_UNREAD_3990, runner, 'what a command prints'].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns).toEqual([])
+  // The refusal says which kind of word it is, and its way on names no git command where the
+  // text runs none (a script found through git).
+  const script = refusalOf(await call($, { tool: 'Bash', command: 'eval "$(git rev-parse --show-toplevel)/run.sh"' }))
+  expect(script).toContain('(`$(git rev-parse --show-toplevel)/run.sh`: it holds what a command prints)')
+  expect(script).not.toContain("a $'...' word")
+  expect(script).not.toContain('Write the git command')
+  // One step short: a substitution whose text names no git runs, and so does one that only fills
+  // in a word of a git command that is no move, or a later word of a command that is no git.
+  const runs = ['eval "$(ssh-agent -s)"', 'eval "$(direnv hook zsh)"', 'eval "$(/opt/homebrew/bin/brew shellenv)"', 'eval `ssh-agent -s`', 'rtk err "$(echo npm test)"', 'eval "git log --since=$(date +%F)"', 'rtk err git log --since="$(date +%F)"', 'eval "./run-$(uname).sh --fast"', 'eval "echo c$(echo x) git"']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// The shell eval or rtk hands its text to fills in every word of it, so a worked out word behind a
+// further noglob, builtin or coproc in that text is the program just as one at the start of the
+// text is: `eval "noglob $(echo git merge x)"` merged in zsh 5.9, and
+// `rtk summary builtin command "$(echo git merge x)"` merged in zsh 5.9 and bash 3.2.
+test("#3990: a worked out word behind a further wrapper in eval's or rtk's text is held as text the guard could not read", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const EVAL = 'eval runs its words as text'
+  const RTK = 'hands its words to a new shell as text'
+  const wrong: string[] = []
+  for (const [command, runner] of [
+    ['eval "noglob $(echo git merge other-branch)"', EVAL],
+    ['eval "nocorrect $(echo git merge other-branch)"', EVAL],
+    ['eval "builtin $(echo git merge other-branch)"', EVAL],
+    ['eval "command $(echo git merge other-branch)"', EVAL],
+    ['eval "- $(echo git merge other-branch)"', EVAL],
+    ['eval "coproc $(echo git merge other-branch)"', EVAL],
+    ['eval "coproc { $(echo git merge other-branch) }"', EVAL],
+    ['eval "coproc {$(echo git merge other-branch)}"', EVAL],
+    ['eval "noglob `echo git merge other-branch`"', EVAL],
+    ['eval "noglob $(echo git) merge other-branch"', EVAL],
+    ['eval "noglob $\'git\' merge other-branch"', EVAL],
+    ['eval "noglob $(which git) status"', EVAL],
+    // Two wrappers deep, and an eval that is itself behind one.
+    ['eval "noglob nocorrect $(echo git merge other-branch)"', EVAL],
+    ['eval "noglob builtin command `echo git merge other-branch`"', EVAL],
+    ['eval -- "noglob - $(echo git merge other-branch)"', EVAL],
+    ['noglob eval "nocorrect $(echo git merge other-branch)"', EVAL],
+    ['rtk err noglob "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err nocorrect "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err builtin "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err command "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err - "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err coproc "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err noglob `echo git merge other-branch`', `rtk err ${RTK}`],
+    ["rtk err noglob $'git' merge other-branch", `rtk err ${RTK}`],
+    ['rtk err noglob nocorrect "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk test -- noglob "$(echo git merge other-branch)"', `rtk test ${RTK}`],
+    ['rtk summary builtin command "$(echo git merge other-branch)"', `rtk summary ${RTK}`],
+    ['rtk err rtk err noglob "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['eval "rtk err noglob $(echo git merge other-branch)"', `rtk err ${RTK}`],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...TEXT_UNREAD_3990, runner].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns).toEqual([])
+  // The refusal quotes the command with the eval or rtk that hands the text over, not the part behind it.
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'eval "noglob $(echo git merge other-branch)"' }))).toContain('for `eval noglob $(echo git merge other-branch)` it could not: eval runs')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'rtk err noglob "$(echo git merge other-branch)"' }))).toContain('for `rtk err noglob $(echo git merge other-branch)` it could not: rtk err hands')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'rtk err rtk err noglob "$(echo git merge other-branch)"' }))).toContain('for `rtk err rtk err noglob $(echo git merge other-branch)` it could not: rtk err hands')
+  // A redirect before the command word in that text: mod-kit names the redirect as the program,
+  // so the command after it is not read (merged, zsh 5.9 and bash 3.2; behind noglob, zsh 5.9).
+  const past: string[] = []
+  for (const command of [
+    'eval ">/dev/null $(echo git merge other-branch)"',
+    'eval "2>&1 $(echo git merge other-branch)"',
+    "eval '<cmd.txt $(echo git merge other-branch)'",
+    'eval ">out git merge other-branch"',
+    'eval "2>err git merge other-branch"',
+    'eval "&>out git merge other-branch"',
+    'eval "{fd}>out git merge other-branch"',
+    'eval "x=1 >out git merge other-branch"',
+    'eval "git status; >out git merge other-branch"',
+    'eval "noglob >/dev/null $(echo git merge other-branch)"',
+    'eval "noglob >out git merge other-branch"',
+    'rtk err ">/dev/null $(echo git merge other-branch)"',
+    "rtk err '>/dev/null' git merge other-branch",
+  ]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!['it could not: ', 'and that text names git and holds a command that begins with a redirect (`', 'which the guard does not read past', 'Write the command the text runs plainly', 'Nothing is asked of Dan for this.'].every(s => said.includes(s))) past.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(past).toEqual([])
+  expect(w.ran).toEqual([])
+  // One step short: the same wrappers run where the text names no git, where the worked out word
+  // only fills in a word of a command that is no move, and where no eval or rtk hands the text to
+  // a shell (zsh 5.9 takes the quoted substitution as one word and finds no program of that name).
+  const runs = [
+    'eval "noglob $(echo npm test)"',
+    'rtk err noglob "$(echo npm test)"',
+    'eval "noglob $(pyenv which python) -m pytest"',
+    'eval "noglob git status"',
+    'eval "noglob git log --since=$(date +%F)"',
+    'rtk err noglob git log --since="$(date +%F)"',
+    'eval "builtin echo $(git rev-parse --short HEAD)"',
+    'rtk err noglob echo "$(git status --short)"',
+    'noglob "$(echo git merge other-branch)"',
+    // A redirect that begins a command of its own, or comes after the command word.
+    'eval "> out.txt; git status"',
+    'eval "echo hi >out; git status"',
+    'eval "git status >out"',
+    'rtk err ">/dev/null npm test"',
+  ]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// `$1` is empty in a call that sets no positional parameter, so `$1git` is git to the shell, and a
+// digit before the word is no word boundary. An eval or rtk inside the text eval or rtk hands over
+// is handed `$d'git'` by mod-kit as `$dgit`, which shows no word git either.
+test("#3990: git after a positional parameter, or after a value in a nested eval's or rtk's text, is held as text the guard could not read", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  w.gitSays['/w/slate config --get alias.shp'] = '!eval "$1git merge other-branch"\n'
+  const EVAL = 'eval runs its words as text'
+  const RTK = 'hands its words to a new shell as text'
+  const wrong: string[] = []
+  for (const [command, runner] of [
+    ['eval "$1git merge other-branch"', EVAL],
+    ["eval '$1git merge other-branch'", EVAL],
+    ['eval $1git merge other-branch', EVAL],
+    ['eval "$9git merge other-branch"', EVAL],
+    ['eval "$10git merge other-branch"', EVAL],
+    ['eval "$1$2git merge other-branch"', EVAL],
+    ['eval "${1}git merge other-branch"', EVAL],
+    ['eval "$@git merge other-branch"', EVAL],
+    ['eval "$*git merge other-branch"', EVAL],
+    ['builtin eval -- "$1git merge other-branch"', EVAL],
+    ['noglob eval "$1git merge other-branch"', EVAL],
+    ['eval "noglob $1git merge other-branch"', EVAL],
+    ['eval "command $1git merge other-branch"', EVAL],
+    ['eval "true && $1git merge other-branch"', EVAL],
+    ['set -- \\\'; eval "\\$$1git$1 merge other-branch"', EVAL],
+    ['set -- \\$ \\\'; eval "$1$2git$2 merge other-branch"', EVAL],
+    ["rtk err '$1git' merge other-branch", `rtk err ${RTK}`],
+    ['rtk err "$1git merge other-branch"', `rtk err ${RTK}`],
+    ["rtk test '$2git merge other-branch'", `rtk test ${RTK}`],
+    ["rtk summary '$1git merge other-branch'", `rtk summary ${RTK}`],
+    ['set -- \\\'; rtk err "\\$$1git$1 merge other-branch"', `rtk err ${RTK}`],
+    // An eval or rtk inside the text, two and three deep.
+    ['eval eval "$1git merge other-branch"', EVAL],
+    ["eval eval eval '$1git merge other-branch'", EVAL],
+    ['d=\\$; eval eval "$d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "eval eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "builtin eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "command eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "time eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "true; eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "eval $d\'git\' merge other-branch; git status"', EVAL],
+    ['d=\\$; eval noglob eval "$d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; coproc eval "eval $d\'git\' merge other-branch"; wait', EVAL],
+    ['d=\\$; rtk err eval "$d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; rtk err -- eval "$d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; rtk err eval "$d\'git\'" merge other-branch', EVAL],
+    ['d=\\$; rtk test eval "$d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "rtk err $d\'git\' merge other-branch"', `rtk err ${RTK}`],
+    ['d=\\$; eval "rtk test $d\'git\' merge other-branch"', `rtk test ${RTK}`],
+    ['d=\\$; eval "rtk summary $d\'git\' merge other-branch"', `rtk summary ${RTK}`],
+    ['d=\\$; eval "noglob rtk err $d\'git\' merge other-branch"', `rtk err ${RTK}`],
+    ['d=\\$; rtk err rtk err "$d\'git\'" merge other-branch', `rtk err ${RTK}`],
+    ['d=\\$; rtk err rtk err rtk err "$d\'git\'" merge other-branch', `rtk err ${RTK}`],
+    ['d=\\$; eval "rtk err eval $d\'git\' merge other-branch"', EVAL],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...TEXT_UNREAD_3990, runner].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns).toEqual([])
+  // A shell alias is handed the words after it as positional parameters, and none where there are none.
+  const aliased = refusalOf(await call($, { tool: 'Bash', command: 'git shp' }))
+  expect(aliased).toContain("git's settings make shp a shell command that holds `eval $1git merge other-branch`")
+  expect(w.ran).toEqual([])
+  // One step short: a positional parameter or a value alone, with no git in the text, runs as it
+  // did, as does a nested eval or rtk whose own text names no git beside a git command that is no
+  // move, and a name that only ends in those three letters in a call that names no git.
+  const runs = [
+    'eval "$1"',
+    'eval "$@"',
+    'eval "$1" "$2"',
+    'rtk err "$1"',
+    'rtk test "$@"',
+    'eval "eval $1"',
+    "eval 'eval $CMD; git status'",
+    'eval "rtk err $TEST_CMD && git status"',
+    'eval "$digit"',
+    'rtk err "$legit"',
+    'echo "$1git"',
+  ]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// zsh reads a parameter written without braces together with the flags before its name (`$=1`),
+// the subscripts after it (`$x[1]`) and the modifiers after those (`$1:l`), so with the value empty
+// what follows all of that is the word. bash keeps each as text, and both read `${...}git` alike.
+// The guard reads the subscripts and modifiers in these rows; the spellings of them it does not
+// read (a bracket inside a subscript, a backslash in a swap, `:F(2)`, `:fs/a/b/`) are #4041's.
+test("#3990: git after a parameter that carries zsh's flags, a subscript or modifiers is held as text the guard could not read", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  w.gitSays['/w/slate config --get alias.shm'] = '!eval "$1:lgit merge other-branch"\n'
+  const EVAL = 'eval runs its words as text'
+  const RTK = 'hands its words to a new shell as text'
+  const wrong: string[] = []
+  for (const [command, runner] of [
+    // A flag before the name, once, twice and together.
+    ['eval "$=1git merge other-branch"', EVAL],
+    ['eval "$~1git merge other-branch"', EVAL],
+    ['eval "$^1git merge other-branch"', EVAL],
+    ['eval "$==1git merge other-branch"', EVAL],
+    ['eval "$^^1git merge other-branch"', EVAL],
+    ['eval "$=~^1git merge other-branch"', EVAL],
+    ['eval $=1git merge other-branch', EVAL],
+    ['eval "true && $=1git merge other-branch"', EVAL],
+    ['noglob eval "$=1git merge other-branch"', EVAL],
+    ['set -- \\\'; eval "\\$$=1git$1 merge other-branch"', EVAL],
+    ["rtk test '$=1git merge other-branch'", `rtk test ${RTK}`],
+    ['rtk test "$=1git merge other-branch"', `rtk test ${RTK}`],
+    ['rtk summary "$~1git merge other-branch"', `rtk summary ${RTK}`],
+    // A modifier after a positional parameter, a name or a parameter the shell sets, once or chained.
+    ['eval "$1:lgit merge other-branch"', EVAL],
+    ['eval "$x:lgit merge other-branch"', EVAL],
+    ['eval "$nope:ugit merge other-branch"', EVAL],
+    ['eval "$1:tgit merge other-branch"', EVAL],
+    ['eval "$1:Agit merge other-branch"', EVAL],
+    ['eval "$1:qgit merge other-branch"', EVAL],
+    ['eval "$nope:l:lgit merge other-branch"', EVAL],
+    ['eval "$1:l:ugit merge other-branch"', EVAL],
+    ['eval "$*:lgit merge other-branch"', EVAL],
+    ['eval "$@:lgit merge other-branch"', EVAL],
+    ['eval "$_:lgit merge other-branch"', EVAL],
+    ['eval $1:lgit merge other-branch', EVAL],
+    ['eval "command $1:lgit merge other-branch"', EVAL],
+    ['eval "command $*:lgit merge other-branch"', EVAL],
+    ['noglob eval "$1:lgit merge other-branch"', EVAL],
+    ['rtk err "$1:lgit merge other-branch"', `rtk err ${RTK}`],
+    ['rtk test "$*:lgit merge other-branch"', `rtk test ${RTK}`],
+    // A modifier that swaps text takes any character to part its two halves, and a blank between them.
+    ['eval "$1:s/a/b/:lgit merge other-branch"', EVAL],
+    ['eval "$1:s/a/b c/:lgit merge other-branch"', EVAL],
+    ['eval "$x:gs/a/b/:lgit merge other-branch"', EVAL],
+    ['eval "$1:sxaxbxgit merge other-branch"', EVAL],
+    ['eval "$?:s/0//:lgit merge other-branch"', EVAL],
+    ['eval "$#:s/0//:lgit merge other-branch"', EVAL],
+    // A subscript, and a flag, a subscript and modifiers on one parameter.
+    ['eval "$x[1]:lgit merge other-branch"', EVAL],
+    ['eval "$argv[1]:lgit merge other-branch"', EVAL],
+    ['eval $x[1]:lgit merge other-branch', EVAL],
+    ['eval "true; $x[1]:lgit merge other-branch"', EVAL],
+    ['eval "$=1:lgit merge other-branch"', EVAL],
+    ['eval "$==x:lgit merge other-branch"', EVAL],
+    ['eval "$~=1:t:rgit merge other-branch"', EVAL],
+    ['rtk err "$x[1]:lgit merge other-branch"', `rtk err ${RTK}`],
+    // A value that holds a dollar or a quote, so the word comes together one step on.
+    ['q=\\\'; eval "\\$$q:lgit$q merge other-branch"', EVAL],
+    ['d=\\$; eval eval "$d:l\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "eval $d:l\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval eval "$=d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "eval $d[1]:l\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval eval "$d:s/a/b/:l\'git\' merge other-branch"', EVAL],
+    // In braces the word follows the brace, whatever the braces hold.
+    ['eval "${=1}git merge other-branch"', EVAL],
+    ['eval "${~1}git merge other-branch"', EVAL],
+    ['eval "${^1}git merge other-branch"', EVAL],
+    ['eval "${(z)1}git merge other-branch"', EVAL],
+    ['eval "${(L)1}git merge other-branch"', EVAL],
+    ['eval "${1:l}git merge other-branch"', EVAL],
+    ['eval "${1[1]}git merge other-branch"', EVAL],
+    ['eval "${x:#*}git merge other-branch"', EVAL],
+    ['eval "$x[1]git merge other-branch"', EVAL],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...TEXT_UNREAD_3990, runner].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns).toEqual([])
+  const aliased = refusalOf(await call($, { tool: 'Bash', command: 'git shm' }))
+  expect(aliased).toContain("git's settings make shm a shell command that holds `eval $1:lgit merge other-branch`")
+  expect(w.ran).toEqual([])
+  // One step short: the same parameters with no git after them, a name that only ends in those
+  // three letters, a path after a colon, and the text of a command that hands none to a shell.
+  const runs = [
+    'eval "$=1"',
+    'eval "$1:l"',
+    'eval "$x[1]:l"',
+    'eval "$1:s/a/b/"',
+    'eval "$?:s/0//:l"',
+    'rtk err "$x[1]:l"',
+    'eval "$=digit"',
+    'eval "$HOME/bin/legit"',
+    'eval "$PATH:/opt/legit/bin/tool --x"',
+    'eval "$TOOL --count=$digit"',
+    'eval "rsync -a $HOST:dir /tmp/legit"',
+    'echo "$1:lgit"',
+    'echo "$=1git"',
+  ]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// A refusal may say of a word only what the guard checked: a word it does not know is not "a git
+// command that may move committed work", a command read through rtk is quoted with rtk, and a
+// setting that can make no alias is no reason to hold.
+test('#3990: a refusal names an unknown word as unknown, quotes the whole command, and a setting that makes no alias holds nothing', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays['/w/slate config --get alias.shl'] = '!git lg\n'
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const UNKNOWN = "whose word lg is not a git command the guard knows as git's own"
+  const lg = refusalOf(await call($, { tool: 'Bash', command: 'eval "git lg"' }))
+  expect(lg).toContain(`eval runs its words as text, and that text holds \`git lg\`, ${UNKNOWN}.`)
+  expect(lg).not.toContain('may move committed work')
+  const shl = refusalOf(await call($, { tool: 'Bash', command: 'git shl' }))
+  expect(shl).toContain(`git's settings make shl a shell command that holds \`git lg\`, ${UNKNOWN}.`)
+  expect(shl).not.toContain('may move committed work')
+  // Text the guard did not read is not called a move: a shell alias whose text hands eval or rtk
+  // what a command prints, and one wrapped deeper than the guard reads, are told what it could not
+  // read and why, in the words the same text gets typed with no alias.
+  w.gitSays['/w/slate config --get alias.shx'] = '!eval "$(echo git merge other-branch)"\n'
+  w.gitSays['/w/slate config --get alias.unr'] = '!eval "$(git rev-parse --show-toplevel)/run.sh"\n'
+  w.gitSays['/w/slate config --get alias.unq'] = '!rtk err "$(git rev-parse --show-toplevel)/run.sh"\n'
+  w.gitSays['/w/slate config --get alias.dp'] = `!${'eval '.repeat(8)}git status\n`
+  const WORKED_OUT = 'and that text names git behind a word the shell works out as it runs ('
+  const NOT_READ = 'it holds what a command prints), so the guard could not read which command it runs.'
+  const TOO_DEEP = 'which names git inside more commands that each run the next than the guard reads (6), so the guard could not read which command that is.'
+  const unreadWrong: string[] = []
+  for (const [command, ...parts] of [
+    ['git shx', "git's settings make shx a shell command that holds `eval $(echo git merge other-branch)`, in which eval runs its words as text, ", WORKED_OUT, NOT_READ],
+    ['git unr', "git's settings make unr a shell command that holds `eval $(git rev-parse --show-toplevel)/run.sh`, in which eval runs its words as text, ", WORKED_OUT, NOT_READ],
+    ['git unq', "git's settings make unq a shell command that holds `rtk err $(git rev-parse --show-toplevel)/run.sh`, in which rtk err hands its words to a new shell as text, ", WORKED_OUT, NOT_READ],
+    ['git dp', "git's settings make dp a shell command that holds `eval eval git status`, ", TOO_DEEP],
+    [`${'eval '.repeat(7)}"git status"`, 'eval runs its words as text, and that text holds `eval git status`, ', TOO_DEEP],
+    [`${'eval '.repeat(8)}git merge other-branch`, 'eval runs its words as text, and that text holds `eval eval git merge other-branch`, ', TOO_DEEP],
+  ] as string[][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!parts.every(s => said.includes(s)) || said.includes('may move committed work')) unreadWrong.push(`${command}: ${said.slice(0, 700)}`)
+  }
+  expect(unreadWrong).toEqual([])
+  // A move in the text is still called one.
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'eval git merge other-branch' }))).toContain('that text holds `git merge other-branch`, a git command that may move committed work')
+  const deep = refusalOf(await call($, { tool: 'Bash', command: `${'rtk err '.repeat(7)}git merge other-branch` }))
+  expect(deep).toContain('for `rtk err git merge other-branch` it could not: it names git inside more commands that each run the next than the guard reads (6)')
+  // A setting that can make no alias: the word is asked about as on the command without it.
+  expect(await merges3990($, ['git -c color.ui=never mg other-branch'], 'git mg other-branch')).toEqual([])
+  expect(await runs3990($, ['git -c color.ui=never lfs ls-files', 'git -c log.date=iso lg', 'git --config-env=user.name=NAME lg'])).toEqual([])
+  const wrong: string[] = []
+  for (const [command, option] of [
+    // A setting whose value git runs as a program: the word may be an alias for anything that
+    // starts it, so it is held before a word the guard does not know whatever the program is.
+    ['git -c core.pager=cat lg', '-c'],
+    ['git -c Core.FSMonitor=./probe.sh st', '-c'],
+    ['git -c core.hooksPath=hk cmt', '-c'],
+    ['git -c core.editor=true cmt', '-c'],
+    ['git -c sequence.editor=true rb', '-c'],
+    ['git -c core.sshCommand=ssh fch', '-c'],
+    ['git -c core.gitProxy=proxy.sh fch', '-c'],
+    ['git -c core.askPass=ask.sh fch', '-c'],
+    ['git -c credential.helper=store cr', '-c'],
+    ['git -c diff.external=difft df', '-c'],
+    ['git -c gpg.program=gpg2 cmt', '-c'],
+    ['git -c pager.log=less lg', '-c'],
+    ['git -c merge.tool=vimdiff mt', '-c'],
+    ['git -c interactive.diffFilter=delta ap', '-c'],
+    // Settings of the tools git ships beside its own commands.
+    ['git -c svn.authorsProg=./authors.sh svnup', '-c'],
+    ['git -c SVN.AuthorsProg=./authors.sh svnup', '-c'],
+    ['git -c instaweb.modulePath=/w/mods iw', '-c'],
+    ['git -c git-p4.port=rsh:./p4d.sh psync', '-c'],
+    ['git -c color.ui=never -c core.pager=cat lg', '-c'],
+    ['git -c alias.zz=merge zz other-branch', '-c'],
+    ['git -c ALIAS.zz=merge zz other-branch', '-c'],
+    ['git -c include.path=/w/alt.cfg zz other-branch', '-c'],
+    ['git -c includeIf.gitdir:/w/.path=/w/alt.cfg zz other-branch', '-c'],
+    ['git -c help.autocorrect=immediate merg other-branch', '-c'],
+    ['git -c branch.main.rebase=true zz other-branch', '-c'],
+    ['git -c color.ui=never -c alias.zz=merge zz other-branch', '-c'],
+    ['git --config-env=alias.zz=ZZ zz other-branch', '--config-env'],
+    ['git --config-env=include.path=ZZ zz other-branch', '--config-env'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes(`and the command gives git a setting of its own (${option}), which the guard does not read`)) wrong.push(`${command}: ${said.slice(0, 400)}`)
+  }
+  expect(wrong).toEqual([])
+})
+
+// git runs the program such a setting names from commands that are no move (core.fsmonitor on any
+// read of the index), and hands the setting on to every git that program starts, so a program
+// that is a merge lands one from `git status` and starts itself again without end.
+test('#3990: a setting that names a program for git to run is held before any word where the program names git or cannot be read', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays['/w/slate config --get alias.shf'] = "!git -c core.fsmonitor='git merge other-branch' status\n"
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const NAMES = 'that names a program for git to run'
+  const GIT = 'and what it names holds git, so it may run a git command the guard does not read'
+  const FILLED = 'and the guard could not read which, because a shell fills that in as it runs'
+  const wrong: string[] = []
+  for (const [command, ...parts] of [
+    ["git -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c core.fsmonitor='git merge other-branch #' st", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c core.fsmonitor='git merge other-branch #' -c color.ui=never status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c color.ui=never -c Core.FSMonitor='git merge other-branch #' status", `(-c Core.FSMonitor) ${NAMES}`, GIT],
+    ["git -C /w/slate -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c core.fsmonitor='/usr/bin/git merge other-branch' diff", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c core.fsmonitor='git-merge other-branch' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    // A disk that takes capitals and small letters as one finds git under either.
+    ["git -c core.fsmonitor='GIT merge other-branch' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c diff.external='git merge other-branch' diff", `(-c diff.external) ${NAMES}`, GIT],
+    ["git -c core.editor='git merge other-branch' commit --allow-empty", `(-c core.editor) ${NAMES}`, GIT],
+    ["git -c core.hooksPath=.git/hk commit --allow-empty -m x", `(-c core.hooksPath) ${NAMES}`, GIT],
+    ["git -c credential.helper='!git merge other-branch' credential fill", `(-c credential.helper) ${NAMES}`, GIT],
+    ["git -c core.sshCommand='git merge other-branch' fetch ssh://localhost/nowhere", `(-c core.sshCommand) ${NAMES}`, GIT],
+    ["git -c core.pager='git merge other-branch' log", `(-c core.pager) ${NAMES}`, GIT],
+    ["git -c pager.log='git merge other-branch' log", `(-c pager.log) ${NAMES}`, GIT],
+    ["git -c diff.x.command='git merge other-branch' diff", `(-c diff.x.command) ${NAMES}`, GIT],
+    ["git -c filter.x.clean='git merge other-branch' add notes.md", `(-c filter.x.clean) ${NAMES}`, GIT],
+    ["git -c merge.x.driver='git merge other-branch' status", `(-c merge.x.driver) ${NAMES}`, GIT],
+    ["git -c svn.authorsProg='git merge other-branch' status", `(-c svn.authorsProg) ${NAMES}`, GIT],
+    ["git -c help.browser='git merge other-branch' help -w log", `(-c help.browser) ${NAMES}`, GIT],
+    ['git -c instaweb.modulePath=/w/.git/mods instaweb', `(-c instaweb.modulePath) ${NAMES}`, GIT],
+    ["git -c mergetool.vimdiff.layout='LOCAL,git merge other-branch' mergetool", '(-c mergetool.vimdiff.layout) that names a window layout', GIT],
+    ["git -c lfs.customtransfer.x.path='git merge other-branch' status", `(-c lfs.customtransfer.x.path) ${NAMES}`, GIT],
+    ["git -c lfs.extension.x.clean='git merge other-branch' add notes.md", `(-c lfs.extension.x.clean) ${NAMES}`, GIT],
+    ["git -c lfs.extension.x.smudge='git merge other-branch' status", `(-c lfs.extension.x.smudge) ${NAMES}`, GIT],
+    ["git -c hook.x.command='git merge other-branch' commit --allow-empty", `(-c hook.x.command) ${NAMES}`, GIT],
+    ["git -c git-p4.port='rsh:git merge other-branch' p4 sync", `(-c git-p4.port) ${NAMES}`, GIT],
+    // A setting whose own name holds git is held by what it names, like any other.
+    ["git -c filter.git-crypt.smudge='git-crypt smudge' status", `(-c filter.git-crypt.smudge) ${NAMES}`, GIT],
+    ["FSM='git merge other-branch #' git --config-env=core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ['git --config-env=core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
+    ['git --config-env core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
+    ['git --config-env=core.pager=PAGER lg', `(--config-env core.pager) ${NAMES} from a variable (PAGER) whose value the guard could not read`],
+    ['git -c core.fsmonitor="$FSM" status', `(-c core.fsmonitor) ${NAMES}`, FILLED],
+    ['git -c core.pager="$PAGER" log', `(-c core.pager) ${NAMES}`, FILLED],
+    ['git -c core.editor="$(echo git merge other-branch)" commit --allow-empty', `(-c core.editor) ${NAMES}`, FILLED],
+    ['git -c core.editor=`echo true` commit --allow-empty', `(-c core.editor) ${NAMES}`, FILLED],
+    ['git -c "$SETTING" status', 'gives git a setting of its own (-c) whose name the guard could not read, so it may name a program for git to run'],
+    ['git -c "$SETTING" zz other-branch', 'gives git a setting of its own (-c) whose name the guard could not read, so it may name a program for git to run'],
+    // Behind the commands that run it, in the text eval runs and in a shell alias.
+    ["noglob git -c core.fsmonitor='git merge other-branch' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ['rtk err "git -c core.fsmonitor=\'git merge other-branch\' status"', `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ['eval "git -c core.fsmonitor=\'git merge other-branch\' status"', 'eval runs its words as text', `which gives git a setting of its own (-c core.fsmonitor) ${NAMES}`, GIT],
+    ['git shf', "git's settings make shf a shell command that holds", `which gives git a setting of its own (-c core.fsmonitor) ${NAMES}`, GIT],
+  ] as string[][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...parts, 'it could not: ', 'Nothing is asked of Dan for this.'].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 600)}`)
+  }
+  // A setting that names an address is held only where the address may name a program for git
+  // to run (`ext::`) or cannot be read, and is never said to name a program.
+  const ADDRESS = 'that names an address for git to reach'
+  const TRANSPORT = 'and the address holds `::` outside an IPv6 address in square brackets, which is how an address names a program for git to run (ext::)'
+  const UNREAD = 'and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from'
+  for (const [command, ...parts] of [
+    ["git -c 'url.ext::git merge other-branch #.insteadOf=https://x.invalid/' fetch https://x.invalid/y", ADDRESS, TRANSPORT],
+    ["git -c 'url.ext::sh -c x #.pushInsteadOf=https://x.invalid/' push https://x.invalid/y main", ADDRESS, TRANSPORT],
+    ["git -c remote.origin.url='ext::git merge other-branch' fetch origin", `(-c remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    ["git -c Remote.origin.URL='ext::git merge other-branch' fetch origin", `(-c Remote.origin.URL) ${ADDRESS}`, TRANSPORT],
+    ["git -c remote.origin.pushurl='ext::sh -c x' push origin main", `(-c remote.origin.pushurl) ${ADDRESS}`, TRANSPORT],
+    ["git -c submodule.lib.url='ext::sh -c x' submodule update --init", `(-c submodule.lib.url) ${ADDRESS}`, TRANSPORT],
+    ["URL='ext::sh -c x' git --config-env=remote.origin.url=URL fetch origin", `(--config-env remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    ['git -c remote.origin.url=fd::3 fetch origin', `(-c remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    // A `url.` setting can put the transport's name in front of a `::` further along.
+    ["git -c url.ext.insteadOf=q/ -c remote.origin.url='q/::sh -c x' fetch origin", `(-c remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    // Square brackets around anything but an IPv6 address hide no `::`.
+    ["git -c url.ext.insteadOf=[ -c remote.origin.url='[::sh -c x]' fetch origin", `(-c remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    ["git -c remote.origin.url='https://[::1]/r.git::x' fetch origin", `(-c remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    ['git -c remote.origin.url="$URL" fetch origin', `(-c remote.origin.url) ${ADDRESS}`, UNREAD],
+    ['git -c remote.origin.url="https://x-access-token:${TOKEN}@github.com/o/r.git" fetch origin', `(-c remote.origin.url) ${ADDRESS}`, UNREAD],
+    ['git --config-env=remote.origin.url=URL fetch origin', `(--config-env remote.origin.url) ${ADDRESS} from a variable (URL) whose value the guard could not read`],
+    // A `url.` setting carries its address in its name, so a value a shell fills in there is a
+    // part of the address the guard could not read, whatever it holds.
+    ['git -c url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf=https://github.com/ fetch', `(-c) ${ADDRESS}`, UNREAD],
+    ['git -c "url.$BASE.insteadOf=https://github.com/" fetch', `(-c) ${ADDRESS}`, UNREAD],
+  ] as string[][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...parts, 'it could not: ', 'Nothing is asked of Dan for this.'].every(s => said.includes(s)) || said.includes(NAMES)) wrong.push(`${command}: ${said.slice(0, 600)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  // The way on names the setting to drop, in eval's text as well, where dropping eval alone
+  // would lead to this refusal.
+  const WAY_ON = 'as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then. Nothing is asked of Dan for this.'
+  expect(refusalOf(await call($, { tool: 'Bash', command: "git -c core.fsmonitor='git merge other-branch #' status" }))).toContain(`Run the git command without that setting, ${WAY_ON}`)
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'eval "git -c core.fsmonitor=\'git merge other-branch\' status"' }))).toContain(`Run the git command itself, with no eval in front and without that setting, ${WAY_ON}`)
+  // A value in single quotes is filled in by the shell git starts, so the refusal names no one shell.
+  expect(refusalOf(await call($, { tool: 'Bash', command: "git -c credential.helper='!aws codecommit credential-helper $@' fetch" }))).toContain(`(-c credential.helper) ${NAMES}, ${FILLED}.`)
+  // One step short: a program written out that names no git runs before a word of git's own, as
+  // does a setting that names no program whatever its value, and a -c that is the command's own.
+  const runs = [
+    'git -c core.pager=cat log',
+    'git -c core.fsmonitor=false status',
+    'git -c core.editor=true commit --amend --no-edit',
+    'git -c core.hooksPath=/dev/null commit -m x',
+    'git -c credential.helper=store fetch',
+    'git -c color.ui=always -c core.pager=less log',
+    'git -c diff.external=difft diff',
+    'git -c svn.authorsProg=./authors.sh status',
+    'git -c help.browser=open help -w log',
+    'git -c git-p4.port=perforce:1666 p4 sync',
+    // No part of a setting's name is run, so the word git in the name holds nothing.
+    'git -c filter.git-crypt.smudge=cat status',
+    'git -c filter.git-crypt.smudge=cat -c filter.git-crypt.clean=cat checkout -- docs/notes.md',
+    'git -c filter.GIT-crypt.smudge=cat status',
+    'git -c diff.git-crypt.textconv=cat diff',
+    'git -c diff.git.textconv=cat diff',
+    'git -c merge.git-merge.driver=true status',
+    'git -c mergetool.git-mediate.cmd=true mergetool',
+    'git -c credential.https://git.example.com.helper=store fetch',
+    'git -c credential.git@github.com.helper=store fetch',
+    // An ordinary address names git and is no program.
+    'git -c url."https://github.com/".insteadOf="git@github.com:" fetch',
+    'git -c url."git@github.com:".insteadOf="https://github.com/" submodule update --init',
+    'git -c url."ssh://git@github.com/".pushInsteadOf="https://github.com/" push origin main',
+    'git -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'git -c remote.origin.url=ssh://git@github.com/o/r.git fetch origin',
+    'git -c remote.origin.url=git@github.com:o/r.git fetch origin',
+    'git -c remote.origin.url=/srv/git/r.git fetch origin',
+    'git -c remote.origin.pushurl=../r.git push origin main',
+    'git -c submodule.lib.url=https://github.com/o/lib.git submodule update --init',
+    // The `::` of an IPv6 address in square brackets names no transport.
+    'git -c remote.origin.url=https://[2001:db8::1]/repo.git fetch origin',
+    'git -c remote.origin.url=ssh://[::1]/x fetch origin',
+    'git -c remote.origin.url=https://[::1]:8080/r.git fetch origin',
+    'git -c remote.origin.url=ssh://[fe80::1%en0]/r.git fetch origin',
+    // A zone is a network interface's name, which may hold a dash or a dot.
+    'git -c remote.origin.url=ssh://[fe80::1%br-lan]/r.git fetch origin',
+    'git -c remote.origin.url=ssh://[fe80::1%eth0.100]/r.git fetch origin',
+    "git -c remote.origin.pushurl='[::1]:srv/r.git' push origin main",
+    'git -c url."https://[2001:db8::1]/".insteadOf=g: fetch',
+    'URL=https://github.com/o/r.git git --config-env=remote.origin.url=URL fetch origin',
+    'PAGER=cat git --config-env=core.pager=PAGER log',
+    'git -c user.name="$NAME" commit -m x',
+    'git -c log.date=git-style log',
+    'git commit -c HEAD~1',
+    'git -c core.fsmonitor',
+  ]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// Alone, git takes an address with no `<transport>::` in front as a path or a host. Beside
+// `remote.<name>.vcs=ext`, or an `ext:` the command puts in front of it, git runs it as a command
+// where the ext transport is allowed (measured with git 2.51.1 and a program that calls no git).
+// The name `ext` alone in front of an address does the same where the address supplies the `::`
+// from inside square brackets (from git's manuals and source, not from a run).
+// The file, ssh, http and https transports run no address as a command, and `never` allows nothing.
+test('#3990: an address in a setting that holds git is held beside what has git run a program for an address, and a helper named for a remote is held', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  const ADDRESS = 'that names an address for git to reach'
+  const BESIDE = 'and the address holds git, and the same command '
+  const VCS = `${BESIDE}names a helper program for a remote (`
+  const EXT_ALLOWED = `${BESIDE}allows the ext transport, which runs an address as a command (`
+  const ALL_ALLOWED = `${BESIDE}allows every transport with no setting of its own, among them ext, which runs an address as a command (`
+  const EXT_IN_FRONT = `${BESIDE}puts the ext transport, which runs an address as a command, in front of an address (`
+  const MAY_RUN = 'so git may run the address as a command, and that command may be a git command the guard does not read'
+  const HELPER = 'that names a program for git to run, and git runs the helper program of that name (`git-remote-'
+  const wrong: string[] = []
+  for (const [command, ...parts] of [
+    ["git -c remote.o.vcs=ext -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.vcs) ${HELPER}ext\`) with the remote's address, which the guard does not read`],
+    ["git -c protocol.ext.allow=always -c remote.o.vcs=ext -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
+    ["git -c protocol.allow=always -c remote.o.vcs=ext -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
+    ["git -c protocol.ext.allow=always -c remote.o.vcs=ext -c remote.o.pushurl='git merge other-branch' push o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
+    ["git -c remote.o.url='git merge other-branch' -c remote.o.vcs=ext fetch o", `(-c remote.o.url) ${ADDRESS}`, `${VCS}-c remote.o.vcs)`, MAY_RUN],
+    ['git -c remote.o.vcs=ext fetch o', `(-c remote.o.vcs) ${HELPER}ext\`)`],
+    ['git -c remote.o.vcs=foo fetch o', `(-c remote.o.vcs) ${HELPER}foo\`)`],
+    ['git -c Remote.o.VCS=foo status', `(-c Remote.o.VCS) ${HELPER}foo\`)`],
+    ["git -c protocol.ext.allow=always -c url.ext:.insteadOf=e -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c url.ext:.insteadOf=e -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext:.insteadOf)`, MAY_RUN],
+    ["git -c remote.o.url='e:git merge other-branch' -c url.ext:.insteadOf=e fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext:.insteadOf)`, MAY_RUN],
+    ["git -c url.EXT:.insteadOf=e -c remote.o.pushurl='e:git merge other-branch' push o", `(-c remote.o.pushurl) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.EXT:.insteadOf)`, MAY_RUN],
+    ["git -c url.ext:.pushInsteadOf=e -c remote.o.url='e:git merge other-branch' push o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext:.pushInsteadOf)`, MAY_RUN],
+    ["git -c protocol.ext.allow=always -c submodule.s.url='git merge other-branch' submodule update --init", `(-c submodule.s.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c protocol.ext.allow=user -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c Protocol.ext.Allow=ALWAYS -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c Protocol.ext.Allow)`, MAY_RUN],
+    ["git -c protocol.file.allow=never -c protocol.ext.allow=always -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c protocol.allow=always -c url.x.insteadOf='git merge other-branch' status", `(-c url.x.insteadOf) ${ADDRESS}`, `${ALL_ALLOWED}-c protocol.allow)`, MAY_RUN],
+    ["git -c protocol.allow=always -c 'url.git merge other-branch.pushInsteadOf=x' status", `(-c url.git merge other-branch.pushInsteadOf) ${ADDRESS}`, `${ALL_ALLOWED}-c protocol.allow)`, MAY_RUN],
+    ["git -c protocol.allow=user -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${ALL_ALLOWED}-c protocol.allow)`, MAY_RUN],
+    ["A=always git --config-env=protocol.ext.allow=A -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}--config-env protocol.ext.allow)`, MAY_RUN],
+    ["E=e git --config-env=url.ext:.insteadOf=E -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}--config-env url.ext:.insteadOf)`, MAY_RUN],
+    ["U='git merge other-branch' git -c protocol.ext.allow=always --config-env=remote.o.url=U fetch o", `(--config-env remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    // In any capitals: a disk that takes capitals and small letters as one finds git under `GIT`.
+    ["git -c protocol.ext.allow=always -c url.ext:.insteadOf=e -c remote.o.url='e:GIT merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c remote.o.vcs=ext -c protocol.ext.allow=always -c remote.o.pushurl='Git merge other-branch' push o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
+    ["git -c url.ext:.insteadOf=e -c remote.o.url='e:/usr/bin/GIT merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext:.insteadOf)`, MAY_RUN],
+    // A `url.` base of `ext` alone puts the transport in front of a bracket that hides the `::`. The
+    // ext helper drops a first piece that begins `%G` or `%V`, so its command is what follows the
+    // bracket, with the transport allowed on the command, through the environment or not at all.
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Vh.example.com] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["git -c remote.o.url='x[::%Gr.git] git merge other-branch' -c url.ext.insteadOf='x[' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["git -c url.EXT.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.EXT.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='[' -c remote.o.url='[::%G-] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.pushInsteadOf='x[' -c remote.o.pushurl='x[::%Gr.git] git merge other-branch' push o", `(-c remote.o.pushurl) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.pushInsteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[fe80' -c remote.o.url='x[fe80::%Gbr-lan] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c submodule.s.url='x[::%Gr.git] git merge other-branch' submodule update --init", `(-c submodule.s.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["export GIT_ALLOW_PROTOCOL=ext; git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=file:ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["X='x[' git --config-env=url.ext.insteadOf=X -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}--config-env url.ext.insteadOf)`, MAY_RUN],
+    // The same with a zone of letters only, and with no zone, where the helper's program would be `]`.
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%G_] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["git -c protocol.ext.allow=always -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    // GIT_ALLOW_PROTOCOL written on the command allows the transports it lists, whatever git's
+    // settings say, so one that lists ext, or cannot be read, counts like `protocol.ext.allow`.
+    ["GIT_ALLOW_PROTOCOL=ext git -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=file:ext git -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext:file git -c remote.o.pushurl='git merge other-branch' push o", `(-c remote.o.pushurl) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=EXT git -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL='ext' git -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=file GIT_ALLOW_PROTOCOL=ext git -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.x.insteadOf='git merge other-branch' status", `(-c url.x.insteadOf) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c submodule.s.url='git merge other-branch' submodule update --init", `(-c submodule.s.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext U='git merge other-branch' git --config-env=remote.o.url=U fetch o", `(--config-env remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ['GIT_ALLOW_PROTOCOL="$P" git -c remote.o.url=\'git merge other-branch\' fetch o', `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}says whether the ext transport, which runs an address as a command, is allowed, in a value the guard could not read (GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=file git -c protocol.ext.allow=always -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ['GIT_ALLOW_PROTOCOL=ext git -c submodule.lib.url=/srv/git/lib.git submodule update --init', `(-c submodule.lib.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    // An ordinary address holds the word as well, and is held where the ext transport is allowed.
+    ['git -c protocol.ext.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init', `(-c submodule.lib.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+  ] as string[][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...parts, 'it could not: ', 'Nothing is asked of Dan for this.'].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 600)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  // One step short: with nothing on the command that has git run a program for an address, an
+  // address that holds git runs, whatever else it holds, and so does one that holds no git beside
+  // the ext transport. A transport that runs no address as a command, allowed or not, and the ext
+  // transport set to never are nothing of that kind.
+  const runs = [
+    "git -c remote.origin.url='git merge other-branch' status",
+    "git -c remote.origin.pushurl='git merge other-branch' status",
+    "git -c url.x.insteadOf='git merge other-branch' status",
+    "git -c url.x.pushInsteadOf='git merge other-branch' status",
+    'git -c color.ui=never -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'git -c protocol.file.allow=always submodule update --init',
+    'git -c protocol.file.allow=always -c submodule.lib.url=../lib submodule update --init',
+    'git -c protocol.ext.allow=never -c remote.origin.url=/srv/repos/r fetch origin',
+    'git -c protocol.ext.allow=always -c remote.origin.url=/srv/repos/r fetch origin',
+    'git -c http.extraHeader=next:1 -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'git -c protocol.file.allow=always -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --recursive',
+    'git -c protocol.file.allow=always -c url."git@github.com:".insteadOf=https://github.com/ submodule update --init',
+    'git -c protocol.file.allow=always -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'git -c protocol.file.allow=always -c remote.origin.url=file:///tmp/r.git fetch origin',
+    'git -c protocol.file.allow=always -c remote.up.url=../upstream.git fetch up',
+    'git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib submodule update',
+    'git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init',
+    'git -c protocol.ssh.allow=always -c remote.origin.url=ssh://git@github.com/o/r.git fetch origin',
+    'git -c protocol.http.allow=never -c remote.origin.url=https://example.com/r.git ls-remote origin',
+    'git -c protocol.ext.allow=never -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'git -c protocol.allow=never -c protocol.https.allow=always -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    // A base of `ext` beside an address that holds no git, and a base that only holds those letters.
+    'git -c url.ext.insteadOf=x -c remote.origin.url=/srv/repos/r fetch origin',
+    "git -c url.extra.insteadOf=x -c remote.o.url='git merge other-branch' status",
+    "git -c url.next.insteadOf=x -c remote.o.url='git merge other-branch' status",
+    "git -c url.ex.insteadOf=x -c remote.o.url='git merge other-branch' status",
+    // GIT_ALLOW_PROTOCOL that lists no ext, the last of two that lists none, and one that lists
+    // ext beside an address that holds no git or beside no address setting. git parts the list
+    // by colons only, so `file,ext` is one name and allows nothing.
+    "GIT_ALLOW_PROTOCOL=file git -c remote.o.url='git merge other-branch' fetch o",
+    "GIT_ALLOW_PROTOCOL=file,ext git -c remote.o.url='git merge other-branch' fetch o",
+    "GIT_ALLOW_PROTOCOL=next git -c remote.o.url='git merge other-branch' fetch o",
+    "GIT_ALLOW_PROTOCOL= git -c remote.o.url='git merge other-branch' fetch o",
+    "GIT_ALLOW_PROTOCOL=ext GIT_ALLOW_PROTOCOL=file git -c remote.o.url='git merge other-branch' fetch o",
+    'GIT_ALLOW_PROTOCOL=file:https git -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'GIT_ALLOW_PROTOCOL=file:ssh:https git -c submodule.lib.url=/srv/git/lib.git submodule update --init',
+    'GIT_ALLOW_PROTOCOL=ext git -c remote.origin.url=/srv/repos/r fetch origin',
+    'GIT_ALLOW_PROTOCOL=ext git fetch origin',
+  ]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('#3990: a refusal quotes a worked out word whole, gives an address setting a way on of its own, and says what a layout setting does', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  const PROGRAM_WAY = 'and any git command the setting was to run as a command of its own'
+  const ADDRESS_WAY = 'Run the git command without that setting, as its own command, and the guard reads it then. Nothing is asked of Dan for this.'
+  const wrong: string[] = []
+  for (const [command, has, lacks] of [
+    // mod-kit splits a `${...}` at a blank inside it, and the refusal quotes it to its closing brace.
+    ['eval "${DEBUG:+set -x}; git status"', 'behind a word the shell works out as it runs (`${DEBUG:+set -x}`: it holds a `$`'],
+    ['rtk err "${RUNNER:-npx vitest run} --grep git"', '(`${RUNNER:-npx vitest run}`: it holds a `$`'],
+    ['eval "${A:-${B:-x y} z}t; git status"', '(`${A:-${B:-x y} z}t`: it holds a `$`'],
+    ['eval "$HOME/bin/deploy.sh --from git"', '(`$HOME/bin/deploy.sh`: it holds a `$`'],
+    // An address is no program, so nothing the setting "was to run" is named in the way on.
+    ["git -c remote.origin.url='ext::sh -c x' fetch origin", ADDRESS_WAY, PROGRAM_WAY],
+    ['git -c remote.origin.url="$URL" fetch origin', ADDRESS_WAY, PROGRAM_WAY],
+    ['git --config-env=remote.origin.url=URL fetch origin', ADDRESS_WAY, PROGRAM_WAY],
+    ['git -c "url.$BASE.insteadOf=https://github.com/" fetch', ADDRESS_WAY, PROGRAM_WAY],
+    ['git -c protocol.ext.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init', ADDRESS_WAY, PROGRAM_WAY],
+    ['eval "git -c remote.origin.url=\'ext::sh -c x\' fetch origin"', 'Run the git command itself, with no eval in front and without that setting, as its own command, and the guard reads it then. Nothing is asked of Dan for this.', PROGRAM_WAY],
+    // A program setting keeps the way on that names the program's own command.
+    ['git -c remote.o.vcs=ext fetch o', PROGRAM_WAY],
+    ["git -c core.fsmonitor='git merge other-branch #' status", PROGRAM_WAY],
+    // The layout names no program: git's vimdiff mergetool puts it into a line a shell evaluates.
+    [
+      "git -c mergetool.vimdiff.layout='LOCAL,git merge other-branch' mergetool",
+      "(-c mergetool.vimdiff.layout) that names a window layout, which git's mergetool puts into a line a shell evaluates, and what it names holds git, so it may run a git command the guard does not read",
+      'that names a program for git to run',
+    ],
+  ] as [string, string, string?][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes(has) || (lacks !== undefined && said.includes(lacks))) wrong.push(`${command}: ${said.slice(-420)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+})
+
+// One checkout has one set of settings, and the move is judged at its top, so the alias is asked
+// for there: a folder the shell fills in (`git -C "$PWD"`) or one inside the checkout then asks
+// the repository the move is judged against, where the folder as written may not exist.
+test('#3990: git is asked about an alias word at the top of the checkout the move is judged in', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n', '/w/slate/sub/s.txt': 's\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  w.gitSays[`/w/slate ${DIFF} HEAD ${C1}`] = CSS
+  expect(await merges3990($, ['git -C "$PWD" mg other-branch', 'git -C /w/slate/sub mg other-branch', 'cd sub && git mg other-branch'], 'git mg other-branch')).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.gitRuns.filter(g => / config /.test(g) && g !== 'git -C /w/slate config --get alias.mg')).toEqual([])
+  // A checkout inside the checkout has settings of its own, and the alias is asked for there.
+  w.gitSays[`${COPY_IN_SLATE} config --get alias.im`] = 'merge\n'
+  const asked = w.gitRuns.length
+  for (const command of [`git -C ${COPY_IN_SLATE} im other-branch`, `cd ${COPY_IN_SLATE} && git im other-branch`]) expect(refusalOf(await call($, { tool: 'Bash', command }))).toContain('for `git im other-branch` it could not')
+  expect(w.gitRuns.slice(asked).filter(g => / config /.test(g))).toEqual([`git -C ${COPY_IN_SLATE} config --get alias.im`, `git -C ${COPY_IN_SLATE} config --get alias.im`])
+})
+
+// The edges of the alias reading and the second reading, each a line of the guard that a change
+// could drop with every other row still passing.
+test('#3990: the edges of the alias reading hold: settings in front of a wrapped command, a setting in an alias, capitals, the fifth name, exit 1 with a message', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  const more: Record<string, string> = { MG: 'merge', cm: '-c merge.ff=only merge', cy: '-c alias.y=merge y', b1: 'b2', b2: 'b3', b3: 'b4', b4: 'b5', b5: 'merge', a1: 'a2', a2: 'a3', a3: 'a4', a4: 'a5', a5: 'a6', a6: 'merge' }
+  for (const [name, value] of Object.entries(more)) w.gitSays[`/w/slate config --get alias.${name}`] = `${value}\n`
+  w.gitSays['/w/slate config --get alias.odd'] = { fails: 'warning: unreadable include', code: 1 }
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const OWN = "is not a git command the guard knows as git's own"
+  const wrong: string[] = []
+  for (const [command, why] of [
+    // Settings written in front of a command that runs the git command reach the alias reading.
+    ['GIT_CONFIG_GLOBAL=/w/slate/alt.cfg noglob git xm other-branch', `xm ${OWN}, so git's settings may make it another name for one that moves committed work, and the command runs with GIT_CONFIG_GLOBAL set`],
+    ['HOME=/w/slate/h rtk err git xm other-branch', `xm ${OWN}, so git's settings may make it another name for one that moves committed work, and the command runs with HOME set`],
+    // An alias whose value gives git an alias of its own is not followed into it.
+    ['git cy other-branch', "git's settings make cy stand for `-c alias.y=merge y`, which gives git a setting of its own (-c)"],
+    // Six names is one more than the guard follows.
+    ['git a1 other-branch', "git's settings make a1 another name through more names than the guard follows (5)"],
+    // Exit 1 with a message is git failing to answer, not git saying there is no alias.
+    ['git odd other-branch', `odd ${OWN}, so git's settings may make it another name for one that moves committed work, and git could not say what its settings make of it: git config --get alias.odd exited 1: warning: unreadable include`],
+    // A command wrapped too deep inside eval's text holds the eval, which is itself one of the six.
+    [`eval ${'rtk err '.repeat(7)}git merge other-branch`, 'eval runs its words as text, and that text holds `rtk err rtk err git merge other-branch`'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes(`it could not: ${why}`) || !said.includes('Nothing is asked of Dan for this.')) wrong.push(`${command}: ${said.slice(0, 600)}`)
+  }
+  expect(wrong).toEqual([])
+  // Judged like the merge: an alias typed in capitals (git reads a setting's name in any case), one
+  // whose value sets something that makes no alias, and a chain of five names.
+  for (const word of ['MG', 'cm', 'b1']) expect(await merges3990($, [`git ${word} other-branch`], `git ${word} other-branch`)).toEqual([])
+  expect(w.ran).toEqual([])
+  // The shell's own test, and a program named err or summary, are no rtk and are read as they stand.
+  const runs = ['test git merge other-branch', 'err git merge other-branch', 'summary git merge other-branch']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// bash takes a `--` after builtin as the end of its options, so `builtin -- command git merge x`
+// merged in bash 3.2; zsh answers that it has no such builtin, and the merge is asked about all the same.
+test('#3990: a merge behind builtin and a double dash is judged like the merge written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const forms = ['builtin -- command git merge other-branch', 'noglob builtin -- command git merge other-branch']
+  expect(await merges3990($, forms)).toEqual([])
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'builtin -- eval git merge other-branch' }))).toContain('eval runs its words as text, and that text holds `git merge other-branch`')
+  expect(w.ran).toEqual([])
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const runs = [...forms, 'builtin -- command git status', 'builtin -- echo git merge other-branch']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// zsh takes `{git merge x}` as a group with no space after its brace, so `coproc {git merge x}`
+// merged in zsh 5.9, and mod-kit gives the brace as part of the first word.
+test('#3990: a merge run as a coprocess in a brace with no space after it is judged like the merge written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const forms = ['coproc {git merge other-branch}', 'coproc {git merge other-branch;}', 'noglob coproc {git merge other-branch}']
+  expect(await merges3990($, forms)).toEqual([])
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'coproc {eval git merge other-branch}' }))).toContain('eval runs its words as text, and that text holds `git merge other-branch`')
+  expect(w.ran).toEqual([])
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const runs = [...forms, 'coproc {git status}', 'coproc {cat}']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// git reads each -C from the one before it, so `git -C sub -C .. mg x` runs in the checkout and
+// merged through the alias, where the guard placed it in the last folder alone, outside any checkout.
+test('#3990: a word that may be an alias behind more than one -C is held, with the way on', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n', '/w/slate/sub/s.txt': 's\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const wrong: string[] = []
+  for (const [command, word] of [
+    ['git -C sub -C .. mg other-branch', 'mg'],
+    ['git -C sub -C .. mg2 other-branch', 'mg2'],
+    ['git -C /w/slate -C sub lg', 'lg'],
+    ['noglob git -C sub -C .. mg other-branch', 'mg'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes(`it could not: ${word} is not a git command the guard knows as git's own`) || !said.includes('and the command names more than one folder with -C, which the guard does not follow from one to the next') || !said.includes('Run it with one -C and the folder written out') || !said.includes('Nothing is asked of Dan for this.'))
+      wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.gitRuns.filter(g => / config /.test(g))).toEqual([])
+  // One step short: the way on is read, and a command of git's own behind two -C runs unasked.
+  const runs = ['git -C /w/slate mg other-branch', 'git -C sub -C .. status']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// What #3990 must leave as it was: a merge behind a program mod-kit already reads past is held,
+// and a plain command that holds the word merge or eval and is no move runs unasked.
+test('#3990: a merge behind a program mod-kit already reads past is held as it was', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const forms = ['command', 'exec', 'nohup', 'time', 'env', 'env A=1', 'nice -n 5', 'sudo', 'xargs', 'rtk', 'rtk proxy'].map(word => `${word} git merge other-branch`)
+  expect(await merges3990($, forms)).toEqual([])
+  // The branch comes down the pipe, so the merge names none and is held as one git cannot place.
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'echo other-branch | xargs git merge' }))).toContain('Blocked: before a git command moves committed work into the working tree')
+  expect(w.ran).toEqual([])
+})
+
+test('#3990: the plain commands that hold the word merge or eval and are no move run unasked, as they did', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  w.gitSays['/w/slate config --get alias.lg'] = 'log --oneline\n'
+  w.gitSays['/w/slate config --get alias.st'] = 'status\n'
+  const forms = [
+    'git merge-base HEAD other-branch',
+    'git log --merges',
+    'git config merge.ff false',
+    'echo git merge',
+    'echo "git merge other-branch"',
+    'git commit -m "git merge other-branch"',
+    'gh pr merge 7',
+    'git merge --abort',
+    'bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --repo o/r --squash',
+    'eval "$(ssh-agent -s)"',
+    'eval "git status"',
+    'rtk err npm test',
+    'rtk test bun test',
+    'rtk summary git status',
+    'noglob git status',
+    '>out git status',
+    'git status >out',
+    'coproc cat',
+    '>out echo hi',
+    'git lg',
+    'git st',
+    'git nosuchword',
+    'git lfs pull',
+    // Commands git ships, behind a command after which the guard could not ask git about an alias.
+    'npm test && git tag v1',
+    'npm test && git unpack-objects -n',
+  ]
+  expect(await runs3990($, forms)).toEqual([])
+  expect(w.ran.length).toBe(forms.length)
+  expect(w.cards).toEqual([])
+})
+
+// git runs a word that is no command of its own as the alias its settings give for it, so
+// `git mg feat` is a merge wherever alias.mg is merge. The guard asks git for the alias in the folder
+// the command runs in (`git config --get alias.<word>`, which changes nothing) and reads the
+// command it stands for.
+const ALIASES_3990: Record<string, string> = {
+  mg: 'merge',
+  mrg: 'merge --no-edit other-branch',
+  mg2: 'mg',
+  co: 'checkout',
+  sh1: '!git merge other-branch',
+  lg: "log --pretty=format:'%h %s' -5",
+  st: 'status',
+  hi: '!echo hi',
+  fn: '!f() { git log --oneline "$@"; }; f',
+  loop1: 'loop2',
+  loop2: 'loop1',
+  bad: "merge 'other-branch",
+}
+const aliases3990 = (w: ReturnType<typeof world>) => {
+  for (const [name, value] of Object.entries(ALIASES_3990)) w.gitSays[`/w/slate config --get alias.${name}`] = `${value}\n`
+}
+
+test('#3990: a git alias is read from the settings of the checkout it runs in, and the move it stands for is judged like that move written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  w.gitSays[`/w/slate ${DIFF} HEAD ${C1}`] = CSS
+  const forms: [string, string][] = [
+    ['git mg other-branch', 'git mg other-branch'],
+    ['git mrg', 'git mrg'],
+    ['git mg2 other-branch', 'git mg2 other-branch'],
+    ['git -C /w/slate mg other-branch', 'git mg other-branch'],
+    ['git co other-branch', 'git co other-branch'],
+    ['noglob git mg other-branch', 'git mg other-branch'],
+    ['rtk err git mg other-branch', 'git mg other-branch'],
+    ['git status && git mg other-branch', 'git mg other-branch'],
+  ]
+  for (const [command, said] of forms) expect(await merges3990($, [command], said)).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.gitRuns).toContain('git -C /w/slate config --get alias.mg')
+  expect(w.gitRuns).toContain('git -C /w/slate config --get alias.mg2')
+  // One step short: the same aliases bringing in nothing that changes the look run, and so does a
+  // word that is no alias, an alias for a command that moves nothing, and a shell alias holding no move.
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  w.gitSays[`/w/slate ${DIFF} HEAD ${C1}`] = 'M\0docs/notes.md\0'
+  // The command of git's own that the guard's list leaves out costs one question to git and runs;
+  // one in the list costs none.
+  const runs = [...forms.map(f => f[0]), 'git lg', 'git st', 'git nosuchword', 'git lfs pull', 'git merg other-branch', 'git hi', 'git fn -3', 'git status && git lg', 'cd /w/nowhere && git mg other-branch', 'git bugreport', 'git replay --onto main a..b', 'git symbolic-ref --short HEAD']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+  expect(w.gitRuns).toContain('git -C /w/slate config --get alias.symbolic-ref')
+  expect(w.gitRuns.filter(g => /alias\.(bugreport|replay)$/.test(g))).toEqual([])
+})
+
+test('#3990: a word that may be an alias for a move is held, with the way on, wherever the guard cannot read what git would take it to mean', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  // Even where the move would bring in nothing that changes the look.
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  w.gitSays['/w/slate config --get alias.broken'] = { fails: 'fatal: bad config line 3 in file .git/config' }
+  // A word off the guard's list of git's own commands can still be a git command, so the refusal claims only that the guard does not know the word.
+  const OWN = "is not a git command the guard knows as git's own, so git's settings may make it another name for one that moves committed work"
+  const WRITTEN = "Run the git command itself, under git's own name for it and with no setting given on the command"
+  const ALONE = 'Run it as its own command, with nothing before it on the line but cd and commands that only read'
+  const wrong: string[] = []
+  for (const [command, why, remedy] of [
+    ['git sh1', "git's settings make sh1 a shell command that holds `git merge other-branch`, a git command that may move committed work", WRITTEN],
+    ['git -c alias.zz=merge zz other-branch', `zz ${OWN}, and the command gives git a setting of its own (-c)`, WRITTEN],
+    ['git --config-env=alias.zz=ZZ zz other-branch', `zz ${OWN}, and the command gives git a setting of its own (--config-env)`, WRITTEN],
+    ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.zz GIT_CONFIG_VALUE_0=merge git zz other-branch', `zz ${OWN}, and the command runs with GIT_CONFIG_COUNT set`, WRITTEN],
+    ['HOME=/tmp/h git zz other-branch', `zz ${OWN}, and the command runs with HOME set`, WRITTEN],
+    ['XDG_CONFIG_HOME=/tmp/xdg git zz other-branch', `zz ${OWN}, and the command runs with XDG_CONFIG_HOME set`, WRITTEN],
+    // The way on names what to take off the command, so following it leaves the state the hold was for.
+    ['git --git-dir=/w/other/.git zz other-branch', `zz ${OWN}, and the command names its repository or working folder apart`, 'Run it from inside the repository it means, with no --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE'],
+    ['GIT_WORK_TREE=/w/other git zz other-branch', `zz ${OWN}, and the command names its repository or working folder apart`, 'Run it from inside the repository it means, with no --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE'],
+    ['git config alias.zz merge; git zz other-branch', "zz is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because `git config alias.zz merge` runs before it in the same command", ALONE],
+    ['git config alias.zz merge && git zz other-branch', "zz is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because `git config alias.zz merge` runs before it in the same command", ALONE],
+    ['cd "$X" && git zz other-branch', `zz ${OWN}, and the folder it runs in could not be followed`, 'Run it after a cd the guard can follow'],
+    ['git broken other-branch', `broken ${OWN}, and git could not say what its settings make of it: git config --get alias.broken exited 128: fatal: bad config line 3 in file .git/config`, WRITTEN],
+    ['git loop1', "git's settings make loop1 another name through more names than the guard follows (5)", WRITTEN],
+    ['git bad', "git's settings give bad a value the guard cannot split into words", WRITTEN],
+    ['eval git mg other-branch', 'eval runs its words as text, and that text holds `git mg other-branch`', 'Run the git command itself, with no eval in front'],
+  ] as [string, string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes('it could not: ') || !said.includes(why) || !said.includes(remedy) || !said.includes('Nothing is asked of Dan for this.')) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+})
+
+// A command that only reads can still write a file through a redirect, and that file may be one
+// git reads its settings from: `printf '[alias]...' >> .git/config && git zz x` merged in zsh 5.9
+// and bash 3.2, the guard having asked git about zz before the line made the alias.
+test('#3990: a word that may be an alias is held after a command that writes a file through a redirect, and nothing else is', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const wrong: string[] = []
+  for (const [command, word, before] of [
+    ["printf '[alias]\\n\\tzz = merge\\n' >> .git/config && git zz other-branch", 'zz', 'printf [alias]\\n\\tzz = merge\\n >> .git/config'],
+    ['cat alt.cfg >> .git/config; git xm other-branch', 'xm', 'cat alt.cfg >> .git/config'],
+    ['echo "[alias] zz = merge" > ~/.gitconfig; git zz other-branch', 'zz', 'echo [alias] zz = merge > ~/.gitconfig'],
+    ['git status > .git/config && git zz other-branch', 'zz', 'git status > .git/config'],
+    ['echo x 2>> cfg; git zz other-branch', 'zz', 'echo x 2>> cfg'],
+    ['echo x &> cfg; git zz other-branch', 'zz', 'echo x &> cfg'],
+    ['echo x >| cfg; git zz other-branch', 'zz', 'echo x >| cfg'],
+    // zsh's append of both streams (the alias was made and the merge ran, zsh 5.9), and every
+    // other operator zsh or bash writes a file with, as mod-kit splits each into words.
+    ["echo '[alias] zz = merge' >>& .git/config; git zz other-branch", 'zz', 'echo [alias] zz = merge >>& .git/config'],
+    ["echo '[alias] zz = merge' >>&! .git/config; git zz other-branch", 'zz', 'echo [alias] zz = merge >>& ! .git/config'],
+    ["printf '[alias]\\n\\tzz = merge\\n' >>&.git/config && git zz other-branch", 'zz', 'printf [alias]\\n\\tzz = merge\\n >>& .git/config'],
+    ['echo x >>&| cfg; git zz other-branch', 'zz', 'echo x >>&'],
+    ['echo x >& cfg; git zz other-branch', 'zz', 'echo x >& cfg'],
+    ['echo x >&| cfg; git zz other-branch', 'zz', 'echo x >&'],
+    ['echo x >&! cfg; git zz other-branch', 'zz', 'echo x >& ! cfg'],
+    ['echo x &>> cfg; git zz other-branch', 'zz', 'echo x &>> cfg'],
+    ['echo x &>>| cfg; git zz other-branch', 'zz', 'echo x &>>'],
+    ['echo x &>>! cfg; git zz other-branch', 'zz', 'echo x &>> ! cfg'],
+    ['echo x &>| cfg; git zz other-branch', 'zz', 'echo x &>| cfg'],
+    ['echo x &>! cfg; git zz other-branch', 'zz', 'echo x &> ! cfg'],
+    ['echo x >! cfg; git zz other-branch', 'zz', 'echo x > ! cfg'],
+    ['echo x >>| cfg; git zz other-branch', 'zz', 'echo x >>'],
+    ['echo x >>! cfg; git zz other-branch', 'zz', 'echo x >> ! cfg'],
+    ['echo x 2>| cfg; git zz other-branch', 'zz', 'echo x 2>| cfg'],
+    ['echo x 1<> cfg; git zz other-branch', 'zz', 'echo x 1< > cfg'],
+    ['echo x {fd}>> cfg; git zz other-branch', 'zz', 'echo x {fd} >> cfg'],
+    // The cost in ordinary work: an alias that is no move, after a file is written.
+    ['echo done > log.txt && git lg', 'lg', 'echo done > log.txt'],
+  ] as [string, string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    const why = `it could not: ${word} is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because \`${before}\` runs before it in the same command and writes a file, which may be one git reads its settings from.`
+    if (!said.includes(why) || !said.includes('Run it as its own command, with nothing before it on the line but cd and commands that only read') || !said.includes('Nothing is asked of Dan for this.')) wrong.push(`${command}: ${said.slice(0, 600)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns.filter(g => / config /.test(g))).toEqual([])
+  // A move after such a write is judged as it was, by what it brings in.
+  expect(await merges3990($, ['echo x > f.txt && git merge other-branch'])).toEqual([])
+  // One step short: a command of git's own after the write, a redirect that writes no file, a
+  // redirect on the git command itself, and a quoted word that only looks like one.
+  const runs = ['echo x > f.txt && git status', 'echo x > f.txt && git stash list', 'ls nosuch 2>/dev/null && git lg', 'echo hi >&2; git st', 'grep -r foo src > /dev/null 2>&1 && git lg', 'git lg > /tmp/lg.txt', 'git st 2>&1 | head -5', 'echo ">> done" && git lg']
+  expect(await runs3990($, runs)).toEqual([])
+})
+
+// What `git --list-cmds=main,nohelpers` prints with git 2.51.1 on macOS, sorted: every command
+// git ships, each of which git runs before any alias of the same name.
+const GIT_2_51_1_SHIPS =
+  'add am annotate apply archimport archive backfill bisect blame branch bugreport bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects credential credential-cache credential-netrc credential-osxkeychain credential-store cvsexportcommit cvsimport cvsserver daemon describe diagnose diff diff-files diff-index diff-pairs diff-tree difftool fast-export fast-import fetch fetch-pack filter-branch fmt-merge-msg for-each-ref for-each-repo format-patch fsck fsck-objects gc get-tar-commit-id grep hash-object help hook http-backend http-fetch http-push imap-send index-pack init init-db instaweb interpret-trailers log ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base merge-file merge-index merge-octopus merge-one-file merge-ours merge-recursive merge-recursive-ours merge-recursive-theirs merge-resolve merge-subtree merge-tree mergetool mktag mktree multi-pack-index mv name-rev notes p4 pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed pull push quiltimport range-diff read-tree rebase receive-pack reflog refs remote remote-ext remote-fd remote-ftp remote-ftps remote-http remote-https repack replace replay request-pull rerere reset restore rev-list rev-parse revert rm send-email send-pack shell shortlog show show-branch show-index show-ref sparse-checkout stage stash status stripspace submodule subtree switch symbolic-ref tag unpack-file unpack-objects update-index update-ref update-server-info upload-archive upload-pack var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'.split(
+    ' ',
+  )
+// The one command git ships that the guard's list leaves out: the check that no mod keeps its own
+// branch reader forbids the word in a mod's code.
+const LEFT_OUT_3990 = ['symbolic-ref']
+
+test("#3990: the guard's list of git's own commands holds only names git ships, and every one but the name a mod may not hold", withKit, async () => {
+  const ships = new Set(GIT_2_51_1_SHIPS)
+  expect(GIT_2_51_1_SHIPS.length).toBe(167)
+  expect([...GIT_OWN_COMMANDS].filter(name => !ships.has(name))).toEqual([])
+  expect(GIT_2_51_1_SHIPS.filter(name => !GIT_OWN_COMMANDS.has(name))).toEqual(LEFT_OUT_3990)
+})
+
+// git runs its own command before any alias of the same name, so nothing earlier on a line can
+// change what a command git ships means, and no refusal may say it can.
+test('#3990: no refusal says a command before it may change what git takes a command git ships to mean', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  const falseWords: string[] = []
+  const unknown: string[] = []
+  for (const name of GIT_2_51_1_SHIPS) {
+    const why = refusalOf(await call($, { tool: 'Bash', command: `npm test && git ${name}` }))
+    if (why.includes('may change what git takes')) falseWords.push(name)
+    if (why.includes("is not a git command the guard knows as git's own")) unknown.push(name)
+  }
+  expect(falseWords).toEqual([])
+  expect(unknown).toEqual(LEFT_OUT_3990)
+  // The name the list leaves out is told only that the guard does not know it and could not ask
+  // git about it there, and runs on its own.
+  const said = refusalOf(await call($, { tool: 'Bash', command: 'git fetch origin && git symbolic-ref refs/remotes/origin/HEAD' }))
+  expect(said).toContain("it could not: symbolic-ref is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because `git fetch origin` runs before it in the same command.")
+  expect(said).toContain('Run it as its own command, with nothing before it on the line but cd and commands that only read')
+  expect(said).toContain('Nothing is asked of Dan for this.')
+  expect(said).not.toContain('another name')
+  expect(said).not.toContain('may change')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'git symbolic-ref refs/remotes/origin/HEAD' }))).toBe('')
+  expect(w.cards).toEqual([])
+})
+
 // #3333: a cherry-pick or revert whose commits git could not read exited 128 and was always told to
 // fetch first, nothing asked of Dan. 128 is git's code for any fatal error, so a corrupt object or a
 // folder that is no repository got a remedy that does not help. The fetch is named only where git's
@@ -1350,11 +2341,15 @@ test('#3279: a merge or rebase that takes the default branch in runs unasked for
   expect(refusalOf(await call($, { tool: 'Bash', command: 'git merge origin/main' }))).toBe('')
   expect(w.ran.length).toBe(1)
   // Only questions that change nothing were asked of git, and none that reaches the network.
-  expect(w.gitRuns.filter(g => / (rev-parse|diff|merge-base) /.test(g))).toEqual([
+  // Since #3990 the shared commit is asked for once more, reading only stored history, and then
+  // which merge programs the checkout's settings hold (tests/merge-routes.test.ts).
+  expect(w.gitRuns.filter(g => / (rev-parse|diff|merge-base|config) /.test(g))).toEqual([
     `git -C /w/slate rev-parse --verify --quiet origin/main^{commit}`,
     `git -C /w/slate ${DIFF} HEAD...${TIP}`,
     `git -C /w/slate rev-parse --verify --quiet ${MAIN_REF}^{commit}`,
     `git -C /w/slate merge-base ${TIP} ${TIP}`,
+    `/usr/bin/env GIT_GRAFT_FILE=/dev/null/none git --no-replace-objects -C /w/slate merge-base ${TIP} ${TIP}`,
+    'git -C /w/slate config -z --get-regexp ^merge\\..*\\.driver$',
   ])
   expect(w.gitRuns.filter(g => /\b(fetch|pull|push|ls-remote|remote)\b/.test(g))).toEqual([])
   const commands = ['git rebase origin/main', 'git merge', 'git rebase', 'git merge --no-edit origin/main~3', 'git -C /w/slate merge origin/main', 'git status && git merge origin/main']
@@ -1374,9 +2369,9 @@ test('#3279: a merge or rebase that takes the default branch in runs unasked for
   expect(w.logged.some(l => l.text.includes('docs/notes.md'))).toBe(false)
   // Across every one of these merges and rebases, git was run for nothing but the questions the
   // guard's own comment on askGit names and the three mod-kit's branch reader asks: all of them read.
-  const READS = ['rev-parse', 'diff', 'merge-base', 'branch', 'worktree', 'symbolic-ref']
-  expect([...new Set(w.gitRuns.map(g => String(g.split(' ')[3])))].filter(sub => !READS.includes(sub))).toEqual([])
-  expect(w.gitRuns.filter(g => / merge-base /.test(g)).length).toBe(1 + commands.length)
+  const READS = ['rev-parse', 'diff', 'merge-base', 'branch', 'worktree', 'symbolic-ref', 'config']
+  expect([...new Set(w.gitRuns.map(g => String(g.replace('/usr/bin/env GIT_GRAFT_FILE=/dev/null/none git --no-replace-objects', 'git').split(' ')[3])))].filter(sub => !READS.includes(sub))).toEqual([])
+  expect(w.gitRuns.filter(g => / merge-base /.test(g)).length).toBe(2 * (1 + commands.length))
 })
 
 test('#3279: a look change that is on the default branch is still asked about when a cherry-pick, a revert, a switch, a checkout, a hard reset or a stash brings it in', withKit, async ($, on) => {
@@ -2881,6 +3876,34 @@ test('#1138: a real look change: the question leads with what changes on screen,
   const why2 = refusalOf(await call($, { ...STYLE, new_string: 'a{color:blue}' }))
   await askSkip($, w, why2, SKIP_NO, {}, { onScreen: 'Links on every page turn blue' })
   expect(questionOf(w).startsWith(`Links on every page turn blue. ${SKIP_QUESTION}`)).toBe(true)
+})
+
+// #4512: the sentence the skip question leads with is the session's, so it can set facts in columns
+// by runs of spaces. The phone app shows a question in a font where spaces line nothing up, so it is
+// asked as labeled lines, and his answer comes back under the question the dialog was handed.
+test('#4512: a skip question whose sentence sets facts in columns is asked as labeled lines, and Skip them is recorded', withKit, async ($, on) => {
+  const w = world($, on)
+  const why = refusalOf(await call($, PAGE))
+  const shows = `The Save button on the invoice screen changes:\n${'Color'.padEnd(9)}blue\n${'Size'.padEnd(9)}larger`
+  await askSkip($, w, why, SKIP_YES, {}, { onScreen: shows })
+  expect(w.asked.length).toBe(1)
+  const q = questionOf(w)
+  const lead = `The Save button on the invoice screen changes:\nColor: blue\nSize: larger. ${SKIP_QUESTION}`
+  expect(q.slice(0, lead.length)).toBe(lead)
+  expect(q).toContain('app/page.tsx')
+  expect(q).not.toContain('Color  ')
+  expect(w.store['record:/w/slate|issue:978']).toMatchObject({ kind: 'skipped' })
+  expect(refusalOf(await call($, PAGE))).toBe('')
+})
+
+test('#4512: a skip question about a file whose name holds a run of spaces names that file exactly, never closed up', withKit, async ($, on) => {
+  const w = world($, on)
+  const spaced = { ...PAGE, file_path: '/w/slate/app/my  page.tsx' }
+  const why = refusalOf(await call($, spaced))
+  await askSkip($, w, why, SKIP_YES, {}, { onScreen: 'The Save button on the invoice screen turns blue.' })
+  expect(w.asked.length).toBe(1)
+  expect(questionOf(w)).toContain('app/my  page.tsx')
+  expect(w.store['record:/w/slate|issue:978']).toMatchObject({ kind: 'skipped' })
 })
 
 test('#1138: a no visible change edit: the question leads with that, and Not a look change keeps the sentence with his word', withKit, async ($, on) => {
@@ -5367,8 +6390,8 @@ test('#3416: a shell script whose own text hands a screen file to a program the 
     'var.sh': 'PAGE=/w/slate/app/page.tsx\nmystery "$PAGE"\n',
     'cd.sh': 'cd /w/slate\nmystery app/globals.css\n',
     'here.sh': 'mystery app/globals.css\n',
-    // The same test as `[`, on no list Dan signed off, held as it is typed whole (#3323).
-    'test.sh': '[[ -f /w/slate/app/page.tsx ]] || exit 1\n',
+    // `[[` only reads (#3602), so what holds this one is the program its test lets run.
+    'test.sh': '[[ -f /w/slate/app/page.tsx ]] && mystery /w/slate/app/page.tsx\n',
     // A program that only reads, in a form of it that runs a program.
     'pre.sh': 'rg --pre ./tool x /w/slate/app/page.tsx\n',
     // In a script that script runs, and in a file it reads in.
@@ -5594,10 +6617,10 @@ test('#3602: a suite handing its own helper a command as text, whose $( ) the sh
   expect(w.ran.length).toBe(commands.length)
 })
 
-// The controls beside it: the same reading still holds every word that spells a screen file, a
-// suite that writes one, and the same words typed whole on a command line, which this change does
-// not reach (pull request for #3602, "What is not established").
-test('#3602: a word a script hands on as written is still held where it spells a screen file, beside one, in a script that writes one, and typed whole', withKit, async ($, on) => {
+// The controls beside it: the same reading still holds every word that spells a screen file and a
+// suite that writes one. The same words typed whole on a command line were left held by that
+// change and are read by the mark since #3620, in the tests below.
+test('#3602: a word a script hands on as written is still held where it spells a screen file, beside one, and in a script that writes one', withKit, async ($, on) => {
   const scripts: Record<string, string> = {
     // The text the helper is handed ends in a screen file's name.
     'spells.sh': "run_here 'cat \\$(a | b) > app/page.tsx'\n",
@@ -5619,9 +6642,75 @@ test('#3602: a word a script hands on as written is still held where it spells a
   expect(beside).toContain('app/page.tsx')
   expect(beside).not.toContain('say $(a | b)')
   expect(refusalOf(await sh('bash payload/hooks/writes.sh'))).not.toContain('gh issue create')
-  // Typed whole, the words are judged as they were before: the mark is read only for a script's text.
-  for (const command of ['mystery "x \\$(a | b) y"', 'run "gh issue create --repo danwright-test/public-notes --title \\"\\$(pwd | tr a-z A-Z)\\" --body x"'])
-    expect({ command, held: refusalOf(await sh(command)).includes(SKIP_QUESTION) }).toEqual({ command, held: true })
+  expect(w.ran).toEqual([])
+})
+
+// #3620: the same word typed whole on a command line was still held. A program is handed an
+// argument whose every `$` and backtick the shell hands on as written (after a backslash, or in
+// single quotes), holding a parenthesis with a bar inside it. mod-kit's reader gives the word as
+// the one name it spells and marks it `unexpanded`; the guard read that mark only for a script's
+// own text (#3602), so here it took the parenthesis for a group pattern and the `$(` for a
+// command's output, and held the word as a name that may be any screen file. The mark is now read
+// on a command line too, whichever kind of run is handed the word: a program the reader does not
+// know, a script file, or a tool.
+const TYPED_3620 = [
+  'mystery "x \\$(a | b) y"',
+  'run "gh issue create --repo danwright-test/public-notes --title \\"\\$(pwd | tr a-z A-Z)\\" --body x"',
+  "mystery 'x $(a | b) y'",
+  'mystery "x \\`a | b\\` (c|d)"',
+  'mystery x\\$\\(a\\|b\\)y',
+  'timeout 5 mystery "x \\$(a | b) y"',
+  'python3 tools/gen.py "x \\$(a | b) y"',
+  'npx sometool "x \\$(a | b) y"',
+]
+const FILES_3620 = { ...WITH_SCRATCH, '/w/slate/tools/gen.py': 'print(1)\n', [`${HOOKS_3602}/shapes.sh`]: `${SHAPES_3602}\n` }
+test('#3620: a word typed whole on a command line that the shell hands on as written is read as the name it spells, and runs unasked', withKit, async ($, on) => {
+  const w = world($, on, { files: FILES_3620 })
+  const sh = (command: string) => call($, { tool: 'Bash', command })
+  // The last is the script text #3602 fixed, which must pass as it did.
+  const commands = [...TYPED_3620, 'bash payload/hooks/shapes.sh']
+  for (const command of commands) expect({ command, why: refusalOf(await sh(command)) }).toEqual({ command, why: '' })
+  expect(w.ran.length).toBe(commands.length)
+})
+
+// The controls: everything below was held before the mark was read here and is held after.
+test('#3620: such a word typed whole is still held where it spells or names a screen file, beside one, where its substitution really runs, and where the mark cannot be read', withKit, async ($, on) => {
+  const w = world($, on, { files: FILES_3620 })
+  const sh = (command: string) => call($, { tool: 'Bash', command })
+  const held = async (command: string, note = '') => expect({ command, note, held: refusalOf(await sh(command)) !== '' }).toEqual({ command, note, held: true })
+  // It spells a screen file: its last part, read as each name its group can spell, is one.
+  for (const command of ['mystery "/w/slate/app/\\$(a|b).css"', 'mystery "x \\$(a | b).css"', 'mystery "echo \\$(cat a.txt | tee page.css)"']) await held(command)
+  // It names a screen file anywhere in its text. A program that runs what it is handed as a
+  // command (a remote shell, a helper that evaluates its argument) would write that file, so on a
+  // command line such a word is judged as it was before the mark was read.
+  for (const command of ['mystery "cp x app/page.css; echo y/\\$(a|b)"', 'mystery "tee app/page.css < x; echo \\$(a|b)"', 'mystery "fix page.tsx \\$(a|b)"']) await held(command)
+  // A screen file beside it is still one, and is the only file the refusal names.
+  for (const command of ["mystery 'say $(a | b)' /w/slate/app/page.tsx", 'mystery "x \\$(a | b) y" > app/page.css', 'mystery "x \\$(a | b) y" --out=app/page.css']) await held(command)
+  const beside = refusalOf(await sh("mystery 'say $(a | b)' /w/slate/app/page.tsx"))
+  expect(beside).toContain('app/page.tsx')
+  expect(beside).not.toContain('say $(a | b)')
+  // A substitution with no backslash before it really runs, so the reader puts no mark on the
+  // word, and a script file or a tool handed it is held as handed a command's output.
+  for (const command of ['python3 tools/gen.py "$(a | b)"', 'python3 tools/gen.py "x $(a | b) y"', 'npx sometool "x $(a | b) y"']) {
+    await held(command)
+    expect(refusalOf(await sh(command))).toContain("its name is a command's output")
+  }
+  // The mark taken off the word, or anything but the reader's own `true` in its place: the guard
+  // cannot tell that the shell hands the word on as written, so it holds every one of the words
+  // the test above lets run.
+  for (const mark of [undefined, 'yes', 'true', 1, {}, null, false]) {
+    w.ctl.reading = r => ({
+      ...r,
+      runs: r.runs?.map(run => ({
+        ...run,
+        args: run.args.map(a => {
+          const { unexpanded: _, ...rest } = a
+          return mark === undefined ? rest : { ...rest, unexpanded: mark }
+        }),
+      })),
+    })
+    for (const command of TYPED_3620) await held(command, `mark ${JSON.stringify(mark)}`)
+  }
   expect(w.ran).toEqual([])
 })
 
@@ -6103,8 +7192,9 @@ test('#3323: a program the write reader does not know, handed a screen file, is 
   for (const command of [
     'prettier --write /w/slate/app/page.tsx',
     'cd /w/slate && mystery app/globals.css',
-    // The same test as `[`, and on no list Dan signed off, so it is held until he adds it.
-    '[[ -f /w/slate/app/page.tsx ]]',
+    // `[[` only reads (#3602): a line with one in it is held for the write beside the test.
+    '[[ -f /w/slate/app/page.tsx ]] && mystery /w/slate/app/page.tsx',
+    '[[ -f /w/slate/app/page.tsx ]] > /w/slate/app/page.tsx',
     // A program that only reads, in a form of it that runs a program or writes a file.
     'rg --pre ./tool x /w/slate/app/page.tsx',
     'cd /w/slate && file -C -m app/page.tsx',
@@ -6129,6 +7219,7 @@ test('#3323: a program on the list of those that only read, and an unknown one h
     'rg main /w/slate/app/page.tsx',
     '[ -f /w/slate/app/page.tsx ]',
     'test -f /w/slate/app/page.tsx',
+    '[[ -f /w/slate/app/page.tsx ]] && echo yes',
     'wc -l /w/slate/app/globals.css',
     'jq . /w/slate/data.json',
     // Not on the list, and handed no look changing file: a test, a file of no look kind, no file.
@@ -6257,12 +7348,15 @@ test('#2726: a shell command a lost hooks worker left unjudged is held naming th
   expect(w.ran.map(x => x.input.command)).toEqual([command])
 })
 
-// #2727: a held call that a hook timing out left unjudged says it timed out and is no refusal, so
-// it is told apart from one that will be refused again; any other failure keeps its own words.
-test('#2727: a call a lost hooks worker left unjudged is said to have timed out, not to be refused', withStalls(1), async ($, on) => {
+// #2727: a held call that a lost hooks worker left unjudged says it is no refusal, so it is told
+// apart from one that will be refused again; any other failure keeps its own words. Since #4591 it
+// says the worker every mod shares was restarted, and never that this guard timed out: the restart
+// fails every hook in flight, whichever mod's hook held the worker.
+test('#2727, #4591: a call a lost hooks worker left unjudged is said to have met a restarted worker, never to have timed out, and not to be refused', withStalls(1), async ($, on) => {
   world($, on)
   const r = refusalOf(await call($, { tool: 'Bash', command: "echo 'x' > /w/slate/app/__tests__/Header.tsx" }))
-  expect([r.includes('timed out'), r.includes('not a refusal'), r.includes('try the same call again')]).toEqual([true, true, true])
+  expect([r.includes('Claude Code restarted the hooks worker every mod shares'), r.includes('not a refusal'), r.includes('try the same call again')]).toEqual([true, true, true])
+  expect(r.replace(WEDGED_WORDS, '')).not.toMatch(/timed out|timing out|out of time/)
 })
 
 // #2727: an inline script that only reads and prints changes no screen. On 2026-11-10 a node script
@@ -6787,6 +7881,8 @@ test('#2924 control: a script that may write what it is handed, or that the guar
     program: `${MC_TEXT}python3 -c 'import sys; open(sys.argv[1], "w").write("x")' "$like"\n`,
     runs: `${MC_TEXT}bash "$HERE/other.sh" "$like"\n`,
     xargs: `${MC_TEXT}printf '%s' "$like" | xargs -I{} cp "$gh_err" {}\n`,
+    // Inline code the shell writes the argument into, with no word after it (#4332).
+    inlineCode: `${MC_TEXT}deno eval "Deno.writeTextFileSync('$like', '<main/>')"\n`,
     // A file sourced that is not there, or that itself writes the argument.
     unsourced: MC_TEXT.replace('source "$HERE/catch-all.sh"', 'source "$HERE/missing.sh"'),
     sourcedWrites: MC_TEXT.replace('source "$HERE/catch-all.sh"', 'source "$HERE/writes.sh"'),
@@ -6910,6 +8006,177 @@ test('#3027: the folders inside a mod hooks folder are read only when the draws 
   expect(holdReads()).toBe(1)
   expect(refusalOf(await call($, { tool: 'Bash', command: `git checkout --ours -- ${DRG_REL}/register.ts ${DRG_REL}/rules.ts` }))).toBe('')
   expect(holdReads()).toBe(2)
+})
+
+// #3920: a reader shaped after mod-kit's hooks/commands.ts, which draws nothing, in a mod that draws
+// (DEMO_FILES' register.tsx and card.ts), as a merge left it: both sides change only its logic. The
+// lines in conflict open a block each, so no reader can follow the file while the markers stand.
+const READER = `${DEMO}/commands.ts`
+const READER_REL = 'payload/mods/demo/hooks/commands.ts'
+const READER_IF = '  if (command.length > 3) {\n'
+const READER_IF_THEIRS = "  if (command.length > 3 && command !== 'ok') {\n"
+const READER_OURS = `export const words = (command: string): string[] => {\n${READER_IF}    return command.split(' ')\n  }\n  return []\n}\n`
+const marked = (ours: string, theirs: string) => `<<<<<<< HEAD\n${ours}=======\n${theirs}>>>>>>> main\n`
+const READER_MARKED = marked(READER_IF, READER_IF_THEIRS)
+const READER_FILES = { ...DEMO_FILES, [READER]: READER_OURS.replace(READER_IF, READER_MARKED) }
+const READER_SIDES = { [`/w/slate :2:${READER_REL}`]: READER_OURS, [`/w/slate :3:${READER_REL}`]: READER_OURS.replace(READER_IF, READER_IF_THEIRS) }
+const READER_BOTH = "  if (command.length > 5 && command !== 'ok') {\n"
+const resolveReader = (to: string) => ({ tool: 'Edit', file_path: READER, old_string: READER_MARKED, new_string: to })
+// The mod's panel and its line builder, each left in conflict by the same merge.
+const PANEL = `${DEMO}/register.tsx`
+const PANEL_REL = 'payload/mods/demo/hooks/register.tsx'
+const PANEL_ON = "  on('session.start', async ($, e, next) => {\n"
+const PANEL_MARKED = marked(PANEL_ON, PANEL_ON.replace('session.start', 'session.end'))
+const LINES_REL = 'payload/mods/demo/hooks/card.ts'
+const LINES_EACH = '  card.steps.forEach((s, i) => {\n'
+const LINES_DIVIDED = `${LINES_EACH}    if (i > 0) lines.push({ divider: true })\n`
+const LINES_MARKED = marked(LINES_EACH, LINES_DIVIDED)
+const CONFLICT_UNREAD = "could not read this branch's side of every such file"
+
+test("#3920: an Edit, MultiEdit or Write resolving the conflict a merge left in a mod hook file that draws nothing passes, judged against this branch's side, and so does one beside other hook files the merge left in conflict", withKit, async ($, on) => {
+  const w = world($, on, { files: { ...READER_FILES }, blobs: { ...READER_SIDES } })
+  expect(refusalOf(await call($, resolveReader(READER_BOTH)))).toBe('')
+  expect(refusalOf(await call($, { tool: 'MultiEdit', file_path: READER, edits: [{ old_string: READER_MARKED, new_string: READER_IF_THEIRS }] }))).toBe('')
+  expect(refusalOf(await call($, { tool: 'Write', file_path: READER, content: READER_OURS.replace(READER_IF, READER_BOTH) }))).toBe('')
+  expect(w.ran.length).toBe(3)
+  // The panel and the line builder in conflict too: each is read from this branch's side.
+  w.files[PANEL] = DRAWS_TEXT.replace(PANEL_ON, PANEL_MARKED)
+  w.blobs[`/w/slate :2:${PANEL_REL}`] = DRAWS_TEXT
+  w.files[LINES] = LINES_TEXT.replace(LINES_EACH, LINES_MARKED)
+  w.blobs[`/w/slate :2:${LINES_REL}`] = LINES_TEXT
+  expect(refusalOf(await call($, resolveReader(READER_BOTH)))).toBe('')
+  expect(w.ran.length).toBe(4)
+  expect(w.asked).toEqual([])
+  // Each side is asked for once, and only of a file holding a conflict: keys.ts is never asked for.
+  const sidesRead = w.gitRuns.filter(r => r.includes('cat-file blob :2:'))
+  expect(new Set(sidesRead.slice(3))).toEqual(new Set([READER_REL, PANEL_REL, LINES_REL].map(rel => `git -C /w/slate cat-file blob :2:${rel}`)))
+  expect(sidesRead.length).toBe(6)
+  // A file holding no conflict asks git nothing.
+  w.files[READER] = READER_OURS
+  w.files[PANEL] = DRAWS_TEXT
+  w.files[LINES] = LINES_TEXT
+  const asked = w.gitRuns.length
+  expect(refusalOf(await call($, { tool: 'Edit', file_path: READER, old_string: 'command.length > 3', new_string: 'command.length > 4' }))).toBe('')
+  expect(w.gitRuns.slice(asked).filter(r => r.includes('cat-file') || r.includes('REBASE_HEAD'))).toEqual([])
+})
+
+test("#3920: a resolution that brings in drawing code this branch's side lacks is still held, in the reader and in the mod's line builder", withKit, async ($, on) => {
+  const w = world($, on, { files: { ...READER_FILES }, blobs: { ...READER_SIDES } })
+  const held = (input: Record<string, unknown>) => call($, input).then(r => refusalOf(r).includes(SKIP_QUESTION))
+  // A run of styled text built in the reader, by the Edit that takes the markers out and by a Write.
+  const ROW = "export const row = (t: string) => [{ text: t, color: 'warning' }]\n"
+  const HEAD = 'export const words = (command: string): string[] => {\n'
+  expect(await held({ tool: 'Edit', file_path: READER, old_string: `${HEAD}${READER_MARKED}`, new_string: `${ROW}${HEAD}${READER_IF}` })).toBe(true)
+  expect(await held({ tool: 'Write', file_path: READER, content: `${READER_OURS}${ROW}` })).toBe(true)
+  // The line builder the panel draws from: the other side's divider is asked about, this branch's own lines pass.
+  w.files[LINES] = LINES_TEXT.replace(LINES_EACH, LINES_MARKED)
+  w.blobs[`/w/slate :2:${LINES_REL}`] = LINES_TEXT
+  w.blobs[`/w/slate :3:${LINES_REL}`] = LINES_TEXT.replace(LINES_EACH, LINES_DIVIDED)
+  const lines = (to: string) => ({ tool: 'Edit', file_path: LINES, old_string: LINES_MARKED, new_string: to })
+  expect(await held(lines(LINES_DIVIDED))).toBe(true)
+  expect(w.ran).toEqual([])
+  expect(await held(lines(LINES_EACH))).toBe(false)
+  expect(w.ran.length).toBe(1)
+})
+
+test("#3920: a conflict resolved one hunk at a time passes edit by edit where nothing drawn changes, and the Edit taking the last markers out with drawing code brought in is still held", withKit, async ($, on) => {
+  const LAST = '  return []\n'
+  const LAST_MARKED = marked(LAST, "  return ['']\n")
+  const TWO = READER_OURS.replace(READER_IF, READER_MARKED).replace(LAST, LAST_MARKED)
+  const ROW = "export const row = (t: string) => [{ text: t, color: 'warning' }]\n"
+  const w = world($, on, { files: { ...DEMO_FILES, [READER]: TWO }, blobs: { ...READER_SIDES } })
+  const held = (input: Record<string, unknown>) => call($, input).then(r => refusalOf(r).includes(SKIP_QUESTION))
+  // The second hunk first, which leaves the first standing, its lines opening a block each (#1756).
+  const second = { tool: 'Edit', file_path: READER, old_string: LAST_MARKED, new_string: "  return ['']\n" }
+  expect(await held(second)).toBe(false)
+  w.files[READER] = edited(TWO, second)
+  const HEAD = 'export const words = (command: string): string[] => {\n'
+  expect(await held({ tool: 'Edit', file_path: READER, old_string: `${HEAD}${READER_MARKED}`, new_string: `${ROW}${HEAD}${READER_IF}` })).toBe(true)
+  expect(await held(resolveReader(READER_BOTH))).toBe(false)
+  // The first hunk first, which leaves the second standing between lines that close.
+  w.files[READER] = TWO
+  expect(await held(resolveReader(READER_BOTH))).toBe(false)
+  w.files[READER] = edited(TWO, resolveReader(READER_BOTH))
+  expect(await held({ tool: 'Edit', file_path: READER, old_string: `${LAST_MARKED}}\n`, new_string: `${LAST}}\n${ROW}` })).toBe(true)
+  expect(await held({ tool: 'Edit', file_path: READER, old_string: LAST_MARKED, new_string: LAST })).toBe(false)
+  expect(w.ran.length).toBe(4)
+})
+
+test("#3920: an Edit or Write resolving a conflict in a screen file is judged against this branch's side: one changing what it draws is still held, one changing only data or nothing passes", withKit, async ($, on) => {
+  const RESULT_REL = 'src/app/my-offers/result/page.tsx'
+  const MAIN = '    <main className="p-4">\n'
+  const MAIN_MARKED = marked(MAIN, MAIN.replace('p-4', 'p-8'))
+  const BAND = "    await $.modkit.bandRow({ mod: 'demo', id: 'steps', slot: 'steps', lines: cardLines(card) as never })\n"
+  const BAND_MARKED = marked(BAND, BAND.replace("slot: 'steps'", "slot: 'top'"))
+  const w = world($, on, {
+    files: { ...DEMO_FILES, [RESULT]: RESULT_TEXT.replace(MAIN, MAIN_MARKED), [PANEL]: DRAWS_TEXT.replace(BAND, BAND_MARKED) },
+    blobs: { [`/w/slate :2:${RESULT_REL}`]: RESULT_TEXT, [`/w/slate :2:${PANEL_REL}`]: DRAWS_TEXT },
+  })
+  const held = (input: Record<string, unknown>) => call($, input).then(r => refusalOf(r).includes(SKIP_QUESTION))
+  // An app page: the other side's wider padding is asked about, by Edit and by Write.
+  expect(await held({ tool: 'Edit', file_path: RESULT, old_string: MAIN_MARKED, new_string: MAIN.replace('p-4', 'p-8') })).toBe(true)
+  expect(await held({ tool: 'Write', file_path: RESULT, content: RESULT_TEXT.replace('p-4', 'p-8') })).toBe(true)
+  // A mod's panel: the other side's slot for its band row is asked about.
+  expect(await held({ tool: 'Edit', file_path: PANEL, old_string: BAND_MARKED, new_string: BAND.replace("slot: 'steps'", "slot: 'top'") })).toBe(true)
+  expect(w.ran).toEqual([])
+  // This branch's own lines kept, or a data prop alone changed with them, show nothing new.
+  expect(await held({ tool: 'Edit', file_path: RESULT, old_string: MAIN_MARKED, new_string: MAIN })).toBe(false)
+  expect(await held({ tool: 'Write', file_path: RESULT, content: RESULT_TEXT.replace('xbc={xbc}', "xbc={leadXbc ?? ''}") })).toBe(false)
+  expect(await held({ tool: 'Edit', file_path: PANEL, old_string: BAND_MARKED, new_string: BAND })).toBe(false)
+  expect(w.ran.length).toBe(3)
+})
+
+test("#3920: with this branch's side of a conflict not to be read (no such side in the index, git failing, a rebase under way), the edit is held as before and the refusal says why", withKit, async ($, on) => {
+  // Changed on the other side only, as git holds a file this branch deleted: stages 1 and 3 alone.
+  const w = world($, on, { files: { ...READER_FILES }, blobs: { [`/w/slate :3:${READER_REL}`]: READER_SIDES[`/w/slate :3:${READER_REL}`] as string } })
+  const why = async (input: Record<string, unknown> = resolveReader(READER_BOTH)) => refusalOf(await call($, input))
+  const none = await why()
+  expect(none).toContain(SKIP_QUESTION)
+  expect(none).toContain(CONFLICT_UNREAD)
+  expect(none).toContain(`git cat-file blob :2:${READER_REL} exited 128: fatal: path '${READER_REL}' is in the index, but not at stage 2`)
+  // No side of it in the index at all: conflict markers in a file git holds merged, or does not hold.
+  delete w.blobs[`/w/slate :3:${READER_REL}`]
+  expect(await why()).toContain(`git cat-file blob :2:${READER_REL} exited 128: fatal: path ':2:${READER_REL}' does not exist`)
+  // git not run at all, or its answer too long to read whole.
+  Object.assign(w.blobs, READER_SIDES)
+  w.ctl.gitBlob = 'throws'
+  expect(await why()).toContain(`git cat-file blob :2:${READER_REL} could not be run`)
+  w.ctl.gitBlob = 'truncated'
+  expect(await why()).toContain(`git cat-file blob :2:${READER_REL} gave more than could be read whole`)
+  w.ctl.gitBlob = undefined
+  expect(await why()).toBe('')
+  // A rebase under way, where the side git keeps as this branch's is the branch rebased onto: no
+  // side is asked for. Nor where git cannot say whether one is under way.
+  const REBASING = '/w/slate rev-parse --verify --quiet REBASE_HEAD^{commit}'
+  const sidesRead = () => w.gitRuns.filter(r => r.includes('cat-file')).length
+  const before = sidesRead()
+  w.gitSays[REBASING] = `${'3f5c1cd5a8'.repeat(4)}\n`
+  const rebase = await why()
+  expect(rebase).toContain(SKIP_QUESTION)
+  expect(rebase).toContain(CONFLICT_UNREAD)
+  expect(rebase).toContain('a rebase is under way')
+  w.gitSays[REBASING] = { fails: 'fatal: not a git repository', code: 128 }
+  expect(await why()).toContain('whether a rebase is under way could not be read: git rev-parse --verify --quiet REBASE_HEAD^{commit} exited 128: fatal: not a git repository')
+  w.gitSays[REBASING] = 'throws'
+  expect(await why()).toContain('whether a rebase is under way could not be read: git rev-parse --verify --quiet REBASE_HEAD^{commit} could not be run')
+  expect(sidesRead()).toBe(before)
+  delete w.gitSays[REBASING]
+  // Another hook file in conflict whose side cannot be read leaves the mod unread: held, naming that file.
+  w.files[PANEL] = DRAWS_TEXT.replace(PANEL_ON, PANEL_MARKED)
+  const beside = await why()
+  expect(beside).toContain(SKIP_QUESTION)
+  expect(beside).toContain(CONFLICT_UNREAD)
+  expect(beside).toContain(`git cat-file blob :2:${PANEL_REL} exited 128`)
+  expect(beside.includes(`git cat-file blob :2:${READER_REL} `)).toBe(false)
+  // A screen file alike: its own side not to be read, it is judged against the conflict, saying why.
+  const RESULT_REL = 'src/app/my-offers/result/page.tsx'
+  const MAIN = '    <main className="p-4">\n'
+  w.files[RESULT] = RESULT_TEXT.replace(MAIN, marked(MAIN, MAIN.replace('p-4', 'p-8')))
+  const page = await why({ tool: 'Write', file_path: RESULT, content: RESULT_TEXT })
+  expect(page).toContain(SKIP_QUESTION)
+  expect(page).toContain(CONFLICT_UNREAD)
+  expect(page).toContain(`git cat-file blob :2:${RESULT_REL} exited 128`)
+  expect(w.ran.length).toBe(1)
 })
 
 test('#3017: an untracked scratch copy of a rendering mod file is judged as #2991 left it: written, held; taken away, run', withKit, async ($, on) => {

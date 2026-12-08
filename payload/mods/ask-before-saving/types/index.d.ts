@@ -1,4 +1,4 @@
-/** A save to lasting memory, or a removal of it (#3402), refused until Claude asks Dan in Claude Code's dialog and he answers (#777). */
+/** A save to lasting memory, a removal of it (#3402), or a run that only hands it to a script (#3811), refused until Claude asks Dan in Claude Code's dialog and he answers (#777). */
 export type AskBeforeSavingQuestion = {
   /** The refused call's tool_use_id, which the dialog's `metadata.source` names. */
   id: string
@@ -18,6 +18,21 @@ export type AskBeforeSavingQuestion = {
    * removal's own, with its own answers, and `files` holds only the lasting memory a move lands on.
    */
   removes?: AskBeforeSavingRemoval[]
+  /**
+   * Set when the call is a shell command that only hands lasting memory to a script or a program
+   * (#3811): every file in `files` is one it hands over and none is one its own words write. The
+   * question is then the run's own, with its own two answers, and never a save's.
+   */
+  run?: AskBeforeSavingRun
+}
+
+/**
+ * What a run that only hands lasting memory over hands it to (#3811): each program the write reader
+ * does not know with the file it is handed, in the reader's own words. A file of the run that is not
+ * listed here is handed to a script file.
+ */
+export type AskBeforeSavingRun = {
+  unknown: { file: string; program: string; why: string; remedy: string }[]
 }
 
 /**
@@ -76,8 +91,9 @@ export type AskBeforeSavingRemoval = {
 
 /**
  * An answer of Dan's waiting for Claude to send the call again: a save he answered For good (#738),
- * or a removal he answered Delete, Move or Empty (#3402), which sets `removes`. For a removal,
- * `files` holds only the lasting memory a move lands on.
+ * a removal he answered Delete, Move or Empty (#3402), which sets `removes`, or a run he answered
+ * Run it (#3811), which sets `run`. For a removal, `files` holds only the lasting memory a move
+ * lands on; for a run, the lasting memory the command hands over.
  */
 export type AskBeforeSavingApproval = {
   /** The question's id. */
@@ -128,6 +144,13 @@ export type AskBeforeSavingApproval = {
    * lets a removal through (rules.ts coversRemoval).
    */
   removes?: AskBeforeSavingRemoval[]
+  /**
+   * Set on an approval of a run (#3811), Dan's Run it on the run's own question: the command that
+   * only hands the lasting memory in `files` to a script or a program. It lets that one command
+   * through once and is no approval of a save: it covers no write the command's own words name, and
+   * no index line. An approval without it never lets such a run through.
+   */
+  run?: AskBeforeSavingRun
 }
 
 /**
@@ -164,6 +187,7 @@ export type AskBeforeSaving = {
    * that writes ~/.claude/LESSONS.md is refused at this mod's check whatever is answered here
    * (#3343), so never take a true for a Bash call as leave to run it past that check.
    * An approval of a removal (#3402) is never answered true here: it is no approval of a save.
+   * Nor is an approval of a run that only hands lasting memory to a script (#3811).
    */
   isApproved: (call: { tool: string; input: Record<string, unknown> }) => Promise<{ isApproved: boolean }>
 }
@@ -175,9 +199,11 @@ declare module 'claude-code' {
   interface PluginState {
     /**
      * In $.state so a reload of the mod keeps them, and dropped at session end: the refused saves
-     * (and since #3402 the refused removals) waiting for Claude to ask Dan in the dialog, the rules he gave for this session only, his
-     * latest message, read for the words that already make a rule permanent, and the saves he
-     * answered For good that Claude has yet to send again, beside the lessons he answered Add to
+     * (and since #3402 the refused removals, and since #3811 the runs, a shell command that only
+     * hands a lasting memory file to a script) waiting for Claude to ask Dan in the dialog, the
+     * rules he gave for this session only, his latest message, read for the words that already
+     * make a rule permanent, and the saves he answered For good that Claude has yet to send again
+     * (and the runs he answered Run it, #3811, `run` set), beside the lessons he answered Add to
      * LESSONS.md in the durable lesson picker (#867, `lesson` set) that Claude has yet to add, and
      * the index lines a saved memory file's For good still covers (#1794).
      */

@@ -48,6 +48,9 @@
 #   HOOK_TESTS_DEADLINE_RESERVE    seconds before that deadline every recheck must end (default 120)
 #   HOOK_TESTS_NOW            the epoch second that deadline is read against, set for tests (#1937);
 #                             unset, the real clock
+#   HOOK_TESTS_SUITE_SECONDS  a directory, set for tests (#4116): a suite with a file there, named as its
+#                             record is, has that file's whole number of seconds read as its time in
+#                             place of the clock; every other suite is timed by the clock
 #   HOOK_TESTS_JOB_STARTED    the epoch second the CI job started, recorded by the workflow's first step
 #   HOOK_TESTS_JOBS           how many suites run at once
 #   HOOK_TESTS_BUDGET         processes this whole run may have in flight (default: the cores up
@@ -73,6 +76,12 @@
 #   HOOK_TESTS_SLOT_WAIT      seconds the whole wait may last before refusing (unset: no bound;
 #                             claude-sync's pull sets it inside its own deadline, #2758)
 #   HOOK_TESTS_SLOT_HOLD      seconds a live holder keeps it before a waiter passes it over (2700)
+#   HOOK_TESTS_RESULTS        a folder where each suite's output, seconds and exit status are kept
+#                             the moment it ends, which outlives a stop (claude-sync's receive, #4432)
+#   HOOK_TESTS_BEGUN_FILE     a file written once the run holds the full suite slot, which the
+#                             receive starts its deadline from (#4432), holding results=kept or
+#                             results=none for whether that folder holds this run's results.
+#                             Neither reaches a suite.
 #   HOOK_TESTS_SLOT_SAY_EVERY, HOOK_TESTS_SLOT_POLL   how often a wait says it is still waiting (60)
 #                             and looks (2); HOOK_TESTS_SLOT_NOW, HOOK_TESTS_SLOT_SLEEP, seams for tests
 #   CI                        "true" makes a suite refused its lock a FAIL rather than NOT RUN (#1083)
@@ -159,6 +168,17 @@ export HOOK_TESTS_RUNNING=1
 # that list sets it again with the other seams once the run's throwaway folder exists.
 . "$SELF_DIR/lib/suite-isolation.sh" || { echo "run-all-tests: refusing to run: lib/suite-isolation.sh is missing, so every suite would write into the real records." >&2; exit 1; }
 suite_isolation_no_claude
+# The one reading of whether a process is still there (pid-lock.sh's pid_running), with three answers:
+# running, gone, and could not tell, which is what kill -0 gives for a process this shell may not
+# signal, under a sandbox that refuses signals. Every look below takes could not tell as still
+# running: a lane is not freed, a recheck is held to its allowance, and a watcher marker is not
+# blamed on a suite. Refused rather than guessed without it, since a two answer reading is the fault.
+# shellcheck source=lib/pid-lock.sh
+if ! { . "$SELF_DIR/lib/pid-lock.sh" 2>/dev/null && command -v pid_running >/dev/null 2>&1; }; then
+  echo "run-all-tests: refusing to run: lib/pid-lock.sh is missing, so whether a suite is still running could not be read." >&2
+  exit 1
+fi
+pid_not_gone(){ pid_running "$1"; [ "$?" -ne 1 ]; }
 # No suite started from here writes bytecode beside what it imports, whatever was inherited: one
 # importing from lib/ beside test-work-names.sh failed that suite on an unrelated pull request
 # (claude-config#2751). Same list, same file, as a suite started on its own gets when it arms.
@@ -265,6 +285,26 @@ case "${HOOK_TESTS_NOW:-}" in
     exit 1 ;;
 esac
 run_now() { if [ -n "${HOOK_TESTS_NOW:-}" ]; then printf '%s\n' "$HOOK_TESTS_NOW"; else date +%s; fi; }
+
+# The same seam for a suite's own time (claude-config#4116): a test of how readings become records
+# and launch order sets each reading, because a fixture suite that does nothing reads 0 or 1 by where
+# a second boundary falls, and more on a loaded machine (L290). Checked whole before anything runs,
+# so a reading nobody can read is refused here rather than replaced by the clock unseen (L50).
+if [ -n "${HOOK_TESTS_SUITE_SECONDS:-}" ]; then
+  if [ ! -d "$HOOK_TESTS_SUITE_SECONDS" ]; then
+    echo "run-all-tests: HOOK_TESTS_SUITE_SECONDS='$HOOK_TESTS_SUITE_SECONDS' is not a directory. Refusing rather than timing every suite by the clock instead." >&2
+    exit 1
+  fi
+  for _ss_f in "$HOOK_TESTS_SUITE_SECONDS"/*; do
+    [ -f "$_ss_f" ] || continue
+    _ss_v=""; IFS= read -r _ss_v < "$_ss_f" || true
+    case "$_ss_v" in
+      ''|*[!0-9]*)
+        echo "run-all-tests: $_ss_f in HOOK_TESTS_SUITE_SECONDS holds '$_ss_v', not a whole number of seconds. Refusing rather than timing that suite by the clock instead." >&2
+        exit 1 ;;
+    esac
+  done
+fi
 
 # How many suites run at once (claude-config#125). Since #120 this reads every directory in the
 # repo, which was 37 suites and about five minutes run one after another when #125 was written,
@@ -411,7 +451,8 @@ live_store_regenerated_with_lessons(){ # <path> -> 0 when that is the change it 
 #
 # settings.json has a writer that is neither the sync nor a suite: whoever is at the keyboard.
 # Claude Code saves it on /model, on a plugin toggle and on a permission granted for good, and Dan
-# edits it by hand. On 2026-10-30 one hand edit at 6:41 PM ET was enough to fail a full run as
+# edits it by hand (a change under permissions is not one this guard excuses, see 3 below). On
+# 2026-10-30 one hand edit at 6:41 PM ET was enough to fail a full run as
 # live-store-pollution (#1964 traced it). live_store_only_gained cannot excuse that: a key added at
 # the end puts a comma on the line before it, and Claude Code rewrites the whole file in its own
 # layout, so every save reads as lines changed.
@@ -432,7 +473,10 @@ live_store_regenerated_with_lessons(){ # <path> -> 0 when that is the change it 
 #      so a suite bound to the real path, writing it through the code it tests, changes one of the
 #      settings below. Those stay counted whoever changed them, a person's /effort pick on a shared
 #      model included, because the two are indistinguishable there and a suite is the costlier
-#      mistake to excuse. A real apply is excused already, by the sync's own record.
+#      mistake to excuse. Since the sync adds the shared deny rules under permissions (#3563), that
+#      covers any change under permissions too: a permission granted for good during a run, or a
+#      rule added by hand, is counted and no longer excused. A real apply is excused already, by
+#      the sync's own record.
 #
 # The name of a setting alone would excuse a suite that writes that name; it is the three together
 # that do the work. What still gets through, and is said in the verdict rather than hidden: a suite
@@ -444,7 +488,7 @@ live_store_regenerated_with_lessons(){ # <path> -> 0 when that is the change it 
 # so it is typed here and test-live-settings-edit.sh fails when claude-sync writes a setting it does
 # not name: hooks (the hooks block), env (CLAUDE_CODE_PLUGIN_DIRS, the mods), statusLine (#772), and
 # every setting SHARED_SETTINGS_ALLOWED lets payload/settings.shared.json carry (#695).
-LIVE_SETTINGS_CONFIG_KEYS="hooks env statusLine ultracode modelSettings skillListingMaxDescChars outputStyle claudeMdExcludes"
+LIVE_SETTINGS_CONFIG_KEYS="hooks env statusLine ultracode modelSettings skillListingMaxDescChars outputStyle claudeMdExcludes permissions promptCacheTtl"
 live_settings_changed_by_hand(){ # <path> -> 0, printing the settings that changed, when that is the change
   local path="$1" copy changed
   [ "$path" = "${CLAUDE_HOME:-$HOME/.claude}/settings.json" ] || return 1
@@ -543,7 +587,7 @@ watch_marker_is_not_ours(){ # <marker path> -> 0 when something outside this run
   # without a trailing newline is exactly that, so the value is judged rather than the exit code.
   read -r pid < "$1" 2>/dev/null || true
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$pid" 2>/dev/null || return 1
+  pid_not_gone "$pid" || return 1
   p="$pid"
   while [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$hops" -lt 40 ]; do
     [ "$p" = "$$" ] && return 1
@@ -624,6 +668,78 @@ KEPT_OUTPUT_MAX_DAYS=30
 KEPT_OUTPUT_PER_LABEL=3
 KEPT_OUTPUT_MAX_KB=20480
 
+# Where each suite's result is kept the moment it ends, for a caller that may stop this run before
+# its report (claude-config#4432). claude-sync's receive sets it: it stops the run at its deadline,
+# and everything else a suite leaves is in WORK, which runner_cleanup removes on the way out, so a
+# stopped receive said nothing about any suite. Each result is the suite's output, seconds, load
+# and exit status, as WORK holds them, under results_name, the exit status written last, so a suite
+# killed mid write has no exit status there and reads as not finished. `suites` lists every suite
+# this run found, so a reader can name the ones that did not finish.
+#
+# And the moment the run has this Mac's full suite slot, written to HOOK_TESTS_BEGUN_FILE, which
+# claude-sync starts its deadline from, so the wait for the slot no longer comes out of the suite's
+# own time (#4432).
+#
+# Read into this run's own variables and taken out of the environment at once: a suite that starts
+# a runner over a fixture would otherwise empty and refill the receive's results with its fixture's.
+RESULTS="${HOOK_TESTS_RESULTS:-}"
+BEGUN_FILE="${HOOK_TESTS_BEGUN_FILE:-}"
+unset HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE
+
+# A result's file name: the suite's path inside the folder above this script, which is the
+# installed config for a receive, or its whole path when it is outside it, encoded as suite_key
+# encodes, so two paths never share a name.
+results_name(){   # results_name <suite path> -> the name, with no extension
+  local _rn="$1"
+  case "$_rn" in /*) ;; *) _rn="$PWD/$_rn" ;; esac
+  case "$_rn" in "${SELF_DIR%/*}"/*) _rn="${_rn#"${SELF_DIR%/*}"/}" ;; esac
+  printf '%s' "$_rn" | sed 's/%/%25/g; s#/#%2F#g'
+}
+
+# Starts the results of a run that now holds the slot: what an earlier run left is removed and the
+# list of this run's suites written. Said, never silent, when the folder cannot be used, and the run
+# then keeps nothing there rather than half of it.
+results_begin(){
+  [ -n "$RESULTS" ] || return 0
+  if ! mkdir -p "$RESULTS" 2>/dev/null; then
+    echo "run-all-tests: could not create $RESULTS, so no suite's result is kept as it ends and a stopped run will say nothing about any suite." >&2
+    RESULTS=""
+    return 0
+  fi
+  find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.out' -o -name '*.sec' -o -name '*.load' -o -name '*.rc' -o -name '.keeping.*' -o -name suites \) -exec rm -f {} + 2>/dev/null
+  # Checked rather than trusted: a result an earlier run left would read as this run's.
+  _rb_left="$(find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.rc' -o -name suites \) 2>/dev/null | sed -n 1p)"
+  if [ -n "$_rb_left" ]; then
+    echo "run-all-tests: an earlier run's results in $RESULTS could not be removed ($_rb_left), so none of this run's are kept there and a stopped run will say nothing about any suite." >&2
+    RESULTS=""
+    return 0
+  fi
+  _rb_tmp="$RESULTS/.keeping.suites.$$"
+  : > "$_rb_tmp" 2>/dev/null || { echo "run-all-tests: could not write in $RESULTS, so no suite's result is kept as it ends." >&2; RESULTS=""; return 0; }
+  for _rb_s in ${suites[@]+"${suites[@]}"}; do
+    printf '%s\t%s\n' "$(results_name "$_rb_s")" "${_rb_s##*/}" >> "$_rb_tmp"
+  done
+  mv -f "$_rb_tmp" "$RESULTS/suites"
+}
+
+# Keeps one finished suite's result, from WORK, each file written beside its place and renamed
+# over it, the exit status last.
+results_keep(){   # results_keep <index> <suite path>
+  [ -n "$RESULTS" ] || return 0
+  local _rk_n _rk_e
+  _rk_n="$(results_name "$2")"
+  for _rk_e in out sec load rc; do
+    if [ -f "$WORK/$1.$_rk_e" ] && cp "$WORK/$1.$_rk_e" "$RESULTS/.keeping.$_rk_n.$_rk_e" 2>/dev/null \
+       && mv -f "$RESULTS/.keeping.$_rk_n.$_rk_e" "$RESULTS/$_rk_n.$_rk_e" 2>/dev/null; then
+      :
+    else
+      rm -f "$RESULTS/.keeping.$_rk_n.$_rk_e" 2>/dev/null
+      echo "run-all-tests: the $_rk_e of ${2##*/} could not be kept in $RESULTS, so it reads there as not finished." >&2
+      return 0
+    fi
+  done
+}
+
 # A record is keyed on the suite's path WITHIN the repo, so the same suite is recognised in a
 # worktree, in a second clone, and on the other Mac. A suite that is not under the repo has no such
 # path, so it gets no key and no record at all: there is nothing stable to key it on, and it is
@@ -681,31 +797,59 @@ suite_record(){   # suite_record <suite path> -> sets _rec_sec, _rec_checks and 
 # The figure a suite is ranked by after a run, from what its record held and what this run
 # measured (claude-config#3388). Prints `<seconds> <share>`.
 #
+# A measurement is whole seconds read off the clock at each end of the suite's run, so a reading of
+# R says only that the suite took more than R - 1 seconds and less than R + 1 (claude-config#4116).
+# A suite taking 1.0 to 1.9 seconds reads 1 or 2 by where a second boundary falls, and one at 0.0 to
+# 0.9 reads 0 or 1. Every bound below uses the reading as that range and nothing finer.
+#
 # A measurement at a share no larger than the figure's replaces it, as does any measurement when
 # there is no figure or nothing says what share the figure was measured at: it is the closer
 # description of what the suite costs in an ordinary lane, which is the question the launch order
-# asks (which suite becomes the tail of the run if it does NOT get lane 1).
+# asks (which suite becomes the tail of the run if it does NOT get lane 1). Except that a reading
+# within one second of the figure leaves the seconds alone, and only takes the smaller share: such a
+# reading is the same time read off a whole second clock, and replacing the figure with it moved a
+# suite of one to two seconds across the quick suites on about one run in two (20 and 19 of 39 pairs
+# of runs back to back, measured 2026-12-01 and 2026-12-03 for #4116). So a figure moves only on a reading two
+# seconds or more away from it.
 #
 # A measurement at a LARGER share cannot replace it, because it describes a suite given more of the
 # machine. It is still evidence, within two bounds that need no model of how a suite divides its
-# work. More slots never make a suite slower, so the figure is at least what was just measured; and
-# s slots cannot make it more than s/r times quicker than r slots, so the figure is at most the new
-# seconds times new share over the figure's share. The measurement is whole seconds rounded down, so
-# the ceiling uses one second more than it read. The floor raises a suite that got slower; the
+# work. More slots never make a suite slower, so the figure is at least what the suite was just
+# measured to take, which is more than one second less than it read; and s slots cannot make it more
+# than s/r times quicker than r slots, so the figure is at most the new seconds times new share over
+# the figure's share, from one second more than it read. The floor raises a suite that got slower; the
 # ceiling brings down a suite that got quicker while lane 1 kept it from being measured anywhere
-# else, which would otherwise keep lane 1 for good on a figure from before it changed.
+# else, which would otherwise keep lane 1 for good on a figure from before it changed. Within one
+# second of the figure neither bound can move it, the same hold as above.
+#
+# What this never records: a suite whose time stays within one second either side of its figure,
+# so a change of up to just under two seconds (from one second below the figure to one second above
+# it) can stand unrecorded for good. That is the clock's own error on every reading, so no reading
+# could tell it from no change. A change past that is recorded on the first run that reads two
+# seconds away, and once the time is two seconds past the figure every run reads that far. The
+# figure decides only the launch order and the deal into CI parts; the run's printed times and the
+# cost ceiling read this run's own wall clock (wall_now), so a held figure never hides a slow run.
 #
 # On the 18 core Mac at a budget of 12, lane 1 is 6 slots: the sync suite's 7 minutes there bound
 # its one slot figure between 7 and 42 minutes, and its 23 to 27 minutes at one slot (both measured
 # 2026-11-20 and 2026-11-21, #2589) sit well inside, so an unchanged tree never moves it.
 rank_figure(){   # rank_figure <old seconds> <old share> <new seconds> <new share> -> "<seconds> <share>"
-  local _os="$1" _osh="$2" _ns="$3" _nsh="$4" _hi
-  if [ -z "$_os" ] || [ -z "$_osh" ] || [ -z "$_nsh" ] || [ "$_nsh" -le "$_osh" ]; then
+  local _os="$1" _osh="$2" _ns="$3" _nsh="$4" _hi _lo
+  if [ -z "$_os" ] || [ -z "$_osh" ] || [ -z "$_nsh" ]; then
     printf '%s %s' "$_ns" "$_nsh"
     return 0
   fi
+  if [ "$_nsh" -le "$_osh" ]; then
+    if [ "$_ns" -ge $(( _os - 1 )) ] && [ "$_ns" -le $(( _os + 1 )) ]; then
+      printf '%s %s' "$_os" "$_nsh"
+    else
+      printf '%s %s' "$_ns" "$_nsh"
+    fi
+    return 0
+  fi
   _hi=$(( ((_ns + 1) * _nsh + _osh - 1) / _osh ))
-  [ "$_os" -ge "$_ns" ] || _os="$_ns"
+  _lo=$(( _ns - 1 ))
+  [ "$_os" -ge "$_lo" ] || _os="$_lo"
   [ "$_os" -le "$_hi" ] || _os="$_hi"
   printf '%s %s' "$_os" "$_osh"
 }
@@ -713,6 +857,21 @@ rank_figure(){   # rank_figure <old seconds> <old share> <new seconds> <new shar
 suite_seconds(){   # suite_seconds <suite path> -> whole seconds (the ranked figure), or nothing
   suite_record "$1"
   printf '%s' "$_rec_sec"
+}
+
+# The figure the launch order compares, at the resolution a figure can be trusted to
+# (claude-config#3674). A suite's time is whole seconds read off the clock at each end of its run, so
+# one that takes a fraction of a second reads 0 or 1 by where a second boundary falls, and every run
+# writes the record the next run sorts by: two such suites would trade places from run to run. 0 and
+# 1 are the same reading and compare equal; 2 needs more than a whole second of running and is a real
+# difference. Equal figures go by file size, then by path, so suites that each take under a second
+# launch the same way every time. A suite taking between one and two seconds reads 1 or 2, and what
+# holds it still is rank_figure keeping its figure on a reading within one second (#4116), not this:
+# it ties with those suites, or leads them, by whichever reading it was first recorded at, on every
+# run. The check naming a wrong lead compares through this too, so it agrees with the order.
+rank_key(){   # rank_key <whole seconds> -> sets _rank_key
+  _rank_key="$1"
+  [ "$1" -gt 1 ] || _rank_key=0
 }
 
 # The line printed the moment each suite finishes (claude-config#1979). The report below waits for
@@ -1100,9 +1259,29 @@ _part_seconds(){ # _part_seconds <suite path> -> sets _sec to its measured secon
   case "$_v" in ''|*[!0-9]*) return 0 ;; esac
   _sec="$_v"
 }
+# HOW MANY PARTS, worked out on each run (claude-config#4355). A fixed number of parts lets each part
+# grow with the suites, so HOOK_TESTS_DEAL=auto deals into as many parts as keep the largest within
+# HOOK_TESTS_DEAL_PART_SECONDS of measured cost, the same unit the deal is made in (L296), and never
+# into more than HOOK_TESTS_DEAL_MAX_PARTS. It starts from the total over the target, and takes one
+# more part while any part holding more than one suite is still over the target. A part can stay
+# over the target in two ways, and the line it prints names each that holds: a suite that alone costs
+# more than the target, which no number of parts brings under it (the floor), and the cap, which
+# leaves a part of several suites over it. A number still deals into exactly that many parts.
+_deal_target=0; _deal_cap=0
+if [ "${HOOK_TESTS_DEAL:-}" = auto ]; then
+  if ! _deal_target="$(whole_above_zero "${HOOK_TESTS_DEAL_PART_SECONDS:-}")"; then
+    echo "run-all-tests: HOOK_TESTS_DEAL=auto needs HOOK_TESTS_DEAL_PART_SECONDS, the measured seconds one part may carry, as a positive whole number (got '${HOOK_TESTS_DEAL_PART_SECONDS:-}'). Refusing rather than guessing how many jobs the suites go to." >&2
+    exit 1
+  fi
+  if ! _deal_cap="$(whole_above_zero "${HOOK_TESTS_DEAL_MAX_PARTS:-}")"; then
+    echo "run-all-tests: HOOK_TESTS_DEAL=auto needs HOOK_TESTS_DEAL_MAX_PARTS, the most parts a run may use, as a positive whole number (got '${HOOK_TESTS_DEAL_MAX_PARTS:-}'). Refusing rather than guessing how many jobs the suites go to." >&2
+    exit 1
+  fi
+  HOOK_TESTS_DEAL=1
+fi
 if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
   if _wn_got="$(whole_above_zero "$HOOK_TESTS_DEAL")"; then HOOK_TESTS_DEAL="$_wn_got"; else
-    echo "run-all-tests: HOOK_TESTS_DEAL='$HOOK_TESTS_DEAL' is not a positive whole number of parts. Refusing rather than guessing how many jobs the suites go to." >&2
+    echo "run-all-tests: HOOK_TESTS_DEAL='$HOOK_TESTS_DEAL' is neither auto nor a positive whole number of parts. Refusing rather than guessing how many jobs the suites go to." >&2
     exit 1
   fi
   if [ "${#suites[@]}" -lt "$HOOK_TESTS_DEAL" ]; then
@@ -1112,7 +1291,25 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
   for s in "${suites[@]}"; do
     _part_rel "$s"; _part_seconds "$s"
     printf '%s\t%s\n' "$_rel" "$_sec"
-  done | awk -F'\t' -v n="$HOOK_TESTS_DEAL" '
+  done | awk -F'\t' -v n="$HOOK_TESTS_DEAL" -v target="$_deal_target" -v cap="$_deal_cap" '
+    # Longest first into the part with the least so far; ties by part number. Sets load[], where[]
+    # and count[]; sets multi to the largest part holding more than one suite (0 for none) and alone
+    # to the largest holding one (0 for none); returns the largest part.
+    function deal(parts,   i, p, s, best, top) {
+      for (p = 1; p <= parts; p++) { load[p] = 0; count[p] = 0 }
+      for (i = 1; i <= NR; i++) {
+        s = ord[i]; best = 1
+        for (p = 2; p <= parts; p++) if (load[p] < load[best]) best = p
+        load[best] += cost[s]; count[best]++; where[s] = best
+      }
+      top = 1; multi = 0; alone = 0
+      for (p = 1; p <= parts; p++) {
+        if (load[p] > load[top]) top = p
+        if (count[p] > 1) { if (!multi || load[p] > load[multi]) multi = p }
+        else if (!alone || load[p] > load[alone]) alone = p
+      }
+      return top
+    }
     { path[NR] = $1; sec[NR] = $2; if ($2 != "") { m[++k] = $2 + 0 } }
     END {
       # The median of what was measured, the stand in for a suite with no record (one second when
@@ -1128,17 +1325,34 @@ if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
         a = ord[i]; b = ord[j]
         if (cost[b] > cost[a] || (cost[b] == cost[a] && path[b] < path[a])) { ord[i] = b; ord[j] = a }
       }
-      for (p = 1; p <= n; p++) load[p] = 0
+      held = ""
+      if (target > 0) {
+        total = 0
+        for (i = 1; i <= NR; i++) total += cost[i]
+        n = int((total + target - 1) / target)
+        if (n > cap) n = cap
+        if (n > NR) n = NR
+        if (n < 1) n = 1
+        top = deal(n)
+        while (multi && load[multi] > target && n < cap && n < NR) top = deal(++n)
+        if (load[top] <= target) held = sprintf(" The largest part is %ds, within the %ds target per part.", load[top], target)
+        else {
+          if (alone && load[alone] > target) {
+            for (i = 1; i <= NR; i++) if (where[i] == alone) floorpath = path[i]
+            held = sprintf(" The floor: %s alone takes %ds, over the %ds target per part, so no number of parts brings it under.", floorpath, load[alone], target)
+          }
+          if (multi && load[multi] > target)
+            held = held sprintf(" AT THE CAP of %d parts: the largest part holding more than one suite is %ds, over the %ds target per part.", cap, load[multi], target)
+        }
+      } else deal(n)
       for (i = 1; i <= NR; i++) {
-        s = ord[i]; best = 1
-        for (p = 2; p <= n; p++) if (load[p] < load[best]) best = p
-        load[best] += cost[s]
-        printf "%d\t%s\t%d\t%s\n", best, path[s], cost[s], how[s]
+        s = ord[i]
+        printf "%d\t%s\t%d\t%s\n", where[s], path[s], cost[s], how[s]
         if (how[s] == "measured") measured++
       }
       line = ""
       for (p = 1; p <= n; p++) line = line sprintf(" part %d %ds;", p, load[p])
-      printf "run-all-tests: dealt %d suite(s) into %d part(s) by measured wall clock for %d of them, the median %ds for the rest:%s\n", NR, n, measured + 0, med, line > "/dev/stderr"
+      printf "run-all-tests: dealt %d suite(s) into %d part(s) by measured wall clock for %d of them, the median %ds for the rest:%s%s\n", NR, n, measured + 0, med, line, held > "/dev/stderr"
     }'
   exit $?
 fi
@@ -1258,6 +1472,15 @@ if [ "$_take_slot" = 1 ]; then
     _slot_rc=$?
     [ "$_slot_rc" -eq 0 ] || exit "$_slot_rc"
   fi
+fi
+# Only once the slot is held, so a second whole run queued behind this one never empties the
+# results of the run ahead of it.
+results_begin
+# It says whether this run's results are kept, so the caller never reads a folder this run could
+# not empty as this run's.
+if [ -n "$BEGUN_FILE" ]; then
+  if [ -n "$RESULTS" ]; then _bg_said="results=kept"; else _bg_said="results=none"; fi
+  printf '%s\n' "$_bg_said" > "$BEGUN_FILE" 2>/dev/null || echo "run-all-tests: could not write $BEGUN_FILE, so the run that started this one cannot tell when the suites began." >&2
 fi
 if [ "$ran" -gt 0 ]; then
   # The share each suite may take. Worked out HERE, because it depends on how many suites there
@@ -1708,11 +1931,11 @@ LIVECOPY
     i=0
     for suite in "${suites[@]}"; do
       _sec="$(suite_seconds "$suite")"
-      if [ -n "$_sec" ]; then _have=1; else _have=0; _sec=0; fi
+      if [ -n "$_sec" ]; then _have=1; rank_key "$_sec"; _sec="$_rank_key"; else _have=0; _sec=0; fi
       printf '%s	%s	%s	%s	%s\n' \
         "$_have" "$_sec" "$(wc -c < "$suite" | tr -d ' ')" "$i" "$suite"
       i=$((i + 1))
-    done | sort -t "$(printf '\t')" -k1,1nr -k2,2nr -k3,3nr
+    done | sort -t "$(printf '\t')" -k1,1nr -k2,2nr -k3,3nr -k5,5
   )"
   _timed="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" '$1 == 1' | grep -c . || true)"
   echo "run-all-tests: launch order from measured wall clock for ${_timed:-0} of $ran suite(s), file size for the rest"
@@ -1736,13 +1959,13 @@ LIVECOPY
     # suite launching into a share that has just come free takes that share and the total in flight
     # stays put. bash 3.2 has no `wait -n`, so the lanes are polled; the sleep is short enough not
     # to matter beside a suite that takes seconds, and the loop can never spin free because it only
-    # continues once a pid has really gone.
+    # continues once a pid has really gone. A suite whose pid could not be tested keeps its lane.
     lane=0
     while [ "$lane" -eq 0 ]; do
       _l=1
       while [ "$_l" -le "$at_once" ]; do
         p="${lane_pid[$_l]:-}"
-        if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then lane="$_l"; break; fi
+        if [ -z "$p" ] || ! pid_not_gone "$p"; then lane="$_l"; break; fi
         _l=$(( _l + 1 ))
       done
       [ "$lane" -eq 0 ] && sleep 0.2
@@ -1769,6 +1992,13 @@ LIVECOPY
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
       # list by how busy the machine was rather than by the suite (L323). Never below zero.
       _spent="$SECONDS"
+      if [ -n "${HOOK_TESTS_SUITE_SECONDS:-}" ]; then
+        _ss_k="$(suite_key "$suite")"
+        if [ -n "$_ss_k" ] && [ -f "$HOOK_TESTS_SUITE_SECONDS/$_ss_k" ]; then
+          _ss_v=""; IFS= read -r _ss_v < "$HOOK_TESTS_SUITE_SECONDS/$_ss_k" || true
+          case "$_ss_v" in ''|*[!0-9]*) ;; *) _spent="$_ss_v" ;; esac
+        fi
+      fi
       _waited="$(grep -E '^SUITE-LOCK-WAITED [0-9]+$' "$WORK/$idx.out" 2>/dev/null | tail -1)"
       _waited="${_waited#SUITE-LOCK-WAITED }"
       case "$_waited" in
@@ -1789,6 +2019,7 @@ LIVECOPY
       # its output is judged below, by which time the moment has passed (claude-config#1083).
       load_average_one_minute > "$WORK/$idx.load" 2>/dev/null
       printf '%s' "$_src" > "$WORK/$idx.rc"
+      results_keep "$idx" "$suite"
       # Its place in the order suites finished, taken by creating done.<n>: mkdir either makes the
       # folder or fails because another suite just did, so two suites finishing at once never print
       # the same count. It starts from how many are taken already, so it is normally one mkdir, and
@@ -2281,10 +2512,10 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         if [ -n "$_fl_stop_at" ] && [ "$_fl_stop_at" -lt "$_fl_cut" ]; then
           _fl_cut="$_fl_stop_at"; _fl_by_deadline=1
         fi
-        while kill -0 "$_fl_pid" 2>/dev/null && [ "$SECONDS" -lt "$_fl_cut" ]; do
+        while pid_not_gone "$_fl_pid" && [ "$SECONDS" -lt "$_fl_cut" ]; do
           sleep "$FLAKE_RECHECK_POLL"
         done
-        if kill -0 "$_fl_pid" 2>/dev/null; then
+        if pid_not_gone "$_fl_pid"; then
           # It outlasted its deadline, so it is not a flake and it is not a clean failure either.
           # Said out loud rather than folded into the FAIL line, because a suite that hangs on the
           # second run is a different problem from one that fails on it (L11). And which deadline,
@@ -2433,8 +2664,8 @@ echo
 # by its share finished there sooner than suites it would outlast in any other lane, and comparing
 # wall clocks named a correct lead as wrong: in this run that is what made the next one lead with
 # something else. The figure is what the next run will order by, so this says the lead was wrong
-# exactly when the next run will lead with another suite. Strictly more, so a tie, settled by size,
-# is not called wrong; and a lead with no figure at all is not judged.
+# exactly when the next run will lead with another suite. Strictly more as rank_key compares, so a
+# tie, settled by size and path, is not called wrong; and a lead with no figure at all is not judged.
 if [ -n "${launch_order:-}" ] && [ -n "${rank_now[*]+set}" ]; then
   _lead_i="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NR == 1 { print $4 }')"
   _lead_first="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NR == 1 { print $5 }')"
@@ -2446,7 +2677,8 @@ if [ -n "${launch_order:-}" ] && [ -n "${rank_now[*]+set}" ]; then
     _lf="${rank_now[$_li]:-}"
     case "$_lf:$_lead_top" in
       *[!0-9:]*|:*|*:) ;;
-      *) if [ "$_lf" -gt "$_lead_top" ]; then _lead_top="$_lf"; _lead_slowest="${suite##*/}"; fi ;;
+      *) rank_key "$_lead_top"; _lk_top="$_rank_key"; rank_key "$_lf"
+        if [ "$_rank_key" -gt "$_lk_top" ]; then _lead_top="$_lf"; _lead_slowest="${suite##*/}"; fi ;;
     esac
     _li=$((_li + 1))
   done
@@ -2578,7 +2810,7 @@ if [ -n "${_live_before:-}" ] && [ "$_live_before" != "$_live_after" ]; then
       continue
     fi
     if _lc_settings="$(live_settings_changed_by_hand "$_lc_path")"; then
-      _lc_noted="$_lc_noted  $_lc_path: only $_lc_settings changed, none of them a setting this config writes, with the rest of the file carried over as it was, which is a person's own settings edit (Claude Code's /model, a plugin toggle, a permission, or by hand). A suite editing the real file in place that way would read the same, and none here does (claude-config#1969).
+      _lc_noted="$_lc_noted  $_lc_path: only $_lc_settings changed, none of them a setting this config writes, with the rest of the file carried over as it was, which is a person's own settings edit (Claude Code's /model, a plugin toggle, or by hand). A suite editing the real file in place that way would read the same, and none here does (claude-config#1969).
 "
       continue
     fi

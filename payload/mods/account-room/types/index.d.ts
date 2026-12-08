@@ -24,7 +24,8 @@ export type AccountRoomLimit = {
   /** When this window was read, when that differs from its reading's own time (carried over from an earlier one). */
   takenAt?: number
 }
-export type AccountRoomReading = { takenAt: number; five?: AccountRoomLimit; week?: AccountRoomLimit }
+/** One account's figures at one moment: the 5 hour limit, the week for all models, and the Fable week. */
+export type AccountRoomReading = { takenAt: number; five?: AccountRoomLimit; week?: AccountRoomLimit; fable?: AccountRoomLimit }
 
 /**
  * Why a Switch stopped before its sign in page, as measured (#736): no logout route was set up, so
@@ -48,8 +49,11 @@ declare module 'claude-code' {
     /** In $.state so a reload of the mod keeps them for the rest of the session. */
     'account-room': {
       session: AccountRoomSession | null
-      /** This session's latest reading of its own account. */
-      live: AccountRoomReading | null
+      /**
+       * This session's latest reading of its own account. The builds before #3979 kept one under
+       * `live`, which could hold another account's figures and is never read.
+       */
+      reading: AccountRoomReading | null
       phase: AccountRoomPhase
       /** Dismiss hides the card for this session only (the spec). */
       isDismissed: boolean

@@ -24,17 +24,27 @@ export type ScopeModesLeftOpen = { repo: string; number: number; head: string; w
  * A PR closed without merging that Dan himself chose to leave closed (#1033), from his answer to
  * leave_pr_open: the repository and number, and why, as asked. It carries no head: a closed PR
  * merges nothing until it is reopened, and reopened it is open, which this answer never covers.
+ * `picked` marks his own pick, in a session's picker naming this PR, of an answer to close it
+ * unmerged (#3779), read from the dialog's result. `unless` are the other numbers that picker's
+ * question named with a #: his answer counts once GitHub has said each is no pull request, and the
+ * field is then gone. `notKept` is why a pick is not counted as his choice (GitHub said one of those
+ * numbers is a pull request too): it settles nothing, and stays on the record so every turn end that
+ * sends its PR back says why. A later answer of his in a picker naming the PR, other than to close
+ * it unmerged, takes a pick off the record.
  */
-export type ScopeModesLeftClosed = { repo: string; number: number; closed: true; why: string }
+export type ScopeModesLeftClosed = { repo: string; number: number; closed: true; why: string; picked?: true; unless?: { repo?: string; number: number }[]; notKept?: string }
 /** Dan's own answer about one PR, open or closed, found by its repository and number; one per PR. */
 export type ScopeModesLeftAsIs = ScopeModesLeftOpen | ScopeModesLeftClosed
 /**
  * A branch Dan himself chose to leave as it is (#1074), from his answer to leave_branch: never
  * deleted here, a worktree on it kept, and the uncommitted `files` in the session's checkout on it
- * when he answered left uncommitted (a change to any other file asks again). Found by repository and
+ * that the question named left uncommitted. Where the question could only count them, `files` is
+ * empty and `unnamed` is that count: up to that many may stay uncommitted. The answer covers no
+ * other file and no more than that count: the finish check, which reads uncommitted files only
+ * while it holds no pull request for the session, waits on the rest. Found by repository and
  * branch; one per branch. The branch on GitHub is not covered: it holds no checkout.
  */
-export type ScopeModesLeftBranch = { repo: string; branch: string; files: string[]; why: string }
+export type ScopeModesLeftBranch = { repo: string; branch: string; files: string[]; unnamed?: number; why: string }
 /** A branch this session pushed into another by refspec (#2533): from the branch pushed, to the one it landed in. */
 export type ScopeModesPushedInto = { from: string; to: string }
 /**
@@ -65,7 +75,7 @@ export type ScopeModes = {
    */
   isAsleep: () => Promise<boolean>
   /**
-   * Notes something for Dan's morning report while asleep (#841), in the night's notes beside the
+   * Notes something for Dan's morning while asleep (#841), in the night's notes beside the
    * record, stamped with when and by which session. Answers whether it was noted: false while awake,
    * when nothing is written. Throws when the note could not be written, so the caller can say so.
    */
@@ -96,8 +106,11 @@ declare module 'claude-code' {
       opened: ScopeModesOpened[]
       /**
        * The PRs Dan chose to leave as they are: open (#917), settled at that head, or closed without
-       * merging (#1033), settled while closed. The key keeps its first name, so an answer recorded
-       * before #1033 still reads.
+       * merging, settled while closed, either by his answer to leave_pr_open (#1033) or by his own
+       * pick, in a session's picker naming the PR, to close it unmerged (#3779, marked `picked`). The
+       * key keeps its first name, so an answer recorded before #1033 still reads. While the
+       * session lasts every writer changes the list as it stands when written, with ifVersion, never a
+       * copy read earlier (#3779); the session's end empties it.
        */
       leftOpen: ScopeModesLeftAsIs[]
       /**
@@ -150,6 +163,8 @@ declare module 'claude-code' {
        * One with `why` is a merge, deploy or push the night's lists refused (#1285), put to Dan as a picker.
        */
       wakeHeld: { label: string; call: string; why?: string }[]
+      // This morning's one picker while it is asked, to the letter (#4561); null once it is answered.
+      morningPicker: unknown
       /**
        * The night this session last saw asleep (#1285), so its minute puts its own morning to Dan
        * once the record is gone: whether it worked that night, and whether it offers the night's
@@ -162,12 +177,37 @@ declare module 'claude-code' {
        * mark could not clear does not put that morning again. Null when none has gone in.
        */
       morningPut: { generation: string | null; calls: string[] } | null
+      /**
+       * What /wake-here put to Dan from this session's held list (#4437): the night it left, and the
+       * held calls that went in, written by a write of its own. The session's morning for that night
+       * leaves them out, so a reload whose held list could not be cleared does not put them again; a
+       * later night's record replaces it. Null when the session has left no night.
+       */
+      hereDelivered: { generation: string; calls: string[] } | null
+      /**
+       * The night this session's own /wake-here wrote its awake mark for, by its generation (#4498),
+       * written before the mark: a session that reads as out of a night this does not name has a mark
+       * something else may have written. Null when /wake-here has written none.
+       */
+      markedHere: string | null
+      /** The night whose unexplained awake mark this session has put in the night's report, by its generation: once a night (#4498), across a reload. */
+      markReported: string | null
       /** Whether this session's morning turn left a picker unanswered, asked again with Dan's next message (#1285). */
       morningUnanswered: boolean
+      /** The whole night's report this session's morning turn ended without reading, put to Dan with his next message (#4613); null once said. */
+      reportUnread: string | null
+      /**
+       * How many times the catch of the hook at a turn's end answered for a turn end the hook could
+       * not check (#3655), plus one for each run of those a judged turn end closed. It only grows,
+       * and an odd count means the last turn end was refused unchecked (hooks/cutstops.ts).
+       */
+      cutStops: number
       /** The night this session last asked Dan whether he is up, by its generation: once a night (#837), across a reload (#1703). */
       askedUp: string | null
       /** The repositories first met after sleep began that this session noted, as "generation:owner/name": once a night (#843), across a reload (#1703). */
       firstMet: string[]
+      /** The task ids of the Monitors this session's own calls started, newest last (#4580): only these are its own work in flight at a stop. */
+      ownMonitors: string[]
       /** The Chrome tabs this session created, by tab id, with the host each one's page was last seen on (#2064). */
       browserTabs: Record<string, { host: string | null }>
       /**
