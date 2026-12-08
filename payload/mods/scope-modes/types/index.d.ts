@@ -75,7 +75,7 @@ export type ScopeModes = {
    */
   isAsleep: () => Promise<boolean>
   /**
-   * Notes something for Dan's morning report while asleep (#841), in the night's notes beside the
+   * Notes something for Dan's morning while asleep (#841), in the night's notes beside the
    * record, stamped with when and by which session. Answers whether it was noted: false while awake,
    * when nothing is written. Throws when the note could not be written, so the caller can say so.
    */
@@ -194,6 +194,8 @@ declare module 'claude-code' {
       markReported: string | null
       /** Whether this session's morning turn left a picker unanswered, asked again with Dan's next message (#1285). */
       morningUnanswered: boolean
+      /** The whole night's report this session's morning turn ended without reading, put to Dan with his next message (#4613); null once said. */
+      reportUnread: string | null
       /**
        * How many times the catch of the hook at a turn's end answered for a turn end the hook could
        * not check (#3655), plus one for each run of those a judged turn end closed. It only grows,

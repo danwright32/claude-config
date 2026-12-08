@@ -5,12 +5,13 @@
     review-agents.py nudge --repo <owner/name>     (review-after-pr-nudge.sh; see nudge())
 
 review-before-pr-gate.sh asks this before a pull request opens. With no --transcript the hook
-payload is read from stdin: its transcript_path is the record read, and the record must hold the
-call being judged (the payload's tool_use_id), or it is not the record of the session making the
-call. A subagent's call is in the agent's own record, beside the session's
-(<record minus .jsonl>/subagents/[<group>/]agent-<agent_id>.jsonl), and is looked for there. A call
-not found is waited for a moment, since nothing here says the record is written before a hook
-runs: REVIEW_BEFORE_PR_RECORD_SLEEP names a program run in place of each wait.
+payload is read from stdin: its transcript_path is the record read, and lib/session_record.py says
+whether that file is the record of the session the payload names (its name is the session's id,
+and a line of it carries that id). The call being judged is NOT required to be in the record:
+Claude Code can write it there after this hook has ended (claude-config#4585). It is waited for,
+a bounded time, only so that a review agent started in the same message is read too, and where it
+does not come the reviews are judged from the record as it stands and a line says so (the word
+behind, below). REVIEW_BEFORE_PR_RECORD_SLEEP names a program run in place of each wait.
 
 A review agent is an Agent call in the session's own transcript whose brief carries, on a line of
 its own, `REVIEWS BRANCH: <branch>`. Nothing else in an Agent call says which branch it reviews,
@@ -150,6 +151,8 @@ stdout, one line per declared review that is not settled, tab separated:
   unread    <description> <agent id> <finished, ET> <the Agent call's id> <what ends the wait>
   stopped   <description> <agent id> <started, ET> <the Agent call's id> -     (said, never held)
   gone      <description> <agent id> <started, ET> <the Agent call's id> -     (said, never held)
+and, last, where the record did not hold the call being judged when the waits for it ran out:
+  behind    - - - <the id of the call being judged> -                          (said, never held)
 A field with nothing to say (an agent with no id yet, a time that was not recorded) holds a dash.
 The last field of a stopped or gone line is the word again where the run that ended was one a send
 had started.
@@ -158,13 +161,16 @@ be read, with the reason alone on stdout. Exit 2: wrong arguments.
 """
 import argparse
 import datetime
-import glob
 import json
 import os
 import re
 import subprocess
 import sys
 import time
+
+sys.dont_write_bytecode = True  # no cache folder is left beside the hooks
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import session_record as lib  # noqa: E402  (which file is the session's record, beside this file)
 
 HELD, UNREADABLE = 3, 4
 # The label's two words in any form a line may begin with, asked of a transcript line as it is on
@@ -207,8 +213,6 @@ OPENING = "<task-notification>"
 EDGE = re.compile(r"<(/?)task-notification>")
 TASK = re.compile(r"<task-id>([^<]*)</task-id>")
 USE = re.compile(r"<tool-use-id>([^<]*)</tool-use-id>")
-# How long a call not yet in the record is waited for, in seconds, a wait at a time.
-WAITS = (0.1, 0.2, 0.4, 0.8)
 # The nudge's bound on gh, inside the hook's own time limit, and how many open pull requests one
 # listing reads. Past that many a branch's pull request may be left out, which only keeps it quiet.
 GH_SECONDS = 8
@@ -666,82 +670,44 @@ def wait_once(seconds):
         time.sleep(seconds)
 
 
-def agent_records(path, agent):
-    """Where a subagent's own calls are written, beside the record of the session that sent it."""
-    folder = os.path.join(path[:-len(".jsonl")] if path.endswith(".jsonl") else path, "subagents")
-    name = "agent-%s.jsonl" % agent
-    return [os.path.join(folder, name)] + sorted(glob.glob(os.path.join(glob.escape(folder), "*", name)))
+def read_reviews(path, branch, session=None, call=None, agent=None):
+    """(every Agent call followed for the branch, in the order made: id -> what the transcript
+    holds; whether the record was read up to the call being judged).
 
-
-def holds(paths, needle):
-    """Does one of these records hold the needle? A record that is not there holds nothing; one
-    that is there and cannot be opened is said, since it may hold the call."""
-    for path in paths:
-        try:
-            with open(path, "rb") as handle:
-                for raw in handle:
-                    if needle in raw:
-                        return True
-        except FileNotFoundError:
-            continue
-        except OSError as err:
-            unreadable("the record of the agent, at %s, could not be opened (%s), so whether it holds this call is not known"
-                       % (path, err.strerror or type(err).__name__))
-    return False
-
-
-def read_reviews(path, branch, call=None, agent=None):
-    """Every Agent call followed for the branch, in the order made: id -> what the transcript holds.
-
-    With call, the id of the call being judged, the record must hold it: in the transcript itself,
-    or for a subagent (agent) in that agent's own record. Lines written while it is waited for are
-    read like the rest, since an Agent call made just before it is written just before it.
+    With session, the record must be that session's, by the shared reader's rule. The call being
+    judged (call; for a subagent, agent, in that agent's own record) is waited for and not
+    required: lines written while it is waited for are read like the rest, since an Agent call
+    made just before it is written just before it.
     """
     reader = Reader(lambda prompt, description: follows(prompt, branch), declares, path)
-    needle = call.encode("utf-8", "surrogatepass") if call else None
-    own = agent_records(path, agent) if agent else None
-    seen = needle is None
-    offset, number = 0, 0
-    turns = (0,) + (WAITS if needle else ())
-    for turn, wait in enumerate(turns):
-        if wait:
-            wait_once(wait)
+
+    def feed(number, raw):
         try:
-            handle = open(path, "rb")
-        except OSError as err:
-            unreadable("the session's transcript %s could not be opened (%s)" % (path, err.strerror or type(err).__name__))
-        with handle:
-            handle.seek(offset)
-            for raw in handle:
-                # A last line still being written is left for the next turn, and read as it stands
-                # on the last one.
-                if not raw.endswith(b"\n") and turn < len(turns) - 1:
-                    break
-                offset += len(raw)
-                number += 1
-                if needle is not None and own is None and needle in raw:
-                    seen = True
-                try:
-                    reader.feed(number, raw)
-                except Unreadable as err:
-                    unreadable(str(err))
-        if own is not None:
-            seen = holds(own, needle)
-        if seen:
-            break
-    if not seen and own is not None:
-        unreadable("the record of the agent %s, looked for at %s, does not hold this call (%s), so the session's transcript %s could not be tied to the session making it. If the call was only not written there yet, run this gh pr create again"
-                   % (agent, own[0], call, path))
-    if not seen:
-        unreadable("the session's transcript %s does not hold this call (%s), so it is not the record of the session making it, or the call is not written there yet. If it was only not written yet, run this gh pr create again"
-                   % (path, call))
-    return reader.reviews
+            reader.feed(number, raw)
+        except Unreadable as err:
+            unreadable(str(err))
+
+    record = lib.Record(path, session, call, agent)
+    try:
+        if session is None:
+            record.read(feed)
+            return reader.reviews, True
+        return reader.reviews, lib.read_to_call(record, feed, sleep=wait_once)
+    except lib.NotTied as err:
+        unreadable(str(err))
+    except OSError as err:
+        why = err.strerror or type(err).__name__
+        if err.filename in (None, path):
+            unreadable("the session's transcript %s could not be opened (%s)" % (path, why))
+        unreadable("the record of the agent, at %s, could not be opened (%s), so whether it holds this call is not known"
+                   % (err.filename, why))
 
 
-def judge(path, branch, call=None, agent=None):
+def judge(path, branch, session=None, call=None, agent=None):
     held = False
     lines = []
-    for call_id, review in read_reviews(path, branch, call, agent).items():
+    reviews, caught_up = read_reviews(path, branch, session, call, agent)
+    for call_id, review in reviews.items():
         state = state_of(review)
         if state == "settled":
             continue
@@ -778,6 +744,10 @@ def judge(path, branch, call=None, agent=None):
         # A stop's last field says whether the run it ended was one a send had started.
         lines.append("\t".join(field or "-" for field in (word, review["description"], review["agent"], eastern(when), call_id,
                                                           ("again" if again else "") if state == "stopped" else way_out)))
+    if not caught_up:
+        # The record did not hold the call being judged when the waits ran out, so a review agent
+        # started in the same message was not read. Said, never held for.
+        lines.append("\t".join(("behind", "-", "-", "-", call, "-")))
     if lines:
         sys.stdout.write("\n".join(lines) + "\n")
     sys.exit(HELD if held else 0)
@@ -870,19 +840,20 @@ def main():
     except ValueError:
         payload = None
     payload = payload if isinstance(payload, dict) else {}
-    path = payload.get("transcript_path")
-    if not isinstance(path, str) or not path:
-        unreadable("the hook payload names no transcript, so the review agents this session declared could not be read")
+    try:
+        path, session = lib.named(payload)
+    except lib.NotTied as err:
+        unreadable("%s, so the review agents this session declared could not be read" % err)
     call = payload.get("tool_use_id")
     if not isinstance(call, str) or not call:
-        unreadable("the hook payload carries no tool_use_id, so the session's transcript %s could not be tied to the call being judged" % path)
+        unreadable("the hook payload carries no tool_use_id, so it is not a call as Claude Code hands one to a hook, and the session's transcript %s was not read for it" % path)
     agent = None
     if "agent_id" in payload:
         agent = payload.get("agent_id")
         # It becomes part of a path, so it must be a plain name.
         if not isinstance(agent, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", agent):
             unreadable("the hook payload's agent_id is not a plain name, so the record of the agent making this call could not be found")
-    judge(path, args.branch, call, agent)
+    judge(path, args.branch, session, call, agent)
 
 
 if __name__ == "__main__":

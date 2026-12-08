@@ -40,7 +40,8 @@
 #   STILL RUNNING      refused: a review has not finished
 #   FINDINGS UNREAD    refused: a review finished and what it found has not been read
 #   RECORD NOT READ    refused: this hook could not read what it judges by (the transcript, which
-#                      must hold the call being judged; a brief with a line that BEGINS with the
+#                      must be the session's own, by its name and the id its lines carry, and
+#                      need not hold the call being judged yet; a brief with a line that BEGINS with the
 #                      label and names no one branch, while that agent has not reported (the
 #                      words anywhere else in a line are prose and are not read); the
 #                      folder the call runs in, where the payload names none; the
@@ -320,6 +321,7 @@ held=""        # one line a held review, each beginning with its case
 detail=""      # what the lessons review found, when that is the case
 next=""        # what to do, one sentence a kind of hold
 said=""        # reviews that ended without reporting: said, never held
+behind=""      # the record did not hold this call when it was read: said to the session, never held
 hold() { held+="${held:+$'\n'}$1"; }
 todo() { case "$next" in *"$1"*) ;; *) next+="${next:+ }$1" ;; esac; }
 
@@ -379,6 +381,8 @@ esac
 # --- the review agents this session declared for the branch ---
 [ -f "$HOOK_DIR/lib/review-agents.py" ] \
   || not_read "$HOOK_DIR/lib/review-agents.py is missing, so the review agents this session declared for $branch could not be read. Reinstall the hooks with claude-sync pull."
+[ -f "$HOOK_DIR/lib/session_record.py" ] \
+  || not_read "$HOOK_DIR/lib/session_record.py is missing, and lib/review-agents.py asks it which file is this session's record, so the review agents this session declared for $branch could not be read. Reinstall the hooks with claude-sync pull."
 command -v python3 >/dev/null 2>&1 \
   || not_read "python3 is not on PATH, and lib/review-agents.py reads the session's transcript with it, so the review agents this session declared for $branch could not be read. Install python3."
 agents="$(printf '%s' "$payload" | python3 "$HOOK_DIR/lib/review-agents.py" judge --branch "$branch" 2>&1)"; arc=$?
@@ -407,6 +411,10 @@ while IFS=$'\t' read -r a_state a_desc a_id a_when a_call a_way; do
     unread)
       hold "FINDINGS UNREAD: the review agent \"$a_desc\" finished${a_when:+ at $a_when} and its report has not been shown to this session yet${a_id:+ (agent id $a_id)}. $a_way."
       todo "For a review agent that has finished: its report is queued for this session and is shown when this turn ends. Read it when it is shown, fix what it found with new commits, then run this gh pr create again. What to do where it is never shown is on its own line above." ;;
+    behind)
+      # The record did not hold this call when the reader's waits ran out. Claude Code can write
+      # a call after its hooks have ended, so that is said and never refused (claude-config#4585).
+      behind="Claude Code had not written this call to the session's record when the review agents were read, so they were read from the record as it stood. A review agent started in the same message as this gh pr create is not in the record yet either, so the pull request was not held for one. If this message did start one for $branch, it is still running: read its report when it is shown and fix what it finds with new commits. To have the gate hold for a review, start its agent in a message before the one that opens the pull request." ;;
     stopped|gone)
       # The reader's last field is the word again where the run that ended was one a send started.
       a_again=""; [ "$a_way" = again ] && a_again=" again"
@@ -428,5 +436,14 @@ $detail}
 What to do next: $next
 $WHY"
 fi
-[ -n "$said" ] && hook_allow_notice "review-before-pr-gate: $said" PreToolUse
+# What a record that is behind leaves unread goes to the session alone: only the session knows
+# whether its message started a review agent, and Dan has nothing to act on.
+[ -n "$said" ] && hook_allow_notice "review-before-pr-gate: $said" PreToolUse "review-before-pr-gate: $said${behind:+ $behind}"
+if [ -n "$behind" ]; then
+  if declare -F hook_context_json >/dev/null; then
+    hook_context_json PreToolUse "review-before-pr-gate: $behind"
+  else
+    hook_allow_notice "review-before-pr-gate: $behind"
+  fi
+fi
 exit 0
