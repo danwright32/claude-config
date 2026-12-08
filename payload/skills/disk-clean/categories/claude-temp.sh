@@ -12,6 +12,10 @@
 # cannot be read, and when it is EMPTY while a Claude Code process runs, because an empty map then
 # means the map is wrong, not that every session ended (the plan's rule). One folder is unmeasured
 # when find could not read all of it, since the part it could not read may be in use (#1851).
+#
+# Its size call (#3235) covers the whole folder, the session scratchpads Claude Code now keeps under
+# s/<hash>/scratchpad included, which the scan does not read and so never offers.
+# claude-share: counted
 set -uo pipefail
 HERE="${BASH_SOURCE[0]%/*}"; [ "$HERE" != "${BASH_SOURCE[0]}" ] || HERE=.
 . "$HERE/../scan-lib.sh" || { echo "unmeasured: scan-lib.sh is missing beside the categories folder"; exit 0; }
@@ -77,5 +81,7 @@ do_scan() {
 case "${1:-}" in
   scan) do_scan ;;
   judge) read_map; temp_rules "${2:-}"; echo "$V" ;;
-  *) echo "usage: claude-temp.sh scan | claude-temp.sh judge <target>" >&2; exit 2 ;;
+  size) : > "$DCS_WORK/ct.whole"; [ -d "$ROOT" ] && printf '%s\n' "$ROOT" > "$DCS_WORK/ct.whole"
+        dcs_size "$DCS_WORK/ct.whole" "Claude Code's temp folder, $ROOT" ;;
+  *) echo "usage: claude-temp.sh scan | claude-temp.sh judge <target> | claude-temp.sh size" >&2; exit 2 ;;
 esac

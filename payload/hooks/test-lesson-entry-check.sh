@@ -382,6 +382,11 @@ mkdir -p "$LOCKED/payload/hooks/lib"
 cp "$SYNC" "$LOCKED/claude-sync"
 python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$LOCKED/payload/hooks/lib" lesson-index-cap.sh >/dev/null \
   || check "#2204 lesson-index-cap.sh could be installed with what it sources" "the install refused"
+# The tool tests a lock's holder through lib/pid-lock.sh. A clone without it tests no process, and
+# says of every holder that whether it is running could not be told, so the control below would be
+# about a missing library, not a held lock (claude-config#3601).
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$LOCKED/payload/hooks/lib" pid-lock.sh >/dev/null \
+  || check "#3601 pid-lock.sh could be installed with what it sources" "the install refused"
 printf '%s\n' "$LOCKED" > "$WORK/lockedreg"
 # The lock exactly as the tool takes it: a directory holding a LIVE pid and this run's hostname,
 # which is the shape acquire_lock waits on rather than breaks.

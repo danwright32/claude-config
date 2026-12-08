@@ -26,13 +26,27 @@
 # is still answered before the reader loads. A command begins at the start of the command, after
 # ; & | ( ` ! or `{ `, or a line break, past blanks, reserved words, assignments (`X="a b" ./x`,
 # `T=$(gh auth token -u x) ./x`) and runners with their options and values (`sudo -u bob ./x`,
-# `timeout 30 ./x`); what can begin it is `source`, `.`, or a path: a word holding a slash, its name
-# before the slash free of = and : as the reader requires, or starting ~ or /, or a variable then a
-# slash, optionally quoted or escaped. The payload is JSON: a line break is \n and a double quote \"
-# there.
-RUNS_FILE_AT='(^|[;&|(`!]|\{[[:space:]]|\\[nt]|"command"[[:space:]]*:[[:space:]]*")'
+# `timeout 30 ./x`, `rtk proxy ./x`, whose two words are each passed as a runner, and `rtk err ./x`,
+# `rtk test ./x` and `rtk summary ./x`, whose second word is passed only after rtk). zsh, which a
+# session's commands run in, also begins one behind its precommand modifiers (`noglob ./x`,
+# `- ./x`, `builtin command ./x`), which it reads with their quotes off (`"noglob" ./x`,
+# `\noglob ./x`), so any word holding a quote or a backslash is passed; behind `repeat` and its
+# count; and behind the head of a short form, which ends in a ) or in ]] (`for x (1) ./x`,
+# `if [[ -n x ]] ./x`, `case x { x) ./x ;; }`). The modifiers are the reader's ZSH_MODIFIERS, and
+# test-merge-push-route-zsh.sh holds this pattern to every one of them. What can begin it is
+# `source`, `.`, or a path: a word holding a slash, its name before the slash free of = and : as the reader
+# requires, or starting ~ or /, or a variable then a slash, optionally quoted or escaped. The
+# payload is JSON: a line break is \n and a double quote \" there.
+RUNS_FILE_AT='(^|[;&|()`!]|\{[[:space:]]|\]\]|\\[nt]|"command"[[:space:]]*:[[:space:]]*")'
+# A count or a duration is one word as the shell cuts it, and one that opens a substitution, an
+# arithmetic expansion, a ${ }, a bracket or a quote may hold blanks to wherever that closes, which
+# a pattern cannot follow. So behind `repeat`, `timeout` or `gtimeout` with such a word, any
+# later blank may be where the command begins (`repeat $[ 1 ] ./x`, `timeout ${T:- 60 } ./x`).
+# The backslash stands outside the bracket expression, which not every regex library reads a
+# backslash in alike.
+RUNS_FILE_COUNT='(repeat|timeout|gtimeout)[[:space:]]+[^;&|]*([[$`({'"'"']|\\).*[[:space:]]'
 RUNS_FILE_VALUE="(\\\$\\([^()]*\\)|\\\\\"[^\"]*\\\\\"|'[^']*'|[^[:space:];&|])*"
-RUNS_FILE_PAST="([[:space:]]|(then|do|else|elif|if|while|until|time)[[:space:]]|[A-Za-z_][A-Za-z0-9_]*=$RUNS_FILE_VALUE[[:space:]]|(nohup|exec|command|sudo|doas|xargs|caffeinate|stdbuf|nice|timeout|gtimeout|env|proxy)([[:space:]]+(-[^[:space:];&|]*([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?|[0-9][^[:space:];&|]*|[A-Za-z_][A-Za-z0-9_]*=$RUNS_FILE_VALUE))*[[:space:]])*"
+RUNS_FILE_PAST="([[:space:]]|(then|do|else|elif|if|while|until|time|coproc)[[:space:]]|[A-Za-z_][A-Za-z0-9_]*=$RUNS_FILE_VALUE[[:space:]]|(noglob|nocorrect|builtin|-)[[:space:]]|[^[:space:];&|]*[\\\\'][^[:space:];&|]*[[:space:]]|repeat[[:space:]]+[^[:space:];&|]+[[:space:]]|$RUNS_FILE_COUNT|(nohup|exec|command|sudo|doas|xargs|caffeinate|stdbuf|nice|timeout|gtimeout|env|rtk([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+(err|test|summary)|rtk|proxy)([[:space:]]+(-[^[:space:];&|]*([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?|[0-9][^[:space:];&|]*|[A-Za-z_][A-Za-z0-9_]*=$RUNS_FILE_VALUE))*[[:space:]])*"
 SQ="'"
 RUNS_FILE_WORD='(\\\\)?(\\"|'$SQ')?((source|\.)[[:space:]]|\.*/|[^[:space:];&|"'$SQ'=:/~$\\()`<>{}][^[:space:];&|"'$SQ'=:]*/|[~/]|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?(\\"|'$SQ')?/)'
 

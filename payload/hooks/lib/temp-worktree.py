@@ -23,9 +23,18 @@ behind rtk, env, a cd or a `bash -c` string, with git's -C folders composed and 
 from wherever the command runs. Any other worktree command (list, remove, prune, lock) passes.
 
 WHAT CANNOT BE READ, and is refused: a path holding any other variable or a substitution, a relative
-path after `cd -`, a command line only the crude cut can read, and a wrapper whose string cannot be
-read, each only when the command names a worktree add or move (a variable or substitution in the
-path of one is always in a command that names it).
+path after `cd -`, a command line only the crude cut can read, a wrapper whose string cannot be
+read, and a line the shared reader cannot vouch for (a # it cannot tell from a comment, a heredoc it
+cannot find the end of, an operator a backslash and a line break split, claude-config#3472), each
+only when the command names a worktree add or move (a variable or substitution in the path of one
+is always in a command that names it).
+
+WHAT IS DATA. The arguments of an issue spool note, `bash ~/.claude/hooks/lib/issue-spool.sh note
+<folder> "<finding>" "<who>"`, are handed to a script that runs none of them, so a finding that
+quotes a worktree command places no worktree (claude-config#3952). Such a call is not refused for
+the words inside its arguments quoted whole (data_calls). Every other command on the line is read
+as usual, and so is a substitution inside the note's double quotes, which the shell runs before
+the script starts.
 
 A REPOSITORY ALREADY IN A TEMP FOLDER loses nothing more by its worktree being there, so a worktree
 of one passes. The repository is the folder git names for `rev-parse --git-common-dir` from where the
@@ -55,6 +64,11 @@ ADD_SHORT_VALUED = set("bB")
 ADD_LONG_VALUED = ("--reason",)
 # What an unreadable command must name to be refused: a worktree add or move, the two that place one.
 PLACES = re.compile(r"worktree\s+(add|move)(?![A-Za-z0-9_-])")
+# The script calls whose quoted arguments are data, each "<path under ~/> <subcommand>": the script
+# runs none of them, so words inside one place no worktree. The reading of each script that makes
+# this true is recorded where check-wrapped-commands.sh declares it (DATA_ARGUMENT_SCRIPTS), and an
+# entry here must be one of those.
+DATA_CALLS = ("~/.claude/hooks/lib/issue-spool.sh note",)
 WHY_LITERAL = ("write the worktree's path literally, so where it goes can be read before it runs")
 
 
@@ -206,19 +220,95 @@ def judge(path, base, said):
             "<the same command>." % (said, path, where))
 
 
+def unsure_door():
+    """(lib/unsure-reading.py, None), or (None, why it could not be loaded)."""
+    path = os.path.join(_here, "unsure-reading.py")
+    try:
+        spec = importlib.util.spec_from_file_location("unsure_reading", path)
+        door = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(door)
+        return door, None
+    except Exception:
+        return None, (path + ", through which the reader is asked which lines it is unsure of, could not be "
+                      "loaded (reinstall the hooks with claude-sync pull)")
+
+
 def bash(s, cwd):
+    """The refusal for a command line, or None; Unread when it names a worktree being placed and
+    cannot be read.
+
+    The line is read twice (claude-config#3472). First as it always was (_read), and what that
+    finds, or cannot read, is answered as it always was. Then as the reader gives it to a caller
+    that asks which lines it is unsure of (lib/unsure-reading.py): a # every shell reads inside a
+    word no longer hides a worktree placed on the rest of its line, and a line the reader names (a
+    # it cannot tell from a comment, a heredoc it cannot find the end of, an operator a backslash
+    and a line break split) is one nobody can read, so a command holding one that names a worktree
+    add or move is refused, as every command this cannot read is. Answering by either reading
+    means asking never refuses less than not asking did."""
     if "worktree" not in s:
         return None
+    said = _read(s, cwd)
+    if said:
+        return said
+    door, why = unsure_door()
+
+    def again():
+        try:
+            return _read(s, cwd)
+        except Unread as e:
+            # What the second reading cannot read is refused as the first's would be.
+            return e
+
+    got, fault = door.second(sw, again) if door else (None, why)
+    if fault is not None:
+        if PLACES.search(s):
+            raise Unread("where it goes could not be read: " + (door.told(fault) if door and door.named(fault) else str(fault)))
+        return None
+    if isinstance(got, Unread):
+        raise got
+    return got
+
+
+def data_calls(s):
+    """How many commands of each text, among the line's own, are a declared data call (DATA_CALLS)
+    that names no worktree add or move outside its quoted arguments, by the reading the reader is
+    giving now. The script of such a call runs none of its arguments, so the words inside one
+    quoted whole place no worktree.
+
+    Which calls these are is lib/shell-words.py data_call_spans', the reading
+    check-wrapped-commands.sh makes of the same call: a pipeline of the line itself, never inside
+    a subshell or a string handed to a shell, read in full as plain words and closed quotes, piped
+    into nothing that could run what the script prints. A $ or a backtick inside double quotes is
+    run by the shell before the script starts, so a call holding one is none of these.
+
+    A reader without data_call_spans, which a sync can leave beside this file for a while, names
+    no call: every command is then judged on all its words, which refuses more and never less."""
+    spans_of = getattr(sw, "data_call_spans", None)
+    if not callable(spans_of):
+        return {}
+    found = {}
+    for start, _end, first_end in spans_of(s, DATA_CALLS, os.path.expanduser("~"), PLACES) or ():
+        found[s[start:first_end]] = found.get(s[start:first_end], 0) + 1
+    return found
+
+
+def _read(s, cwd):
+    """bash()'s answer by one reading of the line, whichever the reader is giving."""
     try:
         records, crude = sw._records(s, cwd, 0)
     except Exception as e:
         raise Unread("the shell reader could not read it (%s)" % e)
     if crude and PLACES.search(s):
         raise Unread("only a crude cut can read it (a quote that never closes, or the like)")
-    for d, text, wrap, rest, _assigns, _field, _depth in records:
+    data = data_calls(s)
+    for d, text, wrap, rest, _assigns, _field, depth in records:
         why = wrap.partition("\x1d")[2]
         if why and PLACES.search(text):
-            raise Unread("it hands a string to a shell that cannot be read: %s" % why)
+            # Each declared data call excuses one command of its text, so the same words run a
+            # second time in any other shape are still refused.
+            if depth or not data.get(text):
+                raise Unread("it hands a string to a shell that cannot be read: %s" % why)
+            data[text] -= 1
         # The words git gets: a redirection among them is no word, so the path is never one (#3322).
         words = sw.tool_words(rest)
         reading = sw.git_read(words)
