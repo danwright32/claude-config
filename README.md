@@ -600,7 +600,7 @@ lists the security default in it. Set `SYNC_MANAGED_SETTINGS` to check another p
 
 ## Automatic sync
 
-`install-autosync` sets up five launchd agents (and retires older ones), and installs
+`install-autosync` sets up six launchd agents (and retires older ones), and installs
 the `claudesync` shell alias:
 
 - **`com.claudesync.watch`** — an fswatch process that runs a two-way `sync` on
@@ -618,6 +618,8 @@ the `claudesync` shell alias:
 - **`com.claudesync.leftovers`**, once a day, runs `claude-sync remove-leftovers`: the two keep
   rules Dan set on 2026-11-18 (claude-config#3235), described under "Removing old leftovers by
   itself" below.
+- **`com.claudesync.processes`**, kept running by launchd, runs `claude-sync count-processes`: the
+  resident process counter (claude-config#4036), described under "The process counter" below.
 - **`com.claudesync.nightly-suite`**, at 3:30 each morning, runs `claude-sync nightly-suite`: every
   installed hook suite, since a receive runs only the suites what landed touches (claude-config#4432),
   described under "A receive runs the suites what landed touches, and every suite runs each night"
@@ -630,6 +632,60 @@ the `claudesync` shell alias:
   a `failed` file beside it only when a read failed, and a `last-run` record that `stuck` reads for a
   failed or missed run. The morning sleep report reads those files and asks GitHub nothing. One run
   over 16 repositories took 67 s on 2026-12-07, with the Mac's load average near 70.
+
+### The process counter (#4036)
+
+On 2026-12-01 a test gave real git a `core.fsmonitor` that was itself a git merge, the merge started
+itself without end, and 9,788 copies filled the per user process table (limit 10,666): for four hours
+no hook on that Mac could start. A hook or a timer cannot see that coming, because each one is a new
+process. Dan chose "Small resident counter" and approved its plan on #4036 on 2026-12-02.
+
+`hooks/lib/process_counter.py` stays running under launchd. Every 20 seconds (a setting, not measured) it reads Dan's
+processes from inside itself, through the macOS process library (no `ps`, no child process), and
+counts the live copies of each whole command line. Processes whose arguments cannot be read are
+counted by their program name, so a runaway of half dead processes still shows. It warns when:
+
+- one command line has **300** or more live copies (an ordinary evening's highest is about 22), or
+- Dan's processes reach **half the per user limit** (`kern.maxprocperuid`).
+
+A warning is a file, `~/.claude/state/process-count/warning`, which the session notice
+`hooks/process-runaway-notice.sh` (session start and every prompt) says once per session: the
+program, its first word when that is plain letters (so "git merge" shows), a line id, the count, when
+the oldest copy started and its process number, the total against the limit, and "Nothing was
+stopped", with the `ps` line to type to see the whole command. At the first crossing it also posts
+one Mac notification through `terminal-notifier`, held while Dan is asleep (lib/sleep.sh). When the
+episode ends (three polls in a row below half the threshold and half the limit) the session that heard
+it is told, and a session that never heard it is told once on that Mac, including whether the table
+filled.
+
+**It stops nothing.** It never kills, signals or slows a process, and the only process it starts is
+that one notification. Its suite fails if the program holds any call that could stop a process.
+
+**It never writes a whole command line**, which can hold a token. What it writes: the program name,
+the plain first word, a 10 character line id (a length the code sets, not measured) keyed with a random secret in
+`~/.claude/state/process-count/secret` (this Mac only, never synced), and the oldest copy's process
+number.
+
+Its files, all in `~/.claude/state/process-count/`: `heartbeat` (rewritten every poll),
+`warning` (only while an episode stands), `history` (one line per episode), and `hourly.log`, one
+row an hour with the highest count, its program and line id, the highest total and the limit, kept
+30 days. After a week of hourly rows on each Mac, a threshold is proposed to Dan from them (plan step
+23; suggested ten times the week's highest, between 200 and 1,000), and changed only once he approves.
+
+When the counter itself is not working, `claude-sync stuck` says so in every session through the sync
+notice: not installed (where the sync agents are), never polled since it was installed, stopped
+polling for 10 minutes (a setting, not measured) while the Mac was awake (judged from the later of boot and the last wake, so a
+Mac that slept is not accused), its last poll failed (with the reason, such as the process list
+being unreadable or the program missing), or its heartbeat unreadable. `claude-sync status` has a
+"process counter" line.
+
+- See the top lines now, writing nothing: `python3 ~/claude-config-sync/payload/hooks/lib/process_counter.py top 20`
+- Install it on a Mac: `claude-sync install-autosync`, once on each Mac, since a launch agent is a copy.
+- A newer copy of the program arriving with a sync makes the running one end by itself, so launchd
+  starts the new one, but only while no warning stands.
+
+Not known yet: whether a launch agent that is already running goes on polling once the table is full.
+It starts nothing, so it should; trying it would mean filling the table.
 
 ### Removing old leftovers by itself (#3235)
 
