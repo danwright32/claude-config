@@ -39,6 +39,7 @@
 #  20. A SYNC_SEND_ROUTE naming no route is said once a run.
 #  21. A call to GitHub that does not answer is bounded by SYNC_PR_TIMEOUT, said as that, and never
 #      read as an answer: not as no pull request open, and not as merged.
+#  22. A sync branch whose state cannot be read is said as that, not as a push git refused.
 #
 # Everything is a fixture: CLAUDE_HOME and SYNC_REPO are throwaways, the shared repo is a bare repo
 # on disk with a pre-receive hook playing main's ruleset, and gh is a stand in that records every
@@ -631,6 +632,16 @@ check "a merge GitHub does not answer is said as that, and not as merged or refu
 $(cat "$RB/.sync-pr")"
 o21n="$(run B sync SYNC_SEND_ROUTE=pr)"
 check "and the next run merges it" "line_has \"\$o21n\" \"#$n21\" 'merged into main'" "$o21n"
+
+# ---- 22. the sync branch that cannot be read is said as that, not as a push git refused ----
+# Nothing was pushed: where the branch stands is read before the push, and that read failed.
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+edit B b22 'sent while the shared repo cannot be reached'
+git -C "$RB" remote set-url origin "$WORK/no-such-shared-repo.git"
+o22="$(run B push SYNC_SEND_ROUTE=pr)"
+git -C "$RB" remote set-url origin "$WB"
+check "a sync branch whose state cannot be read is said as the pull request route unreadable, not as a refused push" \
+  "line_has \"\$o22\" 'NOT published' 'sync pull request' 'could not be read'" "$o22"
 
 # ---- where the writes landed (L322) ----
 check "the records are in the fixture clones, never this checkout" \

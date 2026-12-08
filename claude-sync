@@ -6686,8 +6686,17 @@ esac
 # bounded: a connection that stalls would otherwise hold off every other sync and every watcher tick.
 # Through run_bounded, which exits 124 when the limit ended the call; that is said in its own words
 # and recorded as an answer that could not be read, never as an answer.
-SYNC_PR_TIMEOUT="${SYNC_PR_TIMEOUT:-60}"
-case "$SYNC_PR_TIMEOUT" in ''|*[!0-9]*|0) SYNC_PR_TIMEOUT=60 ;; esac
+# Only a limit given explicitly needs reading: the default is a whole number by construction.
+_spt_got=60
+if [ -n "${SYNC_PR_TIMEOUT:-}" ] && ! _spt_got="$(whole_above_zero "$SYNC_PR_TIMEOUT")"; then
+  if [ -n "$WHOLE_NUMBER_MISSING" ]; then
+    echo "claude-sync: SYNC_PR_TIMEOUT is set to '$SYNC_PR_TIMEOUT' and could not be read: $WHOLE_NUMBER_MISSING. Each call to GitHub on the sync pull request route is stopped after 60 seconds instead." >&2
+  else
+    echo "claude-sync: SYNC_PR_TIMEOUT is set to '$SYNC_PR_TIMEOUT', which is not a whole number of seconds above zero, so each call to GitHub on the sync pull request route is stopped after 60 seconds instead." >&2
+  fi
+  _spt_got=60
+fi
+SYNC_PR_TIMEOUT="$_spt_got"
 pr_bounded(){ run_bounded "$SYNC_PR_TIMEOUT" "$@"; }
 pr_unanswered_words(){   # $1 = what was asked
   printf 'GitHub did not answer within %ss (SYNC_PR_TIMEOUT) when asked %s, so the call was stopped' "$SYNC_PR_TIMEOUT" "$1"
@@ -6750,7 +6759,7 @@ push_refused_words(){   # $1 = kind  $2 = the ref refused  $3 = detail
   case "$1" in
     ruleset) printf "GitHub's rules for %s refused the push%s, and this Mac's GitHub account cannot bypass them, so waiting does not clear it" "${ref:-the shared branch}" "${detail:+ ($detail)}" ;;
     pr-open) printf "the commits went up to %s, but the sync pull request for them could not be opened: %s" "${ref:-the sync branch}" "${detail:-gh said nothing}" ;;
-    pr-read) printf "whether a sync pull request is open for %s could not be read: %s" "${ref:-the sync branch}" "${detail:-gh said nothing}" ;;
+    pr-read) printf "where the sync pull request for %s stands could not be read: %s" "${ref:-the sync branch}" "${detail:-nothing was said}" ;;
     *) printf "git refused the push to %s: %s" "${ref:-the shared repo}" "${detail:-git said nothing}" ;;
   esac
 }
@@ -6809,9 +6818,11 @@ sync_pr_prepare(){   # $1 = the commit to send  $2 = the shared branch's commit 
   fi
   out="$(pr_bounded git -C "$SYNC_REPO" ls-remote origin "refs/heads/$SYNC_PR_DEST" 2>&1)" || rc=$?
   [ "$rc" -ne 124 ] || out="$(pr_unanswered_words "where branch $SYNC_PR_DEST stands")"
+  # Nothing was pushed: the route could not be read, which is how it is said, never as a push git
+  # refused.
   if [ "$rc" -ne 0 ]; then
-    PUSH_REFUSED=git; PUSH_SAID="$out"
-    record_push_refused git "$SYNC_PR_DEST" "$(push_refusal_detail git "$out")"
+    PUSH_REFUSED=pr-read; PUSH_SAID="$out"
+    record_push_refused pr-read "$SYNC_PR_DEST" "$(push_refusal_detail git "$out")"
     return 1
   fi
   tip="${out%%[[:space:]]*}"
