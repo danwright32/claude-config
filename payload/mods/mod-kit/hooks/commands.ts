@@ -2193,8 +2193,9 @@ const loopPrograms = (text: string, read: readonly Split[], begun: readonly Begu
 // call's own text: never for a substitution, a shell's script or a trap's text.
 //
 // It may only ever put the true value where a reader had none, so every answer is no wherever the
-// line's own text does not make the value certain. It is built from the tests the loop's reading
-// above is built from (namesIt, usesOf, setsUnnamed, PATTERN, plain values), and holds only where:
+// line's own text does not make the value certain. It shares tests with the loop's reading above
+// (namesIt, usesOf, PATTERN, plain values), but where that reading asks every word of the line
+// whether it runs text, this asks only each command's first word (setsUnnamed). It holds only where:
 // - the line holds no heredoc and no `(( ))`;
 // - the variable is set in the run of plain settings the line opens with: statements that are only
 //   `NAME=value`, each value plain characters as typed (LOOP_VALUE), bare or in one pair of quotes,
