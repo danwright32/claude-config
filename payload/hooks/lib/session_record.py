@@ -61,6 +61,8 @@ WAITS = (0.1, 0.2, 0.4, 0.8)
 STALLED_AFTER = 1800
 # The types of the lines that are the conversation itself.
 MESSAGES = ("user", "assistant")
+# The kinds are fixed ASCII names, so refusing a byte they cannot hold is the decision.
+_QUOTED_MESSAGES = tuple(b'"' + kind.encode("ascii", "strict") + b'"' for kind in MESSAGES)
 
 
 class NotTied(Exception):
@@ -189,7 +191,7 @@ def read_to_call(record, feed=None, waits=WAITS, sleep=time.sleep):
 def _message_time(raw):
     """(timestamp as written, the same in seconds) of a line of the conversation, or None for any
     other line, one that does not parse, and one whose timestamp does not read as a time."""
-    if b'"timestamp"' not in raw or not any(b'"' + kind.encode() + b'"' in raw for kind in MESSAGES):
+    if b'"timestamp"' not in raw or not any(quoted in raw for quoted in _QUOTED_MESSAGES):
         return None
     try:
         entry = json.loads(raw.decode("utf-8", "replace"))
