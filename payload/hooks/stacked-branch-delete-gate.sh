@@ -69,12 +69,15 @@ payload="$(cat)"
 # cluster holding d (git push -d, gh pr merge -sd), or a refspec that is a bare :branch, or any
 # GraphQL call, whose deleteRef can sit in a query file the command only names (#1758). A backslash
 # closes a word too: in a tool input sent as one JSON string the command's last word is followed by
-# an escaped quote, and a bare :branch there passed unread (claude-config#2057).
+# an escaped quote, and a bare :branch there passed unread (claude-config#2057). A word written
+# across a backslash and line break is in the payload in two pieces, so a payload that holds that
+# pair, by any way JSON spells it, is not answered here (claude-config#3739).
 fast_re='(^|[[:space:]"'"'"'])(-[A-Za-z]*d|\+?:[A-Za-z0-9_./-]+)([[:space:]"'"'"'\\]|$)'
 # The method is matched in any case (gh api -X delete deletes just the same), and so is --delete.
 shopt -s nocasematch
 case "$payload" in
   *delete*|*graphql*) ;;
+  *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
   *) payload_match "$payload" "$fast_re" || exit 0 ;;
 esac
 shopt -u nocasematch
@@ -109,15 +112,20 @@ command -v python3 >/dev/null 2>&1 || cannot_read "python3 is not on PATH, and t
 # Taken raw above so the commonest call leaves before anything loads, and cleaned before anything
 # parses it: a lone surrogate escape made jq read nothing (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"
+# What the segmented form hides is judged in a run of its own, in what is left of this hook's
+# registered time limit, which is the number here (claude-config#3739).
+ps_both_readings "$payload" 30
 parsed="$(ps_parse_payload "$payload" segmented)" || cannot_read "the hook payload could not be read as a call (not JSON jq or python3 could parse, or JSON without the command as text where it belongs)"
 cmd="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
 [ -n "$cmd" ] || exit 0
 ps_has_override "$cmd" SKIP_STACKED_CHECK && exit 0
 
+read_crudely=0
 ps__read "$cmd"
 case $? in
-  0|3) ;;
+  0) ;;
+  3) read_crudely=1 ;;
   *)
     [ -f "$PS_SHELL_WORDS" ] && cannot_read "$PS_SHELL_WORDS could not read the command"
     cannot_read "$PS_SHELL_WORDS, the reader of the command, is missing" ;;
@@ -683,6 +691,12 @@ while [ "$i" -lt "$end" ]; do
   if [ "${#targets[@]}" -gt 0 ]; then for t in "${targets[@]}"; do judge_target "$t"; done; fi
   i=$((i + 1))
 done
+# A reading only the crude cut could make may leave out a command the line hands a shell, so a
+# delete it found none of is judged by the words the call holds (claude-config#4507).
+if [ -z "$refusals" ] && [ "$read_crudely" = 1 ] && looks_like_delete; then
+  echo "BLOCKED: this command looks like it deletes a branch on GitHub, and only a crude cut can read it (it hands a shell commands made as the line runs or deeper than the reader follows, or it holds a quote that never closes), so which branch it deletes, and whether an open pull request is based on that branch (and would be closed by deleting it), cannot be told (claude-config#1723). Run the delete as a command of its own, written out in the command line. If this refusal is wrong, say so and add SKIP_STACKED_CHECK=1 to that one command." >&2
+  exit 2
+fi
 [ -n "$refusals" ] || exit 0
 printf '%s' "$refusals" >&2
 exit 2

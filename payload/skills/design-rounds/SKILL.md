@@ -1,6 +1,6 @@
 ---
 name: design-rounds
-description: Use when a product or feature is about to get its look settled, when the first screen is about to be designed or built, when an existing screen is being redesigned, or when a choice between visual directions (layout, type, density, chrome, colour) has to be made with Dan. Also use when a settled design decision needs to survive past the session that made it.
+description: Use when a product or feature is about to get its look settled, when the first screen is about to be designed or built, when an existing screen is being redesigned, or when a choice between visual directions (layout, type, density, chrome, color) has to be made with Dan. Also use when a settled design decision needs to survive past the session that made it.
 ---
 <!-- design-round-guard contract: 3 -->
 
@@ -36,7 +36,7 @@ what this should look like to what is cheap to change now.
    page. I need the context", then "would it be possible for you to show it to me
    through a switch". A difference you scroll between is remembered; a difference that
    swaps under a frame that stays put is seen.
-4. **Colour last.** Settle structure, type and density first. "I think I need to nail
+4. **Color last.** Settle structure, type and density first. "I think I need to nail
    down the design before the color. let's just do black and work on the rest of it
    before the color."
 5. **Every objection is a candidate rule.** Check it against the product, and where it
@@ -67,7 +67,7 @@ the picker. Not a sentence inviting a reply, not a numbered list in the message.
 
 **The options are not retyped.** `make-switcher.py` writes them beside the page, as
 `<out>.picker.json`, and names that file in its output. Read it and use what is in it:
-one option per tab, in the switcher's order, labelled as the tab is and described by
+one option per tab, in the switcher's order, labeled as the tab is and described by
 what the readout says that option is testing. Typing them out again is a second copy of
 two facts already on screen, and it drifts, so the picker ends up naming an option
 differently from the tab or giving a different reason for it.
@@ -85,6 +85,35 @@ The same applies to every OTHER question the round raises, which is where prose 
 back in. Carry on with another round or settle here, promote this objection to a standing
 rule or apply it once, which variable the next round moves: each of those is a picker with
 the concrete candidates as its options, never a question at the end of a paragraph.
+
+## One round is how far to go
+
+Every design gets ONE round whose single variable is how far to go: the direction the request
+expects beside an ambitious one, the furthest this screen could realistically be taken (the
+`bigger-is-better` skill, "Find the ceiling"). Both are drawn whole in the switcher by the round's
+one builder, as any round's options are, and nothing differs between the two tabs but how far the
+design goes. Every other round goes on comparing one variable, as rule 2 says. Run it once
+structure is settled enough to draw both directions honestly, and before color.
+
+This round is the design job's two version question, asked once, with both versions on screen. So
+its question is the bigger is better guard's own picker, never the `<out>.picker.json` one, and it
+is the one round that puts up no picker of its tabs:
+
+1. Build the switcher with the two directions, and tell Dan it is open.
+2. Make the offer as the `bigger-is-better` skill says ("Making an offer"), with the expected
+   direction as the version asked for and the ambitious direction as the bigger version, each with
+   what BUILDING it takes: its size, risk, what it removes, its cost and its safety controls.
+3. Send the call the offer tool hands back, as it is. Dan answers "As asked", which is the
+   expected direction, or "Bigger", which is the ambitious one, and the guard records which.
+4. Carry the remaining rounds on from the direction he chose.
+
+Keep the offer's id, which the offer tool's answer names: the settled design records it, under
+"The deliverable" below, and that record is how the build that follows is not asked the two
+version question a second time.
+
+A design with no further direction to take it in (one confirmation line, a color changed to match
+its neighbors) has no such round. Its settled design records the reason instead, and the job gets
+its offer or its exemption from the `bigger-is-better` skill as any other job does.
 
 ## The tool
 
@@ -170,7 +199,7 @@ from PET #1876, whose 1280 options were cut off at the right in a 1900px window)
 ## Rounds about a Claude Code mod: the shared terminal
 
 Every mod round on 2026-10-04 drew the same fake terminal by hand (title bar, transcript,
-the band above the prompt, the prompt box, the grey status line), each with its own copy
+the band above the prompt, the prompt box, the gray status line), each with its own copy
 of the helpers and stylesheet. Copies drift, and two rounds whose terminals differ have a
 second variable nobody chose. So the terminal ships with the tool, dark only because Dan
 never uses a light terminal. Ask for it in the spec and draw only what varies:
@@ -195,10 +224,10 @@ function buildScreen(variant) {
 
 | Call | Draws |
 | --- | --- |
-| `T.screen({...})` | The window. Options: `title`, `transcript`, `band`, `prompt` (typed text, or `false` for none), `footer`, `status` (left out, the status line the status bar mod draws, as `docs/mods-design.md` records it; else text segments, divided by a bar, all in the line's one grey, since a coloured segment throws; or `false`), `width` (820), `height` (330, a minimum, so a tall band grows the window rather than being cut off), `fontSize` (13) |
+| `T.screen({...})` | The window. Options: `title`, `transcript`, `band`, `prompt` (typed text, or `false` for none), `footer`, `status` (left out, the status line the status bar mod draws, as `docs/mods-design.md` records it; else text segments, divided by a bar, all in the line's one gray, since a colored segment throws; or `false`), `width` (820), `height` (330, a minimum, so a tall band grows the window rather than being cut off), `fontSize` (13) |
 | A row | Text, a list of pieces, or anything below. `transcript`, `band` and a card each take a list of rows |
 | `T.amber` `T.grey` `T.red` `T.violet` `T.bold` `T.dim` `T.white` | A run of text in that style; `T.run(text, "amber", "bold")` combines them |
-| `T.button("Switch")` | `[ Switch ]`, bold white; `{disabled: true}` greys it |
+| `T.button("Switch")` | `[ Switch ]`, bold white; `{disabled: true}` grays it |
 | `T.user("words")` | A line of what the person typed, with its `>` |
 | `T.card("box" or "rule" or "none", rows, {edge: "amber"})` | Rows boxed, ruled down the left edge, or grouped plain |
 | `T.divider("violet")` | A rule across the band |
@@ -244,7 +273,7 @@ changes only a message's words (below), so that edit would now go through, recor
 
 Every time the guard's skip question is asked, its metadata carries `"onScreen"`: one plain
 sentence saying what Dan will see change, which control or area on which screen ("The Save
-button on the invoice screen turns from grey to blue"), or that nothing visible changes and what
+button on the invoice screen turns from gray to blue"), or that nothing visible changes and what
 the edit does instead. The question leads with it, then asks "Skip design rounds for this
 issue?", and names the issue and the file last. Dan, 2026-10-13, shown a question built from a
 file path: "I don't know what the file name means or what this change will do"
@@ -262,7 +291,7 @@ number is refused and nothing is asked.
 
 A Claude Code mod's own hook file (`mods/<mod>/hooks/<file>.tsx`) counts as a screen file, because
 it draws Claude Code's panels, but an edit to one that touches none of its JSX and names none of
-the words a mod draws with (a colour, a frame, a border, a row) is logic and goes through unasked.
+the words a mod draws with (a color, a frame, a border, a row) is logic and goes through unasked.
 So does an Edit, MultiEdit or Write to any mod hook file, `.ts` included, that changes only its
 comments (claude-config#1341), and, since claude-config#2845, any edit to a mod hook file that
 adds, rewords or removes only the words of a message (a toast, a notification, a refusal's
@@ -436,6 +465,15 @@ committed fixture, never assembled by hand from the switcher:
 python3 ~/.claude/skills/design-rounds/make-settled.py settled.json <this session's scratchpad>/<name>.html
 ```
 
+Where the design had its how far to go round, bind Dan's answer to the branch next, before anything
+is written in the repository: load `mcp__bigger-is-better__design` with ToolSearch, then call it
+with `design`, the file
+make-settled.py just wrote, and `path`, the absolute path it is about to be copied to. The guard
+reads the record from the sealed file, checks it against what Dan answered in the offer's own
+dialog, and binds his pick to the branch as a claim does, so the build is not asked for two versions
+again. It binds nothing, and says why, when the record and his answer disagree, when the offer was
+not answered in this session, or when the file is not as make-settled.py wrote it.
+
 then, as a command of its own:
 
 ```bash
@@ -464,6 +502,13 @@ sentence is on the page once (Dan, 2026-10-20, claude-config#1429), and the deci
 list, so a decision naming a number it does not hold is refused, naming the number, by
 `make-settled.py` and by `check-decision-map.py` (`UNLISTED`). Left out, a decision's number is shown
 alone, the PRD holds its sentence, and `make-settled.py` says which numbers it showed without one.
+A third records the how far to go round (claude-config#4183): `"howFar": {"offer": "<the offer's
+id>", "chose": "expected"}`, or `"ambitious"`, written from what Dan answered and never from which
+direction was recommended; or, for a design that had no such round, `"howFar": {"none": "<the
+reason>"}`. The page says it in one sentence above the decisions and carries it in a block of its
+own, which `design_file.py --how-far` prints. Left out, the design is still written, as one settled
+before the round existed is, and `make-settled.py` warns that it records neither a round nor a
+reason; a `"howFar"` that does not read is refused.
 The page follows the reader's light or dark scheme, and a decision's reason is its own sentence ahead
 of its owner (claude-config#1426), so a settled file written before then changes when regenerated,
 though nothing the score or `check-decision-map.py` reads does. The fixture
@@ -638,7 +683,7 @@ and on CI: two 1280 by 2000 frames scored in about 7 seconds on 2026-10-19.
 
 **The three adapters.** Each draws the same data on both sides: the design's fixture, committed in the
 app's repository, which the settled file's frames are drawn from and which the app renders in a
-development only preview (Slate's `?frame=` route on the page itself, honoured only under a dev flag
+development only preview (Slate's `?frame=` route on the page itself, honored only under a dev flag
 on the local machine, never in a deployment), or for a mod, the mod's own band from its fixture.
 
 - **Web**: `node ~/.claude/skills/design-rounds/score/capture-web.mjs --design <settled.html> --build
@@ -646,11 +691,11 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
   state.json>]`, run from the app's checkout. It asks the settled file
   for each frame's whole document (`designFrameDocument(<id>)`, which the settled file gives) and
   draws it as a page of its own, and opens the app's page with `?frame=<id>`, each at the frame's
-  width, screenshots both in one Chrome with deterministic rasterisation, runs the
+  width, screenshots both in one Chrome with deterministic rasterization, runs the
   decision checks on both, writes the capture and scores it. The checks are `<design>.checks.js`
   beside the design: `window.DESIGN_CHECKS = [{id, frames, check(doc, ctx) -> {ok, detail}}]`, one
   per decision verified by a check, reading only what both sides share (text, roles, data
-  attributes, computed colours), never a styling class. `--perturb '<css>'` changes the built side on
+  attributes, computed colors), never a styling class. `--perturb '<css>'` changes the built side on
   purpose, the negative control. `--ready '<selector>'` waits for the built page to show its content
   before the picture (at most 30 seconds, then the frame is no score): a streamed page can fire load
   while its loading placeholder is still on screen, which CI once pictured (slate#3947).
@@ -659,7 +704,7 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
   `score/swiftui/DesignScoreTests/DesignScoreCapture.swift` (copied into that target), renders the
   real view for each frame from the fixture at the frame's size, scale 1, in sRGB, with its decision
   checks written in Swift, and fills in the same capture; `design_score.py score <folder>` scores it.
-  Measured 2026-10-19: a SwiftUI view of two colour bands matched Chrome's drawing of the same HTML
+  Measured 2026-10-19: a SwiftUI view of two color bands matched Chrome's drawing of the same HTML
   at 100%, and the same view 15 levels off did not. Swift checks cannot run on the HTML design, so a
   SwiftUI score says its checks have no positive control.
 - **A Claude Code mod** (a design with `"screen": "terminal"`, claude-config#1414): `node
@@ -697,7 +742,7 @@ on the local machine, never in a deployment), or for a mod, the mod's own band f
   published, and asserts they equal the fixture's band, so the fixture changes only when the mod's
   output does. The adapter refuses a fixture with no `provenBy`, a frame the design does not declare,
   and a row of another mod; a design frame with no band in the fixture, and a band the shared
-  terminal has no drawing for (a colour other than `warning`, `error`, `magenta` or `gray`,
+  terminal has no drawing for (a color other than `warning`, `error`, `magenta` or `gray`,
   strikethrough, a button's hotkey or plain style), are no score for that frame, naming what, never
   drawn plain. Run the adapter on the mod's pull request and post its score as for any other.
 
@@ -779,7 +824,7 @@ or as a duplicate.
 2. Moving two things in one round, then reading "I don't love any of them" as taste
    rather than as the round being unreadable.
 3. Stacking the options down one page instead of swapping them under one frame.
-4. Opening with colour.
+4. Opening with color.
 5. Rewriting the switcher by hand each round, which is how the working keyboard
    shortcuts were lost between one round and the next. The same goes for the terminal in
    a mod round: ask for `"screen": "terminal"` rather than drawing another copy.

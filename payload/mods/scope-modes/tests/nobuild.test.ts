@@ -1,7 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { inScratch, lessonsEdit, noBuildRefusal } from '../hooks/nobuild.ts'
+import { graphqlCall, inScratch, lessonsEdit, noBuildRefusal } from '../hooks/nobuild.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
+import { MAYBE_ADDRESSES, MERGE_DOCUMENT, NEVER_ADDRESSES, READ_DOCUMENT, SURE_ADDRESSES } from './graphql-address-cases.ts'
 import { readCommands } from './read.ts'
 
 // Commands as mod-kit hands them over, read by mod-kit's own reader: a byte for byte copy under
@@ -241,6 +242,55 @@ describe('allowed in no build, which the audit found refused (#702)', () => {
     expect(tool('Edit', { file_path: `${'/Users'}/x/.claude/projects/-Users-x-proj/memory/MEMORY.md` })).toBeUndefined()
     expect(tool('Write', { file_path: `${'/Users'}/x/.claude/plans/sync-plan.md`, content: 'x' })).toBeUndefined()
     expect(bash(['echo', '- a fact', '>>', `${'/Users'}/x/.claude/projects/p/memory/MEMORY.md`])).toBeUndefined()
+  })
+})
+
+// #4649: gh sends /graphql, the whole address, either with a query string, and a placeholder it
+// fills in from the checkout, to GitHub's GraphQL address, as it sends the bare word.
+describe('where a gh api call is sent, read as gh sends it (#4649)', () => {
+  const what = (r: { what: string } | undefined) => r?.what
+  const api = (address: string, rest = '') => {
+    const a = readCommands(`gh api '${address}' ${rest}`)[0]?.gh?.api
+    if (!a) throw new Error(`mod-kit gave no reading of gh api '${address}'`)
+    return a
+  }
+  const reads = `-f query='${READ_DOCUMENT}'`
+  const sent = (address: string, document: string, flags: string[] = []) => what(bash(['gh', 'api', ...flags, address, '-f', `query=${document}`]))
+  const maybe = (refusal: string, address: string) => `${refusal}, sent to ${address}, which may be GitHub's GraphQL address`
+  test("GitHub's GraphQL address is GraphQL for certain in every spelling gh sends there, with a document or without", () => {
+    expect(SURE_ADDRESSES.length).toBeGreaterThan(8)
+    expect(SURE_ADDRESSES.filter(a => graphqlCall(api(a)) !== 'sure' || graphqlCall(api(a, reads)) !== 'sure')).toEqual([])
+  })
+  test('an address that may be it is read as GraphQL only when the call carries a document', () => {
+    expect(MAYBE_ADDRESSES.length).toBeGreaterThan(30)
+    expect(MAYBE_ADDRESSES.filter(a => graphqlCall(api(a, reads)) !== 'maybe')).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => graphqlCall(api(a, '--input body.json')) !== 'maybe')).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => graphqlCall(api(a, '-F query=@q.graphql')) !== 'maybe')).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => graphqlCall(api(a)) !== undefined)).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => graphqlCall(api(a, '-f body=x')) !== undefined)).toEqual([])
+  })
+  test('any other address is not GraphQL, whatever the call carries', () => {
+    expect(NEVER_ADDRESSES.filter(a => graphqlCall(api(a)) !== undefined || graphqlCall(api(a, reads)) !== undefined || graphqlCall(api(a, '--input body.json')) !== undefined)).toEqual([])
+    expect(graphqlCall({ endpoint: undefined, fields: [`query=${READ_DOCUMENT}`], input: false })).toBeUndefined()
+  })
+  test('a merge sent to the address in any spelling is refused as the mutation it runs, and a read sent there is allowed', () => {
+    expect(SURE_ADDRESSES.filter(a => sent(a, MERGE_DOCUMENT) !== 'call the GitHub API to run mergePullRequest')).toEqual([])
+    expect(SURE_ADDRESSES.filter(a => sent(a, READ_DOCUMENT) !== undefined)).toEqual([])
+    expect(what(bash(['gh', 'api', '/graphql', '-F', 'query=@land.graphql']))).toBe('call the GitHub API with a query that could not be read')
+  })
+  test('a merge sent where the address may be is refused as that mutation, naming the address', () => {
+    expect(MAYBE_ADDRESSES.filter(a => sent(a, MERGE_DOCUMENT) !== maybe('call the GitHub API to run mergePullRequest', a))).toEqual([])
+    // Sent by GET the document goes in the address, which is no write to any REST endpoint.
+    expect(sent('{branch}', MERGE_DOCUMENT, ['-X', 'GET'])).toBe(maybe('call the GitHub API to run mergePullRequest', '{branch}'))
+    expect(what(bash(['gh', 'api', '{branch}', '--input', 'body.json']))).toBe(maybe('call the GitHub API with a query that could not be read', '{branch}'))
+  })
+  test('control: a call that may be GraphQL is still read as the REST call it is spelled as, and one that is not GraphQL is read as before', () => {
+    expect(MAYBE_ADDRESSES.filter(a => sent(a, READ_DOCUMENT) !== `call the GitHub API to change ${a}`)).toEqual([])
+    expect(sent('{branch}', READ_DOCUMENT, ['-X', 'GET'])).toBeUndefined()
+    expect(bash(['gh', 'api', 'repos/{owner}/{repo}/branches/{branch}'])).toBeUndefined()
+    expect(NEVER_ADDRESSES.filter(a => !/issues/.test(a)).filter(a => sent(a, MERGE_DOCUMENT) !== `call the GitHub API to change ${a}`)).toEqual([])
+    expect(sent('repos/o/r/issues/7/comments', MERGE_DOCUMENT)).toBeUndefined()
+    expect(what(bash(['gh', 'api', '-X', 'PUT', 'repos/o/r/pulls/7/merge']))).toBe('call the GitHub API to change repos/o/r/pulls/7/merge')
   })
 })
 
