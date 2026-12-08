@@ -35,6 +35,8 @@
 #      said.
 #  17. A send over an untested main whose commits the pull request already holds says nothing sent.
 #  18. A pull request that conflicts with main is reported at once.
+#  19. A push on the pull request route says where the commits went, never "Pushed.".
+#  20. A SYNC_SEND_ROUTE naming no route is said once a run.
 #
 # Everything is a fixture: CLAUDE_HOME and SYNC_REPO are throwaways, the shared repo is a bare repo
 # on disk with a pre-receive hook playing main's ruleset, and gh is a stand in that records every
@@ -49,6 +51,11 @@ HOOK="$HERE/../payload/hooks/sync-stuck-notice.sh"
   exit 1
 }
 suite_deadline_arm || exit $?
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite cannot wait on a condition."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 pass=0; fail=0
 check(){   # $1 = name  $2 = a command string that succeeds when the check holds  [$3 = output to show]
@@ -231,11 +238,11 @@ o2="$(run A sync SYNC_SEND_ROUTE=direct)"
 check "(fixture) the rules refused the direct push and main did not move" "[ \"\$(unsent '$RA')\" = 1 ]" "$o2"
 check "the sync names GitHub's rules as why it was not sent, with the rule they gave" \
   "line_has \"\$o2\" \"GitHub's rules\" 'Required status check \"suite\" is expected'" "$o2"
-check "and does not blame a shared repo that moved" "! printf '%s\n' \"\$o2\" | grep -q 'moved'" "$o2"
+check "and does not blame a shared repo that moved" "! grep -q 'moved' <<< \"\$o2\"" "$o2"
 s2="$(stuck A SYNC_SEND_ROUTE=direct)"
 check "stuck names the rules as the cause, at once, since waiting does not clear it" \
   "line_has \"\$s2\" 'sending' \"GitHub's rules\" '1 commit'" "$s2"
-check "and not a shared repo that moved" "! printf '%s\n' \"\$s2\" | grep -q 'moved'" "$s2"
+check "and not a shared repo that moved" "! grep -q 'moved' <<< \"\$s2\"" "$s2"
 o2b="$(run A sync SYNC_SEND_ROUTE=direct)"; o2c="$(run A pull SYNC_SEND_ROUTE=direct)"
 s2b="$(stuck A SYNC_SEND_ROUTE=direct)"
 check "stuck still says it after a second failed sync and a pull that printed nothing of it" \
@@ -248,7 +255,7 @@ edit A second 'second edit'
 o2s="$(run A send SYNC_SEND_ROUTE=direct SYNC_IN_WATCH=1)"
 s2s="$(stuck A SYNC_SEND_ROUTE=direct)"
 check "the watcher's send, refused the same way, is not said to be a shared repo that moved" \
-  "! printf '%s\n%s\n' \"\$o2s\" \"\$s2s\" | grep -q 'moved while'" "$o2s
+  "! grep -q 'moved while' <<< \"\$o2s\" && ! grep -q 'moved while' <<< \"\$s2s\"" "$o2s
 ---
 $s2s"
 
@@ -267,7 +274,7 @@ check "the run says where the commits went and that the pull request merges itse
   "line_has \"\$o3\" 'pull request #1' '$BA' 'merges'" "$o3"
 s3="$(stuck A SYNC_SEND_ROUTE=pr)"
 check "stuck stops naming the rules once a send got through to the pull request" \
-  "! printf '%s\n' \"\$s3\" | grep -q \"GitHub's rules\"" "$s3"
+  "! grep -q \"GitHub's rules\" <<< \"\$s3\"" "$s3"
 rm -f "$WORK/ruleset-on"
 edit B bnote 'B, whose pushes the rules would let through'
 o3b="$(run B sync SYNC_SEND_ROUTE=pr)"
@@ -283,7 +290,7 @@ check "a second run with nothing new opens no second pull request" \
   "[ \"\$(gh_count 'pr create')\" = 2 ] && [ \"\$(pr_count)\" = 2 ]" "$o4"
 check "and pushes nothing, so the tests already running are not started again" "[ \"\$(pushes_to $BA)\" = '$p4' ]" "$o4"
 check "and says the commits wait in the pull request, rather than that it sent them" \
-  "line_has \"\$o4\" 'wait in sync pull request #1' && ! printf '%s\n' \"\$o4\" | grep -q 'Sent through'" "$o4"
+  "line_has \"\$o4\" 'wait in sync pull request #1' && ! grep -q 'Sent through' <<< \"\$o4\"" "$o4"
 
 # ---- 5. a second send while it is open adds to it ----
 edit A third 'third edit'
@@ -337,18 +344,18 @@ check "a run inside a Claude session does not try the merge" "[ \"\$(gh_count 'p
 check "and says the watcher merges it" "line_has \"\$o7s\" 'pull request #1' 'passed its tests' 'watcher'" "$o7s"
 s7s="$(stuck A SYNC_SEND_ROUTE=pr)"
 check "and nothing is recorded or reported as stuck for it" \
-  "[ \"\$(awk -F '\t' 'NR == 1 { print \$5 }' '$RA/.sync-pr')\" = open ] && ! printf '%s\n' \"\$s7s\" | grep -q 'sync-pr'" "$s7s
+  "[ \"\$(awk -F '\t' 'NR == 1 { print \$5 }' '$RA/.sync-pr')\" = open ] && ! grep -q 'sync-pr' <<< \"\$s7s\"" "$s7s
 $(cat "$RA/.sync-pr")"
 o7="$(run A sync SYNC_SEND_ROUTE=pr)"
 check "the run after the tests pass merges it, as a merge commit, only at the commit that passed" \
   "grep -q -- \"pr merge 1 --repo acme/widgets --merge --match-head-commit $t7\" '$GCALLS'" "$o7
 $(cat "$GCALLS")"
 check "every commit it carried is on main, under its own message" \
-  "git -C '$WB' merge-base --is-ancestor '$t7' main && [ \"\$(git -C '$WB' log --format=%s main | grep -c '^sync from')\" -ge 4 ]" "$(git -C "$WB" log --oneline main)"
+  "git -C '$WB' merge-base --is-ancestor '$t7' main && [ \"\$(grep -c '^sync from' <<< \"\$(git -C '$WB' log --format=%s main)\")\" -ge 4 ]" "$(git -C "$WB" log --oneline main)"
 check "its branch is deleted" "[ -z \"\$(branch_tip $BA)\" ]" "$o7"
 check "and the run says it merged" "line_has \"\$o7\" 'pull request #1' 'merged'" "$o7"
 s7="$(stuck A SYNC_SEND_ROUTE=pr)"
-check "stuck has nothing more to say about it" "! printf '%s\n' \"\$s7\" | grep -q -E 'sync-pr|sending'" "$s7"
+check "stuck has nothing more to say about it" "! grep -q -E 'sync-pr|sending' <<< \"\$s7\"" "$s7"
 n7="$(notice s6)"
 check "and the session told of the failure hears that it has cleared" "line_has \"\$n7\" 'pull request' 'merged'" "$n7"
 run A sync SYNC_SEND_ROUTE=pr >/dev/null
@@ -359,7 +366,7 @@ edit A fifth 'waits a long time'
 run A sync SYNC_SEND_ROUTE=pr >/dev/null
 check "(fixture) a new pull request is open for it" "[ \"\$(pr_count)\" = 3 ] && [ -f '$RA/.sync-pr' ]" "$(cat "$GPRS")"
 s8a="$(stuck A SYNC_SEND_ROUTE=pr)"
-check "a pull request open for less than two hours is not reported" "! printf '%s\n' \"\$s8a\" | grep -q 'sync-pr'" "$s8a"
+check "a pull request open for less than two hours is not reported" "! grep -q 'sync-pr' <<< \"\$s8a\"" "$s8a"
 now8="$(date +%s)"
 awk -F '\t' -v OFS='\t' -v t="$(( now8 - 7300 ))" 'NR == 1 { $4 = t } { print }' "$RA/.sync-pr" > "$RA/.sync-pr.new" && mv "$RA/.sync-pr.new" "$RA/.sync-pr"
 s8="$(stuck A SYNC_SEND_ROUTE=pr)"
@@ -423,7 +430,7 @@ ci "$(main_tip)" success
 o11b="$(run A sync SYNC_SEND_ROUTE=pr SYNC_IN_WATCH=1)"
 check "and it still merges once its tests pass" "git -C '$WB' merge-base --is-ancestor '$t10' main && [ -z \"\$(branch_tip $BA)\" ]" "$o11b"
 check "and the copies this clone holds of what just merged are not refused as an overlap with it" \
-  "! printf '%s\n' \"\$o11b\" | grep -q 'were not sent, because they touch'" "$o11b"
+  "! grep -q 'were not sent, because they touch' <<< \"\$o11b\"" "$o11b"
 
 # ---- 12. two runs at once open one pull request ----
 edit A seventh 'two runs at once'
@@ -469,7 +476,8 @@ FS
   env SYNC_FSWATCH="$fs" SYNC_WATCH_POLL=1 CLAUDE_HOME="$HA" SYNC_REPO="$RA" SYNC_HOSTNAME=mac-A SYNC_SEND_ROUTE=pr \
     bash "$SCRIPT" watch > "$out" 2>&1 || true
 }
-wait12=0; while [ -f "$RA/.sync-lock/pid" ] && [ "$wait12" -lt 100 ]; do sleep 0.1; wait12=$((wait12 + 1)); done
+hang_wait '[ ! -f "$RA/.sync-lock/pid" ]' || true
+check "(fixture) the two runs above have let go of the lock" "[ ! -f '$RA/.sync-lock/pid' ]"
 check "(fixture) a sync pull request is open as the watcher starts" "[ -f '$RA/.sync-pr' ]" "$(cat "$GPRS")"
 views13="$(gh_count 'pr view')"
 watch_until sync-pr "$WORK/w13.out"
@@ -538,7 +546,7 @@ rm -f "$RA/.sent-over-untested"
 p17="$(pushes_to "$BA")"
 o17="$(run A sync SYNC_SEND_ROUTE=pr SYNC_IN_WATCH=1)"
 check "a send whose commits the pull request already holds pushes nothing and does not say it sent them" \
-  "[ \"\$(pushes_to '$BA')\" = '$p17' ] && ! printf '%s\n' \"\$o17\" | grep -q 'Sent on top'" "$o17"
+  "[ \"\$(pushes_to '$BA')\" = '$p17' ] && ! grep -q 'Sent on top' <<< \"\$o17\"" "$o17"
 
 # ---- 18. a pull request that conflicts with main is reported at once ----
 # GitHub runs no checks on a pull request it cannot merge, so without this it would wait for ever.
@@ -549,12 +557,25 @@ run B sync SYNC_SEND_ROUTE=pr >/dev/null
 ci "$(branch_tip "$BB")" success
 run B sync SYNC_SEND_ROUTE=pr >/dev/null
 o18="$(run A sync SYNC_SEND_ROUTE=pr SYNC_IN_WATCH=1)"
-check "(fixture) B's version of the skill is on main" "git -C '$WB' show main:payload/skills/a17/SKILL.md 2>/dev/null | grep -q 'other way'" "$o18"
+check "(fixture) B's version of the skill is on main" "grep -q 'other way' <<< \"\$(git -C '$WB' show main:payload/skills/a17/SKILL.md 2>/dev/null)\"" "$o18"
 check "a sync pull request that conflicts with main is reported as stuck, with why" \
   "[ \"\$(spr_state '$RA')\" = conflict ] && line_has \"\$o18\" 'conflicts'" "$o18
 $(cat "$RA/.sync-pr")"
 s18="$(stuck A SYNC_SEND_ROUTE=pr)"
 check "and stuck says so at once, with what to run" "line_has \"\$s18\" 'sync-pr-failed' 'conflicts' 'claude-sync sync'" "$s18"
+
+# ---- 19. a push on the pull request route says where the commits went, never "Pushed." ----
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+edit B b19 'pushed by hand'
+o19="$(run B push SYNC_SEND_ROUTE=pr)"
+check "a push through the sync pull request says so" "line_has \"\$o19\" 'sync pull request #'" "$o19"
+check "and does not claim it pushed to the shared branch" "! grep -qx 'Pushed.' <<< \"\$o19\"" "$o19"
+
+# ---- 20. a SYNC_SEND_ROUTE that names no route is said once a run, however often it is read ----
+edit B b20 'a route nobody knows'
+o20="$(run B sync SYNC_SEND_ROUTE=sideways)"
+check "a route that is neither pr nor direct is said once in the run" \
+  "[ \"\$(grep -c 'is neither pr nor direct' <<< \"\$o20\")\" = 1 ]" "$o20"
 
 # ---- where the writes landed (L322) ----
 check "the records are in the fixture clones, never this checkout" \

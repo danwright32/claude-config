@@ -1341,7 +1341,7 @@ Now both Macs send the same way, so the one path is the one used every day:
   exception is a pull request whose tests failed or that conflicts with main: once this clone has
   taken main in, the same content on the new main is pushed, so it is tested again.
 - Every mutating run (a sync, a send, a push, the change watcher's tick) asks GitHub what became of
-  it, at most once a minute (`SYNC_PR_ASK_EVERY`, 60 seconds, a setting). Passed means the check
+  it, at most once a minute (`SYNC_PR_ASK_EVERY=60`, in seconds, a setting). Passed means the check
   main's ruleset requires, `suite`, read by name (`SYNC_PR_REQUIRED_CHECK`), never any check that
   happened to finish first. Once it has passed the run merges it with a merge commit, at the head that passed (`--match-head-commit`), and deletes the
   branch if GitHub's own setting has not. A merge commit keeps every sync commit under its own id and

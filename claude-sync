@@ -6616,7 +6616,7 @@ shared_branch_seen(){   # $1 = the branch -> the commit this clone last saw it a
 }
 push_shared_branch(){   # $1 = the commit to put on the shared branch  $2 = the branch  $3 = the commit this clone last saw that branch at, or nothing when it has seen none  $4 = upstream, to leave the clone's branch tracking it as push -u does
   local new="" at="" branch="${2:-}" rc=0
-  PUSH_REFUSED=""; PUSH_SAID=""; SYNC_PR_UNCHANGED=0
+  PUSH_REFUSED=""; PUSH_SAID=""; SYNC_PR_UNCHANGED=0; PUSH_ROUTE=direct
   new="$(git -C "$SYNC_REPO" rev-parse --verify -q "${1:-HEAD}^{commit}" 2>/dev/null)" || new=""
   if [ -z "$new" ] || [ -z "$branch" ]; then
     PUSH_REFUSED=git; PUSH_SAID="there is no commit to push, or no branch to push it to"
@@ -6634,6 +6634,7 @@ push_shared_branch(){   # $1 = the commit to put on the shared branch  $2 = the 
   # naming where that branch stands, and is left out when the branch already carries this content.
   local route dest="$branch" lease="$at" carry=1
   route="$(send_route)"
+  PUSH_ROUTE="$route"
   if [ "$route" = pr ]; then
     [ "$new" != "$at" ] || return 0
     sync_pr_prepare "$new" "$at" || return 1
@@ -6671,12 +6672,17 @@ push_shared_branch(){   # $1 = the commit to put on the shared branch  $2 = the 
 #
 # A remote that is not GitHub has no pull requests, so it is pushed to as before. That covers every
 # fixture; SYNC_SEND_ROUTE (pr or direct) is the seam that sends a fixture through the pull request.
+# A SYNC_SEND_ROUTE naming no route is said once, as the tool loads, and then cleared: the route is
+# read many times a run, each in a subshell that could not remember having said it.
+case "${SYNC_SEND_ROUTE:-}" in
+  ''|pr|direct) ;;
+  *) echo "claude-sync: SYNC_SEND_ROUTE='$SYNC_SEND_ROUTE' is neither pr nor direct, so the route is read from where origin points instead." >&2
+     SYNC_SEND_ROUTE="" ;;
+esac
 send_route(){   # -> pr | direct
   local url
   case "${SYNC_SEND_ROUTE:-}" in
     pr|direct) printf '%s' "$SYNC_SEND_ROUTE"; return 0 ;;
-    '') ;;
-    *) echo "claude-sync: SYNC_SEND_ROUTE='$SYNC_SEND_ROUTE' is neither pr nor direct, so the route is read from where origin points instead." >&2 ;;
   esac
   url="$(git -C "$SYNC_REPO" remote get-url origin 2>/dev/null || true)"
   case "$url" in
@@ -11204,7 +11210,8 @@ do_push(){
       fi
       _pseen="$(shared_branch_seen "$_pb")"
       if push_shared_branch HEAD "$_pb" "$_pseen"; then
-        echo "Pushed."
+        # The sync pull request route has already said where the commits went.
+        [ "${PUSH_ROUTE:-direct}" = pr ] || echo "Pushed."
         payload_fully_applied && repo_head > "$LAST_APPLIED_FILE" 2>/dev/null || true
       elif [ "$PUSH_REFUSED" = not-on-top ]; then
         echo "claude-sync: NOT published, because $PUSH_NOT_TRIED_WORDS. This Mac's changes are committed in $SYNC_REPO and nothing was lost. Run 'claude-sync sync', which takes the shared repo's commits in and sends this Mac's on top of them." >&2
