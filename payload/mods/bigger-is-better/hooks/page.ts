@@ -12,7 +12,7 @@
 
 import { ASKED_NAME, BIGGER_NAME } from './feature.ts'
 import { recommendLine } from './mod-kit/questionlayout.ts'
-import type { TwoVersions } from './offer-format-3.ts'
+import type { TwoVersions } from './offer-format-4.ts'
 
 /**
  * The page's last line: it has no way to answer, and says where the answer is given. That is the

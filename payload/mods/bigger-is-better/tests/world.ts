@@ -2,6 +2,7 @@ import { mock } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
+import { PROCESS_SCRIPT } from '../hooks/asking.ts'
 import { APPEND_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
@@ -130,6 +131,30 @@ export const OLD_RELEASE = '2.1.328'
 export const HANDED = 'exactly this input: '
 
 export type Run = { exitCode: number; stdout: string; stderr: string }
+/** The process a world's session runs in unless a test names another, as ps words one: its number and when it started. */
+export const OWN_PROCESS = { pid: 4100, started: 'Wed Dec 2 14:00:00 2026' }
+/**
+ * ps failing, with these words on stderr: at every look, or only at the look at process `pid`, so
+ * a test can fail the look at another session's process while the look at its own is answered.
+ */
+export type PsFails = string | { pid: number; says: string }
+/**
+ * What ps answers the guard's look at one process (hooks/asking.ts): the process, or exit 1 with
+ * no start for one that is not running. `own` is the session's process, which is always running;
+ * `running` are the others, by number, with when each started.
+ */
+const processLook = (argv: string[], own: { pid: number; started: string }, running: Record<number, string>, fails?: PsFails): Run => {
+  const pid = argv[4] === undefined ? own.pid : Number(argv[4])
+  if (fails !== undefined && (typeof fails === 'string' || fails.pid === pid)) return { exitCode: 2, stdout: `${pid}\n`, stderr: typeof fails === 'string' ? fails : fails.says }
+  const started = pid === own.pid ? own.started : running[pid]
+  // ps pads the start it prints, as the real one does.
+  return started === undefined ? { exitCode: 1, stdout: `${pid}\n`, stderr: '' } : { exitCode: 0, stdout: `${pid}\n${started.replace(/ (\d) /, '  $1 ')}    \n`, stderr: '' }
+}
+/** A stored question or offer as the write that answers it leaves it: with no record of a dialog open on it, under the format it rests in. */
+export const atRest = <T,>(kept: T): T => {
+  const { asking: _asking, under, ...rest } = kept as Record<string, unknown>
+  return (typeof under === 'number' ? { ...rest, v: under } : rest) as T
+}
 /** The bytes the engine keeps of what one process prints; a longer print comes back cut and marked. */
 export const ENGINE_KEEPS = 4_194_304
 /** `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. */
@@ -177,6 +202,16 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     drawnAs?: string
     // What another session does while the dialog is open, before Dan answers it.
     whileOpen?: () => void
+    // The same, for what another session does through calls of its own, which take time.
+    whileOpenAsync?: () => Promise<void>
+    // The session the calls come from and the folder it works in, where they are not the world's own.
+    session?: string
+    cwd?: string
+    // The process the session runs in, where it is not OWN_PROCESS; the other processes running,
+    // by number, with when each started; and ps failing at every look or at one process's.
+    process?: { pid: number; started: string }
+    running: Record<number, string>
+    psFails?: PsFails
     // The store failing: every read, or every write from now on.
     getFails?: boolean
     setFails?: boolean
@@ -217,11 +252,13 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     // The Claude Code this world says it is: left unset, one whose store answers with versions;
     // null, one that cannot say which it is.
     release?: string | null
-  } = { appendFails: [], rotated: {} }
+  } = { appendFails: [], rotated: {}, running: {} }
+  // Every process the guard asked ps about, by number.
+  const looked: number[] = []
   const clock = mock.clock(on, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : undefined }) as never)
-  on('session.id', () => ({ value: ahead.session?.() ?? 's1' }) as never)
-  on('session.cwd', () => ({ value: '/w/app' }) as never)
+  on('session.id', () => ({ value: ahead.session?.() ?? ctl.session ?? 's1' }) as never)
+  on('session.cwd', () => ({ value: ctl.cwd ?? '/w/app' }) as never)
   on('session.version', () => (ctl.release === null ? { deny: 'the release could not be read' } : { value: { version: ctl.release ?? RELEASE } }) as never)
   // The version each key is held at, as the engine's store counts it: 0 for a key that holds
   // nothing, 1 once it holds something, and one more with each write after.
@@ -308,6 +345,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     sentWhole.push(JSON.parse(JSON.stringify(e)) as Record<string, unknown>)
     if (ctl.askDenied !== undefined) return { deny: ctl.askDenied } as never
     ctl.whileOpen?.()
+    await ctl.whileOpenAsync?.()
     const first = (sent.questions ?? [])[0]
     const q = first && ctl.drawnAs !== undefined ? { ...first, question: ctl.drawnAs } : first
     if (ctl.answer === 'afk') return { result: { questions: [q], answers: {}, afkTimeoutMs: 60_000 } } as never
@@ -330,6 +368,11 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
         const recorded = input.kept === true ? 'no answer was recorded' : 'it was not recorded'
         return answer(ok(JSON.stringify(`Dan typed "${String(input.typed)}" instead of choosing an answer, so ${recorded}, and ${String(input.still)}. Then ${String(input.again)}.`)))
       }
+    }
+    if (argv[0] === '/bin/sh' && argv[2] === PROCESS_SCRIPT) {
+      const own = ctl.process ?? OWN_PROCESS
+      looked.push(argv[4] === undefined ? own.pid : Number(argv[4]))
+      return answer(processLook(argv, own, ctl.running, ctl.psFails))
     }
     ran.push(argv)
     if (argv[0] === '/bin/sh' && argv[2] === APPEND_SCRIPT) {
@@ -394,7 +437,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, versions, land, logs, debug, appended, pages, ran, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
+  return { clock, ctl, store, versions, land, logs, debug, appended, pages, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
@@ -449,10 +492,10 @@ export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string
  * catch works on this: the store, the three record files, the clock and what Dan is shown, each
  * held here and able to fail on request.
  */
-export const engine = (store: Record<string, unknown> = {}) => {
+export const engine = (store: Record<string, unknown> = {}, state: Record<string, unknown> = {}) => {
   const logs: string[] = []
   const files: Record<string, string> = {}
-  const ctl: { readFails?: boolean; appendFails: string[]; getFails?: boolean } = { appendFails: [] }
+  const ctl: { readFails?: boolean; appendFails: string[]; getFails?: boolean; process?: { pid: number; started: string }; running: Record<number, string>; psFails?: PsFails } = { appendFails: [], running: {} }
   const run = (r: Partial<Run>) => ({ exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...r })
   // The version each key is held at, counted as the world's store counts it.
   const versions: Record<string, number> = {}
@@ -461,7 +504,7 @@ export const engine = (store: Record<string, unknown> = {}) => {
     env: { get: async (name: string) => (name === 'HOME' ? HOME : undefined) },
     clock: { now: async () => T0 },
     session: { id: async () => 's1' },
-    state: { get: async () => ({ value: false }) },
+    state: { get: async (ref?: { key?: string }) => ({ value: state[ref?.key ?? ''] ?? false }) },
     ui: { log: async (text: string, to?: { to?: string }) => void (to?.to === 'debug' || logs.push(text)) },
     store: {
       get: async (key: string, asked?: { isVersioned?: true }) => {
@@ -487,6 +530,7 @@ export const engine = (store: Record<string, unknown> = {}) => {
           return run({})
         }
         if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) return ctl.readFails ? run({ exitCode: 1, stderr: 'Permission denied' }) : run({ stdout: files[argv[4] as string] ?? '' })
+        if (argv[0] === '/bin/sh' && argv[2] === PROCESS_SCRIPT) return run(processLook(argv, ctl.process ?? OWN_PROCESS, ctl.running, ctl.psFails))
         throw new Error(`unexpected run: ${argv.join(' ')}`)
       },
     },
@@ -925,3 +969,37 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads }
 }
 export type TW = ReturnType<typeof treeWorld>
+
+// ---- A night's keep or build bigger questions ----
+
+/** A turn's end, with whatever the watcher does once it has returned settled. */
+export const end = async ($: T$, w: TW) => {
+  const r = (await ($ as unknown as { classic: { Stop: (e: never) => Promise<unknown> } }).classic.Stop({ hook_event_name: 'Stop', stop_hook_active: false } as never)) as { block?: string }
+  await w.clock.settle()
+  return r
+}
+
+/** A call of the batch tool, which words the keep or build bigger questions waiting as one. */
+export const batched = async ($: T$, input: object, id = 'b1', extra: object = {}) => (await $.tool.call({ tool: 'mcp__bigger-is-better__batch', tool_use_id: id, ...input, ...extra } as never)) as R
+
+/** A night that built `n` jobs as asked, each with a bigger version kept: one released through the tools, the rest kept as that one was. */
+export const night = async ($: T$, on: On, n: number) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await start($, w)
+  w.tctl.place = 'away'
+  const offered = await offer($, TWO, 'o1')
+  if (offered.deny !== undefined) throw new Error(`the night's offer was refused: ${offered.deny}`)
+  const released = (await $.tool.call({ tool: 'mcp__bigger-is-better__release', tool_use_id: 't1', offer: 'o1', path: `${APP}/src/report.ts` } as never)) as R
+  if (released.deny !== undefined) throw new Error(`the night's release was refused: ${released.deny}`)
+  w.trees[APP] = onBranch('12-faster-report', [12], { commits: [new Date(T0).toISOString()] })
+  w.tctl.place = undefined
+  await end($, w)
+  const first = w.store['owed:t1'] as { parts: { about: { what: string } } }
+  const made = w.store['offer:o1'] as { offer: Record<string, unknown> }
+  for (let k = 2; k <= n; k++) {
+    w.store[`offer:o${k}`] = { ...made, id: `o${k}`, offer: { ...made.offer, subject: `making report ${k} faster` } }
+    w.store[`owed:t${k}`] = { ...first, id: `t${k}`, offer: `o${k}`, parts: { ...first.parts, about: { ...first.parts.about, what: `The bigger version of making report ${k} faster` } } }
+  }
+  return w
+}

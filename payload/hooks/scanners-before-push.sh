@@ -500,6 +500,14 @@ export SCANNERS_GATE_RUNNING=1
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# The folder the command runs in, kept for the one reader below that resolves what a git add names.
+run_dir="$PWD"
+# Everything else below is read from the top of the repository, the marker first: looked for in a
+# subfolder the push was typed in, it is not there, and the whole gate stood down with nothing said
+# (claude-config#4050).
+repo_dir="$(git rev-parse --show-toplevel 2>/dev/null)" || repo_dir=""
+[ -n "$repo_dir" ] || hook_allow_notice "scanners-before-push: skipped. git could not name the top of the repository holding $run_dir, so whether this is the repository whose scanners run before a push could not be told, and nothing was scanned."
+cd "$repo_dir" 2>/dev/null || hook_allow_notice "scanners-before-push: skipped. $repo_dir, the top of the repository holding $run_dir, could not be entered, so whether this is the repository whose scanners run before a push could not be told, and nothing was scanned."
 
 # Not this repository, so there is nothing here this hook knows how to run.
 [ -f payload/hooks/run-all-tests.sh ] || exit 0
@@ -732,6 +740,12 @@ esac
 # git failed (pc_resolve 3, #2349), which once read as a push carrying nothing and let an unarmed
 # suite through.
 _sc_phase "reading which files this push changes, and whether each test suite among them arms its own deadline"
+# pc_resolve reads the paths a git add names where the shell stands, and they are written from the
+# folder the command runs in. It moves to the top itself before it returns.
+cd "$run_dir" 2>/dev/null || {
+  echo "PUSH BLOCKED: this gate could not go back to $run_dir, the folder this push was typed in, so the files the push carries were not listed and whether its test suites arm their own deadline was not judged. Nothing here is a finding about your change. Push again from a folder that still exists." >&2
+  exit 2
+}
 pc_resolve "$cmd"; _sc_pc_rc=$?
 if [ "$_sc_pc_rc" -eq 3 ]; then
   {

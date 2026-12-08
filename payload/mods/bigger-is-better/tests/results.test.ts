@@ -11,7 +11,7 @@ import { tally } from '../hooks/review.ts'
 import settledQuestions from './bigger-is-better-questions.fixture.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
-import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, answeredUnread, ask, daysMeasured, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, answeredUnread, ask, atRest, daysMeasured, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 daysMeasured()
 
@@ -1216,7 +1216,8 @@ for (const [held, same] of [['ship', true], ['keep-going', false]] as const)
     let after: unknown
     w.ctl.whileOpen = () => {
       const q = w.store['owed:t1'] as { parts: { wording: number } }
-      after = { ...q, answer: { at: iso(T0), session: 's2', chose: held, wording: q.parts.wording, recommended: 'keep-going' } }
+      // The write of his answer there takes the record of an open dialog off with it.
+      after = { ...atRest(q), answer: { at: iso(T0), session: 's2', chose: held, wording: q.parts.wording, recommended: 'keep-going' } }
       w.store['owed:t1'] = after
       w.ctl.whileOpen = undefined
     }
@@ -1230,7 +1231,7 @@ for (const [held, same] of [['ship', true], ['keep-going', false]] as const)
       expect(await merge($, w)).toEqual(RAN)
       expect(kept(w)[0]).toMatchObject({ question: 't1', answer: { chose: 'ship' } })
     } else {
-      expect(said(told)).toContain('the question was answered while this dialog was open (Dan chose Keep building until it meets it (Recommended))')
+      expect(said(told)).toContain('the question was answered while this dialog was open (Dan chose Keep building until it meets it (Recommended). The answer refused here is Ship it as it is.)')
       expect(said(told)).toContain('Dan chose Ship it as it is, and it is not recorded.')
       expect(said(told)).not.toMatch(/Recorded on t1|already held this answer/)
       expect(kept(w)[0]).not.toMatchObject({ answer: { chose: 'ship' } })
@@ -1960,7 +1961,7 @@ test('R1, R2, R3, R4: a pull request deleting a file the picked version did not 
   })
   expect(textOf(call).split('?')).toHaveLength(2)
   expect(w.drawn).toMatchObject([{ toolUseId: 'c1', reason: `This merge of pull request #34 is held: it deletes 1 file the bigger version for ${SHOWN} did not list among the files it deletes, and you have not answered.` }])
-  expect(of(w.decisions(), 'removed')).toMatchObject([{ offer: 'o1', pr: 34, count: 1, files: ['src/legacy/query.ts'], listed: [], offerFormat: 3, subject: SUBJECT, owed: id }])
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ offer: 'o1', pr: 34, count: 1, files: ['src/legacy/query.ts'], listed: [], offerFormat: 4, subject: SUBJECT, owed: id }])
   expect(of(w.events(), 'merge-held')).toMatchObject([{ why: ['removal-unanswered'] }])
   // Held again, the same question and no second decisions line.
   expect(heldCall((await merge($, w)).deny)).toEqual(call)
@@ -2165,7 +2166,7 @@ test('R25: a file of the same name in another folder, and one whose path differs
   const held = await merge($, w)
   expect(held.deny).toContain('It deletes 3 files the picked version did not list among the files it deletes (src/report/query.ts, src/legacy/Range.ts, legacy/range.ts), and Dan has not answered.')
   expect(standing(held.deny)).toEqual([`${NAME}: let it delete 3 files it never said it would remove?`, '', PICKED_ON, '', 'src/report/query.ts', 'src/legacy/Range.ts', 'legacy/range.ts'])
-  expect(of(w.decisions(), 'removed')).toMatchObject([{ count: 3, files: ['src/report/query.ts', 'src/legacy/Range.ts', 'legacy/range.ts'], listed: ['src/legacy/query.ts', 'src/legacy/range.ts'], offerFormat: 3 }])
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ count: 3, files: ['src/report/query.ts', 'src/legacy/Range.ts', 'legacy/range.ts'], listed: ['src/legacy/query.ts', 'src/legacy/range.ts'], offerFormat: 4 }])
 })
 
 test('R25: a sentence under removes that names a file, by its path or by its name, lists no file: its deletion is asked about', KIT, async ($, on) => {
@@ -2176,7 +2177,7 @@ test('R25: a sentence under removes that names a file, by its path or by its nam
   const held = await merge($, w)
   expect(held.deny).toContain('It deletes 3 files the picked version did not list among the files it deletes (src/legacy/query.ts, src/legacy/range.ts, src/a.ts), and Dan has not answered.')
   expect(standing(held.deny).slice(4)).toEqual(['src/legacy/query.ts', 'src/legacy/range.ts', 'src/a.ts'])
-  expect(of(w.decisions(), 'removed')).toMatchObject([{ count: 3, listed: [], offerFormat: 3 }])
+  expect(of(w.decisions(), 'removed')).toMatchObject([{ count: 3, listed: [], offerFormat: 4 }])
 })
 
 /** The offer under `id` put back as format 1 of the store wrote it: the same answer and the fields format 1 held, with no list of paths on either version and nothing a version is explained by. */

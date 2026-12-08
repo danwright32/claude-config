@@ -8,7 +8,7 @@
 
 import type { EngineInterface } from 'claude-code'
 import { isTime } from './kept-values.ts'
-import { isFields } from './offer-format-3.ts'
+import { isFields } from './offer-format-4.ts'
 import { passOf, sha256 } from './passes.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
