@@ -5,7 +5,8 @@ import { OWED_SOURCE, callFor, owed as owedFeature, readOwed } from '../hooks/ow
 import { NONE, TWO, TWO_QUESTION } from './fixtures.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { PROCESS_SCRIPT } from '../hooks/asking.ts'
-import { APP, KIT, OWN_PROCESS, T0, ask, atRest, engine, handed, offer, onBranch, said, start, treeWorld, world, type R, type T$, type TW, type W } from './world.ts'
+import { batchOf } from '../hooks/batch.ts'
+import { APP, KIT, KIT_SCOPE_LIVE, OWN_PROCESS, T0, ask, atRest, batched, end, engine, handed, night, offer, onBranch, said, start, treeWorld, world, type R, type T$, type TW, type W } from './world.ts'
 
 // One dialog on a question or an offer at a time (#4582). The rules are numbered as the issue
 // numbers them. Two sessions are two processes: a test's own session runs in OWN_PROCESS, and
@@ -21,12 +22,12 @@ const OTHER = { pid: 5200, started: 'Mon Dec 7 09:30:00 2026' }
 type Hooks = Parameters<typeof world>[1]
 type Kept = Record<string, unknown> & { asking?: Record<string, unknown> }
 
-/** Calls made from another session, in a process of its own, while the first session's process runs on. */
-const elsewhere = async <T>(w: W, tctl: { session?: string } | undefined, calls: () => Promise<T>): Promise<T> => {
+/** Calls made from another session, in a process of its own, while the first session's process runs on. It works in `cwd`. */
+const elsewhere = async <T>(w: W, tctl: { session?: string } | undefined, calls: () => Promise<T>, cwd = '/w/other'): Promise<T> => {
   const was = { session: w.ctl.session, cwd: w.ctl.cwd, process: w.ctl.process }
   const tree = tctl?.session
   w.ctl.running[OWN_PROCESS.pid] = OWN_PROCESS.started
-  Object.assign(w.ctl, { session: 's2', cwd: '/w/other', process: OTHER })
+  Object.assign(w.ctl, { session: 's2', cwd, process: OTHER })
   if (tctl !== undefined) tctl.session = 's2'
   try {
     return await calls()
@@ -413,11 +414,6 @@ const KEEP_PATCH = 'Keep the patch (Recommended)'
 const DEEPER = 'Start the deeper fix'
 type Call = { questions: Record<string, unknown>[]; metadata: { source: string } }
 const tool = async ($: T$, name: string, input: object) => (await $.tool.call({ tool: name, tool_use_id: 't1', ...input } as never)) as R
-const end = async ($: T$, w: TW) => {
-  const r = (await ($ as unknown as { classic: { Stop: (e: never) => Promise<unknown> } }).classic.Stop({ hook_event_name: 'Stop', stop_hook_active: false } as never)) as { block?: string }
-  await w.clock.settle()
-  return r
-}
 const callIn = (text: string): Call => {
   const line = text
     .replace('exactly this input: ', 'exactly this input:\n')
@@ -718,4 +714,222 @@ test('rule 5: a cut hook whose dialog on a question gave words Dan typed writes 
   expect(inAnyFile(c.files, 'fold the export')).toEqual([])
   expect(c.errors().filter(l => l.doing === "record Dan's answer on t1")).toMatchObject([{ error: `it failed, and the store already held Keep the patch (Recommended). ${TYPED_REFUSED}` }])
   expect(said(r)).toContain(`For the store holds Keep the patch (Recommended) for t1, and this dialog answered ${TYPED}.`)
+})
+
+// ---- A night's keep or build bigger questions, asked as one dialog (#4561) ----
+//
+// The batch's dialog is a dialog on each of its rows, so the rules hold for each row as they hold
+// for a question asked alone.
+
+const BATCH = 'mcp__bigger-is-better__batch'
+const WHY = 'Each was a small fix.'
+const KEEP_EACH = 'None: keep each as built (Recommended)'
+type Row = Kept & { answer?: { chose: string; session?: string } }
+const rowAt = (w: TW, id: string) => w.store[`owed:${id}`] as Row
+const labelsOf = (call: Call) => (call.questions[0]?.options as { label: string }[]).map(o => o.label)
+const OWN_ROW = { session: 's1', pid: OWN_PROCESS.pid, started: OWN_PROCESS.started, cwd: '/w/app', at: iso(T0) }
+
+test('rule 3: a question left under the format that holds an open dialog by a session whose process has ended is a row of the batch, and answered in the morning picker each row holds his answer and no record of an open dialog, in the format it rests in', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const rest = rowAt(w, 't1').v
+  openElsewhere(w, 'owed:t1', T0 - MINUTE, false)
+  expect(rowAt(w, 't1')).toMatchObject({ v: 7, under: rest })
+  const made = await batched($, { bigger: [], why: WHY })
+  expect(made.deny).toBeUndefined()
+  const mark = 'as "beside":'
+  const line = said(made).split('\n').find(l => l.includes(mark)) ?? ''
+  const beside = JSON.parse(line.slice(line.indexOf(mark) + mark.length).trim()) as { source: string; question: { question: string; options: { label: string }[] } }
+  expect(beside.question.options.map(o => o.label)).toEqual([KEEP_EACH, 'Making the report page faster', 'Making report 2 faster'])
+  const merges = { question: 'Tick the pull requests to merge.', header: 'Merge', multiSelect: true, options: [{ label: '3.1 Merge #41', description: 'Changes the Slack drafts gate.' }, { label: 'None: hold each one', description: 'Nothing is merged.' }] }
+  const morning = { questions: [merges, beside.question], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', beside.source] } }
+  await ($ as unknown as { command: { run: (e: never) => Promise<unknown> } }).command.run({ command: 'keep-morning', args: JSON.stringify({ id: 'm1', ...morning }) } as never)
+  w.ctl.answers = { [merges.question]: 'None: hold each one', [beside.question.question]: 'Making report 2 faster' }
+  const from = w.versions['owed:t2'] ?? 0
+  const told = await ask($, morning)
+  expect(told.deny).toBeUndefined()
+  expect(said(told)).toContain('Recorded on t1 and t2.')
+  expect(rowAt(w, 't1')).toMatchObject({ v: rest, answer: { chose: 'keep', session: 's1' } })
+  expect(rowAt(w, 't2')).toMatchObject({ v: rest, answer: { chose: 'bigger', session: 's1' } })
+  for (const id of ['t1', 't2']) {
+    expect(rowAt(w, id).asking).toBeUndefined()
+    expect(rowAt(w, id).under).toBeUndefined()
+  }
+  // One write opened the dialog on the row and one answered it: nothing was written to clear the record.
+  expect(writesOf(w, 'owed:t2', from)).toBe(2)
+  expect(lapsed(w)).toMatchObject([{ owed: 't1', why: 'process-ended' }])
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+})
+
+test("rule 1: while one session's dialog on a batch is open each row holds the record, another session's dialog on a row is refused naming that session, its batch tool leaves the rows out saying where Dan is being asked, and its turn end is not held for them", KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const rest = rowAt(w, 't1').v
+  // The first row carries a recommendation, so a session can also ask it by itself.
+  const recommended = (await $.tool.call({ tool: RECOMMEND, tool_use_id: 'rec-t1', question: 't1', why: 'It was a small fix.', recommend: 'keep' } as never)) as R
+  expect(recommended.deny).toBeUndefined()
+  const alone = callIn(said(recommended))
+  const call = callIn(said(await batched($, { bigger: [], why: WHY }, 'b1')))
+  const during: Row[] = []
+  let single: R | undefined
+  let second: R | undefined
+  let turn: { block?: string } | undefined
+  w.ctl.whileOpenAsync = async () => {
+    w.ctl.whileOpenAsync = undefined
+    during.push(...['t1', 't2'].map(id => JSON.parse(JSON.stringify(rowAt(w, id))) as Row))
+    single = await elsewhere(w, w.tctl, () => ask($, alone), APP)
+    second = await elsewhere(w, w.tctl, () => batched($, { bigger: [], why: WHY }, 'b2'), APP)
+    turn = await elsewhere(w, w.tctl, () => end($, w), APP)
+  }
+  w.ctl.answer = KEEP_EACH
+  const told = await ask($, call)
+  for (const row of during) expect(row).toMatchObject({ v: 7, under: rest, asking: OWN_ROW })
+  expect(single?.deny).toContain('Dan is already being asked the question on t1 in another session: the one working in /w/app (session s1), where the dialog opened less than a minute ago.')
+  expect(second?.deny).toContain('t1 and t2 are left out: Dan is already being asked each in another session (t1 in the one working in /w/app, session s1; t2 in the one working in /w/app, session s1).')
+  expect(second?.deny).toContain('so there is nothing to ask together here')
+  expect(turn?.block).toBeUndefined()
+  expect(notHeld(w)).toMatchObject([{ owed: ['t1', 't2'], why: 'asked-elsewhere', session: 's2' }])
+  expect(w.asked).toHaveLength(1)
+  expect(said(told)).toContain('Dan kept both as built: no bigger version is built. Recorded on t1 and t2.')
+  for (const id of ['t1', 't2']) {
+    expect(rowAt(w, id)).toMatchObject({ v: rest, answer: { chose: 'keep', session: 's1' } })
+    expect(rowAt(w, id).asking).toBeUndefined()
+  }
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+})
+
+test("rule 3: a batch's dialog that closes by itself, is given no answer, is answered in words Dan typed or is refused beneath the guard leaves no record of an open dialog on any row, and each row is then asked in another session", KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const rest = rowAt(w, 't1').v
+  const call = callIn(said(await batched($, { bigger: [], why: WHY })))
+  for (const [answer, denied] of [['afk', undefined], [undefined, undefined], ['You decide', undefined], [KEEP_EACH, 'Dan declined to answer']] as const) {
+    let during: Row | undefined
+    w.ctl.whileOpen = () => void (during = JSON.parse(JSON.stringify(rowAt(w, 't2'))) as Row)
+    w.ctl.answer = answer
+    w.ctl.askDenied = denied
+    const r = await ask($, call)
+    // A dialog refused beneath the guard never opens, so there is no record to see while it is open.
+    if (denied === undefined) {
+      expect(said(r)).toContain('nothing is recorded')
+      expect(during).toMatchObject({ v: 7, under: rest, asking: OWN_ROW })
+    } else expect(r.deny).toBe(denied)
+    for (const id of ['t1', 't2']) {
+      expect(rowAt(w, id)).toMatchObject({ v: rest })
+      expect(rowAt(w, id).asking).toBeUndefined()
+      expect(rowAt(w, id).answer).toBeUndefined()
+    }
+  }
+  w.ctl.whileOpen = undefined
+  w.ctl.askDenied = undefined
+  w.ctl.answer = KEEP_EACH
+  const there = await elsewhere(w, w.tctl, async () => ask($, callIn(said(await batched($, { bigger: [], why: WHY }, 'b2')))), APP)
+  expect(there.deny).toBeUndefined()
+  expect(rowAt(w, 't1')).toMatchObject({ v: rest, answer: { chose: 'keep', session: 's2' } })
+  expect(rowAt(w, 't2')).toMatchObject({ v: rest, answer: { chose: 'keep', session: 's2' } })
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+})
+
+test("rule 1: a row another session opened a dialog on after the batch was worded refuses the batch's dialog before Dan is asked, naming that session, and leaves this session's record on no row; the batch tool then leaves that row out, and takes it again once that session's process has ended", KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  const rest = rowAt(w, 't1').v
+  const call = callIn(said(await batched($, { bigger: [], why: WHY })))
+  const asking = openElsewhere(w, 'owed:t2', T0 - 5 * MINUTE)
+  const r = await ask($, call)
+  expect(r.deny).toContain('Dan is already being asked the question on t2, a row of batch b1, in another session: the one working in /w/other (session s2), where the dialog opened 5 minutes ago.')
+  expect(r.deny).toContain('One dialog on it is open at a time, so nothing was asked here and nothing is recorded.')
+  expect(r.deny).toContain(`To ask the other rows now, call ${BATCH} again`)
+  expect(w.asked).toEqual([])
+  expect(refusals(w, 'owed-ask-refused')).toMatchObject([{ batch: 'b1', owed: 't2', asking: { session: 's2', pid: OTHER.pid } }])
+  expect(rowAt(w, 't2')).toMatchObject({ v: 7, under: rest, asking })
+  for (const id of ['t1', 't3']) {
+    expect(rowAt(w, id)).toMatchObject({ v: rest })
+    expect(rowAt(w, id).asking).toBeUndefined()
+  }
+  const without = await batched($, { bigger: [], why: WHY }, 'b2')
+  expect(said(without)).toContain('t2 is left out: Dan is already being asked it in another session (t2 in the one working in /w/other, session s2).')
+  expect(labelsOf(callIn(said(without)))).toEqual([KEEP_EACH, 'Making the report page faster', 'Making report 3 faster'])
+  expect((await batched($, { bigger: ['t2'], why: WHY }, 'b3')).deny).toContain('"bigger" names t2, which is no keep or build bigger question waiting here')
+  delete w.ctl.running[OTHER.pid]
+  const withIt = await batched($, { bigger: [], why: WHY }, 'b4')
+  expect(said(withIt)).not.toContain('left out')
+  expect(labelsOf(callIn(said(withIt)))).toEqual([KEEP_EACH, 'Making the report page faster', 'Making report 2 faster', 'Making report 3 faster'])
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([])
+})
+
+test("ps failing at the look at the other session's process is said, the question stays a row of the batch, and the batch's dialog goes ahead with the other session's record never written over", KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const asking = openElsewhere(w, 'owed:t1', T0 - MINUTE)
+  w.ctl.psFails = { pid: OTHER.pid, says: 'ps: operation not permitted' }
+  const made = await batched($, { bigger: [], why: WHY })
+  expect(made.deny).toBeUndefined()
+  expect(said(made)).not.toContain('left out')
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toEqual([expect.stringContaining(`${FAILED}read whether the question on t1 is being asked in another session (ps could not say whether process ${OTHER.pid} is running (exit 2: ps: operation not permitted)), so it is asked here like one nobody is asking`)])
+  w.ctl.answer = 'afk'
+  const r = await ask($, callIn(said(made)))
+  expect(r.deny).toBeUndefined()
+  expect(w.asked).toHaveLength(1)
+  expect(w.logs.filter(l => l.startsWith(FAILED)).at(-1)).toContain(`${FAILED}record that the dialog on t1 is open (ps could not say whether process ${OTHER.pid} is running (exit 2: ps: operation not permitted)), so the dialog went ahead with no record of it`)
+  expect(rowAt(w, 't1')).toMatchObject({ v: 7, asking })
+  expect(rowAt(w, 't2').asking).toBeUndefined()
+})
+
+for (const [how, called, morning] of [
+  ['before the dialog on a batch opened', false, false],
+  ['after the dialog on a batch closed', true, false],
+  ["before the morning picker that holds a batch's question opened", false, true],
+  ["after the morning picker that holds a batch's question closed", true, true],
+] as const)
+  test(`rule 3: a hook cut ${how} leaves this session's record of an open dialog on no row, and never clears a record another session's process wrote`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await night($, on, 3)
+    const rows = ['t1', 't2', 't3'].map(id => JSON.parse(JSON.stringify(rowAt(w, id))) as Kept & { parts: { wording: number; about: { what: string } } })
+    const b = batchOf({ id: 'b1', at: AT, session: 's1', rows: rows.map(q => ({ id: String(q.id), wording: q.parts.wording, job: q.parts.about.what, gets: '' })), recommended: [], why: WHY })
+    const open = (q: Kept, asking: object) => ({ ...q, v: 7, under: q.v, asking })
+    const c = engine({ 'owed:t1': open(rows[0] as Kept, OWN_ASKING), 'owed:t2': open(rows[1] as Kept, OTHER_ASKING), 'owed:t3': open(rows[2] as Kept, OWN_ASKING) }, { owedBatch: b })
+    c.ctl.running[OTHER.pid] = OTHER.started
+    const source = `${OWED_SOURCE}:b1`
+    const other = { question: 'Run it now?', header: 'Held', multiSelect: false, options: [{ label: '4.1 Run it now', description: 'Runs the held command.' }, { label: 'None: leave it', description: 'Nothing runs.' }] }
+    const input = morning ? { questions: [other, b.question], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', source] } } : { questions: [b.question], metadata: { source } }
+    const r = (await catchOf(owedFeature as never)(c.$, { tool: 'AskUserQuestion', tool_use_id: 'q1', ...input }, cutNext(called, { result: { questions: input.questions, answers: {} } }))) as R
+    if (!called) expect(r.deny).toContain('the bigger is better guard could not check this call')
+    expect(c.store['owed:t1']).toEqual(rows[0])
+    expect(c.store['owed:t3']).toEqual(rows[2])
+    expect(c.store['owed:t2']).toEqual(open(rows[1] as Kept, OTHER_ASKING))
+  })
+
+test("rule 5: a batch row's answer refused because another is already stored is written to the errors file with the answer that was refused, and the row holds no record of an open dialog afterwards", KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const call = callIn(said(await batched($, { bigger: [], why: WHY })))
+  // Another session's dialog answers one row while this batch's dialog is open.
+  w.ctl.whileOpen = () => {
+    w.store['owed:t1'] = { ...atRest(rowAt(w, 't1')), answer: { at: AT, session: 's2', chose: 'bigger', wording: 0 } }
+    w.ctl.whileOpen = undefined
+  }
+  w.ctl.answer = KEEP_EACH
+  const told = await ask($, call)
+  expect(w.errors().filter(l => l.doing === "record Dan's answer on t1")).toMatchObject([
+    { error: 'the question was answered while this dialog was open (Dan chose Build the bigger version too. The answer refused here is Stop at what was built.)' },
+  ])
+  expect(said(told)).toContain('t1 was not recorded')
+  expect(rowAt(w, 't1')).toMatchObject({ answer: { chose: 'bigger', session: 's2' } })
+  expect(rowAt(w, 't2')).toMatchObject({ answer: { chose: 'keep', session: 's1' } })
+  for (const id of ['t1', 't2']) expect(rowAt(w, id).asking).toBeUndefined()
+})
+
+test("rule 3: a row worded again while the batch's dialog was open is not recorded, holds no record of an open dialog afterwards, and is still owed", KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const rest = rowAt(w, 't1').v
+  const call = callIn(said(await batched($, { bigger: [], why: WHY })))
+  // The row keeps this dialog's record through the write that words it again.
+  w.ctl.whileOpen = () => {
+    const q = rowAt(w, 't1') as Row & { parts: { wording: number } }
+    w.land('owed:t1', { ...q, parts: { ...q.parts, wording: q.parts.wording + 1 } })
+    w.ctl.whileOpen = undefined
+  }
+  w.ctl.answer = KEEP_EACH
+  const told = await ask($, call)
+  expect(said(told)).toContain('t1 was not recorded')
+  expect(said(told)).toContain('the question was worded again while this dialog was open')
+  expect(rowAt(w, 't1')).toMatchObject({ v: rest, parts: { wording: 1 } })
+  expect(rowAt(w, 't1').answer).toBeUndefined()
+  expect(rowAt(w, 't1').asking).toBeUndefined()
+  expect(rowAt(w, 't2')).toMatchObject({ v: rest, answer: { chose: 'keep' } })
+  expect(rowAt(w, 't2').asking).toBeUndefined()
 })

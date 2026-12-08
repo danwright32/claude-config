@@ -11254,7 +11254,9 @@ questions are due. Inside sleep mode's morning picker the same question rides as
 (`parts` in the call's metadata), and the guard records from it only where the call is, to the
 letter, the one scope modes keeps. The note the guard writes for the morning carries `guard` and
 `owed`, so scope modes does not also ask it as a 3.n row, which until then asked each such question
-twice.
+twice. Since #4582 the batch's dialog counts as a dialog on each of its rows: a question Dan is being
+asked in another session is left out of the batch, and each row holds this session's record while the
+dialog is open ("One dialog on a question or an offer at a time", below).
 
 ### One dialog on a question or an offer at a time (#4582), built 2026-12-07
 
@@ -11295,6 +11297,21 @@ stops the second dialog opening at all.
   after the record stops counting holds for it. A record of this session's own process is held
   for as before, and so is one where `ps` could not say whether the other process runs: that
   failure is said, and the hold is not loosened on a reading the guard did not get.
+- **A night's questions asked together (#4561).** The batch's dialog is a dialog on each of its
+  rows, so each rule holds for a row as for a question asked alone. `mcp__bigger-is-better__batch`
+  leaves out a question Dan is being asked in another session while that record counts, tells the
+  session which and where, and writes one `owed-not-batched` line to `events.jsonl`; where `ps`
+  could not say, the failure is said and the question stays a row. Before the dialog opens, by
+  itself or as a question of the morning picker, this session's record is written on every row
+  (`openedOnEach` in `hooks/owed.ts`), with `ps` asked once for this session's process. A row
+  another session opened a dialog on since the batch was worded refuses the whole dialog before
+  Dan is asked, naming that session, and the records already written are taken off. A row's
+  answer goes through the write a single answer does, over the version read and with the record
+  taken off in the same write. A row left with no answer written (the dialog closed, words he
+  typed, choosing the rows himself, a refusal beneath the guard, a row that could not be
+  recorded) has its record taken off right after, and the catch of a cut hook takes it off every
+  row of the batch the session still keeps. The `errors.jsonl` line for a row's answer refused
+  because another is stored names both answers, each a label of the question's own.
 - **Formats.** A stored offer is written under format 4 (`STORED_FORMAT` 4, `offer-format-4.ts`),
   format 3's fields with the record beside them; formats 1 to 3 are read by their own readers,
   hold no record, and are asked as before, with no look at `ps`. A question rests in the format
@@ -11317,8 +11334,8 @@ stops the second dialog opening at all.
   reload. A catch that is itself cut leaves this process's record standing until this session
   asks again, its process ends or 2 hours pass. The process a desktop app session runs in, and
   whether one process can host two sessions, were not measured.
-- **Tests.** `tests/asking.test.ts` holds each rule, the race, a changed offer and a record that
-  cannot be taken off; `tests/offer-format-4.test.ts` and `tests/stored-offer-format-4.ts` hold
+- **Tests.** `tests/asking.test.ts` holds each rule, the race, a changed offer, a record that
+  cannot be taken off, and the same rules for the rows of a batch; `tests/offer-format-4.test.ts` and `tests/stored-offer-format-4.ts` hold
   format 4; `tests/test-bigger-is-better-asking.sh` at the repository's root runs
   `PROCESS_SCRIPT` on a real `ps` against this process, a running one, an ended one and a killed
   one, and in another zone and locale; and the frozen suite holds `offer-format-4.ts` to its

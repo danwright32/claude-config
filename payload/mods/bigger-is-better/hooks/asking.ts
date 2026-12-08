@@ -110,11 +110,11 @@ const LOST = 'it was changed by another write each time it was tried'
  * The record that this session's dialog is open, written before Dan is asked and only over what
  * was read, so of two sessions opening at one moment one writes it and the other reads it there
  * on its next read. `waits` says whether what the store holds still waits as the call was checked.
- * Nothing is written where another session's record still counts as open. Throws where the store
- * or ps fails, for the step that asks to say.
+ * Nothing is written where another session's record still counts as open. `own` is this session's
+ * process where the caller has it, as one dialog on several questions does after the first;
+ * without it ps is asked. Throws where the store or ps fails, for the step that asks to say.
  */
-export async function dialogOpened<T>($: EngineInterface, on: Dialog<T>, waits: (now: T) => boolean): Promise<Opened> {
-  let own: Process | undefined
+export async function dialogOpened<T>($: EngineInterface, on: Dialog<T>, waits: (now: T) => boolean, own?: Process): Promise<Opened> {
   for (let i = 0; i < TRIES; i++) {
     const held = await on.read()
     if (held.now === undefined || !waits(held.now)) return { gone: true }

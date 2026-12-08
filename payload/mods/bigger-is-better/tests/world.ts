@@ -492,7 +492,7 @@ export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string
  * catch works on this: the store, the three record files, the clock and what Dan is shown, each
  * held here and able to fail on request.
  */
-export const engine = (store: Record<string, unknown> = {}) => {
+export const engine = (store: Record<string, unknown> = {}, state: Record<string, unknown> = {}) => {
   const logs: string[] = []
   const files: Record<string, string> = {}
   const ctl: { readFails?: boolean; appendFails: string[]; getFails?: boolean; process?: { pid: number; started: string }; running: Record<number, string>; psFails?: PsFails } = { appendFails: [], running: {} }
@@ -504,7 +504,7 @@ export const engine = (store: Record<string, unknown> = {}) => {
     env: { get: async (name: string) => (name === 'HOME' ? HOME : undefined) },
     clock: { now: async () => T0 },
     session: { id: async () => 's1' },
-    state: { get: async () => ({ value: false }) },
+    state: { get: async (ref?: { key?: string }) => ({ value: state[ref?.key ?? ''] ?? false }) },
     ui: { log: async (text: string, to?: { to?: string }) => void (to?.to === 'debug' || logs.push(text)) },
     store: {
       get: async (key: string, asked?: { isVersioned?: true }) => {
@@ -969,3 +969,37 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads }
 }
 export type TW = ReturnType<typeof treeWorld>
+
+// ---- A night's keep or build bigger questions ----
+
+/** A turn's end, with whatever the watcher does once it has returned settled. */
+export const end = async ($: T$, w: TW) => {
+  const r = (await ($ as unknown as { classic: { Stop: (e: never) => Promise<unknown> } }).classic.Stop({ hook_event_name: 'Stop', stop_hook_active: false } as never)) as { block?: string }
+  await w.clock.settle()
+  return r
+}
+
+/** A call of the batch tool, which words the keep or build bigger questions waiting as one. */
+export const batched = async ($: T$, input: object, id = 'b1', extra: object = {}) => (await $.tool.call({ tool: 'mcp__bigger-is-better__batch', tool_use_id: id, ...input, ...extra } as never)) as R
+
+/** A night that built `n` jobs as asked, each with a bigger version kept: one released through the tools, the rest kept as that one was. */
+export const night = async ($: T$, on: On, n: number) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await start($, w)
+  w.tctl.place = 'away'
+  const offered = await offer($, TWO, 'o1')
+  if (offered.deny !== undefined) throw new Error(`the night's offer was refused: ${offered.deny}`)
+  const released = (await $.tool.call({ tool: 'mcp__bigger-is-better__release', tool_use_id: 't1', offer: 'o1', path: `${APP}/src/report.ts` } as never)) as R
+  if (released.deny !== undefined) throw new Error(`the night's release was refused: ${released.deny}`)
+  w.trees[APP] = onBranch('12-faster-report', [12], { commits: [new Date(T0).toISOString()] })
+  w.tctl.place = undefined
+  await end($, w)
+  const first = w.store['owed:t1'] as { parts: { about: { what: string } } }
+  const made = w.store['offer:o1'] as { offer: Record<string, unknown> }
+  for (let k = 2; k <= n; k++) {
+    w.store[`offer:o${k}`] = { ...made, id: `o${k}`, offer: { ...made.offer, subject: `making report ${k} faster` } }
+    w.store[`owed:t${k}`] = { ...first, id: `t${k}`, offer: `o${k}`, parts: { ...first.parts, about: { ...first.parts.about, what: `The bigger version of making report ${k} faster` } } }
+  }
+  return w
+}
