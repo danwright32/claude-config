@@ -11308,7 +11308,12 @@ the tool words every question waiting when it is called, so a read back would re
 due since as kept from ticks that never named it, and Dan chooses for the rows left himself. The
 hook keeps the batch it ended under a second state key (`owedBatchEnded`), so a cut that lands once
 the batch is ended still finds its rows; one another session kept, or kept under another id, is not
-read.
+read. The cut hook can end a batch it still kept while the catch replays the dialog's result, so a
+kept batch is read again after the replay, and one that cannot be read again is taken as ended: the
+same call is handed back only for a batch read as kept then. A row whose question could not be read
+because the store read failed is said as not known, apart from a row the store holds no question
+for; it is asked again with the rest, and where it was recommended it stays in `bigger`, since the
+tool refuses a row that no longer waits.
 
 ### One dialog on a question or an offer at a time (#4582), built 2026-12-07
 
