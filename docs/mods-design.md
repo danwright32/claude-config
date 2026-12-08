@@ -63,9 +63,10 @@ and settles its own surfaces in rounds of its own before it is built.
      whose wait was `$.process.run(['/bin/sleep', '11'])` still had 9,998 to 10,000 ms left after it
      and its refusal stood: 3 of 3 on `tool.call`, 3 of 3 on `tool.check`, 3 of 3 in a subagent, and
      6 s plus 6 s across the two hooks 3 of 3. Synchronous code that never yields has a shorter
-     limit than the budget: a busy loop of 4 s and of 5.5 s finished (3 of 3 each), but one of 11 s
-     was stopped at about 6.0 s, every time, with "no answer to a heartbeat within 5000ms: the
-     hooks worker is wedged (a hook spinning without yielding)".
+     limit than the budget. On Claude Code 2.1.337 a busy loop of 4 s and of 5.5 s finished (3 of 3
+     each), but one of 11 s was stopped at about 6.0 s, every time, with "no answer to a heartbeat
+     within 5000ms: the hooks worker is wedged (a hook spinning without yielding)". On 2.1.339 the
+     message states 20000ms, and a 30 s loop was stopped at about 21 s.
    - **A hook cut with no `.catch` lets the call run unjudged.** The debug log says
      "hook failed: probe-nocatch: errorKind=HooksError errorChars=23 (tool.call; skipped; what is
      below it ran in its place)" and "probe-nocatch: tool.call hook skipped: ran past its 10s budget"
@@ -75,8 +76,8 @@ and settles its own surfaces in rounds of its own before it is built.
      the cut asks it (`next.error.kind` `timeout`, or `throw` for the heartbeat) and its refusal
      stands, 9 of 9. A busy loop in a `tool.check` hook that has a `.catch` is not asked ("no .catch
      is asked after the hooks worker ended during tool.check: its caller is gone"), and the call
-     ends as an error, "Error calling tool (Bash): no answer to a heartbeat within 5000ms: ...", and
-     does not run, 3 of 3.
+     ends as an error, "Error calling tool (Bash): no answer to a heartbeat within 5000ms: ..." (the
+     window as 2.1.337 states it; 2.1.339 states 20000ms), and does not run, 3 of 3.
    - **A subagent's call is treated the same** in each case measured for one (3 samples each): a
      refusal at once, 7 s plus 7 s, an 11 s wait on a child process, and an 11 s cut with no
      `.catch` on either hook. The busy loop and the `.catch` cases were measured in the main
