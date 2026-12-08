@@ -3148,6 +3148,20 @@ merge is held to the overnight judge's answer by one table both suites read,
 request (`repos/<o>/<r>/merges`, `mergeBranch`) is refused overnight but not judged by the gates,
 which have no pull request to read, and the table says so.
 
+The overnight judge reads whether a `gh api` call is GraphQL from the address gh requests too
+(claude-config#4649), in one function its three judges ask (`graphqlCall` in
+`payload/mods/scope-modes/hooks/nobuild.ts`, asked by the night's merge and deploy rule, the
+night's gh rule and no build), where each had tested for the bare word `graphql` alone. A call sent
+to exactly GitHub's GraphQL address (`/graphql`, the whole address, either with a query string) is
+read as the bare word is. One sent where a looser reading of the address could lead there, or to a
+placeholder gh fills in from the checkout (`{branch}` on a branch named graphql), is read as
+GraphQL when it carries a document (a `query=` field or `--input`) and is still judged as the REST
+call it is spelled as, and a refusal read from its document names the address. `--hostname` is not
+weighed: an address with no `://` is read as GitHub's, which reads more calls as GraphQL and never
+fewer. The spellings are listed in `payload/mods/scope-modes/tests/graphql-address-cases.ts`, the
+mod's own rows until the gates read the same list, and `tests/test-scope-modes-graphql-address.sh`
+fails on a line of the mod's hooks that tests an address against the word by hand.
+
 Two ways of merging were written so that no reading saw a merge, and each passed every gate
 (claude-config#3772, measured on 2026-11-26 by handing each to `block-red-merge.sh` beside the plain
 merge of the same red pull request, which it refused). A merge built in a variable: the program

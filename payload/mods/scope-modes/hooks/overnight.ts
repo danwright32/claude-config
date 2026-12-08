@@ -1,5 +1,5 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { DEPLOYERS, EDITORS, databaseRefusal, dbToolRefusal, flagOf, hasFlag, inScratch, operations, type Cmd } from './nobuild.ts'
+import { DEPLOYERS, EDITORS, databaseRefusal, dbToolRefusal, flagOf, graphqlCall, graphqlWords, hasFlag, inScratch, operations, type Cmd } from './nobuild.ts'
 import { browserRefusal, type Browser } from './browser.ts'
 import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from './gitplace.ts'
 import { awakeDirOf, sleepDir } from './sleep.ts'
@@ -826,16 +826,18 @@ const apiVerdict = (a: ModKitGh): GhVerdict => {
   if (!a.api) return { unread: 'call the GitHub API in a command whose request could not be read' }
   const { method, endpoint, fields, query } = a.api
   const ep = (endpoint ?? '').replace(/^https:\/\/api\.github\.com\//, '').replace(/^\/+/, '').replace(/[?#].*$/, '')
-  if (ep === 'graphql') {
+  const graphql = graphqlCall(a.api)
+  if (graphql) {
+    const said = graphqlWords(graphql, endpoint)
     // A GraphQL document is always a POST: read it, and refuse one that cannot be read.
-    if (query === null) return { refuse: 'call the GitHub API with a GraphQL document that could not be read' }
+    if (query === null) return { refuse: said('call the GitHub API with a GraphQL document that could not be read') }
     for (const op of operations(query)) {
       if (op.kind !== 'mutation') continue
-      if (op.spreads || !op.fields.length) return { refuse: 'call the GitHub API with a GraphQL document that could not be read' }
-      if (op.fields.includes('deleteRef')) return { refuse: 'delete a branch' }
-      return { refuse: `call the GitHub API to run ${op.fields.find(f => BANNED_MUTATIONS.has(f)) ?? op.fields[0]}` }
+      if (op.spreads || !op.fields.length) return { refuse: said('call the GitHub API with a GraphQL document that could not be read') }
+      if (op.fields.includes('deleteRef')) return { refuse: said('delete a branch') }
+      return { refuse: said(`call the GitHub API to run ${op.fields.find(f => BANNED_MUTATIONS.has(f)) ?? op.fields[0]}`) }
     }
-    return undefined
+    if (graphql === 'sure') return undefined
   }
   if (method === 'GET') return undefined
   // The one API write overnight work needs: a comment on an issue or a PR of this repository, which
