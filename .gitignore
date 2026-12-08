@@ -46,6 +46,8 @@ state/
 .sent-over-untested
 .reconcile-outcome
 .send-refused
+.sync-pr
+.send-push-refused
 .ci-unreadable-since
 .resurrected-reported
 .unloadable-notified*
