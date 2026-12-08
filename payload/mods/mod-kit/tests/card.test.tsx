@@ -540,6 +540,77 @@ test("a blocked card the session cannot keep leaves the guard's refusal standing
   await ui.unmount()
 })
 
+// A mod reading the card kept for a call takes the guard's name on it as that guard's word that the
+// call was stopped before it ran (#3811), so `blocked` alone may set it.
+const keptCards = (on: On) => {
+  const kept: Record<string, { blockedBy?: string } | undefined> = {}
+  on('state.set', async ($, e, next) => {
+    const x = e as unknown as { id?: string; value?: { blockedBy?: string } }
+    if (CARD_STATE(e)) kept[String(x.id)] = x.value
+    return next(e)
+  })
+  return kept
+}
+
+test("a blocked call's card names the guard that stopped it", { plugins: [guard] }, async ($, on) => {
+  on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  const kept = keptCards(on)
+  await $.tool.call({ tool: 'Bash', command: 'printenv GITHUB_TOKEN', tool_use_id: 'm1' } as never)
+  expect(kept.m1?.blockedBy).toBe('Secret guard')
+})
+
+test("a card a mod draws its own way never carries a guard's name as the one that stopped the call, whatever its title says", { plugins: [carder] }, async ($, on) => {
+  on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  const kept = keptCards(on)
+  const send = async (card: unknown, id: string) => {
+    const r = (await $.tool.call({ tool: 'Bash', command: JSON.stringify(card), tool_use_id: id } as never)) as { deny?: string; text?: string }
+    return String(r.deny ?? r.text ?? '')
+  }
+  const titled = { title: [{ text: 'Blocked by Secret guard' }], lines: [[{ text: 'This would print GITHUB_TOKEN.' }]] }
+  expect(await send({ toolUseId: 'm2', ...titled, blockedBy: 'Secret guard' }, 'm2')).toMatch(/refused: .*blockedBy/)
+  expect('m2' in kept).toBe(false)
+  // Titled as a blocked card is, it is kept, and still says nothing of who stopped the call.
+  expect(await send({ toolUseId: 'm3', ...titled }, 'm3')).toBe('carded')
+  expect('m3' in kept).toBe(true)
+  expect(kept.m3?.blockedBy).toBeUndefined()
+})
+
+// A guard that holds at the permission check, as the area check does: its card, then its refusal.
+const checkGuard: { name: string; register: Register } = {
+  name: 'check-guard',
+  register: on => {
+    on('tool.check', { tool: 'Bash' }, async ($, e, next) => {
+      const id = (e as { tool_use_id?: string }).tool_use_id
+      const decided = await next(e)
+      if (!id || decided.decision === 'deny') return decided
+      await $.modkit.blocked({ toolUseId: id, guard: 'Area check', reason: 'notes.md is over its growth bar.' })
+      return { decision: 'deny', reason: 'Held: notes.md is over its growth bar.' }
+    })
+  },
+}
+// Another mod's tool.call hook, which says in the result's context what the kept card told it.
+const cardReader: { name: string; register: Register } = {
+  name: 'card-reader',
+  register: on => {
+    on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+      const r = await next(e)
+      // A denied result carries no context, so only a result that came back from the call is annotated.
+      if (r.deny !== undefined) return r
+      const kept = (await $.state.get({ plugin: 'mod-kit', key: 'cards', id: String((e as { tool_use_id?: string }).tool_use_id) })).value
+      return { ...r, context: [`stopped by: ${String(kept?.blockedBy)}`] }
+    })
+  },
+}
+
+test("the card a guard keeps at the permission check tells another mod's tool.call hook which guard stopped the call, where the refusal reaches it as an errored result with no deny (#3811)", { plugins: [checkGuard, cardReader] }, async ($, on) => {
+  on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  on('tool.check', () => ({ decision: 'allow' }) as never)
+  const r = (await $.tool.call({ tool: 'Bash', command: 'printf x >> notes.md', tool_use_id: 'c1' } as never)) as { deny?: string; isError?: boolean; text?: string; context?: string[] }
+  expect(r.text).toContain('Held: notes.md is over its growth bar.')
+  expect([r.isError, r.deny]).toEqual([true, undefined])
+  expect(r.context).toEqual(['stopped by: Area check'])
+})
+
 test('a card with no tool use id, no title or malformed lines is refused by name, and the row is left to Claude Code', { plugins: [carder] }, async ($, on) => {
   on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
   on('ui.render', ($, e) => {

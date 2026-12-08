@@ -19,6 +19,10 @@
 # and the rest (a session's custom title, a plugin's own files). Measured on the personal MacBook on
 # 2026-11-18: 55 tool-results folders (31 MB), none yet without its transcript; 1,210 subagent
 # records (4.7 MB).
+#
+# Its size call (#3235) covers every file under ~/.claude/projects that is not a transcript (tool
+# output, subagent records, memory, a plugin's files), the transcripts kind sizing the rest.
+# claude-share: counted
 set -uo pipefail
 HERE="${BASH_SOURCE[0]%/*}"; [ "$HERE" != "${BASH_SOURCE[0]}" ] || HERE=.
 . "$HERE/../scan-lib.sh" || { echo "unmeasured: scan-lib.sh is missing beside the categories folder"; exit 0; }
@@ -79,5 +83,7 @@ do_scan() {
 case "${1:-}" in
   scan) do_scan ;;
   judge) read_map; te_rules "${2:-}"; echo "$V" ;;
-  *) echo "usage: transcript-extras.sh scan | transcript-extras.sh judge <target>" >&2; exit 2 ;;
+  size) dcs_projects_split "$DCS_WORK/te.transcripts" "$DCS_WORK/te.whole"
+        dcs_size "$DCS_WORK/te.whole" "everything under ~/.claude/projects that is not a transcript" "$DCS_WHY" ;;
+  *) echo "usage: transcript-extras.sh scan | transcript-extras.sh judge <target> | transcript-extras.sh size" >&2; exit 2 ;;
 esac

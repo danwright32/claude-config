@@ -127,6 +127,11 @@ checkout_parts(){
   grep -q '^SUITE payload/hooks/test-check-home-paths\.sh$' <<< "$_sel" \
     && check "#1734 and the home path check is among them" ok \
     || check "#1734 and the home path check is among them" "got=$_sel"
+  # The settings file suite reads every suite the payload ships for a second copy of the settings
+  # lookup, so a push carrying one is refused only while the gate selects it (claude-config#3859).
+  grep -q '^SUITE payload/hooks/test-settings-file\.sh$' <<< "$_sel" \
+    && check "#3859 and the settings file suite, which reads every suite for a copy of the settings lookup, is among them" ok \
+    || check "#3859 and the settings file suite, which reads every suite for a copy of the settings lookup, is among them" "got=$_sel"
   # The recorded floor names exactly the suites selected here, so it can never again sit far below
   # the selection (claude-config#1744: on 2026-10-25 it recorded 6 while 21 were selected). A scanner added is
   # named in the same change; one removed on purpose is taken out.
@@ -369,6 +374,32 @@ grep -q 'gamma' <<< "$o2" \
 grep -q 'alpha' <<< "$o2" \
   && check "and does not accuse the one that passed" "it named alpha too: $o2" \
   || check "and does not accuse the one that passed" ok
+
+# --- the same push typed from a subfolder is this repository's push too (claude-config#4050): the
+#     marker is looked for at the top of the repository, not in the folder the command runs in.
+o2s="$(fire "$R2/payload/hooks" "git push")"; c2s=$?
+[ "$c2s" -eq 2 ] && check "#4050 a failing scanner blocks a push typed from a subfolder" ok \
+                 || check "#4050 a failing scanner blocks a push typed from a subfolder" "exit=$c2s out=$o2s"
+grep -q 'gamma' <<< "$o2s" \
+  && check "#4050 and names the scanner that failed" ok || check "#4050 and names the scanner that failed" "out=$o2s"
+# A commit and push typed there, adding a suite by a path written from that folder, is refused as it
+# is at the top: the message of a commit the command has not made yet cannot be read. That refusal
+# comes before the gate lists the push's files, so a path a git add names is never resolved by this
+# gate; test-push-hooks-read-from-top.sh holds the gate to the folder it would be resolved in.
+printf '#!/usr/bin/env bash\necho new\n' > "$R2/payload/hooks/test-x.sh"
+o2c="$(fire "$R2/payload/hooks" "git add test-x.sh && git commit -q -m suite && git push")"; c2c=$?
+[ "$c2c" -eq 2 ] && grep -q -F "commits before it pushes" <<< "$o2c" \
+  && check "#4050 a commit and push typed from a subfolder, adding a suite by a path written from it, is refused before the push" ok \
+  || check "#4050 a commit and push typed from a subfolder, adding a suite by a path written from it, is refused before the push" "exit=$c2c out=$o2c"
+rm -f "$R2/payload/hooks/test-x.sh"
+# A work tree whose top git cannot name: whether it is the repository whose scanners run cannot be
+# told, so the push is let through and that is said. It read as some other repository, in silence.
+. "$DIR/lib/test_push_hook_git.sh" || check "#4050 lib/test_push_hook_git.sh loads" "it is missing"
+topless_git "$TMPROOT/topless-git" || check "#4050 the stand in for git is written" "it could not be"
+o2t="$(PATH="$TMPROOT/topless-git:$PATH" fire "$R2" "git push")"; c2t=$?
+[ "$c2t" -eq 0 ] && grep -q -F "git could not name the top of the repository" <<< "$o2t" \
+  && check "#4050 a push in a work tree whose top git cannot name is let through, saying nothing was scanned" ok \
+  || check "#4050 a push in a work tree whose top git cannot name is let through, saying nothing was scanned" "exit=$c2t out=$o2t"
 
 # --- a suite that reads only its own fixtures is not a scanner and must not be run, or this gate
 #     becomes the whole suite and costs what the whole suite costs.
@@ -3001,6 +3032,35 @@ else
   check "#3536 the gate keeps its turn in a folder under its state folder" "found none under $TURNSTATE/turn"
 fi
 kill -9 "$_stuck" 2>/dev/null; wait "$_stuck" 2>/dev/null
+
+# --- a push carrying a second copy of the settings lookup is refused (claude-config#3859). The scan
+#     that keeps lib/settings-file.sh the only lookup reads every suite the payload ships, so a copy
+#     in any one of them fails it. The fixture holds the real suite, the shell libraries it loads,
+#     and plain suites enough to clear that suite's own floor on how many it must have read, so the
+#     planted copy is all that differs between the two pushes. The first push must say a scan RAN:
+#     going through is also what a gate that never selected the suite does (L98).
+R3859="$(mkrepo settingscopy)"
+: > "$R3859/claude-sync"
+mkdir -p "$R3859/payload/hooks/lib"
+cp "$DIR"/lib/*.sh "$R3859/payload/hooks/lib/"
+cp "$DIR/test-settings-file.sh" "$R3859/payload/hooks/test-settings-file.sh"
+_i3859=1
+while [ "$_i3859" -le 55 ]; do add_plain "$R3859" "pad$_i3859"; _i3859=$(( _i3859 + 1 )); done
+commit_all "$R3859"
+o3859a="$(fire "$R3859" "git push")"; c3859a=$?
+[ "$c3859a" -eq 0 ] && grep -q -F '1 whole tree scan(s) passed' <<< "$o3859a" \
+  && check "#3859 with every suite asking the shared settings lookup, the settings file suite is run and the push goes through" ok \
+  || check "#3859 with every suite asking the shared settings lookup, the settings file suite is run and the push goes through" "exit=$c3859a out=$o3859a"
+# The spelling is handed to printf apart from the path before it, so no line of this suite holds
+# the copy it plants, which the real scan would report here.
+printf '#!/usr/bin/env bash\nSETTINGS="$DIR/../%s"\necho "plain ownlookup ran"\nexit 0\n' "settings.hooks.json" > "$R3859/payload/hooks/test-ownlookup.sh"
+commit_all "$R3859"
+o3859b="$(fire "$R3859" "git push")"; c3859b=$?
+[ "$c3859b" -eq 2 ] && check "#3859 a push carrying a second copy of the settings lookup is refused" ok \
+  || check "#3859 a push carrying a second copy of the settings lookup is refused" "exit=$c3859b out=$o3859b"
+grep -q -F '=== payload/hooks/test-settings-file.sh ' <<< "$o3859b" && grep -q -F 'its own copy of the settings lookup' <<< "$o3859b" \
+  && check "#3859 and the refusal names the settings file suite and the copy it found" ok \
+  || check "#3859 and the refusal names the settings file suite and the copy it found" "out=$o3859b"
 
 # --- no fixture reached the REAL pass cache (claude-config#789). The gate keys its record of passed
 #     scans by the repository's origin, or its path when it has none, as the fixtures do, so a

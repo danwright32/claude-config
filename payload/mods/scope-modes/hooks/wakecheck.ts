@@ -60,8 +60,11 @@ export const ROW_KINDS = {
   // or a sync pull of the other Mac's day, changes it too, and the check cannot tell them apart yet.
   lessonsGithub: 'LESSONS.md changed overnight on GitHub',
   lessonsInstalled: 'The installed LESSONS.md changed overnight',
-  // Healthy runs are counted in `checked`, never rows (#2766, #3282): what is left failed, is a
-  // passing deploy of a merge nothing the night recorded accounts for, or was still running at wake.
+  // Healthy runs are counted in `checked`, never rows (#2766, #3282): what is left failed, was still
+  // running at wake, or is a passing deploy nothing accounts for: a push's deploy of a merge the
+  // night recorded nothing about, or a dispatch not shown to run on a schedule (its workflow file
+  // holds none, cannot be read, is not named by the run, or is not a plain file under
+  // .github/workflows).
   deploy: 'Deploy run overnight',
   scheduled: 'Scheduled run overnight',
   dispatched: 'Dispatched run overnight',
@@ -156,6 +159,41 @@ const ISSUE_EVENT_PAGES = 3
 const SAME_CHANGE_MS = 60_000
 /** What each issue event that moves a milestone did, as the report says it. */
 const MOVES: Record<string, string> = { closed: 'closed', reopened: 'reopened', milestoned: 'added to it', demilestoned: 'removed from it' }
+
+/** A workflow's file as a run record names it: GitHub reads workflows only from this folder. */
+const WORKFLOW_FILE = /^\.github\/workflows\/[^/@]+\.ya?ml$/
+// A key at the start of a line, bare or quoted, with its indent. A comment line never matches,
+// since it starts with #.
+const KEY_LINE = /^( *)(["']?)([\w-]+)\2[ \t]*:(?:[ \t]|$)(.*)$/
+/**
+ * Whether a workflow file's top level `on:` key holds a `schedule` trigger, read without a YAML
+ * parser: true or false, or the reason it cannot be judged. Only a key directly under `on:` counts,
+ * so the word in a comment, a string, a name or a deeper key does not. GitHub needs a cron list
+ * under `schedule:`, so `on:` as one event or a list of names holds none. A flow mapping
+ * (`on: {...}`) is not read and is said so, so a run on such a workflow stays listed.
+ */
+export const holdsSchedule = (text: string): boolean | string => {
+  const lines = text.split(/\r?\n/)
+  const top = lines.findIndex(l => {
+    const k = KEY_LINE.exec(l)
+    return k !== null && k[1] === '' && k[3] === 'on'
+  })
+  if (top < 0) return 'its file holds no on: key'
+  const inline = (KEY_LINE.exec(lines[top]!)?.[4] ?? '').replace(/(^|[ \t])#.*$/, '').trim()
+  if (inline.startsWith('{')) return 'its file writes the on: key in a form the check does not read'
+  if (inline) return false
+  let child: number | null = null
+  for (const l of lines.slice(top + 1)) {
+    const body = l.trimStart()
+    if (!body || body.startsWith('#')) continue
+    const indent = l.length - body.length
+    if (indent === 0) break
+    child ??= indent
+    if (indent !== child) continue
+    if (KEY_LINE.exec(l)?.[3] === 'schedule') return true
+  }
+  return false
+}
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
 const firstLine = (s: string) => s.trim().split('\n')[0]?.trim() ?? ''
@@ -584,6 +622,22 @@ export const wakeCheck = async (
   const tally = () => ({ passed: 0, skipped: 0, running: 0 })
   const left = { scheduled: tally(), dispatched: tally(), workflow: tally(), deploys: 0 }
   const RUN_NOUN = { scheduled: ['scheduled run', 'scheduled runs'], dispatched: ['dispatched run', 'dispatched runs'], workflow: ['run started by another workflow', 'runs started by another workflow'] } as const
+  // Whether a workflow holds a schedule trigger, read once a night per repository and file (#3282):
+  // true or false, the reason it could not be read, or null for a read past the deadline, which
+  // the stop's own line says.
+  const schedules = new Map<string, boolean | string | null>()
+  const scheduled = async (repo: string, path: unknown): Promise<boolean | string | null> => {
+    if (typeof path !== 'string' || !path) return 'the run names no workflow file'
+    if (!WORKFLOW_FILE.test(path)) return `the run names its workflow ${JSON.stringify(path)}, not a file in .github/workflows`
+    const key = `${repo} ${path}`
+    if (schedules.has(key)) return schedules.get(key) ?? null
+    // From the default branch, where GitHub runs a schedule from (contents API, ref omitted), raw.
+    const file = path.split('/').map(encodeURIComponent).join('/')
+    const r = await run(['gh', 'api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repo}/contents/${file}`], `the workflow file ${path} in ${repo}`)
+    const got = r.exitCode === SKIPPED ? null : r.exitCode !== 0 ? firstLine(r.stderr) || `exit ${r.exitCode}` : holdsSchedule(r.stdout)
+    schedules.set(key, got)
+    return got
+  }
   if (me) {
     // Each repository's index is how many were finished in the part before it began (#3240).
     part = 5
@@ -608,11 +662,12 @@ export const wakeCheck = async (
       // #2766: read through the REST API, which says who started each run and how it ended, created
       // since sleep began. A run started by a schedule, or dispatched by a cron (a bot started it),
       // that passed, was skipped or is still running needs nobody, so it is counted, never listed;
-      // one that failed, was cancelled or timed out is listed. A deploy that passed for a merge the
-      // night's notes account for is counted too. #3282 widened the first rule to every run no change
+      // one that failed, was cancelled or timed out is listed. Two passing deploys are counted too: one
+      // for a merge the night's notes account for, and a dispatched one whose workflow file holds a
+      // schedule. #3282 widened the first rule to every run no change
       // to the code started, whoever started it (said where it is decided, below).
       type Actor = { login?: string; type?: string } | null
-      type RunRow = { id?: number; name?: string; event?: string; status?: string; conclusion?: string | null; created_at?: string; html_url?: string; head_sha?: string; triggering_actor?: Actor; actor?: Actor }
+      type RunRow = { id?: number; name?: string; path?: string; event?: string; status?: string; conclusion?: string | null; created_at?: string; html_url?: string; head_sha?: string; triggering_actor?: Actor; actor?: Actor }
       // #3284: GitHub lists runs newest first, so one page of 100 left a busy night's first hours
       // unread (2026-11-19: 160 runs, 12:07 AM to 3:16 AM ET never checked for a failed deploy).
       // Every page since sleep began is read, each through `run`, so the pages keep to the check's
@@ -695,7 +750,8 @@ export const wakeCheck = async (
         // schedule, a dispatch, another workflow) needs nobody when it ended well, whoever started
         // it: one whose name is not a deploy's that passed, was skipped or is still running, and any
         // that skipped, since a skipped run ran no job. A deploy one that passed or is running is
-        // still judged below, as is every run a push started; anything that failed is listed.
+        // still judged below, as is every run a push started (a passing dispatched deploy is also
+        // counted there when its workflow's file holds a schedule); anything that failed is listed.
         const unprompted = r.event === 'schedule' || dispatch || r.event === 'workflow_run'
         const healthy = !done || conclusion === 'success' || conclusion === 'skipped'
         if (healthy && (cron || (unprompted && (!deployNamed || conclusion === 'skipped')))) {
@@ -703,6 +759,20 @@ export const wakeCheck = async (
           const ended = !done ? 'running' : conclusion === 'success' ? 'passed' : 'skipped'
           left[kind][ended]++
           continue
+        }
+        // A dispatched run that reaches here and passed is a deploy a person's account started. A
+        // timer outside GitHub dispatches with a person's token, which GitHub records exactly as a
+        // person pressing "Run workflow", so when the workflow's own file holds a schedule the run is
+        // counted, one started by hand there included (#3282). Only a passed run is read for this,
+        // and a file that cannot be read leaves the run listed, saying so.
+        let unread = ''
+        if (dispatch && done && conclusion === 'success') {
+          const has = await scheduled(repo, r.path)
+          if (has === true) {
+            left.dispatched.passed++
+            continue
+          }
+          if (typeof has === 'string') unread = `; whether its workflow runs on a schedule could not be read (${has})`
         }
         const outcome = !done ? ', still running' : conclusion ? `, ${ENDED[conclusion] ?? conclusion.replace(/_/g, ' ')}` : ''
         let why = ''
@@ -724,7 +794,7 @@ export const wakeCheck = async (
           } else if (p.exitCode !== SKIPPED) why = `; which merge started it could not be read (${p.exitCode !== 0 ? firstLine(p.stderr) || `exit ${p.exitCode}` : 'the answer was not JSON'})`
         }
         // Said as what GitHub says it was: a deploy by its name, else by what started it (#3282).
-        deployHits.push(`${ROW_KINDS[cron ? 'scheduled' : deployNamed ? 'deploy' : 'dispatched']}: ${repo} ${name}${outcome} (${r.html_url ?? ''})${why}`)
+        deployHits.push(`${ROW_KINDS[cron ? 'scheduled' : deployNamed ? 'deploy' : 'dispatched']}: ${repo} ${name}${outcome} (${r.html_url ?? ''})${unread}${why}`)
       }
     }
   }

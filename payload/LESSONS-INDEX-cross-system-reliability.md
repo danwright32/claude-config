@@ -5,6 +5,9 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L881. Before moving a suite or build to a different runner, run it there several times first: the old machine hid faults.
+- L880. Before changing a setting several projects share, enumerate every project reading it and watch each one's next run.
+- L879. A rerun of only the failed jobs never re-runs the passed ones, so put whatever is owed on the final outcome where a rerun reaches it.
 - L1040. A harness running generated input gives each run a time limit that kills its process group, or one endless input outlives it unseen.
 - L859. A check reading a platform straight after writing to it must read again for a bounded time before failing: the read path can lag the write.
 - L845. A retry must recheck that the work's reason still holds when it acts; a cancel that stops only running work lets retryable work go ahead.
@@ -21,7 +24,7 @@ which is NOT loaded into the session.
 - L804. A worker queued for an exclusive turn counts its deadline from the turn and never takes a turn it cannot finish, or it holds the line for nothing.
 - L793. A job that rechecks the rule its scheduler applied must receive the scheduler's readings, or it refuses on thinner evidence and waits.
 - L792. A count toward a page or all clear counts only runs that checked the subject; a slower sweep's gaps read as recovery or break the streak.
-- L789. A job gated with always() to tolerate a skipped predecessor also tolerates a failed one, so refuse a failed or cancelled predecessor by name.
+- L789. A job gated with always() to tolerate a skipped predecessor also tolerates a failed one, so refuse a failed or canceled predecessor by name.
 - L788. A check reading another system's status must wait out its lag on a readable not finished or not listed, refusing at once only on a real failure.
 - L787. A sync skipping records you wrote elsewhere must still compare them to your copy, or a person editing them there drifts the two silently.
 - L778. Rarely retried permanent failures jump to the front of a least recently attempted queue; drop work that can never succeed instead of backing it off.
@@ -61,24 +64,25 @@ which is NOT loaded into the session.
 - L227. A limit cannot be raised on its own
 - L519. A repair, backfill or catch-up tool must not take the same exclusion lock as the live job it repairs
 - L366. A lock must be released as soon as the writes it protects are done
-- L371. A gate added to a shared delivery path refuses the WHOLE payload, so a failure in one item stops every unrelated thing travelling with it
+- L371. A gate added to a shared delivery path refuses the WHOLE payload, so a failure in one item stops every unrelated thing traveling with it
 - L255. A consumer that gates on an exact SET of accepted format versions turns the producer's next additive bump into a total outage of itself
 - L258. A consumer that acknowledges work by DELETING the record makes an absent record mean both "consumed successfully" and "never written"
 - L259. An escape hatch that switches a gate OFF is inherited by every process that command starts, including the gate's OWN self-test
 - L522. A budget calibrated for ONE execution context is wrong when the same code is reached from another, because the platform ceiling differs.
 - L527. A retry that CHANGES the request on an assumed cause must confirm that cause from the actual error before altering anything.
 - L533. A job on a sparse schedule whose only remedy is running it again needs an automatic re-attempt in the same period, or one failure costs the interval.
-- L369. A lock serialising heavy work must be scoped to the RESOURCE it protects, never the project that created it, since another project cannot take it.
+- L369. A lock serializing heavy work must be scoped to the RESOURCE it protects, never the project that created it, since another project cannot take it.
 - L372. A script that changes its own working directory must capture its own location BEFORE the cd, or a path re-derived from its name resolves elsewhere.
 - L386. A scheduled job's DECLARED time is not when it runs, so two scheduled jobs must never be ordered by clock arithmetic between their crons.
+- L878. A value a scheduled job writes at a period end is final only once that job RAN, so gate a check of it on the job completion record, not the calendar.
 - L379. Doing by hand what a tool normally does omits the tool's OTHER writes, most often the record some monitor reads.
 - L390. In a two way sync, a file REGENERATED from one side gets none of the protection the mirrored files beside it get.
 - L625. A two way mirror transmits what EXISTS and cannot transmit a REMOVAL, so a replica that has not received a deletion restores the deleted item.
 - L409. Two primitives giving the same visible exclusion differ in what happens when their HOLDER DIES, so swapping one for the other ships a regression.
-- L600. A lock guarding a job the platform RETRIES must let the retry recognise its dead predecessor, which arrives seconds later with the same event identity.
+- L600. A lock guarding a job the platform RETRIES must let the retry recognize its dead predecessor, which arrives seconds later with the same event identity.
 - L617. An operation keeping progress in on disk resumable state leaves it behind when killed, and the leftover reads as HEALTHY to every content check.
 - L618. A one time import between two systems that both stay live is a snapshot, so the check proving they still agree ships in the same change.
-- L620. When replicating a system's behaviour, enumerate its inputs from what it ACTUALLY consults, never from the upstream source they should come from.
+- L620. When replicating a system's behavior, enumerate its inputs from what it ACTUALLY consults, never from the upstream source they should come from.
 - L423. Configuration INSTALLED into the platform is a COPY, so changing its definition changes nothing until each machine re-runs the installer.
 - L434. A backslash escape inside a pattern handed to grep or sed reads differently under BSD and GNU tools, and neither errors, so the pattern stops matching.
 - L435. A tool that writes commits of its own must pass its OWN identity on every git call: a machine may have none and git REFUSES rather than defaulting.
@@ -104,6 +108,7 @@ which is NOT loaded into the session.
 - L1004. A gate enabled by a pointer runs nothing when the pointer names a missing target, so assert the wiring from something that gate does not run.
 - L725. A dynamic route segment arrives percent encoded, a query param decoded, so decode a path segment once at the boundary or stored ids never match.
 - L740. Turn a file URL into a path with fileURLToPath, never URL.pathname, which stays percent encoded and breaks in a folder with a space.
+- L1043. Encode one query VALUE so & = + are escaped: a whole query allowed set (urlQueryAllowed, encodeURI) leaves them raw and cuts the value at the first &.
 - L731. git checkout <commit> -- <path> rewrites the staging area, so the next commit records the OLD version: put it back with git checkout HEAD.
 - L1012. A waiter that leaves a fair queue whenever anyone is ahead never gets a turn under traffic; hold the place and wait, with a named deadline.
 - L733. Write a cron weekday field as names (MON-FRI), never numbers: platforms disagree on which number is Sunday.
@@ -113,7 +118,7 @@ which is NOT loaded into the session.
 - L1016. A job started with & from a script ignores SIGINT and passes that on, so a test that interrupts its subject hangs unless it checks first.
 - L1017. Work moved off main posts its notifications off main too; make every observer of what it writes main queue delivered or thread safe.
 - L744. A cleanup deleting an external object under a request-derived id must check no live record holds that id: a retry adopts the same object.
-- L747. Scope an idempotency key to one attempt, never to inputs a person can repeat, or a cancelled earlier attempt's derived id refuses the next real one.
+- L747. Scope an idempotency key to one attempt, never to inputs a person can repeat, or a canceled earlier attempt's derived id refuses the next real one.
 - L748. Coordination in a serverless instance's memory spans one instance only; coordinate through a shared store and measure it under spread load.
 - L750. When two writers can create the same row, one a partial recovery copy, the merge on conflict must fill a stored null, not only refuse to overwrite.
 - L754. A job that runs after an earlier failure does not pass that on: give every job that needs it its own if, or default success() skips it.
@@ -128,3 +133,4 @@ which is NOT loaded into the session.
 - L829. Parallel branches can reuse a migration version, and the second is skipped as applied; check versions before applying, and fail CI on a duplicate.
 - L836. Close a PR as contained in main only if its CURRENT head is inside a merged PR; one that says it carried the branch names an older head.
 - L852. A call you stop waiting for may still land, so release the lock, lease or claim its late answer took, or have it expire before the work it guards.
+- L887. A compare and swap must check every value its decision read, not only those it writes, or a change to an unwritten input lands unseen.

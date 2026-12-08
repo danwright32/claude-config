@@ -1690,6 +1690,9 @@ def cli_read_approval(command, cwd, judge, sw):
     ok, why = _cli_read_approval(command, cwd, judge, sw)
     if not ok:
         return ok, why
+    # bash_findings() asks about such a command, so it is not approved here (L342).
+    if read_crudely(command, sw, cwd):
+        return False, UNTOLD
     try:
         sure, fault = asked_reading(sw, lambda: _cli_read_approval(command, cwd, judge, sw))
     except Exception as e:
@@ -1874,5 +1877,25 @@ def _bash_findings(command, judge, sw, cwd):
     """bash_findings()'s answer by one reading of the command, whichever sw gives."""
     scripted = scripted_queries(command, sw, cwd)
     if scripted is not None:
-        return _scripted_findings(scripted, judge)
-    return _line(command, judge, sw, 0, plain_supabase(command, sw, cwd))
+        found = _scripted_findings(scripted, judge)
+    else:
+        found = _line(command, judge, sw, 0, plain_supabase(command, sw, cwd))
+    if read_crudely(command, sw, cwd):
+        found = list(found) + [(UNTOLD, None)]
+    return found
+
+
+UNTOLD = ("a database client is named in a command only a crude cut can read, which may leave out a "
+          "command it hands a shell (one made as the line runs, one deeper than the reader follows, "
+          "or one behind a quote that never closes), so the call could not be classified as read only")
+
+
+def read_crudely(command, sw, cwd):
+    """Whether the reading of command may leave out a command it runs (the reader's read_crudely(),
+    claude-config#4507). bash_findings() is only asked of a command naming a client, so such a
+    command is asked about whatever its records hold, and cli_read_approval() approves none. A
+    reading that fails is not one that read every command (L11)."""
+    try:
+        return bool(sw.read_crudely(command, cwd if isinstance(cwd, str) else ""))
+    except Exception:
+        return True

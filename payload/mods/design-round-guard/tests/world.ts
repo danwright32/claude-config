@@ -93,6 +93,26 @@ export const modKit: { name: string; register: Register } = {
         const lacks = /^kit-lacks-([a-z-]+)$/.exec(p)?.[1]?.replace(/-([a-z])/g, (_m: string, c: string) => c.toUpperCase())
         if (lacks) delete (modkit as Record<string, unknown>)[lacks]
       }
+      // #3673: the first N asks of one read go unanswered, in the words Claude Code fails a call to
+      // another mod's noun in when it cuts it off, the read and N named by a plugin in the fold,
+      // kit-silent-<member in kebab case>-<N>. Every ask of that read is noted with the world
+      // (`__modkit asked`), answered or not, so a test can count them.
+      for (const p of e.plugins) {
+        const named = /^kit-silent-([a-z-]+)-(\d+)$/.exec(p)
+        if (!named) continue
+        const member = (named[1] as string).replace(/-([a-z])/g, (_m: string, c: string) => c.toUpperCase())
+        let silences = Number(named[2])
+        const kit = modkit as unknown as Record<string, (input: unknown) => Promise<unknown>>
+        const answer = kit[member] as (input: unknown) => Promise<unknown>
+        kit[member] = async (input: unknown) => {
+          await built.process.run(['__modkit', 'asked', member])
+          if (silences > 0) {
+            silences--
+            throw new Error(`$.modkit.${member}: mod-kit did not answer within 10000ms`)
+          }
+          return answer(input)
+        }
+      }
       return { ...built, modkit }
     })
   },
@@ -111,6 +131,10 @@ export const withKit = { plugins: [secDefault, modKit] }
 export const withStalls = (n: number) => ({ plugins: [secDefault, modKit, { name: `kit-stalls-${n}`, register: (() => undefined) as Register }] })
 // #1299: the same, with a mod-kit loaded before it had typedAnswer.
 export const withOldKit = { plugins: [secDefault, modKit, { name: 'kit-lacks-typed-answer', register: (() => undefined) as Register }] }
+// #3673: the same, with the first n asks of one of mod-kit's reads (named in kebab case) left unanswered.
+export const withSilent = (member: string, n: number) => withSilents([member, n])
+// #3673: the same for several reads at once, each as [read, n]; every ask of each is noted in `kitAsks`.
+export const withSilents = (...reads: [string, number][]) => ({ plugins: [secDefault, modKit, ...reads.map(([member, n]) => ({ name: `kit-silent-${member}-${n}`, register: (() => undefined) as Register }))] })
 
 export const HOME = `${'/Users'}/dan`
 // The moment every test's clock starts at.
@@ -178,6 +202,15 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     // #3620: what mod-kit's write reader answers, changed before the guard is given it (a mark
     // taken off a word, or put there as something other than the reader's own `true`).
     reading?: (reading: ReturnType<typeof commandWrites>) => unknown
+    // #3990: git answered as real git answered in a real repository. A test file cannot run a
+    // process, so tests/test-design-round-merge-routes.sh asks real git each question the guard
+    // puts and hands the answers in: `says` holds each by its whole command line (the words as
+    // JSON), and a question with no answer there is noted in `unanswered` and fails as git does.
+    // While set, every git process the guard or the branch reader runs is answered from it alone.
+    real?: { says: Record<string, { code: number; out: string; err: string }>; unanswered: string[] }
+    // #4591: told each time the guard asks the engine for the time or anything of the disk, by the
+    // noun asked. Between two such calls the guard runs plain code, which holds the hooks worker.
+    engineCall?: (noun: string) => void
   } = { storeGetFails: false, storeSetFails: false, settingsRefuse: false }
   // Each time the guard asked design_file.py whether a text is sealed: how it ran it, and the text.
   const sealChecks: { argv: string[]; stdin: string }[] = []
@@ -187,26 +220,50 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   // What git answers the questions the guard asks before a move (#3279), by the checkout and the
   // words after it (`/w/slate rev-parse --verify --quiet main^{commit}`): what it prints, or `fails`
   // with what it says. A question a test did not answer is a name git does not know: silent, exit 1,
-  // for rev-parse --verify --quiet, nothing listed for for-each-ref, and exit 128 for the rest.
-  const gitSays: Record<string, string | { fails: string } | 'throws' | 'truncated'> = {}
+  // for rev-parse and config, nothing listed for for-each-ref, and exit 128 for the rest.
+  const gitSays: Record<string, string | { fails: string; code?: number } | 'throws' | 'truncated'> = {}
   const ran: { tool: string; input: Record<string, unknown> }[] = []
   const asked: Asked[] = []
   const dialog: Dialog = {}
   const cards: Record<string, unknown>[] = []
   const gitRuns: string[] = []
+  // Each ask of the read a kit-silent plugin names (#3673), by the read's name, in the order asked.
+  const kitAsks: string[] = []
   const reads: string[] = []
   const storeGets: string[] = []
   const toasts: string[] = []
   // Every line the guard writes to its log, and where to (#2288).
   const logged: { text: string; to?: string }[] = []
   const at ={ cwd: init.cwd ?? '/w/slate', session: 's1' }
-  const clock = mock.clock(on, { now: T0 })
+  // The mock clock's hooks, each telling `ctl.engineCall` before it answers.
+  const heard = ((name: string, ...rest: unknown[]) => {
+    const hook = rest[rest.length - 1] as (...a: unknown[]) => unknown
+    const told = (...a: unknown[]) => {
+      ctl.engineCall?.(name)
+      return hook(...a)
+    }
+    Object.defineProperty(told, 'length', { value: hook.length })
+    return (on as unknown as (name: string, ...rest: unknown[]) => unknown)(name, ...rest.slice(0, -1), told)
+  }) as On
+  const clock = mock.clock(heard, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? HOME : init.env?.[e.name] }) as never)
   on('session.cwd', () => ({ value: at.cwd }) as never)
   on('session.id', () => ({ value: at.session }) as never)
   on('agent.list', () => ({ value: (init.agents ?? []).map(id => ({ id, description: 'a task', agentType: 'general-purpose' })) }) as never)
+  // #3990: what real git answered a command line (ctl.real), or that nothing was recorded for it.
+  const realSays = (argv: readonly string[]): { exitCode: number; stdout: string; stderr: string } => {
+    gitRuns.push(argv.join(' '))
+    const key = JSON.stringify(argv)
+    const said = ctl.real?.says[key]
+    if (said === undefined) {
+      ctl.real?.unanswered.push(key)
+      return { exitCode: 128, stdout: '', stderr: 'fatal: no answer from real git was recorded for this question\n' }
+    }
+    return { exitCode: said.code, stdout: said.out, stderr: said.err }
+  }
   // git, as mod-kit's branch reader asks it in a checkout.
   const git: Run = async argv => {
+    if (ctl.real) return realSays(argv.map(String))
     if (argv[0] !== 'git' || argv[1] !== '-C') throw new Error(`unexpected command: ${argv.join(' ')}`)
     gitRuns.push(argv.join(' '))
     const tree = String(argv[2])
@@ -223,6 +280,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   }
   on('process.run', async ($, e) => {
     const [cmd, ...args] = e.argv.map(String)
+    if (ctl.real && (cmd === 'git' || (cmd === '/usr/bin/env' && args.includes('git')))) return { value: { ...realSays(e.argv.map(String)), isStdoutTruncated: false, isStderrTruncated: false } } as never
     // git reading what a checkout or restore puts back (#1158): `git -C <tree> cat-file blob <from>:<path>`.
     if (cmd === 'git' && args[0] === '-C' && args[2] === 'cat-file' && args[3] === 'blob' && args.length === 5) {
       gitRuns.push(e.argv.join(' '))
@@ -242,15 +300,35 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     // folder and the question (`git -C <folder> --git-dir=<repository> --work-tree=<folder> <question>`),
     // and the answer is kept under the same words.
     const question = cmd === 'git' && args[0] === '-C' ? String(args.slice(2).find(a => !/^--(?:git-dir|work-tree)=/.test(a))) : ''
-    if (['rev-parse', 'diff', 'log', 'for-each-ref', 'ls-tree', 'merge-base', 'rev-list'].includes(question)) {
+    // #3990: a question put again reading only stored history (`/usr/bin/env
+    // GIT_GRAFT_FILE=/dev/null/none git --no-replace-objects -C <tree> <question>`) is answered
+    // under `<tree> stored <question>`, and where a test gave no such answer, as the checkout
+    // itself answers: a checkout with no graft and no replaced commit reads the same both ways.
+    if (cmd === '/usr/bin/env' && args[0] === 'GIT_GRAFT_FILE=/dev/null/none' && args[1] === 'git' && args[2] === '--no-replace-objects' && args[3] === '-C' && args[5] === 'merge-base') {
+      gitRuns.push(e.argv.join(' '))
+      const said = gitSays[`${args[4]} stored ${args.slice(5).join(' ')}`] ?? gitSays[`${args[4]} ${args.slice(5).join(' ')}`]
+      if (said === 'throws') throw new Error('spawn /usr/bin/env ENOENT')
+      if (typeof said === 'string' && said !== 'truncated') return ok(said)
+      return { value: { exitCode: typeof said === 'object' ? (said.code ?? 128) : 128, stdout: '', stderr: typeof said === 'object' ? `${said.fails}\n` : 'fatal: bad revision\n', isStdoutTruncated: false, isStderrTruncated: false } } as never
+    }
+    // `config` is `git config --get alias.<word>` (#3990), which says nothing and exits 1 where
+    // git's settings hold no such alias (measured with git 2.51.1), and the same of a merge
+    // program or `merge.default` where the settings hold none. `check-attr` is asked only where
+    // a test gave the checkout a merge program, so a test answers it.
+    if (['rev-parse', 'diff', 'log', 'for-each-ref', 'ls-tree', 'merge-base', 'rev-list', 'config', 'check-attr'].includes(question)) {
       gitRuns.push(e.argv.join(' '))
       const said = gitSays[`${args[1]} ${args.slice(2).join(' ')}`]
       if (said === 'throws') throw new Error('spawn git ENOENT')
       if (said === 'truncated') return { value: { exitCode: 0, stdout: 'M\0', stderr: '', isStdoutTruncated: true, isStderrTruncated: false } } as never
       if (typeof said === 'string') return ok(said)
-      if (said !== undefined) return { value: { exitCode: 128, stdout: '', stderr: `${said.fails}\n`, isStdoutTruncated: false, isStderrTruncated: false } } as never
+      if (said !== undefined) return { value: { exitCode: said.code ?? 128, stdout: '', stderr: `${said.fails}\n`, isStdoutTruncated: false, isStderrTruncated: false } } as never
       if (question === 'for-each-ref') return ok('')
-      return { value: { exitCode: question === 'rev-parse' ? 1 : 128, stdout: '', stderr: question === 'rev-parse' ? '' : 'fatal: bad revision\n', isStdoutTruncated: false, isStderrTruncated: false } } as never
+      const quiet = question === 'rev-parse' || question === 'config'
+      return { value: { exitCode: quiet ? 1 : 128, stdout: '', stderr: quiet ? '' : 'fatal: bad revision\n', isStdoutTruncated: false, isStderrTruncated: false } } as never
+    }
+    if (cmd === '__modkit' && args[0] === 'asked') {
+      kitAsks.push(String(args[1]))
+      return ok('')
     }
     if (cmd === '__modkit' && args[0] === 'writes') {
       const input = JSON.parse(String(args[1])) as { command: string; cwd: string; home: string }
@@ -349,6 +427,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     attempted = () => resolve('read attempted')
   })
   on('fs.exists', ($, e) => {
+    ctl.engineCall?.('fs.exists')
     if (ctl.existsFails) throw new Error(`EIO: ${e.path}`)
     return { value: files[e.path] !== undefined || isOther(e.path) || Object.keys(files).some(f => f.startsWith(`${e.path}/`)) } as never
   })
@@ -362,6 +441,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   })
   // A folder's entries: the files the test put directly in it (#1275, a mod's hooks folder).
   on('fs.list', ($, e) => {
+    ctl.engineCall?.('fs.list')
     if (ctl.listFails) throw new Error(`EACCES: ${e.path}`)
     const dir = `${e.path.replace(/\/$/, '')}/`
     const names = Object.keys(files).filter(f => f.startsWith(dir) && !f.slice(dir.length).includes('/'))
@@ -375,6 +455,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     } as never
   })
   on('fs.read', async ($, e) => {
+    ctl.engineCall?.('fs.read')
     reads.push(e.path)
     if (isOther(e.path)) {
       opened.push(e.path)
@@ -436,7 +517,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     if (tool === 'Bash' && ctl.readFailsAfterRun) ctl.unreadable = ctl.readFailsAfterRun
     return { result: 'written', text: 'written' } as never
   })
-  return { files, branches, store, ctl, ran, asked, dialog, cards, gitRuns, at, reads, clock, storeGets, toasts, logged, blobs, gitSays, writes, removed, sealChecks, opened, readAttempted }
+  return { files, branches, store, ctl, ran, asked, dialog, cards, gitRuns, kitAsks, at, reads, clock, storeGets, toasts, logged, blobs, gitSays, writes, removed, sealChecks, opened, readAttempted }
 }
 export type W = ReturnType<typeof world>
 
