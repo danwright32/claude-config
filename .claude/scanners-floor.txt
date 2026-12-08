@@ -18,6 +18,7 @@ payload/hooks/test-check-home-paths.sh
 payload/hooks/test-check-root-guard.sh
 payload/hooks/test-checkout-root.sh
 payload/hooks/test-db-write-ask-git-fails.sh
+payload/hooks/test-embedded-python-quotes.sh
 payload/hooks/test-fail-margin.sh
 payload/hooks/test-hand-rolled-heredoc-marker.sh
 payload/hooks/test-hand-rolled-wait.sh
@@ -31,6 +32,7 @@ payload/hooks/test-python-c-ascii.sh
 payload/hooks/test-repo-files.sh
 payload/hooks/test-repo-slug.sh
 payload/hooks/test-run-all-tests-real-tree.sh
+payload/hooks/test-settings-file.sh
 payload/hooks/test-shell-code-lines.sh
 payload/hooks/test-suite-modes.sh
 payload/hooks/test-suite-result-line.sh
@@ -39,8 +41,11 @@ payload/hooks/test-this-mac.sh
 payload/hooks/test-two-file-awk.sh
 payload/hooks/test-unwaited-children.sh
 payload/hooks/test-whole-number.sh
+tests/test-account-limits-app-scan.sh
 tests/test-area-check-check-mods-read-only.sh
 tests/test-area-check-shared-parts-read-only.sh
+tests/test-bigger-is-better-one-name.sh
+tests/test-builder-type-install.sh
 tests/test-ci-environment-tools.sh
 tests/test-ci-parts-real-tree.sh
 tests/test-dev-update-registry.sh
@@ -48,6 +53,7 @@ tests/test-hang-wait-suites-gate.sh
 tests/test-moved-to-local.sh
 tests/test-payload-secret-scan.sh
 tests/test-stat-order.sh
+tests/test-suite-runs-pass-write-gate.sh
 tests/test-undated-measurements.sh
 tests/test-work-names-tree.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-bad-byte-locale.sh

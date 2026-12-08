@@ -100,6 +100,9 @@ COOLDOWN=90
 
 # Cleaned before anything parses it: a lone surrogate escape made jq read nothing (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"
+# What the segmented form hides is judged in a run of its own, in what is left of this hook's
+# registered time limit, which is the number here (claude-config#3739).
+ps_both_readings "$payload" 30
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || did_not_run "could not parse its hook payload as JSON (neither jq nor python3 read it)"
 cmd="${parsed%%$'\x1f'*}"
@@ -111,7 +114,8 @@ ps_is_git_push "$cmd" || exit 0
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
-repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" \
+  || did_not_run "could not find the top of the repository holding $PWD (git did not name it)"
 
 stamp_dir="${TMPDIR:-/tmp}"
 now="$(date +%s)"

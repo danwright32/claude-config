@@ -1125,11 +1125,68 @@ if [ -n "$MODS_REPO" ] && [ "$MODS_REPO/payload/hooks" -ef "$DIR" ]; then
 else
   sw_from="$(cd "$DIR/.." && pwd)"; sw_pre=""
 fi
+# How much of the gate's budget judging `bash payload/hooks/test-pr-review.sh` takes
+# (claude-config#4328). That judgement runs on the gate's real clock, so a runner's load moves it,
+# and the row above fails once it passes the budget. The gate writes the seconds it spent on the
+# clock its budget is held to, and its processor seconds, to the file SLACK_GATE_TIME_LOG names, and
+# both are printed in a note on every run, so a rise can be followed from CI's logs before it turns
+# a merge red. It fails only where no reading was written: no share of the budget is held here,
+# since the readings on GitHub's runners (#4328) reach close to the budget without any change to
+# the gate. The budget is read from the gate's own source.
+budget_s="$(sed -n 's/^BUDGET_SECONDS = \([0-9][0-9]*\)$/\1/p' "$DIR/slack_drafts_only_gate.py")"
+case "$budget_s" in
+  [1-9]*) budget_said=ok ;;
+  *) budget_said="slack_drafts_only_gate.py has no line 'BUDGET_SECONDS = <seconds>', it read '$budget_s'" ;;
+esac
+check "the gate's budget is read from its source for the margin note (#4328)" "$budget_said"
+# The time log itself. A call the gate allows without judging says so, never a reading of zero, and
+# a log that cannot be opened or written leaves the verdict exactly as it would have been.
+rm -f "$T/budget-time.log"
+SLACK_GATE_TIME_LOG="$T/budget-time.log" run_tool Read '{"file_path": "/tmp/budget-time.py"}'
+allowed "a call that is not a Bash command is allowed with SLACK_GATE_TIME_LOG set (#4328)"
+budget_line="$(cat "$T/budget-time.log" 2>/dev/null)"
+case "$budget_line" in
+  "no judgement was made: "*" s of processor time") budget_said=ok ;;
+  *) budget_said="it wrote '${budget_line:0:200}'" ;;
+esac
+check "a call the gate allows without judging writes that no judgement was made to SLACK_GATE_TIME_LOG (#4328)" "$budget_said"
+mkdir -p "$T/budget-time-dir"
+SLACK_GATE_TIME_LOG="$T/budget-time-dir" run_bash "bash -c 'echo hi'"
+allowed "a SLACK_GATE_TIME_LOG the gate cannot open leaves an allowed call allowed, with nothing printed (#4328)"
+# A log that opens and then cannot be written: a pipe whose reader has gone by the time the reading
+# is written, after the verdict.
+mkfifo "$T/budget-time-pipe"
+(exec 3<"$T/budget-time-pipe") &
+budget_reader=$!
+SLACK_GATE_TIME_LOG="$T/budget-time-pipe" run_bash "bash -c 'echo hi'"
+kill "$budget_reader" 2>/dev/null; wait "$budget_reader" 2>/dev/null
+allowed "a SLACK_GATE_TIME_LOG that opens but cannot be written leaves an allowed call allowed (#4328)"
+SLACK_GATE_TIME_LOG="$T/budget-time-dir" run_bash "curl -X POST https://slack.com/api/chat.postMessage -d text=hi"
+refused "a SLACK_GATE_TIME_LOG the gate cannot open leaves a send refused (#4328)"
 for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/test-shell-code-lines.sh \
   skills/design-rounds/score/test-score-adapters.sh; do
   if [ -f "$sw_from/$sw_pre$sw_suite" ]; then
-    run_bash "cd $sw_from && bash $sw_pre$sw_suite"
+    rm -f "$T/budget-time.log"
+    if [ "$sw_suite" = hooks/test-pr-review.sh ]; then
+      SLACK_GATE_TIME_LOG="$T/budget-time.log" run_bash "cd $sw_from && bash $sw_pre$sw_suite"
+    else
+      run_bash "cd $sw_from && bash $sw_pre$sw_suite"
+    fi
     allowed "a suite of this repository is not refused when a session runs it: bash $sw_pre$sw_suite (claude-config#2668)"
+    if [ "$sw_suite" = hooks/test-pr-review.sh ]; then
+      budget_line="$(cat "$T/budget-time.log" 2>/dev/null)"
+      budget_secs="$(printf '%s\n' "$budget_line" | sed -n 's/^judged in \([0-9][0-9.]*\) s of the budget clock, \([0-9][0-9.]*\) s of processor time$/\1 \2/p' | tail -1)"
+      if [ -n "$budget_secs" ]; then
+        read -r budget_wall budget_cpu <<< "$budget_secs"
+        printf 'SUITE-NOTE drafts gate budget on %s, judging bash %s: %s s of the %s second budget (%s percent), %s s of processor time (#4328)\n' \
+          "$(uname -s)" "$sw_pre$sw_suite" "$budget_wall" "$budget_s" \
+          "$(awk -v s="$budget_wall" -v b="$budget_s" 'BEGIN { printf "%.0f", 100 * s / b }')" "$budget_cpu"
+        budget_said=ok
+      else
+        budget_said="the gate wrote '${budget_line:0:200}'"
+      fi
+      check "judging bash $sw_pre$sw_suite wrote the seconds it used to SLACK_GATE_TIME_LOG (#4328)" "$budget_said"
+    fi
   else
     echo "SUITE-PART-UNMEASURED #2668 the gate allows bash $sw_pre$sw_suite: $sw_from/$sw_pre$sw_suite is not there, so that suite was not judged here"
   fi

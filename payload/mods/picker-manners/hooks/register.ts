@@ -2,12 +2,14 @@ import type { EngineCreateResult, EngineInterface, Register } from 'claude-code'
 import { cutCall } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
-import { asksQuiet, issuesNamedIn, refusal, unreadRefusal, writtenOnIssue } from './pickers.ts'
+import { asksQuiet, heldToReadable, issuesNamedIn, leftOffIssues, owedLeftOff, ownRepoIssues, refusal, unreadRefusal } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
-import { askFault } from './mod-kit/shown.ts'
+import { askFault, drawnQuestion } from './mod-kit/shown.ts'
+import { biggerOffer, biggerOwed, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { isOwnDialog } from './mod-kit/asked.ts'
+import { sameCall } from './mod-kit/morningpicker.ts'
 
 // Picker manners (#615), agreed with Dan on 2026-10-03 (docs/mods-design.md, "Picker manners (#615)").
 //
@@ -15,10 +17,20 @@ import { isOwnDialog } from './mod-kit/asked.ts'
 //   2026-10-05). The band question it drew before is gone: its tool.call hook waited for a press
 //   through the mod's own $ noun, which Claude Code cuts off at 10 seconds, so the dialog then asked
 //   every question a second time.
-// - One question per call (CLAUDE.md): more are refused, and so is none.
+// - One question per call (CLAUDE.md): more are refused, and so is none. The one exception is the
+//   morning picker scope modes builds after a night of sleep mode, up to four questions in one call
+//   (#4561), told apart by scope modes' own word (morningPicker). Nothing of it is written onto an
+//   issue: the guards that worded its questions record them.
 // - A picker whose answer would be written onto an issue is refused when Dan could not read it as
 //   written (mod-kit's askFault; #3321, Dan, 2026-11-21: "Refuse outright"), unless it is a mod's
-//   own dialog, which is asked and written onto no issue (ownDialog).
+//   own dialog, which is asked and written onto no issue (ownDialog). So is a question the bigger
+//   is better guard owes him that names an issue, though it is written onto none (heldToReadable).
+// - The bigger is better guard's picker, told by its source, may take a second row for what its
+//   ceiling rests on and one for its reason past the rows that check holds every other picker to,
+//   and is written only onto an issue in the session's own repository: onto none where that
+//   repository cannot be told (#4178).
+// - A question the bigger is better guard owes Dan, told by its own source, is written onto no
+//   issue, answered or not: the guard records it alone (#4375).
 // - "no next issue" or "just give me the list" turns next issue pickers off for the session;
 //   /pickers on brings them back.
 
@@ -69,7 +81,10 @@ const recordOnIssues = async ($: EngineInterface, question: string, answer: stri
   const bare = bareIssuesIn(question)
   const here = bare.length ? await sessionRepo($) : null
   if (here && 'why' in here) for (const n of bare) $.ui.log(`Picker manners could not add this question to issue #${n}'s Open questions (${here.why}), so /sleep will not see it there.`)
-  const refs = issueRefsIn(question, here && 'repo' in here ? here.repo : null)
+  await recordOnRefs($, issueRefsIn(question, here && 'repo' in here ? here.repo : null), question, answer, choices)
+}
+// The same for issues already chosen: each one's Open questions read and written whole through gh.
+const recordOnRefs = async ($: EngineInterface, refs: readonly { repo: string; issue: number }[], question: string, answer: string | null, choices: readonly string[]) => {
   const words = questionWords(question)
   for (const ref of refs) {
     const said = (why: string) => $.ui.log(`Picker manners could not add this question to ${ref.repo}#${ref.issue}'s Open questions (${why}), so /sleep will not see it there.`)
@@ -152,6 +167,19 @@ const ownDialog = async ($: EngineInterface, call: Record<string, unknown>): Pro
   return false
 }
 
+// #4561: whether a call is the morning picker scope modes built. As with a mod's own dialog, the
+// building mod says it first: scope modes keeps the call it built in its own $.state, which a
+// session cannot write, and the call must be that one to the letter. A state that cannot be read,
+// scope modes not loaded, or a call that differs by a word is a session's picker, held to one
+// question. Scope modes is no dependency of this mod, so the read is cast as ownDialog's are.
+const morningPicker = async ($: EngineInterface, call: Record<string, unknown>): Promise<boolean> => {
+  try {
+    return sameCall((await $.state.get({ plugin: 'scope-modes', key: 'morningPicker' } as never)).value, call)
+  } catch {
+    return false
+  }
+}
+
 export const register: Register = on => {
   // #2261: a hook on a noun no loaded mod provides stops this whole mod loading, so with the design
   // round guard's member absent the same no-op bottom it provides is put here too, and nothing
@@ -175,18 +203,28 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    // Asked of every call: a morning picker of one question needs no exception to be asked, but
+    // it is still scope modes' to record, and nothing of it is written onto an issue below.
+    const morning = await morningPicker($, e as unknown as Record<string, unknown>)
     const why = refusal(e.questions ?? [], {
       quiet: (await $.state.get(quietRef)).value ?? false,
       source: (e.metadata as { source?: string } | undefined)?.source,
+      morning,
     })
     if (why) return { deny: why }
-    const question = String(e.questions?.[0]?.question ?? '')
+    // The guards that worded its questions judge and record them, each its own, so this mod writes
+    // none of it onto an issue and adds none of it open for /sleep to ask again.
+    if (morning) return next(e)
+    let question = String(e.questions?.[0]?.question ?? '')
+    let sent = e
     // #3321: a checked box on an issue reads as settled by Dan, and his answer covers a question
     // only because he read it. So a picker whose answer would be written onto an issue, and which
     // he could not read as written by the one check of text a person approves in a picker
     // (mod-kit's hooks/shown.ts), is refused before he sees it, as the guards' pickers are (Dan,
     // 2026-11-21: "Refuse outright"; before that it was asked and written onto no issue). A picker
-    // naming no issue is no approval this mod records, so it is asked whatever it holds.
+    // naming no issue is no approval this mod records, so it is asked whatever it holds. A question
+    // the bigger is better guard owes him that names an issue is refused the same way, though this
+    // mod writes it onto none: the guard records his answer against the words he read.
     //
     // A question a mod raises itself through its own dialog (/sleep's before bed round, the
     // keystroke guard's Ready) arrives here like any other, and Dan's answer for those is another
@@ -199,14 +237,28 @@ export const register: Register = on => {
     // whether the mods' own questions are held too. A mod's dialog is told apart by the asking
     // mod's own word and nothing a session can set: see ownDialog.
     let ownUnread = false
-    if (writtenOnIssue(question, (e.metadata as { source?: unknown } | undefined)?.source)) {
-      const unread = askFault(e as unknown as Record<string, unknown>)
+    const source = (e.metadata as { source?: unknown } | undefined)?.source
+    if (heldToReadable(question, source)) {
+      // The bigger is better guard's picker alone may take a second row for what its ceiling rests on
+      // and one for its reason past the rows every other picker is held to (#4178).
+      const unread = askFault(e as unknown as Record<string, unknown>, [], biggerSpareRows(source, question))
       if (unread !== undefined) {
-        if (!(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unreadRefusal(unread, question) }
+        if (!(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unreadRefusal(unread, question, source) }
         ownUnread = true
+      } else if (typeof source !== 'string') {
+        // #4512: a session's own picker set in columns is asked as labeled lines, which is what
+        // the check above judged, and that text is the question from here on: the one his answer
+        // comes back under and the one written onto the issue. A picker under a guard's source is
+        // worded by that guard, and a mod's own dialog is asked as the mod asks it.
+        const drawn = drawnQuestion(question)
+        const [first, ...rest] = e.questions ?? []
+        if (drawn !== question && first !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
+          sent = { ...e, questions: [{ ...first, question: drawn }, ...rest] } as typeof e
+          question = drawn
+        }
       }
     }
-    const r = await next(e)
+    const r = await next(sent)
     // #1279: a question about an issue goes into that issue's Open questions.
     const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
     // A multi-select answer arrives as a list, and is an answer all the same (lessons review).
@@ -233,6 +285,18 @@ export const register: Register = on => {
     // read as settled while every edit stayed held. Nothing is added open either, since /sleep never
     // asks a guard question.
     if (guardAsks((e.metadata as { source?: unknown } | undefined)?.source)) return r
+    // #4375: a question the bigger is better guard owes Dan is recorded by that guard alone, in
+    // its own store. Whatever the dialog gave back would be written here as his answer, words he
+    // typed in place of choosing included, and an item left open would be asked by /sleep outside
+    // the guard's wording. So nothing of one goes onto an issue, answered, typed or left open,
+    // and where it names one both he and the session are told.
+    if (biggerOwed(source) !== undefined) {
+      const named = issuesNamedIn(question)
+      if (!named.length) return r
+      const said = owedLeftOff(named)
+      $.ui.log(said)
+      return r.deny !== undefined ? r : { ...r, context: [...(r.context ?? []), `${said} The dialog's result is as it came back; only the note on that issue is left out.`] }
+    }
     // #3321: a mod's own question he could not have read as written is on no issue, answered or
     // open: a checked box there would read as settled by him, and an open item in those words
     // would be asked again by /sleep and fail the same way each night (L665).
@@ -240,6 +304,18 @@ export const register: Register = on => {
       const where = `${issuesNamedIn(question).map(x => `${x}'s`).join(', ')} Open questions`
       $.ui.log(`Picker manners: a mod's own question was not added to ${where}, since it would not have reached you as written.`)
       return r
+    }
+    // The bigger is better guard's picker goes onto an issue only in the session's own repository
+    // (#4178), so with that repository not known it goes onto none. The repository is read here,
+    // on the dialog's path, so the session is told in this answer which issues were left off.
+    if (biggerOffer(source) !== undefined && issuesNamedIn(question).length > 0) {
+      const here = await sessionRepo($)
+      const { write, left } = ownRepoIssues(question, 'repo' in here ? here.repo : null)
+      if (write.length) offTheDialog($, () => recordOnRefs($, write, question, answer, choices))
+      if (!left.length) return r
+      const said = leftOffIssues(left, here)
+      $.ui.log(said)
+      return r.deny !== undefined ? r : { ...r, context: [...(r.context ?? []), `${said} His answer is as the dialog gave it; only the note on that issue is left out.`] }
     }
     offTheDialog($, () => recordOnIssues($, question, answer, choices))
     return r

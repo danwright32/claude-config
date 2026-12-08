@@ -1428,7 +1428,7 @@ test('every text a picker hands the dialog is judged by the one function, not on
     ['text nested in a field', call({ annotations: { [question]: { notes: [`Note${zw}`] } } }), 'Field "annotations"', unseen('Note')],
     ['the header as handed down', call({}, { header: `Les${zw}son` }), 'Field "header" of the question', unseen('Les')],
     ['an answer as handed down', call({}, { options: [{ label: 'Add', description: `Saved${zw}` }] }), 'Field "options" of the question', unseen('Saved')],
-    ['a second question', { ...call(), questions: [call().questions[0], { question: `Also${zw}` }] }, 'Field "questions"', unseen('Also')],
+    ['a second question', { ...call(), questions: [call().questions[0], { question: `Also${zw}` }] }, 'Question 2', unseen('Also')],
   ]
   for (const [name, input, what, fault] of fields) expect(`${name}: ${JSON.stringify(askFault(input))}`).toBe(`${name}: ${JSON.stringify({ what, fault })}`)
   // The same function, so markup, a run of blank lines and the length cap are refused there as well.
@@ -2138,7 +2138,7 @@ test('one question covers a move into a folder and the write the reader names fo
   expect(splitBy([{ file: `${MEM}/note.md`, how: 'move', to: `${MEM}/archive`, into: true }], [`${MEM}/archive`])).toBeUndefined()
   // Any other save is asked about by itself, in the move's own words.
   expect(splitBy([pattern], [`${MEM}/MEMORY.md.bak`, `${MEM}/archive/{a,b}.md`])).toEqual([`${MEM}/MEMORY.md.bak`])
-  expect(splitRefusal([pattern], [`${MEM}/MEMORY.md.bak`])).toBe(
+  expect(splitRefusal([pattern], [`${MEM}/MEMORY.md.bak`], true)).toBe(
     `Not run: this command moves lasting memory away (${MEM}/{a,b}.md, into ${MEM}/archive) and also writes lasting memory (${MEM}/MEMORY.md.bak). Dan is asked about each by itself, since one answer cannot cover both. Send each as a command of its own.`,
   )
   // A guess lands nowhere the words name, so a save beside it is never taken as its landing place.
@@ -2239,7 +2239,9 @@ test("the removal's words: what the refusal says, the answers, and what the mod 
   expect(ask).toContain('{"source": "ask-before-saving:t1"}')
   expect(ask).toContain('with the options Keep as is and Delete')
   expect([ask.includes('For good'), ask.includes('Save to'), ask.includes('Just this session'), ask.includes('Not at all')]).toEqual([false, false, false, false])
-  expect(splitRefusal(one, ['~/Apps/slate/AGENTS.md'])).toBe(
+  // Where the main session is not asked about the save (#4336), only what goes is said to be asked about.
+  expect(splitRefusal(one, ['~/Apps/slate/AGENTS.md'], false)).toContain('Dan is asked about what it takes away by itself, since one answer cannot cover both. Send each as a command of its own.')
+  expect(splitRefusal(one, ['~/Apps/slate/AGENTS.md'], true)).toBe(
     'Not run: this command deletes lasting memory (~/Apps/slate/CLAUDE.md) and also writes lasting memory (~/Apps/slate/AGENTS.md). Dan is asked about each by itself, since one answer cannot cover both. Send each as a command of its own.',
   )
 })
@@ -2294,7 +2296,7 @@ test('an emptying is said in its own words: the file stays, and git is asked as 
   expect(coversRemoval(approval, [{ file: '~/Apps/slate/CLAUDE.md', how: 'delete', back: 'none' }], [])).toBe(false)
   expect(coversRemoval({ ...approval, removes: [{ file: '~/Apps/slate/CLAUDE.md', how: 'delete', back: 'none' }] }, emptied, [])).toBe(false)
   // One question cannot cover a deletion and an emptying: each is named in the refusal.
-  expect(splitRefusal([{ file: '~/a/AGENTS.md', how: 'delete', back: 'none' }, ...emptied], [])).toBe(
+  expect(splitRefusal([{ file: '~/a/AGENTS.md', how: 'delete', back: 'none' }, ...emptied], [], false)).toBe(
     'Not run: this command deletes lasting memory (~/a/AGENTS.md) and also empties lasting memory (~/Apps/slate/CLAUDE.md). Dan is asked about each by itself, since one answer cannot cover both. Send each as a command of its own.',
   )
 })

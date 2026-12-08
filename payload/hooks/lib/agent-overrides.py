@@ -5,7 +5,9 @@ handback-claims-gate.sh, so the gate that refuses a skip and the check that comp
 the commands cannot come to disagree about what a skip is (L263, L370).
 
     agent-overrides.py skips                 stdin: one command line
-        one line per git hook skip it runs, exit 0 when there is one, 10 when there is none.
+        one line per git hook skip it runs, exit 0 when there is one, 10 when there is none, and 3
+        saying why on standard error when it found none in a command only the crude cut can read,
+        which may leave one out (claude-config#4507). rewrite-refusal answers the same way.
 
     agent-overrides.py hooks-location-advice    stdin: one command line
         exit 0 printing the advice for a persistent change of where git reads the hooks from (a git
@@ -24,7 +26,8 @@ the commands cannot come to disagree about what a skip is (L263, L370).
 
     EXIT CODES. No mode answers "nothing found" with 1, which is what Python exits on an uncaught
     exception: a crash must never read as clean (claude-config#1856, #1869, L1033). Each answers it
-    with 10, and every caller reads any code it does not expect as could not read.
+    with 10, and every caller reads any code it does not expect as could not read. skips and
+    rewrite-refusal answer 3 in place of 10 where the reading may have left a command out.
     agent-overrides.py stdin-device          stdin: one command line
         one line per git command reading a file from standard input's device path (/dev/stdin,
         /dev/fd/0), exit 0 when there is one, 10 when there is none, never 1, which is what Python
@@ -114,6 +117,23 @@ def _assignment(word):
     if not m:
         return None
     return word[:m.end() - 1], word[m.end():]
+
+
+UNTOLD = ("only a crude cut can read the command, which may leave out a command it hands a shell: one "
+          "made as the line runs, one deeper than the reader follows, or one behind a quote that never "
+          "closes")
+# What a reading that found nothing exits with when it is one of those, so neither 0 nor 10: both
+# callers judge any other code by the words the command holds.
+UNTOLD_EXIT = 3
+
+
+def untold(s):
+    """Whether the reading of s may leave out a command s runs, because only the crude cut could
+    read it (claude-config#4507). A reading that fails is not one that read every command (L11)."""
+    try:
+        return bool(sw.read_crudely(s))
+    except Exception:
+        return True
 
 
 def _commands(s):
@@ -768,9 +788,12 @@ def claims(report):
     return nv, gen
 
 
-def ran_commands(transcript):
-    """The Bash and Monitor commands the agent's transcript shows it RAN: a call a hook or the
-    platform refused never ran, and its result is an error that does not open with "Exit code"."""
+def tool_calls(transcript, names):
+    """Every call of the tools named that the agent's transcript holds, in order, each with the
+    result the transcript recorded for it: (input, result), where result is (is an error, its
+    text) or None while no result has been written. The ONE reading of a transcript's calls, so a
+    question about what an agent ran and a question about what it read cannot parse the file two
+    ways (L263): ran_commands and files_read below both ask it."""
     uses, results = [], {}
     with open(transcript, errors="replace") as f:
         for line in f:
@@ -784,21 +807,43 @@ def ran_commands(transcript):
             for b in msg["content"]:
                 if not isinstance(b, dict):
                     continue
-                if b.get("type") == "tool_use" and b.get("name") in ("Bash", "Monitor"):
-                    cmd = (b.get("input") or {}).get("command") if isinstance(b.get("input"), dict) else None
-                    if isinstance(cmd, str):
-                        uses.append((b.get("id"), cmd))
+                if b.get("type") == "tool_use" and b.get("name") in names:
+                    if isinstance(b.get("input"), dict):
+                        uses.append((b.get("id"), b["input"]))
                 elif b.get("type") == "tool_result":
                     c = b.get("content")
                     if isinstance(c, list):
                         c = " ".join(x.get("text", "") for x in c if isinstance(x, dict))
                     results[b.get("tool_use_id")] = (bool(b.get("is_error")), str(c or ""))
+    return [(inp, results.get(tid)) for tid, inp in uses]
+
+
+def ran_commands(transcript):
+    """The Bash and Monitor commands the agent's transcript shows it RAN: a call a hook or the
+    platform refused never ran, and its result is an error that does not open with "Exit code"."""
     out = []
-    for tid, cmd in uses:
-        err, text = results.get(tid, (False, ""))
+    for inp, result in tool_calls(transcript, ("Bash", "Monitor")):
+        cmd = inp.get("command")
+        if not isinstance(cmd, str):
+            continue
+        err, text = result or (False, "")
         if err and not text.lstrip().startswith("Exit code"):
             continue
         out.append(cmd)
+    return out
+
+
+def files_read(transcript):
+    """The file paths the agent's transcript shows the Read tool RETURNED, in order
+    (claude-config#3389). Stricter than ran_commands, on purpose: a read counts only once its
+    result is in the transcript and is not an error, so a read that was refused, that named a file
+    that is not there, or whose result has not been written yet is not a read. A caller holding
+    work until a file has been read then errs toward holding."""
+    out = []
+    for inp, result in tool_calls(transcript, ("Read",)):
+        path = inp.get("file_path")
+        if isinstance(path, str) and path and result is not None and not result[0]:
+            out.append(path)
     return out
 
 
@@ -1119,6 +1164,9 @@ def main(argv):
         found = skips(data)
         for f in found:
             print(f)
+        if not found and untold(data):
+            sys.stderr.write(UNTOLD + "\n")
+            return UNTOLD_EXIT
         # Not 1: Python exits 1 on an uncaught exception, and a crash must never read as clean (#1869).
         return 0 if found else 10
     if mode == "hooks-location-advice":
@@ -1160,6 +1208,9 @@ def main(argv):
         return 0
     if mode == "rewrite-refusal" and len(argv) > 2 and argv[2]:
         found = rewrites(data)
+        if not found and untold(data):
+            sys.stderr.write(UNTOLD + "\n")
+            return UNTOLD_EXIT
         if not found:
             # Not 1: Python exits 1 on an uncaught exception, and a crash must never read as clean.
             return 10

@@ -14,7 +14,7 @@ which is NOT loaded into the session.
 - L296. Anything dividing work between workers divides by a MEASURED cost, never a count of items, and the guard measures in the same unit.
 - L297. A scanner guarding a class of fault across the whole tree pays per line, so write it as one pass per file, and keep a failing guard's full output.
 - L298. A harness that reruns the suite once per case pays the boot each time, so the lever is the boot, then the cadence, and never the tests.
-- L433. Work a runner SPLITS across parallel workers must be self contained per unit, because the split moves between runs and neighbours land elsewhere.
+- L433. Work a runner SPLITS across parallel workers must be self contained per unit, because the split moves between runs and neighbors land elsewhere.
 - L672. A probe in a DIFFERENT JS realm cannot see the page's globals or a framework's element properties, so an ABSENCE read through one is never evidence.
 - L438. A measurement sampled from inside the same context as the thing measured can itself be the load, so judge by the events the platform emits.
 - L749. In a JS test, attach a may-reject promise's handler before the next await: a rejection landing during it fails the run though every test passed.
